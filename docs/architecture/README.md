@@ -22,11 +22,49 @@ Pre-release formats carry **no backward-compatibility obligation**. Change canon
 
 | Document | Owns |
 | --- | --- |
-| [Task model](task-model.md) | 5-state Task lifecycle, 5-level Task Tree, sibling dependencies, minimal `TaskDefinition`, submission & readiness, pending edits, Task ownership, Task Bundle import, copy/retry |
-| [Hub API](hub-api.md) | Minimal V1 HTTP/SSE surface, Worker HTTP Progress/Result/Finish/Activity reporting, claims, configuration apply by content hash, ownership takeover, Global Snapshot, single-table event log + broadcast SSE, ingress & shutdown |
-| [Worker protocol](worker-protocol.md) | Worker WSS transport, wakeup hints, explicit claims, single-step pairing, Worker trust gates and configuration review by content hash, non-invasive Harness adapters, activity capture, restart recovery, CLI/Progress boundary, local state & control socket |
-| [Security](security.md) | Three-tier authorization (`worker` / `owner` / `admin`), Task ownership and per-Task authority, Worker-scoped Task visibility, global Owner reads, configuration review bound to a content hash, Admin-only Worker/system administration, one-time pairing codes, mandatory WSS TLS verification, file permission safety, explicit no-sandbox Harness boundary |
-| [Local runtime and platform](local-runtime.md) | `MYRLET_HOME` layout, single-instance locks, SQLite schema & concurrency model, workspace binaries, crate boundaries, and Client surfaces |
+| [Task model](task-model.md) | 5-state Task lifecycle, 5-level Task Tree, sibling dependencies, minimal `TaskDefinition`, submission & readiness, pending edits, Task Bundle import, copy/retry |
+| [Authorization and Worker trust](authorization.md) | Principals and three permission tiers, Task ownership and per-Task authority, Task read visibility, Worker/Agent observability, pairing and credentials, Worker approval and configuration review |
+| [Security](security.md) | Mandatory WSS TLS verification, filesystem permission and path safety, untrusted-input handling, secrets, explicit no-sandbox Harness boundary |
+| [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the 9-frame matrix, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, control socket and shutdown |
+| [Harness integration](harness-integration.md) | Non-invasive adapter principles, the 2-method adapter contract, executors, startup prompt, Progress file, Result file, `done`, activity capture, reporting convergence |
+| [Hub API](hub-api.md) | HTTP/SSE wire contract: conventions, route tables, request/response DTO shapes, error codes, SSE mechanics, event kinds, Global Snapshot shape, ingress bounds and shutdown behavior |
+| [Storage](storage.md) | `MYRLET_HOME` layout, single-instance locks, Hub SQLite concurrency model and tables, Worker per-Task directory and `task.json` contents |
+| [Configuration](configuration.md) | `hub.yaml` keys, `worker.yaml` shape, environment variables, and every fixed constant |
+| [Platform](platform.md) | Workspace crates and boundaries, the three binaries, and client surfaces (CLI, Web, Desktop) |
+
+## Concept Ownership Index
+
+Each concept has exactly one owning section. Change the rule there and link to it everywhere else.
+
+| Concept | Owning section |
+| --- | --- |
+| Core boundary, authority order, identities, invariants, non-goals, glossary | this file |
+| Task fields, Task Tree, dependencies, submission and readiness, pending edits | [Task model](task-model.md) |
+| Task lifecycle and legal transitions | [Task model — Lifecycle](task-model.md#lifecycle) |
+| Task Bundle import, copy/retry, coordination-only parents | [Task model](task-model.md) |
+| Principals, permission tiers, authentication rules | [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers) |
+| Task ownership, per-Task authority, takeover | [Authorization — Task ownership](authorization.md#task-ownership) |
+| Task read visibility and one-hop related summaries | [Authorization — Task read visibility](authorization.md#task-read-visibility) |
+| Worker and Agent observability | [Authorization — Worker and Agent observability](authorization.md#worker-and-agent-observability) |
+| Pairing codes, credentials, rotation, revocation | [Authorization — Pairing and Worker credentials](authorization.md#pairing-and-worker-credentials) |
+| Worker approval, configuration review, apply-by-hash, re-pairing | [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review) |
+| WSS TLS verification, filesystem and path safety, untrusted input, no-sandbox boundary | [Security](security.md) |
+| Worker topology, enrollment flow, WSS transport and frames | [Worker protocol](worker-protocol.md) |
+| Current connection, wakeup and claim, handoff and idempotency | [Worker protocol — Wakeup and claim](worker-protocol.md#wakeup-and-claim) |
+| Restart recovery | [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery) |
+| Scheduling-change reload | [Worker protocol — Scheduling-change reload](worker-protocol.md#scheduling-change-reload) |
+| Local control socket and Worker shutdown | [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown) |
+| Adapter contract, executors, startup prompt | [Harness integration](harness-integration.md) |
+| Progress file, Result file, `done`, end detection | [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files) |
+| Activity capture (Tool Calls, Summary, upload) | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
+| Result, Progress, and activity convergence | [Harness integration — Convergence](harness-integration.md#result-progress-and-activity-convergence) |
+| HTTP conventions, error body, route tables, DTO shapes | [Hub API](hub-api.md) |
+| SSE mechanics, event kinds, retention behavior | [Hub API — Event log and SSE](hub-api.md#event-log-and-sse) |
+| Global Snapshot shape | [Hub API — Global Snapshot](hub-api.md#global-snapshot) |
+| Ingress bounds and shutdown behavior | [Hub API — Ingress bounds and shutdown](hub-api.md#ingress-bounds-and-shutdown) |
+| `MYRLET_HOME` layout, locks, SQLite tables, per-Task directory | [Storage](storage.md) |
+| `hub.yaml`, `worker.yaml`, environment variables, fixed constants | [Configuration](configuration.md) |
+| Crates, binaries, client surfaces | [Platform](platform.md) |
 
 ## Distinct Identity Boundaries
 
@@ -42,14 +80,28 @@ Never collapse these identities into one another or let one grant the authority 
 
 ### Authorization Principals and Tiers
 
-V1 has two principal kinds and three permission tiers:
+V1 has two principal kinds and three permission tiers. A **Worker principal** is authenticated by its Hub-issued Worker credential and bound to `workerId`; the Hub assigns it the `worker` or `owner` permission tier, and a new pairing defaults to `worker`. The **Admin principal** is authenticated by `MYRLET_ADMIN_TOKEN` and is the only principal with the `admin` tier.
 
-- A **Worker principal** is authenticated by its Hub-issued Worker credential and bound to `workerId`. The Hub assigns that Worker the `worker` or `owner` permission tier; a new pairing defaults to `worker`.
-- The **`owner` tier is not a separate identity**: it is a permission tier on the Worker principal, and a Task's owner (`ownerWorkerId`) is always an owner-tier Worker. The tier alone grants no write authority over a Task the Worker does not own directly or through an ancestor. Every Agent/Harness running within that Worker shares its `workerId`, credential, and permission tier.
-- The **Admin principal** is authenticated by `MYRLET_ADMIN_TOKEN`. It is separate from Worker identity and is the only principal with the `admin` tier.
-- Agent and Harness runtime identifiers are observational metadata only. They never authenticate requests or create independent authorization boundaries.
+The `owner` tier is not a separate identity: it is a permission tier on the Worker principal, and it alone grants no write authority over a Task the Worker does not own directly or through an ancestor. Agent and Harness runtime identifiers are observational metadata only.
+
+The full tier table, authentication rules, and per-tier authority live in [authorization](authorization.md#principals-and-permission-tiers).
 
 Harness Session, Thread, and Workspace identifiers are **Harness-private** and are not Myrlet identities.
+
+## Glossary
+
+- **Task** — the durable unit of work owned by the Hub and the single identity of a Hub-to-Worker handoff.
+- **Worker** — one enrolled machine with a stable `workerId`; every Agent and Harness inside it shares that Worker's identity and tier.
+- **Slot** — a selectable execution/concurrency unit inside a Worker, not a separate Worker or OS sandbox.
+- **Executor** — an operator-configured adapter selected for a Task.
+- **Harness** — the external execution runtime (Claude Code, Codex, Pi, or a plain Process) that owns its own installation, config, credentials, Sessions, and Workspaces.
+- **Owner** — an owner-tier Worker recorded on a Task as `ownerWorkerId`; authority inherits from an owned Task down to its subtree. `ownerWorkerId` is a Hub-generated field.
+- **Claim** — the committed assignment of one `queued` Task to one Worker and Slot, recorded on the Task when it moves to `dispatched`.
+- **Reported Config / Applied Config** — the two per-Worker configuration snapshots the Hub keeps, each bound to a `configSha256`; configuration is pending when the hashes differ.
+- **Progress** — an optional bounded latest-value JSON status written by the Harness; its first accepted report is execution-start evidence.
+- **Result** — an optional latest-value Markdown text written by the Harness and reconciled to the Hub by the claiming Worker.
+- **Activity / Tool Call / harnessSummary** — best-effort capture of the Harness's own structured stdout: individual Tool Calls plus the final Summary, uploaded as `harnessSummary`.
+- **executionRef** — a Worker-local handle to one submitted Harness process, encoding the boot ID, process-group ID, and group-leader start time.
 
 ## V1 Core Invariants
 

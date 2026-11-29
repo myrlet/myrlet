@@ -8,11 +8,11 @@ A build has been cancelled and its dependent review Task is still `held`. The Ow
 
 ## Two Harnesses finishing on one machine
 
-The prompt for execution A supplies `done` with A’s Task ID. A calls it and receives a local acknowledgment while its process is still alive. The Hub can have its Result before the Worker observes process-group end and reports Finish. After Slot reuse, replay A’s command and verify that B’s Result and lifecycle remain untouched. Compare the [local command boundary](../architecture/local-runtime.md#execution-local-cli-commands) with the [Worker’s wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
+The prompt for execution A supplies `done` with A’s Task ID. A calls it and receives a local acknowledgment while its process is still alive. The Hub can have its Result before the Worker observes process-group end and reports Finish. After Slot reuse, replay A’s command and verify that B’s Result and lifecycle remain untouched. Compare the [local command boundary](../architecture/platform.md#execution-local-cli-commands) with the [Worker’s wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
 
 ## Acceptance scenarios
 
-Exercise the [reporting contract](../architecture/hub-api.md#worker-progress-result-finish-and-activity-reporting-http) and [read visibility](../architecture/security.md#task-read-visibility) as well as ordinary pickup.
+Exercise the [reporting contract](../architecture/hub-api.md#worker-progress-result-finish-and-activity-reporting-http) and [read visibility](../architecture/authorization.md#task-read-visibility) as well as ordinary pickup.
 
 | Scenario | Expected observation |
 | --- | --- |

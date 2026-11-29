@@ -15,12 +15,9 @@ Harness Sessions and Workspaces are private to the Harness and are not Task fiel
 
 ## Ownership
 
-- **Owner identity**: a Task's owner is an owner-tier **Worker** (`ownerWorkerId`). All Agents on that Worker share it; there is no per-Agent identity. A Task submitted with a Worker credential is owned by that Worker. A Task submitted by the Admin has no owner (Admin-owned).
-- **Authority inherits down the tree**: Worker W may manage Task T iff W owns T or owns any ancestor of T. Managing covers creating a child under T, editing T, cancelling T, and coordination-finishing T.
-- Any owner-tier Worker may create a Root Task. A Bundle imported under an existing parent requires authority on that parent; imported Tasks are owned by the importer.
-- **Takeover**: any owner-tier Worker may become owner of a Task via `POST /v1/tasks/{id}/owner`, which emits `task.owner_changed`. The Admin may perform every action.
-- **Executing Worker**: the Worker executing a Task gains no authority from its claim. Tasks arrive already planned, so it executes and does not decompose.
-- **Lost owner**: if the owner Worker is revoked or demoted, the owner record is kept but its writes are rejected; another owner-tier Worker takes over, or the Admin acts.
+A Task's owner is an owner-tier **Worker**, recorded as `ownerWorkerId` on the Task; all Agents on that Worker share it, and there is no per-Agent identity. The executing Worker gains no authority from its claim: Tasks arrive already planned, so it executes and does not decompose.
+
+Ownership authority, inheritance down the tree, takeover, and lost-owner handling are owned by [Authorization — Task ownership](authorization.md#task-ownership).
 
 ## Submission and Readiness
 
