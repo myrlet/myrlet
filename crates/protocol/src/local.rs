@@ -1,9 +1,9 @@
 //! Local Worker command channel: the `myrlet` CLI's execution-local operations.
 //!
-//! A `done <delivery-id>`, `result check/sync/status <delivery-id>` call never touches the
-//! Hub directly. It writes one line to the Worker's private control socket; the Worker
-//! resolves the recorded Delivery ID, rereads its own files, and performs the request. A
-//! Delivery ID from an old execution therefore cannot affect a newer one on the same Slot.
+//! A `done <task-id>`, `result check/sync/status <task-id>` call never touches the Hub
+//! directly. It writes one line to the Worker's private control socket; the Worker
+//! resolves the recorded Task ID and rereads its own files. A Task ID from an old
+//! execution therefore cannot affect a newer Task that happens to reuse the same Slot.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -13,26 +13,30 @@ use serde::{Deserialize, Serialize};
 
 /// One execution-local request the CLI hands to the running Worker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "operation", rename_all = "snake_case")]
+#[serde(
+    tag = "operation",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
 pub enum LocalCommand {
     /// The Harness finished its own work: request Result reconciliation, never termination.
-    Done { delivery_id: String },
+    Done { task_id: String },
     /// Advisory Markdown/format feedback; never blocks sync or Finish.
-    ResultCheck { delivery_id: String },
+    ResultCheck { task_id: String },
     /// Request one reconciliation and report its outcome.
-    ResultSync { delivery_id: String },
+    ResultSync { task_id: String },
     /// Compare local and Hub content without writing either side.
-    ResultStatus { delivery_id: String },
+    ResultStatus { task_id: String },
 }
 
 impl LocalCommand {
-    /// The Delivery this operation is scoped to.
-    pub fn delivery_id(&self) -> &str {
+    /// The Task this operation is scoped to.
+    pub fn task_id(&self) -> &str {
         match self {
-            Self::Done { delivery_id }
-            | Self::ResultCheck { delivery_id }
-            | Self::ResultSync { delivery_id }
-            | Self::ResultStatus { delivery_id } => delivery_id,
+            Self::Done { task_id }
+            | Self::ResultCheck { task_id }
+            | Self::ResultSync { task_id }
+            | Self::ResultStatus { task_id } => task_id,
         }
     }
 
@@ -53,7 +57,7 @@ impl LocalCommand {
 #[serde(rename_all = "camelCase")]
 pub struct LocalReply {
     pub operation: String,
-    pub delivery_id: String,
+    pub task_id: String,
     /// The Worker accepted and acted on the command.
     pub local_receipt: bool,
     /// The Hub confirmed the resulting value, when a Hub write was involved.
@@ -75,7 +79,7 @@ impl LocalReply {
     pub fn accepted(command: &LocalCommand, outcome: impl Into<String>) -> Self {
         Self {
             operation: command.kind().to_string(),
-            delivery_id: command.delivery_id().to_string(),
+            task_id: command.task_id().to_string(),
             local_receipt: true,
             hub_confirmed: None,
             outcome: outcome.into(),
@@ -96,7 +100,7 @@ impl LocalReply {
     pub fn rejected_unknown(outcome: impl Into<String>) -> Self {
         Self {
             operation: "unknown".to_string(),
-            delivery_id: String::new(),
+            task_id: String::new(),
             local_receipt: false,
             hub_confirmed: None,
             outcome: outcome.into(),
@@ -160,4 +164,46 @@ pub enum LocalChannelError {
     Encode(#[source] serde_json::Error),
     #[error("control reply was not a valid local reply")]
     Decode(#[source] serde_json::Error),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_are_tagged_by_task_id() {
+        let command: LocalCommand = parse_request(r#"{"operation":"done","taskId":"task_1"}"#)
+            .expect("task-scoped request");
+        assert_eq!(command.task_id(), "task_1");
+        assert_eq!(command.kind(), "done");
+        for operation in ["result_check", "result_sync", "result_status"] {
+            let raw = format!(r#"{{"operation":"{operation}","taskId":"task_1"}}"#);
+            assert_eq!(parse_request(&raw).unwrap().task_id(), "task_1");
+        }
+        assert_eq!(
+            serde_json::to_value(LocalCommand::Done {
+                task_id: "task_1".into()
+            })
+            .unwrap(),
+            serde_json::json!({ "operation": "done", "taskId": "task_1" })
+        );
+        // A delivery-scoped request from before #41 no longer decodes.
+        assert!(parse_request(r#"{"operation":"done","deliveryId":"delivery_1"}"#).is_err());
+    }
+
+    #[test]
+    fn replies_name_the_task_and_keep_the_operation_label() {
+        let command = LocalCommand::ResultStatus {
+            task_id: "task_1".into(),
+        };
+        let reply = LocalReply::accepted(&command, "equal");
+        assert_eq!(reply.operation, "result.status");
+        assert_eq!(reply.task_id, "task_1");
+        let value = serde_json::to_value(&reply).unwrap();
+        assert_eq!(value["taskId"], "task_1");
+        assert_eq!(value["localReceipt"], true);
+        let rejected = LocalReply::rejected_unknown("bad");
+        assert!(!rejected.local_receipt);
+        assert!(rejected.task_id.is_empty());
+    }
 }

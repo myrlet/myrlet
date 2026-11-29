@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
 
+/// Maximum Slot count per Worker. Slots are `slot-1` … `slot-N` where `N <= MAX_SLOTS`.
+pub const MAX_SLOTS: u16 = 256;
+
 macro_rules! define_id {
     ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
@@ -64,29 +67,42 @@ macro_rules! define_id {
 }
 
 define_id!(
-    /// Durable logical unit of work owned by Hub.
+    /// Durable logical unit of work owned by Hub; the single identity of a handoff.
     TaskId
-);
-define_id!(
-    /// Durable identity of one Hub-to-Worker handoff.
-    DeliveryId
 );
 define_id!(
     /// Enrolled machine identity (`wkr_` + 12 Crockford Base32 chars).
     WorkerId
 );
 define_id!(
-    /// Selectable execution/concurrency unit inside a Worker.
+    /// One of a Worker's derived `slot-1` … `slot-N` execution/concurrency units.
     SlotId
 );
 define_id!(
-    /// Operator-configured adapter selected for a Delivery.
-    ExecutorId
-);
-define_id!(
-    /// Opaque backend-local handle to one submitted execution.
+    /// Opaque Worker-local handle to one submitted Harness process.
     ExecutionRef
 );
+
+impl SlotId {
+    /// The 1-based Slot index, when this is a canonical `slot-1` … `slot-256` value.
+    pub fn index(&self) -> Option<u16> {
+        let digits = self.0.strip_prefix("slot-")?;
+        if digits.is_empty()
+            || digits.len() > 3
+            || digits.starts_with('0')
+            || !digits.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return None;
+        }
+        let index: u16 = digits.parse().ok()?;
+        (1..=MAX_SLOTS).contains(&index).then_some(index)
+    }
+
+    /// Whether this is a canonical `slot-1` … `slot-N` value the Hub may accept.
+    pub fn is_canonical(&self) -> bool {
+        self.index().is_some()
+    }
+}
 
 const CROCKFORD_BASE32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -136,5 +152,29 @@ mod tests {
         assert!(!TaskId::new("..").is_valid_segment());
         assert!(!TaskId::new("a/b").is_valid_segment());
         assert!(TaskId::new("task_01-a.b").is_valid_segment());
+    }
+
+    #[test]
+    fn slot_ids_are_bounded_one_based_canonical_values() {
+        for (raw, index) in [("slot-1", 1), ("slot-9", 9), ("slot-256", 256)] {
+            let slot = SlotId::new(raw);
+            assert_eq!(slot.index(), Some(index));
+            assert!(slot.is_canonical(), "{raw} must be canonical");
+        }
+        for invalid in [
+            "",
+            "slot-",
+            "slot-0",
+            "slot-257",
+            "slot-01",
+            "slot-1a",
+            "slot-1000",
+            "Slot-1",
+            "slot_1",
+        ] {
+            let slot = SlotId::new(invalid);
+            assert_eq!(slot.index(), None, "{invalid} must be rejected");
+            assert!(!slot.is_canonical());
+        }
     }
 }
