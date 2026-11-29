@@ -9,7 +9,7 @@ V1 has two principal kinds and three permission tiers. The `worker` and `owner` 
 | Permission tier | Principal / credential | Authority |
 | --- | --- | --- |
 | `worker` | Worker principal authenticated by its Hub-issued bearer credential | Execute Tasks it claims, read its claimed Task and direct related-Task summaries, and report its own execution state. |
-| `owner` | The same Worker principal and credential, with an Admin-assigned tier | All Worker permissions, global Task coordination subject to Task ownership, and read-only observation of Worker and Worker-reported Agent runtime state. |
+| `owner` | The same Worker principal and credential, with an Admin-assigned tier | All Worker permissions, global Task reads, Task coordination subject to Task ownership, and read-only observation of Worker and Worker-reported Agent runtime state. |
 | `admin` | Admin principal authenticated by `MYRLET_ADMIN_TOKEN` | Global Task coordination plus Worker, credential, permission-tier, Hub, and system administration. |
 
 The `owner` tier is an authorization level on a Worker identity, **not a separate Agent identity**. A Worker credential authenticates `workerId`; the Hub loads the Worker's permission tier from server-controlled state. The client cannot select or elevate its tier. A newly paired Worker defaults to `worker`; only Admin may promote or demote it to `owner`. The `admin` tier is never assigned to a Worker.
@@ -21,7 +21,7 @@ Rules:
 - Authentication runs **before** request bodies are buffered or parsed (`401` on missing, invalid, or revoked credentials).
 - Credentials in URL query parameters are forbidden.
 - Worker credentials with either `worker` or `owner` tier may use Worker-bound WSS, claim, Progress, Result, Finish, and Activity operations for Tasks they claimed.
-- Owner-tier credentials additionally authorize global Task coordination and Worker/Agent observability, but never Worker administration.
+- Owner-tier credentials additionally authorize global Task reads and Task coordination writes subject to Task ownership, plus Worker/Agent observability, but never Worker administration.
 - Admin credentials authorize global reads, Task coordination, and system administration. They **cannot spoof** Worker claims, Progress, Result, Finish, Activity, cancellation acknowledgements, or WSS connections; those operations must originate from the claiming Worker credential. The Admin principal is excluded before Worker-verifier lookup, so a token collision (an Admin token equal to a stored Worker credential) still cannot authenticate as a Worker.
 - A long-lived global SSE stream checks authorization before emitting protected events, using two independent paths:
   - **Event-driven.** It subscribes to trust-change signals before authenticating, rechecks once before replay begins, and rechecks whenever a trust signal for its Worker arrives (including a lagged receiver, which forces a recheck). A trust event about the stream's own Worker is held until that recheck passes, so it is never emitted after authority is lost.
@@ -42,7 +42,7 @@ A `worker` principal may:
 
 It may not list or inspect unrelated Tasks, read global events or other Workers, create or coordinate Tasks, alter Task definitions or relationships, or administer Workers and Hub configuration. **A claim grants no Task authority**: the claiming Worker executes the Task and does not decompose or manage it.
 
-### Owner — global task coordination
+### Owner — global Task reads, coordination subject to ownership
 
 An `owner` principal includes all Worker permissions and may:
 - Read all Tasks, Task relationships, blockers, claims, executions, Progress, Results, Summaries, and Tool Calls.
@@ -102,9 +102,18 @@ Myrlet can expose only runtime information actually reported by the Worker. The 
 - Redeeming a valid code via `POST /v1/pair` immediately issues a Worker bearer credential bound to `(hubId, workerId)` and consumes the code. A newly paired Worker starts at `permissionTier: worker`.
 - Only Admin may change the server-stored Worker permission tier to `worker` or `owner`; a Worker cannot elevate itself through pairing, inventory, or API payloads.
 - Credential rotation invalidates the previous credential immediately and closes active WSS sessions while preserving the Worker's permission tier.
-- Re-pairing a revoked Worker starts a fresh trust decision and resets its permission tier to `worker`; an Admin must explicitly promote it again if needed.
+- Re-pairing a revoked Worker starts a fresh trust decision, resets its permission tier to `worker`, and clears both configuration snapshots; an Admin must explicitly promote it again if needed.
 - Worker stores its binding atomically in `worker/credentials.json` with mode `0600` (POSIX) or equivalent owner-only ACL. Missing or corrupt credential files fail closed rather than silently generating a new identity.
 - Revocation removes trust and disconnects the Worker. Token and pairing-code plaintext must never appear in Task data, logs, code, or release artifacts.
+
+## Worker Trust and Configuration Review
+
+Two Admin-controlled **Security & Trust** gates default on and are managed through Admin-only `GET`/`PATCH /v1/settings/security-trust`:
+
+- `requireWorkerApproval`: a newly paired Worker is `pending` and claims nothing until an Admin approves it.
+- `requireConfigurationApply`: a reported configuration that differs from the applied one blocks new work until an Admin applies it.
+
+The Hub keeps a **Reported Config** and an **Applied Config** per Worker, each with `configSha256` over its canonical reviewable content (Slots, enabled flags, roles, capabilities and their states, advisory capacity, and ordered Executor IDs and kinds). Commands, arguments, timeouts, credentials, and the Hub URL stay local. `POST /v1/workers/{id}/config/apply` takes `{ configSha256 }` and applies the report only when the hash matches, so content the Admin did not review can never be applied by mistake; a mismatch returns `409 InvalidTransition`. With `requireConfigurationApply` off, a changed report is applied in the same transaction. Pending is derived from `reportedConfigSha256 != appliedConfigSha256`; the Hub offers work and accepts a claim only when both gates pass. Because an Apply binds to content rather than a counter, no revision or ordering metadata is stored.
 
 ## Transport and Filesystem Safety
 

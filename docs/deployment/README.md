@@ -68,22 +68,24 @@ worker
 
 `MYRLET_HUB_URL` is the Hub base URL the CLI and Worker use (default `http://127.0.0.1:4140`). `worker pair --hub-url` accepts the same value.
 
-### 3. Approve the Worker
+### 3. Approve the Worker and Apply its Configuration
 
-The Hub starts with the **Security & Trust** Worker-approval policy on. A newly paired Worker is
-`pending`: it connects, presents inventory, and can read, but it **claims nothing** until an
-Admin approves it.
+The Hub starts with both **Security & Trust** gates on. A newly paired Worker is `pending`: it
+connects, presents its Reported Config, and can read, but it **claims nothing** until an Admin
+approves it and applies a configuration whose hash matches the report.
 
 ```bash
 myrlet --json workers list        # find approval state
 myrlet --json workers approve '<worker-id>'
+hash="$(myrlet --json workers config show '<worker-id>' | jq -er '.reportedConfigSha256')"
+myrlet workers config apply '<worker-id>' --config-sha256 "$hash"
 ```
 
-Approval applies to later Pair decisions and never acts retroactively on a committed claim. Rotation keeps the approval decision; revoking a Worker and re-pairing the same ID starts a fresh approval. The same operation lives in the Web UI: the Workers page filters pending Workers and offers Approve and Revoke. Web **Settings → Security & Trust** edits the policy; it is also editable without the Web UI through the Admin CLI (`myrlet policy show`, `myrlet policy set --auto-approve`) or `GET`/`PATCH /v1/settings/security-trust`.
+`workers config apply` binds the apply to the exact content that was reviewed: a newer, unreviewed report cannot be applied by mistake, and a hash mismatch returns `409 InvalidTransition`. With `requireConfigurationApply` off, a changed report is applied in the same transaction. Approval and apply govern later decisions and never act retroactively on a committed claim. Rotation keeps the approval decision; revoking a Worker and re-pairing the same ID starts a fresh approval and clears both configuration snapshots. The same operations live in the Web UI: the Workers page filters pending Workers and offers Approve and Revoke. Web **Settings → Security & Trust** edits both policies; they are also editable without the Web UI through the Admin CLI (`myrlet policy show`, `myrlet policy set --auto-approve`) or `GET`/`PATCH /v1/settings/security-trust`.
 
 ### Worker Configuration Reload
 
-The Worker watches `worker.yaml`. An invalid edit is rejected locally and the last valid runtime configuration stays active. A valid scheduling change reconnects the Worker so its new inventory arrives in `worker.hello` and is stored before `hub.welcome`; subsequent wakeups and claims see it. A reload never writes `worker.yaml`, installs a Harness, or restarts one.
+The Worker watches `worker.yaml`. An invalid edit is rejected locally and the last valid runtime configuration stays active. A valid scheduling change reconnects the Worker so its new inventory arrives in `worker.hello` and is recorded as the Reported Config before `hub.welcome`; until that hash is applied, the Hub offers the Worker no new work and in-flight work is unaffected. A reload never writes `worker.yaml`, installs a Harness, or restarts one.
 
 ### Worker TLS (`wss://`)
 
@@ -136,11 +138,11 @@ docker run --rm \
 
 Set `MYRLET_HUB_UI=false` on the `hub` or `myrlet` image to serve the API only.
 
-The all-in-one image starts the Hub with the Security & Trust Worker-approval policy on, exactly like the other images. The container entrypoint never changes that policy. Instead it identifies the Worker it enrolled from the `workerId` that pairing reported, waits for that Worker to come online, then approves it through the same Admin CLI an operator would use — converging again on every restart. Because the policy is untouched, any other Worker enrolled with the same Hub stays subject to the configured approval rule, and no other Worker is ever approved. The default local `slotId` is `local`, and its single `process` Executor writes one Progress line so a first Task visibly completes.
+The all-in-one image starts the Hub with both Security & Trust gates on, exactly like the other images. The container entrypoint never changes those policies. Instead it identifies the Worker it enrolled from the `workerId` that pairing reported, waits for that Worker to come online, approves it through the same Admin CLI an operator would use, then applies its reported configuration by hash — converging again on every restart. Because the policies are untouched, any other Worker enrolled with the same Hub stays subject to the configured trust gates, and no other Worker is ever approved or applied. The default local `slotId` is `local`, and its single `process` Executor writes one Progress line so a first Task visibly completes.
 
 ### Readiness and Health
 
-`GET /health` (also `/v1/health`) is the unauthenticated liveness probe used by the all-in-one entrypoint and container health checks; it answers once the Hub is serving. Readiness for scheduling is a separate, explicit fact: a Worker appears in `GET /v1/workers` with `online: true` and `approval: "approved"`, and its latest inventory is the one the Hub schedules against. A pending Worker is healthy but not scheduling; it will claim nothing until an Admin approves it.
+`GET /health` (also `/v1/health`) is the unauthenticated liveness probe used by the all-in-one entrypoint and container health checks; it answers once the Hub is serving. Readiness for scheduling is a separate, explicit fact: a Worker appears in `GET /v1/workers` with `online: true`, `approval: "approved"`, and a `reportedConfigSha256` equal to its `appliedConfigSha256`. A pending or unapplied Worker is healthy but not scheduling; it will claim nothing until an Admin approves and applies it.
 
 Published by [`.github/workflows/docker.yml`](../../.github/workflows/docker.yml) on `main` (tag `edge` + `sha-*`), on `v*` tags (`latest` + semver), and on `workflow_dispatch`. Pull requests build with `push: false` to verify the Dockerfile. Bind-mount data dirs with the `10001` owner so state stays readable/writable, and keep Hub/Workers on the same release per the rollback rules below.
 

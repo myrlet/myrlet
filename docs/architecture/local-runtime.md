@@ -44,17 +44,17 @@ MYRLET_HOME/
 
 | Table | Holds |
 | --- | --- |
-| `tasks` | Task definition and relationship fields, status, owner, claim fields (`claimedWorkerId`, `slotId`, `executorId`, `claimedAtMs`, `cancelState`, `cancelReason`), Result (`resultMarkdown`, `resultSha256`, `resultRecordedAtMs`), `summary`, and timestamps. No `version`. |
+| `tasks` | Task definition and relationship fields, status, owner, claim fields (`claimedWorkerId`, `slotId`, `executorId`, `claimedAtMs`, `cancelState`, `cancelReason`), Result (`resultMarkdown`, `resultSha256`, `resultRecordedAtMs`), `harness_summary`, and timestamps. No `version`. |
 | `task_deps` | Sibling dependency edges. |
 | `task_progress` | One latest Progress row per Task (`task_id`, `observedAtMs`, `text`, `firstAcceptedAtMs`). |
 | `task_tool_calls` | Append-only Tool Calls (`task_id`, `seq`, `name`, `input`, `output`, `is_error`). |
-| `workers` | Server-controlled `permissionTier` (`worker` or `owner`), approval, revoked state, latest `inventory_json`, and last-seen. |
-| `hub_settings` | Singleton row with `requireWorkerApproval` and `hubId`. |
+| `workers` | Server-controlled `permissionTier` (`worker` or `owner`), approval, revoked state, both configuration snapshots (`reported_config_json` + `reported_config_sha256`, `applied_config_json` + `applied_config_sha256`), token hash, and last-seen. |
+| `hub_settings` | Singleton row with `require_worker_approval`, `require_configuration_apply`, and `hub_id`. |
 | `enrollment_codes` | Short-lived one-time pairing codes. |
 | `hub_events` | Append-only `seq`, `kind`, `payload_json`, `created_at_ms` event log. |
 | `idempotency_keys` | Replayed submit/import/coordination requests. |
 
-The existing `workers` row holds the server-controlled `permissionTier` (`worker` or `owner`) and approval. New pairing defaults to `worker`; only Admin can change the tier. Policy decisions and their associated Pair or tier change are serialized by the existing SQLite writer.
+The `workers` row holds the server-controlled `permissionTier` (`worker` or `owner`), approval, and the Reported/Applied Config snapshots with their SHA-256 hashes. New pairing defaults to `worker`; only Admin can change the tier. Trust decisions, configuration applies, and their associated Pair or tier change are serialized by the existing SQLite writer. Pending configuration is derived from a reported/applied hash mismatch and is never stored.
 
 ## Workspace Layout and Crate Boundaries
 
@@ -88,7 +88,7 @@ V1 (`0.1.0`) ships **three pure-Rust binaries** (`hub`, `worker`, `myrlet`), the
 
 | Surface | Binary / Crate | V1 Scope and authorization |
 | --- | --- | --- |
-| **CLI** | `myrlet` (`apps/cli`) | Supports all three tiers. A `worker`-tier Worker credential is limited to its claimed Task and direct related-Task summaries plus execution-local commands. An `owner`-tier Worker credential adds global Task coordination subject to Task ownership and Worker/Agent observability. The Admin token adds Worker and system administration. The CLI does not grant or infer authority; Hub checks every operation. |
+| **CLI** | `myrlet` (`apps/cli`) | Supports all three tiers. A `worker`-tier Worker credential is limited to its claimed Task and direct related-Task summaries plus execution-local commands. An `owner`-tier Worker credential adds global Task reads and Task coordination subject to Task ownership, plus Worker/Agent observability. The Admin token adds Worker and system administration. The CLI does not grant or infer authority; Hub checks every operation. |
 | **Shared Client SDK** | `myrlet-client` (`crates/client`) | One `Client` over `native` (`reqwest`/Tokio) and `wasm` (`fetch`) transports using canonical `myrlet-protocol` DTOs. Any non-CLI application using it must authenticate as Admin. |
 | **Web UI** | `apps/web` → embedded in `hub` | React/TypeScript/Vite app compiled and embedded into the `hub` binary at build time and served same-origin: zero CORS, strict CSP, Admin credential in memory only. All Web UI access requires Admin. Scope: Hub connection, **List and read-only Board**, **Task Detail** (hierarchy, dependencies and blockers, claim, latest Progress, latest Result Markdown, Tool Calls, Summary), and Worker/pairing management. |
 | **Agent Skill** | [skills/myrlet/SKILL.md](../../skills/myrlet/SKILL.md) | Concise CLI operating instructions for external Agents and Harnesses. The Agent uses its Worker's credential and inherits the Worker's `worker` or `owner` tier; there is no separate Agent credential. |
@@ -97,14 +97,14 @@ V1 (`0.1.0`) ships **three pure-Rust binaries** (`hub`, `worker`, `myrlet`), the
 
 - Worker and Owner operations authenticate with the Hub-issued Worker credential stored under `MYRLET_HOME/worker/credentials.json`. The Hub determines whether that Worker has `worker` or `owner` permission.
 - Admin operations authenticate with `MYRLET_ADMIN_TOKEN`. The Admin token is a separate principal and cannot be used for Worker claims or Worker-originated Progress/Result/Finish/Activity reports.
-- Worker-tier CLI reads are restricted to the Worker's claimed Task and one-hop related-Task summaries. Owner-tier CLI can read global Tasks, Workers, and reported Agent runtime status, and perform the Task coordination operations defined by the Task Model subject to Task ownership.
+- Worker-tier CLI reads are restricted to the Worker's claimed Task and one-hop related-Task summaries. Owner-tier CLI can read global Tasks, Workers, and reported Agent runtime status, and perform the Task coordination operations defined by the Task Model subject to ownership.
 - Insufficient permission returns an explicit authorization error from Hub; CLI commands do not bypass server-side checks.
 
 ### Worker trust operations
 
-`myrlet workers show <worker-id>` is available to Owner and Admin for Worker status and scheduling observation. Owner sees operational status and scheduling-relevant inventory; Admin also sees administration-only fields. The following operations require Admin: `workers enroll`, `workers rotate`, `workers revoke`, `workers approve`, and `workers permission set <worker-id> --tier worker|owner`. The permission command changes the server-stored Worker tier; it does not create a new credential or Agent identity. Each command supports `--json`.
+`myrlet workers show <worker-id>` is available to Owner and Admin for Worker status and scheduling observation. Owner sees operational status, scheduling-relevant inventory, and the reported/applied configuration hashes; Admin also sees administration-only fields. `myrlet workers config show <id>` prints both snapshots with their hashes, and `myrlet workers config apply <id> --config-sha256 <hash>` applies the reported configuration when the hash matches. The following operations require Admin: `workers enroll`, `workers rotate`, `workers revoke`, `workers approve`, `workers config apply`, and `workers permission set <worker-id> --tier worker|owner`. The permission command changes the server-stored Worker tier; it does not create a new credential or Agent identity. Each command supports `--json`.
 
-The Workers page identifies and filters pending Workers and offers Approve and Revoke. The Web Settings **Security & Trust** group edits the `requireWorkerApproval` policy. The Workers page and Security & Trust settings are Admin-only; the Web UI cannot be used with Worker-tier or Owner-tier credentials. The CLI mirrors the policy as `myrlet policy show` and `myrlet policy set [--auto-approve <bool>]`, where `--auto-approve true` clears `requireWorkerApproval`; an omitted flag leaves the policy unchanged.
+The Workers page identifies and filters pending Workers and offers Approve and Revoke. The Web Settings **Security & Trust** group edits the `requireWorkerApproval` and `requireConfigurationApply` policies and can apply a Worker's reported configuration. The Workers page and Security & Trust settings are Admin-only; the Web UI cannot be used with Worker-tier or Owner-tier credentials. The CLI mirrors the policies as `myrlet policy show` and `myrlet policy set [--auto-approve <bool>]`, where `--auto-approve true` clears `requireWorkerApproval`; an omitted flag leaves the policy unchanged.
 
 ### Execution-local CLI commands
 

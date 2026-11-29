@@ -111,16 +111,18 @@ unset MYRLET_ADMIN_TOKEN
 ./target/release/worker
 ```
 
-A new Worker is `pending` until an Admin approves it. In the owner terminal:
+A new Worker is `pending` until an Admin approves it, and its configuration must be applied before the Hub schedules work to it. In the owner terminal:
 
 ```bash
 worker_id="$(./target/release/myrlet --json workers list | jq -er '.workers[0].workerId')"
 ./target/release/myrlet --json workers approve "$worker_id"
+
+# Apply the reviewed configuration by its content hash (inspect it with `workers config show`)
+hash="$(./target/release/myrlet --json workers config show "$worker_id" | jq -er '.reportedConfigSha256')"
+./target/release/myrlet workers config apply "$worker_id" --config-sha256 "$hash"
 ```
 
-Approval defaults on and can be changed per installation under Web **Settings → Security
-& Trust** or `PATCH /v1/settings/security-trust`. Changing the policy never alters an
-existing approval.
+Both trust gates default on: `requireWorkerApproval` and `requireConfigurationApply`. Change them per installation under Web **Settings → Security & Trust** or `PATCH /v1/settings/security-trust`. Changing a policy never alters an existing approval or applied configuration. A later scheduling change to `worker.yaml` reconnects the Worker and its new Reported Config waits for a matching apply.
 
 ### 3. Submit & Watch a Task
 

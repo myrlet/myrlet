@@ -9,8 +9,8 @@ Executable: `myrlet`.
 | `myrlet [--json] tasks list [--limit <n>]` | Owner or Admin | Bounded newest-first global Task summaries |
 | `myrlet [--json] tasks show <id>` | Worker, Owner, or Admin | One Task: full for the Worker's claimed Task, Owner/Admin, or a one-hop summary for a directly related Task |
 | `myrlet [--json] tasks tree <id>` | Worker, Owner, or Admin | Bounded ancestors/descendants for Owner/Admin; Worker access anchors to its claimed Task and returns one-hop related summaries |
-| `myrlet [--json] workers list` | Owner or Admin | Enrolled Workers, tier, and approval |
-| `myrlet [--json] workers show <id>` | Owner or Admin | One Worker, tier, approval, latest scheduling inventory, and claimable Task IDs |
+| `myrlet [--json] workers list` | Owner or Admin | Enrolled Workers, tier, approval, and configuration state |
+| `myrlet [--json] workers show <id>` | Owner or Admin | One Worker, tier, approval, reported/applied configuration hashes, and claimable Task IDs |
 | `myrlet [--json] events watch [--cursor <seq>] [--limit <n>]` | Owner or Admin | NDJSON snapshots and SSE invalidation hints |
 | `myrlet [--json] tasks submit --idempotency-key <key> --title <t> --prompt <p>` | Owner or Admin | Submit inline; add `--parent-task-id`, `--depends-on`, `--capability`, `--preferred-executor-id` |
 | `myrlet [--json] tasks submit --file <def.json> --idempotency-key <key>` | Owner or Admin | Submit from a full `TaskDefinition` |
@@ -25,8 +25,10 @@ Executable: `myrlet`.
 | `myrlet [--json] workers enroll [--ttl-seconds <n>]` | Admin | Operator bootstrap: issue a one-time pairing code |
 | `myrlet [--json] workers rotate <id>` / `workers revoke <id>` | Admin | Operator credential administration |
 | `myrlet [--json] workers approve <id>` | Admin | Admit a pending Worker to scheduling; repeating it succeeds |
+| `myrlet [--json] workers config show <id>` | Owner or Admin | Reported and Applied Config snapshots with `reportedConfigSha256` and `appliedConfigSha256` |
+| `myrlet [--json] workers config apply <id> --config-sha256 <hash>` | Admin | Apply the Reported Config when its hash matches; a mismatch returns `409 InvalidTransition` |
 | `myrlet [--json] workers permission set <id> --tier worker\|owner` | Admin | Set the server-stored permission tier; never creates a credential or Agent identity |
-| `myrlet [--json] policy show` | Owner or Admin | Read the Worker-approval policy |
+| `myrlet [--json] policy show` | Owner or Admin | Read the Worker trust policies |
 | `myrlet [--json] policy set [--auto-approve <bool>]` | Admin | Enable/disable automatic approval |
 
 `--json` may appear before or after the subcommand. Diagnostics write to `stderr`; structured output writes to `stdout`.
@@ -35,7 +37,7 @@ Executable: `myrlet`.
 
 The CLI presents the credential the command needs and never selects or infers a tier; the Hub decides.
 
-- Admin commands (`workers enroll/rotate/revoke/approve`, `workers permission set`, `policy set`) require `MYRLET_ADMIN_TOKEN`. They never fall back to a Worker credential.
+- Admin commands (`workers enroll/rotate/revoke/approve`, `workers config apply`, `workers permission set`, `policy set`) require `MYRLET_ADMIN_TOKEN`. They never fall back to a Worker credential.
 - Worker and Owner commands use the Hub-issued Worker credential at `$MYRLET_HOME/worker/credentials.json` when no Admin token is set. A `worker`-tier credential is limited to its claimed Task and one-hop related summaries; an `owner`-tier credential adds global reads and Task coordination under the Task ownership rules.
 - With `MYRLET_ADMIN_TOKEN` set, every command uses the Admin credential. The Admin principal cannot impersonate Worker execution operations.
 - A valid credential with an insufficient tier or Task authority receives `403 Forbidden` naming the required and current tiers; an invalid or missing credential receives `401`. A Task outside a Worker's visibility boundary reads as `404`.
@@ -48,7 +50,7 @@ A Worker may manage a Task only if it owns that Task or owns an ancestor of it. 
 
 ## Worker Trust
 
-The Hub defaults to requiring Worker approval. A newly paired Worker is `pending`: it can connect, present inventory, and read, but cannot claim until an Admin runs `workers approve`. Approval applies to later Pair decisions and never acts retroactively on an existing Worker or a committed claim. The policy is editable through the Hub API (`GET`/`PATCH /v1/settings/security-trust`), the Web Settings **Security & Trust** group, and the Admin-only `myrlet policy show` / `myrlet policy set [--auto-approve <bool>]` commands.
+The Hub defaults to requiring both Worker approval and configuration apply. A newly paired Worker is `pending`: it can connect, present its Reported Config, and read, but cannot claim until an Admin runs `workers approve` and applies the reported configuration with `workers config apply --config-sha256`. The apply succeeds only when the hash matches the current report, so a newer, unreviewed configuration can never be applied by mistake; a mismatch returns `409 InvalidTransition`. Approval and apply govern later decisions and never act retroactively on an existing Worker or a committed claim. Both policies are editable through the Hub API (`GET`/`PATCH /v1/settings/security-trust`), the Web Settings **Security & Trust** group, and the Admin-only `myrlet policy show` / `myrlet policy set [--auto-approve <bool>]` commands.
 
 ## Execution-local Commands
 

@@ -20,24 +20,32 @@ Workers initiate authenticated **WSS** connections to Hub so Workers behind NAT/
 - Capability states use the closed enum `available | degraded | unavailable`.
 - Credential rotation (`rotate`) and revocation (`revoke`) close the Worker's active WSS session.
 
-## Worker approval and scheduling inventory
+## Worker Trust and Configuration Review
 
-The Hub stores one **Security & Trust** policy, `requireWorkerApproval` (default on). A settings write takes effect for subsequent Pair decisions and leaves existing approval decisions in place. Pairing and approval are serialized by the single SQLite writer.
+The Hub stores two **Security & Trust** policies, both default on. A settings write takes effect for subsequent decisions and leaves existing decisions in place. Pairing, approval, and configuration apply are serialized by the single SQLite writer.
 
 | Policy | Decision point | On | Off |
 | --- | --- | --- | --- |
 | `requireWorkerApproval` | Successful Pair | Pending until Admin approves | Approved immediately |
+| `requireConfigurationApply` | A reported configuration that differs from the applied one | New work waits until an Admin applies it | The changed report is applied in the same transaction |
 
-- A pending Worker can connect, send heartbeats, present inventory, and perform ordinary reads, but it **claims nothing**. Admin may approve or revoke it.
-- The Hub stores **one latest inventory** per Worker from `worker.hello` and schedules against it (eventual consistency). Slot matching uses the latest inventory the Hub holds.
-- The reviewable content is the advertised Slots, including enabled flags, roles, capabilities and their states, advisory capacity, and ordered Executor IDs. Executor order matters for default selection. Host observations and timestamps remain ordinary telemetry. Hub URL, process commands, arguments, timeouts and credentials stay local.
-- **Scheduling-change reload**: the Worker watches its local `worker.yaml` and validates a replacement before activating it. An invalid edit keeps the last valid runtime configuration and reports a local diagnostic. For a valid scheduling change the Worker reconnects its WSS session; the new `worker.hello` carries the new inventory, and the Hub stores it before sending `hub.welcome`, so every later wakeup and claim sees it. A telemetry-only edit changes no scheduling fact and requires no reconnect. A reload never writes `worker.yaml`, installs a Harness, or restarts one, and never strands a running execution.
+Admin-only `GET`/`PATCH /v1/settings/security-trust` reads or updates one or both booleans.
+
+- A pending Worker can connect, send heartbeats, present its configuration, and perform ordinary reads, but it **claims nothing**. Admin may approve or revoke it.
+- **Two snapshots per Worker**: the Hub keeps the **Reported Config** (latest received from `worker.hello`) and the **Applied Config** (what it schedules against). Each carries `configSha256`, the SHA-256 of its canonical reviewable content.
+- **Reviewable content**: Slots, enabled flags, roles, capabilities and their states, advisory capacity, and ordered Executor IDs and kinds. Executor order matters for default selection. Host observations and timestamps remain ordinary telemetry. Commands, arguments, timeouts, credentials, and the Hub URL stay local.
+- **Apply by content hash**: Admin-only `POST /v1/workers/{id}/config/apply` takes `{ configSha256 }` and applies the Reported Config only if its hash equals the supplied value, so a newer, unreviewed report can never be applied by mistake. A mismatch returns `409 InvalidTransition`; the response is `{ appliedConfigSha256 }`.
+- **Pending is derived**: a configuration is pending when the reported hash differs from the applied hash. Nothing extra is stored.
+- **Scheduling**: the Hub offers new work, and accepts a claim, only when the Worker is approved and its `reportedConfigSha256` equals its `appliedConfigSha256`.
+- **Re-pairing** a revoked Worker ID clears both snapshots. An Apply binds to content, so no counter, revision, or other ordering metadata exists.
+- **Scheduling-change reload**: the Worker watches its local `worker.yaml` and validates a replacement before activating it. An invalid edit keeps the last valid runtime configuration and reports a local diagnostic. For a valid scheduling change the Worker reconnects its WSS session; the new `worker.hello` carries the new inventory, and the Hub records it as the Reported Config before sending `hub.welcome`. Until it is applied, the Hub stops offering that Worker new work; in-flight work is unaffected. A telemetry-only edit changes no scheduling fact and requires no reconnect. A reload never writes `worker.yaml`, installs a Harness, or restarts one, and never strands a running execution.
+- Configuration changes arrive only by reconnect. There is no separate inventory frame or exchange, no pause-until-ack, and no revision number.
 
 ## Wakeup and Claim
 
-1. For a `queued` Task whose dependencies are all `finished`, the Hub selects one online, approved and unrevoked Worker with an enabled Slot that meets the Task's required capabilities. It sends `hub.wakeup { taskId, eligibleSlotIds }`. The first hint may honor `preferredWorkerId`. The bounded periodic scan rotates subsequent hints in Worker ID order while the Task remains queued. Rotation is held in memory.
+1. For a `queued` Task whose dependencies are all `finished`, the Hub selects one online, approved, unrevoked and configuration-applied Worker with an enabled Slot that meets the Task's required capabilities. It sends `hub.wakeup { taskId, eligibleSlotIds }`. The first hint may honor `preferredWorkerId`. The bounded periodic scan rotates subsequent hints in Worker ID order while the Task remains queued. Rotation is held in memory.
 2. The hint leaves the Task queued and creates neither a reservation nor a claim. The Worker selects one of the hinted Slots that is free locally and explicitly claims with the Task ID and Slot ID (`POST /v1/workers/claim`).
-3. Before committing the claim the Hub atomically rechecks approval, a live Worker connection, readiness, Slot eligibility, and claim uniqueness. Clearing the approval gate triggers a wakeup pass for queued Tasks. The Worker keeps an unanswered claim in memory and retries the same Task and Slot after reconnect. The Hub returns the same claimed Task to its original Worker and Slot.
+3. Before committing the claim the Hub atomically rechecks approval, configuration apply (`reportedConfigSha256 == appliedConfigSha256`), a live Worker connection, readiness, Slot eligibility, and claim uniqueness. Clearing the approval or apply gate triggers a wakeup pass for queued Tasks. The Worker keeps an unanswered claim in memory and retries the same Task and Slot after reconnect. The Hub returns the same claimed Task to its original Worker and Slot.
 4. The winning Worker durably registers `taskId` in its per-Task directory before invoking the Harness. A replay for a registered Task does not invoke the Harness again. If the Worker process itself is lost before registration, the Hub retains the claim and exposes the outstanding Task.
 
 Slot and Capability are hard constraints. `preferredWorkerId`, `preferredRole`, and `preferredExecutorId` are soft preferences that never block a claim.
@@ -130,7 +138,7 @@ Myrlet reads a Harness's own structured stdout to show what it did. This is a re
 - **Launch flags**: claude `-p --output-format stream-json --verbose`; codex `exec --json`; pi `-p --mode json`. stdin is `/dev/null` (in local captures codex errors and pi hangs otherwise). The Process executor is unchanged.
 - **Files, not pipes**: stdout is written to `events.jsonl` and stderr to `stderr.log` in the Task directory, so a Worker crash never breaks the Harness.
 - **Parsing**: The Worker tails `events.jsonl` (offset persisted in `task.json`, resumed after restart) and maps each Harness's events into `ToolCall { name, input, output, isError }` and `Summary { text }`. Capture is best-effort for display: no timestamps are recorded, start/end pairing is not strict, and unparsable lines are skipped. Sources: claude pairs `tool_use` and `tool_result` blocks and takes the final `result` event as the Summary; codex uses `item.started` / `item.completed` and the last `agent_message`; pi uses `tool_execution_start` / `tool_execution_end` and the last assistant message.
-- **Upload**: append-only with a Worker-assigned `seq` via `POST /v1/worker/tasks/{taskId}/activity`, idempotent by `(taskId, seq)`. The Worker uploads the Summary with the final flush and posts Finish after it.
+- **Upload**: append-only with a Worker-assigned `seq` via `POST /v1/worker/tasks/{taskId}/activity` (`{ toolCalls: [...], harnessSummary? }`), idempotent by `(taskId, seq)`. The Worker uploads the Harness Summary as `harnessSummary` with the final flush and posts Finish after it.
 - **Rules**: a Summary never replaces a Result (clients show the Result, else the Summary). Activity never changes Task status and is not a verdict.
 
 ## Worker Local State, Control Socket, and Shutdown

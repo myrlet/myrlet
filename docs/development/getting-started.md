@@ -53,18 +53,22 @@ cargo run -p myrlet-worker-daemon -- check-config
 cargo run -p myrlet-worker-daemon
 ```
 
-The Hub starts with the **Security & Trust** Worker-approval policy on, so a freshly paired
-Worker is `pending`. In the owner terminal, approve it:
+The Hub starts with both **Security & Trust** gates on, so a freshly paired Worker is `pending`
+and its configuration must be applied before it receives work. In the owner terminal, approve it,
+then apply the reported configuration by its content hash:
 
 ```bash
 export MYRLET_HUB_URL='http://127.0.0.1:4140'
 worker_id="$(cargo run --quiet -p myrlet-cli -- --json workers list | jq -er '.workers[0].workerId')"
 cargo run --quiet -p myrlet-cli -- --json workers approve "$worker_id"
+hash="$(cargo run --quiet -p myrlet-cli -- --json workers config show "$worker_id" | jq -er '.reportedConfigSha256')"
+cargo run --quiet -p myrlet-cli -- workers config apply "$worker_id" --config-sha256 "$hash"
 ```
 
 A later scheduling change to `worker.yaml` is picked up live: the Worker validates the new
-file, reconnects, and presents the new inventory in `worker.hello`; the Hub stores it before
-`hub.welcome`, so subsequent wakeups and claims see it.
+file, reconnects, and presents the new inventory in `worker.hello`; the Hub records it as the
+Reported Config before `hub.welcome`. Until its hash is applied, the Hub offers that Worker no
+new work, so repeat the `workers config apply` step with the new hash.
 
 ## 4. Submit a Task
 

@@ -49,7 +49,7 @@ myrlet --json workers show '<worker-id>'
 myrlet --json events watch
 ```
 
-`tasks show` includes `blockedBy` (the dependencies keeping a Task `held`), the claim, latest Progress, the latest result Markdown, the `summary`, and `toolCallCount`. Tool Call bodies are read separately with `GET /v1/tasks/{id}/tool-calls?after=<seq>&limit=<n>` for the Task you claimed or, as Owner/Admin, any Task.
+`tasks show` includes `blockedBy` (the dependencies keeping a Task `held`), the claim, latest Progress, the latest result Markdown, the `harnessSummary`, and `toolCallCount`. Tool Call bodies are read separately with `GET /v1/tasks/{id}/tool-calls?after=<seq>&limit=<n>` for the Task you claimed or, as Owner/Admin, any Task.
 
 ## Task Ownership
 
@@ -59,18 +59,20 @@ An owner-tier Worker takes ownership with `POST /v1/tasks/{id}/owner` (via the H
 
 ## Worker Trust
 
-A freshly paired Worker is `pending` by default: it can connect, present inventory, and read, but claims nothing until an Admin approves it.
+Two trust gates default on with the Hub: `requireWorkerApproval` and `requireConfigurationApply`. A freshly paired Worker is `pending` and claims nothing until an Admin approves it and applies its reported configuration by hash.
 
 ```bash
-myrlet --json workers list                              # tier and approval
+myrlet --json workers list                              # tier, approval, configuration state
 myrlet --json workers show '<worker-id>'                # same detail for one Worker (Owner or Admin)
 myrlet --json workers approve '<worker-id>'
+myrlet --json workers config show '<worker-id>'         # reported/applied snapshots and hashes
+myrlet workers config apply '<worker-id>' --config-sha256 '<hash>'
 myrlet --json workers permission set '<worker-id>' --tier owner   # Admin; promote or demote
 ```
 
-A Worker can never change its own tier; only an Admin can promote it to `owner` or demote it back. A scheduling change to `worker.yaml` reconnects the Worker and its new inventory is stored before `hub.welcome`.
+`workers config apply` succeeds only when the hash matches the current Reported Config; a newer, unreviewed report returns `409 InvalidTransition`. A Worker can never change its own tier; only an Admin can promote it to `owner` or demote it back. A scheduling change to `worker.yaml` reconnects the Worker and its new Reported Config is recorded before `hub.welcome`, but no new work is offered until that hash is applied.
 
-To automate approval for a trusted fleet, an Admin may change the Hub policy; it only affects later Pair decisions:
+To automate approval for a trusted fleet, an Admin may change the Hub policies; they only affect later decisions:
 
 ```bash
 myrlet --json policy show
