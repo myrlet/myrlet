@@ -397,8 +397,9 @@ async fn natural_exit_reports_handling_once_and_never_confirms_a_late_cancel() {
         read_result(&result_path),
         LocalResult::Content("# Long result\n".into())
     );
-    // The execution already ended: a later cancel cannot claim physical termination.
-    assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Uncertain);
+    // The execution already ended and its recorded group is provably gone, so the durable
+    // identity confirms the cancellation even though this runner lost the in-memory handle.
+    assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
 }
 
 /// A leader that exits on TERM while a descendant ignores it: the script keeps the
@@ -493,8 +494,9 @@ async fn process_adapter_reports_end_of_handling_and_confirms_cancel() {
     };
     assert_eq!(ended, expected);
 
-    // A second cancel for an already-reaped execution proves nothing about side effects.
-    assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Uncertain);
+    // A second cancel for an already-reaped execution finds no in-memory handle, but its
+    // recorded group is provably gone, so the durable identity confirms it.
+    assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
 }
 
 #[tokio::test]

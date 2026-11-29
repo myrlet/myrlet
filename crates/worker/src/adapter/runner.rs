@@ -15,8 +15,11 @@ use tokio::sync::oneshot;
 
 use super::{AdapterError, HandlingEnded, SpawnSpec};
 use crate::process_group::{
-    configure_process_group, terminate_process_group, CANCEL_ACK_BOUND, CANCEL_GRACE,
+    configure_process_group, terminate_process_group, ProcessIdentity, CANCEL_ACK_BOUND,
+    CANCEL_GRACE,
 };
+#[cfg(unix)]
+use crate::process_group::{probe_identity, terminate_foreign_group, Probe};
 
 /// Cancellation rendezvous for one running execution. The exiting task owns the child
 /// process; this handle only asks it to stop and reports what it observed.
@@ -74,6 +77,9 @@ impl ProcessRunner {
         // Captured while the child is unreaped: its PID stays allocated, so this is the
         // group ID of exactly this execution and cannot have been reused by another one.
         let pgid = child.id();
+        // The boot ID, group ID, and leader start time make the reference durable: a
+        // restarted Worker can prove or disprove that this group is still its execution.
+        let identity = pgid.and_then(ProcessIdentity::capture);
         if let Some(text) = spec.stdin_prompt {
             let Some(mut stdin) = child.stdin.take() else {
                 let _ = child.start_kill();
@@ -89,7 +95,12 @@ impl ProcessRunner {
             });
         }
 
-        let execution_ref = ExecutionRef::new(format!("exec_{}", uuid::Uuid::new_v4().simple()));
+        // Without a captured identity the reference cannot be resolved after a restart, so
+        // it keeps the opaque generated form and only this process can ever cancel it.
+        let execution_ref = ExecutionRef::new(identity.as_ref().map_or_else(
+            || format!("exec_{}", uuid::Uuid::new_v4().simple()),
+            ProcessIdentity::encode,
+        ));
         let (request, cancel_rx) = oneshot::channel();
         let (confirmed_tx, confirmed) = oneshot::channel();
         self.active
@@ -160,6 +171,10 @@ impl ProcessRunner {
     /// Cancel one execution: `Confirmed` only when the whole original process group was
     /// observed to disappear, else `Uncertain`, because a missing handle or a merely
     /// delivered signal proves nothing about side effects.
+    ///
+    /// A reference that is not in this process's map belongs to an execution started
+    /// before a restart. Its encoded identity is probed first; only a proven live group is
+    /// signalled, and only its observed disappearance is confirmed.
     pub async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState {
         let handle = self
             .active
@@ -167,7 +182,7 @@ impl ProcessRunner {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(execution_ref);
         let Some(handle) = handle else {
-            return CancelState::Uncertain;
+            return cancel_foreign_execution(execution_ref).await;
         };
         if handle.request.send(()).is_err() {
             return CancelState::Uncertain; // handling already ended before the request
@@ -176,6 +191,33 @@ impl ProcessRunner {
             Ok(Ok(true)) => CancelState::Confirmed,
             _ => CancelState::Uncertain,
         }
+    }
+}
+
+/// Cancel an execution this process did not spawn, proving identity before any signal.
+async fn cancel_foreign_execution(execution_ref: &ExecutionRef) -> CancelState {
+    #[cfg(unix)]
+    {
+        let Some(identity) = ProcessIdentity::parse(execution_ref.as_str()) else {
+            return CancelState::Uncertain;
+        };
+        match probe_identity(&identity) {
+            Probe::Gone => CancelState::Confirmed,
+            // Only a proven live group is signalled, and only its observed disappearance
+            // confirms the cancel.
+            Probe::Alive if terminate_foreign_group(&identity).await => {
+                match probe_identity(&identity) {
+                    Probe::Gone => CancelState::Confirmed,
+                    _ => CancelState::Uncertain,
+                }
+            }
+            _ => CancelState::Uncertain,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = execution_ref;
+        CancelState::Uncertain
     }
 }
 
