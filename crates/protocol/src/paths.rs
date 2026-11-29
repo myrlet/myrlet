@@ -101,12 +101,16 @@ impl MyrletHome {
         hub_credentials => "hub"."credentials.json";
         /// `hub/hub.sqlite` (mode `0600`).
         hub_database => "hub"."hub.sqlite";
+        /// `hub/hub.lock` (mode `0600`).
+        hub_lock => "hub"."hub.lock";
         /// `worker/`.
         worker_dir => "worker";
         /// `worker/worker.yaml`.
         worker_config => "worker"."worker.yaml";
         /// `worker/credentials.json` (mode `0600`).
         worker_credentials => "worker"."credentials.json";
+        /// `worker/worker.lock` (mode `0600`).
+        worker_lock => "worker"."worker.lock";
         /// `worker/state/`.
         worker_state_dir => "worker"."state";
         /// `worker/progress/`.
