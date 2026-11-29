@@ -23,7 +23,7 @@ Pre-release formats carry **no backward-compatibility obligation**. Change canon
 | Document | Owns |
 | --- | --- |
 | [Task model](task-model.md) | 5-state Task lifecycle, 5-level Task Tree, sibling dependencies, minimal `TaskDefinition`, submission & readiness, pending edits, Task Bundle import, copy/retry |
-| [Authorization and Worker trust](authorization.md) | Principals and three permission tiers, Task ownership and per-Task authority, Task read visibility, Worker/Agent observability, pairing and credentials, Worker approval and configuration review |
+| [Authorization and Worker trust](authorization.md) | Principals and three permission tiers, Task ownership and per-Task authority, Task read visibility, Worker/Agent observability, pairing and credentials, Worker approval, the capability list |
 | [Security](security.md) | Mandatory WSS TLS verification, filesystem permission and path safety, untrusted-input handling, secrets, explicit no-sandbox Harness boundary |
 | [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the 9-frame matrix, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, control socket and shutdown |
 | [Harness integration](harness-integration.md) | Non-invasive adapter principles, the 2-method adapter contract, executors, startup prompt, Progress file, Result file, `done`, activity capture, reporting convergence |
@@ -47,7 +47,8 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Task read visibility and one-hop related summaries | [Authorization — Task read visibility](authorization.md#task-read-visibility) |
 | Worker and Agent observability | [Authorization — Worker and Agent observability](authorization.md#worker-and-agent-observability) |
 | Pairing codes, credentials, rotation, revocation | [Authorization — Pairing and Worker credentials](authorization.md#pairing-and-worker-credentials) |
-| Worker approval, configuration review, apply-by-hash, re-pairing | [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review) |
+| Worker approval, inventory reporting, re-pairing | [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval) |
+| Capability list (Admin-managed `capabilities` names) | [Authorization — Capability list](authorization.md#capability-list) |
 | WSS TLS verification, filesystem and path safety, untrusted input, no-sandbox boundary | [Security](security.md) |
 | Worker topology, enrollment flow, WSS transport and frames | [Worker protocol](worker-protocol.md) |
 | Current connection | [Worker protocol — Current connection](worker-protocol.md#current-connection) |
@@ -98,7 +99,7 @@ Harness Session, Thread, and Workspace identifiers are **Harness-private** and a
 - **Harness** — the external execution runtime (Claude Code, Codex, Pi, or a plain Process) that owns its own installation, config, credentials, Sessions, and Workspaces.
 - **Owner** — the stored owner recorded on a Task as `ownerWorkerId`; it confers authority only while it is an unrevoked, owner-tier effective owner, and authority inherits from an effectively owned Task down to its subtree. `ownerWorkerId` is a Hub-generated field.
 - **Claim** — the committed assignment of one `queued` Task to one Worker and Slot, recorded on the Task when it moves to `dispatched`.
-- **Reported Config / Applied Config** — the two per-Worker configuration snapshots the Hub keeps, each bound to a `configSha256`; configuration is pending when the hashes differ.
+- **Capability** — an Admin-listed name for an environment constraint a Harness cannot remove by itself (container/VM support, hardware, network reachability, host access, or a platform such as `xcode`); a Task may require one and a Worker may report it. Owned by [Authorization — Capability list](authorization.md#capability-list).
 - **Progress** — an optional bounded latest-value JSON status written by the Harness; its first accepted report is execution-start evidence.
 - **Result** — an optional latest-value Markdown text written by the Harness and reconciled to the Hub by the claiming Worker.
 - **Activity / Tool Call / harnessSummary** — best-effort capture of the Harness's own structured stdout: individual Tool Calls plus the final Summary, uploaded as `harnessSummary`.
@@ -127,7 +128,7 @@ To prevent over-engineering in `0.1.0`, the following are explicitly **excluded*
 
 - Arbitrary configurable RBAC, custom permission scopes, multi-tenant isolation, explicit Task Assignment records / grant tokens, and per-Agent credentials. V1 uses only fixed `worker` / `owner` / `admin` tiers, Task ownership by an owner-tier Worker (authority inheriting down the tree), and one-hop related-Task visibility.
 - Multi-stage credential issuance, per-Task or per-claim approval, approval workflows, Hub self-service configuration history or rollback, deterministic credential seed derivation, and proxy `X-Forwarded-For` rate limiters.
-- Scope Category Catalog API/table, Task `priority` scheduling or validation ceremony, Human Inbox, and Owner notification delivery.
+- A Task category catalog (the "Scope Category Catalog API/table" for Task `category`), Task `priority` scheduling or validation ceremony, Human Inbox, and Owner notification delivery.
 - `GET /v1/work`, `GET /v1/history`, `POST /v1/matches/preview`, `POST /v1/task-bundles/preview`, Queue Intent stale reauthorization, and SHA-256 view-fingerprint / signed pagination cursors.
 - A general `dispatch` operation, Hub-side offer/accept/release handoff states, refusal codes, candidate polling loops, hidden scheduling scores, automatic fallback, and capability relaxation.
 - Result revision counters, Result history, multi-writer conflict resolution, content CAS, and separate "missing" vs "clear" business states.

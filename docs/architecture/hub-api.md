@@ -88,9 +88,10 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. |
 | `GET /v1/tasks/{id}/tool-calls?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated by `seq`. |
 | `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`). Worker credentials do not receive the global event stream. A Worker stream is revalidated against its original credential before it emits: once before replay, on each trust signal for its Worker, and on a 60-second safety tick that runs throughout the stream — replay included. Demotion, revocation, or rotation ends it without emitting a later protected event. Termination is not atomic: frames already written to the transport are delivered data, so the guarantee covers events not yet emitted. The revalidation rule is owned by [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). |
-| `GET /v1/workers` | Owner/Admin. Owner receives operational status, scheduling-relevant inventory (`slots`, `capabilities`, `executorKinds`), the Worker `name` and `roles`, and `reportedConfigSha256` / `appliedConfigSha256`; Admin additionally receives administration-only fields. |
-| `GET /v1/workers/{id}` | Owner/Admin. Owner receives Worker status, the reported and applied configuration hashes, scheduling inventory and reported Agent runtime observations; Admin receives the full administrative view. |
-| `GET /v1/settings/security-trust` | Admin only. Read the Hub-wide trust policies: `requireWorkerApproval` and `requireConfigurationApply`. Their semantics are owned by [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review). |
+| `GET /v1/workers` | Owner/Admin. Owner receives operational status, scheduling-relevant inventory (`slots`, `capabilities`, `executorKinds`), the derived `unknownCapabilities` list, and the Worker `name` and `roles`; Admin additionally receives administration-only fields. |
+| `GET /v1/workers/{id}` | Owner/Admin. Owner receives Worker status, scheduling inventory (with derived `unknownCapabilities`), Hub-stored `name` and `roles`, and reported Agent runtime observations; Admin receives the full administrative view. |
+| `GET /v1/settings/security-trust` | Admin only. Read the Hub-wide trust policy `requireWorkerApproval`. Its semantics are owned by [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval). |
+| `GET /v1/capabilities` | Any authenticated tier. Returns `[{ name, description }]`. See [Authorization — Capability list](authorization.md#capability-list). |
 
 ### Task Coordination (Owner-tier Worker credential or Admin, subject to Task ownership)
 
@@ -113,9 +114,10 @@ This tier exposes the Task coordination operations already defined by the V1 Tas
 | `POST /v1/workers/{id}/rotate` | Rotate a Worker's bearer credential (closes its active WSS session and preserves its permission tier). |
 | `POST /v1/workers/{id}/revoke` | Revoke a Worker's credential and disconnect its active WSS session. |
 | `PATCH /v1/workers/{id}` | Update any present `permissionTier` (`"worker" | "owner"`), display `name`, or `roles`, and return the stored values. Admin-only; the `admin` tier cannot be assigned to a Worker. Each change appends one `worker.updated { workerId, changedFields }` event. |
-| `PATCH /v1/settings/security-trust` | Admin updates the `requireWorkerApproval` and/or `requireConfigurationApply` booleans and receives the stored values. |
+| `PATCH /v1/settings/security-trust` | Admin updates the `requireWorkerApproval` boolean and receives the stored value. |
 | `POST /v1/workers/{id}/approve` | Approve a pending Worker. Repeating approval for an approved Worker succeeds. A revoked Worker requires a new Pair. |
-| `POST /v1/workers/{id}/config/apply` | Apply a Worker's Reported Config (`{ configSha256 } -> { appliedConfigSha256 }`) when its hash matches. A mismatch returns `409 InvalidTransition`. Semantics are owned by [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review). |
+| `POST /v1/capabilities` | Add a capability `{ name, description }`; a duplicate name returns `409`. Admin-only. See [Authorization — Capability list](authorization.md#capability-list). |
+| `DELETE /v1/capabilities/{name}` | Remove a capability; returns `409` while any non-terminal Task's `requiredCapabilities` contains it. Admin-only. See [Authorization — Capability list](authorization.md#capability-list). |
 
 ### Worker Control & Reporting (Worker credential: `worker` or `owner` tier)
 
@@ -131,16 +133,6 @@ This tier exposes the Task coordination operations already defined by the V1 Tas
 
 The Admin principal is not accepted on Worker Control & Reporting routes.
 
-## Worker Configuration Apply (wire shape)
-
-`POST /v1/workers/{id}/config/apply` (Admin only)
-
-```json
-{ "configSha256": "<hash of the Reported Config>" }
-```
-
-Returns `{ appliedConfigSha256 }`; a hash mismatch returns `409 InvalidTransition`. The reviewable content, apply-by-hash rule, derived pending state, and the `requireConfigurationApply` behavior are owned by [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review).
-
 ## Claiming a Task
 
 `POST /v1/workers/claim`
@@ -150,7 +142,7 @@ Returns `{ appliedConfigSha256 }`; a hash mismatch returns `409 InvalidTransitio
 ```
 
 - The Worker credential identifies the claimant, and the request must carry the current connection token (`Myrlet-Connection-Id`); a missing or superseded token returns `409 StaleWrite`. See [Worker protocol — Current Connection](worker-protocol.md#current-connection).
-- The Hub also requires Worker approval and, when `requireConfigurationApply` is on, an applied configuration: `reportedConfigSha256` must equal `appliedConfigSha256`. In the same transaction it rechecks: Task `queued` with every dependency `finished`, no existing claim for the Task, `slotId` within `slot-1`…`slot-N` (from the latest reported inventory), every `requiredCapabilities` entry present in the applied Worker capabilities, and any requested `executorKind` configured on the Worker (from the latest reported inventory).
+- The Hub also requires Worker approval. In the same transaction it rechecks: Task `queued` with every dependency `finished`, no existing claim for the Task, `slotId` within `slot-1`…`slot-N` (from the latest reported inventory), every `requiredCapabilities` entry present in the Worker's reported capabilities, and any requested `executorKind` configured on the Worker (from the latest reported inventory).
 - If `executorKind` is omitted the Hub resolves the Task's `preferredExecutorKind` when configured, else the Worker's first configured kind; a preference never blocks a claim.
 - The claim is committed by writing the claim fields onto the Task and moving it to `dispatched`. The unique claim index means exactly one racing claim wins; a loser receives `409 InvalidTransition` / `409 AlreadyClaimed`.
 - Replaying the claim for a Task already claimed by the same Worker and Slot returns the existing Task. A different Worker or Slot cannot recover that claim.
@@ -224,20 +216,20 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
 `GET /v1/snapshot` builds a consistent read from Hub SQLite and in-memory Worker connection state without calling Workers synchronously. It returns:
 
 - `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAt`, `eventCursor`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Configuration](configuration.md#fixed-constants));
-- connected/disconnected Workers with approval status, configuration-apply status, permission tier, and observation timestamps. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
+- connected/disconnected Workers with approval status, permission tier, scheduling inventory (including the derived `unknownCapabilities` list), and observation timestamps. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
 - Task summaries (status, hierarchy, `dependencies`, `blockedBy`, claim summary, latest `ProgressView`, and `toolCallCount`). Summaries never carry Tool Call bodies or the Summary (`harnessSummary`) text.
 
 Snapshot is purely observational and never reserves capacity.
 
 ## Worker Detail
 
-`GET /v1/workers/{id}` is the Hub's authoritative administrative view of one Worker. Alongside the Snapshot fields it returns the Worker's reported inventory (`slots`, `capabilities`, `executorKinds`), its Hub-stored `name` and `roles`, its Reported and Applied Config snapshots with `reportedConfigSha256` and `appliedConfigSha256`, and its claimable Task IDs. Owner and Admin views are differentiated: Owner sees operational status and scheduling-relevant inventory plus the reported/applied hashes, while Admin additionally sees administration-only fields.
+`GET /v1/workers/{id}` is the Hub's authoritative administrative view of one Worker. Alongside the Snapshot fields it returns the Worker's reported inventory (`slots`, `capabilities`, `executorKinds`) with its derived `unknownCapabilities`, its Hub-stored `name` and `roles`, and its claimable Task IDs. Owner and Admin views are differentiated: Owner sees operational status and scheduling-relevant inventory, while Admin additionally sees administration-only fields.
 
 ## Event Log and SSE
 
 Hub writes one row to a single append-only `hub_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind, payload_json, created_at_ms)` table inside each committed state-transition transaction, then immediately publishes the event to an in-process `broadcast` channel after commit. There is no separate multi-table polling Outbox worker.
 
-- Kinds include Task lifecycle transitions, `task.result`, `task.activity`, `task.owner_changed`, and Worker trust changes including `worker.inventory_reported`, `worker.config_applied`, and `worker.updated` (Admin change to `permissionTier`, display `name`, or `roles`).
+- Kinds include Task lifecycle transitions, `task.result`, `task.activity`, `task.owner_changed`, `capability.changed { name, removed }`, and Worker trust changes including `worker.inventory_reported` and `worker.updated` (Admin change to `permissionTier`, display `name`, or `roles`).
 - `task.owner_changed` payload: `{ taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }`. It is written on every takeover. The fixed retention window and the single stored owner make this a bounded record, not a permanent audit trail.
 - SSE frames are **invalidation hints**, not authoritative state. Clients refresh Snapshot or Task detail when needed.
 - Clients reconnect with `Last-Event-ID` (or `?cursor=<seq>`). Hub backfills from `hub_events` up to the fixed retention window of 10,000 events (see [Configuration](configuration.md#fixed-constants)); if the cursor falls behind retention, Hub fails closed with `410 CursorExpired` so the client reloads `GET /v1/snapshot`.

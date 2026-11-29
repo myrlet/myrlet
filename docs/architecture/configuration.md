@@ -14,12 +14,10 @@ Hub configuration is YAML at `$MYRLET_HOME/hub/hub.yaml` and accepts only `bindA
 - `hubCaFile` — optional extra CA bundle for mandatory `wss://` TLS verification.
 - `shutdownTimeoutMs` — optional drain bound on `SIGTERM` / `SIGINT` (default 30 s).
 - `slots` — Slot count, `0..=256` (default `0`, so a Worker with no Slots never claims). The Worker derives the Slot IDs `slot-1` … `slot-N`; `slotId` stays on the wire and on the Task.
-- `capabilities` — Worker-level capability names, as a list of plain names with no state.
+- `capabilities` — a list of Worker-level capability names, chosen from the Hub's [Capability list](authorization.md#capability-list); at most 16 per Worker. Myrlet never installs or probes them.
 - `executors` — ordered adapters, each a `kind` (`claude`, `codex`, `pi`, or `process`) plus an optional local `path` (default: resolve the kind's binary from `PATH`). Only `process` takes `args`. The first Executor is the default; each kind appears at most once. There is no Executor `id` and no Executor timeout: the only execution timeout is the Task's `execution.timeoutSeconds`. At least one Executor is required when `slots > 0`.
 
-The Worker identity `workerId` is not configured in YAML: it is Hub-assigned at pairing and stored in `worker/credentials.json` (see [Worker protocol](worker-protocol.md#worker-topology-enrollment-and-inventory)). The Worker display `name` and its `roles` are Hub-stored Worker attributes set by Admin, not `worker.yaml` fields (see [Storage](storage.md) and [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review)).
-
-`hub`, `hubCaFile`, `shutdownTimeoutMs`, `slots`, Executor kinds, and Executor `path` / `args` are never hashed. Only `capabilities` forms the reviewable content (`configSha256`), owned by [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review).
+The Worker identity `workerId` is not configured in YAML: it is Hub-assigned at pairing and stored in `worker/credentials.json` (see [Worker protocol](worker-protocol.md#worker-topology-enrollment-and-inventory)). The Worker display `name` and its `roles` are Hub-stored Worker attributes set by Admin, not `worker.yaml` fields (see [Storage](storage.md) and [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval)). `hub`, `hubCaFile`, `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never reported.
 
 Example:
 
@@ -56,6 +54,8 @@ These bounds are fixed and are not configurable.
 | --- | --- | --- |
 | Task Tree depth | 5 levels including the Root (`depth` 1..=5) | Maximum hierarchy depth. |
 | Task category | 64 chars (default `"general"`) | Free ASCII token, retrieval/filter only. |
+| Capability name | `[a-z0-9][a-z0-9-]*`, ≤ 32 chars | Capability name format. |
+| Capabilities per Worker | 16 | Maximum capabilities a Worker may report. |
 | Bundle size | 100 Tasks | Maximum Tasks in one atomic import. |
 | Related-summary page | 200 summaries | One-hop related-Task page, ordered by `(createdAtMs, id)`. |
 | WSS frame size | 512 KiB | Maximum size of one WSS frame. |

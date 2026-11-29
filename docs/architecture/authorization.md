@@ -61,6 +61,7 @@ The Admin principal can perform all global Task reads and every Task coordinatio
 - Issue, rotate, and revoke Worker credentials.
 - Set a Worker's permission tier to `worker` or `owner`, and set its display `name` and `roles`, through `PATCH /v1/workers/{id}`.
 - Read Worker-reported scheduling inventory; this does not write to the Worker's local `worker.yaml` or manage Harness configuration.
+- Manage the [Capability list](#capability-list): add, list, and remove capabilities.
 - Modify Hub and system configuration, including security-related settings.
 
 Admin remains a distinct principal and cannot impersonate a Worker for Worker-originated execution operations.
@@ -103,32 +104,35 @@ Myrlet can expose only runtime information actually reported by the Worker. The 
 - Redeeming a valid code via `POST /v1/pair` immediately issues a Worker bearer credential bound to `(hubId, workerId)` and consumes the code. A newly paired Worker starts at `permissionTier: worker`.
 - Only Admin may change the server-stored Worker permission tier to `worker` or `owner`; a Worker cannot elevate itself through pairing, inventory, or API payloads.
 - Credential rotation invalidates the previous credential immediately and closes active WSS sessions while preserving the Worker's permission tier.
-- Re-pairing a revoked Worker starts a fresh trust decision, resets its permission tier to `worker`, and clears both configuration snapshots; an Admin must explicitly promote it again if needed.
+- Re-pairing a revoked Worker starts a fresh trust decision, resets its permission tier to `worker`, and clears its stored inventory; an Admin must explicitly promote it again if needed.
 - Worker stores its binding atomically in `worker/credentials.json` with mode `0600` (POSIX) or equivalent owner-only ACL. Missing or corrupt credential files fail closed rather than silently generating a new identity.
 - Revocation removes trust and disconnects the Worker. Token and pairing-code plaintext must never appear in Task data, logs, code, or release artifacts.
 
-## Worker Trust and Configuration Review
+## Worker Trust and Approval
 
-Two Admin-controlled **Security & Trust** gates default on and are managed through Admin-only `GET`/`PATCH /v1/settings/security-trust`:
+One Admin-controlled **Security & Trust** gate defaults on and is managed through Admin-only `GET`/`PATCH /v1/settings/security-trust`:
 
 - `requireWorkerApproval`: a newly paired Worker is `pending` and claims nothing until an Admin approves it.
-- `requireConfigurationApply`: a reported configuration that differs from the applied one blocks new work until an Admin applies it.
 
-A settings write takes effect for subsequent decisions and leaves existing decisions in place. Pairing, approval, and configuration apply are serialized by the single SQLite writer.
+A settings write takes effect for subsequent decisions and leaves existing decisions in place. Pairing and approval are serialized by the single SQLite writer.
 
 | Policy | Decision point | On | Off |
 | --- | --- | --- | --- |
 | `requireWorkerApproval` | Successful Pair | Pending until Admin approves | Approved immediately |
-| `requireConfigurationApply` | A reported configuration that differs from the applied one | New work waits until an Admin applies it | The changed report is applied in the same transaction |
 
-Admin-only `GET`/`PATCH /v1/settings/security-trust` reads or updates one or both booleans.
-
-- A pending Worker can connect, send heartbeats, present its configuration, and perform ordinary reads, but it **claims nothing**. Admin may approve or revoke it.
-- **Two snapshots per Worker**: the Hub keeps the **Reported Config** (latest received from `worker.hello`) and the **Applied Config** (what it schedules capabilities against). Each carries `configSha256`, the SHA-256 of its canonical reviewable content.
-- **Reviewable content**: `capabilities` only. Every other reported fact — `slots` and ordered Executor kinds — is inventory that takes effect immediately with no Apply. The Worker `name` and `roles` are Hub-stored attributes set by Admin through `PATCH /v1/workers/{id}`; they take effect immediately, are never sent to the Worker, and are outside the configuration review. `name` is an optional display name (at most 64 characters, not unique) and is never used for identity, authorization, or routing; readers show `workerId` when it is absent. `roles` feeds only the soft `preferredRole` match. Host observations and timestamps remain ordinary telemetry. Executor `path` / `args`, `hub`, `hubCaFile`, `shutdownTimeoutMs`, and credentials stay local and are never reported.
-- **Apply by content hash**: Admin-only `POST /v1/workers/{id}/config/apply` takes `{ configSha256 }` and applies the Reported Config only if its hash equals the supplied value, so a newer, unreviewed report can never be applied by mistake. A mismatch returns `409 InvalidTransition`; the response is `{ appliedConfigSha256 }`. Applies the Worker's current Reported Config as its Applied Config, and from then on the Hub schedules against it.
-- **Pending is derived**: a configuration is pending when the reported hash differs from the applied hash; `reportedConfigSha256 != appliedConfigSha256`. Nothing extra is stored. Only a `capabilities` change moves that hash and pauses new work; a `slots` or Executor-kind change on reconnect updates the reported inventory without creating a pending review or pausing scheduling. The Hub offers work and accepts a claim only when both gates pass.
-- **Apply off**: with `requireConfigurationApply` off, a changed report is applied in the same transaction as it arrives; the route remains available.
-- **Scheduling**: the Hub offers new work, and accepts a claim, only when the Worker is approved and its `reportedConfigSha256` equals its `appliedConfigSha256`. It reads `capabilities` from the Applied Config, `slots` and Executor kinds from the latest reported inventory, and `roles` from the Hub-stored Worker attribute.
-- **Re-pairing** a revoked Worker ID clears both snapshots. An Apply binds to content, so no counter, revision, or other ordering metadata exists.
+- A pending Worker can connect, send heartbeats, report its inventory, and perform ordinary reads, but it **claims nothing**. Admin may approve or revoke it.
+- **Inventory is latest-only**: the Hub stores only the Worker's latest reported inventory from `worker.hello`. A `worker.yaml` change takes effect as soon as the Worker reconnects and reports it; the Hub schedules against that latest report. The Worker `name` and `roles` are Hub-stored attributes set by Admin through `PATCH /v1/workers/{id}` and are never sent to the Worker. `name` is an optional display name (at most 64 characters, not unique) and is never used for identity, authorization, or routing; readers show `workerId` when it is absent. `roles` feeds only the soft `preferredRole` match.
+- **Scheduling**: the Hub offers new work, and accepts a claim, only when the Worker is approved. It reads the Worker's `capabilities`, `slots`, and Executor kinds from the latest reported inventory, and `roles` from the Hub-stored Worker attribute.
+- **Re-pairing** a revoked Worker ID clears its stored inventory.
 - Configuration changes arrive only by reconnect. There is no separate inventory frame or exchange, no pause-until-ack, and no revision number.
+
+## Capability List
+
+Capabilities are Admin-managed Hub data that name environment constraints a Worker provides and a Task may require. The Hub keeps one table `capabilities(name, description, created_at_ms)`.
+
+- **Name**: `[a-z0-9][a-z0-9-]*`, at most 32 characters. **Description**: at most 256 characters; it states what the capability means and how an operator can verify it. Myrlet never executes a description.
+- **Meaning**: a capability names an environment constraint a Harness cannot remove by itself — container or virtualization support, hardware, network reachability, access granted to the host, or a platform such as `xcode`. Software a Harness can install itself (language toolchains, packages, CLIs, versions) is not a capability.
+- **Routes**: `GET /v1/capabilities` returns `[{ name, description }]` to any authenticated tier; `POST /v1/capabilities` `{ name, description }` is Admin-only and returns `409` for a duplicate; `DELETE /v1/capabilities/{name}` is Admin-only and returns `409` while any non-terminal Task's `requiredCapabilities` contains it. Each change emits one `capability.changed { name, removed }` event.
+- **Task side**: Task create, update, and Bundle import reject any `requiredCapabilities` entry not in the list (`400 InvalidInput`).
+- **Worker side**: `worker.yaml` `capabilities` must be chosen from the list, at most 16 per Worker. The Hub accepts a reported inventory as-is and never rejects the connection, pauses scheduling, or blocks the Worker over an unrecognized name. Worker reads (`GET /v1/workers`, `GET /v1/workers/{id}`, and Snapshot Worker entries) expose a derived `unknownCapabilities` list of reported names not in the list, computed on read and never stored. An unknown name can never match a Task because Task names must come from the list.
+- Removing a capability edits no Task and no `worker.yaml`; a Worker that still reports it shows it in `unknownCapabilities`.

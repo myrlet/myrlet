@@ -52,13 +52,14 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `task_deps` | Sibling dependency edges. |
 | `task_progress` | One latest Progress row per Task (`task_id`, `observedAtMs`, `text`, `firstAcceptedAtMs`). |
 | `task_tool_calls` | Append-only Tool Calls (`task_id`, `seq`, `name`, `input`, `output`, `is_error`). |
-| `workers` | Server-controlled `permissionTier` (`worker` or `owner`), Admin-set display `name` and `roles`, approval, revoked state, both configuration snapshots (`reported_config_json` + `reported_config_sha256`, `applied_config_json` + `applied_config_sha256`), token hash, and last-seen. |
-| `hub_settings` | Singleton row with `require_worker_approval`, `require_configuration_apply`, and `hub_id`. |
+| `workers` | Server-controlled `permissionTier` (`worker` or `owner`), Admin-set display `name` and `roles`, approval, revoked state, `inventory_json` (latest `worker.hello` inventory), token hash, and last-seen. |
+| `capabilities` | Hub-maintained capability list (`name`, `description`, `created_at_ms`). |
+| `hub_settings` | Singleton row with `require_worker_approval` and `hub_id`. |
 | `enrollment_codes` | Short-lived one-time pairing codes. |
 | `hub_events` | Append-only `seq`, `kind`, `payload_json`, `created_at_ms` event log. |
 | `idempotency_keys` | Replayed submit/import/coordination requests. |
 
-The `workers` row holds the server-controlled `permissionTier` (`worker` or `owner`), the Admin-set display `name` and `roles`, approval, and the Reported/Applied Config snapshots with their SHA-256 hashes. New pairing defaults to `worker`; only Admin can change the tier, `name`, or `roles`. Trust decisions, configuration applies, Admin updates, and their associated Pair or tier change are serialized by the existing SQLite writer. Pending configuration is derived from a reported/applied hash mismatch and is never stored. The authority rules for these facts live in [Authorization](authorization.md).
+The `workers` row holds the server-controlled `permissionTier` (`worker` or `owner`), the Admin-set display `name` and `roles`, approval, and `inventory_json`, the Worker's latest reported `worker.hello` inventory. New pairing defaults to `worker`; only Admin can change the tier, `name`, or `roles`. Trust decisions, inventory reports, Admin updates, and their associated Pair or tier change are serialized by the existing SQLite writer. The `capabilities` table is owned by [Authorization — Capability list](authorization.md#capability-list). The authority rules for these facts live in [Authorization](authorization.md).
 
 ## Worker Per-Task Directory and `task.json`
 
