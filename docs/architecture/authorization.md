@@ -20,7 +20,7 @@ Rules:
 - Hub stores only **SHA-256 verifiers** (never plaintext Worker tokens or pairing codes) and compares verifiers in constant time.
 - Authentication runs **before** request bodies are buffered or parsed (`401` on missing, invalid, or revoked credentials).
 - Credentials in URL query parameters are forbidden.
-- Worker credentials with either `worker` or `owner` tier may use Worker-bound WSS, claim, Progress, Result, Finish, and Activity operations for Tasks they claimed.
+- Any approved Worker credential, at either the `worker` or `owner` tier, may use Worker-bound WSS and claim an eligible `queued` Task. Progress, Result, Finish, and Activity are limited to Tasks that Worker claimed.
 - Owner-tier credentials additionally authorize global Task reads and Task coordination writes subject to Task ownership, plus Worker/Agent observability, but never Worker administration.
 - Admin credentials authorize global reads, Task coordination, and system administration. They **cannot spoof** Worker claims, Progress, Result, Finish, Activity, cancellation acknowledgements, or WSS connections; those operations must originate from the claiming Worker credential. The Admin principal is excluded before Worker-verifier lookup, so a token collision (an Admin token equal to a stored Worker credential) still cannot authenticate as a Worker.
 - A long-lived global SSE stream checks authorization before emitting protected events, using two independent paths:
@@ -46,7 +46,7 @@ It may not list or inspect unrelated Tasks, read global events or other Workers,
 
 An `owner` principal includes all Worker permissions and may:
 - Read all Tasks, Task relationships, blockers, claims, executions, Progress, Results, Summaries, and Tool Calls.
-- Use Task coordination operations subject to **Task ownership**: create a Root Task; manage a Task it owns or whose ancestor it owns (edit, cancel, coordination-finish, create children); take ownership via `POST /v1/tasks/{id}/owner`.
+- Use Task coordination operations subject to **Task ownership**: create a Root Task; manage a Task it effectively owns or whose ancestor it effectively owns (edit, cancel, coordination-finish, create children); take ownership via `POST /v1/tasks/{id}/owner`.
 - Read all Worker operational status and scheduling-relevant inventory, including connectivity, health/availability, Slots, capabilities, Executors, and advisory capacity.
 - Read internal Agent runtime state when it is reported by the Worker.
 
@@ -69,13 +69,13 @@ Admin remains a distinct principal and cannot impersonate a Worker for Worker-or
 
 Ownership is a coordination boundary between Workers; per-Agent identity stays out of scope.
 
-- The owner of a Task is an owner-tier Worker (`ownerWorkerId`). All Agents on that Worker share it.
+- The owner of a Task is the Worker recorded in its stored `ownerWorkerId`. All Agents on that Worker share it.
 - A Task submitted with a Worker credential is owned by that Worker; a Task submitted by the Admin has no owner.
-- **Authority inherits down the tree**: A Worker W may manage Task T iff W owns T or owns any ancestor of T. Managing covers creating a child under T, editing T, cancelling T, and coordination-finishing T. A Bundle imported under an existing parent requires authority on that parent; imported Tasks are owned by the importer.
+- **Authority inherits down the tree**: A Worker W may manage Task T iff W is the effective owner of T or of any ancestor of T. Managing covers creating a child under T, editing T, cancelling T, and coordination-finishing T. A Bundle imported under an existing parent requires authority on that parent; imported Tasks are owned by the importer.
 - Any owner-tier Worker may create a Root Task. **Takeover**: any owner-tier Worker may become owner of a Task via `POST /v1/tasks/{id}/owner`. Takeover is unconditional by design: ownership is a coordination boundary that prevents accidental cross-Worker writes, not an isolation boundary against another owner-tier Worker. Each takeover appends `task.owner_changed { taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }` to the Hub event log. Accepted limitation: events live only within the fixed retention window and the Task keeps only its current owner, so this is not a permanent audit trail.
 - **Stored vs effective owner**: `ownerWorkerId` is the stored owner and may point at a revoked or demoted Worker. Authority comes only from an effective owner: the stored owner while it is unrevoked and owner-tier. A revoked or demoted owner keeps the record but loses its write authority; another owner-tier Worker takes over, or the Admin acts.
 - **Denial**: an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields; `requiredTier` / `currentTier` remain for tier denials only.
-- The Admin may perform every action.
+- The Admin may perform every Task coordination action.
 
 ## Task Read Visibility
 

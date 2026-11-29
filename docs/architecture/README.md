@@ -29,7 +29,7 @@ Pre-release formats carry **no backward-compatibility obligation**. Change canon
 | [Harness integration](harness-integration.md) | Non-invasive adapter principles, the 2-method adapter contract, executors, startup prompt, Progress file, Result file, `done`, activity capture, reporting convergence |
 | [Hub API](hub-api.md) | HTTP/SSE wire contract: conventions, route tables, request/response DTO shapes, error codes, SSE mechanics, event kinds, Global Snapshot shape, ingress bounds and shutdown behavior |
 | [Storage](storage.md) | `MYRLET_HOME` layout, single-instance locks, Hub SQLite concurrency model and tables, Worker per-Task directory and `task.json` contents |
-| [Configuration](configuration.md) | `hub.yaml` keys, `worker.yaml` shape, environment variables, and every fixed constant |
+| [Configuration](configuration.md) | `hub.yaml` keys, `worker.yaml` shape, environment variables, fixed constants, and overridable defaults |
 | [Platform](platform.md) | Workspace crates and boundaries, the three binaries, and client surfaces (CLI, Web, Desktop) |
 
 ## Concept Ownership Index
@@ -50,7 +50,8 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Worker approval, configuration review, apply-by-hash, re-pairing | [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review) |
 | WSS TLS verification, filesystem and path safety, untrusted input, no-sandbox boundary | [Security](security.md) |
 | Worker topology, enrollment flow, WSS transport and frames | [Worker protocol](worker-protocol.md) |
-| Current connection, wakeup and claim, handoff and idempotency | [Worker protocol — Wakeup and claim](worker-protocol.md#wakeup-and-claim) |
+| Current connection | [Worker protocol — Current connection](worker-protocol.md#current-connection) |
+| Wakeup and claim, handoff and idempotency | [Worker protocol — Wakeup and claim](worker-protocol.md#wakeup-and-claim) |
 | Restart recovery | [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery) |
 | Scheduling-change reload | [Worker protocol — Scheduling-change reload](worker-protocol.md#scheduling-change-reload) |
 | Local control socket and Worker shutdown | [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown) |
@@ -63,7 +64,7 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Global Snapshot shape | [Hub API — Global Snapshot](hub-api.md#global-snapshot) |
 | Ingress bounds and shutdown behavior | [Hub API — Ingress bounds and shutdown](hub-api.md#ingress-bounds-and-shutdown) |
 | `MYRLET_HOME` layout, locks, SQLite tables, per-Task directory | [Storage](storage.md) |
-| `hub.yaml`, `worker.yaml`, environment variables, fixed constants | [Configuration](configuration.md) |
+| `hub.yaml`, `worker.yaml`, environment variables, fixed constants, overridable defaults | [Configuration](configuration.md) |
 | Crates, binaries, client surfaces | [Platform](platform.md) |
 
 ## Distinct Identity Boundaries

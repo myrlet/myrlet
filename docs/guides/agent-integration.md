@@ -6,7 +6,7 @@ Recommended interaction loop for an external Owner Agent operating Myrlet throug
 
 ## Standard loop
 
-1. **Observe**: Read `GET /v1/snapshot` (or `myrlet --json tasks list` / `workers list` / `workers show <id>`) to inspect Tasks, trees, blockers, Workers, capabilities, active claims, and claimable Task IDs. Every read works with either the Admin token or an enrolled Worker credential.
+1. **Observe**: Read `GET /v1/snapshot` (or `myrlet --json tasks list` / `workers list` / `workers show <id>`) to inspect Tasks, trees, blockers, Workers, capabilities, active claims, and claimable Task IDs. An Owner Agent uses the CLI or the HTTP/SSE API with an `owner`-tier Worker credential; a `worker`-tier credential only reaches its claimed Task and one-hop summaries. The Hub enforces authorization per route, so the Admin token is optional here.
 2. **Submit**: Submit one Task (`POST /v1/tasks`) or an atomic Bundle (`POST /v1/task-bundles/import`) with up to 5 hierarchy levels and sibling dependencies. Submission **authorizes execution**; readiness, `held`/`queued`, and `blockedBy` are owned by [Task model — Submission and readiness](../architecture/task-model.md#submission-and-readiness). There is no separate dispatch step.
 3. **Diagnose blocked work**: For a `held` Task, read `blockedBy` for the blocking Task IDs and statuses. To unblock it, either wait for the prerequisite to `finish`, or edit the Task's `dependencies` (`POST /v1/tasks/{id}`) to point at other siblings. Cancelling a prerequisite does **not** cascade. See [Task model — Submission and readiness](../architecture/task-model.md#submission-and-readiness).
 4. **Watch**: Subscribe to SSE (`GET /v1/events` from Snapshot's `eventCursor`, or `myrlet --json events watch`). Treat SSE frames as invalidation hints and re-read Task detail / Snapshot when making decisions (see [Hub API — Event log and SSE](../architecture/hub-api.md#event-log-and-sse)). `task.result`, `task.activity`, and `task.owner_changed` are hints to refresh, not authoritative payloads.
@@ -14,7 +14,7 @@ Recommended interaction loop for an external Owner Agent operating Myrlet throug
 6. **Evaluate outside Hub**: Read the latest Harness-authored Progress, the latest Markdown Result (`resultMarkdown` on Task detail), the Tool Calls and Summary (`GET /v1/tasks/{id}/tool-calls`, `harnessSummary` on the Task), and the `finished` status. A Summary never replaces a Result; activity is not a verdict. Hub never judges success or failure (see [Harness integration](../architecture/harness-integration.md)).
 7. **Follow up / retry**:
    - A claimed Parent ends via its Worker's `finished` report; a coordination-only Parent that was never claimed can be closed with `POST /v1/tasks/{id}/finish` (see [Task model — Coordination-only Parents](../architecture/task-model.md#coordination-only-parents)).
-   - A Worker may act on a Task only if it owns it or an ancestor; take ownership with `POST /v1/tasks/{id}/owner` (see [Authorization — Task ownership](../architecture/authorization.md#task-ownership)).
+   - A Worker may act on a Task only if it is the effective owner of that Task or of an ancestor; take ownership with `POST /v1/tasks/{id}/owner` (see [Authorization — Task ownership](../architecture/authorization.md#task-ownership)).
    - To retry work, create a **new** Task linked by `sourceTaskId` and submit it. Never assume a disconnected Worker stopped executing.
 
 ## Conflict and Failure Handling
