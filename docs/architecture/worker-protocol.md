@@ -25,7 +25,7 @@ Pairing, credential, and trust-gate rules live in [Authorization — Pairing and
 
 ## Scheduling-Change Reload
 
-The Worker watches its local `worker.yaml` and validates a replacement before activating it. An invalid edit keeps the last valid runtime configuration and reports a local diagnostic. For a valid scheduling change the Worker reconnects its WSS session; the new `worker.hello` carries the new inventory, which the Hub stores as the latest report before sending `hub.welcome`, and it takes effect immediately. In-flight work is unaffected. A telemetry-only edit changes no scheduling fact and requires no reconnect. A reload never writes `worker.yaml`, installs a Harness, or restarts one, and never strands a running execution.
+The Worker watches its local `worker.yaml` and validates a replacement before activating it. An invalid edit keeps the last valid runtime configuration and reports a local diagnostic. For a valid scheduling change the Worker reconnects its WSS session; the new `worker.hello` carries the new inventory, which the Hub stores as the latest report before sending `hub.welcome`, and it takes effect immediately. In-flight work is unaffected. An edit that changes no reported fact (`shutdownTimeoutMs`, Executor `path` / `args`) requires no reconnect and applies to the next Task; `hub` and `hubCaFile` take effect only at the next Worker start. A reload never writes `worker.yaml`, installs a Harness, or restarts one, and never strands a running execution.
 
 Configuration changes arrive only by reconnect. There is no separate inventory frame or exchange, no pause-until-ack, and no revision number. The approval gate itself is owned by [Authorization](authorization.md#worker-trust-and-approval).
 

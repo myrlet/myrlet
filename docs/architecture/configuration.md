@@ -26,7 +26,7 @@ hub: https://myrlet.example.com
 hubCaFile: /etc/myrlet/ca.pem
 shutdownTimeoutMs: 30000
 slots: 4
-capabilities: [rust, docker]
+capabilities: [docker, homelab-net]
 executors:
   - kind: claude
     path: /usr/local/bin/claude
@@ -83,4 +83,4 @@ These values are defaults that an operator may override; every other bound is fi
 | Hub shutdown timeout | 30 s | `shutdownTimeoutMs` in `hub.yaml` | In-flight drain on `SIGTERM` / `SIGINT`. |
 | Worker shutdown timeout | 30 s | `shutdownTimeoutMs` in `worker.yaml` | Drain of active work on `SIGTERM` / `SIGINT`. |
 | Worker Hub URL | required | `hub` in `worker.yaml` | Hub base URL the Worker connects to. |
-| Worker Hub CA bundle | OS trust roots | `hubCaFile` in `worker.yaml` | Extra CA bundle for mandatory `wss://` TLS verification. |
+| Worker Hub CA bundle | Mozilla roots only | `hubCaFile` in `worker.yaml` | Extra trust anchors added to the Mozilla roots for mandatory `wss://` TLS verification. |
