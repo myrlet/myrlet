@@ -811,11 +811,15 @@ fn assert_group_member_killed(member: &mut ChildGuard) {
 }
 
 #[test]
-fn dropping_an_entrypoint_kills_its_process_group_without_panicking() {
+fn dropping_during_unwind_kills_the_process_group_without_double_panic() {
     let (entry, mut member) = spawn_stubborn_process_group();
 
-    // Drop must be non-panicking and must stop every member, not just the direct child.
-    drop(entry);
+    // Drop runs while another panic is unwinding; a cleanup panic would abort the test process.
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _entry = entry;
+        panic!("exercise EntryPoint::drop during unwinding");
+    }));
+    assert!(unwound.is_err(), "the intentional panic should be caught");
 
     assert_group_member_killed(&mut member);
 }
