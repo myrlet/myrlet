@@ -127,8 +127,10 @@ impl Entrypoint {
 
     /// The `(hub, worker)` pids the entrypoint reported it started, if it got that far.
     ///
-    /// The entrypoint logs: "myrlet is running (hub pid N, worker pid M)".
-    fn daemon_pids(&self) -> Option<(u32, u32)> {
+    /// The entrypoint logs: "myrlet is running (hub pid N, worker pid M)". It prints that
+    /// line after approving and applying the local Worker, so a converged Worker does not
+    /// prove it is already on disk: this may be read while the line is still buffered.
+    fn logged_daemon_pids(&self) -> Option<(u32, u32)> {
         let log = self.log();
         let line = log
             .lines()
@@ -137,6 +139,26 @@ impl Entrypoint {
             pid_after(line, "hub pid ")?,
             pid_after(line, "worker pid ")?,
         ))
+    }
+
+    /// Wait for both daemon pids the entrypoint logs once it is supervising them.
+    ///
+    /// Approval converges before that log line is written, so reading the log once races
+    /// it. Poll instead of sleeping a fixed time, and fail with the captured log.
+    fn daemon_pids(&self, limit: Duration) -> (u32, u32) {
+        let deadline = Instant::now() + limit;
+        loop {
+            if let Some(pids) = self.logged_daemon_pids() {
+                return pids;
+            }
+            if Instant::now() >= deadline {
+                panic!(
+                    "the entrypoint never logged both daemon pids within {limit:?}\n--- entrypoint log ---\n{}",
+                    self.log()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// Wait for the entrypoint to exit (with a bound) and return its status.
@@ -569,7 +591,7 @@ async fn an_unexpected_worker_exit_stops_the_hub_and_fails() {
         "worker-dies.log",
     );
     wait_worker_approved(&entry, &cli_bin, &home, "the local worker approved");
-    let (hub_pid, worker_pid) = entry.daemon_pids().expect("daemon pids logged");
+    let (hub_pid, worker_pid) = entry.daemon_pids(Duration::from_secs(10));
 
     let _ = Command::new("/bin/kill")
         .args(["-KILL", &worker_pid.to_string()])
@@ -604,7 +626,7 @@ async fn an_unexpected_hub_exit_stops_the_worker_and_fails() {
         "hub-dies.log",
     );
     wait_worker_approved(&entry, &cli_bin, &home, "the local worker approved");
-    let (hub_pid, worker_pid) = entry.daemon_pids().expect("daemon pids logged");
+    let (hub_pid, worker_pid) = entry.daemon_pids(Duration::from_secs(10));
 
     let _ = Command::new("/bin/kill")
         .args(["-KILL", &hub_pid.to_string()])
