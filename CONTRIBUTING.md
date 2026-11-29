@@ -77,4 +77,5 @@ cargo test --workspace --all-targets
 ## Documentation Rules
 
 - **One home per durable fact**: Define invariants, APIs, and lifecycle rules once in `docs/architecture/` and link to them—never copy-paste across docs.
+- Each concept has one owning section listed in `docs/architecture/README.md` (Concept ownership index); change the rule only there and link to it elsewhere.
 - Keep dynamic project status (Issue/PR state, CI results, milestones) in GitHub, not in Markdown docs.

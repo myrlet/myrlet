@@ -1,4 +1,4 @@
-//! `MYRLET_HOME` canonical layout (`local-runtime.md`) and the fail-closed path,
+//! `MYRLET_HOME` canonical layout (`storage.md`) and the fail-closed path,
 //! symlink, and permission rules of `security.md`.
 
 use crate::id::DeliveryId;

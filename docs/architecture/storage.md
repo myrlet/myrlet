@@ -1,0 +1,69 @@
+# Storage and Local State
+
+Myrlet's canonical on-disk state lives under one `MYRLET_HOME` data root. Only Hub-owned SQLite state and Worker-owned per-Task state are described here; Harness binaries, configs, credentials, Sessions, and Workspaces stay outside `MYRLET_HOME`.
+
+## Data Root (`MYRLET_HOME`)
+
+`MYRLET_HOME` is the single local data root for Myrlet-owned state. Set an explicit absolute path on a local filesystem, outside any Git checkout (e.g., `/var/lib/myrlet` or `$HOME/.local/share/myrlet`). Hub and Worker are separate OS processes; they may share one `MYRLET_HOME` on the same Host or run on different Hosts without a shared filesystem.
+
+```text
+MYRLET_HOME/
+├── hub/
+│   ├── hub.yaml             # optional Hub configuration (bindAddr, uiEnabled, shutdownTimeoutMs)
+│   ├── hub.lock             # exclusive single-instance lock (0600)
+│   └── hub.sqlite           # single SQLite database (0600, holds hubId)
+└── worker/
+    ├── worker.yaml          # Worker Slots, capabilities, and Executors
+    ├── credentials.json     # Hub-issued Worker credential binding (0600)
+    ├── worker.lock          # exclusive single-instance lock (0600)
+    ├── control.sock         # local CLI control channel (0600)
+    └── tasks/<taskId>/      # 0700, created by the Worker
+        ├── task.json        # Worker-private record
+        ├── progress.json    # Harness-written
+        ├── result.md        # Harness-written
+        ├── events.jsonl     # Harness stdout (structured output)
+        └── stderr.log       # Harness stderr
+```
+
+- Harness binaries, configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator.
+- Default logs write to `stdout`/`stderr` for external supervisors (`systemd`, `launchd`, Docker).
+- Hub configuration is YAML at `hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`; every other bound is a fixed constant. Environment variables keep their behavior and are not extended. See [Configuration](configuration.md).
+- The Hub installation ID `hubId` lives in the SQLite `hub_settings` row, not in a separate file.
+
+## Single-Instance Locks
+
+- `hub/hub.lock` and `worker/worker.lock` (`0600`) are exclusive, non-blocking OS file locks held for the process lifetime and released by the kernel on any exit, so no stale-lock cleanup is needed.
+- `hub`, `worker`, and `worker pair` take their lock before touching any state and exit non-zero naming the holder's PID if it is taken. `worker check-config` and `myrlet` do not lock.
+- The control socket is unlinked and bound only after the lock is held.
+- `MYRLET_HOME` must be on a local filesystem.
+
+The security aspect of these locks (fail-closed instead of sharing or corrupting state) is stated in [Security — Transport and filesystem safety](security.md#transport-and-filesystem-safety).
+
+## Hub SQLite Concurrency Model
+
+- Hub uses **one local SQLite database** in WAL mode (`PRAGMA foreign_keys = ON`, bounded `busy_timeout`).
+- Synchronous `rusqlite` work MUST NOT block Tokio async scheduler threads: wrap the single writer connection behind a one-permit semaphore + `tokio::task::block_in_place` on the multi-thread Tokio runtime (running inline only on current-thread test runtimes). Do not introduce separate actor threads, connection pools, or external message brokers.
+
+### Tables
+
+| Table | Holds |
+| --- | --- |
+| `tasks` | Task definition and relationship fields, status, owner, claim fields (`claimedWorkerId`, `slotId`, `executorId`, `claimedAtMs`, `cancelState`, `cancelReason`), Result (`resultMarkdown`, `resultSha256`, `resultRecordedAtMs`), `harness_summary`, and timestamps. No `version`. |
+| `task_deps` | Sibling dependency edges. |
+| `task_progress` | One latest Progress row per Task (`task_id`, `observedAtMs`, `text`, `firstAcceptedAtMs`). |
+| `task_tool_calls` | Append-only Tool Calls (`task_id`, `seq`, `name`, `input`, `output`, `is_error`). |
+| `workers` | Server-controlled `permissionTier` (`worker` or `owner`), approval, revoked state, both configuration snapshots (`reported_config_json` + `reported_config_sha256`, `applied_config_json` + `applied_config_sha256`), token hash, and last-seen. |
+| `hub_settings` | Singleton row with `require_worker_approval`, `require_configuration_apply`, and `hub_id`. |
+| `enrollment_codes` | Short-lived one-time pairing codes. |
+| `hub_events` | Append-only `seq`, `kind`, `payload_json`, `created_at_ms` event log. |
+| `idempotency_keys` | Replayed submit/import/coordination requests. |
+
+The `workers` row holds the server-controlled `permissionTier` (`worker` or `owner`), approval, and the Reported/Applied Config snapshots with their SHA-256 hashes. New pairing defaults to `worker`; only Admin can change the tier. Trust decisions, configuration applies, and their associated Pair or tier change are serialized by the existing SQLite writer. Pending configuration is derived from a reported/applied hash mismatch and is never stored. The authority rules for these facts live in [Authorization](authorization.md).
+
+## Worker Per-Task Directory and `task.json`
+
+The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, pending finish/cancel/result intent, and the last content hashes and activity offset reconciled with the Hub. There is no separate state, progress, results, or inventory directory.
+
+The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. The file-ownership and size rules are owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files).
+
+`task.json` also records the `executionRef` that identifies one submitted Harness process (boot ID, process-group ID, and group-leader start time) so restart recovery can prove or disprove process identity. See [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery).

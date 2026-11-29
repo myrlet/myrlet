@@ -42,19 +42,21 @@ The CLI presents the credential the command needs and never selects or infers a 
 - With `MYRLET_ADMIN_TOKEN` set, every command uses the Admin credential. The Admin principal cannot impersonate Worker execution operations.
 - A valid credential with an insufficient tier or Task authority receives `403 Forbidden` naming the required and current tiers; an invalid or missing credential receives `401`. A Task outside a Worker's visibility boundary reads as `404`.
 
+The tier model is owned by [Authorization — Principals and permission tiers](../../../docs/architecture/authorization.md#principals-and-permission-tiers); read visibility by [Authorization — Task read visibility](../../../docs/architecture/authorization.md#task-read-visibility).
+
 `tasks show` returns the full record when the caller may read it in full, and a limited summary (`task: null`, populated `summary`) when a Worker reads a directly related Task. Task writes require authority on the Task (ownership of the Task or an ancestor); the CLI never decides whether the write is allowed and always lets the Hub answer. A related list reports `relatedTruncated: true` when a Task has more direct relatives than the bounded page shows. Owner/Admin read Tool Call bodies through `GET /v1/tasks/{id}/tool-calls?after=<seq>&limit=<n>`.
 
 ## Task Ownership
 
-A Worker may manage a Task only if it owns that Task or owns an ancestor of it. A Task submitted with a Worker credential is owned by that Worker; an Admin-submitted Task has no owner. Any owner-tier Worker may take ownership with `POST /v1/tasks/{id}/owner`, which emits `task.owner_changed`. The executing Worker gains no authority from its claim.
+Ownership authority is owned by [Authorization — Task ownership](../../../docs/architecture/authorization.md#task-ownership): a Worker may manage a Task only if it owns that Task or owns an ancestor of it. A Task submitted with a Worker credential is owned by that Worker; an Admin-submitted Task has no owner. Any owner-tier Worker may take ownership with `POST /v1/tasks/{id}/owner`, which emits `task.owner_changed`. The executing Worker gains no authority from its claim.
 
 ## Worker Trust
 
-The Hub defaults to requiring both Worker approval and configuration apply. A newly paired Worker is `pending`: it can connect, present its Reported Config, and read, but cannot claim until an Admin runs `workers approve` and applies the reported configuration with `workers config apply --config-sha256`. The apply succeeds only when the hash matches the current report, so a newer, unreviewed configuration can never be applied by mistake; a mismatch returns `409 InvalidTransition`. Approval and apply govern later decisions and never act retroactively on an existing Worker or a committed claim. Both policies are editable through the Hub API (`GET`/`PATCH /v1/settings/security-trust`), the Web Settings **Security & Trust** group, and the Admin-only `myrlet policy show` / `myrlet policy set [--auto-approve <bool>]` commands.
+The Hub defaults to requiring both Worker approval and configuration apply. The approval and apply rules are owned by [Authorization — Worker trust and configuration review](../../../docs/architecture/authorization.md#worker-trust-and-configuration-review): a newly paired Worker is `pending` and cannot claim until an Admin runs `workers approve` and applies the reported configuration with `workers config apply --config-sha256`, whose hash must match the current report. Both policies are editable through the Hub API (`GET`/`PATCH /v1/settings/security-trust`), the Web Settings **Security & Trust** group, and the Admin-only `myrlet policy show` / `myrlet policy set [--auto-approve <bool>]` commands.
 
 ## Execution-local Commands
 
-`done`, `result check`, `result sync`, and `result status` take **no Hub credential**. They write one JSON request to `$MYRLET_HOME/worker/control.sock` and print a `LocalReply` that separates `localReceipt` from `hubConfirmed`. A Task ID this Worker never registered is rejected locally.
+`done`, `result check`, `result sync`, and `result status` take **no Hub credential**. They write one JSON request to `$MYRLET_HOME/worker/control.sock` and print a `LocalReply` that separates `localReceipt` from `hubConfirmed`. A Task ID this Worker never registered is rejected locally. The control-socket rule is owned by [Worker protocol — Worker local state, control socket, and shutdown](../../../docs/architecture/worker-protocol.md#worker-local-state-control-socket-and-shutdown).
 
 ## Environment & Exit Codes
 

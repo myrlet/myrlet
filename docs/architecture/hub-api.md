@@ -2,6 +2,8 @@
 
 Hub exposes authenticated HTTP commands/queries and an SSE event stream over HTTPS (or loopback HTTP for local development). Workers connect over WSS for wakeup hints and control frames, and call dedicated Hub HTTP endpoints for claims, Progress, Result, Finish, and Activity reporting.
 
+This document is the wire-contract reference: route tables, request/response DTO shapes, error codes, SSE mechanics, and Snapshot shape. The **semantic rules** behind these routes are owned elsewhere and linked from each section; this file keeps only the precise wire facts.
+
 **Wire convention:** All HTTP request and response JSON bodies use **`camelCase`** consistently (no mixed `snake_case`/`camelCase` aliases).
 
 ### Error body
@@ -17,32 +19,23 @@ Every failure returns `{ "error": "<StableCode>", "message": "<fixed safe messag
 }
 ```
 
-`401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. `403 Forbidden` means the credential authenticated but the tier or Task authority is insufficient, and carries `requiredTier` / `currentTier`. `404 NotFound` may conceal a Task outside a Worker's visibility boundary.
+`401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. `404 NotFound` may conceal a Task outside a Worker's visibility boundary.
 
-## Authorization Model
+## Authorization on the Wire
 
-The Hub authenticates either the Admin principal or a Worker principal. A Worker principal has a server-controlled `permissionTier` of `worker` or `owner`; both tiers use the same Worker credential and `workerId`. See [Security](security.md) for the complete rules.
+The Hub authenticates either the Admin principal or a Worker principal. A Worker principal has a server-controlled `permissionTier` of `worker` or `owner`; both tiers use the same Worker credential and `workerId`.
 
 - **Worker-tier credential:** Worker-bound claim/report operations; full read of Tasks claimed by that Worker; one-hop limited summaries of directly related Tasks.
 - **Owner-tier Worker credential:** all Worker operations plus global Task reads, Task coordination writes under the Task ownership rules, and read-only Worker/Agent observability.
 - **Admin credential:** global reads, all Task coordination writes, and Worker/system administration. Admin cannot impersonate a Worker for WSS, claims, Progress, Result, Finish, Activity, or cancellation acknowledgements.
 
-Worker read authorization is established by the Task's claim (`claimedWorkerId`), not by `preferredWorkerId`. A related-Task read is limited to the direct parent, direct children, direct dependencies, and direct dependents of the claimed Task, and returns only the limited summary defined in [Security](security.md#task-read-visibility). It does not recursively expand visibility.
+Worker read authorization is established by the Task's claim (`claimedWorkerId`), not by `preferredWorkerId`. A related-Task read is limited to the direct parent, direct children, direct dependencies, and direct dependents of the claimed Task, and returns only the limited summary defined in [Authorization — Task read visibility](authorization.md#task-read-visibility). It does not recursively expand visibility.
 
-Task writes require **authority on the Task**: a Worker may manage a Task only if it owns that Task or an ancestor of it (see [Task ownership](#task-ownership)). The Worker executing a Task gains no authority from its claim.
+Task writes require **authority on the Task**: a Worker may manage a Task only if it owns that Task or an ancestor of it (see [Authorization — Task ownership](authorization.md#task-ownership)). The Worker executing a Task gains no authority from its claim.
 
-Global reads and streams are Owner/Admin-only. Worker credentials cannot enumerate all Tasks, events, or Workers. Worker reads of `GET /v1/tasks/{id}`, `/tree`, and `/eligibility` are authorized against the Worker's claimed Task and the direct related-Task boundary. A valid credential that lacks the required tier or Task authority receives `403 Forbidden`; a Task outside the Worker's visibility boundary may return `404 NotFound` to avoid disclosing its existence. Invalid or missing credentials return `401 Unauthorized`.
+Global reads and streams are Owner/Admin-only. Worker credentials cannot enumerate all Tasks, events, or Workers. Worker reads of `GET /v1/tasks/{id}`, `/tree`, and `/eligibility` are authorized against the Worker's claimed Task and the direct related-Task boundary. A valid credential that lacks the required tier receives `403 Forbidden`; a Worker without Task authority receives `403 NotTaskOwner`. A Task outside the Worker's visibility boundary may return `404 NotFound` to avoid disclosing its existence. Invalid or missing credentials return `401 Unauthorized`.
 
-The Admin token is a distinct principal. It is checked before the Worker verifier and is never accepted on Worker-only paths (WSS, claims, Progress, Result, Finish, Activity), even if an operator misconfigured it to equal a stored Worker credential.
-
-### Task ownership
-
-Ownership is a coordination boundary between Workers, not a per-Agent identity.
-
-- The owner is an owner-tier Worker (`ownerWorkerId`). A Task submitted with a Worker credential is owned by that Worker; a Task submitted by the Admin has no owner.
-- A Worker may manage a Task if it owns the Task or owns any ancestor. Any owner-tier Worker may create a Root Task.
-- `POST /v1/tasks/{id}/owner` lets any owner-tier Worker take ownership of a Task; it emits `task.owner_changed`. The Admin may perform every action.
-- If the owner is revoked or demoted, the owner record is kept but its writes are rejected until another owner-tier Worker takes over or the Admin acts.
+The Admin token is a distinct principal. It is checked before the Worker verifier and is never accepted on Worker-only paths (WSS, claims, Progress, Result, Finish, Activity), even if an operator misconfigured it to equal a stored Worker credential. The full tier and authentication rules live in [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers).
 
 ### Task read responses
 
@@ -94,21 +87,21 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its claimed Task and returns only one-hop related-Task summaries. |
 | `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. |
 | `GET /v1/tasks/{id}/tool-calls?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated by `seq`. |
-| `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`). Worker credentials do not receive the global event stream. A Worker stream is revalidated against its original credential before it emits: once before replay, on each trust signal for its Worker, and on a 60-second safety tick that runs throughout the stream — replay included. Demotion, revocation, or rotation ends it without emitting a later protected event. Termination is not atomic: frames already written to the transport are delivered data, so the guarantee covers events not yet emitted. |
+| `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`). Worker credentials do not receive the global event stream. A Worker stream is revalidated against its original credential before it emits: once before replay, on each trust signal for its Worker, and on a 60-second safety tick that runs throughout the stream — replay included. Demotion, revocation, or rotation ends it without emitting a later protected event. Termination is not atomic: frames already written to the transport are delivered data, so the guarantee covers events not yet emitted. The revalidation rule is owned by [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). |
 | `GET /v1/workers` | Owner/Admin. Owner receives operational status, scheduling-relevant inventory, and `reportedConfigSha256` / `appliedConfigSha256`; Admin additionally receives administration-only fields. |
 | `GET /v1/workers/{id}` | Owner/Admin. Owner receives Worker status, the reported and applied configuration hashes, scheduling inventory and reported Agent runtime observations; Admin receives the full administrative view. |
-| `GET /v1/settings/security-trust` | Admin only. Read the Hub-wide trust policies: `requireWorkerApproval` and `requireConfigurationApply`. |
+| `GET /v1/settings/security-trust` | Admin only. Read the Hub-wide trust policies: `requireWorkerApproval` and `requireConfigurationApply`. Their semantics are owned by [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review). |
 
 ### Task Coordination (Owner-tier Worker credential or Admin, subject to Task ownership)
 
 | Method & Path | Purpose |
 | --- | --- |
-| `POST /v1/tasks` | Submit one Task, authorizing execution (`Idempotency-Key` required). Returns `SubmitTaskResponse { task, eligible }`. |
-| `POST /v1/tasks/{id}` | Pending edit of any `TaskDefinition` field or `dependencies` on an unclaimed Task (`Idempotency-Key` required). |
+| `POST /v1/tasks` | Submit one Task, authorizing execution (`Idempotency-Key` required). Returns `SubmitTaskResponse { task, eligible }`. Readiness rules are owned by [Task model — Submission and readiness](task-model.md#submission-and-readiness). |
+| `POST /v1/tasks/{id}` | Pending edit of any mutable `TaskDefinition` field or `dependencies` on an unclaimed Task (`Idempotency-Key` required); `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. See [Task model — Edits to an unclaimed Task](task-model.md#edits-to-an-unclaimed-task). |
 | `POST /v1/tasks/{id}/cancel` | Cancel any non-terminal Task (`Idempotency-Key` required). |
 | `POST /v1/tasks/{id}/finish` | Explicitly finish a coordination-only Task that was never claimed (`Idempotency-Key` required). |
-| `POST /v1/tasks/{id}/owner` | Take ownership of a Task (`Idempotency-Key` required); emits `task.owner_changed`. |
-| `POST /v1/task-bundles/import` | Atomically submit up to 100 Tasks with local `clientRef` resolution (`Idempotency-Key`). |
+| `POST /v1/tasks/{id}/owner` | Take ownership of a Task (`Idempotency-Key` required); emits `task.owner_changed`. See [Authorization — Task ownership](authorization.md#task-ownership). |
+| `POST /v1/task-bundles/import` | Atomically submit up to 100 Tasks with local `clientRef` resolution (`Idempotency-Key`). See [Task model — Task Bundle Import](task-model.md#task-bundle-import). |
 
 This tier exposes the Task coordination operations already defined by the V1 Task Model. It does not introduce a separate dispatch or assignment API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference.
 
@@ -122,7 +115,7 @@ This tier exposes the Task coordination operations already defined by the V1 Tas
 | `PATCH /v1/workers/{id}/permission-tier` | Set `{ permissionTier: "worker" | "owner" }` and return the stored tier. Admin-only; the `admin` tier cannot be assigned to a Worker. |
 | `PATCH /v1/settings/security-trust` | Admin updates the `requireWorkerApproval` and/or `requireConfigurationApply` booleans and receives the stored values. |
 | `POST /v1/workers/{id}/approve` | Approve a pending Worker. Repeating approval for an approved Worker succeeds. A revoked Worker requires a new Pair. |
-| `POST /v1/workers/{id}/config/apply` | Apply a Worker's Reported Config (`{ configSha256 } -> { appliedConfigSha256 }`) when its hash matches. A mismatch returns `409 InvalidTransition`. |
+| `POST /v1/workers/{id}/config/apply` | Apply a Worker's Reported Config (`{ configSha256 } -> { appliedConfigSha256 }`) when its hash matches. A mismatch returns `409 InvalidTransition`. Semantics are owned by [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review). |
 
 ### Worker Control & Reporting (Worker credential: `worker` or `owner` tier)
 
@@ -138,7 +131,7 @@ This tier exposes the Task coordination operations already defined by the V1 Tas
 
 The Admin principal is not accepted on Worker Control & Reporting routes.
 
-## Worker Configuration Apply
+## Worker Configuration Apply (wire shape)
 
 `POST /v1/workers/{id}/config/apply` (Admin only)
 
@@ -146,11 +139,7 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 { "configSha256": "<hash of the Reported Config>" }
 ```
 
-- Applies the Worker's current Reported Config as its Applied Config, and from then on the Hub schedules against it.
-- The hash binds the apply to content the Admin reviewed: the Hub applies nothing unless `configSha256` equals the Reported Config's hash, so a newer, unreviewed report can never be applied by mistake. A mismatch returns `409 InvalidTransition`.
-- Returns `{ appliedConfigSha256 }`.
-- With `requireConfigurationApply` off, a changed report is applied in the same transaction as it arrives; the route remains available.
-- Pending is derived as `reportedConfigSha256 != appliedConfigSha256`. The Hub offers new work and accepts a claim only when the Worker is approved and these hashes are equal.
+Returns `{ appliedConfigSha256 }`; a hash mismatch returns `409 InvalidTransition`. The reviewable content, apply-by-hash rule, derived pending state, and the `requireConfigurationApply` behavior are owned by [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review).
 
 ## Claiming a Task
 
@@ -160,7 +149,7 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 { "taskId": "task_…", "slotId": "slot-a", "executorId": null }
 ```
 
-- The Worker credential identifies the claimant, and the Worker must currently hold a live WSS connection; otherwise the Hub returns `409 InvalidTransition`.
+- The Worker credential identifies the claimant, and the request must carry the current connection token (`Myrlet-Connection-Id`); a missing or superseded token returns `409 StaleWrite`. See [Worker protocol — Current Connection](worker-protocol.md#current-connection).
 - The Hub also requires Worker approval and, when `requireConfigurationApply` is on, an applied configuration: `reportedConfigSha256` must equal `appliedConfigSha256`. In the same transaction it rechecks: Task `queued` with every dependency `finished`, no existing claim for the Task, the named Slot exists and is enabled, every `requiredCapabilities` entry is `available`, and any requested Executor is present on that Slot.
 - If `executorId` is omitted the Hub resolves the Task's own `preferredExecutorId` against the Slot (falling back to the Slot's first Executor); a preference never blocks a claim.
 - The claim is committed by writing the claim fields onto the Task and moving it to `dispatched`. The unique claim index means exactly one racing claim wins; a loser receives `409 InvalidTransition` / `409 AlreadyClaimed`.
@@ -169,7 +158,7 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 
 ## Worker Progress, Result, Finish, and Activity Reporting (HTTP)
 
-Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All require the Worker's bearer token matching the Task's `claimedWorkerId`; a different or revoked credential returns `401` / `403`. The Hub keeps **one latest value per Task** for each of Progress and Result; there is no history and no revision counter. Tool Calls are append-only per Task.
+Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All require the Worker's bearer token matching the Task's `claimedWorkerId` plus the current `Myrlet-Connection-Id` token; a different or revoked credential returns `401` / `403`, and a superseded connection token returns `409 StaleWrite` (see [Worker protocol — Current Connection](worker-protocol.md#current-connection)). The Hub keeps **one latest value per Task** for each of Progress and Result; there is no history and no revision counter. Tool Calls are append-only per Task. The convergence rules are owned by [Harness integration — Result, Progress, and activity convergence](harness-integration.md#result-progress-and-activity-convergence).
 
 ### `POST /v1/worker/tasks/{taskId}/progress`
 
@@ -177,7 +166,7 @@ Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All r
 { "observedAtMs": 1764070000123, "text": "..." }
 ```
 
-- `text` is a single bounded UTF-8 string (max 16 KiB).
+- `text` is a single bounded UTF-8 string (max 16 KiB per [Configuration](configuration.md#fixed-constants)).
 - Hub stores **one latest-value row per Task**.
 - Equal `observedAtMs` is an idempotent duplicate; older `observedAtMs` is rejected so retries cannot move Progress backwards.
 - Returns `ProgressReceipt { taskId, acceptedAtMs, firstAcceptedAtMs, duplicate }`.
@@ -202,10 +191,10 @@ Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All r
 { "observedAtMs": 1764070000456, "text": "# Findings\n\n- one" }
 ```
 
-- `text` is `Some(bounded Markdown)` (max 64 KiB, non-blank) to set the value, or `null` to state that a completed local recovery found **no Result** and clear any stored copy.
+- `text` is `Some(bounded Markdown)` (max 64 KiB per [Configuration](configuration.md#fixed-constants), non-blank) to set the value, or `null` to state that a completed local recovery found **no Result** and clear any stored copy.
 - Result writes carry `observedAtMs` like Progress; the Hub rejects a value older than the stored one, so a delayed write can never undo a newer value. The Worker keeps the stamp monotonic and persisted.
 - The Hub keeps the latest value plus the SHA-256 of its exact text. An identical digest is a no-op (`duplicate: true`). Different content **replaces** the value — there is no write-once rule and no history.
-- Accepted for a claimed, `finished`, or `cancelled` Task. A `null` clear is only legitimate after the Worker has completed local recovery and confirmed absence or emptiness; an unreadable, unsafe, or partially written file must never be treated as absence.
+- Accepted for a claimed, `finished`, or `cancelled` Task. A `null` clear is only legitimate after the Worker has completed local recovery and confirmed absence or emptiness; an unreadable, unsafe, or partially written file must never be treated as absence. File classification is owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files).
 - Returns `ResultReceipt { taskId, recordedAtMs, resultSha256, cleared, duplicate }` and emits one `task.result` invalidation event when it changes anything.
 - A Result never changes Task status and is not a verdict. Hub stores it on the Task; `GET /v1/tasks/{id}` exposes it as `resultMarkdown` + `resultRecordedAtMs`. It is **not** part of the Snapshot.
 
@@ -230,15 +219,11 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
 - There is **no size limit on activity content for now** beyond the fixed request-body limit; retention is not yet implemented.
 - Finish is posted after the final activity flush.
 
-### Result, Progress, and activity convergence
-
-The claiming Worker is the single writer of Progress, Result, and activity. It serializes reconciliation per Task, rereads current local content on every attempt, and compares content hashes so equal values cause no write. The three streams are independent: updating one leaves the others untouched. The Hub write boundary validates Task ownership and the monotonic `observedAtMs` / `seq` stamps, which is the whole conflict story — there is no revision counter, history, multi-writer resolution, content CAS, or distinct missing/clear business state.
-
 ## Global Snapshot
 
 `GET /v1/snapshot` builds a consistent read from Hub SQLite and in-memory Worker connection state without calling Workers synchronously. It returns:
 
-- `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAt`, `eventCursor`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500);
+- `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAt`, `eventCursor`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Configuration](configuration.md#fixed-constants));
 - connected/disconnected Workers with approval status, configuration-apply status, permission tier, and observation timestamps. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
 - Task summaries (status, hierarchy, `dependencies`, `blockedBy`, claim summary, latest `ProgressView`, and `toolCallCount`). Summaries never carry Tool Call bodies or the Summary (`harnessSummary`) text.
 
@@ -253,11 +238,12 @@ Snapshot is purely observational and never reserves capacity.
 Hub writes one row to a single append-only `hub_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind, payload_json, created_at_ms)` table inside each committed state-transition transaction, then immediately publishes the event to an in-process `broadcast` channel after commit. There is no separate multi-table polling Outbox worker.
 
 - Kinds include Task lifecycle transitions, `task.result`, `task.activity`, `task.owner_changed`, and Worker trust changes including `worker.inventory_reported` and `worker.config_applied`.
+- `task.owner_changed` payload: `{ taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }`. It is written on every takeover. The fixed retention window and the single stored owner make this a bounded record, not a permanent audit trail.
 - SSE frames are **invalidation hints**, not authoritative state. Clients refresh Snapshot or Task detail when needed.
-- Clients reconnect with `Last-Event-ID` (or `?cursor=<seq>`). Hub backfills from `hub_events` up to the fixed retention window of 10,000 events; if the cursor falls behind retention, Hub fails closed with `410 CursorExpired` so the client reloads `GET /v1/snapshot`.
+- Clients reconnect with `Last-Event-ID` (or `?cursor=<seq>`). Hub backfills from `hub_events` up to the fixed retention window of 10,000 events (see [Configuration](configuration.md#fixed-constants)); if the cursor falls behind retention, Hub fails closed with `410 CursorExpired` so the client reloads `GET /v1/snapshot`.
 
 ## Ingress Bounds and Shutdown
 
 - Authenticated routes verify the bearer token **before** reading/parsing request bodies (`401` on invalid token).
-- Command requests enforce fixed bounds: 2 MiB max body, 1 MiB for Bundle import, 30 s timeout, 128 concurrent requests (over-limit returns `413` / `408` / `503`). `/health`, `/v1/health`, SSE, and WSS are excluded from request timeout and concurrency permits. These are not configurable.
-- On `SIGTERM` / `SIGINT`, Hub stops admitting new mutations, drains in-flight requests up to `MYRLET_HUB_SHUTDOWN_TIMEOUT_MS` (default 30 s), and closes sockets cleanly without fabricating terminal Task outcomes.
+- Command requests enforce fixed bounds: 2 MiB max body, 1 MiB for Bundle import, 30 s timeout, 128 concurrent requests (over-limit returns `413` / `408` / `503`). `/health`, `/v1/health`, SSE, and WSS are excluded from request timeout and concurrency permits. These are not configurable (see [Configuration](configuration.md#fixed-constants)).
+- On `SIGTERM` / `SIGINT`, Hub stops admitting new mutations, drains in-flight requests up to `MYRLET_HUB_SHUTDOWN_TIMEOUT_MS` (default 30 s per [Configuration](configuration.md#fixed-constants)), and closes sockets cleanly without fabricating terminal Task outcomes.

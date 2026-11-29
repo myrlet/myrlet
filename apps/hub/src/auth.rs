@@ -1,5 +1,5 @@
 //! Constant-time `Admin` / `Worker` bearer authentication and permission-tier checks
-//! (`security.md`).
+//! (`authorization.md`).
 
 use axum::http::{header::AUTHORIZATION, HeaderMap};
 use myrlet_protocol::{PermissionTier, WorkerId};

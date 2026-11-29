@@ -2,7 +2,7 @@
 //!
 //! The Harness writes one local Markdown file; the Worker reconciles the Hub copy with
 //! its current content. There is no artifact, attachment, history, or Result verifier
-//! model (`task-model.md`), and no revision counter: the Hub keeps one latest value per
+//! model (`harness-integration.md`), and no revision counter: the Hub keeps one latest value per
 //! Delivery plus the SHA-256 of that value.
 
 use crate::id::{DeliveryId, TaskId};

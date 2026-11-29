@@ -7,20 +7,24 @@ Index of maintained documentation in Myrlet. Each durable fact has one authorita
 - [Product brief](../PRODUCT.md) — product purpose, users, and V1 scope.
 - [Architecture contract](architecture/README.md) — **normative V1 source of truth**:
   - [Task model](architecture/task-model.md)
-  - [Hub API](architecture/hub-api.md)
-  - [Worker protocol and execution](architecture/worker-protocol.md)
+  - [Authorization and Worker trust](architecture/authorization.md)
   - [Security](architecture/security.md)
-  - [Local runtime and platform](architecture/local-runtime.md)
+  - [Worker protocol and execution](architecture/worker-protocol.md)
+  - [Harness integration](architecture/harness-integration.md)
+  - [Hub API](architecture/hub-api.md)
+  - [Storage](architecture/storage.md)
+  - [Configuration](architecture/configuration.md)
+  - [Platform](architecture/platform.md)
 - [UI Design System](design/ui-system.md) — visual tokens, shared controls, accessibility, and V1 App layout.
 
 ## Develop and Operate
 
-- [Developer quickstart](development/getting-started.md) — build, start local Hub and Worker, and submit a Task.
+- [Developer quickstart](guides/getting-started.md) — build, start local Hub and Worker, and submit a Task.
 - [Contributing](../CONTRIBUTING.md) — naming, simplicity policy, pre-release rules, review, and verification.
-- [Owner Agent integration](development/agent-integration.md) — recommended workflow for external Owner Agents.
-- [CI and verification](development/ci.md) — GitHub Actions workflow and local checks.
-- [E2E testing](development/e2e.md) — Hub, Worker, and Integration verification boundaries.
-- [Deployment](deployment/README.md) — native binaries, TLS, containers, and backup/rollback.
+- [Owner Agent integration](guides/agent-integration.md) — recommended workflow for external Owner Agents.
+- [CI and verification](guides/ci.md) — GitHub Actions workflow and local checks.
+- [E2E testing](guides/e2e.md) — Hub, Worker, and Integration verification boundaries.
+- [Deployment](guides/deployment.md) — native binaries, TLS, containers, and backup/rollback.
 
 ## Brand & Agent Skills
 

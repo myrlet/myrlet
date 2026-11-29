@@ -15,12 +15,7 @@ Harness Sessions and Workspaces are private to the Harness and are not Task fiel
 
 ## Ownership
 
-- **Owner identity**: a Task's owner is an owner-tier **Worker** (`ownerWorkerId`). All Agents on that Worker share it; there is no per-Agent identity. A Task submitted with a Worker credential is owned by that Worker. A Task submitted by the Admin has no owner (Admin-owned).
-- **Authority inherits down the tree**: Worker W may manage Task T iff W owns T or owns any ancestor of T. Managing covers creating a child under T, editing T, cancelling T, and coordination-finishing T.
-- Any owner-tier Worker may create a Root Task. A Bundle imported under an existing parent requires authority on that parent; imported Tasks are owned by the importer.
-- **Takeover**: any owner-tier Worker may become owner of a Task via `POST /v1/tasks/{id}/owner`, which emits `task.owner_changed`. The Admin may perform every action.
-- **Executing Worker**: the Worker executing a Task gains no authority from its claim. Tasks arrive already planned, so it executes and does not decompose.
-- **Lost owner**: if the owner Worker is revoked or demoted, the owner record is kept but its writes are rejected; another owner-tier Worker takes over, or the Admin acts.
+A Task records its owner as `ownerWorkerId`. Ownership authority, inheritance, takeover, stored vs effective owner, and denial are owned by [Authorization — Task ownership](authorization.md#task-ownership).
 
 ## Submission and Readiness
 
@@ -37,7 +32,7 @@ There is **no separate dispatch step**: `submit` authorizes a Task for execution
 
 ### Edits to an unclaimed Task
 
-While a Task is `held` or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`POST /v1/tasks/{id}`) by a principal with authority on the Task. The Hub revalidates sibling rules, rejects cycles, recomputes `held` ⇄ `queued`, and reissues wakeups. There is no version fence: the single SQLite writer checks the Task is still unclaimed inside the transaction, and among authorized writers the last write wins. An edit that races a claim fails with `409 InvalidTransition`, so a claimed Task keeps the execution context it was claimed with.
+While a Task is `held` or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`POST /v1/tasks/{id}`) by a principal with authority on the Task, except `parentTaskId`, `sourceTaskId`, and `clientRef`, which are immutable. The Hub revalidates sibling rules, rejects cycles, recomputes `held` ⇄ `queued`, and reissues wakeups. There is no version fence: the single SQLite writer checks the Task is still unclaimed inside the transaction, and among authorized writers the last write wins. An edit that races a claim fails with `409 InvalidTransition`, so a claimed Task keeps the execution context it was claimed with.
 
 ## Lifecycle
 
@@ -63,7 +58,7 @@ Every Task has one Hub-owned `status` from five values:
 
 ## Task Definition
 
-Client-supplied fields are immutable after submission, except the pending edits above:
+Client-supplied fields may be changed only by the pending edits above. `parentTaskId`, `sourceTaskId`, and `clientRef` are always immutable.
 
 - **Relationships**: `parentTaskId`, `sourceTaskId`, `dependencies`.
 - **Classification**: `category` (free ASCII token up to 64 chars, default `"general"`, retrieval/filter only), `tags`.
