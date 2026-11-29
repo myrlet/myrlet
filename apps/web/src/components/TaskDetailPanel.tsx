@@ -1,22 +1,27 @@
 /**
- * Read-only Task Detail pane with four segmented tabs: Overview, Tree & Deps,
- * Delivery, and JSON. Every write entry point (Dispatch / Finish / Cancel /
- * Subtask / Copy-Retry) belongs to the CLI, not this UI.
+ * Read-only Task Detail pane with five segmented tabs: Overview, Tree & Deps,
+ * Claim & Run, Activity, and JSON. Every write entry point (Submit / Finish /
+ * Cancel / Subtask / Copy-Retry) belongs to the CLI, not this UI.
  *
  * The panel orchestrates: it owns the tab, the Result reader overlay and its
- * focus/scroll restoration, the failure notice, and the header. Each tab is a
- * small view with narrow props (`./taskDetail/`), and the ancestry/mini-tree
- * projections are React-free (`./taskDetail/projections`).
+ * focus/scroll restoration, the Activity page lifecycle, the failure notice,
+ * and the header. Each tab is a small view with narrow props (`./taskDetail/`),
+ * and the ancestry/mini-tree projections are React-free
+ * (`./taskDetail/projections`).
  *
  * Facts come from the Hub and the Harness only. `finished` reads "Handling
  * ended", cancellation states such as `uncertain` stay visible, and a missing
- * Progress or Delivery is stated explicitly instead of being guessed.
+ * claim, run record, Progress, or Activity is stated explicitly instead of
+ * being guessed.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { Inbox, RotateCcw } from "lucide-react";
 
+import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse } from "../api/types";
+import { useFirstActivityPage, useTaskActivity } from "../state/useTaskActivity";
 import { ResultReader } from "./ResultReader";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import {
@@ -25,15 +30,17 @@ import {
 } from "./taskDetail/DetailHeader";
 import { OverviewView } from "./taskDetail/OverviewView";
 import { TreeView } from "./taskDetail/TreeView";
-import { DeliveryTabView } from "./taskDetail/DeliveryTabView";
+import { ClaimRunTabView } from "./taskDetail/ClaimRunTabView";
+import { ActivityTabView } from "./taskDetail/ActivityTabView";
 import { JsonTabView } from "./taskDetail/JsonTabView";
 
-type DetailTab = "overview" | "tree" | "delivery" | "json";
+type DetailTab = "overview" | "tree" | "delivery" | "activity" | "json";
 
 const DETAIL_TABS: readonly { id: DetailTab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "tree", label: "Tree & Deps" },
-  { id: "delivery", label: "Delivery" },
+  { id: "delivery", label: "Claim & Run" },
+  { id: "activity", label: "Activity" },
   { id: "json", label: "JSON" },
 ];
 
@@ -51,6 +58,8 @@ export interface TaskDetailPanelProps {
   readonly onRetry: () => void;
   /** Dismiss the failure notice and keep the panel open. */
   readonly onDismissError: () => void;
+  /** The live Hub session client, so the Activity tab can page its timeline. */
+  readonly clientRef: RefObject<HubClient | null>;
 }
 
 export function TaskDetailPanel(props: TaskDetailPanelProps) {
@@ -66,9 +75,29 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     onCopyText,
     onRetry,
     onDismissError,
+    clientRef,
   } = props;
 
   const [tab, setTab] = useState<DetailTab>("overview");
+
+  const selectionId = selectedTaskId ?? task?.id ?? null;
+
+  // A new Task selection always starts on Overview.
+  useEffect(() => {
+    setTab("overview");
+  }, [selectionId]);
+
+  // Activity belongs to the selected Task; it is read only when its tab is open.
+  const activity = useTaskActivity({
+    taskId: selectionId,
+    activityCount: task?.activityCount ?? 0,
+    clientRef,
+  });
+  useFirstActivityPage(activity, {
+    taskId: selectionId ?? "",
+    activityCount: task?.activityCount ?? 0,
+    active: tab === "activity" && task !== null,
+  });
 
   // Result reader: modally over the Inspector, without touching the tab or the
   // Overview reading position. Closing restores both focus and scroll.
@@ -107,20 +136,13 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     }
   }, [readerOpen]);
 
-  const selectionId = selectedTaskId ?? task?.id ?? null;
-
-  // A new Task selection always starts on Overview.
-  useEffect(() => {
-    setTab("overview");
-  }, [selectionId]);
-
   if (selectionId === null) {
     return (
       <aside className="detail-pane" aria-label="Task detail">
         <div className="pane-empty">
           <Inbox size={20} aria-hidden="true" />
           <span className="pane-empty-title">No Task selected</span>
-          <span>Select a Task to inspect its Overview, Tree &amp; Deps, and Delivery.</span>
+          <span>Select a Task to inspect its Overview, Tree &amp; Deps, Claim &amp; Run, and Activity.</span>
         </div>
       </aside>
     );
@@ -135,7 +157,6 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           title={summary?.title || summary?.id || selectionId}
           status={summary?.status ?? null}
           taskId={selectionId}
-          version={summary?.version ?? null}
           loading={loading}
           onClose={onClose}
         />
@@ -217,7 +238,8 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           <OverviewView task={task} onCopyText={onCopyText} onOpenReader={openReader} readerTriggerRef={readerTriggerRef} />
         )}
         {tab === "tree" && <TreeView task={task} tree={tree} onSelectTask={onSelectTask} />}
-        {tab === "delivery" && <DeliveryTabView task={task} />}
+        {tab === "delivery" && <ClaimRunTabView task={task} />}
+        {tab === "activity" && <ActivityTabView task={task} activity={activity} />}
         {tab === "json" && <JsonTabView task={task} onCopyText={onCopyText} />}
       </div>
 

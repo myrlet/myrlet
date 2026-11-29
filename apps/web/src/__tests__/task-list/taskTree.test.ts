@@ -22,11 +22,16 @@ function summary(
     category: "general",
     title: overrides.id,
     status: "held",
-    version: 1,
+    ownerWorkerId: null,
     createdAtMs: 1_700_000_000_000,
     updatedAtMs: 1_700_000_000_000,
     finishedAtMs: null,
-    currentDelivery: null,
+    claimedWorkerId: null,
+    slotId: null,
+    executorKind: null,
+    cancelState: null,
+    progress: null,
+    activityCount: 0,
     subtree: { total: 1, held: 1, queued: 0, dispatched: 0, finished: 0, cancelled: 0 },
     ...overrides,
   };
@@ -69,7 +74,7 @@ describe("buildTaskTreeRows", () => {
     expect(byId.get("g1")?.isLastSibling).toBe(true);
   });
 
-  it("filters on the assigned Worker and keeps the ancestor chain, but never rewrites counts", () => {
+  it("filters on the claiming Worker and executor kind, keeping the ancestor chain", () => {
     const worker: WorkerRecord["workerId"] = "wkr_00000000000a";
     const tasks = [
       summary({
@@ -80,29 +85,24 @@ describe("buildTaskTreeRows", () => {
         id: "child",
         parentTaskId: "root",
         depth: 2,
-        currentDelivery: {
-          id: "d1",
-          taskId: "child",
-          workerId: worker,
-          slotId: "slot",
-          executorId: "claude-code",
-          connectionEpoch: 1,
-          state: "accepted",
-          cancelState: null,
-          cancelReason: null,
-          createdAtMs: 1,
-          updatedAtMs: 1,
-          progress: null,
-        },
+        claimedWorkerId: worker,
+        slotId: "slot-1",
+        executorKind: "claude",
       }),
       summary({ id: "other" }),
     ];
 
-    const rows = buildTaskTreeRows(tasks, new Set(), { workerId: worker });
-    expect(rows.map((row) => row.id)).toEqual(["root", "child"]);
-    expect(rows[1]?.matchesFilter).toBe(true);
-    expect(rows[0]?.matchesFilter).toBe(false);
-    expect(rows[0]?.childCount).toBe(1);
+    const byWorker = buildTaskTreeRows(tasks, new Set(), { workerId: worker });
+    expect(byWorker.map((row) => row.id)).toEqual(["root", "child"]);
+    expect(byWorker[1]?.matchesFilter).toBe(true);
+    expect(byWorker[0]?.matchesFilter).toBe(false);
+    expect(byWorker[0]?.childCount).toBe(1);
+
+    // Executor-kind filtering matches only the claimed Task's resolved kind.
+    const byExecutor = buildTaskTreeRows(tasks, new Set(), { executorKind: "claude" });
+    expect(byExecutor.map((row) => row.id)).toEqual(["root", "child"]);
+    const byOtherKind = buildTaskTreeRows(tasks, new Set(), { executorKind: "codex" });
+    expect(byOtherKind).toEqual([]);
   });
 
   it("reads the title through either wire shape", () => {

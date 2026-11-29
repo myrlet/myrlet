@@ -16,6 +16,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 const FOCUSABLE_SELECTOR = [
   "a[href]",
   "button:not([disabled])",
+  "details > summary:first-of-type",
   "input:not([disabled])",
   "select:not([disabled])",
   "textarea:not([disabled])",
@@ -24,7 +25,9 @@ const FOCUSABLE_SELECTOR = [
 
 function focusableWithin(panel: HTMLElement): HTMLElement[] {
   return Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (node) => node.tabIndex >= 0 && !node.closest("[inert], [hidden], [aria-hidden=true]"),
+    (node) =>
+      node.tabIndex >= 0 &&
+      !node.closest("[inert], [hidden], [aria-hidden=true], details:not([open]) > :not(summary)"),
   );
 }
 
@@ -40,6 +43,7 @@ function restorable(element: Element | null, panel: HTMLElement | null): HTMLEle
 
 export interface UseModalFocusOptions {
   readonly open: boolean;
+  readonly trapTab?: boolean;
   /** Focused on open instead of the panel itself (e.g. a search field). */
   readonly initialFocusRef?: RefObject<HTMLElement | null>;
   /** Focused on close when the recorded opener is gone. */
@@ -48,6 +52,7 @@ export interface UseModalFocusOptions {
 
 export function useModalFocus<T extends HTMLElement = HTMLElement>({
   open,
+  trapTab = true,
   initialFocusRef,
   fallbackRef,
 }: UseModalFocusOptions) {
@@ -63,22 +68,25 @@ export function useModalFocus<T extends HTMLElement = HTMLElement>({
     // palette option that opened the drawer unmounted with the palette — the
     // owner's fallback takes over so focus never lands on `body` or a detached
     // node.
-    openerRef.current = restorable(document.activeElement, panelRef.current);
-    const initial = initialFocusRef?.current ?? panelRef.current;
+    const panel = panelRef.current;
+    openerRef.current = restorable(document.activeElement, panel);
+    const initial = initialFocusRef?.current ?? panel;
     initial?.focus();
     return () => {
       const recorded = openerRef.current;
       openerRef.current = null;
+      if (!trapTab && document.activeElement !== document.body &&
+        !panel?.contains(document.activeElement)) return;
       const target =
         (recorded?.isConnected ? recorded : null) ??
         (fallbackRef?.current?.isConnected ? fallbackRef.current : null);
       target?.focus();
     };
-  }, [fallbackRef, initialFocusRef, open]);
+  }, [fallbackRef, initialFocusRef, open, trapTab]);
 
   /** Wrap Tab at both ends so focus never leaves the modal panel. */
   const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Tab" || event.defaultPrevented) {
+    if (!trapTab || event.key !== "Tab" || event.defaultPrevented) {
       return;
     }
     const panel = panelRef.current;
@@ -106,7 +114,7 @@ export function useModalFocus<T extends HTMLElement = HTMLElement>({
       event.preventDefault();
       first.focus();
     }
-  }, []);
+  }, [trapTab]);
 
   return { panelRef, onKeyDown };
 }

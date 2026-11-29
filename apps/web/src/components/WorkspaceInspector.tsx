@@ -2,14 +2,15 @@
  * Workspace Inspector: the right-hand panel shown when no Task is selected.
  *
  * It is a lean attention + Worker rail only — queued/dispatched Tasks that can
- * be opened, Registered/Online/Offline Worker counts plus active Delivery
- * counts, and a Manage shortcut into the Workers view. Snapshot totals live in
- * the status bar, so they are not repeated here. No render claims a success
+ * be opened, Registered/Online/Offline Worker counts plus reported Slot totals,
+ * and a Manage shortcut into the Workers view. Snapshot totals live in the
+ * status bar, so they are not repeated here. No render claims a success
  * verdict, health score, or progress percentage.
  */
 
 import { shortId } from "../model/shortId";
-import { isWorkerOnline } from "../model/workerPresence";
+import { workerExecutorKinds, workerSlots } from "../model/workerInventory";
+import { isWorkerOnline, workerLabel } from "../model/workerPresence";
 import { ArrowUpRight, Server, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
@@ -27,11 +28,14 @@ export interface WorkspaceInspectorProps {
 
 const ATTENTION_STATUSES: readonly TaskStatus[] = ["dispatched", "queued"];
 
-function workerHostLabel(worker: WorkerRecord): string {
-  if (worker.host === null) {
-    return "Inventory not reported";
+function workerInventoryLabel(worker: WorkerRecord): string {
+  const slots = workerSlots(worker);
+  const executorKinds = workerExecutorKinds(worker);
+  if (slots === 0) {
+    return "No Slots reported";
   }
-  return `${worker.host.os} · ${worker.host.arch}`;
+  const kinds = executorKinds.length === 0 ? "no executors" : executorKinds.join(", ");
+  return `${slots} ${slots === 1 ? "Slot" : "Slots"} · ${kinds}`;
 }
 
 function workerStateLabel(worker: WorkerRecord): string {
@@ -67,10 +71,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
   const registeredCount = workers.length;
   const onlineCount = workers.filter((worker) => isWorkerOnline(worker)).length;
   const offlineCount = registeredCount - onlineCount;
-  const activeDeliveryCount = workers.reduce(
-    (total, worker) => total + worker.activeDeliveries,
-    0,
-  );
+  const slotTotal = workers.reduce((total, worker) => total + workerSlots(worker), 0);
 
   return (
     <aside
@@ -168,9 +169,9 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
               hint={`${offlineCount} Workers not currently connected`}
             />
             <StatCell
-              label="Active"
-              value={formatCount(activeDeliveryCount)}
-              hint={`${activeDeliveryCount} active deliveries reported by Workers`}
+              label="Slots"
+              value={formatCount(slotTotal)}
+              hint={`${slotTotal} Slots reported across all Workers`}
             />
           </div>
 
@@ -187,7 +188,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                       className="inspector-worker"
                       onClick={onOpenWorkers}
                       title={`Open Workers — ${worker.workerId}`}
-                      aria-label={`Worker ${worker.workerId}, ${workerStateLabel(worker)}, ${worker.activeDeliveries} active deliveries`}
+                      aria-label={`Worker ${workerLabel(worker)}, ${workerStateLabel(worker)}, ${workerSlots(worker)} Slots`}
                     >
                       <span
                         className="connection-dot"
@@ -196,17 +197,17 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                       />
                       <span className="inspector-worker-body">
                         <span className="inspector-worker-id mono truncate">
-                          {worker.workerId}
+                          {workerLabel(worker)}
                         </span>
                         <span className="inspector-worker-meta truncate">
-                          {workerHostLabel(worker)}
+                          {workerInventoryLabel(worker)}
                         </span>
                       </span>
                       <span
                         className="inspector-worker-count tabular"
-                        title="Active deliveries"
+                        title="Reported Slots"
                       >
-                        {formatCount(worker.activeDeliveries)}
+                        {formatCount(workerSlots(worker))}
                       </span>
                     </button>
                   </li>

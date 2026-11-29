@@ -36,11 +36,16 @@ function task(overrides: Partial<SnapshotTaskSummary> & Pick<SnapshotTaskSummary
     blockedBy: [],
     category: "general",
     status: "held",
-    version: 1,
+    ownerWorkerId: null,
     createdAtMs: CREATED_MS,
     updatedAtMs: CREATED_MS,
     finishedAtMs: null,
-    currentDelivery: null,
+    claimedWorkerId: null,
+    slotId: null,
+    executorKind: null,
+    cancelState: null,
+    progress: null,
+    activityCount: 0,
     subtree: { total: 1, held: 1, queued: 0, dispatched: 0, finished: 0, cancelled: 0 },
     ...rest,
   };
@@ -68,6 +73,8 @@ const ROOT_BASE = { x: 0, y: 34 };
 const CHILD_BASE = { x: 296, y: 34 };
 const VIEWPORT_WIDTH = 800;
 const VIEWPORT_HEIGHT = 600;
+/** Stubbed stage size. A test shrinks it to mimic the docked Workers rail. */
+let stageSize = { width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT };
 
 interface Mounted {
   readonly controls: { current: TaskGraphControls | null };
@@ -123,6 +130,13 @@ const stage = (): HTMLElement => screen.getByLabelText("Task graph canvas");
 const card = (id: string): HTMLElement =>
   document.querySelector(`.atlas-node[data-task-id="${id}"]`) as HTMLElement;
 const world = (): HTMLElement => document.querySelector(".atlas-world") as HTMLElement;
+/** Shrink the stage the way the docked Workers rail does, then let it settle. */
+const resizeStage = (width: number): void => {
+  stageSize = { width, height: stageSize.height };
+  act(() => {
+    window.dispatchEvent(new Event("resize"));
+  });
+};
 const dockButton = (name: RegExp): HTMLElement =>
   screen.getByRole("button", { name });
 
@@ -152,17 +166,21 @@ function storedOffsets(storageKey = DEFAULT_ATLAS_STORAGE_KEY): unknown {
 
 beforeEach(() => {
   window.localStorage.clear();
+  stageSize = { width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT };
   vi.stubGlobal("PointerEvent", TestPointerEvent);
   /* jsdom has no layout and no pointer capture; both are stubbed so the Board's
      own logic — not the environment — is what these tests exercise. */
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
-    get: () => VIEWPORT_WIDTH,
+    get: () => stageSize.width,
   });
   Object.defineProperty(HTMLElement.prototype, "clientHeight", {
     configurable: true,
-    get: () => VIEWPORT_HEIGHT,
+    get: () => stageSize.height,
   });
+  /* jsdom ships no ResizeObserver, so the hook's window-resize fallback is the
+     path a stage resize takes here. */
+  vi.stubGlobal("ResizeObserver", undefined);
   Object.assign(HTMLElement.prototype, {
     setPointerCapture: function setPointerCapture(): void {
       /* No-op: gesture state lives in the hook, not the DOM. */
@@ -547,5 +565,44 @@ describe("Board framing controls", () => {
       { clientX: 88, clientY: 56 },
     );
     expect(world().style.transform).not.toBe(transformBefore);
+  });
+});
+
+describe("Stage resize", () => {
+  it("re-frames a narrowed stage exactly like a fresh load at that size", () => {
+    mountBoard();
+    const wide = world().style.transform;
+
+    /* The Workers rail docks at 1025px and takes up to 536px, so the stage can
+       end up far narrower than the frame it was given. */
+    resizeStage(420);
+    const narrowed = world().style.transform;
+    expect(narrowed).not.toBe(wide);
+
+    cleanup();
+    stageSize = { width: 420, height: VIEWPORT_HEIGHT };
+    mountBoard();
+    expect(world().style.transform).toBe(narrowed);
+  });
+
+  it("keeps a camera the user panned through a stage resize", () => {
+    mountBoard();
+    press(stage(), pointer("pointerdown", 400, 400));
+    press(stage(), pointer("pointermove", 500, 460));
+    press(stage(), pointer("pointerup", 500, 460));
+    const panned = world().style.transform;
+
+    resizeStage(420);
+    expect(world().style.transform).toBe(panned);
+  });
+
+  it("leaves the camera alone when only the layout changes", () => {
+    mountBoard();
+    const framed = world().style.transform;
+
+    press(card("child"), pointer("pointerdown", 400, 200));
+    press(card("child"), pointer("pointermove", 460, 200));
+    press(card("child"), pointer("pointerup", 460, 200));
+    expect(world().style.transform).toBe(framed);
   });
 });

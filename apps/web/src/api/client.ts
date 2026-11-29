@@ -10,7 +10,8 @@
  */
 
 import type {
-  ApplyWorkerConfigResponse,
+  Capability,
+  CreateCapabilityRequest,
   CreateEnrollmentCodeRequest,
   CreateEnrollmentCodeResponse,
   ErrorResponse,
@@ -20,11 +21,14 @@ import type {
   ListWorkersResponse,
   RotateWorkerResponse,
   SecurityTrustSettings,
+  TaskActivityResponse,
   TaskReadResponse,
   TaskTreeDirection,
   TaskTreeResponse,
   UpdateSecurityTrustRequest,
   WorkerDetail,
+  WorkerRecord,
+  WorkerUpdateRequest,
 } from "./types";
 
 export interface HubClientOptions {
@@ -88,7 +92,7 @@ export interface EventStreamHandlers {
   onDisconnect?: (error?: unknown) => void;
 }
 
-type HttpMethod = "GET" | "POST" | "PATCH";
+type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
 
 type QueryValue = string | number | boolean | null | undefined;
 type QueryParams = Record<string, QueryValue>;
@@ -277,9 +281,25 @@ export class HubClient {
     return this.request<GlobalSnapshot>("GET", "/v1/snapshot");
   }
 
-  /** Authoritative Task record, its current Delivery, and latest Progress. */
+  /** Authoritative Task record, its claim, latest Progress, and run record. */
   async getTask(taskId: string): Promise<TaskReadResponse> {
     return this.request<TaskReadResponse>("GET", `/v1/tasks/${encodeURIComponent(taskId)}`);
+  }
+
+  /**
+   * One page of the Task's Activity timeline, ordered by `seq`. Pass the
+   * previous page's `nextSeq` as `after` to continue.
+   */
+  async getTaskActivity(
+    taskId: string,
+    after?: number | null,
+    limit = 100,
+  ): Promise<TaskActivityResponse> {
+    return this.request<TaskActivityResponse>(
+      "GET",
+      `/v1/tasks/${encodeURIComponent(taskId)}/activity`,
+      { query: { after, limit } },
+    );
   }
 
   /** Bounded ancestors or descendants of one Task (simple limit, no cursor). */
@@ -311,6 +331,18 @@ export class HubClient {
     );
   }
 
+  /** Update a Worker's permission tier, display name, or roles (Admin only). */
+  async updateWorker(
+    workerId: string,
+    request: WorkerUpdateRequest,
+  ): Promise<WorkerRecord> {
+    return this.request<WorkerRecord>(
+      "PATCH",
+      `/v1/workers/${encodeURIComponent(workerId)}`,
+      { body: request },
+    );
+  }
+
   /** Issue a short-lived one-time Worker pairing code. */
   async createEnrollmentCode(
     request: CreateEnrollmentCodeRequest,
@@ -338,16 +370,21 @@ export class HubClient {
     await this.request<void>("POST", `/v1/workers/${encodeURIComponent(workerId)}/approve`);
   }
 
-  /** Apply the scheduling revision the Admin actually reviewed. */
-  async applyWorkerConfig(
-    workerId: string,
-    revision: number,
-  ): Promise<ApplyWorkerConfigResponse> {
-    return this.request<ApplyWorkerConfigResponse>(
-      "POST",
-      `/v1/workers/${encodeURIComponent(workerId)}/config/apply`,
-      { body: { revision } },
-    );
+  /* ----------------------------- Capabilities -------------------------- */
+
+  /** The Admin-managed capability list, available to any authenticated tier. */
+  async listCapabilities(): Promise<Capability[]> {
+    return this.request<Capability[]>("GET", "/v1/capabilities");
+  }
+
+  /** Add one capability; a duplicate name returns `409`. */
+  async createCapability(request: CreateCapabilityRequest): Promise<Capability> {
+    return this.request<Capability>("POST", "/v1/capabilities", { body: request });
+  }
+
+  /** Remove one capability; `409` while an unfinished Task still requires it. */
+  async deleteCapability(name: string): Promise<void> {
+    await this.request<void>("DELETE", `/v1/capabilities/${encodeURIComponent(name)}`);
   }
 
   /** Read the two Hub-wide Security & Trust policies. */

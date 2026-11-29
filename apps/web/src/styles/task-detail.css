@@ -88,16 +88,6 @@
   color: var(--text-muted);
 }
 
-.detail-version-pill {
-  flex: none;
-  padding: 1px 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xs);
-  background: var(--bg-well);
-  color: var(--text-secondary);
-  font-size: 10.5px;
-}
-
 .detail-refreshing {
   flex: none;
   color: var(--text-muted);
@@ -279,6 +269,132 @@
   font: inherit;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Harness summary shown only when the Task has no Result. */
+.summary-box {
+  max-height: 200px;
+  padding: 11px 12px;
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow: auto;
+}
+
+/* Activity timeline (read-only) */
+.activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}
+
+.activity-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.activity-seq {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.activity-kind {
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-status {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--bg-well);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 550;
+}
+
+.activity-status[data-status="running"] {
+  color: var(--status-dispatched-fg);
+  border-color: var(--status-dispatched-border);
+  background: var(--status-dispatched-bg);
+}
+
+.activity-status[data-status="error"] {
+  color: var(--status-cancelled-fg);
+  border-color: var(--status-cancelled-border);
+  background: var(--status-cancelled-bg);
+}
+
+.activity-text {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.activity-io {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.activity-io-label {
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.activity-io-value {
+  margin: 0;
+  max-height: 140px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+}
+
+.activity-count {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.activity-more {
+  align-self: flex-start;
 }
 
 .routing-chips {

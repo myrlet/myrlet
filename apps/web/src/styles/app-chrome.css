@@ -97,8 +97,8 @@
 }
 
 .app-bar-workers-btn[data-open="true"] {
-  background: var(--bg-selected);
-  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
   color: var(--text-primary);
 }
 
@@ -109,11 +109,6 @@
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 10px;
-}
-
-.app-bar-workers-btn[data-open="true"] .app-bar-workers-count {
-  background: var(--accent-soft);
-  color: var(--accent);
 }
 
 .app-bar-actions {

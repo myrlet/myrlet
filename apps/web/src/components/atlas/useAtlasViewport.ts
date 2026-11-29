@@ -48,9 +48,22 @@ export function useAtlasViewport({
   positions,
   selectedTaskId,
 }: UseAtlasViewportArgs): AtlasViewport {
-  const [view, setView] = useState<AtlasView>(INITIAL_ATLAS_VIEW);
+  const [view, setViewState] = useState<AtlasView>(INITIAL_ATLAS_VIEW);
   const [viewport, setViewport] = useState<AtlasViewportSize>({ width: 0, height: 0 });
-  const didAutoFitRef = useRef(false);
+  /** Stage size the last automatic frame was computed for. */
+  const framedSizeRef = useRef<AtlasViewportSize | null>(null);
+  /** Set once a gesture owns the camera, so a resize cannot take it back. */
+  const gestureCameraRef = useRef(false);
+
+  /**
+   * The public setter: every call from outside this hook is a pan, a zoom, or
+   * a minimap jump. The docked Workers rail resizes the stage, and a camera the
+   * user chose has to survive that instead of snapping back to a shared frame.
+   */
+  const setView = useCallback<Dispatch<SetStateAction<AtlasView>>>((update) => {
+    gestureCameraRef.current = true;
+    setViewState(update);
+  }, []);
 
   const fit = useCallback(() => {
     const element = stageRef.current;
@@ -58,7 +71,11 @@ export function useAtlasViewport({
     const width = element.clientWidth;
     const height = element.clientHeight;
     if (width <= 0 || height <= 0) return;
-    setView(fitWholeAtlas(width, height, bounds));
+    /* Fit re-establishes the automatic frame, so later stage resizes keep
+       following instead of freezing the board at this width. */
+    gestureCameraRef.current = false;
+    framedSizeRef.current = { width, height };
+    setViewState(fitWholeAtlas(width, height, bounds));
   }, [bounds, stageRef]);
 
   const focusSelected = useCallback(() => {
@@ -77,7 +94,7 @@ export function useAtlasViewport({
         height,
       ),
     );
-  }, [positions, selectedTaskId, stageRef]);
+  }, [positions, selectedTaskId, setView, stageRef]);
 
   /** Zoom around the viewport center; `resolve` receives the current scale. */
   const zoomTo = useCallback(
@@ -88,7 +105,7 @@ export function useAtlasViewport({
       const centerY = element.clientHeight / 2;
       setView((previous) => scaleAroundPoint(previous, centerX, centerY, resolve(previous.scale)));
     },
-    [stageRef],
+    [setView, stageRef],
   );
 
   const resetZoom = useCallback(() => zoomTo(() => 1), [zoomTo]);
@@ -134,20 +151,31 @@ export function useAtlasViewport({
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
-  }, [stageRef]);
+  }, [setView, stageRef]);
 
+  /*
+   * First frame, then any stage resize. The docked Workers rail narrows the
+   * stage by up to 536px without touching the window, so the frame has to come
+   * from the stage size itself: a camera framed for a wider board leaves cards
+   * sitting underneath the rail. Only a size change re-frames — a layout change
+   * (a card dragged, a Snapshot refresh) must never move the camera — and a
+   * camera the user owns is left alone.
+   */
   useEffect(() => {
-    if (didAutoFitRef.current || bounds === null || viewport.width <= 0 || viewport.height <= 0) {
-      return;
-    }
-    didAutoFitRef.current = true;
-    setView(initialAtlasView(viewport.width, viewport.height, bounds, groups, positions));
+    if (bounds === null || viewport.width <= 0 || viewport.height <= 0) return;
+    const framed = framedSizeRef.current;
+    const resized =
+      framed !== null && (framed.width !== viewport.width || framed.height !== viewport.height);
+    if (framed !== null && !resized) return;
+    framedSizeRef.current = { width: viewport.width, height: viewport.height };
+    if (framed !== null && gestureCameraRef.current) return;
+    setViewState(initialAtlasView(viewport.width, viewport.height, bounds, groups, positions));
   }, [bounds, groups, positions, viewport.height, viewport.width]);
 
   const zoomPercent = Math.round(view.scale * 100);
 
   return useMemo(
     () => ({ view, setView, viewport, zoomPercent, fit, focusSelected, resetZoom, zoomTo }),
-    [fit, focusSelected, resetZoom, view, viewport, zoomPercent, zoomTo],
+    [fit, focusSelected, resetZoom, setView, view, viewport, zoomPercent, zoomTo],
   );
 }

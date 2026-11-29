@@ -7,16 +7,16 @@
  * no formatting, no transport — `format.ts` stays a fact-wording module.
  */
 
-import type { TaskRecord, TaskStatus } from "../api/types";
+import type { ExecutorKind, TaskRecord, TaskStatus } from "../api/types";
 import { indexTasks, taskParentId } from "./taskIndex";
 import type { TaskTreeSource } from "./taskIndex";
 
 export interface TaskFilter {
-  /** Free-text match against id, title, category, and assigned worker id. */
+  /** Free-text match against id, title, category, and the claimed worker id. */
   readonly query?: string;
   readonly status?: TaskStatus | "all" | null;
   readonly workerId?: string | "all" | null;
-  readonly executorId?: string | "all" | null;
+  readonly executorKind?: ExecutorKind | "all" | null;
 }
 
 export interface TreeRow {
@@ -84,7 +84,7 @@ export function buildTaskTreeRows(
   const query = (filter.query ?? "").trim().toLowerCase();
   const statusFilter = activeStatus(filter);
   const workerFilter = activeString(filter.workerId);
-  const executorFilter = activeString(filter.executorId);
+  const executorFilter = activeString(filter.executorKind);
   const filterActive =
     query !== "" ||
     statusFilter !== null ||
@@ -97,10 +97,10 @@ export function buildTaskTreeRows(
       if (statusFilter !== null && task.status !== statusFilter) {
         continue;
       }
-      if (workerFilter !== null && task.currentDelivery?.workerId !== workerFilter) {
+      if (workerFilter !== null && task.claimedWorkerId !== workerFilter) {
         continue;
       }
-      if (executorFilter !== null && task.currentDelivery?.executorId !== executorFilter) {
+      if (executorFilter !== null && task.executorKind !== executorFilter) {
         continue;
       }
       if (query !== "") {
@@ -108,7 +108,7 @@ export function buildTaskTreeRows(
           task.id,
           taskTitle(task),
           isTaskRecord(task) ? task.task.category : task.category,
-          task.currentDelivery?.workerId ?? "",
+          task.claimedWorkerId ?? "",
         ];
         if (!haystack.some((value) => value.toLowerCase().includes(query))) {
           continue;

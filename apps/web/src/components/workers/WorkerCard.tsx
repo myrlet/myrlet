@@ -1,307 +1,407 @@
 /**
- * One enrolled Worker: live trust state, credential lifecycle, and its Slots.
+ * One enrolled Worker: live trust state, Hub-stored display attributes, the flat
+ * reported inventory, and credential lifecycle.
  *
  * The card is the presentation surface for `useWorkerActions`, which owns the
  * armed confirmation, the in-flight flag, honest error wording, and the once-shown
- * rotated credential. The report under review comes from `useWorkerConfigReview`,
- * which binds the displayed body to the exact revision Apply submits. Applied Slots and
- * revisions come from a separately refreshed Detail read; the review pair under inspection
- * stays frozen until the Admin reloads or applies it.
+ * rotated credential. Attributes (permission tier, display name, roles) are an
+ * Admin edit through `PATCH /v1/workers/{id}`; the draft is local to this card.
+ * Inventory is shown verbatim: a capability the Hub does not list is flagged.
  */
 
-import { useEffect, useRef } from "react";
+import { Copy, Ellipsis, Pencil } from "lucide-react";
+import { useId, useRef, useState } from "react";
 
-import type { RotateWorkerResponse, WorkerDetail, WorkerRecord } from "../../api/types";
+import type {
+  PermissionTier,
+  RotateWorkerResponse,
+  SnapshotTaskSummary,
+  WorkerRecord,
+  WorkerUpdateRequest,
+} from "../../api/types";
 import { formatRelativeTime } from "../../format";
-import { useWorkerConfigReview } from "../../state/useWorkerConfigReview";
-import { WorkerStatusBadge } from "../StatusBadge";
-import { ConfigReview } from "./ConfigReview";
-import { SlotTable } from "./WorkerInventory";
+import { workerLabel } from "../../model/workerPresence";
+import { InventorySummary } from "./WorkerInventory";
+import { WorkerSummary } from "./WorkerSummary";
 import { useWorkerActions } from "./useWorkerActions";
-import { applyPending } from "./workerFilters";
 
 export interface WorkerCardProps {
   readonly worker: WorkerRecord;
-  /** Read one Worker's detail; revision and report come from that single response. */
-  readonly fetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
-  /** Bumped by the drawer's Refresh so each card reloads its displayed Detail. */
-  readonly refreshTick?: number;
+  readonly defaultExpanded: boolean;
+  readonly recentFinishes: readonly SnapshotTaskSummary[];
+  readonly assignments: readonly SnapshotTaskSummary[];
+  readonly canManage: boolean;
   readonly onApproveWorker: (workerId: string) => Promise<void>;
-  readonly onApplyWorkerConfig: (workerId: string, revision: number) => Promise<void>;
   readonly onRotateWorker: (workerId: string) => Promise<RotateWorkerResponse>;
   readonly onRevokeWorker: (workerId: string) => Promise<void>;
+  readonly onUpdateWorker: (
+    workerId: string,
+    request: WorkerUpdateRequest,
+  ) => Promise<WorkerRecord>;
   readonly onOpenPairing: () => void;
   readonly onCopyText: (label: string, text: string) => void;
 }
 
+const TIERS: readonly { readonly value: PermissionTier; readonly label: string }[] = [
+  { value: "worker", label: "worker" },
+  { value: "owner", label: "owner" },
+];
+
 export function WorkerCard({
   worker,
-  fetchWorkerDetail,
-  refreshTick = 0,
+  assignments,
+  recentFinishes,
+  defaultExpanded,
+  canManage,
   onApproveWorker,
-  onApplyWorkerConfig,
   onRotateWorker,
   onRevokeWorker,
+  onUpdateWorker,
   onOpenPairing,
   onCopyText,
 }: WorkerCardProps) {
-  const review = useWorkerConfigReview({
-    workerId: worker.workerId,
-    fetchDetail: fetchWorkerDetail,
-  });
+  const { pending, busy, error, rotatedCredential, request, cancel, rotate, revoke, approve, update } =
+    useWorkerActions({
+      workerId: worker.workerId,
+      onApproveWorker,
+      onRotateWorker,
+      onRevokeWorker,
+      onUpdateWorker,
+    });
 
-  const {
-    pending,
-    busy,
-    error,
-    rotatedCredential,
-    request,
-    cancel,
-    rotate,
-    revoke,
-    approve,
-    review: reloadReview,
-    apply,
-  } = useWorkerActions({
-    workerId: worker.workerId,
-    review,
-    onApproveWorker,
-    onApplyWorkerConfig,
-    onRotateWorker,
-    onRevokeWorker,
-  });
+  const headingId = useId();
+  const detailsId = useId();
+  const runtimeId = useId();
+  const moreRef = useRef<HTMLDetailsElement>(null);
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [animateFold, setAnimateFold] = useState(false);
+  const [openPanel, setOpenPanel] = useState<"details" | "edit" | null>(null);
 
-  const host = worker.host;
-  const pendingApply = applyPending(worker);
-  const canApprove = !worker.revoked && worker.approval === "pending";
-  const reviewedRevision = review.reviewed?.revision ?? null;
-  // Applied Slots and revisions come from the display Detail, refreshed independently of
-  // the review pair. A not-yet-reported inventory is normal; only a request failure errors.
-  const appliedDetail = review.detail;
+  const [draftName, setDraftName] = useState(worker.name ?? "");
+  const [draftRoles, setDraftRoles] = useState(worker.roles.join(", "));
+  const [draftTier, setDraftTier] = useState<PermissionTier>(worker.permissionTier);
 
-  const { load: loadReview, refresh: refreshDetail } = review;
-  /** Whether this card already auto-loaded the report for the current pending cycle. */
-  const autoLoadedRef = useRef(false);
-  // Populate the report under review once a report is pending, so Apply is actionable.
-  // It never replaces an active review, and an explicit Reload failing here must not be
-  // retried automatically: that would hide the failure the Admin needs to see.
-  useEffect(() => {
-    if (!pendingApply) {
-      autoLoadedRef.current = false;
-      return;
+  const canApprove = canManage && !worker.revoked && worker.approval === "pending";
+  const displayName = workerLabel(worker);
+
+  const openEdit = (): void => {
+    setDraftName(worker.name ?? "");
+    setDraftRoles(worker.roles.join(", "));
+    setDraftTier(worker.permissionTier);
+    cancel();
+    setOpenPanel(openPanel === "edit" ? null : "edit");
+  };
+
+  const saveEdit = async (): Promise<void> => {
+    const name = draftName.trim();
+    const roles = draftRoles
+      .split(",")
+      .map((role) => role.trim())
+      .filter((role) => role !== "");
+    const request_: WorkerUpdateRequest = { roles };
+    if (name !== "") {
+      request_.name = name;
     }
-    if (review.reviewed !== null || autoLoadedRef.current) {
-      return;
+    if (draftTier !== worker.permissionTier) {
+      request_.permissionTier = draftTier;
     }
-    autoLoadedRef.current = true;
-    void loadReview();
-  }, [pendingApply, review.reviewed, loadReview]);
-  // Keep the display Detail (applied Slots, revisions) fresh on configurationPending
-  // changes and on explicit Refresh; this never touches the review pair.
-  useEffect(() => {
-    void refreshDetail();
-  }, [refreshDetail, worker.configurationPending, refreshTick]);
+    if (await update(request_)) {
+      setOpenPanel(null);
+    }
+  };
 
   return (
-    <article className="worker-card" data-worker-id={worker.workerId}>
-      <header className="worker-card-header">
-        <WorkerStatusBadge
-          online={worker.online}
-          revoked={worker.revoked}
-          approval={worker.approval}
-        />
-        <span className="worker-id mono">{worker.workerId}</span>
-        {worker.revoked ? (
-          <button type="button" className="button button-sm" onClick={onOpenPairing}>
-            Pair again
-          </button>
-        ) : (
-          <span className="worker-actions">
-            {canApprove ? (
+    <article
+      className="worker-equipment-card"
+      aria-labelledby={headingId}
+      data-worker-id={worker.workerId}
+      data-pane-open={expanded}
+      data-animate-fold={animateFold}
+    >
+      <WorkerSummary
+        worker={worker}
+        headingId={headingId}
+        detailsId={runtimeId}
+        assignments={assignments}
+        recentFinishes={recentFinishes}
+        expanded={expanded}
+        onToggleDetails={(pointer) => {
+          setAnimateFold(pointer);
+          cancel();
+          setExpanded(!expanded);
+          setOpenPanel(null);
+        }}
+      />
+
+      {expanded && (
+        <>
+          <div className="worker-inline-actions">
+            {canApprove && (
               <button
                 type="button"
                 className="button button-sm"
                 aria-label={`Approve ${worker.workerId}`}
                 disabled={busy}
-                onClick={() => {
-                  void approve();
-                }}
+                onClick={() => void approve()}
               >
-                Approve
+                Approve worker
               </button>
-            ) : null}
-            {pendingApply || pending === "apply" ? (
-              <>
+            )}
+            {worker.revoked ? (
+              <button type="button" className="button button-sm" onClick={onOpenPairing}>
+                Pair again
+              </button>
+            ) : (
+              canManage && (
                 <button
                   type="button"
                   className="button button-sm"
-                  disabled={busy || review.loading}
-                  onClick={() => {
-                    void reloadReview();
-                  }}
-                >
-                  {review.loading ? "Reloading…" : "Reload report"}
-                </button>
-                <button
-                  type="button"
-                  className="button button-sm button-primary"
-                  aria-busy={busy ? "true" : undefined}
-                  disabled={busy || reviewedRevision === null}
-                  onClick={() => {
-                    void apply();
-                  }}
-                >
-                  {busy ? "Applying…" : `Apply revision ${reviewedRevision ?? "?"}`}
-                </button>
-              </>
-            ) : null}
-            {pending === "rotate" ? (
-              <>
-                <button type="button" className="button button-sm" disabled={busy} onClick={cancel}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="button button-sm button-primary"
-                  aria-busy={busy ? "true" : undefined}
+                  aria-expanded={openPanel === "edit"}
                   disabled={busy}
-                  onClick={() => {
-                    void rotate();
-                  }}
+                  onClick={openEdit}
                 >
-                  {busy ? "Rotating…" : "Confirm rotate"}
+                  <Pencil size={12} aria-hidden="true" />
+                  <span>{openPanel === "edit" ? "Close edit" : "Edit attributes"}</span>
                 </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="button button-sm"
-                disabled={busy}
-                onClick={() => request("rotate")}
-              >
-                Rotate credential
-              </button>
+              )
             )}
-            {pending === "revoke" ? (
-              <>
-                <button type="button" className="button button-sm" disabled={busy} onClick={cancel}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="button button-sm button-danger"
-                  aria-busy={busy ? "true" : undefined}
-                  disabled={busy}
-                  onClick={() => {
-                    void revoke();
-                  }}
-                >
-                  {busy ? "Revoking…" : "Confirm revoke"}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="button button-sm"
-                disabled={busy}
-                onClick={() => request("revoke")}
-              >
-                Revoke
-              </button>
-            )}
-          </span>
-        )}
-      </header>
-
-      {pending === "revoke" ? (
-        <div className="alert alert-error" role="alert">
-          <span>
-            Revoking disconnects this Worker immediately and its stored credential stops working.
-            This cannot be undone; pair the host again to reconnect.
-          </span>
-        </div>
-      ) : null}
-
-      {error ?? review.error ? (
-        <div className="alert alert-error" role="alert">
-          <span>{error ?? review.error}</span>
-        </div>
-      ) : null}
-
-      {rotatedCredential ? (
-        <div className="progress-block">
-          <span className="field-label">New credential (shown once)</span>
-          <div className="copy-row">
-            <code className="code-block">{rotatedCredential}</code>
-            <button
-              type="button"
-              className="button button-sm"
-              onClick={() => onCopyText("worker credential", rotatedCredential)}
-            >
-              Copy
-            </button>
           </div>
-          <span className="field-hint">
-            Import it on the host with <span className="mono">worker credential-import</span>.
-          </span>
-        </div>
-      ) : null}
 
-      {worker.approval === "pending" ? (
-        <div className="alert alert-info" role="status">
-          <span>
-            Pending approval: this Worker is connected and reporting, but the Hub schedules no
-            work to it until an Admin approves it.
-          </span>
-        </div>
-      ) : null}
+          {error ? (
+            <div className="alert alert-error" role="alert">
+              <span>{error}</span>
+            </div>
+          ) : null}
 
-      <div className="worker-meta">
-        <span>
-          approval <strong>{worker.approval}</strong>
-        </span>
-        <span>
-          reported{" "}
-          <strong className="tabular">
-            {appliedDetail?.reportedRevision == null ? "—" : appliedDetail.reportedRevision}
-          </strong>
-        </span>
-        <span>
-          applied{" "}
-          <strong className="tabular">
-            {appliedDetail?.appliedRevision == null ? "—" : appliedDetail.appliedRevision}
-          </strong>
-        </span>
-        <span>
-          epoch <strong className="tabular">{worker.connectionEpoch}</strong>
-        </span>
-        <span>
-          last seen <strong>{formatRelativeTime(worker.lastSeenAtMs)}</strong>
-        </span>
-        <span>
-          active Deliveries <strong className="tabular">{worker.activeDeliveries}</strong>
-        </span>
-        {host ? (
-          <span className="mono">
-            {host.os} / {host.arch} · {host.deploymentMode}
-          </span>
-        ) : (
-          <span>no inventory reported</span>
-        )}
-      </div>
+          <div className="worker-details-top">
+            <button
+              className="worker-details-toggle"
+              type="button"
+              aria-controls={openPanel === "details" ? detailsId : undefined}
+              aria-expanded={openPanel === "details"}
+              aria-labelledby={`${detailsId}-label`}
+              aria-describedby={`${detailsId}-description`}
+              onClick={() => {
+                cancel();
+                setOpenPanel(openPanel === "details" ? null : "details");
+              }}
+            >
+              <span className="worker-details-title" id={`${detailsId}-label`}>
+                Worker details
+              </span>
+              <span className="worker-details-subtitle" id={`${detailsId}-description`}>
+                Identity, permissions and connection diagnostics
+              </span>
+              <span className="details-caret" aria-hidden="true">
+                {openPanel === "details" ? "▴" : "▾"}
+              </span>
+            </button>
+            {openPanel === "details" && canManage && !worker.revoked && (
+              <details
+                className="worker-more"
+                ref={moreRef}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) {
+                    event.currentTarget.open = false;
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && event.currentTarget.open) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    event.currentTarget.open = false;
+                    event.currentTarget.querySelector("summary")?.focus();
+                  }
+                }}
+              >
+                <summary aria-label="More actions" title="More actions">
+                  <Ellipsis size={16} />
+                </summary>
+                <div
+                  className="worker-more-options"
+                  onClick={() => {
+                    if (moreRef.current) {
+                      moreRef.current.open = false;
+                      moreRef.current.querySelector("summary")?.focus();
+                    }
+                  }}
+                >
+                  <button type="button" disabled={busy} onClick={() => request("rotate")}>
+                    Rotate credential
+                  </button>
+                  <button
+                    className="danger-option"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => request("revoke")}
+                  >
+                    Revoke
+                  </button>
+                </div>
+              </details>
+            )}
+          </div>
 
-      {applyPending(worker) || pending === "apply" ? (
-        <ConfigReview
-          worker={worker}
-          reviewed={review.reviewed}
-          appliedDetail={appliedDetail}
-          loading={review.loading}
-        />
-      ) : (
-        <SlotTable
-          slots={appliedDetail?.appliedConfig?.slots ?? []}
-          caption={`Applied Slots for ${worker.workerId}: enabled state, advisory capacity, roles, capabilities, and executors`}
-        />
+          {openPanel === "details" && (
+            <section id={detailsId} className="worker-detail-content" aria-label="Worker details">
+              <dl className="worker-facts">
+                <dt>Worker ID</dt>
+                <dd className="worker-copy-id">
+                  <code>{worker.workerId}</code>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    title="Copy Worker ID"
+                    aria-label="Copy Worker ID"
+                    onClick={() => onCopyText("worker ID", worker.workerId)}
+                  >
+                    <Copy size={13} />
+                  </button>
+                </dd>
+                <dt>Display name</dt>
+                <dd>{displayName}</dd>
+                <dt>Roles</dt>
+                <dd>{worker.roles.length === 0 ? "—" : worker.roles.join(", ")}</dd>
+                <dt>Permission tier</dt>
+                <dd className="worker-tier-value">{worker.permissionTier}</dd>
+                <dt>Last Hub contact</dt>
+                <dd>
+                  {worker.lastSeenAtMs == null
+                    ? "Unknown"
+                    : formatRelativeTime(worker.lastSeenAtMs)}
+                </dd>
+                <dt>Approval</dt>
+                <dd>{worker.approval}</dd>
+              </dl>
+
+              {canManage && !worker.revoked && (pending === "rotate" || pending === "revoke") && (
+                <div className="worker-actions">
+                  <button type="button" className="button button-sm" disabled={busy} onClick={cancel}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className={`button button-sm ${pending === "revoke" ? "button-danger" : "button-primary"}`}
+                    disabled={busy}
+                    onClick={() => void (pending === "rotate" ? rotate() : revoke())}
+                  >
+                    {pending === "revoke" ? "Confirm revoke" : "Confirm rotate"}
+                  </button>
+                </div>
+              )}
+              {canManage && !worker.revoked && pending === "revoke" ? (
+                <div className="alert alert-error" role="alert">
+                  <span>
+                    Revoking disconnects this Worker immediately and its stored credential stops
+                    working. This cannot be undone; pair the host again to reconnect.
+                  </span>
+                </div>
+              ) : null}
+
+              {canManage && !worker.revoked && rotatedCredential ? (
+                <div className="progress-block">
+                  <span className="field-label">New credential (shown once)</span>
+                  <div className="copy-row">
+                    <code className="code-block">{rotatedCredential}</code>
+                    <button
+                      type="button"
+                      className="button button-sm"
+                      onClick={() => onCopyText("worker credential", rotatedCredential)}
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <span className="field-hint">
+                    Import it on the host with{" "}
+                    <span className="mono">worker credential-import</span>.
+                  </span>
+                </div>
+              ) : null}
+
+              {worker.approval === "pending" ? (
+                <div className="alert alert-info" role="status">
+                  <span>
+                    This Worker is connected and reporting, but the Hub schedules no work to it
+                    until an Admin approves it.
+                  </span>
+                </div>
+              ) : null}
+            </section>
+          )}
+
+          {openPanel === "edit" && canManage && !worker.revoked && (
+            <form
+              className="worker-edit-form"
+              aria-label={`Edit attributes for ${worker.workerId}`}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveEdit();
+              }}
+            >
+              <div className="worker-edit-grid">
+                <label className="field">
+                  <span className="field-label">Display name</span>
+                  <input
+                    className="input"
+                    value={draftName}
+                    maxLength={64}
+                    placeholder={worker.workerId}
+                    onChange={(event) => setDraftName(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Roles (comma separated)</span>
+                  <input
+                    className="input"
+                    value={draftRoles}
+                    placeholder="coding, build"
+                    onChange={(event) => setDraftRoles(event.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="field">
+                <span className="field-label">Permission tier</span>
+                <div className="filter-pills" role="group" aria-label="Permission tier">
+                  {TIERS.map((tier) => (
+                    <button
+                      key={tier.value}
+                      type="button"
+                      className="filter-pill"
+                      data-active={draftTier === tier.value}
+                      aria-pressed={draftTier === tier.value}
+                      onClick={() => setDraftTier(tier.value)}
+                    >
+                      {tier.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="field-hint">
+                  The <span className="mono">admin</span> tier is never assigned to a Worker.
+                </span>
+              </div>
+              <div className="worker-edit-actions">
+                <button
+                  type="submit"
+                  className="button button-sm button-primary"
+                  aria-busy={busy ? "true" : undefined}
+                  disabled={busy}
+                >
+                  {busy ? "Saving…" : "Save attributes"}
+                </button>
+                <button
+                  type="button"
+                  className="button button-sm"
+                  disabled={busy}
+                  onClick={() => setOpenPanel(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          <InventorySummary worker={worker} />
+        </>
       )}
     </article>
   );

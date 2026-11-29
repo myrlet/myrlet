@@ -2,12 +2,6 @@
 /* 15. Responsive — desktop-width collapse points                        */
 /* ===================================================================== */
 
-@media (max-width: 1120px) {
-  .filter-pills {
-    max-width: 36vw;
-  }
-}
-
 @media (max-width: 1024px) {
   .inspector-slot {
     position: fixed;

@@ -1,11 +1,11 @@
 /**
- * Fact honesty: status wording, advisory capacity, and tree filtering always
- * render the truth the design system promises.
+ * Fact honesty: status wording, run duration, and tree filtering always render
+ * the truth the design system promises.
  */
 
 import { describe, expect, it } from "vitest";
 
-import { TASK_STATUS_META, formatCapacity } from "../../format";
+import { TASK_STATUS_META, formatDuration } from "../../format";
 import { buildTaskTreeRows } from "../../model/taskTree";
 import { taskSummary } from "../support/fixtures";
 
@@ -19,10 +19,15 @@ describe("format.ts fact honesty", () => {
     expect(finished.description.toLowerCase()).toContain("not a success verdict");
   });
 
-  it("renders unknown advisory capacity as an em dash, never zero", () => {
-    expect(formatCapacity(null)).toBe("—");
-    expect(formatCapacity(undefined)).toBe("—");
-    expect(formatCapacity(2)).toBe("2");
+  it("states a run duration only from both Harness timestamps", () => {
+    expect(formatDuration(1_000, 61_000)).toBe("1m");
+    expect(formatDuration(0, 95_000)).toBe("1m 35s");
+    expect(formatDuration(0, 3_600_000)).toBe("1h");
+    expect(formatDuration(0, 3_900_000)).toBe("1h 5m");
+    expect(formatDuration(0, 42_000)).toBe("42s");
+    // Missing start or end is unknown, never an estimate.
+    expect(formatDuration(null, 10_000)).toBe("—");
+    expect(formatDuration(10_000, null)).toBe("—");
   });
 
   it("keeps the ancestor chain visible when filtering on a descendant title", () => {

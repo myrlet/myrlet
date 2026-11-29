@@ -2,14 +2,20 @@
  * One Board card.
  *
  * A card states the Task title, its subtree summary, and one truthful footer
- * line: real Harness Progress wins, otherwise only a Delivery fact the status
+ * line: real Harness Progress wins, otherwise only a claim fact the status
  * badge does not already imply (such as a cancellation answer) is shown.
  */
 
 import { shortId } from "../../model/shortId";
-import { isWorkerOnline } from "../../model/workerPresence";
-import type { DeliveryView, SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { CANCEL_STATE_LABELS, TASK_STATUS_META, formatCount, formatRelativeTime } from "../../format";
+import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
+import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
+import {
+  CANCEL_STATE_LABELS,
+  EXECUTOR_KIND_LABELS,
+  TASK_STATUS_META,
+  formatCount,
+  formatRelativeTime,
+} from "../../format";
 import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
 import type { AtlasDensity } from "./atlasViewport";
 import { TaskStatusBadge } from "../StatusBadge";
@@ -32,23 +38,22 @@ const NODE_STYLE = { width: NODE_WIDTH, height: NODE_HEIGHT } as const;
 
 /**
  * Footer line under the card. Real Harness Progress always wins; otherwise only a
- * Delivery fact the Task badge does not already imply earns a line, such as a
- * cancellation answer. `accepted` and `finished` repeat the Task state.
+ * claim fact the Task badge does not already imply earns a line, such as a
+ * cancellation answer. `dispatched` and `finished` repeat the Task state.
  */
-function deliveryFooter(
-  delivery: DeliveryView,
+function claimFooter(
+  task: SnapshotTaskSummary,
 ): { text: string; live: boolean; ageMs: number | null } | null {
-  if (delivery.progress) {
-    return { text: delivery.progress.text, live: true, ageMs: delivery.progress.receivedAtMs };
+  if (task.progress) {
+    return { text: task.progress.text, live: true, ageMs: task.progress.receivedAtMs };
   }
-  const text = delivery.cancelState ? CANCEL_STATE_LABELS[delivery.cancelState] : null;
-  return text === null ? null : { text, live: false, ageMs: delivery.updatedAtMs };
+  const text = task.cancelState ? CANCEL_STATE_LABELS[task.cancelState] : null;
+  return text === null ? null : { text, live: false, ageMs: task.updatedAtMs };
 }
 
 export function AtlasTaskNode(props: AtlasTaskNodeProps) {
   const { task, x, y, selected, hovered, dragging, dimmed, density, worker, onHover, onSelect } =
     props;
-  const delivery = task.currentDelivery;
   const online = isWorkerOnline(worker);
   const title = task.title || task.id;
   const statusLabel = TASK_STATUS_META[task.status].label;
@@ -57,12 +62,15 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
     0,
     task.subtree.finished - (task.status === "finished" ? 1 : 0),
   );
-  const footer = delivery ? deliveryFooter(delivery) : null;
-  const executor = delivery?.executorId ?? delivery?.slotId ?? null;
-  const workerTitle = delivery
-    ? `Worker ${delivery.workerId} — ${online ? "online" : "offline"}` +
-      (executor === null ? "" : ` · ${delivery.executorId ? "Executor" : "Slot"} ${executor}`)
-    : "";
+  const footer = claimFooter(task);
+  const executor =
+    task.executorKind !== null ? EXECUTOR_KIND_LABELS[task.executorKind] : task.slotId;
+  const workerTitle =
+    task.claimedWorkerId !== null
+      ? `Worker ${worker ? workerLabel(worker) : task.claimedWorkerId} — ${
+          online ? "online" : "offline"
+        }` + (executor === null ? "" : ` · ${task.slotId ?? ""} ${executor}`.trim())
+      : "";
   /* The parent's subtree summary sits under the title so a card states what it
      is before how it stands. Worker/category stay on the bottom status line. */
   const summary =
@@ -72,21 +80,24 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
         {finishedDescendants > 0 ? ` · ${formatCount(finishedDescendants)} ended` : ""}
       </span>
     ) : null;
-  const context = delivery ? (
-    <span className="atlas-node-worker" title={workerTitle}>
-      <span className="connection-dot" data-state={online ? "online" : "offline"} aria-hidden="true" />
-      <span className="mono truncate">{shortId(delivery.workerId)}</span>
-    </span>
-  ) : task.category ? (
-    <span className="atlas-node-chip truncate">{task.category}</span>
-  ) : null;
+  const context =
+    task.claimedWorkerId !== null ? (
+      <span className="atlas-node-worker" title={workerTitle}>
+        <span className="connection-dot" data-state={online ? "online" : "offline"} aria-hidden="true" />
+        <span className="mono truncate">
+          {worker ? workerLabel(worker) : shortId(task.claimedWorkerId)}
+        </span>
+      </span>
+    ) : task.category ? (
+      <span className="atlas-node-chip truncate">{task.category}</span>
+    ) : null;
   return (
     <div
       role="button" tabIndex={0} className="atlas-node" data-task-id={task.id}
       data-status={task.status}
       data-selected={selected} data-hovered={hovered} data-dragging={dragging} data-density={density}
       data-dimmed={dimmed ? "true" : undefined}
-      aria-label={`${title} — ${statusLabel}${footer ? ` — ${footer.text}` : ""}${delivery ? ` — ${workerTitle}` : ""}`}
+      aria-label={`${title} — ${statusLabel}${footer ? ` — ${footer.text}` : ""}${task.claimedWorkerId !== null ? ` — ${workerTitle}` : ""}`}
       title={`${title} (${task.id})`}
       style={{ ...NODE_STYLE, left: x, top: y, cursor: dragging ? "grabbing" : "grab" }}
       onClick={() => onSelect(task.id)}

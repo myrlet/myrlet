@@ -125,3 +125,35 @@
   color: var(--text-muted);
   font-size: 11px;
 }
+
+/* Narrow screens: the tagline goes first, then the redundant "Not connected"
+   pill (the card itself says "Connect to a Hub"), so the appearance switch
+   never overlaps the brand. */
+@media (max-width: 720px) {
+  .auth-topbar {
+    gap: 8px;
+    padding: 0 12px;
+  }
+
+  .auth-topbar-tagline {
+    display: none;
+  }
+
+  .auth-topbar .theme-segment-btn {
+    padding: 0 7px;
+  }
+}
+
+@media (max-width: 480px) {
+  .auth-topbar .connection-pill {
+    display: none;
+  }
+
+  .auth-canvas {
+    padding: 20px 12px;
+  }
+
+  .auth-card {
+    padding: 22px 20px;
+  }
+}

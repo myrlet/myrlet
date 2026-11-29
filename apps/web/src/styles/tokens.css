@@ -237,7 +237,8 @@
   }
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+.workers-drawer-panel[data-docked="true"] {
   color-scheme: dark;
 
   --bg-canvas: #0b0d11;

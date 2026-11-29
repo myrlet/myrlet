@@ -64,6 +64,10 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  /* Query the stage, not the viewport: a docked Workers rail narrows the stage
+     by up to 536px while the window stays wide. */
+  container-type: inline-size;
+  container-name: atlas-stage;
   background-color: var(--bg-canvas);
   background-image: radial-gradient(circle, var(--border-default) 1px, transparent 1px);
   background-size: 24px 24px;

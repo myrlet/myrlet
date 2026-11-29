@@ -34,6 +34,7 @@
 @import "./work-atlas-controls.css";
 @import "./workers.css";
 @import "./workers-drawer.css";
+@import "./worker-card.css";
 @import "./command-palette.css";
 @import "./modals.css";
 @import "./result-reader.css";
@@ -41,5 +42,6 @@
 @import "./responsive.css";
 @import "./status-filter.css";
 @import "./responsive-list-board.css";
+@import "./responsive-workers.css";
 @import "./responsive-app-bar.css";
 @import "./reduced-motion.css";
