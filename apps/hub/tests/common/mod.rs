@@ -30,41 +30,30 @@ pub struct Hub {
     state: Option<HubState>,
 }
 
-fn config(retention_window: usize, ui_enabled: bool) -> HubConfig {
+fn config(ui_enabled: bool) -> HubConfig {
     let home = tempfile::tempdir().unwrap();
     HubConfig {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         admin_token: ADMIN.to_string(),
         home: MyrletHome::resolve(Some(home.path())).unwrap(),
-        max_body_bytes: 2 * 1024 * 1024,
-        max_bundle_bytes: 1024 * 1024,
-        request_timeout_ms: 5_000,
-        max_concurrent_requests: 64,
         shutdown_timeout_ms: 1_000,
-        event_retention_window: retention_window,
-        snapshot_max_tasks: 100,
-        heartbeat_interval_ms: 1_000,
-        lease_ttl_ms: 30_000,
         ui_enabled,
     }
 }
 
 /// Start one Hub over an in-memory store and a real listener.
-pub async fn start(retention_window: usize) -> Hub {
-    start_with_ui(retention_window, true).await
+pub async fn start() -> Hub {
+    start_with_ui(true).await
 }
 
 /// Start one Hub with the embedded Web UI explicitly enabled or disabled.
-pub async fn start_with_ui(retention_window: usize, ui_enabled: bool) -> Hub {
-    start_with_config(retention_window, |config| config.ui_enabled = ui_enabled).await
+pub async fn start_with_ui(ui_enabled: bool) -> Hub {
+    start_with_config(|config| config.ui_enabled = ui_enabled).await
 }
 
 /// Start one Hub after the caller adjusts the configuration (for example its Admin token).
-pub async fn start_with_config(
-    retention_window: usize,
-    adjust: impl FnOnce(&mut HubConfig),
-) -> Hub {
-    let mut config = config(retention_window, true);
+pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
+    let mut config = config(true);
     adjust(&mut config);
     let state = HubState::new(
         config,

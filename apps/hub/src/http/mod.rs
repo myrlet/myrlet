@@ -10,6 +10,7 @@ use axum::Router;
 use futures::StreamExt;
 use serde::de::DeserializeOwned;
 
+use crate::config::REQUEST_TIMEOUT_MS;
 use crate::error::ApiError;
 use crate::state::HubState;
 
@@ -139,7 +140,7 @@ pub(crate) async fn run_bounded<T>(
         .clone()
         .try_acquire_owned()
         .map_err(|_| ApiError::service_unavailable())?;
-    let timeout = Duration::from_millis(state.config.request_timeout_ms.max(1));
+    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
     let outcome = tokio::time::timeout(timeout, command).await;
     drop(permit);
     outcome.map_err(|_| ApiError::request_timeout())?

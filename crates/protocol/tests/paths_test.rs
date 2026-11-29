@@ -187,8 +187,7 @@ fn layout_and_progress_paths_match_contract() {
     assert_eq!(home.root(), dir.path());
     let paths = [
         (home.hub_dir(), "hub"),
-        (home.hub_config(), "hub/config.toml"),
-        (home.hub_credentials(), "hub/credentials.json"),
+        (home.hub_config(), "hub/hub.yaml"),
         (home.hub_database(), "hub/hub.sqlite"),
         (home.worker_dir(), "worker"),
         (home.worker_config(), "worker/worker.yaml"),

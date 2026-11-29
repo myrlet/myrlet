@@ -174,12 +174,11 @@ pub enum ConfigError {
     InvalidNumber { name: String, value: String },
     #[error("{name} must be one of true/false, 1/0, yes/no, on/off, got {value:?}")]
     InvalidBool { name: String, value: String },
-    #[error("hub/config.toml is not valid TOML: {0}")]
-    Toml(#[from] toml::de::Error),
-    #[error("hub/credentials.json is not a valid Hub credentials document: {0}")]
-    Credentials(#[from] serde_json::Error),
-    #[error("stored hubId {0:?} is not a canonical `hub_` identifier")]
-    InvalidHubId(String),
+    #[error("hub/hub.yaml is not valid YAML: {message}")]
+    Yaml {
+        path: std::path::PathBuf,
+        message: String,
+    },
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error(transparent)]

@@ -24,7 +24,7 @@ async fn queued_task(hub: &common::Hub, key: &str, title: &str) -> String {
 
 #[tokio::test]
 async fn a_new_pairing_defaults_to_the_worker_tier() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, _credential) = hub.pair().await;
     let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
     assert_eq!(detail.0, 200, "{}", detail.1);
@@ -33,7 +33,7 @@ async fn a_new_pairing_defaults_to_the_worker_tier() {
 
 #[tokio::test]
 async fn only_admin_changes_a_permission_tier() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, worker_credential) = hub.pair().await;
     let path = format!("/v1/workers/{worker_id}/permission-tier");
 
@@ -83,7 +83,7 @@ async fn only_admin_changes_a_permission_tier() {
 
 #[tokio::test]
 async fn credential_rotation_preserves_the_tier_and_repairing_resets_it() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential) = hub.pair().await;
     hub.set_tier(&worker_id, "owner").await;
 
@@ -120,7 +120,7 @@ async fn credential_rotation_preserves_the_tier_and_repairing_resets_it() {
 
 #[tokio::test]
 async fn a_worker_reads_only_its_assigned_task_and_one_hop_relatives() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential) = hub.pair().await;
 
     // One root groups three siblings: the assigned Task, its dependency, and a stranger.
@@ -309,7 +309,7 @@ async fn a_worker_reads_only_its_assigned_task_and_one_hop_relatives() {
 
 #[tokio::test]
 async fn worker_tier_cannot_coordinate_tasks_or_read_worker_state() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential) = hub.pair().await;
     let task_id = queued_task(&hub, "coordinate", "Coordinate").await;
     let version = hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["version"]
@@ -348,7 +348,7 @@ async fn worker_tier_cannot_coordinate_tasks_or_read_worker_state() {
 
 #[tokio::test]
 async fn admin_cannot_impersonate_worker_execution_operations() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential, mut socket, epoch) = hub.enrolled().await;
     let definition = json!({ "title": "Claim", "prompt": "p" }).to_string();
     let created = hub
@@ -395,7 +395,7 @@ async fn admin_cannot_impersonate_worker_execution_operations() {
 
 #[tokio::test]
 async fn insufficient_credentials_are_distinguished_from_invalid_ones() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     // Missing and unknown credentials are 401 on both a global read and a command.
     assert_eq!(
         hub.request("GET", "/v1/snapshot", None, None, None).await.0,

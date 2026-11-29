@@ -8,7 +8,7 @@ use myrlet_store::HubStore;
 use tokio::sync::{broadcast, mpsc, watch, Semaphore};
 
 use crate::auth::AdminVerifier;
-use crate::config::HubConfig;
+use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS};
 use crate::wakeup::WakeupRotation;
 
 /// Capacity of the in-process Hub event broadcast channel.
@@ -49,7 +49,7 @@ impl HubState {
             admin: AdminVerifier::new(&config.admin_token),
             events_tx,
             connections: Arc::default(),
-            command_permits: Arc::new(Semaphore::new(config.max_concurrent_requests.max(1))),
+            command_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             shutdown: watch::Sender::new(false),
             config,
             wakeup_rotation: Arc::new(WakeupRotation::default()),

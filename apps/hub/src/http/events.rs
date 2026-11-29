@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::auth;
+use crate::config::{EVENT_RETENTION_WINDOW, SNAPSHOT_MAX_TASKS};
 use crate::error::ApiError;
 use crate::state::{now_ms, HubState};
 
@@ -34,11 +35,7 @@ pub async fn snapshot(
     auth::require_global_reader(&state, &headers).await?;
     let snapshot = state
         .store
-        .list_snapshot(
-            state.online_map(),
-            state.config.snapshot_max_tasks,
-            now_ms(),
-        )
+        .list_snapshot(state.online_map(), SNAPSHOT_MAX_TASKS, now_ms())
         .await?;
     Ok(Json(snapshot).into_response())
 }
@@ -76,7 +73,7 @@ pub async fn events(
     let shutdown = state.shutdown_signal();
     let backfill = state
         .store
-        .list_events_after(cursor, BACKFILL_LIMIT, state.config.event_retention_window)
+        .list_events_after(cursor, BACKFILL_LIMIT, EVENT_RETENTION_WINDOW)
         .await?;
 
     let stream = event_stream(
@@ -277,15 +274,7 @@ mod tests {
             bind_addr: "127.0.0.1:0".parse().unwrap(),
             admin_token: "admin".into(),
             home: MyrletHome::resolve(Some(home.path())).unwrap(),
-            max_body_bytes: 1024,
-            max_bundle_bytes: 1024,
-            request_timeout_ms: 1_000,
-            max_concurrent_requests: 8,
             shutdown_timeout_ms: 1_000,
-            event_retention_window: 10_000,
-            snapshot_max_tasks: 100,
-            heartbeat_interval_ms: 1_000,
-            lease_ttl_ms: 30_000,
             ui_enabled: false,
         };
         let store = Arc::new(myrlet_store::HubStore::open_in_memory().unwrap());

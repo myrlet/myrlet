@@ -8,6 +8,7 @@ use axum::Json;
 use myrlet_protocol::{SecurityTrustSettings, UpdateSecurityTrustRequest};
 
 use crate::auth;
+use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::{read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
@@ -30,8 +31,7 @@ pub async fn update_settings(
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: UpdateSecurityTrustRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+        let request: UpdateSecurityTrustRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (settings, event) = state.store.update_settings(request, now_ms()).await?;
         state.publish_event(Some(event));
         Ok(Json(settings).into_response())

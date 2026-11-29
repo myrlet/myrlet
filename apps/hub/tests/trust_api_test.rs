@@ -30,7 +30,7 @@ async fn queued_task(hub: &common::Hub, key: &str) -> String {
 
 #[tokio::test]
 async fn policy_defaults_are_on_and_readable_by_admin_only() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential) = hub.pair().await;
     let admin = hub.get_admin("/v1/settings/security-trust").await;
     assert_eq!(admin.0, 200, "{}", admin.1);
@@ -68,7 +68,7 @@ async fn policy_defaults_are_on_and_readable_by_admin_only() {
 
 #[tokio::test]
 async fn an_admin_updates_one_policy_and_the_other_is_preserved() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let patched = hub
         .request(
             "PATCH",
@@ -87,7 +87,7 @@ async fn an_admin_updates_one_policy_and_the_other_is_preserved() {
 
 #[tokio::test]
 async fn a_pending_worker_cannot_claim_and_approval_is_idempotent() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential, _socket, epoch) = pending_worker(&hub).await;
     let listed = hub.get_admin("/v1/workers").await;
     assert_eq!(listed.1["workers"][0]["approval"], "pending");
@@ -160,13 +160,13 @@ async fn a_pending_worker_cannot_claim_and_approval_is_idempotent() {
 
 #[tokio::test]
 async fn apply_requires_the_reviewed_revision_and_leaves_applied_unchanged_on_error() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential, mut socket, epoch) = pending_worker(&hub).await;
     let revoke = format!("/v1/workers/{worker_id}/revoke");
     let apply = format!("/v1/workers/{worker_id}/config/apply");
 
     // With no report yet, Apply refuses with a specific code.
-    let fresh_hub = start(10_000).await;
+    let fresh_hub = start().await;
     let (fresh_id, _fresh_credential) = fresh_hub.pair().await;
     let no_report = fresh_hub
         .post_admin(
@@ -234,7 +234,7 @@ async fn apply_requires_the_reviewed_revision_and_leaves_applied_unchanged_on_er
 
 #[tokio::test]
 async fn a_new_report_waits_for_review_and_then_clears_the_claim_gate() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential, mut socket, _epoch) = pending_worker(&hub).await;
     hub.clear_trust_gates(&worker_id).await;
 
@@ -330,7 +330,7 @@ async fn socket_send(socket: &mut common::Socket, frame: &serde_json::Value) {
 /// durable event stream, not only by polling the Snapshot again.
 #[tokio::test]
 async fn an_apply_is_observable_by_another_connected_client() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, _credential, mut socket, _epoch) = pending_worker(&hub).await;
 
     // Subscribe before the Apply so no committed event can fall between the two.

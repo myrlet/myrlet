@@ -75,7 +75,7 @@ async fn assert_revoked_before(stream: &mut SseStream, revoke_marker: &str) {
 
 #[tokio::test]
 async fn demoting_an_owner_terminates_its_global_stream() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, _credential, mut stream) = owner_stream(&hub).await;
 
     hub.set_tier(&worker_id, "worker").await;
@@ -87,7 +87,7 @@ async fn demoting_an_owner_terminates_its_global_stream() {
 
 #[tokio::test]
 async fn revoking_a_worker_terminates_its_global_stream() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, _credential, mut stream) = owner_stream(&hub).await;
 
     let path = format!("/v1/workers/{worker_id}/revoke");
@@ -99,7 +99,7 @@ async fn revoking_a_worker_terminates_its_global_stream() {
 
 #[tokio::test]
 async fn rotating_a_worker_terminates_its_global_stream() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, _credential, mut stream) = owner_stream(&hub).await;
 
     let path = format!("/v1/workers/{worker_id}/rotate");
@@ -113,7 +113,7 @@ async fn rotating_a_worker_terminates_its_global_stream() {
 
 #[tokio::test]
 async fn an_owner_opened_after_an_earlier_demotion_runs_until_it_is_demoted() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     // A Worker that already had (and lost) owner authority can never open a global stream.
     let (worker_id, credential) = hub.pair().await;
     hub.set_tier(&worker_id, "owner").await;
@@ -134,7 +134,7 @@ async fn an_owner_opened_after_an_earlier_demotion_runs_until_it_is_demoted() {
 
 #[tokio::test]
 async fn an_admin_stream_keeps_receiving_events() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let mut stream = open_events(&hub, common::ADMIN, None).await;
 
     for key in ["admin-1", "admin-2"] {
@@ -145,7 +145,7 @@ async fn an_admin_stream_keeps_receiving_events() {
 
 #[tokio::test]
 async fn another_workers_owner_stream_is_unaffected() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     // A separate Worker that will be demoted, so neither Owner's own identity changes.
     let (demoted, demoted_credential) = hub.pair().await;
     hub.set_tier(&demoted, "owner").await;
@@ -164,7 +164,7 @@ async fn another_workers_owner_stream_is_unaffected() {
 
 #[tokio::test]
 async fn a_worker_tier_credential_cannot_open_a_global_stream() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (_, credential) = hub.pair().await;
     // A new pairing is `worker` tier: global event reads are forbidden.
     let denied = hub
@@ -177,7 +177,7 @@ async fn a_worker_tier_credential_cannot_open_a_global_stream() {
 
 #[tokio::test]
 async fn revoking_a_live_owner_does_not_leak_a_pre_marked_event() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, _credential, mut stream) = owner_stream(&hub).await;
 
     // Publish, then revoke and publish again without draining. The stream must end with
