@@ -1,0 +1,26 @@
+{"type":"session","version":3,"id":"00000000-0000-4000-8000-000000000003","cwd":"/work"}
+{"type":"agent_start"}
+{"type":"turn_start"}
+{"type":"message_start","message":{"role":"user"}}
+{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Update notes.txt."}]}}
+{"type":"message_start","message":{"role":"assistant"}}
+{"type":"message_update","message":{"role":"assistant"}}
+{"type":"message_update","message":{"role":"assistant"}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_bash","name":"bash","arguments":{"command":"ls -la /work"}},{"type":"toolCall","id":"call_read","name":"read","arguments":{"path":"/work/missing.txt"}}],"model":"pi-test-model","usage":{"input":1000,"output":20,"cacheRead":0,"cacheWrite":5,"reasoning":0}}}
+{"type":"tool_execution_start","toolCallId":"call_bash","toolName":"bash","args":{"command":"ls -la /work"}}
+{"type":"tool_execution_start","toolCallId":"call_read","toolName":"read","args":{"path":"/work/missing.txt"}}
+{"type":"tool_execution_end","toolCallId":"call_read","toolName":"read","result":{"content":[{"type":"text","text":"File not found."}]},"isError":true}
+{"type":"tool_execution_update","toolCallId":"call_bash","partialResult":{"content":[]}}
+{"type":"tool_execution_end","toolCallId":"call_bash","toolName":"bash","result":{"content":[{"type":"text","text":"notes.txt\n"}]},"isError":false}
+{"type":"tool_execution_start","toolCallId":"call_edit","toolName":"edit","args":{"path":"/work/notes.txt","edits":[{"oldText":"old line","newText":"new line"}]}}
+{"type":"tool_execution_end","toolCallId":"call_edit","toolName":"edit","result":{"content":[{"type":"text","text":"Successfully replaced 1 block(s)."}]},"isError":false}
+{"type":"tool_execution_start","toolCallId":"call_write","toolName":"write","args":{"path":"/work/new.txt","content":"secret body"}}
+{"type":"tool_execution_end","toolCallId":"call_write","toolName":"write","result":{"content":[{"type":"text","text":"Wrote /work/new.txt."}]},"isError":false}
+{"type":"turn_end"}
+{"type":"turn_start"}
+{"type":"message_start","message":{"role":"assistant"}}
+{"type":"message_update","message":{"role":"assistant"}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Updated notes.txt."}],"model":"pi-test-model","usage":{"input":200,"output":30,"cacheRead":100,"cacheWrite":0,"reasoning":7}}}
+{"type":"turn_end"}
+{"type":"agent_end","messages":[]}
+{"type":"agent_settled","aborted":false}
