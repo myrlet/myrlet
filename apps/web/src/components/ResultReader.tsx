@@ -123,7 +123,7 @@ export function ResultReader({
           title="Copy the complete result Markdown"
         >
           <Copy size={12} aria-hidden="true" />
-          <span>Copy Markdown</span>
+          <span className="result-reader-copy-label">Copy Markdown</span>
         </button>
         <button
           ref={closeButtonRef}

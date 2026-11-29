@@ -124,12 +124,16 @@
   border-color: rgba(255, 255, 255, 0.24);
 }
 
+/* The 1px gap over a border-colored strip draws every divider, so any
+   column count (five across, or two with a spanning last cell) stays clean
+   without per-cell border bookkeeping. */
 .kpi-strip {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  background: var(--bg-surface);
+  background: var(--border-subtle);
   overflow: hidden;
   box-shadow: var(--shadow-card);
 }
@@ -139,11 +143,7 @@
   flex-direction: column;
   gap: 4px;
   padding: 16px 20px;
-  border-right: 1px solid var(--border-subtle);
-}
-
-.kpi-cell:last-child {
-  border-right: 0;
+  background: var(--bg-surface);
 }
 
 .kpi-value {
@@ -226,6 +226,12 @@
   font-weight: 600;
 }
 
+/* Wide Slot tables scroll inside the card instead of widening the drawer. */
+.slot-table-scroll {
+  min-width: 0;
+  overflow-x: auto;
+}
+
 .slot-table {
   width: 100%;
   border-collapse: separate;
@@ -245,7 +251,7 @@
 
 .config-review-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: 14px;
 }
 

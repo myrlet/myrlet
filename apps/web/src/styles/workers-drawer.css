@@ -73,7 +73,7 @@
 }
 
 .workers-drawer-body .pairing-controls {
-  grid-template-columns: 140px minmax(0, 1fr) auto;
+  grid-template-columns: 172px minmax(0, 1fr) auto;
   gap: 10px;
 }
 
