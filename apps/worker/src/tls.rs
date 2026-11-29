@@ -1,5 +1,5 @@
-//! Mandatory TLS verification for Hub links: Mozilla roots plus an optional
-//! operator-supplied `MYRLET_HUB_CA_FILE` PEM bundle. No insecure mode exists.
+//! Mandatory TLS verification for Hub links: Mozilla roots plus the optional
+//! `worker.yaml` `hubCaFile` PEM bundle. No insecure mode exists.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,9 +9,6 @@ use rustls::RootCertStore;
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::CertificateDer;
 use url::Url;
-
-/// Operator-supplied extra CA bundle trusted in addition to the Mozilla roots.
-pub const ENV_HUB_CA_FILE: &str = "MYRLET_HUB_CA_FILE";
 
 /// Bound every Hub HTTP call so a stalled Hub cannot wedge reporting forever.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -27,13 +24,6 @@ pub enum TlsError {
     CaBundle { path: PathBuf, message: String },
     #[error("HTTP client setup failed: {message}")]
     Http { message: String },
-}
-
-/// `MYRLET_HUB_CA_FILE`, when the operator set a non-empty value.
-pub fn ca_file_from_env() -> Option<PathBuf> {
-    std::env::var_os(ENV_HUB_CA_FILE)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
 }
 
 /// Build the rustls client configuration: Mozilla roots plus `ca_file` when given.

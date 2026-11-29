@@ -1,12 +1,15 @@
 //! Non-invasive Harness CLI Adapter for Claude Code, Codex, and Pi: the only thing the
-//! Worker supplies is the Harness' own documented non-interactive invocation. No hooks,
+//! Worker supplies is the Harness' own documented non-interactive invocation in the one
+//! unrestricted launch mode (`harness-integration.md#launch-and-isolation`). No hooks,
 //! plugins, MCP servers, env overrides, Session/Workspace management, or output parsing.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use myrlet_protocol::delivery::CancelState;
-use myrlet_protocol::id::{ExecutionRef, ExecutorId};
+use myrlet_protocol::id::ExecutionRef;
+use myrlet_protocol::inventory::ExecutorKind;
+use myrlet_protocol::task::CancelState;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::runner::ProcessRunner;
@@ -21,58 +24,68 @@ pub enum HarnessKind {
 }
 
 impl HarnessKind {
-    /// Executable name on `PATH`; the operator owns installing and authenticating it.
-    pub fn program(&self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::Codex => "codex",
-            Self::Pi => "pi",
+    /// The Harness CLI family for a configured kind, or `None` for plain `process`.
+    pub fn for_kind(kind: ExecutorKind) -> Option<Self> {
+        match kind {
+            ExecutorKind::Claude => Some(Self::Claude),
+            ExecutorKind::Codex => Some(Self::Codex),
+            ExecutorKind::Pi => Some(Self::Pi),
+            ExecutorKind::Process => None,
         }
     }
 
-    /// Inventory kind label.
-    pub fn label(&self) -> &'static str {
+    /// Adapter kind for this CLI family.
+    pub fn executor_kind(self) -> ExecutorKind {
         match self {
-            Self::Claude => "claude",
-            Self::Codex => "codex",
-            Self::Pi => "pi",
+            Self::Claude => ExecutorKind::Claude,
+            Self::Codex => ExecutorKind::Codex,
+            Self::Pi => ExecutorKind::Pi,
         }
     }
 
-    /// Arguments preceding the prompt (a subcommand, when the CLI has one).
-    fn prefix(&self) -> &'static [&'static str] {
-        match self {
-            Self::Claude | Self::Pi => &[],
-            Self::Codex => &["exec"],
-        }
+    /// Executable name resolved from `PATH`; the operator owns installing it.
+    pub fn program(self) -> &'static str {
+        self.executor_kind().as_str()
     }
 
-    /// Flag that takes the prompt inline, when the CLI does not accept it positionally.
-    fn prompt_flag(&self) -> Option<&'static str> {
+    /// The one documented unrestricted, non-interactive invocation.
+    fn launch_args(self) -> &'static [&'static str] {
         match self {
-            Self::Claude | Self::Pi => Some("-p"),
-            Self::Codex => None,
+            Self::Claude => &[
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--dangerously-skip-permissions",
+            ],
+            Self::Codex => &[
+                "exec",
+                "--json",
+                "--dangerously-bypass-approvals-and-sandbox",
+            ],
+            Self::Pi => &["-p", "--mode", "json"],
         }
     }
 
     /// Model-selection flag this CLI documents, if it has one.
-    fn model_flag(&self) -> Option<&'static str> {
+    fn model_flag(self) -> Option<&'static str> {
         match self {
             Self::Claude | Self::Codex => Some("--model"),
             Self::Pi => None,
         }
     }
 
-    /// `claude -p <prompt>`, `codex exec <prompt>`, or `pi -p <prompt>`, each with the
-    /// requested model only when the CLI accepts one.
-    fn command_args(&self, prompt: &str, preferred_model: Option<&str>) -> Vec<String> {
-        let mut args: Vec<String> = self.prefix().iter().map(|arg| (*arg).to_owned()).collect();
+    /// The launch flags followed by the requested model (only when the CLI accepts one and
+    /// the Task named one), then the startup prompt as the final argument.
+    fn command_args(self, prompt: &str, preferred_model: Option<&str>) -> Vec<String> {
+        let mut args: Vec<String> = self
+            .launch_args()
+            .iter()
+            .map(|arg| (*arg).to_owned())
+            .collect();
         if let (Some(flag), Some(model)) = (self.model_flag(), preferred_model) {
             args.push(flag.to_owned());
             args.push(model.to_owned());
-        }
-        if let Some(flag) = self.prompt_flag() {
-            args.push(flag.to_owned());
         }
         args.push(prompt.to_owned());
         args
@@ -83,48 +96,49 @@ impl HarnessKind {
 /// [`ProcessRunner`], so every Harness shares one implementation.
 #[derive(Debug)]
 pub struct HarnessCliAdapter {
-    id: ExecutorId,
     kind: HarnessKind,
+    /// Operator-configured binary; otherwise the kind's name is resolved from `PATH`.
+    program: PathBuf,
     runner: ProcessRunner,
 }
 
 impl HarnessCliAdapter {
-    pub fn new(id: ExecutorId, kind: HarnessKind) -> Self {
+    pub fn new(kind: HarnessKind, program: Option<PathBuf>) -> Self {
         Self {
-            id,
             kind,
+            program: program.unwrap_or_else(|| PathBuf::from(kind.program())),
             runner: ProcessRunner::new(),
         }
+    }
+
+    pub fn kind(&self) -> ExecutorKind {
+        self.kind.executor_kind()
     }
 }
 
 #[async_trait]
 impl ExecutorAdapter for HarnessCliAdapter {
-    fn id(&self) -> &ExecutorId {
-        &self.id
-    }
-
-    fn kind(&self) -> &'static str {
-        self.kind.label()
-    }
-
     async fn submit(
         &self,
         req: SubmitRequest,
         on_exit: UnboundedSender<HandlingEnded>,
     ) -> Result<ExecutionRef, AdapterError> {
-        let prompt = super::build_startup_prompt(&req);
+        let prompt = req.startup_prompt.clone();
         let args = self
             .kind
             .command_args(&prompt, req.task.execution.preferred_model.as_deref());
+        let events = req.events_path();
+        let stderr = req.stderr_path();
         let spec = SpawnSpec {
-            program: self.kind.program(),
+            program: self.program.to_str().unwrap_or_default(),
             args: args.as_slice(),
             stdin_prompt: None,
+            stdout_path: &events,
+            stderr_path: &stderr,
             timeout: req.task.execution.timeout_seconds.map(Duration::from_secs),
         };
         self.runner
-            .spawn(self.id.as_str(), &req.delivery_id, spec, on_exit)
+            .spawn(self.kind.program(), &req.task_id, spec, on_exit)
     }
 
     async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState {

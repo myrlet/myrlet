@@ -1,39 +1,34 @@
 //! Plain external-process Adapter: one fixed command per Executor, prompt on stdin.
+//!
+//! The plain `process` Executor is kept for tests, demos, and custom bridges. It is not a
+//! supported production Harness: it captures no activity and has no session, so its stdout
+//! still lands in `events.jsonl` but nothing parses it.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use myrlet_protocol::delivery::CancelState;
-use myrlet_protocol::id::{ExecutionRef, ExecutorId};
+use myrlet_protocol::id::ExecutionRef;
+use myrlet_protocol::task::CancelState;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::runner::ProcessRunner;
 use super::{AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, SubmitRequest};
 
-/// Runs `program` + `args` with the startup prompt on stdin and nothing on stdout:
-/// the command reports Progress only through the Progress file.
+/// Runs `path` (default `/bin/sh`) + `args` with the startup prompt on stdin.
 #[derive(Debug)]
 pub struct ProcessAdapter {
-    id: ExecutorId,
-    program: String,
+    program: PathBuf,
     args: Vec<String>,
-    timeout: Option<Duration>,
     runner: ProcessRunner,
 }
 
 impl ProcessAdapter {
-    /// `timeout_seconds` bounds one handling attempt; `None` lets the command finish.
-    pub fn new(
-        id: ExecutorId,
-        program: impl Into<String>,
-        args: Vec<String>,
-        timeout_seconds: Option<u64>,
-    ) -> Self {
+    /// `program` defaults to `/bin/sh` when the Executor names no `path`.
+    pub fn new(program: Option<PathBuf>, args: Vec<String>) -> Self {
         Self {
-            id,
-            program: program.into(),
+            program: program.unwrap_or_else(|| PathBuf::from("/bin/sh")),
             args,
-            timeout: timeout_seconds.map(Duration::from_secs),
             runner: ProcessRunner::new(),
         }
     }
@@ -41,28 +36,23 @@ impl ProcessAdapter {
 
 #[async_trait]
 impl ExecutorAdapter for ProcessAdapter {
-    fn id(&self) -> &ExecutorId {
-        &self.id
-    }
-
-    fn kind(&self) -> &'static str {
-        "process"
-    }
-
     async fn submit(
         &self,
         req: SubmitRequest,
         on_exit: UnboundedSender<HandlingEnded>,
     ) -> Result<ExecutionRef, AdapterError> {
-        let prompt = super::build_startup_prompt(&req);
+        let prompt = req.startup_prompt.clone();
+        let events = req.events_path();
+        let stderr = req.stderr_path();
         let spec = SpawnSpec {
-            program: self.program.as_str(),
+            program: self.program.to_str().unwrap_or_default(),
             args: self.args.as_slice(),
             stdin_prompt: Some(prompt.as_str()),
-            timeout: self.timeout,
+            stdout_path: &events,
+            stderr_path: &stderr,
+            timeout: req.task.execution.timeout_seconds.map(Duration::from_secs),
         };
-        self.runner
-            .spawn(self.id.as_str(), &req.delivery_id, spec, on_exit)
+        self.runner.spawn("process", &req.task_id, spec, on_exit)
     }
 
     async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState {

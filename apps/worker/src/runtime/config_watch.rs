@@ -1,12 +1,14 @@
 //! Live `worker.yaml` watching: validate a replacement before activating it.
 //!
 //! An invalid edit keeps the last valid runtime configuration and logs a local diagnosis.
-//! A valid scheduling change pauses new claims, swaps the adapters and reported inventory,
-//! and asks the WSS session to report it. The session resumes claim handling once the Hub
-//! acknowledges that revision. Existing Deliveries keep their registered adapter.
+//! A **scheduling-relevant** change (Slots, capabilities, Executor kinds) reconnects so the
+//! next `worker.hello` carries the new inventory; there is no separate inventory frame, no
+//! acknowledgement, and no revision. A **local-only** change (`shutdownTimeoutMs`, Executor
+//! `path` / `args`) applies without reconnecting. `hub` and `hubCaFile` take effect only
+//! after a restart, so the live connection target never moves.
 
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::PoisonError;
 use std::time::{Duration, SystemTime};
 
 use crate::config::WorkerConfig;
@@ -57,84 +59,42 @@ impl RuntimeCore {
         }
     }
 
-    /// Activate one validated replacement, reporting it when the scheduling content changed.
+    /// Activate one validated replacement. Only a scheduling-relevant change reconnects.
     fn activate(&self, config: WorkerConfig) {
-        let current_hub = self.hub_url();
-        if config.hub_url != current_hub {
+        let (current_hub, current_ca) = {
+            let state = self.state();
+            (state.config.hub.clone(), state.config.hub_ca_file.clone())
+        };
+        if config.hub != current_hub || config.hub_ca_file != current_ca {
             tracing::warn!(
-                hub = %config.hub_url,
+                hub = %config.hub,
                 current = %current_hub,
-                "a live hubUrl change is ignored; restart the Worker to connect elsewhere"
+                "hub or hubCaFile changes need a Worker restart; keeping the live connection"
             );
         }
-        let fingerprint = config.inventory_fingerprint();
-        let scheduling_changed = self.state().config.inventory_fingerprint() != fingerprint;
-        // The persisted revision changes only when the scheduling fingerprint does.
-        let revision = match self.registry.load_or_bump_inventory_revision(&fingerprint) {
-            Ok(revision) => revision,
-            Err(error) => {
-                tracing::warn!(%error, "a reloaded inventory revision could not be persisted");
-                return;
-            }
+        let scheduling_changed = {
+            let state = self.state();
+            state.inventory != config.inventory()
         };
-        let inventory = config.build_inventory(revision, crate::now_ms());
-        let adapters = config.build_adapters();
-        let mut next_config = config;
-        next_config.hub_url = current_hub; // the live connection target never moves
+        let mut next = config;
+        next.hub = current_hub; // the live connection target never moves
+        next.hub_ca_file = current_ca;
+        let inventory = next.inventory();
+        let adapters = next.build_adapters().into_iter().collect();
         {
-            // Swap the whole live snapshot in one commit; a scheduling change pauses new
-            // claims in the same commit so a wakeup cannot read the new Slots as claimable
-            // before the Hub acknowledges the report.
-            let mut state = self
-                .state
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.config = next_config;
+            let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+            state.config = next;
             state.inventory = inventory;
             state.adapters = adapters;
-            if scheduling_changed {
-                state.inventory_pending = true;
-            }
         }
-        if !scheduling_changed {
-            // A telemetry-only edit (e.g. hubUrl, timeout) keeps the reviewed inventory and
-            // never pauses claims or reports an unchanged schedule.
-            tracing::info!("worker.yaml reloaded; the reviewed inventory is unchanged");
-            return;
+        if scheduling_changed {
+            // Reconnect so `worker.hello` carries the new inventory to the Hub. Clearing the
+            // session token makes the session loop treat this as a lost connection.
+            tracing::info!("worker.yaml scheduling change activated; reconnecting");
+            self.clear_connection();
+            self.reconnect.notify_one();
+        } else {
+            tracing::info!("worker.yaml reloaded; the reported inventory is unchanged");
         }
-        tracing::info!(
-            revision,
-            "worker.yaml scheduling change activated; pausing new claims"
-        );
-        if self.claim_in_flight.load(Ordering::SeqCst) {
-            tracing::warn!(
-                revision,
-                "worker.yaml changed while a claim is in flight; the response will use the claimed adapter"
-            );
-        }
-        self.inventory_changed.notify_one();
-    }
-
-    /// The Hub acknowledged the inventory this Worker currently reports.
-    ///
-    /// An acknowledgement for any other revision is stale — including an older revision
-    /// arriving while a newer report is pending — so it can neither clear the pending flag
-    /// nor resume claims early. Resuming and the version check happen under the same write
-    /// guard activation uses, so a report cannot slip in between them.
-    pub(super) fn inventory_acknowledged(&self, revision: u64) {
-        let mut state = self
-            .state
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if revision != state.inventory.revision || !state.inventory_pending {
-            return;
-        }
-        state.inventory_pending = false;
-        tracing::info!(revision, "Hub acknowledged the inventory; resuming claims");
-    }
-
-    /// Whether a locally reloaded inventory still awaits acknowledgement.
-    pub(super) fn inventory_pending(&self) -> bool {
-        self.state().inventory_pending
     }
 }

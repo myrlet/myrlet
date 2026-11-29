@@ -1,5 +1,6 @@
-//! `worker.yaml` hot reload: activation, claim pausing, adapter pinning, and a claim
-//! whose reply crosses a reload.
+//! `worker.yaml` reload: a scheduling-relevant change reconnects, a local-only change
+//! applies without reconnecting, an invalid edit is ignored, and a committed Task keeps
+//! its adapter across a reload.
 
 #![cfg(unix)]
 
@@ -7,7 +8,7 @@ mod support;
 
 use std::time::Duration;
 
-use myrlet_protocol::paths::{ensure_private_dir, MyrletHome};
+use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_worker_daemon::credentials::save_credentials;
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
@@ -21,11 +22,14 @@ fn temp_home() -> (tempfile::TempDir, MyrletHome) {
     (directory, home)
 }
 
-/// Read frames until one of `kind` arrives, skipping heartbeats that share the socket.
+fn write_config(home: &MyrletHome, yaml: &str) {
+    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
+}
+
+/// Read frames until one of `kind` arrives, skipping heartbeats.
 async fn next_frame_of(hub: &mut support::StubHub, kind: &str) -> serde_json::Value {
     loop {
         let frame = hub.next_frame().await;
-        assert_ne!(frame["kind"], "worker.bye", "socket closed before {kind}");
         if frame["kind"] == kind {
             return frame;
         }
@@ -33,14 +37,10 @@ async fn next_frame_of(hub: &mut support::StubHub, kind: &str) -> serde_json::Va
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_valid_worker_yaml_reload_pauses_claims_until_the_hub_acknowledges() {
-    let mut hub = support::start(None).await;
+async fn a_scheduling_change_reconnects_with_the_new_inventory() {
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
-    )
-    .unwrap();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
@@ -50,55 +50,40 @@ async fn a_valid_worker_yaml_reload_pauses_claims_until_the_hub_acknowledges() {
     hub.expect_authorized().await;
     let hello = hub.next_frame().await;
     assert_eq!(hello["kind"], "worker.hello");
-    assert_eq!(hello["payload"]["inventory"]["revision"], 1);
+    assert_eq!(hello["payload"]["inventory"]["slots"], 1);
     hub.send_frame(support::welcome_frame());
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
 
-    // A valid scheduling change is activated locally and reported as `worker.inventory`.
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-new", "sleep 5")]),
-    )
-    .unwrap();
-    let inventory = next_frame_of(&mut hub, "worker.inventory").await;
-    let revision = inventory["payload"]["revision"]
-        .as_u64()
-        .expect("inventory revision");
-    assert_eq!(revision, 2, "a scheduling change bumps the local revision");
-
-    // Until the Hub acknowledges it, a hinted Task is not claimed.
-    hub.send_frame(support::wakeup_frame("task_paused"));
-    let paused = tokio::time::timeout(Duration::from_millis(500), hub.next_report()).await;
-    assert!(paused.is_err(), "claims stay paused before acknowledgement");
-
-    hub.send_frame(support::inventory_ack(revision, true));
-    hub.send_frame(support::wakeup_frame("task_resumed"));
-    let claim = hub.next_report().await;
-    assert!(
-        matches!(&claim, Report::Claim { task_id, .. } if task_id == "task_resumed"),
-        "claims resume after the ack: {claim:?}"
-    );
+    // A Slot-count change is scheduling-relevant: it reconnects so `worker.hello` carries
+    // the new inventory. There is no `worker.inventory` frame and no acknowledgement.
+    write_config(&home, &support::process_yaml(&hub.url, 2, &["sleep 5"]));
+    hub.expect_authorized().await;
+    let hello = loop {
+        let frame = hub.next_frame().await;
+        assert_ne!(
+            frame["kind"], "worker.inventory",
+            "no inventory frame exists"
+        );
+        if frame["kind"] == "worker.hello" {
+            break frame;
+        }
+    };
+    assert_eq!(hello["payload"]["inventory"]["slots"], 2);
 
     shutdown.send(true).unwrap();
-    let mut worker = worker;
-    if tokio::time::timeout(Duration::from_secs(1), &mut worker)
-        .await
-        .is_err()
-    {
-        worker.abort();
-        let _ = worker.await;
-    }
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_invalid_worker_yaml_edit_keeps_the_last_valid_configuration() {
-    let mut hub = support::start(None).await;
+async fn a_local_only_change_keeps_the_live_connection() {
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-keep", "sleep 5")]),
-    )
-    .unwrap();
+    write_config(
+        &home,
+        &format!(
+            "hub: {}\nshutdownTimeoutMs: 30000\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: [\"-c\", \"sleep 5\"]\n",
+            hub.url
+        ),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
@@ -108,11 +93,44 @@ async fn an_invalid_worker_yaml_edit_keeps_the_last_valid_configuration() {
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     hub.send_frame(support::welcome_frame());
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
 
-    // An invalid edit is diagnosed locally; no inventory frame is emitted and the last
-    // valid configuration keeps scheduling.
-    std::fs::write(home.worker_config(), "hubUrl: ftp://nope\n").unwrap();
+    // Only the drain bound and the Executor args change: no reconnect, no new hello.
+    write_config(
+        &home,
+        &format!(
+            "hub: {}\nshutdownTimeoutMs: 1000\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: [\"-c\", \"sleep 5\"]\n",
+            hub.url
+        ),
+    );
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // The session is still the original one: a new claim still works on it.
+    hub.send_frame(support::wakeup_frame("task_still_live"));
+    let claim = hub.next_report().await;
+    assert!(
+        matches!(&claim, Report::Claim { task_id, .. } if task_id == "task_still_live"),
+        "the live connection still claims after a local-only change: {claim:?}"
+    );
+
+    shutdown.send(true).unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invalid_worker_yaml_edit_keeps_the_last_valid_configuration() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
+    let config = WorkerConfig::load(&home.worker_config()).unwrap();
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    write_config(&home, "hub: ftp://nope\n");
     hub.send_frame(support::wakeup_frame("task_invalid"));
     let claim = hub.next_report().await;
     assert!(
@@ -121,27 +139,19 @@ async fn an_invalid_worker_yaml_edit_keeps_the_last_valid_configuration() {
     );
 
     shutdown.send(true).unwrap();
-    let mut worker = worker;
-    if tokio::time::timeout(Duration::from_secs(1), &mut worker)
-        .await
-        .is_err()
-    {
-        worker.abort();
-        let _ = worker.await;
-    }
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_committed_delivery_keeps_its_adapter_across_a_config_reload() {
-    let mut hub = support::start(None).await;
+async fn a_committed_task_keeps_its_adapter_across_a_config_reload() {
+    let mut hub = support::start().await;
     let (directory, home) = temp_home();
     let counter = directory.path().join("runs.txt");
     let script = format!("echo run >> {}; sleep 5", counter.display());
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-old", script.as_str())]),
-    )
-    .unwrap();
+    write_config(
+        &home,
+        &support::process_yaml(&hub.url, 1, &[script.as_str()]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
@@ -151,73 +161,53 @@ async fn a_committed_delivery_keeps_its_adapter_across_a_config_reload() {
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     hub.send_frame(support::welcome_frame());
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
     hub.send_frame(support::wakeup_frame("task_lifecycle"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    let registered = home
-        .worker_state_dir()
-        .join("deliveries/delivery_task_lifecycle.json");
+    let registered = home.worker_tasks_dir().join("task_lifecycle/task.json");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while !registered.exists() && std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(registered.exists(), "the Delivery is registered");
+    assert!(registered.exists(), "the Task is registered on disk");
 
-    // Reload to a configuration that no longer declares the Delivery's Executor.
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-new", "sleep 5")]),
-    )
-    .unwrap();
-    let inventory = next_frame_of(&mut hub, "worker.inventory").await;
-    let revision = inventory["payload"]["revision"]
-        .as_u64()
-        .expect("inventory revision");
-    hub.send_frame(support::inventory_ack(revision, true));
+    // Reload to a configuration whose Executor `path` differs; the running Task's adapter
+    // is pinned, so cancellation still reaches the original process group.
+    write_config(
+        &home,
+        &format!(
+            "hub: {}\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/true\n",
+            hub.url
+        ),
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
 
-    // Cancellation still reaches the pinned adapter, so the running execution stops.
     hub.send_frame(support::hub_frame(
         "task.cancel",
-        serde_json::json!({
-            "taskId": "task_lifecycle",
-            "deliveryId": "delivery_task_lifecycle",
-            "reason": "operator",
-        }),
+        serde_json::json!({ "taskId": "task_lifecycle", "reason": "operator" }),
     ));
     let cancelled = next_frame_of(&mut hub, "task.cancelled").await;
-    assert_eq!(
-        cancelled["payload"]["deliveryId"],
-        "delivery_task_lifecycle"
-    );
+    assert_eq!(cancelled["payload"]["taskId"], "task_lifecycle");
     assert_eq!(
         cancelled["payload"]["state"], "confirmed",
         "the pinned adapter cancelled the running process: {cancelled}"
     );
 
     shutdown.send(true).unwrap();
-    let mut worker = worker;
-    if tokio::time::timeout(Duration::from_secs(1), &mut worker)
-        .await
-        .is_err()
-    {
-        worker.abort();
-        let _ = worker.await;
-    }
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
-    let mut hub = support::start_with_held_claim_for(None, "exec-old").await;
+    let mut hub = support::start_with_held_claim().await;
     let (directory, home) = temp_home();
     let old_runs = directory.path().join("old-runs.txt");
     let new_runs = directory.path().join("new-runs.txt");
     let old_script = format!("echo old >> {}; sleep 5", old_runs.display());
     let new_script = format!("echo new >> {}; sleep 5", new_runs.display());
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-old", &old_script)]),
-    )
-    .unwrap();
+    write_config(
+        &home,
+        &support::process_yaml(&hub.url, 1, &[old_script.as_str()]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
@@ -227,20 +217,16 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     hub.send_frame(support::welcome_frame());
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
 
     hub.send_frame(support::wakeup_frame("task_held"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 
-    // The Hub committed the claim but its response is delayed. Replace the Slot and
-    // Executor before admitting it; the Delivery must still start the claimed adapter.
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-new", &new_script)]),
-    )
-    .unwrap();
-    // The session is awaiting the claim response, but the independent watcher still
-    // activates the replacement after its one-second poll.
+    // The Hub committed the claim but its response is delayed. Replace the Executor before
+    // admitting it; the Task must still start through the adapter captured with the claim.
+    write_config(
+        &home,
+        &support::process_yaml(&hub.url, 1, &[new_script.as_str()]),
+    );
     tokio::time::sleep(Duration::from_millis(1300)).await;
     hub.release_claim();
 
@@ -248,10 +234,7 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
     while !old_runs.exists() && std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(
-        old_runs.exists(),
-        "the claimed adapter must start the Delivery"
-    );
+    assert!(old_runs.exists(), "the claimed adapter must start the Task");
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(
         !new_runs.exists(),
@@ -260,70 +243,4 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
 
     shutdown.send(true).unwrap();
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_older_inventory_ack_cannot_resume_claims_for_a_newer_report() {
-    let mut hub = support::start(None).await;
-    let (_directory, home) = temp_home();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-one", "sleep 5")]),
-    )
-    .unwrap();
-    save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
-    let config = WorkerConfig::load(&home.worker_config()).unwrap();
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
-
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
-
-    // Two scheduling changes in a row: revision 2 is reported, then revision 3 before the
-    // Hub answers the first report.
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-two", "sleep 5")]),
-    )
-    .unwrap();
-    let two = next_frame_of(&mut hub, "worker.inventory").await;
-    assert_eq!(two["payload"]["revision"], 2);
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-three", "sleep 5")]),
-    )
-    .unwrap();
-    let three = next_frame_of(&mut hub, "worker.inventory").await;
-    assert_eq!(three["payload"]["revision"], 3);
-
-    // The late acknowledgement for revision 2 is stale: claims stay paused.
-    hub.send_frame(support::inventory_ack(2, true));
-    hub.send_frame(support::wakeup_frame("task_after_stale_ack"));
-    let paused = tokio::time::timeout(Duration::from_millis(600), hub.next_report()).await;
-    assert!(
-        paused.is_err(),
-        "an older ack must not resume claims for a newer pending revision"
-    );
-
-    // Only the acknowledgement for the current revision resumes them.
-    hub.send_frame(support::inventory_ack(3, true));
-    hub.send_frame(support::wakeup_frame("task_after_current_ack"));
-    let claim = hub.next_report().await;
-    assert!(
-        matches!(&claim, Report::Claim { task_id, .. } if task_id == "task_after_current_ack"),
-        "claims resume after the current ack: {claim:?}"
-    );
-
-    shutdown.send(true).unwrap();
-    let mut worker = worker;
-    if tokio::time::timeout(Duration::from_secs(1), &mut worker)
-        .await
-        .is_err()
-    {
-        worker.abort();
-        let _ = worker.await;
-    }
 }

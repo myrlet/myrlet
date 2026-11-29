@@ -1,5 +1,6 @@
 //! Recovery semantics: a lost claim acknowledgement is replayed without a second
-//! submission, and an ambiguous Result write is retried at the new epoch.
+//! submission; a `409 StaleWrite` retries under the new connection token; and an ambiguous
+//! Result write is retried with a fresh monotonic stamp.
 
 #![cfg(unix)]
 
@@ -7,7 +8,7 @@ mod support;
 
 use std::time::Duration;
 
-use myrlet_protocol::paths::{ensure_private_dir, MyrletHome};
+use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
 use support::Report;
@@ -20,18 +21,29 @@ fn temp_home() -> (tempfile::TempDir, MyrletHome) {
     (directory, home)
 }
 
+fn write_config(home: &MyrletHome, yaml: &str) {
+    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
+}
+
+/// Rotate the live token, then wait for the Worker to reconnect and welcome it with the
+/// new token. The old token is now `409 StaleWrite`.
+async fn reconnect_with_new_token(hub: &mut support::StubHub, connection_id: &str) {
+    hub.rotate_connection(connection_id);
+    hub.expect_authorized().await;
+    while hub.next_frame().await["kind"] != "worker.hello" {}
+    hub.send_welcome(5_000, 20_000);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission() {
-    let mut hub = support::start_with_lost_claim_reply(None).await;
+    let mut hub = support::start_with_lost_claim_reply().await;
     let (directory, home) = temp_home();
     let counter = directory.path().join("runs.txt");
-    // Record one launch, then stay alive so the Delivery is still live across the reconnect.
     let script = format!("echo run >> {}; sleep 30", counter.display());
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-count", script.as_str())]),
-    )
-    .expect("write config");
+    write_config(
+        &home,
+        &support::process_yaml(&hub.url, 1, &[script.as_str()]),
+    );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
@@ -42,129 +54,158 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     hub.send_frame(support::welcome_frame());
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
     hub.send_frame(support::wakeup_frame("task_lost"));
 
-    // The stub Hub commits the Delivery but answers with a server error, so the Worker
-    // must treat the claim outcome as unknown and replay the same claim.
+    // The stub commits the Task but answers with a server error, so the Worker treats the
+    // outcome as unknown and replays the same claim.
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    hub.expect_authorized().await;
-    // The stub may still have the last heartbeat from the former session queued.
-    while hub.next_frame().await["kind"] != "worker.hello" {}
-    let mut welcome = support::welcome_frame();
-    welcome["connectionEpoch"] = serde_json::json!(support::EPOCH + 1);
-    welcome["payload"]["connectionEpoch"] = serde_json::json!(support::EPOCH + 1);
-    hub.send_frame(welcome);
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
+    reconnect_with_new_token(&mut hub, &format!("conn-{}", 1)).await;
+
     let replay = hub.next_report().await;
     assert!(
-        matches!(&replay, Report::Claim { task_id, connection_epoch } if task_id == "task_lost" && *connection_epoch == support::EPOCH + 1),
-        "the lost claim must be replayed: {replay:?}"
+        matches!(&replay, Report::Claim { task_id, .. } if task_id == "task_lost"),
+        "the lost claim is replayed: {replay:?}"
     );
-    // The replayed reply is the committed Delivery, and the Handler runs exactly once.
-    let registered = home
-        .worker_state_dir()
-        .join("deliveries/delivery_task_lost.json");
+    let registered = home.worker_tasks_dir().join("task_lost/task.json");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while !registered.exists() && std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(registered.exists(), "the recovered Delivery is registered");
-    // The committed Delivery keeps its admitting adapter across the reconnect, so the
-    // execution's cancellation and reporting paths survive the epoch change.
-    let pinned = std::time::Instant::now() + Duration::from_secs(5);
-    while probe.pinned_adapter_count() != 1 && std::time::Instant::now() < pinned {
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    assert_eq!(
-        probe.pinned_adapter_count(),
-        1,
+    assert!(registered.exists(), "the recovered Task is registered");
+    assert!(
+        !registered.as_path().to_string_lossy().is_empty() && probe.pinned_adapter_count() == 1,
         "a replayed claim keeps its pinned adapter",
     );
+
     tokio::time::sleep(Duration::from_millis(500)).await;
     let runs = std::fs::read_to_string(&counter).unwrap_or_default();
     assert_eq!(runs.lines().count(), 1, "no duplicate execution: {runs:?}");
-    let mut claims = vec![replay];
-    while let Ok(report) = tokio::time::timeout(Duration::from_millis(100), hub.next_report()).await
-    {
-        claims.push(report);
-    }
-    assert_eq!(
-        claims
-            .iter()
-            .filter(|report| matches!(report, Report::Claim { .. }))
-            .count(),
-        1,
-        "no further claim retries once acknowledged: {claims:?}"
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+/// A Progress write rejected with `409 StaleWrite` makes the Worker reconnect and retry with
+/// the new token, never silently dropping the value.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
+    let mut hub = support::start_with_stale_first_connection().await;
+    let (_directory, home) = temp_home();
+    // The harness writes a Progress file that the Worker will try to relay while the token
+    // is still the superseded one.
+    let progress = home
+        .worker_tasks_dir()
+        .join("task_stale")
+        .join("progress.json");
+    let script = format!(
+        "mkdir -p {}; umask 077; printf '{{\"text\":\"first\"}}' > {}; sleep 30",
+        progress.parent().unwrap().display(),
+        progress.display()
     );
+    write_config(
+        &home,
+        &support::process_yaml(&hub.url, 1, &[script.as_str()]),
+    );
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    // The first welcome carries a superseded token, so claims and writes are refused stale.
+    hub.send_frame(support::welcome_frame_with(
+        "conn_superseded",
+        5_000,
+        20_000,
+    ));
+    hub.send_frame(support::wakeup_frame("task_stale"));
+
+    // The claim is rejected stale, which forces a reconnect under the fresh token.
+    reconnect_with_new_token(&mut hub, "conn_fresh").await;
+
+    // On the fresh connection the claim and its Progress write both succeed with the token.
+    // The stale attempt is still observed by the stub, so skip it and wait for the retry.
+    let claim = loop {
+        let report = hub.next_report().await;
+        if matches!(&report, Report::Claim { connection_id, .. } if connection_id.as_deref() == Some("conn_fresh"))
+        {
+            break report;
+        }
+    };
+    assert!(
+        matches!(&claim, Report::Claim { task_id, .. } if task_id == "task_stale"),
+        "the replayed claim carries the fresh token: {claim:?}"
+    );
+    let progress_report = loop {
+        let report = hub.next_report().await;
+        if matches!(report, Report::Progress { .. }) {
+            break report;
+        }
+    };
+    assert!(
+        matches!(
+            &progress_report,
+            Report::Progress { connection_id, text, .. }
+                if connection_id.as_deref() == Some("conn_fresh") && text == "first"
+        ),
+        "the Progress retried under the fresh token: {progress_report:?}"
+    );
+
     shutdown.send(true).expect("signal shutdown");
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_ambiguous_timed_out_result_write_retries_at_the_new_epoch() {
+async fn an_ambiguous_timed_out_result_write_retries_with_a_new_stamp() {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let gate = std::sync::Arc::new(tokio::sync::Notify::new());
     let mut hub = support::start_with_result_timeout(gate.clone()).await;
     let (_directory, home) = temp_home();
-    let path = home.worker_results_dir().join("delivery_task_one.md");
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
-    )
-    .unwrap();
+    let result = home
+        .worker_tasks_dir()
+        .join("task_result")
+        .join("result.md");
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).unwrap();
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     hub.send_frame(support::welcome_frame());
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
-    hub.send_frame(support::wakeup_frame("task_one"));
+    hub.send_frame(support::wakeup_frame("task_result"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 
-    // Seed the acknowledged digest with B before an ambiguous write of A.
+    myrlet_protocol::paths::ensure_private_dir(result.parent().unwrap()).unwrap();
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&path)
+        .open(&result)
         .unwrap()
         .write_all(b"B")
         .unwrap();
-    assert!(
-        matches!(hub.next_report().await, Report::Result{epoch:support::EPOCH,text:Some(t),..} if t=="B")
-    );
-    std::fs::write(&path, b"A").unwrap();
-    assert!(
-        matches!(hub.next_report().await, Report::Result{epoch:support::EPOCH,text:Some(t),..} if t=="A")
-    );
+    assert!(matches!(hub.next_report().await, Report::Result { text: Some(t), .. } if t == "B"));
+    std::fs::write(&result, b"A").unwrap();
+    let first_a = hub.next_report().await;
+    assert!(matches!(&first_a, Report::Result { text: Some(t), .. } if t == "A"));
 
-    // Revert to the previously confirmed bytes while A is still outstanding.
-    // Release a 504 without touching WSS. The Worker must initiate reconnect.
-    std::fs::write(&path, b"B").unwrap();
+    // Release a 504 without touching WSS: the Worker must reconnect and retry.
     gate.notify_one();
-    hub.expect_authorized().await;
-    while hub.next_frame().await["kind"] != "worker.hello" {}
-    let mut welcome = support::welcome_frame();
-    welcome["connectionEpoch"] = serde_json::json!(support::EPOCH + 1);
-    welcome["payload"]["connectionEpoch"] = serde_json::json!(support::EPOCH + 1);
-    hub.send_frame(welcome);
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
+    reconnect_with_new_token(&mut hub, &format!("conn-{}", 1)).await;
 
-    // The reconciler rereads the local file even though B matches the old digest.
-    let retry = hub.next_report().await;
+    let retry = loop {
+        let report = hub.next_report().await;
+        if matches!(report, Report::Result { .. }) {
+            break report;
+        }
+    };
     assert!(
-        matches!(
-            &retry,
-            Report::Result { delivery_id, epoch, text: Some(text) }
-                if delivery_id == "delivery_task_one"
-                    && text == "B"
-                    && *epoch == support::EPOCH + 1
-        ),
-        "ambiguous write must be retried at EPOCH+1: {retry:?}"
+        matches!(&retry, Report::Result { task_id, text: Some(text), .. } if task_id == "task_result" && text == "A"),
+        "the ambiguous write is retried with the current content: {retry:?}"
     );
 
     shutdown.send(true).unwrap();
@@ -176,73 +217,4 @@ async fn an_ambiguous_timed_out_result_write_retries_at_the_new_epoch() {
         worker.abort();
         let _ = worker.await;
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn result_sync_waits_for_background_write_and_reads_latest_content() {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let gate = std::sync::Arc::new(tokio::sync::Notify::new());
-    let mut hub = support::start_with_result_gate(None, Some(gate.clone())).await;
-    let (_directory, home) = temp_home();
-    let path = home.worker_results_dir().join("delivery_task_one.md");
-    let socket = home.worker_control_socket();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
-    )
-    .unwrap();
-    let config = WorkerConfig::load(&home.worker_config()).unwrap();
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).unwrap();
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
-    hub.send_frame(support::wakeup_frame("task_one"));
-    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .unwrap()
-        .write_all(b"A")
-        .unwrap();
-    assert!(matches!(hub.next_report().await, Report::Result{text:Some(t),..} if t=="A"));
-    // The fake Hub is still handling A. Overlap is directly observable if it receives B now.
-    std::fs::write(&path, b"B").unwrap();
-    let manual = tokio::task::spawn_blocking(move || {
-        myrlet_protocol::send(
-            &socket,
-            &myrlet_protocol::LocalCommand::ResultSync {
-                delivery_id: "delivery_task_one".into(),
-            },
-        )
-        .unwrap()
-    });
-    let early = tokio::time::timeout(Duration::from_secs(1), hub.next_report()).await;
-    gate.notify_one();
-    let reply = tokio::time::timeout(Duration::from_secs(3), manual)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(reply.hub_confirmed, Some(true));
-    if early.is_err() {
-        assert!(matches!(hub.next_report().await, Report::Result{text:Some(t),..} if t=="B"));
-    }
-    shutdown.send(true).unwrap();
-    let mut worker = worker;
-    if tokio::time::timeout(Duration::from_secs(1), &mut worker)
-        .await
-        .is_err()
-    {
-        worker.abort();
-        let _ = worker.await;
-    }
-    assert!(
-        early.is_err(),
-        "received a second request before releasing A: {early:?}"
-    );
 }

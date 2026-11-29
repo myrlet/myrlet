@@ -1,22 +1,26 @@
-//! Wakeup handling and Claim admission: select a Slot, pin its adapters, submit once.
+//! Wakeup handling and Claim admission: pick a free Slot, register the Task durably, and
+//! submit exactly once.
 //!
-//! Slot selection and adapter capture happen under one read of the live configuration, so
-//! a concurrent `worker.yaml` reload can replace the configuration between the two without
-//! leaving a selected Slot that no longer exists. Adapter references are pinned before the
-//! claim leaves: a reload that removes the Slot or Executor cannot strand the Delivery's
-//! execution, cancellation, or reporting path.
+//! `hub.wakeup` is only a hint: it names a `taskId` and reserves nothing. The Worker picks
+//! any locally free Slot and claims explicitly with `slotId`; the Hub resolves the Executor
+//! kind from the Task's preference and this Worker's configured kinds, so the Worker leaves
+//! `executorKind` to the Hub and adopts the kind in the committed reply.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
-use myrlet_protocol::{ClaimTaskRequest, ClaimTaskResponse, ExecutorId, HubWakeupPayload, SlotId};
-use myrlet_worker::{ExecutorAdapter, LocalDeliveryRecord, SubmitRequest};
+use myrlet_protocol::{ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId};
+use myrlet_worker::ActivityTailer;
+use myrlet_worker::{
+    build_startup_prompt, ExecutorAdapter, HarnessKind, LocalTaskRecord, SubmitRequest,
+};
 
-use super::{ClaimAdapters, RuntimeCore, RuntimeError};
+use super::activity::ActivityTracker;
+use super::{PendingClaim, RuntimeCore, RuntimeError};
 
 impl RuntimeCore {
     pub(super) async fn handle_wakeup(&self, wakeup: HubWakeupPayload) -> Result<(), RuntimeError> {
-        if self.shutting_down.load(Ordering::SeqCst) || self.epoch() == 0 {
+        if self.shutting_down.load(Ordering::SeqCst) || self.connection_id().is_none() {
             return Ok(());
         }
         if self
@@ -28,216 +32,188 @@ impl RuntimeCore {
         {
             return Ok(());
         }
-        let busy = self.busy_slots()?;
-        // Read the configuration once: the Slot and the adapters that would admit its
-        // Delivery must describe the same snapshot. Holding this guard across the capture
-        // is fine because nothing in it awaits; it is released before the claim leaves.
-        let selected = {
-            let state = self.state();
-            if state.inventory_pending {
-                return Ok(()); // claims stay paused until the Hub acknowledges the report
-            }
-            select_slot(&state, &wakeup, &busy)
-        };
-        let Some((slot_id, adapters)) = selected else {
+        // A Task already registered is never claimed again (a replayed hint).
+        if self.store.get(&wakeup.task_id).is_some() {
+            return Ok(());
+        }
+        let Some((slot_id, adapter)) = self.select_slot() else {
             return Ok(());
         };
         *self
-            .pending_adapters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(adapters);
-        *self
             .pending_claim
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(ClaimTaskRequest {
-            task_id: wakeup.task_id,
-            slot_id,
-            connection_epoch: self.epoch(),
-            executor_id: None,
+            .unwrap_or_else(PoisonError::into_inner) = Some(PendingClaim {
+            request: ClaimTaskRequest {
+                task_id: wakeup.task_id,
+                slot_id,
+                executor_kind: None,
+            },
+            adapter,
         });
         self.retry_pending_claim().await
     }
 
-    /// Only the WSS session drives claims. Until the Hub gives a definite answer,
-    /// keep the original Task and Slot and retry with the current connection epoch.
+    /// Only the WSS session drives claims. Until the Hub gives a definite answer, keep the
+    /// original Task and Slot and retry with the current connection token.
     pub(super) async fn retry_pending_claim(&self) -> Result<(), RuntimeError> {
         let pending = self
             .pending_claim
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let Some(mut request) = pending else {
+            .as_ref()
+            .map(|pending| pending.request.clone());
+        let Some(request) = pending else {
             return Ok(());
         };
-        request.connection_epoch = self.epoch();
+        let Some(connection_id) = self.connection_id() else {
+            return Ok(());
+        };
         self.claim_in_flight.store(true, Ordering::SeqCst);
-        let response = self.reporter.claim(&request).await;
+        let response = self.reporter.claim(&connection_id, &request).await;
         self.claim_in_flight.store(false, Ordering::SeqCst);
         match response {
             Ok(Some(response)) => self.admit_claim(response).await,
             Ok(None) => {}
-            Err(error)
-                if error.is_retryable()
-                    || matches!(error, crate::reporting::ReportError::StaleDelivery(_)) =>
-            {
-                // The outcome is unknown: keep the same Task, Slot, and pinned adapters so
-                // the session replays this claim against the current epoch.
+            Err(error) if error.is_retryable() => {
+                // The outcome is unknown: keep the same Task, Slot, and pinned adapter so
+                // the session replays this claim after reconnecting.
                 return Err(error.into());
             }
-            Err(error) => tracing::warn!(%error, task_id = %request.task_id, "claim was refused"),
+            Err(error @ crate::reporting::ReportError::StaleWrite(_)) => {
+                self.stale_write(&connection_id);
+                return Err(error.into());
+            }
+            Err(error) => tracing::warn!(%error, task = %request.task_id, "claim was refused"),
         }
         // A definite answer (admitted, lost the race, or refused) resolves the claim.
         self.clear_pending_claim();
         Ok(())
     }
 
-    /// Durably register the committed Delivery, then submit exactly once.
+    /// Durably register the committed Task, then submit exactly once.
     async fn admit_claim(&self, response: ClaimTaskResponse) {
-        let delivery = response.delivery;
-        let slot_id = delivery.slot_id.clone();
-        let progress_path = match self.home.worker_progress_file(&delivery.id) {
-            Ok(path) => path,
-            Err(error) => {
-                tracing::warn!(%error, delivery = %delivery.id, "progress path is unusable");
-                return;
-            }
+        let task = response.task;
+        let Some(slot_id) = task.slot_id.clone() else {
+            tracing::warn!(task = %task.id, "committed claim carries no slot");
+            return;
         };
-        let result_path = match self.home.worker_result_file(&delivery.id) {
-            Ok(path) => path,
-            Err(error) => {
-                tracing::warn!(%error, delivery = %delivery.id, "result path is unusable");
-                return;
-            }
-        };
-        let mut record = LocalDeliveryRecord::new(
-            delivery.id.clone(),
-            delivery.task_id.clone(),
-            slot_id.clone(),
-            progress_path.clone(),
-            result_path.clone(),
-        );
-        let pending_adapters = self
-            .pending_adapters
+        let pending = self
+            .pending_claim
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        record.executor_id = delivery.executor_id.clone().or_else(|| {
-            pending_adapters
-                .as_ref()
-                .and_then(ClaimAdapters::executor_id)
-        });
-        // The claim is already committed at the Hub, so registration before submission
-        // is what makes a replayed claim reply safe: a known `deliveryId` is never run twice.
-        match self.registry.register_if_absent(&record) {
+        // The Hub resolves the Executor kind and writes it onto the committed Task.
+        let Some(kind) = task.executor_kind else {
+            tracing::warn!(task = %task.id, "committed claim resolved no executor kind");
+            return;
+        };
+        let adapter = match pending
+            .as_ref()
+            .map(|pending| Arc::clone(&pending.adapter))
+            .or_else(|| self.state().adapters.get(&kind).cloned())
+        {
+            Some(adapter) => adapter,
+            None => {
+                tracing::warn!(task = %task.id, kind = kind.as_str(), "no configured executor");
+                return;
+            }
+        };
+        let task_dir = match self.store.task_dir(&task.id) {
+            Ok(dir) => dir,
+            Err(error) => {
+                tracing::warn!(%error, task = %task.id, "task directory is unusable");
+                return;
+            }
+        };
+        let record = LocalTaskRecord::new(task.id.clone(), slot_id, kind, task_dir.clone());
+        // The claim is already committed at the Hub, so registration before submission is
+        // what makes a replayed claim reply safe: a known `taskId` is never run twice.
+        match self.store.register_if_absent(record) {
             Ok(true) => {}
             Ok(false) => {
-                tracing::debug!(delivery = %delivery.id, "replayed claim reply ignored");
+                tracing::debug!(task = %task.id, "replayed claim reply ignored");
                 return;
             }
             Err(error) => {
-                tracing::warn!(%error, delivery = %delivery.id, "delivery could not be registered");
+                tracing::warn!(%error, task = %task.id, "task could not be registered");
                 return;
             }
         }
-        let adapter = record
-            .executor_id
-            .as_ref()
-            .and_then(|executor_id| {
-                pending_adapters
-                    .as_ref()
-                    .and_then(|adapters| adapters.get(executor_id))
-            })
-            .or_else(|| self.adapter_for(&delivery.id, &slot_id, record.executor_id.as_ref()));
-        let Some(adapter) = adapter else {
-            tracing::warn!(
-                delivery = %delivery.id,
-                slot = %slot_id,
-                "no configured executor handles the claimed slot"
-            );
-            return;
-        };
-        // Pin the adapter that admits this Delivery, so a later `worker.yaml` reload keeps
-        // its cancellation path even when the Slot's configured Executor disappears. The
-        // reference is released once the Delivery finishes or is cancelled.
-        self.delivery_adapters
+        // Pin the adapter that admits this Task, so a later `worker.yaml` reload keeps its
+        // cancellation path even when the configuration changes.
+        self.task_adapters
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(delivery.id.clone(), Arc::clone(&adapter));
+            .insert(task.id.clone(), Arc::clone(&adapter));
         let request = SubmitRequest {
-            task_id: delivery.task_id,
-            delivery_id: delivery.id.clone(),
-            task: response.task.task,
-            progress_path,
-            result_path,
+            task_id: task.id.clone(),
+            task: task.task,
+            task_dir: task_dir.clone(),
+            executor_kind: kind,
+            startup_prompt: String::new(),
         };
+        // Build the prompt once, so Activity `seq 0` is byte-identical to what the Harness
+        // receives.
+        let startup_prompt = build_startup_prompt(&request);
+        let request = SubmitRequest {
+            startup_prompt: startup_prompt.clone(),
+            ..request
+        };
+        self.store.update(&task.id, |record| {
+            record.startup_prompt = startup_prompt.clone();
+        });
+        if let Some(harness) = HarnessKind::for_kind(kind) {
+            self.activity
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(
+                    task.id.clone(),
+                    ActivityTracker::new(
+                        ActivityTailer::new(harness, 0, 1),
+                        task_dir.join("events.jsonl"),
+                        startup_prompt,
+                    ),
+                );
+        }
+        self.started_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(task.id.clone(), crate::now_ms());
         match adapter.submit(request, self.on_exit.clone()).await {
             Ok(execution_ref) => {
-                self.update(&delivery.id, |record| {
+                self.store.update(&task.id, |record| {
                     record.execution_ref = Some(execution_ref);
                 });
             }
             Err(error) => tracing::warn!(
-                delivery = %delivery.id,
-                executor = %adapter.id(),
+                task = %task.id,
+                kind = kind.as_str(),
                 %error,
-                "adapter submission failed after registration; the Delivery stays dispatched"
+                "adapter submission failed after registration; the Task stays dispatched"
             ),
         }
     }
 
-    /// A Claim resolved without a Delivery: release the pinned adapters.
+    /// A Claim resolved without a Task: release the pinned adapter.
     fn clear_pending_claim(&self) {
         *self
             .pending_claim
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
-        *self
-            .pending_adapters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 
-    /// Slots holding an unfinished local execution.
-    fn busy_slots(&self) -> Result<Vec<SlotId>, RuntimeError> {
-        Ok(self
-            .registry
-            .load_all()?
+    /// The lowest free Slot and the adapter that would admit it, from one configuration
+    /// read and one store read. `None` means no Slot is free or no Executor is configured.
+    fn select_slot(&self) -> Option<(SlotId, Arc<dyn ExecutorAdapter>)> {
+        let state = self.state();
+        let occupied = self.store.occupied_slots();
+        let slot_id = state
+            .config
+            .slot_ids()
             .into_iter()
-            .filter(|record| !record.finish_acked)
-            .map(|record| record.slot_id)
-            .collect())
+            .find(|slot_id| !occupied.contains(slot_id))?;
+        let kind = state.config.resolve_kind(None)?;
+        let adapter = state.adapters.get(&kind).cloned()?;
+        Some((slot_id, adapter))
     }
-}
-
-/// Select one eligible, idle Slot and capture the adapters that would admit its Delivery.
-///
-/// The Slot chosen and the adapters returned describe the same configuration read, so a
-/// concurrent reload can never leave a selected Slot without its adapters. `None` means no
-/// hinted Slot is usable right now.
-fn select_slot(
-    state: &super::RuntimeState,
-    wakeup: &HubWakeupPayload,
-    busy: &[SlotId],
-) -> Option<(SlotId, ClaimAdapters)> {
-    let slot = state.config.slots.iter().find(|slot| {
-        slot.enabled
-            && !slot.executors.is_empty()
-            && wakeup.eligible_slot_ids.contains(&slot.slot_id)
-            && !busy.contains(&slot.slot_id)
-    })?;
-    let slot_id = slot.slot_id.clone();
-    let adapters = ClaimAdapters {
-        default: state.config.default_executor(&slot_id),
-        adapters: slot
-            .executors
-            .iter()
-            .filter_map(|executor| {
-                state
-                    .adapters
-                    .get(&(slot_id.clone(), executor.id().clone()))
-                    .map(|adapter| (executor.id().clone(), Arc::clone(adapter)))
-            })
-            .collect::<std::collections::HashMap<ExecutorId, Arc<dyn ExecutorAdapter>>>(),
-    };
-    (!adapters.adapters.is_empty()).then_some((slot_id, adapters))
 }

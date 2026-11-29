@@ -1,31 +1,35 @@
-//! Worker daemon runtime: outbound WSS session, local Delivery registry, HTTP reporting.
+//! Worker daemon runtime: outbound WSS session, per-Task local store, HTTP reporting.
 //!
-//! Invariants: a claimed Delivery is registered durably **before** the Harness starts, a
+//! Invariants: a claimed Task is registered durably **before** the Harness starts, a
 //! replayed claim reply never runs twice, a post-registration submit failure stays
 //! unreported, no terminal verdict is ever fabricated, and no Harness-owned file is ever
 //! written here.
 //!
-//! `worker.yaml` is watched locally. A valid scheduling change pauses new claims, swaps the
-//! adapters, reports the new inventory, and resumes once the Hub acknowledges it. Every
-//! committed Delivery keeps the adapter that admitted it, so a config change never loses a
-//! running execution, its cancellation path, or its reporting path.
+//! `worker.yaml` is watched locally. A scheduling-relevant change reconnects so the next
+//! `worker.hello` carries the new inventory; a local-only change (`shutdownTimeoutMs`,
+//! Executor `path` / `args`) applies without reconnecting. Every committed Task keeps the
+//! adapter that admitted it, so a config change never loses a running execution, its
+//! cancellation path, or its reporting path.
 
+mod activity;
+mod cancel;
 mod claims;
 mod config_watch;
-mod deliveries;
 mod local;
+mod recovery;
 mod reports;
+mod results;
 mod session;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
-use myrlet_protocol::inventory::WorkerInventory;
+use myrlet_protocol::inventory::{ExecutorKind, WorkerInventory};
 use myrlet_protocol::paths::{ensure_private_dir, MyrletHome, PathError};
-use myrlet_protocol::{ClaimTaskRequest, DeliveryId, ExecutorId, InstanceLock, SlotId, WorkerId};
-use myrlet_worker::{ExecutorAdapter, HandlingEnded, LocalRegistry, RegistryError};
+use myrlet_protocol::{ClaimTaskRequest, InstanceLock, SlotId, TaskId, WorkerId};
+use myrlet_worker::{ExecutorAdapter, HandlingEnded, StoreError, TaskStore};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{watch, Notify};
 
@@ -35,7 +39,7 @@ use crate::reporting::HubReporter;
 use crate::tls::{self, TlsError};
 use crate::wss::WssError;
 
-/// Progress and Result file poll interval.
+/// Progress, Result, and Activity poll interval.
 const REPORT_POLL: Duration = Duration::from_millis(500);
 const INITIAL_BACKOFF: Duration = Duration::from_millis(500);
 const MAX_BACKOFF: Duration = Duration::from_secs(10);
@@ -57,32 +61,18 @@ impl WorkerRuntime {
 /// The live, reloadable half of the runtime: current config, reported inventory, adapters.
 ///
 /// Claim admission reads this one snapshot, so the Slot selected for a claim and the
-/// adapters used to admit it always come from the same configuration. Activation swaps
-/// all four fields under one write guard, and a pending report pauses admission in the
-/// same commit.
+/// adapters used to admit it always come from the same configuration.
 pub(super) struct RuntimeState {
     pub(super) config: WorkerConfig,
     pub(super) inventory: WorkerInventory,
-    pub(super) adapters: HashMap<(SlotId, ExecutorId), Arc<dyn ExecutorAdapter>>,
-    /// A locally reloaded inventory still awaits a Hub acknowledgement. While set, no
-    /// new claim is started; a report already in flight still completes.
-    pub(super) inventory_pending: bool,
+    pub(super) adapters: HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>>,
 }
 
-/// Adapters pinned when a Claim is sent, before a possible reload.
-pub(super) struct ClaimAdapters {
-    pub(super) default: Option<ExecutorId>,
-    pub(super) adapters: HashMap<ExecutorId, Arc<dyn ExecutorAdapter>>,
-}
-
-impl ClaimAdapters {
-    pub(super) fn executor_id(&self) -> Option<ExecutorId> {
-        self.default.clone()
-    }
-
-    pub(super) fn get(&self, executor_id: &ExecutorId) -> Option<Arc<dyn ExecutorAdapter>> {
-        self.adapters.get(executor_id).cloned()
-    }
+/// One claim the Worker has sent and not yet resolved: the same Task and Slot are retried
+/// against the new connection token after a reconnect.
+pub(super) struct PendingClaim {
+    pub(super) request: ClaimTaskRequest,
+    pub(super) adapter: Arc<dyn ExecutorAdapter>,
 }
 
 pub(super) struct RuntimeCore {
@@ -91,50 +81,46 @@ pub(super) struct RuntimeCore {
     pub(super) _lock: InstanceLock,
     pub(super) state: RwLock<RuntimeState>,
     pub(super) creds: WorkerCredentials,
-    pub(super) registry: Arc<LocalRegistry>,
+    pub(super) store: Arc<TaskStore>,
     pub(super) reporter: Arc<HubReporter>,
     pub(super) tls: Arc<rustls::ClientConfig>,
-    /// Current non-zero `connectionEpoch`; `0` marks "no live session".
-    epoch: AtomicU64,
-    reconnect: Notify,
-    /// Signals the session to send the current inventory after a local reload.
-    pub(super) inventory_changed: Notify,
-    shutting_down: AtomicBool,
-    /// Serializes local registry read-modify-write cycles.
-    gate: Mutex<()>,
-    /// One async lock per Delivery, so a poll, exit, resync, or manual sync of the same
-    /// Delivery never overtakes another. In memory only; a restart re-reads the Registry.
-    reconciliation: Mutex<HashMap<DeliveryId, Arc<tokio::sync::Mutex<()>>>>,
-    /// The adapter that admitted each committed Delivery, so a config swap never strands
-    /// an execution's cancellation or reporting path.
-    pub(super) delivery_adapters: Mutex<HashMap<DeliveryId, Arc<dyn ExecutorAdapter>>>,
-    /// The session retries its single outstanding claim after an ambiguous response.
-    pending_claim: Mutex<Option<ClaimTaskRequest>>,
+    /// The current in-memory `connectionId`; `None` while no session is established.
+    connection: Mutex<Option<String>>,
+    pub(super) reconnect: Notify,
+    pub(super) shutting_down: AtomicBool,
+    /// One async lock per Task, so a poll, exit, flush, or manual sync never overtakes
+    /// another for the same Task. In memory only; a restart re-reads the store.
+    pub(super) reconciliation: Mutex<HashMap<TaskId, Arc<tokio::sync::Mutex<()>>>>,
+    /// The adapter that admitted each committed Task, so a config swap never strands an
+    /// execution's cancellation or reporting path.
+    pub(super) task_adapters: Mutex<HashMap<TaskId, Arc<dyn ExecutorAdapter>>>,
+    /// Incremental Activity state for the Tasks this process is handling.
+    pub(super) activity: Mutex<activity::ActivityMap>,
+    /// Harness process spawn time per Task, for the run record.
+    pub(super) started_at: Mutex<HashMap<TaskId, i64>>,
+    pub(super) pending_claim: Mutex<Option<PendingClaim>>,
     /// A claim HTTP request is outstanding, even though the session selected its Slot.
     pub(super) claim_in_flight: AtomicBool,
-    /// The adapter selected with the outstanding claim, retained across a config reload.
-    pub(super) pending_adapters: Mutex<Option<ClaimAdapters>>,
-    on_exit: UnboundedSender<HandlingEnded>,
-    on_exit_rx: Mutex<Option<UnboundedReceiver<HandlingEnded>>>,
+    pub(super) on_exit: UnboundedSender<HandlingEnded>,
+    pub(super) on_exit_rx: Mutex<Option<UnboundedReceiver<HandlingEnded>>>,
 }
 
 impl WorkerRuntime {
-    /// Prepare managed directories, the local registry, adapters, and verified transport.
+    /// Prepare managed directories, the per-Task store, adapters, and verified transport.
     pub fn new(
         home: MyrletHome,
         config: WorkerConfig,
         credentials: WorkerCredentials,
     ) -> Result<Self, RuntimeError> {
-        // The lock precedes every other Worker path: directories, registry, and socket.
+        // The lock precedes every other Worker path: directories, store, and socket.
         let lock = InstanceLock::acquire(&home.worker_lock())?;
-        ensure_home(&home)?;
-        let registry = LocalRegistry::open(home.worker_state_dir())?;
-        let revision = registry.load_or_bump_inventory_revision(&config.inventory_fingerprint())?;
-        let inventory = config.build_inventory(revision, crate::now_ms());
-        let adapters = config.build_adapters();
-        let ca_file = tls::ca_file_from_env();
+        ensure_private_dir(&home.worker_dir())?;
+        let store = TaskStore::open(home.worker_tasks_dir())?;
+        let inventory = config.inventory();
+        let adapters = config.build_adapters().into_iter().collect();
+        let ca_file = config.hub_ca_file.clone();
         let reporter = HubReporter::new(
-            config.hub_url.clone(),
+            config.hub.clone(),
             credentials.credential.clone(),
             tls::build_http_client(ca_file.as_deref())?,
         );
@@ -148,34 +134,29 @@ impl WorkerRuntime {
                     config,
                     inventory,
                     adapters,
-                    inventory_pending: false,
                 }),
                 creds: credentials,
-                registry: Arc::new(registry),
+                store: Arc::new(store),
                 reporter: Arc::new(reporter),
                 tls: tls_config,
-                epoch: AtomicU64::new(0),
+                connection: Mutex::new(None),
                 reconnect: Notify::new(),
-                inventory_changed: Notify::new(),
                 shutting_down: AtomicBool::new(false),
-                gate: Mutex::new(()),
                 reconciliation: Mutex::new(HashMap::new()),
-                delivery_adapters: Mutex::new(HashMap::new()),
+                task_adapters: Mutex::new(HashMap::new()),
+                activity: Mutex::new(HashMap::new()),
+                started_at: Mutex::new(HashMap::new()),
                 pending_claim: Mutex::new(None),
                 claim_in_flight: AtomicBool::new(false),
-                pending_adapters: Mutex::new(None),
                 on_exit,
                 on_exit_rx: Mutex::new(Some(on_exit_rx)),
             }),
         })
     }
 
-    /// Run until `shutdown` is signalled: reconnect on loss, drain owned work on exit.
+    /// Run until `shutdown` is signalled: recover, reconnect on loss, drain on exit.
     pub async fn run(&self, mut shutdown: watch::Receiver<bool>) -> Result<(), RuntimeError> {
-        ensure_home(&self.core.home)?;
-        let retained = self.core.registry.load_all()?;
-        tracing::info!(retained = retained.len(), "worker runtime starting");
-        let (exit_task, report_task) = Arc::clone(&self.core).spawn_reports();
+        let (exit_task, report_task, probe_task) = Arc::clone(&self.core).spawn_reports();
         let socket_path = self.core.home.worker_control_socket();
         let control = tokio::spawn({
             let core = Arc::clone(&self.core);
@@ -185,6 +166,7 @@ impl WorkerRuntime {
             let core = Arc::clone(&self.core);
             async move { core.watch_config().await }
         });
+        Arc::clone(&self.core).recover().await;
         let result = self.core.connect_loop(&mut shutdown).await;
         if result.is_ok() {
             self.core.drain().await;
@@ -193,6 +175,7 @@ impl WorkerRuntime {
         control.abort();
         exit_task.abort();
         report_task.abort();
+        probe_task.abort();
         result
     }
 
@@ -201,34 +184,27 @@ impl WorkerRuntime {
         self.core.shutdown_timeout_ms()
     }
 
-    /// Number of adapters still pinned to committed Deliveries (observability + tests).
+    /// Registered Task records (observability + tests).
+    #[doc(hidden)]
+    pub fn retained_task_count(&self) -> usize {
+        self.core.store.load_all().len()
+    }
+
+    /// Occupied Slots (observability + tests).
+    #[doc(hidden)]
+    pub fn occupied_slots(&self) -> Vec<SlotId> {
+        self.core.store.occupied_slots()
+    }
+
+    /// Number of adapters still pinned to committed Tasks (observability + tests).
     #[doc(hidden)]
     pub fn pinned_adapter_count(&self) -> usize {
         self.core
-            .delivery_adapters
+            .task_adapters
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .len()
     }
-
-    /// Number of adapters pinned with the outstanding claim, if one is unresolved.
-    #[doc(hidden)]
-    pub fn pending_adapter_count(&self) -> usize {
-        self.core
-            .pending_adapters
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map_or(0, |adapters| adapters.adapters.len())
-    }
-}
-
-fn ensure_home(home: &MyrletHome) -> Result<(), RuntimeError> {
-    ensure_private_dir(&home.worker_dir())?;
-    ensure_private_dir(&home.worker_state_dir())?;
-    ensure_private_dir(&home.worker_progress_dir())?;
-    ensure_private_dir(&home.worker_results_dir())?;
-    Ok(())
 }
 
 /// Resolve when the process receives `SIGTERM` or `SIGINT`.
@@ -256,9 +232,7 @@ pub async fn wait_for_shutdown_signal() {
 impl RuntimeCore {
     /// The live config/inventory/adapters. Callers never hold this guard across an await.
     pub(super) fn state(&self) -> std::sync::RwLockReadGuard<'_, RuntimeState> {
-        self.state
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.state.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn inventory(&self) -> WorkerInventory {
@@ -266,16 +240,65 @@ impl RuntimeCore {
     }
 
     pub(super) fn hub_url(&self) -> String {
-        self.state().config.hub_url.clone()
+        self.state().config.hub.clone()
     }
 
     pub(super) fn shutdown_timeout_ms(&self) -> u64 {
         self.state().config.shutdown_timeout_ms()
     }
 
-    /// The live connection epoch, or `0` when no session is established.
-    pub(super) fn epoch(&self) -> u64 {
-        self.epoch.load(Ordering::SeqCst)
+    /// The current connection token, or `None` while no session is established.
+    pub(super) fn connection_id(&self) -> Option<String> {
+        self.connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Record the token `hub.welcome` provided.
+    pub(super) fn set_connection(&self, connection_id: String) {
+        *self
+            .connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(connection_id);
+    }
+
+    /// Drop the session token. Reports then wait for the next `hub.welcome`.
+    pub(super) fn clear_connection(&self) {
+        *self
+            .connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// A write was rejected with `409 StaleWrite` for `used`: if that token is still the
+    /// current one, it is superseded, so drop it and reconnect to obtain the new token.
+    pub(super) fn stale_write(&self, used: &str) {
+        let mut connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if connection.as_deref() == Some(used) {
+            *connection = None;
+            drop(connection);
+            self.reconnect.notify_one();
+        }
+    }
+
+    /// The adapter that admitted one Task, if this process pinned it.
+    pub(super) fn pinned_adapter(&self, task_id: &TaskId) -> Option<Arc<dyn ExecutorAdapter>> {
+        self.task_adapters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(task_id)
+            .cloned()
+    }
+
+    pub(super) fn release_adapter(&self, task_id: &TaskId) {
+        self.task_adapters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(task_id);
     }
 
     /// Connect, serve one session, and back off before reconnecting.
@@ -290,7 +313,7 @@ impl RuntimeCore {
                 Ok(session::Outcome::Lost) => backoff = INITIAL_BACKOFF,
                 Err(error) => tracing::warn!(%error, "worker session ended with an error"),
             }
-            self.epoch.store(0, Ordering::SeqCst);
+            self.clear_connection();
             let closed = tokio::select! {
                 () = tokio::time::sleep(backoff) => {
                     backoff = (backoff * 2).min(MAX_BACKOFF);
@@ -313,7 +336,7 @@ pub enum RuntimeError {
     #[error(transparent)]
     Lock(#[from] myrlet_protocol::LockError),
     #[error(transparent)]
-    Registry(#[from] RegistryError),
+    Store(#[from] StoreError),
     #[error(transparent)]
     Tls(#[from] TlsError),
     #[error(transparent)]
@@ -329,8 +352,10 @@ pub enum RuntimeError {
         reported: WorkerId,
         expected: WorkerId,
     },
-    #[error("hub.welcome issued a zero connection epoch")]
-    ZeroEpoch,
+    #[error("hub.welcome named hub {reported:?} but the credential is bound to {expected:?}")]
+    HubMismatch { reported: String, expected: String },
+    #[error("hub.welcome issued no connection id")]
+    NoConnectionId,
     #[error("the Hub closed the connection before hub.welcome")]
     NoWelcome,
 }

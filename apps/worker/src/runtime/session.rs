@@ -1,8 +1,8 @@
-//! One authenticated Hub WSS session: hello/welcome handshake, resync, lease-bounded
-//! heartbeats, and inbound control-frame dispatch. A lost session never proves that
-//! local execution stopped.
+//! One authenticated Hub WSS session: hello/welcome handshake, lease-bounded heartbeats,
+//! and inbound control-frame dispatch. A lost session never proves that local execution
+//! stopped. There is no epoch and no resync: `hub.welcome` carries the in-memory
+//! `connectionId` every HTTP write must present.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures::SinkExt;
@@ -15,8 +15,6 @@ use myrlet_protocol::TaskCancelledAckPayload;
 use myrlet_protocol::WorkerByePayload;
 use myrlet_protocol::WorkerHeartbeatPayload;
 use myrlet_protocol::WorkerHelloPayload;
-use myrlet_protocol::WorkerInventoryAckPayload;
-use myrlet_protocol::WorkerResyncPayload;
 use myrlet_protocol::WorkerWireEnvelope;
 use myrlet_protocol::WorkerWireKind;
 use myrlet_protocol::WORKER_PROTOCOL_VERSION;
@@ -43,8 +41,6 @@ enum Step {
     Heartbeat,
     LeaseExpired,
     Reconnect,
-    /// A locally reloaded inventory must be reported now.
-    InventoryChanged,
     Frame(Box<Result<Option<WorkerWireEnvelope<Value>>, WssError>>),
 }
 
@@ -65,21 +61,23 @@ impl RuntimeCore {
                 expected: self.creds.worker_id.clone(),
             });
         }
-        if welcome.connection_epoch == 0 {
-            return Err(RuntimeError::ZeroEpoch);
+        // A Worker must disconnect when the Hub is not the one its credential is bound to.
+        if welcome.hub_id != self.creds.hub_id {
+            return Err(RuntimeError::HubMismatch {
+                reported: welcome.hub_id,
+                expected: self.creds.hub_id.clone(),
+            });
         }
-        let epoch = welcome.connection_epoch;
-        self.epoch.store(epoch, Ordering::SeqCst);
+        if welcome.connection_id.is_empty() {
+            return Err(RuntimeError::NoConnectionId);
+        }
+        self.set_connection(welcome.connection_id.clone());
         tracing::info!(
-            epoch,
             connection = %welcome.connection_id,
             "worker session established"
         );
-        self.send_resync(&mut sink).await?;
-        // A reload that happened while disconnected still needs its acknowledgement.
-        if self.inventory_pending() {
-            self.send_inventory(&mut sink).await?;
-        }
+        // Replay the outstanding claim and flush any unacknowledged reports under the new
+        // token before admitting anything else.
         self.retry_pending_claim().await?;
         self.flush_pending(&mut sink).await?;
 
@@ -93,7 +91,6 @@ impl RuntimeCore {
             let step = tokio::select! {
                 changed = shutdown.changed() => Step::Signal(changed.is_err()),
                 () = self.reconnect.notified() => Step::Reconnect,
-                () = self.inventory_changed.notified() => Step::InventoryChanged,
                 _ = ticker.tick() => {
                     if Instant::now() >= deadline {
                         Step::LeaseExpired
@@ -108,27 +105,21 @@ impl RuntimeCore {
                     if !closed && !*shutdown.borrow() {
                         continue;
                     }
-                    self.shutting_down.store(true, Ordering::SeqCst);
+                    self.shutting_down
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
                     self.send_bye(&mut sink).await;
                     let _ = sink.close().await;
-                    self.epoch.store(0, Ordering::SeqCst);
                     return Ok(Outcome::Shutdown);
                 }
                 Step::Reconnect => {
-                    // A notification from the preceding session may still be queued.
-                    if self.epoch() != epoch {
-                        return Ok(self.lost());
-                    }
-                }
-                Step::InventoryChanged => {
-                    // Report the reloaded inventory on the live session; claims stay paused
-                    // until the Hub acknowledges this revision.
-                    if self.inventory_pending() && self.send_inventory(&mut sink).await.is_err() {
+                    // A notification from a superseded connection may still be queued; the
+                    // current token decides.
+                    if self.connection_id().is_none() {
                         return Ok(self.lost());
                     }
                 }
                 Step::LeaseExpired => {
-                    tracing::warn!(epoch, "hub lease expired without a frame; reconnecting");
+                    tracing::warn!("hub lease expired without a frame; reconnecting");
                     return Ok(self.lost());
                 }
                 Step::Heartbeat => {
@@ -149,7 +140,7 @@ impl RuntimeCore {
                         }
                     }
                     Ok(None) => {
-                        tracing::info!(epoch, "hub closed the worker session");
+                        tracing::info!("hub closed the worker session");
                         return Ok(self.lost());
                     }
                     Err(error) => {
@@ -161,9 +152,9 @@ impl RuntimeCore {
         }
     }
 
-    /// Forget the live epoch; pending HTTP reports then wait for the next `hub.welcome`.
+    /// Drop the live session token; pending HTTP reports then wait for the next welcome.
     fn lost(&self) -> Outcome {
-        self.epoch.store(0, Ordering::SeqCst);
+        self.clear_connection();
         Outcome::Lost
     }
 
@@ -176,27 +167,14 @@ impl RuntimeCore {
         if envelope.worker_id != self.creds.worker_id {
             return Ok(false);
         }
-        let current = self.epoch.load(Ordering::SeqCst);
-        if envelope
-            .connection_epoch
-            .is_some_and(|epoch| epoch != current)
-        {
-            return Ok(false); // late frame from a fenced connection
-        }
         let WorkerWireEnvelope { kind, payload, .. } = envelope;
         match kind {
             WorkerWireKind::HubHeartbeatAck => {
                 let _: HubHeartbeatAckPayload = serde_json::from_value(payload)?;
             }
-            WorkerWireKind::WorkerInventoryAck => {
-                let ack: WorkerInventoryAckPayload = serde_json::from_value(payload)?;
-                if ack.accepted {
-                    self.inventory_acknowledged(ack.revision);
-                }
-            }
             WorkerWireKind::TaskCancelledAck => {
                 let ack: TaskCancelledAckPayload = serde_json::from_value(payload)?;
-                self.mark_cancel_acked(&ack.delivery_id, ack.recorded);
+                self.mark_cancel_acked(&ack.task_id, ack.recorded);
             }
             WorkerWireKind::HubWakeup => {
                 let wakeup: HubWakeupPayload = serde_json::from_value(payload)?;
@@ -214,37 +192,21 @@ impl RuntimeCore {
     async fn send_hello(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
         let payload = WorkerHelloPayload {
             inventory: self.inventory(),
-            active_delivery_ids: self.active_delivery_ids(),
+            retained_task_ids: self.store.retained_task_ids(),
         };
-        let envelope = self.envelope(WorkerWireKind::WorkerHello, None, None, payload);
+        let envelope = self.envelope(WorkerWireKind::WorkerHello, None, payload);
         wss::send(sink, &envelope).await?;
         Ok(())
     }
 
-    async fn send_inventory(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
+    async fn send_heartbeat(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
         self.send_frame(
             sink,
-            WorkerWireKind::WorkerInventory,
+            WorkerWireKind::WorkerHeartbeat,
             None,
-            self.inventory(),
+            WorkerHeartbeatPayload {},
         )
         .await
-    }
-
-    async fn send_resync(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
-        let payload = WorkerResyncPayload {
-            active_delivery_ids: self.active_delivery_ids(),
-        };
-        self.send_frame(sink, WorkerWireKind::WorkerResync, None, payload)
-            .await
-    }
-
-    async fn send_heartbeat(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
-        let payload = WorkerHeartbeatPayload {
-            active_delivery_ids: self.active_delivery_ids(),
-        };
-        self.send_frame(sink, WorkerWireKind::WorkerHeartbeat, None, payload)
-            .await
     }
 
     /// Send one heartbeat on demand, e.g. while a long cancel holds the session loop.
@@ -264,7 +226,6 @@ impl RuntimeCore {
         }
     }
 
-    /// Send one envelope stamped with the current epoch (when one is live).
     pub(super) async fn send_frame<T: Serialize>(
         &self,
         sink: &mut HubSink,
@@ -272,8 +233,7 @@ impl RuntimeCore {
         slot_id: Option<SlotId>,
         payload: T,
     ) -> Result<(), RuntimeError> {
-        let epoch = self.epoch.load(Ordering::SeqCst);
-        let envelope = self.envelope(kind, slot_id, (epoch > 0).then_some(epoch), payload);
+        let envelope = self.envelope(kind, slot_id, payload);
         wss::send(sink, &envelope).await?;
         Ok(())
     }
@@ -282,7 +242,6 @@ impl RuntimeCore {
         &self,
         kind: WorkerWireKind,
         slot_id: Option<SlotId>,
-        connection_epoch: Option<u64>,
         payload: T,
     ) -> WorkerWireEnvelope<T> {
         WorkerWireEnvelope {
@@ -291,8 +250,6 @@ impl RuntimeCore {
             message_id: format!("msg_{}", uuid::Uuid::new_v4().simple()),
             worker_id: self.creds.worker_id.clone(),
             slot_id,
-            connection_id: None,
-            connection_epoch,
             sent_at_ms: crate::now_ms(),
             reply_to: None,
             payload,

@@ -7,8 +7,8 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::delivery::CancelState;
 use myrlet_protocol::id::ExecutionRef;
+use myrlet_protocol::task::CancelState;
 use myrlet_worker::process_group::{probe_identity, Probe, ProcessIdentity};
 use myrlet_worker::ProcessRunner;
 
