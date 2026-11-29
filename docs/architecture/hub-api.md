@@ -44,7 +44,7 @@ The Admin token is a distinct principal. It is checked before the Worker verifie
 - Owner, Admin, and the assigned Worker receive the full `task` record, with `summary: null`.
 - A Worker reading a **directly related** Task receives `task: null` and the limited `summary` instead, with an empty `related` list.
 - `related` carries one-hop relatives as limited summaries (identifiers, `parentTaskId`, `depth`, `title`, `status`, `version`, `dependencies`, `blockedBy`) — never the prompt, input, expected output, external references, metadata, Delivery, Progress, or Result.
-- `related` is bounded to `200` entries ordered by `(createdAtMs, id)`. When a Task has more direct relatives than that page, `relatedTruncated` is `true`; the response is never silently short.
+- `related` is bounded to `200` entries ordered by `(createdAtMs, id)`, read through the parent and reverse-dependency indexes. When a Task has more direct relatives than that page, `relatedTruncated` is `true`; the response is never silently short.
 - Visibility anchors on committed Deliveries (any state, including `finished` and `cancelled`) and never expands recursively from a related Task.
 
 `GET /v1/tasks/{id}/tree` uses the same `related` / `relatedTruncated` page for a Worker anchor. Owner/Admin reads leave `related` empty because their global reads already expose every Task.
@@ -80,7 +80,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | `GET /v1/tasks/{id}` | Owner/Admin may read any Task in full. Worker may read its own Delivery-bound Task in full, or a directly related Task as a limited summary. |
 | `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its own Delivery-bound Task and returns only one-hop related-Task summaries. |
 | `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its own Task or a directly related Task. |
-| `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`). Worker credentials do not receive the global event stream. A Worker stream is revalidated against its original credential; demotion, revocation, or rotation ends it promptly. |
+| `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`). Worker credentials do not receive the global event stream. A Worker stream is revalidated against its original credential before it emits: once before replay, on each trust signal for its Worker, and on a periodic safety tick; demotion, revocation, or rotation ends it without emitting a later protected event. |
 | `GET /v1/workers` | Owner/Admin. Owner receives operational status and scheduling-relevant inventory; Admin additionally receives administration-only fields. |
 | `GET /v1/workers/{id}` | Owner/Admin. Owner receives Worker status, scheduling inventory and reported Agent runtime observations; Admin receives the full administrative view. |
 | `GET /v1/settings/security-trust` | Admin only. Read the two Hub-wide policy booleans. |

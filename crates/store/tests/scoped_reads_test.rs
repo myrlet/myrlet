@@ -318,36 +318,42 @@ async fn zero_related_tasks_is_an_empty_untruncated_page() {
     assert!(!read.related_truncated);
 }
 
+/// Assert that a query plan names a dedicated index, not an incidental primary-key scan.
+fn assert_uses_index(plan: &[String], index: &str) {
+    let plan = plan.join("\n");
+    assert!(plan.contains(index), "plan must use {index}:\n{plan}");
+}
+
 #[tokio::test]
-async fn the_authorization_lookups_use_their_indexes() {
+async fn the_production_authorization_queries_use_their_indexes() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, _credential, epoch) = enrolled(&store).await;
     let graph = graph(&store, worker_id.clone(), epoch).await;
 
-    // The related-page join has to read children and dependents through their indexes.
-    let plan = store.explain_related_lookup(&graph.assigned).await.unwrap();
-    let plan = plan.join("\n");
-    assert!(
-        plan.contains("idx_tasks_parent"),
-        "child lookup must use idx_tasks_parent:\n{plan}"
-    );
-    assert!(
-        plan.contains("idx_task_deps_depends_on"),
-        "dependent lookup must use idx_task_deps_depends_on:\n{plan}"
-    );
+    // The bounded related page reads children by parent and dependents by reverse
+    // dependency; both arms must hit their dedicated indexes.
+    let related = store.explain_related_lookup(&graph.assigned).await.unwrap();
+    assert_uses_index(&related, "idx_tasks_parent");
+    assert_uses_index(&related, "idx_task_deps_depends_on");
 
-    // Assignment authorization joins Deliveries by owner.
-    let plan = store.explain_assignment_lookup(&worker_id).await.unwrap();
-    let plan = plan.join("\n");
-    assert!(
-        plan.contains("idx_deliveries_worker_task") || plan.contains("PRIMARY KEY"),
-        "assignment lookup must use a Delivery index:\n{plan}"
-    );
+    // The assignment authorization is the full production EXISTS (parent, children,
+    // dependencies, dependents). Deliveries are filtered by owner through their index.
+    let assignment = store
+        .explain_assignment_lookup(&worker_id, &graph.child)
+        .await
+        .unwrap();
+    // Deliveries are chosen by owner through the dedicated index, not the task unique
+    // index (which would scan one Task's Delivery regardless of Worker).
+    assert_uses_index(&assignment, "idx_deliveries_worker_task");
+    // With `task_id` bound, each task_deps subquery reads through the primary key, which
+    // is the optimal plan for that arm; the standalone reverse index serves the related
+    // page below.
+    assert_uses_index(&assignment, "sqlite_autoindex_task_deps_1");
 }
 
 #[tokio::test]
-async fn a_large_delivery_history_does_not_multiply_queries() {
-    let store = std::sync::Arc::new(HubStore::open_in_memory().unwrap());
+async fn a_large_delivery_history_keeps_the_authorization_boundary_intact() {
+    let store = HubStore::open_in_memory().unwrap();
     let (worker_id, _credential, epoch) = enrolled(&store).await;
 
     // Many historical, already-finished Deliveries for this Worker.
@@ -380,14 +386,22 @@ async fn a_large_delivery_history_does_not_multiply_queries() {
     )
     .await;
 
-    // The authorization check is a single EXISTS regardless of history size.
-    let read = store
-        .worker_task_read(worker_id, neighbor.clone())
+    // Correctness across a large history: the direct child is visible as a summary, an
+    // unrelated historical Task is not visible at all (a 200-row history cannot widen it).
+    let reachable = store
+        .worker_task_read(worker_id.clone(), neighbor.clone())
         .await
         .unwrap()
         .expect("a direct child is visible");
-    assert!(read.task.is_none());
-    assert_eq!(read.summary.unwrap().id, neighbor);
+    assert!(reachable.task.is_none());
+    assert_eq!(reachable.summary.unwrap().id, neighbor);
+
+    let unrelated = create(&store, "unrelated", definition("Unrelated", None, &[])).await;
+    assert!(store
+        .worker_task_read(worker_id, unrelated)
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]

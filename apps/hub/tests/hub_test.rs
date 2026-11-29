@@ -4,7 +4,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::{is_closed, next_sse_event, read_frame, start, start_with_ui, ADMIN};
+use common::{is_closed, read_frame, start, start_with_ui, ADMIN};
 use myrlet_protocol::SNAPSHOT_SCHEMA_VERSION;
 use serde_json::json;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -478,22 +478,15 @@ async fn event_stream_backfills_streams_and_fails_closed_when_expired() {
         .await;
     assert_eq!(created.0, 201, "{}", created.1);
 
-    let mut stream = reqwest::Client::new()
-        .get(format!("{}/v1/events", hub.base))
-        .bearer_auth(ADMIN)
-        .header("Accept", "text/event-stream")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(stream.status().as_u16(), 200);
-    let backfilled = tokio::time::timeout(Duration::from_secs(5), next_sse_event(&mut stream));
-    let backfilled = backfilled.await.unwrap();
+    let mut stream = common::open_events(&hub, ADMIN, None).await;
+    let backfilled = stream.next(Duration::from_secs(5)).await.unwrap();
+    let backfilled = backfilled.expect("a backfilled frame");
     assert_eq!(backfilled["kind"], "task.created");
 
     let live = hub.post_admin("/v1/tasks", Some("sse-2"), Some(&definition));
     assert_eq!(live.await.0, 201);
-    let live = tokio::time::timeout(Duration::from_secs(5), next_sse_event(&mut stream));
-    let live = live.await.unwrap();
+    let live = stream.next(Duration::from_secs(5)).await.unwrap();
+    let live = live.expect("a live frame");
     assert!(live["seq"].as_u64().unwrap() > backfilled["seq"].as_u64().unwrap());
 
     let tiny = start(1).await;

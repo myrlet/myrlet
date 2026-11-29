@@ -334,13 +334,7 @@ async fn an_apply_is_observable_by_another_connected_client() {
     let (worker_id, _credential, mut socket, _epoch) = pending_worker(&hub).await;
 
     // Subscribe before the Apply so no committed event can fall between the two.
-    let mut stream = reqwest::Client::new()
-        .get(format!("{}/v1/events", hub.base))
-        .header("Authorization", format!("Bearer {ADMIN}"))
-        .send()
-        .await
-        .expect("open the event stream");
-    assert_eq!(stream.status(), 200);
+    let mut stream = common::open_events(&hub, ADMIN, None).await;
 
     let applied = hub
         .post_admin(
@@ -353,7 +347,11 @@ async fn an_apply_is_observable_by_another_connected_client() {
 
     // The stream replays from the start; the committed Apply is the newest event.
     let event = loop {
-        let event = common::next_sse_event(&mut stream).await;
+        let event = stream
+            .next(std::time::Duration::from_secs(5))
+            .await
+            .expect("stream read")
+            .expect("a frame");
         if event["kind"] == "worker.config_applied" {
             break event;
         }

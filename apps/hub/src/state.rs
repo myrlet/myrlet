@@ -47,6 +47,9 @@ pub struct HubState {
     pub config: HubConfig,
     /// In-memory rotation cursor for wakeup hints; never persisted.
     pub(crate) wakeup_rotation: Arc<WakeupRotation>,
+    /// One-shot override of the next SSE safety tick, so a test can prove periodic
+    /// revalidation without waiting a full production interval. Never set outside tests.
+    pub(crate) revalidate_tick_override: Arc<AtomicBool>,
 }
 
 impl HubState {
@@ -65,7 +68,18 @@ impl HubState {
             shutting_down: Arc::new(AtomicBool::new(false)),
             config,
             wakeup_rotation: Arc::new(WakeupRotation::default()),
+            revalidate_tick_override: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Bring the next periodic revalidation forward by one tick (test support only).
+    pub fn trigger_auth_revalidation(&self) {
+        self.revalidate_tick_override.store(true, Ordering::SeqCst);
+    }
+
+    /// Consume a pending forced tick, reporting whether one was requested.
+    pub(crate) fn take_auth_revalidation_tick(&self) -> bool {
+        self.revalidate_tick_override.swap(false, Ordering::SeqCst)
     }
 
     /// Fan one committed event out to live subscribers; no receivers is not an error.
@@ -150,9 +164,17 @@ const TRUST_EVENT_KINDS: &[&str] = &[
     "worker.approved",
 ];
 
+/// Whether an event kind can change a Worker's trust state or global-read authorization.
+///
+/// The publish and consume paths share this classifier, so a kind that wakes streams is
+/// exactly one that a stream treats as a trust change.
+pub fn is_trust_event_kind(kind: &str) -> bool {
+    TRUST_EVENT_KINDS.contains(&kind)
+}
+
 /// The `workerId` behind a trust-state event, or `None` for ordinary Task events.
 fn worker_trust_subject(event: &HubEventEnvelope) -> Option<WorkerId> {
-    if !TRUST_EVENT_KINDS.contains(&event.kind.as_str()) {
+    if !is_trust_event_kind(&event.kind) {
         return None;
     }
     event

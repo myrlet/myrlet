@@ -22,6 +22,37 @@ use crate::tasks::{blocked_dependencies, build_record, load_task};
 /// realistic sibling sets while keeping a response under a heavy fan-out bounded.
 pub const MAX_RELATED_SUMMARIES: usize = 200;
 
+/// The one-hop assignment-authorization `EXISTS`.
+///
+/// It joins the Worker's committed Deliveries (any state) against the requested Task's
+/// direct parent, direct children, declared dependencies, and direct dependents. Shared
+/// verbatim with [`explain_assignment_lookup`] so a test plans the production statement.
+const RELATED_TO_ASSIGNMENT_SQL: &str = "SELECT EXISTS ( \
+     SELECT 1 FROM deliveries d JOIN tasks t ON t.id = d.task_id \
+     WHERE d.worker_id = ?1 AND ( \
+         t.parent_task_id = ?2 \
+         OR t.id = (SELECT parent_task_id FROM tasks WHERE id = ?2) \
+         OR EXISTS (SELECT 1 FROM task_deps \
+                    WHERE task_id = t.id AND depends_on_task_id = ?2) \
+         OR EXISTS (SELECT 1 FROM task_deps \
+                    WHERE task_id = ?2 AND depends_on_task_id = t.id) \
+     ) \
+ )";
+
+/// The bounded, deterministically ordered one-hop related-Task page.
+///
+/// Shared verbatim with [`explain_related_lookup`] so a test plans the production query.
+const RELATED_IDS_SQL: &str = "WITH related(id) AS ( \
+     SELECT parent_task_id FROM tasks WHERE id = ?1 AND parent_task_id IS NOT NULL \
+     UNION SELECT id FROM tasks WHERE parent_task_id = ?1 \
+     UNION SELECT depends_on_task_id FROM task_deps WHERE task_id = ?1 \
+     UNION SELECT task_id FROM task_deps WHERE depends_on_task_id = ?1 \
+ ) \
+ SELECT t.id FROM tasks t JOIN related r ON r.id = t.id \
+ WHERE t.id != ?1 \
+ ORDER BY t.created_at_ms ASC, t.id ASC \
+ LIMIT ?2";
+
 /// Whether the given Worker holds a Delivery for this Task.
 pub fn worker_has_delivery_for(
     conn: &Connection,
@@ -48,17 +79,7 @@ fn related_to_assignment(
     task_id: &TaskId,
 ) -> Result<bool, StoreError> {
     let visible: i64 = conn.query_row(
-        "SELECT EXISTS ( \
-             SELECT 1 FROM deliveries d JOIN tasks t ON t.id = d.task_id \
-             WHERE d.worker_id = ?1 AND ( \
-                 t.parent_task_id = ?2 \
-                 OR t.id = (SELECT parent_task_id FROM tasks WHERE id = ?2) \
-                 OR EXISTS (SELECT 1 FROM task_deps \
-                            WHERE task_id = t.id AND depends_on_task_id = ?2) \
-                 OR EXISTS (SELECT 1 FROM task_deps \
-                            WHERE task_id = ?2 AND depends_on_task_id = t.id) \
-             ) \
-         )",
+        RELATED_TO_ASSIGNMENT_SQL,
         params![worker_id.as_str(), task_id.as_str()],
         |row| row.get(0),
     )?;
@@ -76,18 +97,7 @@ fn related_ids(
     limit: usize,
 ) -> Result<(Vec<TaskId>, bool), StoreError> {
     let fetch = limit.saturating_add(1);
-    let mut stmt = conn.prepare(
-        "WITH related(id) AS ( \
-             SELECT parent_task_id FROM tasks WHERE id = ?1 AND parent_task_id IS NOT NULL \
-             UNION SELECT id FROM tasks WHERE parent_task_id = ?1 \
-             UNION SELECT depends_on_task_id FROM task_deps WHERE task_id = ?1 \
-             UNION SELECT task_id FROM task_deps WHERE depends_on_task_id = ?1 \
-         ) \
-         SELECT t.id FROM tasks t JOIN related r ON r.id = t.id \
-         WHERE t.id != ?1 \
-         ORDER BY t.created_at_ms ASC, t.id ASC \
-         LIMIT ?2",
-    )?;
+    let mut stmt = conn.prepare(RELATED_IDS_SQL)?;
     let rows = stmt.query_map(
         params![task_id.as_str(), i64::try_from(fetch).unwrap_or(i64::MAX)],
         |row| row.get::<_, String>(0),
@@ -200,9 +210,9 @@ pub fn explain_related_lookup(
     conn: &Connection,
     task_id: &TaskId,
 ) -> Result<Vec<String>, StoreError> {
-    let mut stmt = conn.prepare(
-        "EXPLAIN QUERY PLAN          WITH related(id) AS (              SELECT parent_task_id FROM tasks WHERE id = ?1 AND parent_task_id IS NOT NULL              UNION SELECT id FROM tasks WHERE parent_task_id = ?1              UNION SELECT depends_on_task_id FROM task_deps WHERE task_id = ?1              UNION SELECT task_id FROM task_deps WHERE depends_on_task_id = ?1          )          SELECT t.id FROM tasks t JOIN related r ON r.id = t.id          WHERE t.id != ?1 ORDER BY t.created_at_ms ASC, t.id ASC LIMIT ?2",
-    )?;
+    // Explain the exact production statement, not a re-typed copy.
+    let sql = format!("EXPLAIN QUERY PLAN {RELATED_IDS_SQL}");
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![task_id.as_str(), 10i64], |row| {
         row.get::<_, String>(3)
     })?;
@@ -218,11 +228,12 @@ pub fn explain_related_lookup(
 pub fn explain_assignment_lookup(
     conn: &Connection,
     worker_id: &WorkerId,
+    task_id: &TaskId,
 ) -> Result<Vec<String>, StoreError> {
-    let mut stmt = conn.prepare(
-        "EXPLAIN QUERY PLAN          SELECT EXISTS (              SELECT 1 FROM deliveries d JOIN tasks t ON t.id = d.task_id              WHERE d.worker_id = ?1 AND t.parent_task_id = ?2          )",
-    )?;
-    let rows = stmt.query_map(params![worker_id.as_str(), "task_x"], |row| {
+    // Explain the exact production statement, including every relationship arm.
+    let sql = format!("EXPLAIN QUERY PLAN {RELATED_TO_ASSIGNMENT_SQL}");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![worker_id.as_str(), task_id.as_str()], |row| {
         row.get::<_, String>(3)
     })?;
     let mut plan = Vec::new();

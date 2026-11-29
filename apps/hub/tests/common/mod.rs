@@ -45,6 +45,7 @@ fn config(retention_window: usize, ui_enabled: bool) -> HubConfig {
         snapshot_max_tasks: 100,
         heartbeat_interval_ms: 1_000,
         lease_ttl_ms: 30_000,
+        auth_revalidate_interval_ms: 60_000,
         ui_enabled,
     }
 }
@@ -136,6 +137,11 @@ impl Hub {
     /// The shared Hub state, for tests that need direct store access.
     pub fn state(&self) -> &HubState {
         self.state.as_ref().expect("Hub state is captured")
+    }
+
+    /// The store behind this Hub, for direct assertions.
+    pub fn store(&self) -> &std::sync::Arc<HubStore> {
+        &self.state().store
     }
 
     /// Attempt the WSS upgrade with a raw token, returning the handshake result.
@@ -381,23 +387,92 @@ pub async fn is_closed(socket: &mut Socket) -> bool {
         .unwrap_or(false)
 }
 
-/// Read one SSE frame's JSON `data` line.
-pub async fn next_sse_event(response: &mut reqwest::Response) -> Value {
-    let mut buffer = String::new();
-    loop {
-        while let Some(index) = buffer.find("\n\n") {
-            let frame: String = buffer.drain(..index + 2).collect();
-            if let Some(data) = frame.lines().find_map(|line| line.strip_prefix("data: ")) {
-                return serde_json::from_str(data).unwrap();
+/// Why one SSE read stopped without producing a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SseOutcome {
+    /// The peer closed the stream (transport EOF).
+    Ended,
+    /// No frame arrived within the timeout; the stream may still be alive.
+    TimedOut,
+    /// The transport reported an error (for example a reset).
+    TransportError,
+}
+
+/// One frame-preserving SSE reader.
+///
+/// Bytes are buffered across calls, so a frame split across transport chunks is completed
+/// by a later call and multiple frames in one chunk are returned one at a time. No buffered
+/// frame is ever discarded.
+pub struct SseStream {
+    response: reqwest::Response,
+    pending: std::collections::VecDeque<Vec<u8>>, // sealed frames waiting to be decoded
+    carry: Vec<u8>,                               // bytes of a frame still in progress
+}
+
+impl SseStream {
+    /// Wrap an arbitrary HTTP response so unit tests can feed controlled chunks.
+    pub fn from_response(response: reqwest::Response) -> Self {
+        Self::new(response)
+    }
+
+    fn new(response: reqwest::Response) -> Self {
+        Self {
+            response,
+            pending: std::collections::VecDeque::new(),
+            carry: Vec::new(),
+        }
+    }
+
+    /// Move every complete frame from `carry` onto the pending queue, in order.
+    fn seal_frames(&mut self) {
+        while let Some(index) = find_double_newline(&self.carry) {
+            let frame: Vec<u8> = self.carry.drain(..index + 2).collect();
+            self.pending.push_back(frame);
+        }
+    }
+
+    /// The next decoded data frame, or the outcome that stopped this read.
+    pub async fn next(&mut self, timeout: Duration) -> Result<Option<Value>, SseOutcome> {
+        loop {
+            if let Some(event) = self.take_queued() {
+                return Ok(Some(event));
+            }
+            match tokio::time::timeout(timeout, self.response.chunk()).await {
+                Err(_) => return Err(SseOutcome::TimedOut),
+                Ok(Ok(Some(chunk))) => {
+                    self.carry.extend_from_slice(&chunk);
+                    self.seal_frames();
+                }
+                Ok(Ok(None)) => return Err(SseOutcome::Ended),
+                Ok(Err(_)) => return Err(SseOutcome::TransportError),
             }
         }
-        let chunk = response.chunk().await.unwrap().expect("event stream ended");
-        buffer.push_str(&String::from_utf8_lossy(&chunk));
+    }
+
+    /// Decode the next queued frame, skipping frames that carry no `data:` line.
+    fn take_queued(&mut self) -> Option<Value> {
+        while let Some(frame) = self.pending.pop_front() {
+            let data: Vec<String> = frame
+                .split(|byte| *byte == b'\n')
+                .filter_map(|line| line.strip_prefix(b"data: "))
+                .map(|line| String::from_utf8_lossy(line).into_owned())
+                .collect();
+            if data.is_empty() {
+                continue; // a comment-only or keepalive frame is not an event
+            }
+            return Some(serde_json::from_str(&data.join("\n")).expect("SSE data is JSON"));
+        }
+        None
     }
 }
 
+/// The first `\n\n` (or `\r\n\r\n` collapsed to newlines) frame boundary.
+fn find_double_newline(buffer: &[u8]) -> Option<usize> {
+    buffer.windows(2).position(|pair| pair == b"\n\n")
+}
+
 /// Open the global SSE stream as `token` and assert it was authorized.
-pub async fn open_events(hub: &Hub, token: &str, cursor: Option<u64>) -> reqwest::Response {
+pub async fn open_events(hub: &Hub, token: &str, cursor: Option<u64>) -> SseStream {
     let path = match cursor {
         Some(seq) => format!("/v1/events?cursor={seq}"),
         None => "/v1/events".to_string(),
@@ -410,34 +485,19 @@ pub async fn open_events(hub: &Hub, token: &str, cursor: Option<u64>) -> reqwest
         .await
         .unwrap();
     assert_eq!(response.status().as_u16(), 200, "SSE open rejected");
-    response
-}
-
-/// Await the next SSE data frame, or `None` once the stream ends.
-pub async fn try_next_sse_event(
-    response: &mut reqwest::Response,
-    timeout: Duration,
-) -> Option<Value> {
-    let read = async {
-        let mut buffer = String::new();
-        loop {
-            while let Some(index) = buffer.find("\n\n") {
-                let frame: String = buffer.drain(..index + 2).collect();
-                if let Some(data) = frame.lines().find_map(|line| line.strip_prefix("data: ")) {
-                    return Some(serde_json::from_str(data).unwrap());
-                }
-            }
-            match response.chunk().await {
-                Ok(Some(chunk)) => buffer.push_str(&String::from_utf8_lossy(&chunk)),
-                Ok(None) | Err(_) => return None,
-            }
-        }
-    };
-    tokio::time::timeout(timeout, read).await.unwrap_or(None)
+    SseStream::new(response)
 }
 
 /// Drain an SSE stream to its end, returning whether it terminated within `timeout`.
-pub async fn sse_ends(response: &mut reqwest::Response, timeout: Duration) -> bool {
-    let drain = async { while (response.chunk().await).is_ok_and(|chunk| chunk.is_some()) {} };
-    tokio::time::timeout(timeout, drain).await.is_ok()
+pub async fn sse_ends(stream: &mut SseStream, timeout: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match stream.next(remaining).await {
+            Ok(Some(_)) => continue,
+            Ok(None) | Err(SseOutcome::Ended) => return true,
+            Err(SseOutcome::TransportError) => return true,
+            Err(SseOutcome::TimedOut) => return false,
+        }
+    }
 }

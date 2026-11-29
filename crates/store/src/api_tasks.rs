@@ -111,10 +111,11 @@ impl HubStore {
     pub async fn explain_assignment_lookup(
         &self,
         worker_id: &WorkerId,
+        task_id: &TaskId,
     ) -> Result<Vec<String>, StoreError> {
-        let worker_id = worker_id.clone();
+        let (worker_id, task_id) = (worker_id.clone(), task_id.clone());
         self.db
-            .call(move |conn| scoped::explain_assignment_lookup(conn, &worker_id))
+            .call(move |conn| scoped::explain_assignment_lookup(conn, &worker_id, &task_id))
             .await
     }
 
