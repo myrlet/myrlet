@@ -18,26 +18,25 @@ The HTTP request/response shapes for claims and reporting live in [Hub API](hub-
   1. Admin issues a short-lived one-time code via `POST /v1/enrollment-codes`.
   2. Worker redeems it via `POST /v1/pair` and receives `{ hubId, workerId, credential }` in one step.
   3. Hub stores only the credential's SHA-256 verifier; Worker writes `worker/credentials.json` atomically (`0600`).
-  4. Worker connects over WSS and presents its Slot/Capability/Executor inventory in `worker.hello`.
-- Capability states use the closed enum `available | degraded | unavailable`.
+  4. Worker connects over WSS and presents its inventory (`slots`, `capabilities`, `executorKinds`) in `worker.hello`.
 - Credential rotation (`rotate`) and revocation (`revoke`) close the Worker's active WSS session.
 
-Pairing, credential, and trust-gate rules live in [Authorization — Pairing and Worker credentials](authorization.md#pairing-and-worker-credentials) and [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review).
+Pairing, credential, and trust-gate rules live in [Authorization — Pairing and Worker credentials](authorization.md#pairing-and-worker-credentials) and [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval).
 
 ## Scheduling-Change Reload
 
-The Worker watches its local `worker.yaml` and validates a replacement before activating it. An invalid edit keeps the last valid runtime configuration and reports a local diagnostic. For a valid scheduling change the Worker reconnects its WSS session; the new `worker.hello` carries the new inventory, and the Hub records it as the Reported Config before sending `hub.welcome`. Until it is applied, the Hub stops offering that Worker new work; in-flight work is unaffected. A telemetry-only edit changes no scheduling fact and requires no reconnect. A reload never writes `worker.yaml`, installs a Harness, or restarts one, and never strands a running execution.
+The Worker watches its local `worker.yaml` and validates a replacement before activating it. An invalid edit keeps the last valid runtime configuration and reports a local diagnostic. For a valid scheduling change the Worker reconnects its WSS session; the new `worker.hello` carries the new inventory, which the Hub stores as the latest report before sending `hub.welcome`, and it takes effect immediately. In-flight work is unaffected. An edit that changes no reported fact requires no reconnect: an updated `shutdownTimeoutMs` applies to the next Worker shutdown, and updated Executor `path` / `args` apply to newly started Tasks. `hub` and `hubCaFile` take effect only after the Worker restarts. A reload never writes `worker.yaml`, installs a Harness, or restarts one, and never strands a running execution.
 
-Configuration changes arrive only by reconnect. There is no separate inventory frame or exchange, no pause-until-ack, and no revision number. The approval/apply gates themselves are owned by [Authorization](authorization.md#worker-trust-and-configuration-review).
+Configuration changes arrive only by reconnect. There is no separate inventory frame or exchange, no pause-until-ack, and no revision number. The approval gate itself is owned by [Authorization](authorization.md#worker-trust-and-approval).
 
 ## Wakeup and Claim
 
-1. For a `queued` Task whose dependencies are all `finished`, the Hub selects one online, approved, unrevoked and configuration-applied Worker with an enabled Slot that meets the Task's required capabilities. It sends `hub.wakeup { taskId, eligibleSlotIds }`. The first hint may honor `preferredWorkerId`. The bounded periodic scan rotates subsequent hints in Worker ID order while the Task remains queued. Rotation is held in memory.
-2. The hint leaves the Task queued and creates neither a reservation nor a claim. The Worker selects one of the hinted Slots that is free locally and explicitly claims with the Task ID and Slot ID (`POST /v1/workers/claim`).
-3. Before committing the claim the Hub atomically rechecks approval, configuration apply (`reportedConfigSha256 == appliedConfigSha256`), a live Worker connection, readiness, Slot eligibility, and claim uniqueness. Clearing the approval or apply gate triggers a wakeup pass for queued Tasks. The Worker keeps an unanswered claim in memory and retries the same Task and Slot after reconnect. The Hub returns the same claimed Task to its original Worker and Slot.
+1. For a `queued` Task whose dependencies are all `finished`, the Hub selects one online, approved, and unrevoked Worker with `slots > 0` whose reported capabilities include every Task `requiredCapabilities` entry. It sends `hub.wakeup { taskId }`. The first hint may honor `preferredWorkerId`. The bounded periodic scan rotates subsequent hints in Worker ID order while the Task remains queued. Rotation is held in memory.
+2. The hint leaves the Task queued and creates neither a reservation nor a claim. The Worker takes any locally free Slot and explicitly claims with the Task ID, Slot ID, and optional Executor kind (`POST /v1/workers/claim`).
+3. Before committing the claim the Hub atomically rechecks approval, a live Worker connection, readiness, Slot range (`slot-1`…`slot-N`), capability and Executor-kind fit, and claim uniqueness. Approving a Worker triggers a wakeup pass for queued Tasks. The Worker keeps an unanswered claim in memory and retries the same Task and Slot after reconnect. The Hub returns the same claimed Task to its original Worker and Slot.
 4. The winning Worker durably registers `taskId` in its per-Task directory before invoking the Harness. A replay for a registered Task does not invoke the Harness again. If the Worker process itself is lost before registration, the Hub retains the claim and exposes the outstanding Task.
 
-Slot and Capability are hard constraints. `preferredWorkerId`, `preferredRole`, and `preferredExecutorId` are soft preferences that never block a claim.
+Slot range and Capability are hard constraints. `preferredWorkerId`, `preferredRole`, and `preferredExecutorKind` are soft preferences that never block a claim.
 
 ## Current Connection
 
@@ -52,14 +51,14 @@ Slot and Capability are hard constraints. `preferredWorkerId`, `preferredRole`, 
 
 Every WSS frame uses a closed `camelCase` JSON envelope (`deny_unknown_fields`):
 `{ v, kind, messageId, workerId, slotId?, sentAtMs, replyTo?, payload }`.
-Frames are capped at 512 KiB; inventory payloads are capped at 256 KiB and 256 Slots (see [Configuration](configuration.md#fixed-constants)). The matrix is exactly these 9 kinds.
+Frames are capped at 512 KiB; inventory payloads are capped at 256 KiB with at most 256 Slots (see [Configuration](configuration.md#fixed-constants)). The matrix is exactly these 9 kinds.
 
 | Kind | Direction | Purpose |
 | --- | --- | --- |
-| `worker.hello` | Worker → Hub | Present `workerId`, current inventory (host, Slots, Executors, capabilities), and locally retained non-terminal Task IDs. |
+| `worker.hello` | Worker → Hub | Present `workerId`, current inventory (`slots`, `capabilities`, `executorKinds`), and locally retained non-terminal Task IDs. |
 | `hub.welcome` | Hub → Worker | Provide `hubId`, `workerId`, the in-memory `connectionId`, and heartbeat/lease timings (fixed 5 s / 15 s). |
 | `worker.heartbeat` / `hub.heartbeat_ack` | Bidirectional | Connection liveness keepalive (does not resend full inventory). |
-| `hub.wakeup` | Hub → Worker | Hint that one `queued` Task may be claimable (`taskId`, `eligibleSlotIds`); reserves nothing and creates no claim. |
+| `hub.wakeup` | Hub → Worker | Hint that one `queued` Task may be claimable (`taskId`); reserves nothing and creates no claim. |
 | `task.cancel` | Hub → Worker | Request cancellation of a Task (`taskId`). |
 | `task.cancelled` / `task.cancelled_ack` | Bidirectional | Report Harness cancellation response (`confirmed`, `failed`, `uncertain`, `unsupported`); idempotent ACK by `taskId`. |
 | `worker.bye` | Worker → Hub | Graceful disconnect notice. |
@@ -73,7 +72,7 @@ Frames are capped at 512 KiB; inventory payloads are capped at 256 KiB and 256 S
   "messageId": "msg_wakeup",
   "workerId": "wkr_01",
   "sentAtMs": 1010,
-  "payload": { "taskId": "task_01", "eligibleSlotIds": ["slot-a"] }
+  "payload": { "taskId": "task_01" }
 }
 ```
 
@@ -89,7 +88,7 @@ Hub commits the claim ─> replies ClaimTaskResponse
 ```
 
 - **No offer to release**: because the Worker claims after it has already chosen a Slot, there is no pre-send rollback. A claim either commits or loses the race.
-- **Worker never reruns Hub policy**: the Worker checks only its authenticated connection, Task readiness, and presence of the configured Adapter—never capacity or Hub capability matching.
+- **Worker never reruns Hub policy**: the Worker checks only its authenticated connection, Task readiness, and presence of the requested Adapter—never capacity or Hub capability matching.
 - **No duplicate execution**: Worker durably writes the Task record **before** invoking `Adapter.submit()`. A replayed claim reply for an existing Task is ignored.
 - **Post-registration failure stays unreported**: A local submission/start failure *after* durable registration leaves the Task `dispatched`; Worker never fabricates a failure verdict or silently requeues/resubmits.
 - **No `offer_acceptance_overdue` timer fencing**: because Progress is optional, Hub must never fence a Task merely because no Progress arrived within a timeout.
@@ -112,4 +111,4 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
 
 - Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` (atomic per-Task JSON, loaded into an in-memory index) for task correlation, pending finish/cancel/result intent, and the last content hashes and activity offset reconciled with the Hub. There is no separate state, progress, results, or inventory directory. See [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
 - **Local control socket** (`worker/control.sock`, mode `0600`): the `myrlet done` and `myrlet result check/sync/status <task-id>` commands write one JSON request line here and read one `LocalReply`. Every such operation names its actual Task ID; the Worker resolves its own recorded paths and rejects an ID it never registered. A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot.
-- On `SIGTERM` / `SIGINT`, Worker closes WSS, stops admitting claims, drains active work up to `MYRLET_WORKER_SHUTDOWN_TIMEOUT_MS` (default 30 s per [Configuration — Overridable Defaults](configuration.md#overridable-defaults)), reaps owned Unix process groups where applicable, and exits without fabricating `finished` reports.
+- On `SIGTERM` / `SIGINT`, Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs` in `worker.yaml` (default 30 s per [Configuration — Overridable Defaults](configuration.md#overridable-defaults)), reaps owned Unix process groups where applicable, and exits without fabricating `finished` reports.
