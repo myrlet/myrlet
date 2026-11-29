@@ -1,21 +1,11 @@
-/**
- * Workers &amp; Pairing slide-over drawer.
- *
- * It lays over the still-mounted workspace so the Board or List keeps its
- * position. Escape closes it through the workspace keyboard priority; the
- * backdrop, its own button, and a wrapped Tab cycle all stay inside the panel.
- * Focus returns to the opener, with the App Bar pill as the fallback when
- * a Command Palette option has already unmounted.
- * The drawer owns its header and refresh; the workspace supplies the session
- * facts and Worker commands.
- */
-
+import { useState } from "react";
 import type { RefObject } from "react";
-import { X } from "lucide-react";
+import { Plus, RefreshCw, X } from "lucide-react";
 
 import { useModalFocus } from "../state/useModalFocus";
 import { WorkersView } from "./WorkersView";
 import type { WorkersViewProps } from "./WorkersView";
+import { workerCounts } from "./workers/workerFilters";
 
 type WorkersSurfaceProps = Pick<
   WorkersViewProps,
@@ -30,13 +20,14 @@ type WorkersSurfaceProps = Pick<
   | "onApplyWorkerConfig"
   | "onRotateWorker"
   | "onRevokeWorker"
-  | "onOpenPairing"
+  | "onUpdateWorkerPermissionTier"
   | "onCopyText"
 >;
 
 export interface WorkersDrawerProps extends WorkersSurfaceProps {
-  readonly onlineWorkerCount: number;
-  readonly onRefresh: () => void;
+  readonly docked?: boolean;
+  readonly canManage: boolean;
+  readonly onRefresh: () => Promise<void>;
   readonly onClose: () => void;
   /** Fallback for close focus: the App Bar pill, used when the real opener is gone. */
   readonly returnFocusRef: RefObject<HTMLElement | null>;
@@ -44,7 +35,8 @@ export interface WorkersDrawerProps extends WorkersSurfaceProps {
 
 export function WorkersDrawer(props: WorkersDrawerProps) {
   const {
-    onlineWorkerCount,
+    docked = false,
+    canManage,
     baseUrl,
     workers,
     fetchWorkerDetail,
@@ -58,71 +50,107 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
     onApplyWorkerConfig,
     onRotateWorker,
     onRevokeWorker,
-    onOpenPairing,
+    onUpdateWorkerPermissionTier,
     onCopyText,
     returnFocusRef,
   } = props;
 
   const { panelRef, onKeyDown } = useModalFocus({
     open: true,
+    trapTab: !docked,
     fallbackRef: returnFocusRef,
   });
 
-  return (
-    <div
-      className="workers-drawer-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
+  const [pairingOpen, setPairingOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const { online, offline, pending, revoked } = workerCounts(workers);
+  const panel = (
+    <aside
+      ref={panelRef}
+      className="workers-drawer-panel"
+      data-docked={docked}
+      role={docked ? "complementary" : "dialog"}
+      aria-modal={docked ? undefined : true}
+      aria-label="Workers and pairing"
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
     >
-      <aside
-        ref={panelRef}
-        className="workers-drawer-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Workers and pairing"
-        tabIndex={-1}
-        onKeyDown={onKeyDown}
-      >
-        <header className="workers-drawer-header">
-          <div className="workers-drawer-heading">
-            <h2 className="workers-drawer-title">Workers &amp; Pairing</h2>
-            <span className="view-subtitle">
-              {onlineWorkerCount} of {workers.length} online
-            </span>
-          </div>
-          <button type="button" className="button button-sm" onClick={onRefresh}>
-            Refresh
-          </button>
+      <header className="workers-drawer-header">
+        <div className="workers-drawer-heading">
+          <h2 className="workers-drawer-title">Workers</h2>
+          {workers.length > 0 && (
+            <ul className="worker-fleet-counts" aria-label="Worker status totals">
+              <li data-tone="online">{online} Online</li>
+              {offline > 0 && <li data-tone="offline">{offline} Offline</li>}
+              {pending > 0 && <li data-tone="pending">{pending} Awaiting approval</li>}
+              {revoked > 0 && <li data-tone="revoked">{revoked} Revoked</li>}
+            </ul>
+          )}
+        </div>
+        {canManage && (
           <button
             type="button"
-            className="icon-button"
-            aria-label="Close workers drawer"
-            onClick={onClose}
+            className="button button-sm button-primary worker-pair-trigger"
+            aria-expanded={pairingOpen}
+            aria-controls="worker-pairing"
+            onClick={() => setPairingOpen((open) => !open)}
           >
-            <X size={15} aria-hidden="true" />
+            <Plus size={13} aria-hidden="true" /> Pair worker
           </button>
-        </header>
-        <div className="workers-drawer-body">
-          <WorkersView
-            issued={issued}
-            busy={busy}
-            baseUrl={baseUrl}
-            workers={workers}
-            fetchWorkerDetail={fetchWorkerDetail}
-            refreshTick={refreshTick}
-            onCreateEnrollmentCode={onCreateEnrollmentCode}
-            onApproveWorker={onApproveWorker}
-            onApplyWorkerConfig={onApplyWorkerConfig}
-            onRotateWorker={onRotateWorker}
-            onRevokeWorker={onRevokeWorker}
-            onOpenPairing={onOpenPairing}
-            onCopyText={onCopyText}
-          />
-        </div>
-      </aside>
+        )}
+        <button
+          type="button"
+          className="icon-button worker-refresh"
+          aria-label={refreshing ? "Refreshing Workers" : "Refresh Workers"}
+          title={refreshing ? "Refreshing Workers" : "Refresh Workers"}
+          aria-busy={refreshing}
+          disabled={refreshing}
+          onClick={async () => {
+            setRefreshing(true);
+            try {
+              await onRefresh();
+            } finally {
+              setRefreshing(false);
+            }
+          }}
+        >
+          <RefreshCw size={14} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Close workers drawer"
+          onClick={onClose}
+        >
+          <X size={15} aria-hidden="true" />
+        </button>
+      </header>
+      <div className="workers-drawer-body">
+        <WorkersView
+          issued={issued}
+          busy={busy}
+          pairingOpen={canManage && pairingOpen}
+          canManage={canManage}
+          baseUrl={baseUrl}
+          workers={workers}
+          fetchWorkerDetail={fetchWorkerDetail}
+          refreshTick={refreshTick}
+          onCreateEnrollmentCode={onCreateEnrollmentCode}
+          onApproveWorker={onApproveWorker}
+          onApplyWorkerConfig={onApplyWorkerConfig}
+          onRotateWorker={onRotateWorker}
+          onRevokeWorker={onRevokeWorker}
+          onUpdateWorkerPermissionTier={onUpdateWorkerPermissionTier}
+          onCopyText={onCopyText}
+        />
+      </div>
+    </aside>
+  );
+  return docked ? panel : (
+    <div className="workers-drawer-backdrop" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) onClose();
+    }}>
+      {panel}
     </div>
   );
 }

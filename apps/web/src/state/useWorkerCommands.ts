@@ -15,6 +15,7 @@ import type { HubClient } from "../api/client";
 import type {
   CreateEnrollmentCodeRequest,
   CreateEnrollmentCodeResponse,
+  PermissionTier,
   RotateWorkerResponse,
   WorkerDetail,
 } from "../api/types";
@@ -27,6 +28,7 @@ export interface WorkerCommands {
   readonly rotateWorker: (workerId: string) => Promise<RotateWorkerResponse>;
   readonly revokeWorker: (workerId: string) => Promise<void>;
   readonly approveWorker: (workerId: string) => Promise<void>;
+  readonly updateWorkerPermissionTier: (workerId: string, tier: PermissionTier) => Promise<void>;
   readonly applyWorkerConfig: (workerId: string, revision: number) => Promise<void>;
   /**
    * One Worker's detail. Its `reportedRevision` and `reportedConfig` come from the same
@@ -127,6 +129,13 @@ export function useWorkerCommands({
     [mutate],
   );
 
+  const updateWorkerPermissionTier = useCallback(
+    async (workerId: string, tier: PermissionTier): Promise<void> => {
+      await mutate((client) => client.updateWorkerPermissionTier(workerId, tier));
+    },
+    [mutate],
+  );
+
   /** Apply exactly the revision the Admin reviewed, then refresh both sides. */
   const applyWorkerConfig = useCallback(
     async (workerId: string, revision: number): Promise<void> => {
@@ -156,6 +165,7 @@ export function useWorkerCommands({
     rotateWorker,
     revokeWorker,
     approveWorker,
+    updateWorkerPermissionTier,
     applyWorkerConfig,
     fetchWorkerDetail,
     enrollmentCode,

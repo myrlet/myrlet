@@ -142,7 +142,6 @@ export function TopBar(props: TopBarProps) {
   }, [menuOpen]);
 
   const connectionDot = connection === "connected" ? "online" : "offline";
-  const workersDot = onlineWorkerCount > 0 ? "online" : "offline";
 
   return (
     <header className="app-bar">
@@ -200,7 +199,7 @@ export function TopBar(props: TopBarProps) {
           title={`Workers — ${onlineWorkerCount} of ${workerCount} online. Open Workers & Pairing.`}
           onClick={onToggleWorkers}
         >
-          <span className="connection-dot" data-state={workersDot} aria-hidden="true" />
+          <span className="connection-dot" data-state="offline" aria-hidden="true" />
           <span className="app-bar-workers-label">Workers</span>
           <span className="app-bar-workers-count tabular">
             {onlineWorkerCount}/{workerCount}

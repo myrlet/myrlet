@@ -124,42 +124,6 @@
   border-color: rgba(255, 255, 255, 0.24);
 }
 
-/* The 1px gap over a border-colored strip draws every divider, so any
-   column count (five across, or two with a spanning last cell) stays clean
-   without per-cell border bookkeeping. */
-.kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 1px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--border-subtle);
-  overflow: hidden;
-  box-shadow: var(--shadow-card);
-}
-
-.kpi-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 16px 20px;
-  background: var(--bg-surface);
-}
-
-.kpi-value {
-  color: var(--text-primary);
-  font-size: 22px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-}
-
-.kpi-label {
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 500;
-}
-
 .workers-toolbar {
   display: flex;
   align-items: center;
@@ -171,174 +135,77 @@
   flex: 0 1 280px;
 }
 
-.worker-card-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.worker-card {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-card);
-}
-
-.worker-card-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.worker-id {
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.worker-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  flex: none;
-}
-
-.worker-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  color: var(--text-muted);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.worker-meta strong {
+.worker-technical dt {
   color: var(--text-secondary);
-  font-weight: 600;
+  font-size: 11px;
 }
 
-/* Wide Slot tables scroll inside the card instead of widening the drawer. */
-.slot-table-scroll {
+.worker-technical dd {
+  margin: 2px 0 0;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.worker-actions,
+.worker-permissions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.worker-permissions .field-hint {
+  flex-basis: 100%;
+}
+
+.worker-detail-content {
+  display: grid;
+  gap: 14px;
   min-width: 0;
-  overflow-x: auto;
-}
-
-.slot-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
+  padding: 12px 0 16px;
   border-top: 1px solid var(--border-subtle);
 }
 
-.config-review {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px;
-  border: 1px solid var(--status-pending-border);
-  border-radius: var(--radius-md);
-  background: var(--bg-well);
+.worker-identity .button {
+  margin-top: 8px;
 }
 
-.config-review-grid {
+.worker-technical {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
-  gap: 14px;
-}
-
-.config-review-title {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0 0 6px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.config-diff {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
   margin: 0;
-  color: var(--status-pending-fg);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
 }
 
-.config-diff[data-empty="true"] {
-  color: var(--text-muted);
-}
-
-.slot-table th {
-  padding: 8px 10px 6px 0;
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-muted);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.slot-table td {
-  padding: 9px 10px 9px 0;
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
+.worker-technical dd {
   font-size: 12px;
-  vertical-align: middle;
-}
-
-.slot-table tr:last-child td {
-  border-bottom: 0;
-  padding-bottom: 2px;
-}
-
-.slot-name {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.slot-disabled {
-  color: var(--text-muted);
-  text-decoration: line-through;
-}
-
-.slot-state {
-  display: inline-flex;
-  align-items: center;
-  margin-left: 8px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-well);
-  color: var(--text-muted);
-  font-size: 10px;
   font-weight: 500;
 }
 
-.slot-state[data-enabled="true"] {
-  color: var(--status-online-fg);
-  background: var(--status-online-bg);
-  border-color: var(--status-online-border);
+.worker-claimable {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
-.capability-list {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 5px;
+.worker-claimable h4 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.worker-claimable p {
+  margin: 4px 0 0;
+}
+
+.worker-claimable ul {
+  margin: 6px 0 0;
+  padding-inline-start: 18px;
+  overflow-wrap: anywhere;
 }
 
 .capability-chip {

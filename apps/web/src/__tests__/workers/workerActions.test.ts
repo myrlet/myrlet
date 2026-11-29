@@ -57,7 +57,7 @@ describe("worker inventory predicates", () => {
     expect(workerState(worker({ online: false, revoked: true }))).toBe("revoked");
   });
 
-  it("counts revoked Workers as registered but neither online, offline, nor pending", () => {
+  it("counts each Worker in exactly one status total", () => {
     const counts = workerCounts([
       worker({ workerId: "w1" }),
       worker({ workerId: "w2", online: false }),
@@ -65,11 +65,10 @@ describe("worker inventory predicates", () => {
       worker({ workerId: "w4", approval: "pending" }),
     ]);
     expect(counts).toEqual({
-      registered: 4,
+      revoked: 1,
       online: 1,
       offline: 1,
       pending: 1,
-      activeDeliveries: 8,
     });
   });
 

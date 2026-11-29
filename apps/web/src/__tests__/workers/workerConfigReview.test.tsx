@@ -71,9 +71,11 @@ function snapshot(record: WorkerRecord): GlobalSnapshot {
   };
 }
 
-async function openWorkers(): Promise<HTMLElement> {
+async function openWorkers(review = true): Promise<HTMLElement> {
   fireEvent.click(within(appBar()).getByRole("button", { name: /workers/i }));
-  return screen.findByRole("dialog", { name: /workers and pairing/i });
+  const drawer = await screen.findByRole("dialog", { name: /workers and pairing/i });
+  fireEvent.click(within(drawer).getByRole("button", { name: review ? "Review changes" : /macOS/i }));
+  return drawer;
 }
 
 beforeEach(installWorkspaceHub);
@@ -85,6 +87,8 @@ describe("Reviewed configuration revision", () => {
   let detail: WorkerDetail;
   let applies: { revision: number }[];
   let applyStatus: number;
+  /** When set, the next Detail read awaits it instead of returning `detail`. */
+  let detailForNextRead: Promise<Response> | null = null;
 
   beforeEach(() => {
     record = worker();
@@ -98,6 +102,7 @@ describe("Reviewed configuration revision", () => {
     };
     applies = [];
     applyStatus = 200;
+    detailForNextRead = null;
     stubFetch((url, init) => {
       const path = url.replace(/^https?:\/\/[^/]+/, "");
       const method = init.method ?? "GET";
@@ -122,6 +127,11 @@ describe("Reviewed configuration revision", () => {
         return jsonResponse({ appliedRevision: body.revision });
       }
       if (path.startsWith("/v1/workers/")) {
+        if (detailForNextRead !== null) {
+          const pending = detailForNextRead;
+          detailForNextRead = null; // only one read waits on the controlled response
+          return pending;
+        }
         return jsonResponse(detail);
       }
       if (path.startsWith("/v1/workers")) {
@@ -135,14 +145,34 @@ describe("Reviewed configuration revision", () => {
     await connectWorkspace();
     const drawer = await openWorkers();
 
-    const review = drawer.querySelector<HTMLElement>(".config-review");
-    expect(review).not.toBeNull();
+    const review = within(drawer).getByRole("region", { name: "Configuration review" });
     await waitFor(() => expect(review?.textContent ?? "").toMatch(/Reported rev 3/));
     expect(review?.textContent ?? "").toMatch(/Applied rev 2/);
 
     const apply = await within(drawer).findByRole("button", { name: /apply revision 3/i });
     fireEvent.click(apply);
     await waitFor(() => expect(applies).toEqual([{ revision: 3 }]));
+  });
+
+  it("groups changed, added and removed Slots and shows only affected fields", async () => {
+    detail.appliedConfig = { slots: [slot("rust"), { ...slot("git"), slotId: "legacy" }] };
+    detail.reportedConfig = { slots: [slot("gpu"), { ...slot("git"), slotId: "review", roles: [] }] };
+    await connectWorkspace();
+    const panel = within(await openWorkers());
+    const changed = await panel.findByRole("region", { name: "Changed Slot mac-default" });
+    expect(changed).toHaveTextContent("Capabilities");
+    expect(changed).toHaveTextContent("rust");
+    expect(changed).toHaveTextContent("gpu");
+    expect(changed).not.toHaveTextContent("Harnesses");
+    expect(panel.getByText(/Applying affects 3 Slots/)).toHaveTextContent("1 changed · 1 added · 1 removed");
+    const added = panel.getByRole("region", { name: "Added Slot review" });
+    expect(added).toHaveTextContent("Unknown");
+    expect(added).toHaveTextContent("Not configured");
+    expect(added).not.toHaveTextContent("Applied");
+    expect(panel.getByRole("region", { name: "Removed Slot legacy" })).not.toHaveTextContent("Reported");
+    fireEvent.click(panel.getByRole("button", { name: "Exit review" }));
+    expect(panel.queryByRole("region", { name: "Configuration review" })).toBeNull();
+    expect(applies).toEqual([]);
   });
 
   it("does not let a newer Snapshot invalidate an active review", async () => {
@@ -155,7 +185,7 @@ describe("Reviewed configuration revision", () => {
     // A new report appears in the Snapshot; it must not disturb the loaded review, whose
     // revision and body came from the Detail read the Admin saw.
     record = worker();
-    fireEvent.click(within(drawer).getByRole("button", { name: /^refresh$/i }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Refresh Workers" }));
 
     // The review is still revision 3 and Apply still submits the displayed body.
     const apply = within(drawer).getByRole("button", { name: /apply revision 3/i });
@@ -167,7 +197,7 @@ describe("Reviewed configuration revision", () => {
   it("reports a stale Apply and reloads the newer revision on demand", async () => {
     await connectWorkspace();
     const drawer = await openWorkers();
-    const review = drawer.querySelector<HTMLElement>(".config-review");
+    const review = within(drawer).getByRole("region", { name: "Configuration review" });
     await waitFor(() =>
       expect(within(drawer).getByRole("button", { name: /apply revision 3/i })).toBeInTheDocument(),
     );
@@ -219,8 +249,51 @@ describe("Reviewed configuration revision", () => {
     const drawer = await openWorkers();
     // The failure surfaces, and the Apply control is present but disabled (no revision).
     await waitFor(() => expect(drawer.textContent ?? "").toMatch(/restarting/i));
-    const apply = within(drawer).getByRole("button", { name: /apply revision/i });
+    const apply = within(drawer).getByRole("button", { name: "Apply configuration" });
     expect(apply).toBeDisabled();
+  });
+
+  it("keeps Apply unavailable when an explicit reload fails", async () => {
+    await connectWorkspace();
+    const drawer = await openWorkers();
+    await waitFor(() =>
+      expect(within(drawer).getByRole("button", { name: /apply revision 3/i })).toBeInTheDocument(),
+    );
+
+    // The explicit reload is in flight: Apply is gone while the read is pending, so the
+    // previous revision can no longer be submitted by mistake.
+    let failDetail: (() => void) | undefined;
+    detailForNextRead = new Promise<Response>((resolve) => {
+      failDetail = () =>
+        resolve(
+          jsonResponse({ error: "Unavailable", message: "The Hub is restarting." }, 503),
+        );
+    });
+    fireEvent.click(within(drawer).getByRole("button", { name: /reload report/i }));
+    // Apply is disabled for the whole read: its label reflects the in-flight state and no
+    // revision is offered.
+    await waitFor(() =>
+      expect(within(drawer).getByRole("button", { name: /appl/i })).toBeDisabled(),
+    );
+
+    failDetail?.();
+    // The actual request failure surfaces, and Apply stays unavailable: there is no
+    // reviewed pair to submit until a later load succeeds.
+    await waitFor(() => expect(drawer.textContent ?? "").toMatch(/restarting/i));
+    expect(within(drawer).getByRole("button", { name: "Apply configuration" })).toBeDisabled();
+    expect(applies).toEqual([]);
+
+    // A successful reload supplies revision and body together and restores Apply.
+    detailForNextRead = null;
+    detail = {
+      ...detail,
+      reportedRevision: 4,
+      reportedConfig: config("tensor"),
+    };
+    fireEvent.click(within(drawer).getByRole("button", { name: /reload report/i }));
+    const restored = await within(drawer).findByRole("button", { name: /apply revision 4/i });
+    fireEvent.click(restored);
+    await waitFor(() => expect(applies).toEqual([{ revision: 4 }]));
   });
 
   it("reloads applied Slots on explicit Refresh even when nothing is pending", async () => {
@@ -237,11 +310,11 @@ describe("Reviewed configuration revision", () => {
       reportedConfig: config("old"),
     };
     await connectWorkspace();
-    const drawer = await openWorkers();
+    const drawer = await openWorkers(false);
     const card = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
     expect(card).not.toBeNull();
     await waitFor(() =>
-      expect(card?.querySelector(".slot-table")?.textContent ?? "").toMatch(/old/),
+      expect(card?.querySelector(".worker-slot-list")?.textContent ?? "").toMatch(/old/),
     );
 
     // A new configuration is applied while configurationPending stays false.
@@ -252,10 +325,10 @@ describe("Reviewed configuration revision", () => {
       appliedConfig: config("fresh"),
       reportedConfig: config("fresh"),
     };
-    fireEvent.click(within(drawer).getByRole("button", { name: /^refresh$/i }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Refresh Workers" }));
 
     await waitFor(() =>
-      expect(card?.querySelector(".slot-table")?.textContent ?? "").toMatch(/fresh/),
+      expect(card?.querySelector(".worker-slot-list")?.textContent ?? "").toMatch(/fresh/),
     );
   });
 
@@ -274,14 +347,14 @@ describe("Reviewed configuration revision", () => {
       appliedConfig: config("newer"),
       reportedConfig: config("newer"),
     };
-    fireEvent.click(within(drawer).getByRole("button", { name: /^refresh$/i }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Refresh Workers" }));
 
     const apply = await within(drawer).findByRole("button", { name: /apply revision 3/i });
     expect(apply).toBeInTheDocument();
     // The applied side caught up; the reviewed pair still shows revision 3.
     await waitFor(() =>
-      expect(drawer.querySelector(".config-review")?.textContent ?? "").toMatch(/Applied rev 5/),
+      expect(drawer.querySelector(".worker-config-review")?.textContent ?? "").toMatch(/Applied rev 5/),
     );
-    expect(drawer.querySelector(".config-review")?.textContent ?? "").toMatch(/Reported rev 3/);
+    expect(drawer.querySelector(".worker-config-review")?.textContent ?? "").toMatch(/Reported rev 3/);
   });
 });

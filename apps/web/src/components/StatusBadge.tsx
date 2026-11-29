@@ -77,7 +77,7 @@ export function WorkerStatusBadge({ online, revoked, approval }: WorkerStatusBad
       ? {
           tone: "pending",
           label: "Awaiting approval",
-          description: "Paired and connected, but not yet admitted to scheduling by an Admin.",
+          description: "This Worker needs Admin approval before it can receive work.",
         }
       : online
         ? {

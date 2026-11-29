@@ -18,6 +18,7 @@ import type {
   HealthResponse,
   HubEventEnvelope,
   ListWorkersResponse,
+  PermissionTier,
   RotateWorkerResponse,
   SecurityTrustSettings,
   TaskReadResponse,
@@ -25,6 +26,7 @@ import type {
   TaskTreeResponse,
   UpdateSecurityTrustRequest,
   WorkerDetail,
+  WorkerRecord,
 } from "./types";
 
 export interface HubClientOptions {
@@ -336,6 +338,16 @@ export class HubClient {
   /** Approve a pending Worker so it may claim Tasks. */
   async approveWorker(workerId: string): Promise<void> {
     await this.request<void>("POST", `/v1/workers/${encodeURIComponent(workerId)}/approve`);
+  }
+
+  /** Change the permission granted to a Worker's credential. */
+  async updateWorkerPermissionTier(
+    workerId: string,
+    permissionTier: PermissionTier,
+  ): Promise<Pick<WorkerRecord, "workerId" | "permissionTier">> {
+    return this.request("PATCH", `/v1/workers/${encodeURIComponent(workerId)}/permission-tier`, {
+      body: { permissionTier },
+    });
   }
 
   /** Apply the scheduling revision the Admin actually reviewed. */

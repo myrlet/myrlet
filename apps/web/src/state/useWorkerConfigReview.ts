@@ -36,6 +36,7 @@ export interface WorkerReview {
   readonly detail: WorkerDetail | null;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly detailError: string | null;
   /** Refresh the display Detail; never replaces the pair under review. */
   readonly refresh: () => Promise<void>;
   /** Load the report under review now, binding the body to the revision of that same read. */
@@ -58,6 +59,7 @@ export function useWorkerConfigReview({
   const [detail, setDetail] = useState<WorkerDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
   /** Bumped on every review load; a response whose token is stale is dropped. */
   const reviewTokenRef = useRef(0);
   /** Bumped on every display refresh so an older response cannot overwrite a newer one. */
@@ -78,12 +80,11 @@ export function useWorkerConfigReview({
       const next = await fetchDetail(workerId);
       if (mountedRef.current && refreshTokenRef.current === token) {
         setDetail(next);
-        // A successful read clears a prior refresh failure.
-        setError(null);
+        setDetailError(null);
       }
     } catch (refreshError) {
       if (mountedRef.current && refreshTokenRef.current === token) {
-        setError(
+        setDetailError(
           refreshError instanceof Error
             ? refreshError.message
             : "The Worker detail could not be loaded.",
@@ -95,6 +96,8 @@ export function useWorkerConfigReview({
   // Load the report under review and freeze that revision/content pair.
   const load = useCallback(async (): Promise<ReviewedConfig | null> => {
     const token = ++reviewTokenRef.current;
+    const detailToken = ++refreshTokenRef.current;
+    setReviewed(null);
     setLoading(true);
     setError(null);
     try {
@@ -102,7 +105,10 @@ export function useWorkerConfigReview({
       if (!mountedRef.current || reviewTokenRef.current !== token) {
         return null; // an older response never replaces newer reviewed content
       }
-      setDetail(next);
+      if (refreshTokenRef.current === detailToken) {
+        setDetail(next);
+        setDetailError(null);
+      }
       const revision = next.reportedRevision;
       const config = next.reportedConfig;
       // No reported revision is the normal "no inventory yet" state, not an error.
@@ -135,5 +141,5 @@ export function useWorkerConfigReview({
     setLoading(false);
   }, []);
 
-  return { reviewed, detail, loading, error, refresh, load, clear };
+  return { reviewed, detail, loading, error, detailError, refresh, load, clear };
 }

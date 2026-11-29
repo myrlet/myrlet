@@ -12,11 +12,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { RotateWorkerResponse } from "../../api/types";
+import type { PermissionTier, RotateWorkerResponse } from "../../api/types";
 import type { WorkerReview } from "../../state/useWorkerConfigReview";
 import { describeError } from "./workerErrors";
 
-export type PendingAction = "rotate" | "revoke" | "apply" | null;
+export type PendingAction = "rotate" | "revoke" | "apply" | PermissionTier | null;
 
 interface UseWorkerActionsOptions {
   readonly workerId: string;
@@ -26,6 +26,7 @@ interface UseWorkerActionsOptions {
   readonly onApplyWorkerConfig: (workerId: string, revision: number) => Promise<void>;
   readonly onRotateWorker: (workerId: string) => Promise<RotateWorkerResponse>;
   readonly onRevokeWorker: (workerId: string) => Promise<void>;
+  readonly onUpdateWorkerPermissionTier?: (workerId: string, tier: PermissionTier) => Promise<void>;
 }
 
 export function useWorkerActions({
@@ -35,6 +36,7 @@ export function useWorkerActions({
   onApplyWorkerConfig,
   onRotateWorker,
   onRevokeWorker,
+  onUpdateWorkerPermissionTier,
 }: UseWorkerActionsOptions) {
   const [pending, setPending] = useState<PendingAction>(null);
   const [busy, setBusy] = useState(false);
@@ -125,6 +127,12 @@ export function useWorkerActions({
     await run(() => onApproveWorker(workerId));
   }, [onApproveWorker, run, workerId]);
 
+  const updatePermissionTier = useCallback(async (tier: PermissionTier): Promise<void> => {
+    if (!onUpdateWorkerPermissionTier) return;
+    const updated = await run(() => onUpdateWorkerPermissionTier(workerId, tier));
+    if (updated && mountedRef.current) setPending(null);
+  }, [onUpdateWorkerPermissionTier, run, workerId]);
+
   /**
    * Reload the report under review and arm Apply for exactly the revision that read
    * reported. A reload that fails leaves Apply unavailable; the Admin retries later.
@@ -166,6 +174,7 @@ export function useWorkerActions({
     rotate,
     revoke,
     approve,
+    updatePermissionTier,
     review: reviewNow,
     apply,
   };

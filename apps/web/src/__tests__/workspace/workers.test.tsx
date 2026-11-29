@@ -1,6 +1,6 @@
 /**
  * Workers drawer: opened from the App Bar and from the Command Palette, laid
- * over the still-mounted workspace, with unknown capacity rendered as `—`.
+ * over the still-mounted workspace, with unknown capacity labelled explicitly.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -20,7 +20,7 @@ beforeEach(installWorkspaceHub);
 afterEach(resetWorkspaceTest);
 
 describe("Workers drawer", () => {
-  it("opens the Workers drawer over the List with unknown capacity as an em dash", async () => {
+  it("opens the Workers drawer over the List and labels unknown capacity explicitly", async () => {
     await connectWorkspace();
     openList();
 
@@ -32,22 +32,20 @@ describe("Workers drawer", () => {
 
     const drawer = await screen.findByRole("dialog", { name: /workers and pairing/i });
     expect(drawer).toHaveClass("workers-drawer-panel");
-    expect(within(drawer).getByText(/1 of 1 online/i)).toBeInTheDocument();
+    expect(within(drawer).getByText(/^1 Online$/)).toBeInTheDocument();
 
     // The workspace stays mounted underneath: this is a drawer, not a page.
     expect(document.querySelector('.view-body[data-view="list"]')).not.toBeNull();
 
     const card = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
     expect(card).not.toBeNull();
-    // The applied Slots now come from the Worker Detail read, so wait for it to load.
-    const slotRowElement = await waitFor(() => {
-      const row = within(card as HTMLElement).getByText("mac-default").closest("tr");
-      expect(row).not.toBeNull();
-      return row as HTMLElement;
-    });
-    expect(within(slotRowElement).getByText("—")).toBeInTheDocument();
-    expect(slotRowElement.textContent ?? "").not.toMatch(/capacity\s*0/i);
-    expect(slotRowElement.textContent ?? "").not.toContain("0");
+    const worker = within(card as HTMLElement);
+    fireEvent.click(worker.getByRole("button", { name: /macOS/i }));
+    expect(await worker.findByRole("list", { name: /applied slots/i })).toBeVisible();
+    fireEvent.click(worker.getByRole("button", { name: "Details" }));
+    const specs = worker.getByRole("region", { name: "Slot roles and capacity" });
+    expect(specs).toHaveTextContent("mac-default");
+    expect(specs).toHaveTextContent("Advisory capacity: Unknown");
 
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => {

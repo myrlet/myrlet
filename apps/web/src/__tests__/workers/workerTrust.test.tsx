@@ -124,6 +124,10 @@ describe("Worker trust", () => {
         worker = { ...worker, approval: "approved" };
         return new Response(null, { status: 204 });
       }
+      if (path.endsWith("/permission-tier") && method === "PATCH") {
+        worker = { ...worker, permissionTier: body.permissionTier };
+        return jsonResponse({ workerId: worker.workerId, permissionTier: worker.permissionTier });
+      }
       if (path.startsWith("/v1/workers/")) {
         return jsonResponse({
           worker,
@@ -131,7 +135,7 @@ describe("Worker trust", () => {
           appliedRevision: detailAppliedRevision,
           appliedConfig: detailAppliedConfig,
           reportedConfig: reported,
-          claimableTaskIds: [],
+          claimableTaskIds: worker.approval === "approved" ? ["t1"] : [],
         });
       }
       if (path.startsWith("/v1/workers")) {
@@ -139,6 +143,68 @@ describe("Worker trust", () => {
       }
       return jsonResponse({ error: "NotFound", message: "Not found." }, 404);
     });
+  });
+
+  it("shows the Worker tier and claimable tasks, and changes the tier only after confirmation", async () => {
+    worker = { ...worker, approval: "approved", configurationPending: false };
+    await connectWorkspace();
+    const drawer = within(await openWorkers());
+
+    fireEvent.click(drawer.getByRole("button", { name: /macOS/i }));
+    fireEvent.click(drawer.getByRole("button", { name: "Details" }));
+    await drawer.findByRole("region", { name: "Queued task matches" });
+    expect(drawer.getByText("t1", { selector: "li" })).toBeInTheDocument();
+
+    fireEvent.click(drawer.getByRole("button", { name: "Change tier" }));
+    expect(calls.some((call) => call.path.endsWith("/permission-tier"))).toBe(false);
+    fireEvent.click(drawer.getByRole("button", { name: "Set tier to owner" }));
+    expect(await drawer.findByText("owner", { selector: "dd" })).toBeInTheDocument();
+    expect(calls).toContainEqual({
+      path: `/v1/workers/${worker.workerId}/permission-tier`,
+      method: "PATCH",
+      body: { permissionTier: "owner" },
+    });
+  });
+
+  it("explains a configured capability exception on the affected applied Slots", async () => {
+    worker = { ...worker, approval: "approved", configurationPending: false };
+    const capability = { name: "Browser", state: "unavailable" as const };
+    detailAppliedConfig = { slots: ["build", "review"].map((slotId) => ({
+      ...SLOT("Git"), slotId, capabilities: [capability],
+    })) };
+    await connectWorkspace();
+    const panel = within(await openWorkers());
+    const alerts = await panel.findByText("1 capability alert");
+    fireEvent.click(alerts);
+    expect(panel.getByText("Applied Slots: build, review")).toBeVisible();
+    fireEvent.click(alerts);
+    fireEvent.click(panel.getByRole("button", { name: /macOS/i }));
+    const slot = within(panel.getByRole("list", { name: /applied slots/i }).querySelector("li")!);
+    fireEvent.click(slot.getByRole("button", { name: "Browser Unavailable" }));
+    expect(slot.getByText(/cannot match Tasks that require Browser/)).toBeVisible();
+  });
+
+  it("renders a revoked Worker without pairing or tier controls", async () => {
+    worker = { ...worker, online: false, revoked: true, approval: "revoked" };
+    await connectWorkspace();
+    const drawer = within(await openWorkers());
+
+    fireEvent.click(drawer.getByRole("button", { name: /macOS/i }));
+    fireEvent.click(drawer.getByRole("button", { name: "Details" }));
+    expect(await drawer.findByText("No matches returned in the bounded preview.")).toBeInTheDocument();
+    expect(drawer.queryByRole("button", { name: /pair again|change tier/i })).toBeNull();
+  });
+
+  it("shows a short identity and reveals the full copyable ID in Details", async () => {
+    await connectWorkspace();
+    const drawer = within(await openWorkers());
+    const summary = drawer.getByRole("button", { name: /macOS/i });
+    expect(summary).toHaveTextContent(worker.workerId.slice(-5));
+    expect(summary).not.toHaveTextContent(worker.workerId);
+    fireEvent.click(summary);
+    fireEvent.click(drawer.getByRole("button", { name: "Details" }));
+    expect(drawer.getByText(worker.workerId)).toBeVisible();
+    expect(drawer.getByRole("button", { name: "Copy ID" })).toBeVisible();
   });
 
   it("shows a pending Worker as awaiting approval and approves it", async () => {
@@ -170,15 +236,11 @@ describe("Worker trust", () => {
     await connectWorkspace();
     const drawer = await openWorkers();
 
-    const review = drawer.querySelector<HTMLElement>(".config-review");
-    expect(review).not.toBeNull();
-    // The reported side is labeled with the revision of the body it loaded.
-    await waitFor(() => expect(review?.textContent ?? "").toMatch(/Reported rev 3/));
-    expect(review?.textContent ?? "").toMatch(/Applied rev 2/);
-    await waitFor(() =>
-      expect(review?.textContent ?? "").toMatch(/changed Slot mac-default/),
-    );
-    // The report under review is loaded automatically, so Apply targets its exact revision.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Review changes" }));
+    const review = await within(drawer).findByRole("region", { name: "Configuration review" });
+    await waitFor(() => expect(review).toHaveTextContent("mac-default"));
+    expect(review).toHaveTextContent("rust");
+    expect(review).toHaveTextContent("gpu");
     const apply = await within(drawer).findByRole("button", { name: /apply revision 3/i });
     fireEvent.click(apply);
     await waitFor(() => {

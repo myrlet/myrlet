@@ -17,6 +17,7 @@ export interface WorkspaceShortcutOptions {
   readonly paletteOpen: boolean;
   readonly shortcutsOpen: boolean;
   readonly workersOpen: boolean;
+  readonly workersDocked: boolean;
   readonly statusMenuOpen: boolean;
   readonly filterApplied: boolean;
   /** A selected Task or an open Inspector — both retract on Escape. */
@@ -44,6 +45,7 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
     paletteOpen,
     shortcutsOpen,
     workersOpen,
+    workersDocked,
     statusMenuOpen,
     filterApplied,
     selectionActive,
@@ -126,7 +128,8 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
       if (event.metaKey || event.ctrlKey || event.altKey) {
         return;
       }
-      if (paletteOpen || shortcutsOpen || workersOpen || statusMenuOpen) {
+      const inWorkers = target instanceof Element && target.closest(".workers-drawer-panel");
+      if (paletteOpen || shortcutsOpen || (workersOpen && (!workersDocked || inWorkers)) || statusMenuOpen) {
         return;
       }
 
@@ -199,5 +202,6 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
     toggleInspector,
     togglePalette,
     workersOpen,
+    workersDocked,
   ]);
 }

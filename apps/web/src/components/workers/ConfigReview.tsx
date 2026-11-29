@@ -1,94 +1,77 @@
-/**
- * Reported-versus-applied scheduling review.
- *
- * Apply exists so an Admin admits exactly the report they inspected. This view therefore
- * shows both sides verbatim and labels the reported side with the revision of the body it
- * is actually displaying — the same revision Apply submits — so the two can never
- * disagree. It states only the structural differences it can see (new, removed, changed
- * Slot), never a judgement about whether the Worker or its capacity is healthy.
- */
-
-import type { WorkerDetail, WorkerRecord } from "../../api/types";
+import type { SlotInventory, WorkerDetail } from "../../api/types";
+import { CAPABILITY_STATE_LABELS } from "../../format";
 import type { ReviewedConfig } from "../../state/useWorkerConfigReview";
-import { SlotTable } from "./WorkerInventory";
+import { harnessName } from "./WorkerInventory";
+import "../../styles/config-review.css";
 
-export interface ConfigReviewProps {
-  readonly worker: WorkerRecord;
-  /**
-   * The immutable report under review and its exact revision — the pair Apply submits.
-   * Held static until explicitly reloaded, so a background refresh never swaps it.
-   */
+interface ConfigReviewProps {
   readonly reviewed: ReviewedConfig | null;
-  /** The Worker's current Detail, for the applied side (independently refreshed). */
   readonly appliedDetail: WorkerDetail | null;
-  /** Whether a fresh report is being loaded. */
   readonly loading: boolean;
 }
 
-export function ConfigReview({ worker, reviewed, appliedDetail, loading }: ConfigReviewProps) {
-  const reportedSlots = reviewed?.config.slots ?? [];
-  const appliedSlots = appliedDetail?.appliedConfig?.slots ?? [];
-  const offered = reportedSlots.filter(
-    (slot) => !appliedSlots.some((applied) => applied.slotId === slot.slotId),
-  );
-  const withdrawn = appliedSlots.filter(
-    (slot) => !reportedSlots.some((reviewedSlot) => reviewedSlot.slotId === slot.slotId),
-  );
-  const changed = reportedSlots.filter((slot) => {
-    const applied = appliedSlots.find((candidate) => candidate.slotId === slot.slotId);
-    return applied !== undefined && JSON.stringify(applied) !== JSON.stringify(slot);
-  });
-  const differences = [
-    ...offered.map((slot) => `new Slot ${slot.slotId}`),
-    ...withdrawn.map((slot) => `removed Slot ${slot.slotId}`),
-    ...changed.map((slot) => `changed Slot ${slot.slotId}`),
+function fields(slot: SlotInventory) {
+  return [
+    { name: "Status", values: [slot.enabled ? "Enabled" : "Disabled"] },
+    // The first configured executor is the default when a Task omits executorId.
+    { name: "Harnesses", values: slot.executors.map(({ id, kind }) => `${id} (${harnessName(kind)})`) },
+    { name: "Capabilities", values: slot.capabilities.map(({ name, state }) => `${name} · ${CAPABILITY_STATE_LABELS[state]}`).sort() },
+    { name: "Roles", values: [...slot.roles].sort() },
+    { name: "Advisory capacity", values: [slot.advisoryCapacity?.toString() ?? "Unknown"] },
   ];
+}
+
+function slotDiff(applied: SlotInventory | undefined, reported: SlotInventory | undefined) {
+  const before = applied && fields(applied);
+  const after = reported && fields(reported);
+  const changes = (after ?? before ?? []).flatMap(({ name }, index) => {
+    const oldValues = before?.[index].values;
+    const newValues = after?.[index].values;
+    if (oldValues && newValues && oldValues.length === newValues.length &&
+        oldValues.every((value, i) => value === newValues[i])) return [];
+    return [{ name, before: oldValues, after: newValues }];
+  });
+  return { kind: !applied ? "Added" : !reported ? "Removed" : "Changed", changes };
+}
+
+export function ConfigReview({ reviewed, appliedDetail, loading }: ConfigReviewProps) {
+  if (!reviewed || !appliedDetail) {
+    return <p className="detail-empty">{loading ? "Loading the report…" : "No report loaded for review."}</p>;
+  }
+  const applied = new Map(appliedDetail.appliedConfig?.slots.map((slot) => [slot.slotId, slot]));
+  const reported = new Map(reviewed.config.slots.map((slot) => [slot.slotId, slot]));
+  const diffs = [...new Set([...reported.keys(), ...applied.keys()])]
+    .map((id) => ({ id, ...slotDiff(applied.get(id), reported.get(id)) }))
+    .filter(({ changes }) => changes.length > 0);
+  const counts = ["Changed", "Added", "Removed"].flatMap((kind) => {
+    const count = diffs.filter((diff) => diff.kind === kind).length;
+    return count ? [`${count} ${kind.toLowerCase()}`] : [];
+  });
 
   return (
-    <div className="config-review">
-      <div className="config-review-grid">
-        <section aria-label="Reported scheduling inventory">
-          <h3 className="config-review-title">
-            Reported{" "}
-            <span className="tabular">
-              {reviewed === null ? "—" : `rev ${reviewed.revision}`}
-            </span>
-          </h3>
-          {reviewed === null ? (
-            <p className="detail-empty">
-              {loading
-                ? "Loading the report under review…"
-                : "The report under review is not loaded."}
-            </p>
-          ) : (
-            <SlotTable
-              slots={reportedSlots}
-              caption={`Reported Slots for ${worker.workerId} awaiting review at revision ${reviewed.revision}`}
-            />
-          )}
-        </section>
-        <section aria-label="Applied scheduling inventory">
-          <h3 className="config-review-title">
-            Applied{" "}
-            <span className="tabular">
-              {appliedDetail?.appliedRevision == null
-                ? "none"
-                : `rev ${appliedDetail.appliedRevision}`}
-            </span>
-          </h3>
-          <SlotTable
-            slots={appliedSlots}
-            caption={`Slots the Hub schedules for ${worker.workerId}`}
-          />
-        </section>
-      </div>
-      <p className="config-diff" data-empty={differences.length === 0}>
-        {reviewed === null
-          ? "Load the report to compare it with the applied configuration."
-          : differences.length === 0
-            ? "No field differences."
-            : differences.join(" · ")}
+    <div className="worker-config-review">
+      <h4>Configuration review</h4>
+      <p className="review-revisions">
+        <span>{appliedDetail.appliedRevision === null ? "No applied revision" : `Applied rev ${appliedDetail.appliedRevision}`}</span>
+        <span aria-hidden="true">→</span><strong>Reported rev {reviewed.revision}</strong>
       </p>
+      <p className="review-scope">{diffs.length
+        ? `Applying affects ${diffs.length} ${diffs.length === 1 ? "Slot" : "Slots"} · ${counts.join(" · ")}`
+        : "No Slot fields changed."}</p>
+      {diffs.map(({ id, kind, changes }) => (
+        <section key={id} className="review-slot" aria-label={`${kind} Slot ${id}`}>
+          <h5><code>{id}</code><span data-kind={kind}>{kind}</span></h5>
+          <dl>{changes.map(({ name, before, after }) => (
+            <div className="review-field" key={name}>
+              <dt>{name}</dt>
+              <dd>
+                {before && <div><small>Applied</small>{before.join(", ") || "Not configured"}</div>}
+                {after && <div><small>Reported</small>{after.join(", ") || "Not configured"}</div>}
+              </dd>
+            </div>
+          ))}</dl>
+        </section>
+      ))}
     </div>
   );
 }

@@ -7,7 +7,7 @@
 
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -36,6 +36,9 @@ function worker(overrides: Partial<WorkerRecord> = {}): WorkerRecord {
 
 interface HarnessProps {
   readonly workers: readonly WorkerRecord[];
+  readonly docked?: boolean;
+  readonly canManage?: boolean;
+  readonly onRefresh?: () => Promise<void>;
   readonly onClose?: () => void;
   readonly onCreateEnrollmentCode?: (
     request: CreateEnrollmentCodeRequest,
@@ -47,6 +50,9 @@ interface HarnessProps {
 /** The App Bar pill plus the drawer it opens, as the workspace composes them. */
 function Harness({
   workers,
+  docked = false,
+  canManage = true,
+  onRefresh = async () => undefined,
   onClose,
   onCreateEnrollmentCode,
   onRotateWorker,
@@ -84,7 +90,8 @@ function Harness({
       {open ? (
         <WorkersDrawer
           returnFocusRef={triggerRef}
-          onlineWorkerCount={workers.filter((record) => record.online).length}
+          docked={docked}
+          canManage={canManage}
           baseUrl=""
           workers={workers}
           refreshTick={0}
@@ -93,7 +100,7 @@ function Harness({
           }}
           issued={null}
           busy={false}
-          onRefresh={() => undefined}
+          onRefresh={onRefresh}
           onClose={() => {
             onClose?.();
             setOpen(false);
@@ -103,7 +110,6 @@ function Harness({
           }
           onApproveWorker={async () => undefined}
           onApplyWorkerConfig={async () => undefined}
-          onOpenPairing={() => undefined}
           onRotateWorker={
             onRotateWorker ??
             (async (workerId: string) => ({
@@ -157,11 +163,8 @@ describe("Workers drawer focus", () => {
     const panel = drawer();
     await waitFor(() => expect(document.activeElement).toBe(panel));
 
-    const focusable = Array.from(
-      panel.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled])"),
-    );
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
+    const first = within(panel).getByRole("button", { name: "Pair worker" });
+    const last = within(panel).getByRole("button", { name: /macOS/i });
     expect(first).toBeDefined();
     expect(last).toBeDefined();
     expect(first).not.toBe(last);
@@ -178,7 +181,7 @@ describe("Workers drawer focus", () => {
     render(<Harness workers={[worker()]} />);
     openDrawer();
     const panel = drawer();
-    const middle = panel.querySelector<HTMLElement>(".view-search") as HTMLElement;
+    const middle = within(panel).getByRole("button", { name: "Refresh Workers" });
     middle.focus();
     expect(fireEvent.keyDown(middle, { key: "Tab" })).toBe(true);
     expect(document.activeElement).toBe(middle);
@@ -190,6 +193,8 @@ describe("Workers drawer focus", () => {
     openDrawer();
     const panel = drawer();
 
+    fireEvent.click(within(panel).getByRole("button", { name: /macOS/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
     fireEvent.click(screen.getByRole("button", { name: /^revoke$/i }));
     expect(screen.getByRole("button", { name: /confirm revoke/i })).toBeInTheDocument();
     expect(panel).toBeInTheDocument();
@@ -198,6 +203,30 @@ describe("Workers drawer focus", () => {
     expect(screen.queryByRole("button", { name: /confirm revoke/i })).toBeNull();
     expect(screen.getByRole("dialog", { name: /workers and pairing/i })).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("allows focus to leave the desktop dock and withholds admin actions in read-only mode", () => {
+    render(<Harness workers={[worker({ approval: "pending" })]} docked canManage={false} />);
+    openDrawer();
+    const panel = screen.getByRole("complementary", { name: "Workers and pairing" });
+    expect(panel).not.toHaveAttribute("aria-modal");
+    expect(within(panel).queryByRole("button", { name: /^(pair worker|approve )/i })).toBeNull();
+    const summary = within(panel).getByRole("button", { name: /macOS/i });
+    expect(fireEvent.keyDown(summary, { key: "Tab" })).toBe(true);
+    fireEvent.click(summary);
+    fireEvent.click(within(panel).getByRole("button", { name: "Details" }));
+    expect(within(panel).queryByRole("button", { name: /rotate|revoke|change tier/i })).toBeNull();
+  });
+
+  it("shows feedback while a manual refresh is pending", async () => {
+    let finish!: () => void;
+    const refresh = () => new Promise<void>((resolve) => { finish = resolve; });
+    render(<Harness workers={[]} onRefresh={refresh} />);
+    openDrawer();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Workers" }));
+    expect(screen.getByRole("button", { name: "Refreshing Workers" })).toBeDisabled();
+    finish();
+    expect(await screen.findByRole("button", { name: "Refresh Workers" })).toBeEnabled();
   });
 
   it("closes on a backdrop press but not on a press inside the panel", async () => {

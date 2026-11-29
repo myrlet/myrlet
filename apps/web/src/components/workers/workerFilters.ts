@@ -3,9 +3,8 @@
  *
  * A Worker's filter state is derived from live Hub facts only: `revoked` wins
  * over everything, an unapproved Worker is `pending`, and only an approved,
- * connected Worker is `online`. Search matches the enrolled Worker ID plus the
- * applied schedule (host, Slots, roles, capabilities, executors). Nothing here
- * infers health, capacity, or a verdict.
+ * connected Worker is `online`. Search matches the displayed name, enrolled
+ * ID, approval, and host facts.
  */
 
 import type { WorkerRecord } from "../../api/types";
@@ -33,12 +32,32 @@ export function workerState(worker: WorkerRecord): Exclude<WorkerFilter, "all"> 
   return worker.online ? "approved" : "offline";
 }
 
+export function workerPlatform(os: string): string {
+  switch (os) {
+    case "darwin":
+    case "macos":
+      return "macOS";
+    case "linux":
+      return "Linux";
+    case "windows":
+      return "Windows";
+    default:
+      return os;
+  }
+}
+
+export function defaultWorkerName(worker: WorkerRecord): string {
+  const platform = worker.host && workerPlatform(worker.host.os);
+  const label = platform ? `${platform} worker` : "Worker";
+  return `${label} · ${worker.workerId.slice(-5)}`;
+}
+
 export function workerMatchesQuery(worker: WorkerRecord, query: string): boolean {
   if (query === "") {
     return true;
   }
   // The Snapshot carries only connectivity and host facts, not scheduling Slots.
-  const parts: string[] = [worker.workerId, worker.approval];
+  const parts: string[] = [defaultWorkerName(worker), worker.workerId, worker.approval];
   const host = worker.host;
   if (host) {
     parts.push(host.os, host.arch, host.deploymentMode);
@@ -46,36 +65,14 @@ export function workerMatchesQuery(worker: WorkerRecord, query: string): boolean
   return parts.join(" ").toLowerCase().includes(query);
 }
 
-export interface WorkerCounts {
-  readonly registered: number;
-  readonly online: number;
-  readonly offline: number;
-  readonly pending: number;
-  readonly activeDeliveries: number;
-}
-
-/**
- * KPI facts: revoked Workers are registered but neither online, offline, nor
- * pending; only an approved, connected Worker counts as online.
- */
-export function workerCounts(workers: readonly WorkerRecord[]): WorkerCounts {
-  let online = 0;
-  let offline = 0;
-  let pending = 0;
-  let activeDeliveries = 0;
+/** Mutually exclusive status totals use the same precedence as the fleet filter. */
+export function workerCounts(workers: readonly WorkerRecord[]) {
+  const totals = { online: 0, offline: 0, pending: 0, revoked: 0 };
   for (const worker of workers) {
-    if (!worker.revoked) {
-      if (worker.approval === "pending") {
-        pending += 1;
-      } else if (worker.online) {
-        online += 1;
-      } else {
-        offline += 1;
-      }
-    }
-    activeDeliveries += worker.activeDeliveries;
+    const state = workerState(worker);
+    totals[state === "approved" ? "online" : state] += 1;
   }
-  return { registered: workers.length, online, offline, pending, activeDeliveries };
+  return totals;
 }
 
 /** Whether the latest report still waits for an Admin Apply. */
