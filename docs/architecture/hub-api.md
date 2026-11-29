@@ -31,7 +31,7 @@ The Hub authenticates either the Admin principal or a Worker principal. A Worker
 
 Worker read authorization is established by the Task's claim (`claimedWorkerId`), not by `preferredWorkerId`. A related-Task read is limited to the direct parent, direct children, direct dependencies, and direct dependents of the claimed Task, and returns only the limited summary defined in [Authorization — Task read visibility](authorization.md#task-read-visibility). It does not recursively expand visibility.
 
-Task writes require **authority on the Task**: a Worker may manage a Task only if it owns that Task or an ancestor of it (see [Authorization — Task ownership](authorization.md#task-ownership)). The Worker executing a Task gains no authority from its claim.
+Task writes require **authority on the Task**: a Worker may manage a Task only if it is the effective owner of that Task or of an ancestor (see [Authorization — Task ownership](authorization.md#task-ownership)). The Worker executing a Task gains no authority from its claim.
 
 Global reads and streams are Owner/Admin-only. Worker credentials cannot enumerate all Tasks, events, or Workers. Worker reads of `GET /v1/tasks/{id}`, `/tree`, and `/eligibility` are authorized against the Worker's claimed Task and the direct related-Task boundary. A valid credential that lacks the required tier receives `403 Forbidden`; a Worker without Task authority receives `403 NotTaskOwner`. A Task outside the Worker's visibility boundary may return `404 NotFound` to avoid disclosing its existence. Invalid or missing credentials return `401 Unauthorized`.
 
@@ -70,9 +70,9 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 
 `hub` embeds the built React/TypeScript/Vite Client (`apps/web`) in its binary and serves it from the Hub origin, so the browser talks to the same origin as the API (zero CORS).
 
-- Every non-CLI Client, including the Web UI and any future Desktop shell, requires an Admin credential. The Web UI does not expose Worker-tier or Owner-tier access.
+- Human UI clients — the embedded Web UI and any future Desktop shell — require an Admin credential, and the Web UI does not expose Worker-tier or Owner-tier access. Any programmatic HTTP client may present a `worker`, `owner`, or `admin` credential; the Hub enforces authorization per route.
 - `GET`/`HEAD` on any path outside `/v1/*` and `/health` serves a static asset; unknown non-asset paths fall back to `index.html` for client-side (SPA) routing.
-- Enabled by default (`uiEnabled = true`); set `MYRLET_HUB_UI=false` or `uiEnabled = false` in `hub/hub.yaml` to disable it, after which UI paths return the JSON `404 NotFound` error body.
+- Enabled by default (`uiEnabled: true`); set `MYRLET_HUB_UI=false` or `uiEnabled: false` in `hub/hub.yaml` to disable it, after which UI paths return the JSON `404 NotFound` error body.
 - `/v1/*` NEVER falls back to HTML: an unknown `/v1/*` path always returns the JSON `404 NotFound` error body, whether or not the UI is enabled.
 - Every UI response carries strict security headers: `Content-Security-Policy` (self-only scripts and connections, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `X-Frame-Options: DENY`.
 - The Admin bearer token stays in browser memory only — never written to `localStorage`/`sessionStorage`, cookies, or URLs.
@@ -246,4 +246,4 @@ Hub writes one row to a single append-only `hub_events(seq INTEGER PRIMARY KEY A
 
 - Authenticated routes verify the bearer token **before** reading/parsing request bodies (`401` on invalid token).
 - Command requests enforce fixed bounds: 2 MiB max body, 1 MiB for Bundle import, 30 s timeout, 128 concurrent requests (over-limit returns `413` / `408` / `503`). `/health`, `/v1/health`, SSE, and WSS are excluded from request timeout and concurrency permits. These are not configurable (see [Configuration](configuration.md#fixed-constants)).
-- On `SIGTERM` / `SIGINT`, Hub stops admitting new mutations, drains in-flight requests up to `MYRLET_HUB_SHUTDOWN_TIMEOUT_MS` (default 30 s per [Configuration](configuration.md#fixed-constants)), and closes sockets cleanly without fabricating terminal Task outcomes.
+- On `SIGTERM` / `SIGINT`, Hub stops admitting new mutations, drains in-flight requests up to `MYRLET_HUB_SHUTDOWN_TIMEOUT_MS` (default 30 s per [Configuration — Overridable Defaults](configuration.md#overridable-defaults)), and closes sockets cleanly without fabricating terminal Task outcomes.

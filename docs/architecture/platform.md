@@ -18,7 +18,7 @@ crates/protocol (myrlet-protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & pa
 ```
 
 - No library crate depends on an app crate. `apps/cli` and `crates/client` MUST NOT depend on any GUI framework.
-- `apps/web` (React/TypeScript/Vite) builds to `apps/web/dist`, which the `hub` build script embeds into the `hub` binary at compile time (no runtime filesystem dependency). The same-origin Web UI is **enabled by default**; disable it with `MYRLET_HUB_UI=false` or `uiEnabled = false` in `hub/hub.yaml` (see [Configuration](configuration.md#hubyaml)). A build without `apps/web/dist` still compiles and serves API-only (UI paths return the JSON `404 NotFound`).
+- `apps/web` (React/TypeScript/Vite) builds to `apps/web/dist`, which the `hub` build script embeds into the `hub` binary at compile time (no runtime filesystem dependency). The same-origin Web UI is **enabled by default**; disable it with `MYRLET_HUB_UI=false` or `uiEnabled: false` in `hub/hub.yaml` (see [Configuration](configuration.md#hubyaml)). A build without `apps/web/dist` still compiles and serves API-only (UI paths return the JSON `404 NotFound`).
 - Binary names (`hub`, `worker`, `myrlet`) map 1:1 to the [`Dockerfile`](../../Dockerfile) build targets, so a release never ships a container whose entrypoint disagrees with its package.
 - Three images are published from those targets: `ghcr.io/myrlet/hub` (Hub plus the built-in Web UI), `ghcr.io/myrlet/worker` (Worker only), and `ghcr.io/myrlet/myrlet` (all-in-one local/homelab image with Hub + built-in Web UI + auto-paired local Worker).
 - Keep modules cohesive and cleanly decoupled (target **<= 300–400 LOC** per production `.rs` file; split distinct domain responsibilities instead of building monolithic files).
@@ -35,7 +35,7 @@ V1 (`0.1.0`) ships **three pure-Rust binaries** (`hub`, `worker`, `myrlet`), the
 | Surface | Binary / Crate | V1 Scope and authorization |
 | --- | --- | --- |
 | **CLI** | `myrlet` (`apps/cli`) | Supports all three tiers. A `worker`-tier Worker credential is limited to its claimed Task and direct related-Task summaries plus execution-local commands. An `owner`-tier Worker credential adds global Task reads and Task coordination subject to Task ownership, plus Worker/Agent observability. The Admin token adds Worker and system administration. The CLI does not grant or infer authority; Hub checks every operation. |
-| **Shared Client SDK** | `myrlet-client` (`crates/client`) | One `Client` over `native` (`reqwest`/Tokio) and `wasm` (`fetch`) transports using canonical `myrlet-protocol` DTOs. Any non-CLI application using it must authenticate as Admin. |
+| **Shared Client SDK** | `myrlet-client` (`crates/client`) | One `Client` over `native` (`reqwest`/Tokio) and `wasm` (`fetch`) transports using canonical `myrlet-protocol` DTOs. A programmatic client may authenticate with a `worker`, `owner`, or `admin` credential; the Hub enforces authorization per route. |
 | **Web UI** | `apps/web` → embedded in `hub` | React/TypeScript/Vite app compiled and embedded into the `hub` binary at build time and served same-origin: zero CORS, strict CSP, Admin credential in memory only. All Web UI access requires Admin. Scope: Hub connection, **List and read-only Board**, **Task Detail** (hierarchy, dependencies and blockers, claim, latest Progress, latest Result Markdown, Tool Calls, Summary), and Worker/pairing management. |
 | **Agent Skill** | [skills/myrlet/SKILL.md](../../skills/myrlet/SKILL.md) | Concise CLI operating instructions for external Agents and Harnesses. The Agent uses its Worker's credential and inherits the Worker's `worker` or `owner` tier; there is no separate Agent credential. |
 
@@ -62,6 +62,6 @@ The Workers page identifies and filters pending Workers and offers Approve and R
 
 Planned, not shipped in V1:
 
-- **Desktop shell** — an optional Tauri 2 wrapper in a later iteration, hosting the same embedded Web UI as a native window without forking the web surface. As a non-CLI client, it requires Admin.
+- **Desktop shell** — an optional Tauri 2 wrapper in a later iteration, hosting the same embedded Web UI as a native window without forking the web surface. As a human UI client, it requires Admin.
 - **Owner Agent (optional, BYOK)** — a future graphical Client MAY offer an optional BYOK Owner Agent (e.g., via Pi SDK) running strictly at the Client boundary through ordinary Hub APIs; it MUST NEVER become a Hub, Worker, CLI, or core Client dependency. If the Owner Agent runs inside a Worker, it uses that Worker's identity and tier.
 - **Out of scope** — graph editing and workflow builders, saved view managers, and static login diagrams.

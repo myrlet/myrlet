@@ -53,7 +53,7 @@ myrlet --json events watch
 
 ## Task Ownership
 
-Ownership authority is owned by [Authorization — Task ownership](../../docs/architecture/authorization.md#task-ownership): an owner-tier Worker may manage a Task only if it owns that Task or owns an ancestor. A Task submitted with a Worker credential is owned by that Worker; an Admin-submitted Task has no owner.
+Ownership authority is owned by [Authorization — Task ownership](../../docs/architecture/authorization.md#task-ownership): an owner-tier Worker may manage a Task only if it is the effective owner of that Task or of an ancestor. A Task submitted with a Worker credential is owned by that Worker; an Admin-submitted Task has no owner.
 
 An owner-tier Worker takes ownership with `POST /v1/tasks/{id}/owner` (via the Hub HTTP API); the transfer emits `task.owner_changed`. The Worker executing a Task gains no authority from its claim: it executes and does not decompose.
 

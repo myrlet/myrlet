@@ -46,9 +46,9 @@ export MYRLET_ADMIN_TOKEN='<long-random-secret>'
 hub
 ```
 
-The Hub embeds and serves the Web UI same-origin on `http://127.0.0.1:4140/` by default. To run API-only, set `MYRLET_HUB_UI=false` (or `uiEnabled = false` in `$MYRLET_HOME/hub/hub.yaml`); UI paths then return `404 NotFound`.
+The Hub embeds and serves the Web UI same-origin on `http://127.0.0.1:4140/` by default. To run API-only, set `MYRLET_HUB_UI=false` (or `uiEnabled: false` in `$MYRLET_HOME/hub/hub.yaml`); UI paths then return `404 NotFound`.
 
-Optional overrides live in `$MYRLET_HOME/hub/hub.yaml` and accept only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`. Every other bound is a fixed constant (see [Configuration — Fixed Constants](../architecture/configuration.md#fixed-constants) for the exact values). Put a TLS reverse proxy in front of Hub for any non-loopback network.
+Optional overrides live in `$MYRLET_HOME/hub/hub.yaml` and accept only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`. Every other bound is a fixed constant (see [Configuration — Fixed Constants](../architecture/configuration.md#fixed-constants)) or an environment-variable default (see [Configuration — Overridable Defaults](../architecture/configuration.md#overridable-defaults)). Put a TLS reverse proxy in front of Hub for any non-loopback network.
 
 The Hub holds `hub/hub.lock` for its process lifetime; a second Hub on the same `MYRLET_HOME` exits non-zero naming the holder's PID (see [Storage — Single-instance locks](../architecture/storage.md#single-instance-locks)).
 
