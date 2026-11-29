@@ -18,6 +18,7 @@ import type { useHub } from "../state/useHub";
 import { useWorkspaceOutline } from "../state/useWorkspaceOutline";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { CommandPalette } from "./CommandPalette";
+import { CapabilitiesPanel } from "./CapabilitiesPanel";
 import { InspectorSlot } from "./InspectorSlot";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { StatusBar } from "./StatusBar";
@@ -41,8 +42,8 @@ type WorkspaceHub = Pick<ReturnType<typeof useHub>,
   | "selectedTaskId" | "selectedTask" | "selectedTree" | "detailLoading" | "detailError"
   | "selectTask" | "retrySelected" | "clearDetailError" | "refresh" | "disconnect"
   | "enrollmentCode" | "issuingCode" | "createEnrollmentCode" | "rotateWorker" | "revokeWorker"
-  | "approveWorker" | "applyWorkerConfig" | "fetchWorkerDetail"
-  | "settings" | "updateSecurityTrust"
+  | "approveWorker" | "updateWorker" | "capabilities"
+  | "settings" | "updateSecurityTrust" | "clientRef"
 >;
 
 interface AuthenticatedWorkspaceProps {
@@ -62,13 +63,12 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [mode, setMode] = useState<WorkspaceMode>("board");
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [workersOpen, setWorkersOpen] = useState(false);
+  const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [atlasMeta, setAtlasMeta] = useState<AtlasBoardMeta>(INITIAL_ATLAS_META);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   /* Phone layout: the five status counters collapse into one filter menu. */
   const [compactStatusBar, setCompactStatusBar] = useState(false);
-  /* Bumped by the Workers drawer's Refresh so each card reloads its displayed Detail. */
-  const [workerRefreshTick, setWorkerRefreshTick] = useState(0);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const atlasRef = useRef<TaskGraphControls | null>(null);
@@ -142,7 +142,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     rotateWorker,
     revokeWorker,
     approveWorker,
-    applyWorkerConfig,
+    updateWorker,
     changeSecurityTrust,
     settingsBusy,
     settingsError,
@@ -255,6 +255,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         settingsBusy={settingsBusy}
         settingsError={settingsError}
         onChangeSecurityTrust={changeSecurityTrust}
+        onOpenCapabilities={() => setCapabilitiesOpen(true)}
       />
 
       <div className="workspace-split">
@@ -314,6 +315,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           }}
           onDismissError={hub.clearDetailError}
           onOpenWorkers={openWorkers}
+          clientRef={hub.clientRef}
         />
       </div>
 
@@ -336,25 +338,25 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           onlineWorkerCount={onlineWorkerCount}
           baseUrl={baseUrl}
           workers={workers}
-          fetchWorkerDetail={hub.fetchWorkerDetail}
           issued={hub.enrollmentCode}
           busy={hub.issuingCode}
-          onRefresh={() => {
-            // Orchestrated Refresh: reload the Snapshot and every displayed Worker Detail.
-            refresh();
-            setWorkerRefreshTick((tick) => tick + 1);
-          }}
-          refreshTick={workerRefreshTick}
+          onRefresh={refresh}
           onClose={() => setWorkersOpen(false)}
           onCreateEnrollmentCode={hub.createEnrollmentCode}
           onApproveWorker={approveWorker}
-          onApplyWorkerConfig={applyWorkerConfig}
           onRotateWorker={rotateWorker}
           onRevokeWorker={revokeWorker}
+          onUpdateWorker={updateWorker}
           onOpenPairing={openWorkers}
           onCopyText={copyText}
         />
       ) : null}
+
+      <CapabilitiesPanel
+        open={capabilitiesOpen}
+        onClose={() => setCapabilitiesOpen(false)}
+        capabilities={hub.capabilities}
+      />
 
       <CommandPalette
         open={paletteOpen}

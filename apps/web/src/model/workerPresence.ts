@@ -17,3 +17,12 @@ export function isWorkerOnline(worker: WorkerRecord | undefined): boolean {
     worker.approval === "approved"
   );
 }
+
+/** Display name for a Worker, falling back to its ID when Admin set none. */
+export function workerLabel(worker: WorkerRecord | undefined): string {
+  if (worker === undefined) {
+    return "";
+  }
+  const name = worker.name?.trim() ?? "";
+  return name === "" ? worker.workerId : name;
+}

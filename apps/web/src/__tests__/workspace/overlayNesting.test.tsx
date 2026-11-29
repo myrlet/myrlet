@@ -62,11 +62,16 @@ function taskSummary(overrides: Partial<SnapshotTaskSummary> & { id: string }): 
     category: "general",
     title: overrides.id,
     status: "queued",
-    version: 1,
+    ownerWorkerId: null,
     createdAtMs: 1_700_000_000_000,
     updatedAtMs: 1_700_000_000_000,
     finishedAtMs: null,
-    currentDelivery: null,
+    claimedWorkerId: null,
+    slotId: null,
+    executorKind: null,
+    cancelState: null,
+    progress: null,
+    activityCount: 0,
     subtree: { total: 1, held: 0, queued: 1, dispatched: 0, finished: 0, cancelled: 0 },
     ...overrides,
   };
@@ -79,11 +84,13 @@ function workerRecord(): WorkerRecord {
     revoked: false,
     approval: "approved",
     permissionTier: "worker",
-    connectionEpoch: 2,
+    name: null,
+    roles: [],
+    slots: 2,
+    capabilities: ["docker"],
+    executorKinds: ["claude"],
+    unknownCapabilities: [],
     lastSeenAtMs: Date.now(),
-    activeDeliveries: 0,
-    host: null,
-    configurationPending: false,
   };
 }
 
@@ -106,14 +113,24 @@ function taskRecord(summary: SnapshotTaskSummary): TaskRecord {
     rootTaskId: summary.rootTaskId,
     depth: summary.depth,
     status: summary.status,
-    version: summary.version,
+    ownerWorkerId: summary.ownerWorkerId,
     createdAtMs: summary.createdAtMs,
     updatedAtMs: summary.updatedAtMs,
     finishedAtMs: summary.finishedAtMs,
-    currentDelivery: summary.currentDelivery,
+    claimedWorkerId: summary.claimedWorkerId,
+    slotId: summary.slotId,
+    executorKind: summary.executorKind,
+    claimedAtMs: null,
+    cancelState: summary.cancelState,
+    cancelReason: null,
+    progress: summary.progress,
     blockedBy: summary.blockedBy,
     resultMarkdown: null,
+    resultSha256: null,
     resultRecordedAtMs: null,
+    harnessSummary: null,
+    activityCount: summary.activityCount,
+    run: null,
     subtree: summary.subtree,
     task: {
       clientRef: null,
@@ -185,12 +202,18 @@ beforeEach(() => {
       return jsonResponse(snapshot());
     }
     if (path.startsWith("/v1/settings/security-trust")) {
-      return jsonResponse({ requireWorkerApproval: true, requireConfigurationApply: true });
+      return jsonResponse({ requireWorkerApproval: true });
+    }
+    if (path.startsWith("/v1/capabilities")) {
+      return jsonResponse([]);
     }
     if (path.startsWith("/v1/workers")) {
       return jsonResponse({ workers: [workerRecord()] });
     }
     const [pathname] = path.split("?");
+    if (/^\/v1\/tasks\/[^/]+\/activity$/.test(pathname)) {
+      return jsonResponse({ taskId: "t1", items: [], nextAfter: null, hasMore: false });
+    }
     const match = /^\/v1\/tasks\/([^/]+)(\/tree)?$/.exec(pathname);
     const id = match === null ? "t1" : decodeURIComponent(match[1]);
     const summary = snapshot().tasks.find((task) => task.id === id);
@@ -198,7 +221,7 @@ beforeEach(() => {
       return jsonResponse({ error: "NotFound", message: "Not found." }, 404);
     }
     if (match !== null && match[2] !== undefined) {
-      return jsonResponse({ rootTaskId: summary.rootTaskId, tasks: [taskRecord(summary)], related: [], truncated: false });
+      return jsonResponse({ rootTaskId: summary.rootTaskId, tasks: [taskRecord(summary)], related: [], relatedTruncated: false, truncated: false });
     }
     return jsonResponse({ task: taskRecord(summary), summary: null, related: [] });
   });

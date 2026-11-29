@@ -9,6 +9,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { HubClient } from "../../api/client";
 import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse } from "../../api/types";
 import { TaskDetailPanel } from "../../components/TaskDetailPanel";
 import type { TaskDetailPanelProps } from "../../components/TaskDetailPanel";
@@ -19,14 +20,24 @@ function record(id: string, title = id): TaskRecord {
     rootTaskId: id,
     depth: 1,
     status: "queued",
-    version: 2,
+    ownerWorkerId: null,
     createdAtMs: 1_700_000_000_000,
     updatedAtMs: 1_700_000_000_100,
     finishedAtMs: null,
-    currentDelivery: null,
+    claimedWorkerId: null,
+    slotId: null,
+    executorKind: null,
+    claimedAtMs: null,
+    cancelState: null,
+    cancelReason: null,
+    progress: null,
     blockedBy: [],
     resultMarkdown: null,
+    resultSha256: null,
     resultRecordedAtMs: null,
+    harnessSummary: null,
+    activityCount: 0,
+    run: null,
     subtree: { total: 1, held: 0, queued: 1, dispatched: 0, finished: 0, cancelled: 0 },
     task: {
       clientRef: null,
@@ -59,14 +70,22 @@ function summary(task: TaskRecord): SnapshotTaskSummary {
     category: task.task.category,
     title: task.task.title,
     status: task.status,
-    version: task.version,
+    ownerWorkerId: task.ownerWorkerId,
     createdAtMs: task.createdAtMs,
     updatedAtMs: task.updatedAtMs,
     finishedAtMs: task.finishedAtMs,
-    currentDelivery: task.currentDelivery,
+    claimedWorkerId: task.claimedWorkerId,
+    slotId: task.slotId,
+    executorKind: task.executorKind,
+    cancelState: task.cancelState,
+    progress: task.progress,
+    activityCount: task.activityCount,
     subtree: task.subtree,
   };
 }
+
+/** A session client that never receives a request in these panel tests. */
+const idleClientRef = { current: null as HubClient | null };
 
 function props(overrides: Partial<TaskDetailPanelProps> = {}): TaskDetailPanelProps {
   return {
@@ -81,6 +100,7 @@ function props(overrides: Partial<TaskDetailPanelProps> = {}): TaskDetailPanelPr
     onCopyText: vi.fn(),
     onRetry: vi.fn(),
     onDismissError: vi.fn(),
+    clientRef: idleClientRef,
     ...overrides,
   };
 }
@@ -140,12 +160,12 @@ describe("TaskDetailPanel", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it("switches between the four tabs and exposes the selected panel", () => {
+  it("switches between the five tabs and exposes the selected panel", () => {
     const task = record("leaf", "Run tests");
     render(<TaskDetailPanel {...loaded(task)} />);
 
     const tabs = within(screen.getByRole("tablist", { name: /task detail sections/i }));
-    expect(tabs.getAllByRole("tab")).toHaveLength(4);
+    expect(tabs.getAllByRole("tab")).toHaveLength(5);
     expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -163,8 +183,11 @@ describe("TaskDetailPanel", () => {
     expect(screen.getByRole("heading", { name: "Source Task" })).toBeInTheDocument();
     expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", "detail-tab-tree");
 
-    fireEvent.click(screen.getByRole("tab", { name: "Delivery" }));
-    expect(screen.getByRole("heading", { name: "Current Delivery" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Claim & Run" }));
+    expect(screen.getByRole("heading", { name: "Claim" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
+    expect(screen.getByRole("heading", { name: "Activity" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
     expect(screen.getByRole("heading", { name: "Task JSON" })).toBeInTheDocument();
@@ -191,9 +214,9 @@ describe("TaskDetailPanel", () => {
     const task = record("leaf", "Run tests");
     const { rerender } = render(<TaskDetailPanel {...loaded(task)} />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Delivery" }));
-    rerender(<TaskDetailPanel {...loaded({ ...task, version: 5 })} />);
-    expect(screen.getByRole("tab", { name: "Delivery" })).toHaveAttribute(
+    fireEvent.click(screen.getByRole("tab", { name: "Claim & Run" }));
+    rerender(<TaskDetailPanel {...loaded({ ...task, updatedAtMs: task.updatedAtMs + 500 })} />);
+    expect(screen.getByRole("tab", { name: "Claim & Run" })).toHaveAttribute(
       "aria-selected",
       "true",
     );

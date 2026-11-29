@@ -7,13 +7,12 @@ import type {
   WorkerRecord,
 } from "../../api/types";
 
-/** The Hub's default Security & Trust policies: both gates on. */
+/** The Hub's default Security & Trust policy: Worker approval on. */
 export function trustSettings(
   overrides: Partial<SecurityTrustSettings> = {},
 ): SecurityTrustSettings {
   return {
     requireWorkerApproval: true,
-    requireConfigurationApply: true,
     ...overrides,
   };
 }
@@ -32,17 +31,22 @@ export function taskSummary(
     category: "general",
     title: overrides.id,
     status: "held",
-    version: 1,
+    ownerWorkerId: null,
     createdAtMs: 1_700_000_000_000,
     updatedAtMs: 1_700_000_000_000,
     finishedAtMs: null,
-    currentDelivery: null,
+    claimedWorkerId: null,
+    slotId: null,
+    executorKind: null,
+    cancelState: null,
+    progress: null,
+    activityCount: 0,
     subtree: { total: 1, held: 1, queued: 0, dispatched: 0, finished: 0, cancelled: 0 },
     ...overrides,
   };
 }
 
-/** One approved, enrolled Worker whose Slot capacity is unknown (`null`, never `0`). */
+/** One approved, enrolled Worker with a flat reported inventory. */
 export function workerRecord(overrides: Partial<WorkerRecord> = {}): WorkerRecord {
   return {
     workerId: "wkr_00000000000a",
@@ -50,38 +54,24 @@ export function workerRecord(overrides: Partial<WorkerRecord> = {}): WorkerRecor
     revoked: false,
     approval: "approved",
     permissionTier: "worker",
-    connectionEpoch: 4,
+    name: null,
+    roles: [],
+    slots: 2,
+    capabilities: ["docker"],
+    executorKinds: ["claude"],
+    unknownCapabilities: [],
     lastSeenAtMs: Date.now(),
-    activeDeliveries: 1,
-    host: { os: "darwin", arch: "arm64", deploymentMode: "native" },
-    configurationPending: false,
     ...overrides,
   };
 }
 
-/** A Worker Detail for one Worker, carrying the revision/config fields the Snapshot lacks. */
+/** A Worker Detail for one Worker: the stored view plus claimable Task IDs. */
 export function workerDetail(
   record: WorkerRecord = workerRecord(),
   overrides: Partial<WorkerDetail> = {},
 ): WorkerDetail {
-  const slots = [
-    {
-      slotId: "mac-default",
-      enabled: true,
-      // Unknown capacity: must render `—`, never `0`.
-      advisoryCapacity: null,
-      roles: ["coding"],
-      capabilities: [{ name: "rust", state: "available" as const }],
-      executors: [{ id: "claude-code", kind: "claude" as const }],
-    },
-  ];
   return {
     worker: record,
-    reportedRevision: 2,
-    appliedRevision: 2,
-    appliedConfig: { slots },
-    // The same body the applied side holds, so there is nothing pending by default.
-    reportedConfig: { slots },
     claimableTaskIds: [],
     ...overrides,
   };
@@ -94,14 +84,24 @@ export function taskRecord(summary: SnapshotTaskSummary): TaskRecord {
     rootTaskId: summary.rootTaskId,
     depth: summary.depth,
     status: summary.status,
-    version: summary.version,
+    ownerWorkerId: summary.ownerWorkerId,
     createdAtMs: summary.createdAtMs,
     updatedAtMs: summary.updatedAtMs,
     finishedAtMs: summary.finishedAtMs,
-    currentDelivery: summary.currentDelivery,
+    claimedWorkerId: summary.claimedWorkerId,
+    slotId: summary.slotId,
+    executorKind: summary.executorKind,
+    claimedAtMs: null,
+    cancelState: summary.cancelState,
+    cancelReason: null,
+    progress: summary.progress,
     blockedBy: summary.blockedBy,
     resultMarkdown: null,
+    resultSha256: null,
     resultRecordedAtMs: null,
+    harnessSummary: null,
+    activityCount: summary.activityCount,
+    run: null,
     subtree: summary.subtree,
     task: {
       clientRef: null,
@@ -129,7 +129,6 @@ export function buildSnapshot(): GlobalSnapshot {
       id: "t1",
       title: "Ship release",
       status: "finished",
-      version: 3,
       subtree: { total: 1, held: 0, queued: 0, dispatched: 0, finished: 1, cancelled: 0 },
     }),
     taskSummary({ id: "t2", title: "Draft notes", status: "held" }),
@@ -144,6 +143,9 @@ export function buildSnapshot(): GlobalSnapshot {
       id: "t4",
       title: "Publish",
       status: "dispatched",
+      claimedWorkerId: "wkr_00000000000a",
+      slotId: "slot-1",
+      executorKind: "claude",
       subtree: { total: 1, held: 0, queued: 0, dispatched: 1, finished: 0, cancelled: 0 },
     }),
     taskSummary({

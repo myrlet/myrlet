@@ -1,7 +1,7 @@
 /**
- * Worker trust in the Web UI: a pending Worker cannot schedule, a changed report
- * stays under review until the exact revision is applied, and the Security &
- * Trust settings change one policy without touching the other.
+ * Worker trust and attributes in the Web UI: a pending Worker cannot schedule, the
+ * single Security & Trust policy toggles, and an Admin edits a Worker's display
+ * name, roles, and permission tier through `PATCH /v1/workers/{id}`.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -9,11 +9,7 @@ import "@testing-library/jest-dom/vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type {
-  GlobalSnapshot,
-  WorkerRecord,
-  WorkerSchedulingConfig,
-} from "../../api/types";
+import type { GlobalSnapshot, WorkerRecord } from "../../api/types";
 import { taskSummary } from "../support/fixtures";
 import { idleEventStream, jsonResponse, stubFetch } from "../support/hub";
 import {
@@ -23,19 +19,6 @@ import {
   resetWorkspaceTest,
 } from "../support/workspace";
 
-const SLOT = (capability: string) => ({
-  slotId: "mac-default",
-  enabled: true,
-  advisoryCapacity: null,
-  roles: ["coding"],
-  capabilities: [{ name: capability, state: "available" as const }],
-  executors: [{ id: "claude-code", kind: "claude" as const }],
-});
-
-function appliedConfig(capability: string): WorkerSchedulingConfig {
-  return { slots: [SLOT(capability)] };
-}
-
 function pendingWorker(): WorkerRecord {
   return {
     workerId: "wkr_00000000000a",
@@ -43,20 +26,13 @@ function pendingWorker(): WorkerRecord {
     revoked: false,
     approval: "pending",
     permissionTier: "worker",
-    connectionEpoch: 4,
+    name: null,
+    roles: [],
+    slots: 2,
+    capabilities: ["docker", "gpu"],
+    executorKinds: ["claude", "codex"],
+    unknownCapabilities: ["gpu"],
     lastSeenAtMs: Date.now(),
-    activeDeliveries: 0,
-    host: { os: "darwin", arch: "arm64", deploymentMode: "native" },
-    configurationPending: true,
-  };
-}
-
-function reviewWorker(): WorkerRecord {
-  return {
-    ...pendingWorker(),
-    approval: "approved",
-    permissionTier: "worker",
-    configurationPending: true,
   };
 }
 
@@ -80,23 +56,14 @@ async function openWorkers(): Promise<HTMLElement> {
 beforeEach(installWorkspaceHub);
 afterEach(resetWorkspaceTest);
 
-describe("Worker trust", () => {
+describe("Worker trust and attributes", () => {
   let worker: WorkerRecord;
-  let reported: WorkerSchedulingConfig | null;
-  // The Detail-only fields the Snapshot does not carry.
-  let detailReportedRevision: number | null;
-  let detailAppliedRevision: number | null;
-  let detailAppliedConfig: WorkerSchedulingConfig | null;
-  let policies: { requireWorkerApproval: boolean; requireConfigurationApply: boolean };
+  let policies: { requireWorkerApproval: boolean };
   let calls: { method: string; path: string; body: unknown }[];
 
   beforeEach(() => {
     worker = pendingWorker();
-    reported = null;
-    detailReportedRevision = 1;
-    detailAppliedRevision = null;
-    detailAppliedConfig = null;
-    policies = { requireWorkerApproval: true, requireConfigurationApply: true };
+    policies = { requireWorkerApproval: true };
     calls = [];
     stubFetch((url, init) => {
       const path = url.replace(/^https?:\/\/[^/]+/, "");
@@ -111,28 +78,21 @@ describe("Worker trust", () => {
         }
         return jsonResponse(policies);
       }
-      if (path.endsWith("/config/apply") && method === "POST") {
-        detailAppliedRevision = body.revision;
-        detailAppliedConfig = reported;
-        worker = {
-          ...worker,
-          configurationPending: detailReportedRevision !== detailAppliedRevision,
-        };
-        return jsonResponse({ appliedRevision: body.revision });
+      if (path.startsWith("/v1/capabilities")) {
+        return jsonResponse([
+          { name: "docker", description: "Docker is available", createdAtMs: 1 },
+        ]);
       }
       if (path.endsWith("/approve") && method === "POST") {
         worker = { ...worker, approval: "approved" };
         return new Response(null, { status: 204 });
       }
+      if (/^\/v1\/workers\/[^/]+$/.test(path) && method === "PATCH") {
+        worker = { ...worker, ...body };
+        return jsonResponse(worker);
+      }
       if (path.startsWith("/v1/workers/")) {
-        return jsonResponse({
-          worker,
-          reportedRevision: detailReportedRevision,
-          appliedRevision: detailAppliedRevision,
-          appliedConfig: detailAppliedConfig,
-          reportedConfig: reported,
-          claimableTaskIds: [],
-        });
+        return jsonResponse({ worker, claimableTaskIds: [] });
       }
       if (path.startsWith("/v1/workers")) {
         return jsonResponse({ workers: [worker] });
@@ -161,35 +121,60 @@ describe("Worker trust", () => {
     );
   });
 
-  it("applies exactly the revision under review after the Admin inspects it", async () => {
-    worker = reviewWorker();
-    detailReportedRevision = 3;
-    detailAppliedRevision = 2;
-    detailAppliedConfig = appliedConfig("rust");
-    reported = appliedConfig("gpu");
+  it("shows Flat inventory and flags a capability the Hub does not list", async () => {
+    await connectWorkspace();
+    const drawer = await openWorkers();
+    const card = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
+    expect(card).not.toBeNull();
+
+    expect(card?.querySelector('[data-inventory="slots"]')?.textContent).toMatch(
+      /2 · slot-1…slot-2/,
+    );
+    // `docker` is listed; `gpu` is reported but not listed, so it is flagged.
+    const gpu = card?.querySelector('.capability-chip[data-unknown="true"]');
+    expect(gpu?.textContent ?? "").toMatch(/gpu/);
+    expect(gpu?.textContent ?? "").toMatch(/unknown/i);
+    expect(card?.querySelector(".capability-chip[data-unknown='true']")?.getAttribute("title"))
+      .toMatch(/not in the Hub capability list/i);
+    // Executor kinds are shown with the first marked as the default.
+    expect(card?.textContent ?? "").toMatch(/Claude Code/);
+    expect(card?.textContent ?? "").toMatch(/default/);
+  });
+
+  it("edits a Worker's name, roles, and permission tier through PATCH", async () => {
+    worker = { ...pendingWorker(), approval: "approved" };
     await connectWorkspace();
     const drawer = await openWorkers();
 
-    const review = drawer.querySelector<HTMLElement>(".config-review");
-    expect(review).not.toBeNull();
-    // The reported side is labeled with the revision of the body it loaded.
-    await waitFor(() => expect(review?.textContent ?? "").toMatch(/Reported rev 3/));
-    expect(review?.textContent ?? "").toMatch(/Applied rev 2/);
-    await waitFor(() =>
-      expect(review?.textContent ?? "").toMatch(/changed Slot mac-default/),
-    );
-    // The report under review is loaded automatically, so Apply targets its exact revision.
-    const apply = await within(drawer).findByRole("button", { name: /apply revision 3/i });
-    fireEvent.click(apply);
-    await waitFor(() => {
-      const posted = calls.find((call) => call.path.endsWith("/config/apply"));
-      expect(posted?.body).toEqual({ revision: 3 });
+    fireEvent.click(within(drawer).getByRole("button", { name: /edit attributes/i }));
+    const form = within(drawer).getByRole("form", { name: /edit attributes/i });
+
+    fireEvent.change(within(form).getByLabelText(/display name/i), {
+      target: { value: "Builder One" },
     });
-    // The review never turns into an approval of the newer report.
-    expect(calls.some((call) => call.path.endsWith("/approve"))).toBe(false);
+    fireEvent.change(within(form).getByLabelText(/roles/i), {
+      target: { value: "coding, build" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: /^owner$/i }));
+    fireEvent.click(within(form).getByRole("button", { name: /save attributes/i }));
+
+    await waitFor(() => {
+      const patch = calls.find(
+        (call) => call.method === "PATCH" && call.path === "/v1/workers/wkr_00000000000a",
+      );
+      expect(patch?.body).toEqual({
+        name: "Builder One",
+        roles: ["coding", "build"],
+        permissionTier: "owner",
+      });
+    });
+    // The Hub echoes the stored record, so the card title becomes the display name.
+    await waitFor(() =>
+      expect(within(drawer).getByText("Builder One")).toBeInTheDocument(),
+    );
   });
 
-  it("toggles one Security & Trust policy and leaves the other stored", async () => {
+  it("toggles the one Security & Trust policy", async () => {
     await connectWorkspace();
     fireEvent.click(
       within(appBar()).getByRole("button", { name: /settings and theme/i }),
@@ -211,8 +196,9 @@ describe("Worker trust", () => {
         within(settings).getByRole("menuitemcheckbox", { name: /require worker approval/i }),
       ).toHaveAttribute("aria-checked", "false"),
     );
+    // Configuration apply is gone from the contract.
     expect(
-      within(settings).getByRole("menuitemcheckbox", { name: /require config apply/i }),
-    ).toHaveAttribute("aria-checked", "true");
+      within(settings).queryByRole("menuitemcheckbox", { name: /require config apply/i }),
+    ).toBeNull();
   });
 });

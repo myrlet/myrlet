@@ -25,6 +25,7 @@ import type {
   UpdateSecurityTrustRequest,
   WorkerRecord,
 } from "../api/types";
+import { useCapabilities } from "./useCapabilities";
 import { useTaskDetail } from "./useTaskDetail";
 import { useWorkerCommands } from "./useWorkerCommands";
 
@@ -101,6 +102,8 @@ export function useHub() {
   const [settings, setSettings] = useState<SecurityTrustSettings | null>(null);
   /** Bumped whenever Worker view data must be dropped with the session. */
   const [viewGeneration, setViewGeneration] = useState(0);
+  /** Bumped when a `capability.changed` hint asks for a fresh list read. */
+  const [capabilityRevision, setCapabilityRevision] = useState(0);
 
   const clientRef = useRef<HubClient | null>(null);
   const streamRef = useRef<AbortController | null>(null);
@@ -122,6 +125,7 @@ export function useHub() {
     setEventCursor(0);
     setLastSyncedAtMs(null);
     setSettings(null);
+    setCapabilityRevision(0);
     // Worker commands watch this to drop a stale enrollment code and its owner.
     setViewGeneration((generation) => generation + 1);
   }, []);
@@ -228,6 +232,12 @@ export function useHub() {
       if (envelope.seq > cursorRef.current) {
         cursorRef.current = envelope.seq;
         setEventCursor(envelope.seq);
+      }
+
+      // A capability change only invalidates the list; re-read it rather than
+      // trusting the payload. Everything else refreshes the Snapshot below.
+      if (envelope.kind === "capability.changed") {
+        setCapabilityRevision((revision) => revision + 1);
       }
 
       // The frame is an invalidation hint: cursor tracking and the debounced
@@ -409,7 +419,7 @@ export function useHub() {
     rotateWorker,
     revokeWorker,
     approveWorker,
-    applyWorkerConfig,
+    updateWorker,
     fetchWorkerDetail,
     enrollmentCode,
     issuingCode,
@@ -418,6 +428,13 @@ export function useHub() {
     viewGeneration,
     mutate,
     failSession,
+  });
+
+  const capabilities = useCapabilities({
+    clientRef,
+    viewGeneration,
+    failSession,
+    revision: capabilityRevision,
   });
 
   /** Merge a Security & Trust patch; the Hub echoes the stored pair. */
@@ -464,6 +481,9 @@ export function useHub() {
     connect,
     disconnect,
 
+    /** The live session client, read-only for callers that page their own data. */
+    clientRef,
+
     snapshot,
     tasks,
     workers,
@@ -479,8 +499,9 @@ export function useHub() {
     rotateWorker,
     revokeWorker,
     approveWorker,
-    applyWorkerConfig,
+    updateWorker,
     fetchWorkerDetail,
+    capabilities,
     settings,
     updateSecurityTrust,
   };

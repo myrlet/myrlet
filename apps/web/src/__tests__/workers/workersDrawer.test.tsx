@@ -25,11 +25,13 @@ function worker(overrides: Partial<WorkerRecord> = {}): WorkerRecord {
     revoked: false,
     approval: "approved",
     permissionTier: "worker",
-    connectionEpoch: 4,
+    name: null,
+    roles: [],
+    slots: 2,
+    capabilities: ["docker"],
+    executorKinds: ["claude"],
+    unknownCapabilities: [],
     lastSeenAtMs: 1_700_000_000_000,
-    activeDeliveries: 1,
-    host: { os: "darwin", arch: "arm64", deploymentMode: "native" },
-    configurationPending: false,
     ...overrides,
   };
 }
@@ -87,10 +89,6 @@ function Harness({
           onlineWorkerCount={workers.filter((record) => record.online).length}
           baseUrl=""
           workers={workers}
-          refreshTick={0}
-          fetchWorkerDetail={async () => {
-            throw new Error("detail is not read in these focus tests");
-          }}
           issued={null}
           busy={false}
           onRefresh={() => undefined}
@@ -102,7 +100,6 @@ function Harness({
             onCreateEnrollmentCode ?? (async () => undefined)
           }
           onApproveWorker={async () => undefined}
-          onApplyWorkerConfig={async () => undefined}
           onOpenPairing={() => undefined}
           onRotateWorker={
             onRotateWorker ??
@@ -113,6 +110,9 @@ function Harness({
             }))
           }
           onRevokeWorker={onRevokeWorker ?? (async () => undefined)}
+          onUpdateWorker={async (_workerId, request) =>
+            worker({ name: request.name ?? null, roles: request.roles ?? [] })
+          }
           onCopyText={() => undefined}
         />
       ) : null}

@@ -3,12 +3,11 @@
  *
  * Three bands, top to bottom: a one-step pairing card that issues a single-use
  * enrollment code and a copy-ready `worker pair` command, a KPI strip, and the
- * enrolled Worker cards with their Slots.
+ * enrolled Worker cards with their flat reported inventory.
  *
  * Trust is explicit. A pending Worker can connect but never claims until an
- * Admin approves it; a changed scheduling report stays under review until an
- * Admin applies the exact revision they saw. Inventory is shown verbatim:
- * advisory capacity of `null` is unknown and renders as `—`, never `0`.
+ * Admin approves it. The Hub schedules against the latest reported inventory, so
+ * the cards show it verbatim; a capability the Hub does not list is flagged.
  */
 
 import { useMemo, useState } from "react";
@@ -17,8 +16,8 @@ import type {
   CreateEnrollmentCodeRequest,
   CreateEnrollmentCodeResponse,
   RotateWorkerResponse,
-  WorkerDetail,
   WorkerRecord,
+  WorkerUpdateRequest,
 } from "../api/types";
 import { PairingCard } from "./workers/PairingCard";
 import { WorkerCard } from "./workers/WorkerCard";
@@ -34,19 +33,18 @@ import type { WorkerFilter } from "./workers/workerFilters";
 export interface WorkersViewProps {
   readonly baseUrl: string;
   readonly workers: readonly WorkerRecord[];
-  /** Read one Worker's detail; revision and report come from that single response. */
-  readonly fetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
-  /** Bumped by an explicit Refresh so each card reloads its displayed Detail. */
-  readonly refreshTick: number;
   readonly issued: CreateEnrollmentCodeResponse | null;
   readonly busy: boolean;
   readonly onCreateEnrollmentCode: (
     request: CreateEnrollmentCodeRequest,
   ) => Promise<void>;
   readonly onApproveWorker: (workerId: string) => Promise<void>;
-  readonly onApplyWorkerConfig: (workerId: string, revision: number) => Promise<void>;
   readonly onRotateWorker: (workerId: string) => Promise<RotateWorkerResponse>;
   readonly onRevokeWorker: (workerId: string) => Promise<void>;
+  readonly onUpdateWorker: (
+    workerId: string,
+    request: WorkerUpdateRequest,
+  ) => Promise<WorkerRecord>;
   readonly onOpenPairing: () => void;
   readonly onCopyText: (label: string, text: string) => void;
 }
@@ -55,13 +53,11 @@ export function WorkersView(props: WorkersViewProps) {
   const {
     baseUrl,
     workers,
-    fetchWorkerDetail,
-    refreshTick,
     onCreateEnrollmentCode,
     onApproveWorker,
-    onApplyWorkerConfig,
     onRotateWorker,
     onRevokeWorker,
+    onUpdateWorker,
     onOpenPairing,
     onCopyText,
   } = props;
@@ -149,12 +145,10 @@ export function WorkersView(props: WorkersViewProps) {
               <WorkerCard
                 key={worker.workerId}
                 worker={worker}
-                fetchWorkerDetail={fetchWorkerDetail}
-                refreshTick={refreshTick}
                 onApproveWorker={onApproveWorker}
-                onApplyWorkerConfig={onApplyWorkerConfig}
                 onRotateWorker={onRotateWorker}
                 onRevokeWorker={onRevokeWorker}
+                onUpdateWorker={onUpdateWorker}
                 onOpenPairing={onOpenPairing}
                 onCopyText={onCopyText}
               />

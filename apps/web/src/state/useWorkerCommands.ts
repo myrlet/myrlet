@@ -3,9 +3,7 @@
  *
  * These are ordinary Admin mutations: each one runs on the live session client, asks
  * the session to refresh the Snapshot, and surfaces its error so a dialog can show it
- * inline. The enrollment code is the one piece of Worker state this hook owns; the
- * reviewed scheduling report lives with `useWorkerConfigReview`, so a report body and
- * its revision are never split across hooks.
+ * inline. The enrollment code is the one piece of Worker state this hook owns.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -17,6 +15,8 @@ import type {
   CreateEnrollmentCodeResponse,
   RotateWorkerResponse,
   WorkerDetail,
+  WorkerRecord,
+  WorkerUpdateRequest,
 } from "../api/types";
 
 export interface WorkerCommands {
@@ -27,11 +27,12 @@ export interface WorkerCommands {
   readonly rotateWorker: (workerId: string) => Promise<RotateWorkerResponse>;
   readonly revokeWorker: (workerId: string) => Promise<void>;
   readonly approveWorker: (workerId: string) => Promise<void>;
-  readonly applyWorkerConfig: (workerId: string, revision: number) => Promise<void>;
-  /**
-   * One Worker's detail. Its `reportedRevision` and `reportedConfig` come from the same
-   * response, so a review can never pair an older revision with a newer body.
-   */
+  /** Set any present permission tier, display name, or roles. */
+  readonly updateWorker: (
+    workerId: string,
+    request: WorkerUpdateRequest,
+  ) => Promise<WorkerRecord>;
+  /** One Worker's detail: its stored attributes, inventory, and claimable Tasks. */
   readonly fetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
   /** The current one-time enrollment code, or `null` once it is spent or expired. */
   readonly enrollmentCode: CreateEnrollmentCodeResponse | null;
@@ -127,15 +128,14 @@ export function useWorkerCommands({
     [mutate],
   );
 
-  /** Apply exactly the revision the Admin reviewed, then refresh both sides. */
-  const applyWorkerConfig = useCallback(
-    async (workerId: string, revision: number): Promise<void> => {
-      await mutate((client) => client.applyWorkerConfig(workerId, revision));
-    },
+  /** Persist any present Worker attributes, then refresh both sides. */
+  const updateWorker = useCallback(
+    (workerId: string, request: WorkerUpdateRequest) =>
+      mutate((client) => client.updateWorker(workerId, request)),
     [mutate],
   );
 
-  /** Read one Worker's detail; the report and its revision are one response. */
+  /** Read one Worker's detail. */
   const fetchWorkerDetail = useCallback(
     async (workerId: string): Promise<WorkerDetail> => {
       const client = getClient();
@@ -156,7 +156,7 @@ export function useWorkerCommands({
     rotateWorker,
     revokeWorker,
     approveWorker,
-    applyWorkerConfig,
+    updateWorker,
     fetchWorkerDetail,
     enrollmentCode,
     issuingCode,

@@ -1,17 +1,16 @@
 /**
  * Single source of truth for human-facing facts.
  *
- * Every view renders Task status, Delivery milestones, capacity, and time
- * through these helpers so wording and provenance stay truthful and identical
- * everywhere. Notably `finished` reads "Handling ended" — never "Completed",
- * "Succeeded", or a green checkmark. Pure Task Tree projection lives in
- * `model/taskTree.ts`.
+ * Every view renders Task status, cancellation, time, and counts through these
+ * helpers so wording and provenance stay truthful and identical everywhere.
+ * Notably `finished` reads "Handling ended" — never "Completed", "Succeeded",
+ * or a green checkmark. Pure Task Tree projection lives in `model/taskTree.ts`.
  */
 
 import type {
+  ActivityStatus,
   CancelState,
-  CapabilityState,
-  DeliveryStatus,
+  ExecutorKind,
   TaskStatus,
 } from "./api/types";
 
@@ -90,14 +89,8 @@ export const TASK_STATUSES: readonly TaskStatus[] = [
 ];
 
 /* --------------------------------------------------------------------- */
-/* Delivery, cancel, rejection, capability labels                         */
+/* Claim, cancel, executor, and activity labels                           */
 /* --------------------------------------------------------------------- */
-
-export const DELIVERY_STATUS_LABELS: Readonly<Record<DeliveryStatus, string>> = {
-  accepted: "Claimed",
-  finished: "Handling ended",
-  cancelled: "Cancelled",
-};
 
 export const CANCEL_STATE_LABELS: Readonly<Record<CancelState, string>> = {
   confirmed: "Cancel confirmed",
@@ -106,22 +99,22 @@ export const CANCEL_STATE_LABELS: Readonly<Record<CancelState, string>> = {
   unsupported: "Cancel unsupported",
 };
 
-export const CAPABILITY_STATE_LABELS: Readonly<Record<CapabilityState, string>> = {
-  available: "Available",
-  degraded: "Degraded",
-  unavailable: "Unavailable",
+export const EXECUTOR_KIND_LABELS: Readonly<Record<ExecutorKind, string>> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  pi: "Pi",
+  process: "Process",
+};
+
+export const ACTIVITY_STATUS_LABELS: Readonly<Record<ActivityStatus, string>> = {
+  running: "Running",
+  completed: "Completed",
+  unknown: "Unknown",
 };
 
 /* --------------------------------------------------------------------- */
 /* Value formatting                                                       */
 /* --------------------------------------------------------------------- */
-
-/**
- * Advisory Slot capacity. Missing capacity is unknown (`null`), never `0`.
- */
-export function formatCapacity(cap: number | null | undefined): string {
-  return cap == null ? "—" : String(cap);
-}
 
 function pad2(value: number): string {
   return String(value).padStart(2, "0");
@@ -174,6 +167,47 @@ export function formatCount(value: number): string {
     return "—";
   }
   return new Intl.NumberFormat("en-US").format(value);
+}
+
+/**
+ * Run duration from the Harness process's own `startedAtMs` / `endedAtMs`.
+ * Both facts must exist; an unfinished run states `—`, never an estimate.
+ */
+export function formatDuration(
+  startedAtMs: number | null | undefined,
+  endedAtMs: number | null | undefined,
+): string {
+  if (
+    startedAtMs == null ||
+    endedAtMs == null ||
+    !Number.isFinite(startedAtMs) ||
+    !Number.isFinite(endedAtMs)
+  ) {
+    return "—";
+  }
+  const totalSeconds = Math.max(0, Math.round((endedAtMs - startedAtMs) / 1_000));
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
+  }
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) {
+    return seconds === 0 ? `${minutes}m` : `${minutes}m ${seconds}s`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return remainder === 0 ? `${hours}h` : `${hours}h ${remainder}m`;
+}
+
+/**
+ * A capability the Worker reports that is not in the Hub list. Such a name can
+ * never match a Task requirement, so it stays visibly flagged.
+ */
+export function isUnknownCapability(
+  name: string,
+  unknownCapabilities: readonly string[] | undefined,
+): boolean {
+  return unknownCapabilities?.includes(name) ?? false;
 }
 
 /** Copy-ready Worker pairing command. */

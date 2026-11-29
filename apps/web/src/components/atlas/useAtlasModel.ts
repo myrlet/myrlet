@@ -1,6 +1,6 @@
 /**
  * Board derived data: layout, per-card positions, relationship edges, and the
- * Worker lookup for current Deliveries.
+ * Worker lookup for Task claims.
  *
  * Every value is memoized from `tasks`, `workers`, and the persisted offsets, so
  * pan/zoom and hover changes never rebuild the deterministic layout.

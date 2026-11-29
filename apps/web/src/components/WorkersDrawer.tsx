@@ -21,15 +21,13 @@ type WorkersSurfaceProps = Pick<
   WorkersViewProps,
   | "baseUrl"
   | "workers"
-  | "fetchWorkerDetail"
-  | "refreshTick"
   | "issued"
   | "busy"
   | "onCreateEnrollmentCode"
   | "onApproveWorker"
-  | "onApplyWorkerConfig"
   | "onRotateWorker"
   | "onRevokeWorker"
+  | "onUpdateWorker"
   | "onOpenPairing"
   | "onCopyText"
 >;
@@ -47,17 +45,15 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
     onlineWorkerCount,
     baseUrl,
     workers,
-    fetchWorkerDetail,
-    refreshTick,
     issued,
     busy,
     onRefresh,
     onClose,
     onCreateEnrollmentCode,
     onApproveWorker,
-    onApplyWorkerConfig,
     onRotateWorker,
     onRevokeWorker,
+    onUpdateWorker,
     onOpenPairing,
     onCopyText,
     returnFocusRef,
@@ -111,13 +107,11 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
             busy={busy}
             baseUrl={baseUrl}
             workers={workers}
-            fetchWorkerDetail={fetchWorkerDetail}
-            refreshTick={refreshTick}
             onCreateEnrollmentCode={onCreateEnrollmentCode}
             onApproveWorker={onApproveWorker}
-            onApplyWorkerConfig={onApplyWorkerConfig}
             onRotateWorker={onRotateWorker}
             onRevokeWorker={onRevokeWorker}
+            onUpdateWorker={onUpdateWorker}
             onOpenPairing={onOpenPairing}
             onCopyText={onCopyText}
           />

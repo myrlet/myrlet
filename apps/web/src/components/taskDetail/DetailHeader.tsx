@@ -82,7 +82,6 @@ export interface PendingDetailHeaderProps {
   readonly title: string;
   readonly status: TaskStatus | null;
   readonly taskId: string;
-  readonly version: number | null;
   /** A first read is in flight. */
   readonly loading: boolean;
   readonly onClose: () => void;
@@ -96,7 +95,6 @@ export function PendingDetailHeader({
   title,
   status,
   taskId,
-  version,
   loading,
   onClose,
 }: PendingDetailHeaderProps) {
@@ -112,14 +110,6 @@ export function PendingDetailHeader({
           <span className="detail-id-short mono" title={taskId}>
             {middleTruncateId(taskId)}
           </span>
-          {version === null ? null : (
-            <span
-              className="detail-version-pill mono"
-              title="Task version (optimistic concurrency)"
-            >
-              v{version}
-            </span>
-          )}
           {loading ? (
             <span className="detail-refreshing" role="status">
               Loading…
@@ -146,7 +136,7 @@ export function LoadedDetailHeader({
   task, tree, loading, copyId, onSelectTask, onClose,
 }: LoadedDetailHeaderProps) {
   const ancestry = useMemo(() => buildAncestry(task, tree), [task, tree]);
-  const { id: taskId, status, version } = task;
+  const { id: taskId, status } = task;
   return (
     <header className="detail-header">
       <div className="detail-heading">
@@ -168,9 +158,6 @@ export function LoadedDetailHeader({
           >
             <Copy size={12} aria-hidden="true" />
           </button>
-          <span className="detail-version-pill mono" title="Task version (optimistic concurrency)">
-            v{version}
-          </span>
           {loading ? <span className="detail-refreshing">Refreshing…</span> : null}
         </div>
       </div>
