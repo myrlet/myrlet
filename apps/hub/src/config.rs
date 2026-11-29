@@ -1,7 +1,8 @@
-//! Hub configuration: `MYRLET_HOME`, the optional `hub/hub.yaml`, and env overrides.
+//! Hub configuration: `MYRLET_HOME`, the optional `hub/hub.yaml`, and the Admin token.
 //!
-//! Only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs` are configurable; every other
-//! bound is a fixed constant from `configuration.md#fixed-constants`.
+//! Only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs` are configurable, and they come
+//! from `hub/hub.yaml` alone; every other bound is a fixed constant from
+//! `configuration.md#fixed-constants`. Environment variables never override the file.
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -23,9 +24,9 @@ pub(crate) const HEARTBEAT_INTERVAL_MS: u64 = 5_000;
 pub(crate) const LEASE_TTL_MS: u64 = 15_000;
 
 const ENV_ADMIN_TOKEN: &str = "MYRLET_ADMIN_TOKEN";
-const ENV_BIND: &str = "MYRLET_HUB_BIND";
-const ENV_SHUTDOWN_TIMEOUT_MS: &str = "MYRLET_HUB_SHUTDOWN_TIMEOUT_MS";
-const ENV_UI: &str = "MYRLET_HUB_UI";
+
+/// Stored free text; an absent value reads as `None`.
+type Text = String;
 
 #[derive(Clone)]
 pub struct HubConfig {
@@ -52,13 +53,13 @@ impl std::fmt::Debug for HubConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FileConfig {
-    bind_addr: Option<String>,
+    bind_addr: Option<Text>,
     shutdown_timeout_ms: Option<u64>,
     ui_enabled: Option<bool>,
 }
 
 impl HubConfig {
-    /// Resolve the environment and the optional private `hub/hub.yaml` (env wins).
+    /// Resolve the environment and the optional private `hub/hub.yaml`.
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::load(None, env_var)
     }
@@ -66,28 +67,20 @@ impl HubConfig {
     /// Resolve against an explicit data root and environment lookup, for tests.
     pub fn load(
         root: Option<&Path>,
-        env: impl Fn(&str) -> Option<String>,
+        env: impl Fn(&str) -> Option<Text>,
     ) -> Result<Self, ConfigError> {
         let home = MyrletHome::resolve(root)?;
         let file = read_file_config(&home)?;
-        let bind_addr = match env(ENV_BIND).or(file.bind_addr) {
+        let bind_addr = match file.bind_addr {
             Some(raw) => parse_addr(&raw)?,
             None => parse_addr(BIND_ADDR)?,
-        };
-        let shutdown_timeout_ms = match env(ENV_SHUTDOWN_TIMEOUT_MS) {
-            Some(raw) => parse_u64(ENV_SHUTDOWN_TIMEOUT_MS, &raw)?,
-            None => file.shutdown_timeout_ms.unwrap_or(SHUTDOWN_TIMEOUT_MS),
-        };
-        let ui_enabled = match env(ENV_UI) {
-            Some(raw) => parse_bool(ENV_UI, &raw)?,
-            None => file.ui_enabled.unwrap_or(true),
         };
         Ok(Self {
             bind_addr,
             admin_token: env(ENV_ADMIN_TOKEN).ok_or(ConfigError::MissingAdminToken)?,
             home,
-            shutdown_timeout_ms,
-            ui_enabled,
+            shutdown_timeout_ms: file.shutdown_timeout_ms.unwrap_or(SHUTDOWN_TIMEOUT_MS),
+            ui_enabled: file.ui_enabled.unwrap_or(true),
         })
     }
 }
@@ -95,24 +88,6 @@ impl HubConfig {
 fn parse_addr(raw: &str) -> Result<SocketAddr, ConfigError> {
     raw.parse()
         .map_err(|_| ConfigError::InvalidBindAddr(raw.to_string()))
-}
-
-fn parse_u64(name: &str, raw: &str) -> Result<u64, ConfigError> {
-    raw.parse().map_err(|_| ConfigError::InvalidNumber {
-        name: name.to_string(),
-        value: raw.to_string(),
-    })
-}
-
-fn parse_bool(name: &str, raw: &str) -> Result<bool, ConfigError> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "true" | "1" | "yes" | "on" => Ok(true),
-        "false" | "0" | "no" | "off" => Ok(false),
-        _ => Err(ConfigError::InvalidBool {
-            name: name.to_string(),
-            value: raw.to_string(),
-        }),
-    }
 }
 
 fn read_file_config(home: &MyrletHome) -> Result<FileConfig, ConfigError> {
@@ -161,15 +136,11 @@ mod tests {
         dir
     }
 
-    fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs
+    fn load(root: &Path, pairs: &[(&str, &str)]) -> Result<HubConfig, ConfigError> {
+        let env: HashMap<String, String> = pairs
             .iter()
             .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
-            .collect()
-    }
-
-    fn load(root: &Path, pairs: &[(&str, &str)]) -> Result<HubConfig, ConfigError> {
-        let env = env(pairs);
+            .collect();
         HubConfig::load(Some(root), |name| env.get(name).cloned())
     }
 
@@ -204,9 +175,9 @@ mod tests {
         ));
     }
 
-    /// Environment variables win over the file for every overridable default.
+    /// The removed environment knobs have no effect; the file is the only override.
     #[test]
-    fn env_wins_over_file() {
+    fn env_never_overrides_the_file() {
         let home =
             write_home("bindAddr: 127.0.0.1:5150\nuiEnabled: true\nshutdownTimeoutMs: 4500\n");
         let config = load(
@@ -219,9 +190,9 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(config.bind_addr, "127.0.0.1:6160".parse().unwrap());
-        assert!(!config.ui_enabled);
-        assert_eq!(config.shutdown_timeout_ms, 9_000);
+        assert_eq!(config.bind_addr, "127.0.0.1:5150".parse().unwrap());
+        assert!(config.ui_enabled);
+        assert_eq!(config.shutdown_timeout_ms, 4_500);
     }
 
     /// With no file, the documented defaults apply.

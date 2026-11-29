@@ -1,14 +1,15 @@
 //! Durable Task rows: the shared row model, insert/transition helpers, and derived records.
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, Transaction};
 
 use myrlet_protocol::{
-    BlockingDependency, TaskDefinition, TaskId, TaskRecord, TaskStatus, TaskValidationError,
+    BlockingDependency, CancelState, TaskDefinition, TaskId, TaskRecord, TaskStatus,
+    TaskValidationError, WorkerId,
 };
 
-use crate::deliveries;
 use crate::error::StoreError;
 use crate::reads;
+use crate::task_row::{load_task, TaskRow};
 
 pub const MAX_TREE_DEPTH: u8 = 5;
 
@@ -18,10 +19,7 @@ pub const EVENT_TASK_UPDATED: &str = "task.updated";
 pub const EVENT_TASK_DISPATCHED: &str = "task.dispatched";
 pub const EVENT_TASK_FINISHED: &str = "task.finished";
 pub const EVENT_TASK_CANCELLED: &str = "task.cancelled";
-
-const TASK_COLUMNS: &str =
-    "id, parent_task_id, root_task_id, depth, source_task_id, status, version, \
-     category, title, definition_json, created_at_ms, updated_at_ms, finished_at_ms";
+pub const EVENT_TASK_OWNER_CHANGED: &str = "task.owner_changed";
 
 /// Canonical wire token for a Task status.
 pub fn status_str(status: TaskStatus) -> &'static str {
@@ -34,14 +32,13 @@ pub fn status_str(status: TaskStatus) -> &'static str {
     }
 }
 
-fn parse_status(raw: &str) -> Result<TaskStatus, StoreError> {
-    match raw {
-        "held" => Ok(TaskStatus::Held),
-        "queued" => Ok(TaskStatus::Queued),
-        "dispatched" => Ok(TaskStatus::Dispatched),
-        "finished" => Ok(TaskStatus::Finished),
-        "cancelled" => Ok(TaskStatus::Cancelled),
-        other => Err(StoreError::invalid(format!("unknown task status {other}"))),
+/// Canonical wire token for a Harness cancellation answer.
+pub fn cancel_state_str(state: CancelState) -> &'static str {
+    match state {
+        CancelState::Confirmed => "confirmed",
+        CancelState::Failed => "failed",
+        CancelState::Uncertain => "uncertain",
+        CancelState::Unsupported => "unsupported",
     }
 }
 
@@ -49,130 +46,44 @@ pub fn generate_task_id() -> TaskId {
     TaskId::new(format!("task_{}", uuid::Uuid::new_v4().simple()))
 }
 
-/// Stored Task row before Delivery and subtree enrichment.
-#[derive(Debug, Clone)]
-pub struct TaskRow {
-    pub id: TaskId,
-    pub parent_task_id: Option<TaskId>,
-    pub root_task_id: TaskId,
+/// Where a new Task sits in the tree, and the status submission gives it.
+pub struct NewTask<'a> {
+    pub id: &'a TaskId,
+    pub root_task_id: &'a TaskId,
     pub depth: u8,
-    pub source_task_id: Option<TaskId>,
+    pub owner_worker_id: Option<&'a WorkerId>,
     pub status: TaskStatus,
-    pub version: u64,
-    pub category: String,
-    pub title: String,
-    pub definition_json: String,
-    pub created_at_ms: i64,
-    pub updated_at_ms: i64,
-    pub finished_at_ms: Option<i64>,
 }
 
-impl TaskRow {
-    pub fn definition(&self) -> Result<TaskDefinition, StoreError> {
-        Ok(serde_json::from_str(&self.definition_json)?)
-    }
-}
-
-type RawTask = (
-    String,
-    Option<String>,
-    String,
-    i64,
-    Option<String>,
-    String,
-    i64,
-    String,
-    String,
-    String,
-    i64,
-    i64,
-    Option<i64>,
-);
-
-fn map_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawTask> {
-    Ok((
-        row.get(0)?,
-        row.get(1)?,
-        row.get(2)?,
-        row.get(3)?,
-        row.get(4)?,
-        row.get(5)?,
-        row.get(6)?,
-        row.get(7)?,
-        row.get(8)?,
-        row.get(9)?,
-        row.get(10)?,
-        row.get(11)?,
-        row.get(12)?,
-    ))
-}
-
-fn to_task_row(raw: RawTask) -> Result<TaskRow, StoreError> {
-    Ok(TaskRow {
-        id: TaskId::new(raw.0),
-        parent_task_id: raw.1.map(TaskId::new),
-        root_task_id: TaskId::new(raw.2),
-        depth: u8::try_from(raw.3)
-            .map_err(|_| StoreError::invalid("stored depth is out of range"))?,
-        source_task_id: raw.4.map(TaskId::new),
-        status: parse_status(&raw.5)?,
-        version: u64::try_from(raw.6)
-            .map_err(|_| StoreError::invalid("stored version is negative"))?,
-        category: raw.7,
-        title: raw.8,
-        definition_json: raw.9,
-        created_at_ms: raw.10,
-        updated_at_ms: raw.11,
-        finished_at_ms: raw.12,
-    })
-}
-
-pub fn load_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRow, StoreError> {
-    let sql = format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = ?1");
-    let raw = conn
-        .query_row(&sql, params![task_id.as_str()], map_task)
-        .optional()?
-        .ok_or(StoreError::NotFound)?;
-    to_task_row(raw)
-}
-
-/// Newest Tasks first; the Snapshot page bound is applied by the caller.
-pub fn list_task_rows(conn: &Connection, limit: usize) -> Result<Vec<TaskRow>, StoreError> {
-    let sql =
-        format!("SELECT {TASK_COLUMNS} FROM tasks ORDER BY created_at_ms DESC, id DESC LIMIT ?1");
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![i64::try_from(limit).unwrap_or(i64::MAX)], map_task)?;
-    let mut tasks = Vec::new();
-    for row in rows {
-        tasks.push(to_task_row(row?)?);
-    }
-    Ok(tasks)
-}
-
-/// Insert one Task with the given submission status, plus its sibling dependency rows.
+/// Insert one Task with the given submission status, owner, and sibling dependencies.
 pub fn insert_task(
     tx: &Transaction<'_>,
-    id: &TaskId,
+    new: &NewTask<'_>,
     def: &TaskDefinition,
-    root_task_id: &TaskId,
-    depth: u8,
-    status: TaskStatus,
     now_ms: i64,
 ) -> Result<(), StoreError> {
+    let (id, root_task_id, depth, owner_worker_id, status) = (
+        new.id,
+        new.root_task_id,
+        new.depth,
+        new.owner_worker_id,
+        new.status,
+    );
     tx.execute(
-        "INSERT INTO tasks (id, parent_task_id, root_task_id, depth, source_task_id, status, version, \
-         category, title, definition_json, created_at_ms, updated_at_ms, finished_at_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?10, NULL)",
+        "INSERT INTO tasks (id, parent_task_id, root_task_id, depth, source_task_id, category, \
+         title, definition_json, status, owner_worker_id, created_at_ms, updated_at_ms, \
+         finished_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, NULL)",
         params![
             id.as_str(),
             def.parent_task_id.as_ref().map(TaskId::as_str),
             root_task_id.as_str(),
             i64::from(depth),
             def.source_task_id.as_ref().map(TaskId::as_str),
-            status_str(status),
             def.category,
             def.title,
             serde_json::to_string(def)?,
+            status_str(status),
+            owner_worker_id.map(WorkerId::as_str),
             now_ms
         ],
     )?;
@@ -190,34 +101,26 @@ fn write_task_state(
     row: &TaskRow,
     next: TaskStatus,
     now_ms: i64,
-) -> Result<u64, StoreError> {
-    let version = row.version + 1;
+) -> Result<(), StoreError> {
     let finished_at_ms = if next == TaskStatus::Finished {
         Some(now_ms)
     } else {
         row.finished_at_ms
     };
     tx.execute(
-        "UPDATE tasks SET status = ?1, version = ?2, updated_at_ms = ?3, finished_at_ms = ?4 \
-         WHERE id = ?5",
-        params![
-            status_str(next),
-            i64::try_from(version).unwrap_or(i64::MAX),
-            now_ms,
-            finished_at_ms,
-            row.id.as_str()
-        ],
+        "UPDATE tasks SET status = ?1, updated_at_ms = ?2, finished_at_ms = ?3 WHERE id = ?4",
+        params![status_str(next), now_ms, finished_at_ms, row.id.as_str()],
     )?;
-    Ok(version)
+    Ok(())
 }
 
-/// Apply one legal Task transition, bumping `version` for optimistic concurrency.
+/// Apply one legal Task transition.
 pub fn transition_task(
     tx: &Transaction<'_>,
     row: &TaskRow,
     next: TaskStatus,
     now_ms: i64,
-) -> Result<u64, StoreError> {
+) -> Result<(), StoreError> {
     if !row.status.can_transition_to(next) {
         return Err(StoreError::InvalidTransition);
     }
@@ -225,37 +128,55 @@ pub fn transition_task(
 }
 
 /// Apply a contract-implied state outside the generic transition table: closing a
-/// coordination-only Task an Owner finishes directly.
+/// coordination-only Task an authorized principal finishes directly.
 pub fn force_task_state(
     tx: &Transaction<'_>,
     row: &TaskRow,
     next: TaskStatus,
     now_ms: i64,
-) -> Result<u64, StoreError> {
+) -> Result<(), StoreError> {
     write_task_state(tx, row, next, now_ms)
 }
 
-/// Build the authoritative Task record: definition, current Delivery, blocking
-/// dependencies, and subtree counts.
-///
-/// The latest result is attached only by the single-Task read in [`crate::reads`].
+/// Build the authoritative Task record: definition, claim, blocking dependencies, the
+/// stored Result, the run record, and subtree counts.
 pub fn build_record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
     Ok(TaskRecord {
         id: row.id.clone(),
         root_task_id: row.root_task_id.clone(),
         depth: row.depth,
         status: row.status,
-        version: row.version,
+        owner_worker_id: row.owner_worker_id.clone(),
         created_at_ms: row.created_at_ms,
         updated_at_ms: row.updated_at_ms,
         finished_at_ms: row.finished_at_ms,
         task: row.definition()?,
-        current_delivery: deliveries::current_delivery(conn, &row.id)?,
         blocked_by: blocked_dependencies(conn, &row.id)?,
-        result_markdown: None,
-        result_recorded_at_ms: None,
+        claimed_worker_id: row.claimed_worker_id.clone(),
+        slot_id: row.slot_id.clone(),
+        executor_kind: row.executor_kind,
+        claimed_at_ms: row.claimed_at_ms,
+        cancel_state: row.cancel_state,
+        cancel_reason: row.cancel_reason.clone(),
+        result_markdown: row.result_markdown.clone(),
+        result_sha256: row.result_sha256.clone(),
+        result_recorded_at_ms: row.result_recorded_at_ms,
+        harness_summary: row.harness_summary.clone(),
+        activity_count: crate::activity::activity_count(conn, &row.id)?,
+        run: row.run.run_record(),
         subtree: reads::subtree_counts(conn, &row.id)?,
     })
+}
+
+fn parse_status(raw: &str) -> Result<TaskStatus, StoreError> {
+    match raw {
+        "held" => Ok(TaskStatus::Held),
+        "queued" => Ok(TaskStatus::Queued),
+        "dispatched" => Ok(TaskStatus::Dispatched),
+        "finished" => Ok(TaskStatus::Finished),
+        "cancelled" => Ok(TaskStatus::Cancelled),
+        other => Err(StoreError::invalid(format!("unknown task status {other}"))),
+    }
 }
 
 /// Declared dependencies whose status is not `finished`, with that status.
@@ -291,7 +212,8 @@ pub fn are_dependencies_satisfied(conn: &Connection, task_id: &TaskId) -> Result
 
 /// Resolve the status a Task should have given its dependencies and current claim.
 ///
-/// `finished` and `cancelled` are terminal and never recomputed.
+/// `finished` and `cancelled` are terminal and never recomputed; a claimed Task keeps the
+/// execution context it was claimed with.
 pub fn recompute_readiness(
     tx: &Transaction<'_>,
     row: &TaskRow,
@@ -331,4 +253,42 @@ pub fn validate_source_task(conn: &Connection, def: &TaskDefinition) -> Result<(
             }
             other => other,
         })
+}
+
+/// The Worker's effective ownership of `task_id`: it owns the Task itself or any ancestor.
+///
+/// Authority inherits down the tree; a claim grants none. `None` is the Admin principal,
+/// which may perform every coordination action.
+pub fn effective_owner(
+    conn: &Connection,
+    task_id: &TaskId,
+    worker_id: &WorkerId,
+) -> Result<bool, StoreError> {
+    let owned: i64 = conn.query_row(
+        "WITH RECURSIVE ancestors(id, parent_task_id, owner_worker_id) AS ( \
+             SELECT id, parent_task_id, owner_worker_id FROM tasks WHERE id = ?1 \
+             UNION ALL \
+             SELECT t.id, t.parent_task_id, t.owner_worker_id \
+             FROM tasks t JOIN ancestors a ON t.id = a.parent_task_id \
+         ) \
+         SELECT COUNT(*) FROM ancestors WHERE owner_worker_id = ?2",
+        params![task_id.as_str(), worker_id.as_str()],
+        |row| row.get(0),
+    )?;
+    Ok(owned > 0)
+}
+
+/// Enforce Task authority for one coordination action.
+pub fn require_authority(
+    conn: &Connection,
+    task_id: &TaskId,
+    worker_id: Option<&WorkerId>,
+) -> Result<(), StoreError> {
+    let Some(worker_id) = worker_id else {
+        return Ok(()); // the Admin principal may perform every coordination action
+    };
+    if effective_owner(conn, task_id, worker_id)? {
+        return Ok(());
+    }
+    Err(StoreError::NotTaskOwner)
 }

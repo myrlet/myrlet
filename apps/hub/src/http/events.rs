@@ -206,21 +206,25 @@ struct StreamAuth {
     token: String,
 }
 
-/// Event kinds that change a Worker's trust state or global-read authorization.
-fn is_trust_event_kind(kind: &str) -> bool {
-    matches!(
-        kind,
-        "worker.permission_tier"
-            | "worker.revoked"
-            | "worker.rotated"
-            | "worker.paired"
-            | "worker.approved"
-    )
+/// Whether one event changes a Worker's trust state or global-read authorization.
+///
+/// `worker.updated` is a trust signal only when it names `permissionTier`: a display name
+/// or role change never affects who may read the global stream.
+fn is_trust_event(event: &HubEventEnvelope) -> bool {
+    match event.kind.as_str() {
+        "worker.revoked" | "worker.rotated" | "worker.paired" | "worker.approved" => true,
+        "worker.updated" => event
+            .payload
+            .get("changedFields")
+            .and_then(|fields| fields.as_array())
+            .is_some_and(|fields| fields.iter().any(|field| field == "permissionTier")),
+        _ => false,
+    }
 }
 
 /// Whether `event` is a trust-state change for this stream's own Worker.
 fn is_trust_event_for(event: &HubEventEnvelope, auth: &StreamAuth) -> bool {
-    is_trust_event_kind(&event.kind)
+    is_trust_event(event)
         && event.payload.get("workerId").and_then(|id| id.as_str()) == Some(auth.worker_id.as_str())
 }
 
@@ -270,7 +274,7 @@ mod tests {
     use std::time::Duration;
 
     use futures::StreamExt;
-    use myrlet_protocol::{MyrletHome, PermissionTier, WorkerId};
+    use myrlet_protocol::{MyrletHome, PermissionTier, WorkerId, WorkerUpdateRequest};
 
     use super::*;
     use crate::config::HubConfig;
@@ -340,7 +344,14 @@ mod tests {
             .unwrap();
         state
             .store
-            .set_worker_permission_tier(worker_id.clone(), PermissionTier::Owner, 1)
+            .update_worker_attributes(
+                worker_id.clone(),
+                WorkerUpdateRequest {
+                    permission_tier: Some(PermissionTier::Owner),
+                    ..Default::default()
+                },
+                1,
+            )
             .await
             .unwrap();
         StreamAuth {
@@ -397,7 +408,7 @@ mod tests {
         // check passed and it is not already dead.
         let (_, event, _) = state
             .store
-            .create_task("live-key".into(), task_definition("live"), 2)
+            .create_task("live-key".into(), task_definition("live"), None, 2)
             .await
             .unwrap();
         state.publish_event(event);
@@ -412,7 +423,14 @@ mod tests {
         // Demote at the store: no trust event is published, so only the tick can see it.
         state
             .store
-            .set_worker_permission_tier(worker_id.clone(), PermissionTier::Worker, 3)
+            .update_worker_attributes(
+                worker_id.clone(),
+                WorkerUpdateRequest {
+                    permission_tier: Some(PermissionTier::Worker),
+                    ..Default::default()
+                },
+                3,
+            )
             .await
             .unwrap();
 
@@ -468,7 +486,14 @@ mod tests {
         // Demote at the store: no trust event is published, so only the deadline can see it.
         state
             .store
-            .set_worker_permission_tier(worker_id.clone(), PermissionTier::Worker, 3)
+            .update_worker_attributes(
+                worker_id.clone(),
+                WorkerUpdateRequest {
+                    permission_tier: Some(PermissionTier::Worker),
+                    ..Default::default()
+                },
+                3,
+            )
             .await
             .unwrap();
 

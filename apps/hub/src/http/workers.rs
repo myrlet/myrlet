@@ -6,15 +6,14 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
-    ApplyWorkerConfigRequest, ApplyWorkerConfigResponse, ClaimTaskRequest,
-    CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest,
-    UpdateWorkerPermissionTierRequest, WorkerDetailView, WorkerId, WorkerListResponse,
+    ClaimTaskRequest, CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest,
+    WorkerDetailView, WorkerId, WorkerListResponse, WorkerUpdateRequest,
 };
 
-use crate::auth;
+use crate::auth::{self, Caller};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{read_bounded_json, require_global_reader, run_bounded};
+use crate::http::{connection_id, read_bounded_json, require_global_reader, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
 
@@ -62,8 +61,6 @@ pub async fn create_enrollment_code(
 }
 
 /// `GET /v1/workers`: enrolled Workers with connectivity and reported inventory.
-///
-/// Owner and Admin may read the fleet; a `worker`-tier credential cannot enumerate it.
 pub async fn list_workers(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -73,51 +70,29 @@ pub async fn list_workers(
     Ok(Json(WorkerListResponse { workers }).into_response())
 }
 
-/// `GET /v1/workers/{id}`: one Worker's detail, inventory, and claimable Task IDs.
+/// `GET /v1/workers/{id}`: one Worker's detail. Admin sees administration-only fields;
+/// an Owner sees the operational view with those fields absent.
 pub async fn get_worker(
     State(state): State<HubState>,
     headers: HeaderMap,
     Path(worker_id): Path<String>,
 ) -> Result<Response, ApiError> {
-    require_global_reader(&state, &headers).await?;
+    let caller = require_global_reader(&state, &headers).await?;
+    let admin = matches!(caller, Caller::Admin);
     let detail: WorkerDetailView = state
         .store
         .worker_detail(
             WorkerId::new(worker_id),
             state.online_map(),
+            admin,
             CLAIMABLE_LIMIT,
         )
         .await?;
     Ok(Json(detail).into_response())
 }
 
-/// `POST /v1/workers/claim`: explicitly claim one queued Task for one local Slot.
-///
-/// The Worker credential identifies the claimant; the Hub rechecks readiness, Slot
-/// eligibility, and delivery uniqueness atomically, so racing claims yield one winner.
-pub async fn claim_task(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    body: Body,
-) -> Result<Response, ApiError> {
-    let worker = auth::require_worker(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let request: ClaimTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (response, event) = state
-            .store
-            .claim_task(worker.worker_id, request, now_ms())
-            .await?;
-        state.publish_event(event);
-        Ok(Json(response).into_response())
-    })
-    .await
-}
-
-/// `PATCH /v1/workers/{id}/permission-tier`: set the server-controlled tier.
-///
-/// Admin only; the request names `worker` or `owner`, and the `admin` tier has no Worker
-/// representation, so it can never be assigned here.
-pub async fn update_permission_tier(
+/// `PATCH /v1/workers/{id}`: update the present `permissionTier`, `name`, or `roles`.
+pub async fn update_worker(
     State(state): State<HubState>,
     headers: HeaderMap,
     Path(worker_id): Path<String>,
@@ -125,13 +100,38 @@ pub async fn update_permission_tier(
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: UpdateWorkerPermissionTierRequest =
-            read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let request: WorkerUpdateRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (response, event) = state
             .store
-            .set_worker_permission_tier(WorkerId::new(worker_id), request.permission_tier, now_ms())
+            .update_worker_attributes(WorkerId::new(worker_id), request, now_ms())
             .await?;
-        state.publish_event(Some(event));
+        state.publish_event(event);
+        Ok(Json(response).into_response())
+    })
+    .await
+}
+
+/// `POST /v1/workers/claim`: explicitly claim one queued Task for one local Slot.
+///
+/// The Worker credential identifies the claimant and the current-connection token fences a
+/// superseded process; the Hub rechecks eligibility and claim uniqueness atomically.
+pub async fn claim_task(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let worker = auth::require_worker(&state, &headers).await?;
+    let connection_id = connection_id(&headers)?;
+    if !state.is_current_connection(&worker.worker_id, &connection_id) {
+        return Err(myrlet_store::StoreError::StaleWrite.into());
+    }
+    run_bounded(state.clone(), async move {
+        let request: ClaimTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let (response, event) = state
+            .store
+            .claim_task(worker.worker_id, request, now_ms())
+            .await?;
+        state.publish_event(event);
         Ok(Json(response).into_response())
     })
     .await
@@ -180,8 +180,6 @@ pub async fn revoke_worker(
 }
 
 /// `POST /v1/workers/{id}/approve`: admit a pending Worker to scheduling.
-///
-/// Repeating approval for an approved Worker succeeds; a revoked Worker requires a new Pair.
 pub async fn approve_worker(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -194,31 +192,9 @@ pub async fn approve_worker(
             .approve_worker(WorkerId::new(worker_id), now_ms())
             .await?;
         state.publish_event(Some(event));
-        // Clearing the last approval gate makes queued Tasks wakeable again.
+        // Clearing the approval gate makes queued Tasks wakeable again.
         spawn_wakeup(&state);
         Ok(StatusCode::NO_CONTENT.into_response())
-    })
-    .await
-}
-
-/// `POST /v1/workers/{id}/config/apply`: apply the reported revision the Admin reviewed.
-pub async fn apply_worker_config(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(worker_id): Path<String>,
-    body: Body,
-) -> Result<Response, ApiError> {
-    auth::require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let request: ApplyWorkerConfigRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (applied_revision, event) = state
-            .store
-            .apply_worker_config(WorkerId::new(worker_id), request.revision, now_ms())
-            .await?;
-        // Other clients observe the new applied snapshot without polling.
-        state.publish_event(event);
-        spawn_wakeup(&state);
-        Ok(Json(ApplyWorkerConfigResponse { applied_revision }).into_response())
     })
     .await
 }

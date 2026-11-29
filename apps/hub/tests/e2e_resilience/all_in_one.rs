@@ -121,8 +121,8 @@ impl Entrypoint {
         let port = bind.rsplit(':').next().expect("port");
         let hub_url = format!("http://127.0.0.1:{port}");
         let log = std::fs::File::create(log_path).expect("create entrypoint log");
-        // The entrypoint, Hub, Worker, and ordinary descendants share this isolated group.
-        // It lets timeout cleanup reap the whole test-owned process tree without PID discovery.
+        // The Hub's bind address lives in `hub/hub.yaml`, which only the entrypoint writes;
+        // the environment variable is input to the entrypoint, not the Hub.
         let child = Command::new(supported_bash())
             .process_group(0)
             .arg(entrypoint())
@@ -398,16 +398,17 @@ impl Fixture {
     }
 }
 
-/// Poll until the single local Worker is online, approved, and applied; return its id.
+/// Poll until the single local Worker is online, approved, and reporting its inventory;
+/// return its id.
 fn wait_worker_approved(entry: &Entrypoint, cli: &Path, home: &Path, what: &str) -> String {
     let (_, id) = entry.poll(cli, home, what, Duration::from_secs(60), |run| {
         let list = run(&["--json", "workers", "list"])?;
         let worker = list["workers"].as_array()?.first()?.clone();
         let online = worker["online"].as_bool()?;
         let approved = worker["approval"] == "approved";
-        let applied = worker["configurationPending"] == false;
+        let reported = !worker["inventory"].is_null();
         let id = worker["workerId"].as_str()?.to_owned();
-        (online && approved && applied).then_some((worker, id))
+        (online && approved && reported).then_some((worker, id))
     });
     id
 }
@@ -430,8 +431,8 @@ fn submit_shell_task(entry: &Entrypoint, cli: &Path, home: &Path, key: &str) -> 
                 "run the local shell",
                 "--capability",
                 "shell",
-                "--preferred-executor-id",
-                "exec-shell",
+                "--preferred-executor-kind",
+                "process",
             ],
         )
         .expect("submit task");
@@ -464,9 +465,9 @@ async fn a_fresh_install_reaches_a_completed_first_task() {
         .cli(&cli_bin, &home, &["--json", "tasks", "show", &task])
         .expect("task show");
     assert_eq!(
-        field(&shown, "currentDelivery").and_then(|delivery| delivery["workerId"].as_str()),
+        field(&shown, "claimedWorkerId").and_then(|id| id.as_str()),
         Some(local_id.as_str()),
-        "delivered by the local worker: {shown}"
+        "claimed by the local worker: {shown}"
     );
 
     entry.stop();
@@ -512,16 +513,11 @@ async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
         let detail = admin.run(&["--json", "workers", "show", &worker_id]);
         assert_eq!(detail["worker"]["approval"], "pending", "{detail}");
         assert!(
-            detail["reportedRevision"].is_null(),
+            detail["worker"]["inventory"].is_null(),
             "the Worker never connected, so nothing was reported: {detail}"
-        );
-        assert!(
-            detail["appliedRevision"].is_null(),
-            "nothing was applied: {detail}"
         );
         let policies = admin.run(&["--json", "policy", "show"]);
         assert_eq!(policies["requireWorkerApproval"], true);
-        assert_eq!(policies["requireConfigurationApply"], true);
         assert!(
             !home.join("worker/worker.yaml").exists(),
             "the entrypoint still owns writing the default worker configuration"
@@ -557,15 +553,14 @@ async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
         .cli(&cli_bin, &home, &["--json", "workers", "show", &worker_id])
         .expect("workers show");
     assert_eq!(detail["worker"]["approval"], "approved", "{detail}");
-    assert_eq!(
-        detail["appliedRevision"], detail["reportedRevision"],
-        "the recovered Worker reaches the applied state: {detail}"
+    assert!(
+        !detail["worker"]["inventory"].is_null(),
+        "the recovered Worker reports its inventory: {detail}"
     );
     let policies = entry
         .cli(&cli_bin, &home, &["--json", "policy", "show"])
         .expect("policy show");
     assert_eq!(policies["requireWorkerApproval"], true);
-    assert_eq!(policies["requireConfigurationApply"], true);
 
     entry.stop();
 }
@@ -586,7 +581,7 @@ async fn a_separately_enrolled_worker_connects_but_stays_pending() {
     let other_id = enroll_extra_worker(&entry, &cli_bin, &worker_bin, &other_home);
     assert_ne!(other_id, local_id);
     let worker_yaml = format!(
-        "hubUrl: '{}'\nslots:\n  - slotId: other-slot\n    capabilities: [{{name: shell, state: available}}]\n    executors:\n      - {{id: exec-other, kind: process, program: /bin/sh, args: ['-c', 'true']}}\n",
+        "hub: '{}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - {{kind: process, path: /bin/sh, args: ['-c', 'true']}}\n",
         entry.hub_url
     );
     std::fs::write(other_home.join("worker/worker.yaml"), worker_yaml).expect("write other yaml");
@@ -626,12 +621,8 @@ async fn a_separately_enrolled_worker_connects_but_stays_pending() {
         .cli(&cli_bin, &home, &["--json", "workers", "show", &other_id])
         .expect("other show");
     assert!(
-        other_detail["reportedRevision"].is_u64(),
+        !other_detail["worker"]["inventory"].is_null(),
         "the other worker reported inventory: {other_detail}"
-    );
-    assert!(
-        other_detail["appliedRevision"].is_null(),
-        "the other worker is not applied: {other_detail}"
     );
 
     entry.stop();
@@ -719,15 +710,14 @@ async fn the_entrypoint_converges_its_local_worker_on_fresh_boot_and_restart() {
     let detail = entry
         .cli(&cli_bin, &home, &["--json", "workers", "show", &local_id])
         .expect("workers show");
-    assert_eq!(
-        detail["appliedRevision"], detail["reportedRevision"],
-        "the local worker's configuration is applied: {detail}"
+    assert!(
+        !detail["worker"]["inventory"].is_null(),
+        "the local worker reports its inventory: {detail}"
     );
     let policies = entry
         .cli(&cli_bin, &home, &["--json", "policy", "show"])
         .expect("policy show");
     assert_eq!(policies["requireWorkerApproval"], true);
-    assert_eq!(policies["requireConfigurationApply"], true);
     let creds = std::fs::read_to_string(home.join("worker/credentials.json"))
         .expect("credentials written by the entrypoint");
     assert!(
@@ -755,7 +745,6 @@ async fn the_entrypoint_converges_its_local_worker_on_fresh_boot_and_restart() {
         .cli(&cli_bin, &home, &["--json", "policy", "show"])
         .expect("policy show");
     assert_eq!(policies["requireWorkerApproval"], true);
-    assert_eq!(policies["requireConfigurationApply"], true);
 
     restarted.stop();
 }

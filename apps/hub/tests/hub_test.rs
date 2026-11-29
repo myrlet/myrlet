@@ -26,8 +26,8 @@ async fn authentication_precedes_body_parsing_and_separates_principals() {
     assert_eq!(malformed.1["error"], "BadRequest");
 
     let (worker_id, credential) = hub.pair().await;
-    // A worker-tier credential is valid but cannot enumerate the fleet, coordinate
-    // Tasks, or administer Workers; each denial names the required and current tier.
+    // A worker-tier credential cannot enumerate the fleet, coordinate Tasks, or
+    // administer Workers; each denial names the required and current tier.
     let listed = hub
         .request("GET", "/v1/workers", Some(&credential), None, None)
         .await;
@@ -50,36 +50,31 @@ async fn authentication_precedes_body_parsing_and_separates_principals() {
         .await;
     assert_eq!(task.0, 201, "{}", task.1);
     let task_id = task.1["task"]["id"].as_str().unwrap();
-    let cancel = json!({ "expectedTaskVersion": task.1["task"]["version"] }).to_string();
     let coordinate = hub
         .request(
             "POST",
             &format!("/v1/tasks/{task_id}/cancel"),
             Some(&credential),
             Some("worker-cancel"),
-            Some(&cancel),
+            Some("{}"),
         )
         .await;
     assert_eq!(coordinate.0, 403, "{}", coordinate.1);
     // Admin is a separate principal; it cannot report Worker execution state.
-    let progress = "/v1/worker/deliveries/delivery_x/progress";
-    assert_eq!(hub.post_admin(progress, None, Some("{}")).await.0, 401);
+    let progress = "/v1/worker/tasks/task_x/progress";
+    assert_eq!(
+        hub.post_admin(progress, None, Some("{}")).await.0,
+        401,
+        "the Admin cannot report Progress"
+    );
     assert_eq!(hub.get_admin("/v1/workers/connect").await.0, 401);
 }
 
 #[tokio::test]
 async fn owner_tier_reads_globally_and_coordinates_but_cannot_administer() {
     let hub = start().await;
-    let (worker_id, credential, _socket, _epoch) = hub.enrolled().await;
-    assert_eq!(
-        hub.patch_admin(
-            &format!("/v1/workers/{worker_id}/permission-tier"),
-            Some(r#"{"permissionTier":"owner"}"#),
-        )
-        .await
-        .0,
-        200
-    );
+    let (worker_id, credential, _socket, _connection) = hub.enrolled().await;
+    hub.set_tier(&worker_id, "owner").await;
     let definition = json!({ "title": "Readable", "prompt": "p" }).to_string();
     let created = hub
         .post_admin("/v1/tasks", Some("read-1"), Some(&definition))
@@ -92,40 +87,61 @@ async fn owner_tier_reads_globally_and_coordinates_but_cannot_administer() {
         format!("/v1/tasks/{task_id}"),
         format!("/v1/tasks/{task_id}/tree"),
         format!("/v1/tasks/{task_id}/eligibility"),
+        format!("/v1/tasks/{task_id}/activity"),
         "/v1/workers".to_string(),
         format!("/v1/workers/{worker_id}"),
         "/v1/snapshot".to_string(),
+        "/v1/capabilities".to_string(),
     ] {
         let (status, body) = hub
             .request("GET", &path, Some(&credential), None, None)
             .await;
         assert_eq!(status, 200, "an owner tier may read {path}: {body}");
     }
-    // An owner coordinates Tasks but cannot administer Workers or settings.
-    let cancel = json!({ "expectedTaskVersion": created.1["task"]["version"] }).to_string();
-    assert_eq!(
-        hub.request(
+    // An owner coordinates Tasks it owns but cannot administer Workers or settings.
+    let owned = hub
+        .post_admin("/v1/tasks", Some("owner-task"), Some(&definition))
+        .await;
+    let owned_id = owned.1["task"]["id"].as_str().unwrap().to_string();
+    // The Admin-submitted Task has no owner, so the owner-tier Worker is denied.
+    let denied = hub
+        .request(
             "POST",
             &format!("/v1/tasks/{task_id}/cancel"),
             Some(&credential),
             Some("owner-cancel"),
-            Some(&cancel),
+            Some("{}"),
         )
-        .await
-        .0,
-        200
-    );
+        .await;
+    assert_eq!(denied.0, 403, "{}", denied.1);
+    assert_eq!(denied.1["error"], "NotTaskOwner");
+    let takeover = hub
+        .request(
+            "POST",
+            &format!("/v1/tasks/{owned_id}/owner"),
+            Some(&credential),
+            Some("owner-take"),
+            Some("{}"),
+        )
+        .await;
+    assert_eq!(takeover.0, 200, "{}", takeover.1);
+    assert_eq!(takeover.1["ownerWorkerId"], worker_id);
     for (method, path, body) in [
         ("POST", format!("/v1/workers/{worker_id}/rotate"), None),
         (
             "PATCH",
-            format!("/v1/workers/{worker_id}/permission-tier"),
+            format!("/v1/workers/{worker_id}"),
             Some(r#"{"permissionTier":"worker"}"#),
         ),
         (
             "PATCH",
             "/v1/settings/security-trust".to_string(),
             Some(r#"{"requireWorkerApproval":false}"#),
+        ),
+        (
+            "POST",
+            "/v1/capabilities".to_string(),
+            Some(r#"{"name":"x","description":"d"}"#),
         ),
     ] {
         let denied = hub
@@ -170,9 +186,9 @@ async fn submit_authorizes_ready_work_and_holds_blocked_work() {
 }
 
 #[tokio::test]
-async fn waking_a_worker_creates_no_delivery_and_a_claim_commits_one() {
+async fn waking_a_worker_creates_no_claim_and_a_claim_commits_one() {
     let hub = start().await;
-    let (_worker_id, credential, mut socket, epoch) = hub.enrolled().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
 
     let definition = json!({ "title": "Wake", "prompt": "p" }).to_string();
     let created = hub
@@ -185,88 +201,92 @@ async fn waking_a_worker_creates_no_delivery_and_a_claim_commits_one() {
     let wakeup = read_frame(&mut socket).await;
     assert_eq!(wakeup["kind"], "hub.wakeup");
     assert_eq!(wakeup["payload"]["taskId"], task_id);
+    assert!(wakeup["payload"].get("eligibleSlotIds").is_none());
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["status"], "queued");
     assert!(
-        shown.1["task"]["currentDelivery"].is_null(),
+        shown.1["task"]["claimedWorkerId"].is_null(),
         "a wakeup is only a hint"
     );
 
-    // The Worker claims by Task ID and Slot ID; the Hub commits the sole Delivery.
-    let claim = json!({
-        "taskId": task_id,
-        "slotId": "slot-a",
-        "connectionEpoch": epoch,
-    })
-    .to_string();
+    // The Worker claims by Task ID and Slot ID; the Hub commits the sole claim.
+    let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
     let claimed = hub
-        .post_worker("/v1/workers/claim", &credential, &claim)
+        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
     assert_eq!(claimed.1["task"]["status"], "dispatched");
-    assert_eq!(claimed.1["delivery"]["state"], "accepted");
-    assert_eq!(claimed.1["delivery"]["slotId"], "slot-a");
+    assert_eq!(claimed.1["task"]["slotId"], "slot-1");
+    assert_eq!(claimed.1["task"]["claimedWorkerId"], _worker_id);
+    assert_eq!(claimed.1["task"]["executorKind"], "claude");
+    assert!(claimed.1.get("delivery").is_none());
 
-    // The winning Worker can replay its claim without creating another Delivery.
+    // The winning Worker can replay its claim without committing another one.
     let repeated = hub
-        .post_worker("/v1/workers/claim", &credential, &claim)
+        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(repeated.0, 200, "{}", repeated.1);
-    assert_eq!(repeated.1["delivery"]["id"], claimed.1["delivery"]["id"]);
+    assert_eq!(repeated.1["task"]["id"], claimed.1["task"]["id"]);
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
-    assert_eq!(
-        shown.1["task"]["currentDelivery"]["id"],
-        claimed.1["delivery"]["id"]
-    );
+    assert_eq!(shown.1["task"]["claimedWorkerId"], _worker_id);
 }
 
 #[tokio::test]
-async fn a_stale_epoch_cannot_claim() {
+async fn a_superseded_connection_cannot_claim() {
     let hub = start().await;
-    let (_worker_id, credential, _socket, epoch) = hub.enrolled().await;
-    let definition = json!({ "title": "Epoch", "prompt": "p" }).to_string();
+    let (worker_id, credential, _socket, connection) = hub.enrolled().await;
+    let definition = json!({ "title": "Connection", "prompt": "p" }).to_string();
     let created = hub
-        .post_admin("/v1/tasks", Some("epoch"), Some(&definition))
+        .post_admin("/v1/tasks", Some("connection"), Some(&definition))
         .await;
     let task_id = created.1["task"]["id"].as_str().unwrap().to_string();
-    let claim = json!({
-        "taskId": task_id,
-        "slotId": "slot-a",
-        "connectionEpoch": epoch + 1,
-    })
-    .to_string();
+    let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
+
+    // Reconnect: the first connection is superseded and its token is rejected.
+    let (_socket, newer) = hub.connect(&worker_id, &credential).await;
     let stale = hub
-        .post_worker("/v1/workers/claim", &credential, &claim)
+        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
         .await;
     assert_eq!(stale.0, 409, "{}", stale.1);
-    assert_eq!(stale.1["error"], "StaleDelivery");
+    assert_eq!(stale.1["error"], "StaleWrite");
+    // A missing token is rejected the same way.
+    let missing = hub
+        .request(
+            "POST",
+            "/v1/workers/claim",
+            Some(&credential),
+            None,
+            Some(&claim),
+        )
+        .await;
+    assert_eq!(missing.0, 409, "{}", missing.1);
+    assert_eq!(missing.1["error"], "StaleWrite");
+    let claimed = hub
+        .post_worker("/v1/workers/claim", &credential, &newer, &claim)
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
 }
 
 #[tokio::test]
 async fn ineligible_slots_and_unmet_capabilities_are_claim_conflicts() {
     let hub = start().await;
-    let (_worker_id, credential, _socket, epoch) = hub.enrolled().await;
+    let (_worker_id, credential, _socket, connection) = hub.enrolled().await;
 
-    // A Slot that the applied snapshot does not contain is a conflict, not bad input.
+    // A Slot outside `slot-1`..`slot-1` is a conflict, not bad input.
     let slotless = json!({ "title": "Slotless", "prompt": "p" }).to_string();
     let created = hub
         .post_admin("/v1/tasks", Some("slotless"), Some(&slotless))
         .await;
     let slotless_id = created.1["task"]["id"].as_str().unwrap().to_string();
-    let missing_slot = json!({
-        "taskId": slotless_id,
-        "slotId": "slot-missing",
-        "connectionEpoch": epoch,
-    })
-    .to_string();
+    let missing_slot = json!({ "taskId": slotless_id, "slotId": "slot-2" }).to_string();
     let refused = hub
-        .post_worker("/v1/workers/claim", &credential, &missing_slot)
+        .post_worker("/v1/workers/claim", &credential, &connection, &missing_slot)
         .await;
     assert_eq!(refused.0, 409, "{}", refused.1);
     assert_eq!(refused.1["error"], "InvalidTransition");
 
-    // An unmet required capability is the same class of conflict and stays claimable later.
-    let demanding = hub
+    // An unlisted required capability is refused on submission.
+    let rejected = hub
         .post_admin(
             "/v1/tasks",
             Some("capability"),
@@ -275,47 +295,46 @@ async fn ineligible_slots_and_unmet_capabilities_are_claim_conflicts() {
             ),
         )
         .await;
-    let demanding_id = demanding.1["task"]["id"].as_str().unwrap().to_string();
-    let unmet = json!({
-        "taskId": demanding_id,
-        "slotId": "slot-a",
-        "connectionEpoch": epoch,
-    })
-    .to_string();
-    let refused = hub
-        .post_worker("/v1/workers/claim", &credential, &unmet)
-        .await;
-    assert_eq!(refused.0, 409, "{}", refused.1);
-    assert_eq!(refused.1["error"], "InvalidTransition");
-    let detail = hub.get_admin(&format!("/v1/tasks/{demanding_id}")).await;
-    assert_eq!(detail.1["task"]["status"], "queued");
+    assert_eq!(rejected.0, 400, "{}", rejected.1);
+    assert_eq!(rejected.1["error"], "InvalidInput");
 }
 
 #[tokio::test]
 async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
     let hub = start().await;
-    let (_worker_id, credential, mut socket, epoch) = hub.enrolled().await;
-    let (task_id, delivery_id) = hub.claim_one(&mut socket, &credential, epoch, "flow").await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "flow")
+        .await;
 
-    let progress = json!({ "epoch": epoch, "observedAtMs": 1_000, "text": "started" });
-    let path = format!("/v1/worker/deliveries/{delivery_id}/progress");
+    let progress = json!({ "observedAtMs": 1_000, "text": "started" });
+    let path = format!("/v1/worker/tasks/{task_id}/progress");
     let reported = hub
-        .post_worker(&path, &credential, &progress.to_string())
+        .post_worker(&path, &credential, &connection, &progress.to_string())
         .await;
     assert_eq!(reported.0, 200, "{}", reported.1);
     assert_eq!(reported.1["duplicate"], false);
 
     let task_path = format!("/v1/tasks/{task_id}");
     let detail = hub.get_admin(&task_path).await;
-    assert_eq!(detail.1["task"]["currentDelivery"]["state"], "accepted");
-    assert_eq!(
-        detail.1["task"]["currentDelivery"]["progress"]["text"],
-        "started"
-    );
+    assert_eq!(detail.1["task"]["status"], "dispatched");
+    let summary = hub.get_admin("/v1/tasks").await;
+    let listed = summary.1["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["id"] == task_id.as_str())
+        .expect("the task summary");
+    assert_eq!(listed["progress"]["text"], "started");
 
-    let finish = json!({ "epoch": epoch }).to_string();
-    let path = format!("/v1/worker/deliveries/{delivery_id}/finish");
-    let finished = hub.post_worker(&path, &credential, &finish).await;
+    let finished = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{task_id}/finish"),
+            &credential,
+            &connection,
+            "{}",
+        )
+        .await;
     assert_eq!(finished.0, 200, "{}", finished.1);
     assert_eq!(finished.1["taskStatus"], "finished");
     assert_eq!(finished.1["changed"], true);
@@ -324,17 +343,12 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
 #[tokio::test]
 async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
     let hub = start().await;
-    let (_worker_id, credential, mut socket, epoch) = hub.enrolled().await;
-    let (task_id, delivery_id) = hub
-        .claim_one(&mut socket, &credential, epoch, "cancel")
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "cancel")
         .await;
 
-    let task_path = format!("/v1/tasks/{task_id}");
-    let detail = hub.get_admin(&task_path).await;
-    let cancel = json!({
-        "expectedTaskVersion": detail.1["task"]["version"],
-        "reason": "operator",
-    });
+    let cancel = json!({ "reason": "operator" });
     let path = format!("/v1/tasks/{task_id}/cancel");
     let cancelled = hub
         .post_admin(&path, Some("cancel-key"), Some(&cancel.to_string()))
@@ -344,15 +358,35 @@ async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
 
     let command = read_frame(&mut socket).await;
     assert_eq!(command["kind"], "task.cancel");
-    assert_eq!(command["payload"]["deliveryId"], delivery_id);
+    assert_eq!(command["payload"]["taskId"], task_id);
+    assert!(command["payload"].get("deliveryId").is_none());
+    // The Worker answers keyed by `taskId`; the Hub acknowledges idempotently.
+    let answer = json!({
+        "v": myrlet_protocol::WORKER_PROTOCOL_VERSION,
+        "kind": "task.cancelled",
+        "messageId": "msg_cancelled",
+        "workerId": worker_id,
+        "sentAtMs": 2,
+        "payload": { "taskId": task_id, "state": "confirmed", "reason": null },
+    });
+    socket_send(&mut socket, &answer).await;
+    let ack = read_frame(&mut socket).await;
+    assert_eq!(ack["kind"], "task.cancelled_ack");
+    assert_eq!(ack["payload"]["taskId"], task_id);
+    assert_eq!(ack["payload"]["recorded"], true);
 
-    let finish = json!({ "epoch": epoch }).to_string();
-    let path = format!("/v1/worker/deliveries/{delivery_id}/finish");
-    let late = hub.post_worker(&path, &credential, &finish).await;
+    let late = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{task_id}/finish"),
+            &credential,
+            &connection,
+            "{}",
+        )
+        .await;
     assert_eq!(late.1["taskStatus"], "cancelled");
     assert_eq!(late.1["changed"], false);
     assert_eq!(
-        hub.get_admin(&task_path).await.1["task"]["status"],
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["status"],
         "cancelled"
     );
 }
@@ -360,19 +394,19 @@ async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
 #[tokio::test]
 async fn result_reconciles_latest_content_and_clears_when_absent() {
     let hub = start().await;
-    let (_worker_id, credential, mut socket, epoch) = hub.enrolled().await;
-    let (task_id, delivery_id) = hub
-        .claim_one(&mut socket, &credential, epoch, "result")
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "result")
         .await;
-    let path = format!("/v1/worker/deliveries/{delivery_id}/result");
+    let path = format!("/v1/worker/tasks/{task_id}/result");
 
     assert_eq!(hub.post_admin(&path, None, Some("{}")).await.0, 401);
     let task_path = format!("/v1/tasks/{task_id}");
     assert!(hub.get_admin(&task_path).await.1["task"]["resultMarkdown"].is_null());
 
-    let report = json!({ "epoch": epoch, "text": "# Findings\n\n- one" });
+    let report = json!({ "observedAtMs": 10, "text": "# Findings\n\n- one" });
     let recorded = hub
-        .post_worker(&path, &credential, &report.to_string())
+        .post_worker(&path, &credential, &connection, &report.to_string())
         .await;
     assert_eq!(recorded.0, 200, "{}", recorded.1);
     assert_eq!(recorded.1["duplicate"], false);
@@ -381,12 +415,12 @@ async fn result_reconciles_latest_content_and_clears_when_absent() {
 
     // Equal content needs no write; different content replaces it.
     let replay = hub
-        .post_worker(&path, &credential, &report.to_string())
+        .post_worker(&path, &credential, &connection, &report.to_string())
         .await;
     assert_eq!(replay.1["duplicate"], true);
-    let changed = json!({ "epoch": epoch, "text": "# Different" });
+    let changed = json!({ "observedAtMs": 20, "text": "# Different" });
     let replaced = hub
-        .post_worker(&path, &credential, &changed.to_string())
+        .post_worker(&path, &credential, &connection, &changed.to_string())
         .await;
     assert_eq!(replaced.0, 200, "{}", replaced.1);
     assert_eq!(
@@ -402,15 +436,24 @@ async fn result_reconciles_latest_content_and_clears_when_absent() {
     assert_eq!(read_back.1["text"], "# Different");
 
     // Finish is independent, and an explicit absence clears the stored value.
-    let finish = json!({ "epoch": epoch }).to_string();
-    let finish_path = format!("/v1/worker/deliveries/{delivery_id}/finish");
     assert_eq!(
-        hub.post_worker(&finish_path, &credential, &finish).await.0,
+        hub.post_worker(
+            &format!("/v1/worker/tasks/{task_id}/finish"),
+            &credential,
+            &connection,
+            "{}"
+        )
+        .await
+        .0,
         200
     );
-    let cleared = json!({ "epoch": epoch, "text": null });
     let cleared = hub
-        .post_worker(&path, &credential, &cleared.to_string())
+        .post_worker(
+            &path,
+            &credential,
+            &connection,
+            &json!({ "observedAtMs": 30, "text": null }).to_string(),
+        )
         .await;
     assert_eq!(cleared.0, 200, "{}", cleared.1);
     assert_eq!(cleared.1["cleared"], true);
@@ -419,43 +462,59 @@ async fn result_reconciles_latest_content_and_clears_when_absent() {
         .post_worker(
             &path,
             &credential,
-            &json!({ "epoch": epoch, "text": null }).to_string(),
+            &connection,
+            &json!({ "observedAtMs": 40, "text": null }).to_string(),
         )
         .await;
     assert_eq!(repeat.1["duplicate"], true, "repeating a clear is harmless");
 }
 
 #[tokio::test]
-async fn a_delayed_old_epoch_result_cannot_overwrite_a_newer_value() {
+async fn a_delayed_older_result_cannot_overwrite_a_newer_value() {
     let hub = start().await;
-    let (worker_id, credential, mut socket, epoch1) = hub.enrolled().await;
-    let (task_id, delivery_id) = hub
-        .claim_one(&mut socket, &credential, epoch1, "late")
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "late")
         .await;
-    let path = format!("/v1/worker/deliveries/{delivery_id}/result");
-    let v1 = json!({ "epoch": epoch1, "text": "# v1" });
+    let path = format!("/v1/worker/tasks/{task_id}/result");
+    let v1 = json!({ "observedAtMs": 100, "text": "# v1" });
     assert_eq!(
-        hub.post_worker(&path, &credential, &v1.to_string()).await.0,
+        hub.post_worker(&path, &credential, &connection, &v1.to_string())
+            .await
+            .0,
         200
     );
-
-    drop(socket);
-    let (_socket, epoch2) = hub.connect(&worker_id, &credential).await;
-    assert!(epoch2 > epoch1);
-    let v2 = json!({ "epoch": epoch2, "text": "# v2" });
+    let v2 = json!({ "observedAtMs": 200, "text": "# v2" });
     assert_eq!(
-        hub.post_worker(&path, &credential, &v2.to_string()).await.0,
+        hub.post_worker(&path, &credential, &connection, &v2.to_string())
+            .await
+            .0,
         200
     );
-    // The stale request arrives after the reconnect and is refused at the boundary.
-    let stale = json!({ "epoch": epoch1, "text": "# v1 delayed" });
-    let refused = hub
-        .post_worker(&path, &credential, &stale.to_string())
+    // A connection-superseded report is refused at the boundary.
+    let (_socket, newer) = hub.connect(&worker_id, &credential).await;
+    let stale = hub
+        .post_worker(
+            &path,
+            &credential,
+            &connection,
+            &json!({ "observedAtMs": 300, "text": "# late" }).to_string(),
+        )
         .await;
-    assert_eq!(refused.0, 409, "{}", refused.1);
-    let task_path = format!("/v1/tasks/{task_id}");
+    assert_eq!(stale.0, 409, "{}", stale.1);
+    assert_eq!(stale.1["error"], "StaleWrite");
+    // An older stamp on the current connection is refused too.
+    let older = hub
+        .post_worker(
+            &path,
+            &credential,
+            &newer,
+            &json!({ "observedAtMs": 150, "text": "# older" }).to_string(),
+        )
+        .await;
+    assert_eq!(older.0, 409, "{}", older.1);
     assert_eq!(
-        hub.get_admin(&task_path).await.1["task"]["resultMarkdown"],
+        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["resultMarkdown"],
         "# v2"
     );
 }
@@ -482,12 +541,11 @@ async fn a_finished_prerequisite_releases_only_ready_dependents() {
     assert_eq!(second.1["task"]["status"], "held");
 
     // Finish the coordination-only prerequisite; its dependent becomes eligible.
-    let finish = json!({ "expectedTaskVersion": first.1["task"]["version"] }).to_string();
     let closed = hub
         .post_admin(
             &format!("/v1/tasks/{first_id}/finish"),
             Some("close-first"),
-            Some(&finish),
+            Some("{}"),
         )
         .await;
     assert_eq!(closed.0, 200, "{}", closed.1);
@@ -497,7 +555,7 @@ async fn a_finished_prerequisite_releases_only_ready_dependents() {
 }
 
 #[tokio::test]
-async fn dispatch_idempotency_replays_after_version_bump_and_rejects_cross_payload() {
+async fn dispatch_idempotency_replays_and_rejects_cross_payload() {
     let hub = start().await;
 
     let definition = json!({ "title": "Idempotent", "prompt": "replay me" }).to_string();
@@ -519,7 +577,7 @@ async fn dispatch_idempotency_replays_after_version_bump_and_rejects_cross_paylo
 }
 
 #[tokio::test]
-async fn event_stream_backfills_streams_and_fails_closed_when_expired() {
+async fn event_stream_backfills_and_streams_live() {
     let hub = start().await;
     let definition = json!({ "title": "t", "prompt": "p" }).to_string();
     let created = hub
@@ -537,15 +595,12 @@ async fn event_stream_backfills_streams_and_fails_closed_when_expired() {
     let live = stream.next(Duration::from_secs(5)).await.unwrap();
     let live = live.expect("a live frame");
     assert!(live["seq"].as_u64().unwrap() > backfilled["seq"].as_u64().unwrap());
-
-    // Cursor expiry needs a smaller retention window than the fixed 10,000; the store
-    // test `event_backfill_and_cursor_expiry` owns that path.
 }
 
 #[tokio::test]
 async fn rotation_and_revocation_fence_the_live_worker_session() {
     let hub = start().await;
-    let (worker_id, credential, mut socket, _) = hub.enrolled().await;
+    let (worker_id, credential, mut socket, _connection) = hub.enrolled().await;
 
     let path = format!("/v1/workers/{worker_id}/rotate");
     let rotated = hub.post_admin(&path, None, None).await;
@@ -617,16 +672,13 @@ async fn embedded_ui_never_shadows_the_api_and_respects_the_toggle() {
         assert_eq!(headers["x-frame-options"], "DENY");
         assert_eq!(headers["x-content-type-options"], "nosniff");
         assert!(headers.contains_key("content-security-policy"));
-        let unknown = enabled.get_admin("/v1/unknown").await;
-        assert_eq!(unknown.0, 404, "{}", unknown.1);
-        assert_eq!(unknown.1["error"], "NotFound");
     }
 }
 
 #[tokio::test]
-async fn same_worker_recovers_claim_with_discarded_response() {
+async fn same_worker_recovers_claim_after_reconnect() {
     let hub = start().await;
-    let (worker, cred, mut socket, epoch) = hub.enrolled().await;
+    let (worker, cred, mut socket, connection) = hub.enrolled().await;
     let task = hub
         .post_admin(
             "/v1/tasks",
@@ -634,37 +686,33 @@ async fn same_worker_recovers_claim_with_discarded_response() {
             Some(r#"{"title":"test","prompt":"test"}"#),
         )
         .await;
-    let id = task.1["task"]["id"].as_str().unwrap();
+    let id = task.1["task"]["id"].as_str().unwrap().to_string();
     assert_eq!(read_frame(&mut socket).await["kind"], "hub.wakeup");
-    let claim = |epoch| json!({"taskId":id,"slotId":"slot-a","connectionEpoch":epoch}).to_string();
-    // The test transport discards the first response. The simulated Worker never learns the ID.
+    let claim = json!({ "taskId": id, "slotId": "slot-1" }).to_string();
+    // The test transport discards the first response; the simulated Worker never learns it.
     assert_eq!(
-        hub.post_worker("/v1/workers/claim", &cred, &claim(epoch))
+        hub.post_worker("/v1/workers/claim", &cred, &connection, &claim)
             .await
             .0,
         200
     );
     let committed = hub.get_admin(&format!("/v1/tasks/{id}")).await.1["task"].clone();
     assert_eq!(committed["status"], "dispatched");
-    let (_next, new_epoch) = hub.connect(&worker, &cred).await;
-    assert!(new_epoch > epoch);
+    let (_socket, newer) = hub.connect(&worker, &cred).await;
     let (code, replay) = hub
-        .post_worker("/v1/workers/claim", &cred, &claim(new_epoch))
+        .post_worker("/v1/workers/claim", &cred, &newer, &claim)
         .await;
-    assert_eq!(
-        code, 200,
-        "committed {}, replay returned {replay}",
-        committed["currentDelivery"]["id"]
-    );
-    assert_eq!(replay["delivery"]["id"], committed["currentDelivery"]["id"]);
-    assert_eq!(replay["delivery"]["connectionEpoch"], new_epoch);
-    let wrong_slot = json!({"taskId":id,"slotId":"slot-b","connectionEpoch":new_epoch}).to_string();
-    assert_eq!(
-        hub.post_worker("/v1/workers/claim", &cred, &wrong_slot)
-            .await
-            .0,
-        409
-    );
+    assert_eq!(code, 200, "replay returned {replay}");
+    assert_eq!(replay["task"]["id"], committed["id"]);
+    // A replay is matched on Task and Slot only, so it still returns the committed claim
+    // rather than committing a second one with another Executor kind.
+    let other_kind =
+        json!({ "taskId": id, "slotId": "slot-1", "executorKind": "codex" }).to_string();
+    let replayed = hub
+        .post_worker("/v1/workers/claim", &cred, &newer, &other_kind)
+        .await;
+    assert_eq!(replayed.0, 200, "{}", replayed.1);
+    assert_eq!(replayed.1["task"]["executorKind"], "claude");
 }
 
 #[tokio::test]
@@ -674,11 +722,11 @@ async fn wakeup_rotates_past_two_silent_workers() {
     paired.sort();
     let mut connected = Vec::new();
     for (worker_id, credential) in &paired {
-        let (socket, epoch) = hub.connect(worker_id, credential).await;
-        hub.clear_trust_gates(worker_id).await;
-        connected.push((socket, epoch));
+        let (socket, connection) = hub.connect(worker_id, credential).await;
+        hub.approve(worker_id).await;
+        connected.push((socket, connection));
     }
-    let (mut third, epoch) = connected.pop().expect("third worker");
+    let (mut third, third_connection) = connected.pop().expect("third worker");
     let (mut second, _) = connected.pop().expect("second worker");
     let (mut first, _) = connected.pop().expect("first worker");
     let workers = paired;
@@ -690,7 +738,7 @@ async fn wakeup_rotates_past_two_silent_workers() {
         )
         .await;
     assert_eq!(submitted.0, 201);
-    let id = submitted.1["task"]["id"].as_str().unwrap();
+    let id = submitted.1["task"]["id"].as_str().unwrap().to_string();
     for socket in [&mut first, &mut second, &mut third] {
         let wake = read_frame(socket).await;
         assert_eq!(wake["kind"], "hub.wakeup");
@@ -698,11 +746,25 @@ async fn wakeup_rotates_past_two_silent_workers() {
     }
     let state = hub.get_admin(&format!("/v1/tasks/{id}")).await.1["task"].clone();
     assert_eq!(state["status"], "queued");
-    assert!(state["currentDelivery"].is_null());
-    let claim = json!({"taskId":id,"slotId":"slot-a","connectionEpoch":epoch}).to_string();
+    assert!(state["claimedWorkerId"].is_null());
+    let claim = json!({ "taskId": id, "slotId": "slot-1" }).to_string();
     let claimed = hub
-        .post_worker("/v1/workers/claim", &workers[2].1, &claim)
+        .post_worker(
+            "/v1/workers/claim",
+            &workers[2].1,
+            &third_connection,
+            &claim,
+        )
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
-    assert_eq!(claimed.1["delivery"]["workerId"], workers[2].0);
+    assert_eq!(claimed.1["task"]["claimedWorkerId"], workers[2].0);
+}
+
+async fn socket_send(socket: &mut common::Socket, frame: &serde_json::Value) {
+    use futures::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    socket
+        .send(Message::Text(frame.to_string()))
+        .await
+        .expect("send frame");
 }
