@@ -3,6 +3,7 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
+use myrlet_protocol::lock::SingleInstanceLock;
 use myrlet_protocol::paths::MyrletHome;
 use myrlet_protocol::WorkerId;
 use myrlet_worker::process_group::CANCEL_ACK_BOUND;
@@ -48,6 +49,8 @@ fn run(options: &[String]) -> Result<(), String> {
         return Err(format!("run takes no options\n{USAGE}"));
     }
     let home = owned(MyrletHome::resolve(None))?;
+    // Held for the whole run; a second Worker on this home fails before touching state.
+    let _lock = owned(SingleInstanceLock::acquire(&home.worker_lock()))?;
     let config = owned(WorkerConfig::load(&home.worker_config()))?;
     let timeout = Duration::from_millis(config.shutdown_timeout_ms())
         .max(CANCEL_ACK_BOUND)
@@ -90,6 +93,8 @@ fn check_config() -> Result<(), String> {
 fn pair(options: &[String]) -> Result<(), String> {
     let code = option(options, "--code").ok_or("pair requires --code")?;
     let home = owned(MyrletHome::resolve(None))?;
+    // Pairing writes `worker/credentials.json`, so it takes the same lock as a running daemon.
+    let _lock = owned(SingleInstanceLock::acquire(&home.worker_lock()))?;
     let hub_url = match option(options, "--hub-url") {
         Some(url) => url,
         None => owned(WorkerConfig::load(&home.worker_config()))?.hub_url,

@@ -6,4 +6,5 @@ mod all_in_one;
 mod dispatch;
 mod fixtures;
 mod harness;
+mod locks;
 mod long_task;

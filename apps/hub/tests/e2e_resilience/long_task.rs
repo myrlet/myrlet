@@ -148,7 +148,7 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
 ///
 /// ```text
 /// MYRLET_LONG_TASK_SECONDS=7500 cargo test -p myrlet-hub \
-///     --test e2e_resilience_test a_real_duration_long_task -- --ignored --nocapture
+///     --test e2e_resilience a_real_duration_long_task -- --ignored --nocapture
 /// ```
 ///
 /// This is the only test that consumes real wall-clock time; the default suite proves the
