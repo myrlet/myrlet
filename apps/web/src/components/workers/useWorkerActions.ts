@@ -127,7 +127,8 @@ export function useWorkerActions({
 
   /**
    * Reload the report under review and arm Apply for exactly the revision that read
-   * reported. A reload that fails leaves Apply unavailable; the Admin retries later.
+   * reported. The hook clears the previous pair before reading, so a failed reload leaves
+   * Apply unavailable and its error visible; the Admin retries later.
    */
   const reviewNow = useCallback(async (): Promise<void> => {
     setBusy(true);

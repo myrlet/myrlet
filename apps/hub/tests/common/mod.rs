@@ -387,14 +387,16 @@ pub async fn is_closed(socket: &mut Socket) -> bool {
 }
 
 /// Why one SSE read stopped without producing a frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SseOutcome {
-    /// The peer closed the stream (transport EOF).
+    /// The peer closed the stream normally (transport EOF). This is the only ending a
+    /// server-initiated stream termination produces.
     Ended,
-    /// No frame arrived within the timeout; the stream may still be alive.
+    /// No frame arrived before the read's deadline; the stream may still be alive.
     TimedOut,
-    /// The transport reported an error (for example a reset).
-    TransportError,
+    /// The transport reported an error, carrying its message. A reset or a dropped
+    /// connection proves nothing about authorization and must never pass as `Ended`.
+    TransportError(String),
 }
 
 /// One frame-preserving SSE reader.
@@ -431,19 +433,24 @@ impl SseStream {
     }
 
     /// The next decoded data frame, or the outcome that stopped this read.
+    ///
+    /// `timeout` bounds the whole call, not each transport chunk: a peer that dribbles
+    /// bytes forever cannot keep one read alive past the deadline.
     pub async fn next(&mut self, timeout: Duration) -> Result<Option<Value>, SseOutcome> {
+        let deadline = tokio::time::Instant::now() + timeout;
         loop {
             if let Some(event) = self.take_queued() {
                 return Ok(Some(event));
             }
-            match tokio::time::timeout(timeout, self.response.chunk()).await {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            match tokio::time::timeout(remaining, self.response.chunk()).await {
                 Err(_) => return Err(SseOutcome::TimedOut),
                 Ok(Ok(Some(chunk))) => {
                     self.carry.extend_from_slice(&chunk);
                     self.seal_frames();
                 }
                 Ok(Ok(None)) => return Err(SseOutcome::Ended),
-                Ok(Err(_)) => return Err(SseOutcome::TransportError),
+                Ok(Err(error)) => return Err(SseOutcome::TransportError(error.to_string())),
             }
         }
     }
@@ -487,16 +494,19 @@ pub async fn open_events(hub: &Hub, token: &str, cursor: Option<u64>) -> SseStre
     SseStream::new(response)
 }
 
-/// Drain an SSE stream to its end, returning whether it terminated within `timeout`.
-pub async fn sse_ends(stream: &mut SseStream, timeout: Duration) -> bool {
+/// Drain an SSE stream until it ends, returning every frame it delivered.
+///
+/// Only a normal EOF counts as termination: a transport error or a timeout is a failed
+/// expectation, not a successful authorization-driven end.
+pub async fn collect_until_end(stream: &mut SseStream, timeout: Duration) -> Vec<Value> {
     let deadline = tokio::time::Instant::now() + timeout;
+    let mut frames = Vec::new();
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         match stream.next(remaining).await {
-            Ok(Some(_)) => continue,
-            Ok(None) | Err(SseOutcome::Ended) => return true,
-            Err(SseOutcome::TransportError) => return true,
-            Err(SseOutcome::TimedOut) => return false,
+            Ok(Some(event)) => frames.push(event),
+            Ok(None) | Err(SseOutcome::Ended) => return frames,
+            Err(outcome) => panic!("the stream must end with EOF, not {outcome:?}"),
         }
     }
 }

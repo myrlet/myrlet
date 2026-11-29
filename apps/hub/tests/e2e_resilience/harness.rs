@@ -28,9 +28,27 @@ pub(crate) fn binaries() -> (PathBuf, PathBuf, PathBuf) {
     (hub, worker, cli)
 }
 
+/// A loopback port no live probe has handed out in this test process yet.
+///
+/// Binding `127.0.0.1:0` and dropping the listener frees the port immediately, so the
+/// kernel may hand the same ephemeral port to a sibling test running in parallel before a
+/// daemon binds it. Remembering the ports already issued keeps concurrent tests distinct;
+/// the kernel's own ephemeral rotation does the rest.
 pub(crate) fn free_port() -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind port");
-    listener.local_addr().expect("addr").port()
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    static ISSUED: Mutex<Option<HashSet<u16>>> = Mutex::new(None);
+    let mut issued = ISSUED.lock().unwrap_or_else(|poison| poison.into_inner());
+    let issued = issued.get_or_insert_with(HashSet::new);
+    loop {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind port");
+        let port = listener.local_addr().expect("addr").port();
+        drop(listener);
+        if issued.insert(port) {
+            return port;
+        }
+    }
 }
 
 /// Read `key` from a CLI document, falling back to the Task record nested under `task`.

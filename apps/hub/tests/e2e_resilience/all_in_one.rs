@@ -1,8 +1,11 @@
 //! All-in-one deployment regression: execute the **actual** `docker/myrlet-start.sh`
 //! entrypoint against freshly built binaries, covering the full startup lifecycle — first
-//! Task completion, identity recovery across a restart and across an interrupted first boot,
-//! a separately enrolled Worker staying pending, both daemons' unexpected-exit handling, and
-//! the Hub policies staying untouched throughout.
+//! Task completion, identity recovery across a restart and across a paired-but-unapproved
+//! persistent state, a separately enrolled Worker staying pending, both daemons'
+//! unexpected-exit handling, and the Hub policies staying untouched throughout.
+//!
+//! Every process these tests start is owned by the `Entrypoint` they spawn, whose `Drop`
+//! stops it and the daemons it supervises — on success, on failure, and on a panic alike.
 //!
 //! The entrypoint uses `wait -n` (Bash 4.3+, as the image provides), so these tests need a
 //! modern Bash — `bash` on `PATH`, Homebrew bash, or `MYRLET_TEST_BASH`. They fail loudly on
@@ -14,7 +17,9 @@ use std::time::{Duration, Instant};
 
 use myrlet_protocol::ensure_private_dir;
 
-use crate::harness::{binaries, field, ADMIN_TOKEN};
+use crate::harness::{
+    binaries, cli, enroll_and_pair, field, free_port, shutdown, start_hub_on_port, ADMIN_TOKEN,
+};
 
 /// The entrypoint shipped in the image, located relative to this crate.
 fn entrypoint() -> PathBuf {
@@ -60,11 +65,6 @@ fn supported_bash() -> PathBuf {
     );
 }
 
-fn free_port() -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind port");
-    listener.local_addr().expect("addr").port()
-}
-
 /// Parse the integer immediately following `marker` in `text`.
 fn pid_after(text: &str, marker: &str) -> Option<u32> {
     let rest = text.split(marker).nth(1)?;
@@ -79,54 +79,6 @@ fn pid_alive(pid: u32) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
-}
-
-/// Whether anything is listening on `port` yet.
-fn port_in_use(port: u16) -> bool {
-    std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
-}
-
-/// SIGKILL an entrypoint and every daemon it spawned, modelling an abrupt stop that runs no
-/// cleanup. Daemons are killed by the pids the entrypoint logged when known; any process
-/// still listening on `port` is reaped too, since a SIGKILL'd entrypoint cannot clean up.
-fn kill_tree(entry: &mut Entrypoint, port: u16) {
-    let entry_pid = entry.child.as_ref().map(std::process::Child::id);
-    let daemons = port_listener_pids(port);
-    if let Some(pid) = entry_pid {
-        let _ = Command::new("/bin/kill")
-            .args(["-KILL", &pid.to_string()])
-            .status();
-    }
-    if let Some(mut child) = entry.child.take() {
-        let _ = child.wait();
-    }
-    for pid in daemons {
-        let _ = Command::new("/bin/kill")
-            .args(["-KILL", &pid.to_string()])
-            .status();
-    }
-    // A Worker binds no port; reap it by the pid the entrypoint reported if it got that far.
-    if let Some((_, worker_pid)) = entry.daemon_pids() {
-        let _ = Command::new("/bin/kill")
-            .args(["-KILL", &worker_pid.to_string()])
-            .status();
-    }
-}
-
-/// PIDs listening on `port`, via `lsof` (present on macOS and the CI runner). Empty if none.
-fn port_listener_pids(port: u16) -> Vec<u32> {
-    let output = Command::new("lsof")
-        .args(["-t", "-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output();
-    match output {
-        Ok(output) => String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| line.trim().parse().ok())
-            .collect(),
-        Err(_) => Vec::new(),
-    }
 }
 
 /// One running `myrlet-start` instance and the Hub it supervises.
@@ -158,7 +110,7 @@ impl Entrypoint {
             .env("MYRLET_WORKER_BIN", worker)
             .env("MYRLET_CLI_BIN", cli)
             .stdout(Stdio::null())
-            .stderr(Stdio::from(log))
+            .stderr(log)
             .spawn()
             .expect("spawn myrlet-start");
         Self {
@@ -243,19 +195,37 @@ impl Entrypoint {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-        panic!("timed out waiting for {what}");
+        panic!(
+            "timed out waiting for {what}\n--- entrypoint log ---\n{}",
+            self.log()
+        );
+    }
+
+    /// Stop the entrypoint and whatever it still supervises; used on every exit path.
+    ///
+    /// SIGTERM is the path `docker stop` takes: the entrypoint stops and reaps both daemons
+    /// itself, so cleanup never has to rediscover them from logs or ports. A bounded wait
+    /// falls back to SIGKILL only if it fails to exit.
+    fn terminate(&mut self) -> Option<ExitStatus> {
+        let mut child = self.child.take()?;
+        let _ = Command::new("/bin/kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if let Some(status) = child.try_wait().expect("try_wait") {
+                return Some(status);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("myrlet-start did not exit within 10s of SIGTERM");
     }
 
     /// Stop the entrypoint with SIGTERM; it forwards to both daemons and exits cleanly.
     fn stop(&mut self) {
-        let Some(child) = self.child.as_ref() else {
-            return;
-        };
-        let pid = child.id();
-        let _ = Command::new("/bin/kill")
-            .args(["-TERM", &pid.to_string()])
-            .status();
-        let status = self.wait_exit(Duration::from_secs(10));
+        let status = self.terminate().expect("entrypoint still running");
         assert!(
             status.success(),
             "a SIGTERM shutdown exits cleanly: {status}"
@@ -303,10 +273,9 @@ fn enroll_extra_worker(entry: &Entrypoint, cli: &Path, worker: &Path, other_home
 
 impl Drop for Entrypoint {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        // Covers success, failure, and a panicking assertion alike: nothing this test
+        // started outlives it.
+        self.terminate();
     }
 }
 
@@ -419,65 +388,102 @@ async fn a_fresh_install_reaches_a_completed_first_task() {
     entry.stop();
 }
 
+/// Recover the local Worker from a genuine "paired, but never approved or applied" state.
+///
+/// The fixture uses the product's own Hub, CLI, and Worker pairing, then stops the Hub;
+/// the entrypoint must recover that exact identity from the persistent data directory.
+/// Every precondition is asserted before the entrypoint runs, which replaces the old race
+/// where a kill could land after the Worker had already converged.
 #[tokio::test]
-async fn a_restart_completes_convergence_interrupted_after_pairing() {
+async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let fixture = Fixture::new();
     let home = fixture.home();
-    let bind = format!("127.0.0.1:{}", free_port());
+    let port = free_port();
+    let bind = format!("127.0.0.1:{port}");
 
-    // First boot pairs (credentials.json is written before the Worker starts), then is
-    // killed mid-startup so approval/apply never completes. The whole tree is killed — the
-    // entrypoint, and the Hub/Worker it spawned — because a SIGKILL'd entrypoint cannot run
-    // its own cleanup (this models an abrupt container stop).
-    let mut first = fixture.start(
+    // Pair a local Worker into the directory the entrypoint will use, then stop the Hub so
+    // the entrypoint binds the same port and opens the same database.
+    let worker_id = {
+        let mut hub = start_hub_on_port(&hub_bin, &home, port).await;
+        let hub_url = format!("http://127.0.0.1:{port}");
+        let admin = cli(&cli_bin, &home, &hub_url);
+        enroll_and_pair(&admin, &worker_bin, &home, &hub_url);
+
+        let credentials = home.join("worker/credentials.json");
+        let document = std::fs::read_to_string(&credentials).expect("pairing wrote credentials");
+        let parsed: serde_json::Value = serde_json::from_str(&document).expect("credentials");
+        let worker_id = parsed["workerId"]
+            .as_str()
+            .expect("the credential names a worker")
+            .to_owned();
+
+        // The interrupted-state preconditions, stated explicitly while the Hub is up.
+        let list = admin.run(&["--json", "workers", "list"]);
+        assert_eq!(
+            list["workers"].as_array().map(Vec::len),
+            Some(1),
+            "exactly one Worker is enrolled before the entrypoint runs"
+        );
+        let detail = admin.run(&["--json", "workers", "show", &worker_id]);
+        assert_eq!(detail["worker"]["approval"], "pending", "{detail}");
+        assert!(
+            detail["reportedRevision"].is_null(),
+            "the Worker never connected, so nothing was reported: {detail}"
+        );
+        assert!(
+            detail["appliedRevision"].is_null(),
+            "nothing was applied: {detail}"
+        );
+        let policies = admin.run(&["--json", "policy", "show"]);
+        assert_eq!(policies["requireWorkerApproval"], true);
+        assert_eq!(policies["requireConfigurationApply"], true);
+        assert!(
+            !home.join("worker/worker.yaml").exists(),
+            "the entrypoint still owns writing the default worker configuration"
+        );
+
+        shutdown(&mut hub.0, "the fixture hub");
+        worker_id
+    };
+
+    let mut entry = fixture.start(
         &hub_bin,
         &worker_bin,
         &cli_bin,
         &home,
         &bind,
-        "interrupted.log",
+        "recovered.log",
     );
-    let credentials = home.join("worker/credentials.json");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !credentials.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(
-        credentials.exists(),
-        "the interrupted boot paired before exit"
+    let recovered_id =
+        wait_worker_approved(&entry, &cli_bin, &home, "recovery of the paired worker");
+    assert_eq!(
+        recovered_id, worker_id,
+        "the entrypoint recovers the credential-bound identity"
     );
-    let port: u16 = bind
-        .rsplit(':')
-        .next()
-        .expect("port")
-        .parse()
-        .expect("port");
-    kill_tree(&mut first, port);
-    // Wait until the port is free so the restart can bind it.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while port_in_use(port) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    assert!(!port_in_use(port), "the interrupted tree released the port");
-
-    // Restart on the same data directory recovers the paired identity and converges.
-    let mut restarted = fixture.start(&hub_bin, &worker_bin, &cli_bin, &home, &bind, "resumed.log");
-    let local_id = wait_worker_approved(&restarted, &cli_bin, &home, "convergence after restart");
-    let detail = restarted
-        .cli(&cli_bin, &home, &["--json", "workers", "show", &local_id])
+    let list = entry
+        .cli(&cli_bin, &home, &["--json", "workers", "list"])
+        .expect("workers list");
+    assert_eq!(
+        list["workers"].as_array().map(Vec::len),
+        Some(1),
+        "the entrypoint enrolls no additional Worker"
+    );
+    let detail = entry
+        .cli(&cli_bin, &home, &["--json", "workers", "show", &worker_id])
         .expect("workers show");
+    assert_eq!(detail["worker"]["approval"], "approved", "{detail}");
     assert_eq!(
         detail["appliedRevision"], detail["reportedRevision"],
-        "the restarted entrypoint applied the report: {detail}"
+        "the recovered Worker reaches the applied state: {detail}"
     );
-    let policies = restarted
+    let policies = entry
         .cli(&cli_bin, &home, &["--json", "policy", "show"])
         .expect("policy show");
     assert_eq!(policies["requireWorkerApproval"], true);
     assert_eq!(policies["requireConfigurationApply"], true);
 
-    restarted.stop();
+    entry.stop();
 }
 
 #[tokio::test]
