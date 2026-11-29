@@ -1,12 +1,11 @@
 //! Shared Hub state: store handle, credentials, live Worker sessions, and event fan-out.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use myrlet_protocol::{HubEventEnvelope, WorkerId};
 use myrlet_store::HubStore;
-use tokio::sync::{broadcast, mpsc, Semaphore};
+use tokio::sync::{broadcast, mpsc, watch, Semaphore};
 
 use crate::auth::AdminVerifier;
 use crate::config::HubConfig;
@@ -33,7 +32,8 @@ pub struct HubState {
     pub events_tx: broadcast::Sender<HubEventEnvelope>,
     pub connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
     pub command_permits: Arc<Semaphore>,
-    pub shutting_down: Arc<AtomicBool>,
+    /// `false` while serving, `true` once a shutdown drain has begun.
+    shutdown: watch::Sender<bool>,
     pub config: HubConfig,
     /// In-memory rotation cursor for wakeup hints; never persisted.
     pub(crate) wakeup_rotation: Arc<WakeupRotation>,
@@ -50,7 +50,7 @@ impl HubState {
             events_tx,
             connections: Arc::default(),
             command_permits: Arc::new(Semaphore::new(config.max_concurrent_requests.max(1))),
-            shutting_down: Arc::new(AtomicBool::new(false)),
+            shutdown: watch::Sender::new(false),
             config,
             wakeup_rotation: Arc::new(WakeupRotation::default()),
         }
@@ -109,9 +109,21 @@ impl HubState {
         }
     }
 
+    /// Begin the shutdown drain: refuse new mutations and end open SSE streams.
+    pub fn begin_shutdown(&self) {
+        // `send_replace` stores the value even when no SSE stream is subscribed, so
+        // `is_shutting_down` and later subscribers always observe the drain.
+        self.shutdown.send_replace(true);
+    }
+
+    /// A signal that fires once [`HubState::begin_shutdown`] has been called.
+    pub fn shutdown_signal(&self) -> watch::Receiver<bool> {
+        self.shutdown.subscribe()
+    }
+
     /// Whether the Hub has stopped admitting new mutations.
     pub fn is_shutting_down(&self) -> bool {
-        self.shutting_down.load(Ordering::SeqCst)
+        *self.shutdown.borrow()
     }
 }
 
