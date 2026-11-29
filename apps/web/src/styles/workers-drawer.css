@@ -4,7 +4,9 @@
 
 .workers-drawer-backdrop {
   position: fixed;
-  inset: 0;
+  /* Same frame as the Inspector's scrim: the app bar and the status bar stay
+     live chrome, so the two overlays do not dim different regions. */
+  inset: var(--app-bar-height) 0 var(--status-bar-height) 0;
   z-index: var(--z-overlay);
   display: flex;
   justify-content: flex-end;
