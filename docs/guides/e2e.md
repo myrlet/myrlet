@@ -21,7 +21,7 @@ Myrlet tests drive real HTTP/WSS/CLI interfaces over disposable temporary `MYRLE
 | **Worker local state** | Per-Task directory and in-memory index. |
 | **Restart recovery** | Process identity and Slot release. |
 | **Process safety** | Single-instance locks. |
-| **Worker trust** | Configuration apply by hash. |
+| **Worker trust** | Approval gate and latest-only inventory reporting. |
 
 ## Submission, claim, and Result acceptance
 

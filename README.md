@@ -45,7 +45,7 @@ The commit references matter. Each harness owns its workspace and conversation. 
 
 A Mac with Xcode, a Linux test runner, and a read-only review environment offer different capabilities. We recommend a separate Docker worker for each permission boundary where the toolchain supports containers. Run the harness inside that boundary. Mount only the files it needs, scope its network access, and supply only its own credentials. You can provision those credentials with an external secrets manager such as Infisical.
 
-Slots advertise where work can run. The OS or container enforces access. Keep the Hub Admin token with trusted operators: it authorizes Worker enrollment, credential and permission-tier management, and Hub configuration. A Worker credential receives a server-controlled `worker` or `owner` tier. A `worker`-tier Worker can read only Tasks it has claimed plus direct related-Task summaries. An `owner`-tier Worker can coordinate Tasks it owns (or whose ancestor it owns) and observe Worker and Worker-reported Agent runtime state, but cannot administer Workers. The CLI supports all three tiers, and programmatic HTTP clients may use a `worker`, `owner`, or `admin` credential with the Hub enforcing authorization per route. Human UI clients (the Web UI and any future Desktop shell) require Admin. [Authorization model](docs/architecture/authorization.md)
+A Capability names an environment constraint a Worker provides — container support, hardware, network reachability, or a platform such as Xcode — and a task may require it by name. Names come from an Admin-managed Hub list. The OS or container enforces access. Keep the Hub Admin token with trusted operators: it authorizes Worker enrollment, credential and permission-tier management, and Hub configuration. A Worker credential receives a server-controlled `worker` or `owner` tier. A `worker`-tier Worker can read only Tasks it has claimed plus direct related-Task summaries. An `owner`-tier Worker can coordinate Tasks it owns (or whose ancestor it owns) and observe Worker and Worker-reported Agent runtime state, but cannot administer Workers. The CLI supports all three tiers, and programmatic HTTP clients may use a `worker`, `owner`, or `admin` credential with the Hub enforcing authorization per route. Human UI clients (the Web UI and any future Desktop shell) require Admin. [Authorization model](docs/architecture/authorization.md)
 
 ## How It Works
 
@@ -85,46 +85,31 @@ code="$(./target/release/myrlet --json workers enroll | jq -er '.enrollmentCode'
 ./target/release/worker pair --hub-url "$MYRLET_HUB_URL" --code "$code"
 ```
 
-Create `$MYRLET_HOME/worker/worker.yaml` (supports `claude`, `codex`, `pi`, and `process` executors):
+Create `$MYRLET_HOME/worker/worker.yaml` with the flat Worker-level shape (supports `claude`, `codex`, `pi`, and `process` executors):
 
 ```yaml
-hubUrl: http://127.0.0.1:4140
-slots:
-  - slotId: mac-default
-    roles: [coding, build]
-    capabilities:
-      - name: rust
-        state: available
-    executors:
-      - kind: claude
-        id: claude-code
-      - kind: codex
-        id: codex-cli
-      - kind: pi
-        id: pi-cli
+hub: http://127.0.0.1:4140
+slots: 4
+capabilities: []   # names must come from the Hub capability list
+executors:
+  - kind: claude
+  - kind: codex
+  - kind: pi
 ```
 
-Set private file permissions, then validate and start the worker with its paired credential.
+Set private file permissions, approve the Worker as Admin, then validate and start it with its paired credential.
 
 ```bash
 chmod 600 "$MYRLET_HOME/worker/worker.yaml"
+worker_id="$(./target/release/myrlet --json workers list | jq -er '.workers[0].workerId')"
+./target/release/myrlet --json workers approve "$worker_id"
+
 unset MYRLET_ADMIN_TOKEN
 ./target/release/worker check-config
 ./target/release/worker
 ```
 
-A new Worker is `pending` until an Admin approves it, and its configuration must be applied before the Hub schedules work to it (see [Worker trust and configuration review](docs/architecture/authorization.md#worker-trust-and-configuration-review)). In the owner terminal:
-
-```bash
-worker_id="$(./target/release/myrlet --json workers list | jq -er '.workers[0].workerId')"
-./target/release/myrlet --json workers approve "$worker_id"
-
-# Apply the reviewed configuration by its content hash (inspect it with `workers config show`)
-hash="$(./target/release/myrlet --json workers config show "$worker_id" | jq -er '.reportedConfigSha256')"
-./target/release/myrlet workers config apply "$worker_id" --config-sha256 "$hash"
-```
-
-Both trust gates default on: `requireWorkerApproval` and `requireConfigurationApply`. Change them per installation under Web **Settings → Security & Trust** or `PATCH /v1/settings/security-trust`; their semantics are owned by [Worker trust and configuration review](docs/architecture/authorization.md#worker-trust-and-configuration-review). A later scheduling change to `worker.yaml` reconnects the Worker and its new Reported Config waits for a matching apply (see [Scheduling-change reload](docs/architecture/worker-protocol.md#scheduling-change-reload)).
+A newly paired Worker is `pending` and claims nothing until an Admin approves it; `requireWorkerApproval` defaults on and is owned by [Worker trust and approval](docs/architecture/authorization.md#worker-trust-and-approval). The Hub schedules against the latest inventory the Worker reports, so there is no separate configuration-approval step. A later scheduling change to `worker.yaml` reconnects the Worker and the new inventory applies immediately (see [Scheduling-change reload](docs/architecture/worker-protocol.md#scheduling-change-reload)).
 
 ### 3. Submit & Watch a Task
 
@@ -158,12 +143,14 @@ docker run --rm -e MYRLET_ADMIN_TOKEN="$MYRLET_ADMIN_TOKEN" \
   -v /var/lib/myrlet:/var/lib/myrlet -p 4140:4140 ghcr.io/myrlet/hub:latest
 ```
 
+Hub configuration is read from `$MYRLET_HOME/hub/hub.yaml` in the mounted volume, so set `bindAddr: 0.0.0.0:4140` there to accept connections from outside the container; environment variables never override it.
+
 The Hub image includes the web UI. The worker image includes the daemon and CLI. Supply the harness and toolchain for each worker environment. The all-in-one `myrlet` image runs a Hub and a paired local worker for trying the system on one machine. [Deployment guide](docs/guides/deployment.md)
 
 ## Documentation
 
 - **[Developer Quickstart](docs/guides/getting-started.md)** · local setup, verification commands, and end-to-end walkthrough
-- **[Deployment Guide](docs/guides/deployment.md)** · native binaries, containers, GHCR images, TLS (`MYRLET_HUB_CA_FILE`), backup, and restore
+- **[Deployment Guide](docs/guides/deployment.md)** · native binaries, containers, GHCR images, TLS (`hubCaFile`), backup, and restore
 - **[Architecture Contract](docs/architecture/README.md)** · normative V1 specs for [Task Model](docs/architecture/task-model.md), [Authorization](docs/architecture/authorization.md), [Security](docs/architecture/security.md), [Worker Protocol](docs/architecture/worker-protocol.md), [Harness Integration](docs/architecture/harness-integration.md), [Hub API](docs/architecture/hub-api.md), [Storage](docs/architecture/storage.md), [Configuration](docs/architecture/configuration.md), and [Platform](docs/architecture/platform.md)
 - **[Documentation Index](docs/README.md)** · **[Brand Assets](assets/brand/README.md)**
 
