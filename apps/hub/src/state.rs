@@ -111,8 +111,9 @@ impl HubState {
 
     /// Begin the shutdown drain: refuse new mutations and end open SSE streams.
     pub fn begin_shutdown(&self) {
-        // No subscriber is a normal state: no SSE stream is open.
-        let _ = self.shutdown.send(true);
+        // `send_replace` stores the value even when no SSE stream is subscribed, so
+        // `is_shutting_down` and later subscribers always observe the drain.
+        self.shutdown.send_replace(true);
     }
 
     /// A signal that fires once [`HubState::begin_shutdown`] has been called.

@@ -294,6 +294,16 @@ mod tests {
         (state, worker_id)
     }
 
+    /// The drain must take effect even when no SSE stream is open to observe it.
+    #[tokio::test]
+    async fn shutdown_is_observed_without_any_open_stream() {
+        let (state, _) = test_state();
+        assert!(!state.is_shutting_down());
+        state.begin_shutdown();
+        assert!(state.is_shutting_down());
+        assert!(*state.shutdown_signal().borrow());
+    }
+
     /// An owner-tier Worker credential already bound in the store.
     async fn owner(state: &HubState, worker_id: &WorkerId) -> StreamAuth {
         let token = "owner-credential".to_string();
