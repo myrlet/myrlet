@@ -10,7 +10,6 @@
 
 import type {
   CancelState,
-  CapabilityState,
   DeliveryStatus,
   TaskStatus,
 } from "./api/types";
@@ -104,12 +103,6 @@ export const CANCEL_STATE_LABELS: Readonly<Record<CancelState, string>> = {
   failed: "Cancel failed",
   uncertain: "Cancel uncertain",
   unsupported: "Cancel unsupported",
-};
-
-export const CAPABILITY_STATE_LABELS: Readonly<Record<CapabilityState, string>> = {
-  available: "Available",
-  degraded: "Degraded",
-  unavailable: "Unavailable",
 };
 
 /* --------------------------------------------------------------------- */

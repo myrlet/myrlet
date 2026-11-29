@@ -166,53 +166,22 @@ describe("Worker trust", () => {
     });
   });
 
-  it("explains a configured capability exception on the affected applied Slots", async () => {
-    worker = { ...worker, approval: "approved", configurationPending: false };
-    const capability = { name: "Browser", state: "unavailable" as const };
-    detailAppliedConfig = { slots: ["build", "review"].map((slotId) => ({
-      ...SLOT("Git"), slotId, capabilities: [capability],
-    })) };
-    await connectWorkspace();
-    const panel = within(await openWorkers());
-    const alerts = await panel.findByText("1 Unavailable");
-    expect(alerts.closest("summary")).toHaveTextContent("1 Unavailable");
-    fireEvent.click(alerts);
-    expect(panel.getByText("Applied Slots: build, review")).toBeVisible();
-    fireEvent.click(alerts);
-    fireEvent.click(panel.getByRole("button", { name: /macOS/i }));
-    const slot = within(panel.getByRole("list", { name: /applied slots/i }).querySelector("li")!);
-    fireEvent.click(slot.getByRole("button", { name: "Browser Unavailable" }));
-    expect(slot.getByText(/cannot match Tasks that require Browser/)).toBeVisible();
-  });
-
-  it("counts capability alerts by state and keeps the details operable", async () => {
+  it("lists each applied capability once on the Worker and leaves it out of the Slot rows", async () => {
     worker = { ...worker, approval: "approved", configurationPending: false };
     detailAppliedConfig = { slots: [
-      {
-        ...SLOT("Git"),
-        slotId: "build",
-        capabilities: [
-          { name: "Browser", state: "degraded" as const },
-          { name: "Git", state: "available" as const },
-        ],
-      },
-      {
-        ...SLOT("Git"),
-        slotId: "review",
-        capabilities: [{ name: "GPU", state: "unavailable" as const }],
-      },
+      { ...SLOT("Git"), slotId: "build" },
+      { ...SLOT("Git"), slotId: "review", capabilities: [
+        { name: "Git", state: "degraded" }, { name: "Browser", state: "unavailable" },
+      ] },
     ] };
     await connectWorkspace();
     const panel = within(await openWorkers());
-    const alerts = await panel.findByText("1 Degraded");
-    const summary = alerts.closest("summary");
-    expect(summary).not.toBeNull();
-    expect(summary).toHaveTextContent("1 Degraded");
-    expect(summary).toHaveTextContent("1 Unavailable");
-    expect(summary).not.toHaveAttribute("tabindex");
-    fireEvent.click(summary!);
-    expect(panel.getByText("Applied Slots: build")).toBeVisible();
-    expect(panel.getByText("Applied Slots: review")).toBeVisible();
+    expect(await panel.findByText("Browser", { exact: true })).toBeVisible();
+    expect(panel.getAllByText("Git", { exact: true })).toHaveLength(1);
+    fireEvent.click(panel.getByRole("button", { name: /macOS/i }));
+    const ledger = panel.getByRole("list", { name: /applied slots/i });
+    expect(ledger).not.toHaveTextContent(/Git|Browser|Degraded|Unavailable/);
+    expect(panel.queryByText(/capability alerts/i)).toBeNull();
   });
 
   it("renders a revoked Worker without pairing or tier controls", async () => {
@@ -269,7 +238,7 @@ describe("Worker trust", () => {
 
     fireEvent.click(within(drawer).getByRole("button", { name: "Review changes" }));
     const review = await within(drawer).findByRole("region", { name: "Configuration review" });
-    await waitFor(() => expect(review).toHaveTextContent("mac-default"));
+    await within(review).findByRole("region", { name: "Capability changes" });
     expect(review).toHaveTextContent("rust");
     expect(review).toHaveTextContent("gpu");
     const apply = await within(drawer).findByRole("button", { name: /apply revision 3/i });

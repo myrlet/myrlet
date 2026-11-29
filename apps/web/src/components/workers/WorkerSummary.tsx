@@ -2,12 +2,12 @@
  * The Worker identity and its Harnesses from enabled, applied Slots.
  */
 
-import { ChevronDown, TriangleAlert } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 
 import type { SlotInventory, WorkerRecord } from "../../api/types";
-import { CAPABILITY_STATE_LABELS } from "../../format";
 import { WorkerStatusBadge } from "../StatusBadge";
-import { CapabilityDiagnostic, HarnessLabel } from "./WorkerInventory";
+import { HarnessLabel } from "./WorkerInventory";
+import { workerCapabilities } from "./workerCapabilities";
 import { workerPlatform } from "./workerFilters";
 
 export interface WorkerSummaryProps {
@@ -52,18 +52,7 @@ export function WorkerSummary({
     : kinds.length === 0 ? "No Harness configured in enabled Slots"
     : null;
 
-  const exceptions = new Map<string, SlotInventory["capabilities"][number]>();
-  for (const slot of visibleSlots ?? []) {
-    for (const capability of slot.capabilities) {
-      if (capability.state !== "available") {
-        exceptions.set(`${capability.state}:${capability.name}`, capability);
-      }
-    }
-  }
-  const alerts = [...exceptions.values()];
-  const alertCounts = (["degraded", "unavailable"] as const)
-    .map((state) => ({ state, count: alerts.filter((item) => item.state === state).length }))
-    .filter((entry) => entry.count > 0);
+  const labels = visibleSlots ? [...workerCapabilities(visibleSlots).keys()].sort() : [];
   const slotSummary = visibleSlots === null ? null : plural(enabledSlots.length, "enabled Slot", "enabled Slots");
 
   return (
@@ -107,21 +96,15 @@ export function WorkerSummary({
         </span>
         <ChevronDown className="worker-summary-chevron" size={16} aria-hidden="true" />
       </button>
-      {alerts.length > 0 && (
-        <details className="worker-capability-alerts">
-          <summary className="worker-summary-warning">
-            <TriangleAlert size={12} aria-hidden="true" />
-            <span className="visually-hidden">Capability alerts </span>
-            <span className="worker-summary-warning-states">
-              {alertCounts.map(({ state, count }) => (
-                <span key={state} data-state={state}>
-                  {count} {CAPABILITY_STATE_LABELS[state]}
-                </span>
-              ))}
-            </span>
-          </summary>
-          {alerts.map((item) => <CapabilityDiagnostic key={`${item.state}:${item.name}`} capability={item} slots={visibleSlots ?? []} />)}
-        </details>
+      {visibleSlots && (
+        <div className="worker-capabilities">
+          <span className="worker-summary-backend-label">Configured capabilities</span>
+          {labels.length ? (
+            <ul aria-label="Configured capabilities">
+              {labels.map((label) => <li key={label}>{label}</li>)}
+            </ul>
+          ) : <span>None configured</span>}
+        </div>
       )}
     </>
   );

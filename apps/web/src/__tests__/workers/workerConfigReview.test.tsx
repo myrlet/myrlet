@@ -156,15 +156,17 @@ describe("Reviewed configuration revision", () => {
 
   it("groups changed, added and removed Slots and shows only affected fields", async () => {
     detail.appliedConfig = { slots: [slot("rust"), { ...slot("git"), slotId: "legacy" }] };
-    detail.reportedConfig = { slots: [slot("gpu"), { ...slot("git"), slotId: "review", roles: [] }] };
+    detail.reportedConfig = { slots: [{ ...slot("gpu"), enabled: false }, { ...slot("git"), slotId: "review", roles: [] }] };
     await connectWorkspace();
     const panel = within(await openWorkers());
     const changed = await panel.findByRole("region", { name: "Changed Slot mac-default" });
-    expect(changed).toHaveTextContent("Capabilities");
-    expect(changed).toHaveTextContent("rust");
-    expect(changed).toHaveTextContent("gpu");
-    expect(changed).not.toHaveTextContent("Harnesses");
-    expect(panel.getByText(/Applying affects 3 Slots/)).toHaveTextContent("1 changed · 1 added · 1 removed");
+    expect(changed).toHaveTextContent("Disabled");
+    expect(changed).not.toHaveTextContent(/Capabilities|Harnesses|rust|gpu/);
+    const labels = panel.getByRole("region", { name: "Capability changes" });
+    expect(labels).toHaveTextContent("Removed rust");
+    expect(labels).toHaveTextContent("Added gpu");
+    expect(labels).toHaveTextContent("Modified git");
+    expect(panel.getByText(/3 Slot changes/)).toHaveTextContent("1 changed · 1 added · 1 removed");
     const added = panel.getByRole("region", { name: "Added Slot review" });
     expect(added).toHaveTextContent("Unknown");
     expect(added).not.toHaveTextContent("Roles");
@@ -189,13 +191,34 @@ describe("Reviewed configuration revision", () => {
     await connectWorkspace();
     const panel = within(await openWorkers());
     const changed = await panel.findByRole("region", { name: "Changed Slot mac-default" });
-    const rows = within(changed).getAllByRole("listitem");
-    expect(rows).toHaveLength(4);
-    expect(rows[0]).toHaveTextContent(/Added pi-cli/i);
-    expect(rows[1]).toHaveTextContent(/Added Go · Available/);
-    expect(rows[2]).toHaveTextContent(/Docker Available.*Degraded/);
-    expect(rows[3]).toHaveTextContent(/Removed Git · Available/);
-    expect(changed).not.toHaveTextContent(/Rust|claude-code/);
+    expect(within(changed).getAllByRole("listitem")).toHaveLength(1);
+    expect(changed).toHaveTextContent(/Added pi-cli/i);
+    const labels = panel.getByRole("region", { name: "Capability changes" });
+    expect(within(labels).getAllByRole("listitem")).toHaveLength(3);
+    expect(labels).toHaveTextContent("Added Go");
+    expect(labels).toHaveTextContent("Modified Docker");
+    expect(labels).toHaveTextContent("Removed Git");
+    expect(labels).not.toHaveTextContent(/Rust|Available|Degraded/);
+  });
+
+  it("ignores label ordering and discloses a state-only revision before Apply", async () => {
+    const base = slot("Git");
+    const other = { name: "Docker", state: "available" as const };
+    detail.appliedConfig = { slots: [{ ...base, capabilities: [...base.capabilities, other] }] };
+    detail.reportedConfig = { slots: [{ ...base, capabilities: [other, ...base.capabilities] }] };
+    await connectWorkspace();
+    const panel = within(await openWorkers());
+    expect(await panel.findByText("No configuration changes.")).toBeVisible();
+    detail = { ...detail, reportedRevision: 4, reportedConfig: { slots: [{ ...base,
+      capabilities: [{ name: "Docker", state: "degraded" }, ...base.capabilities],
+    }] } };
+    fireEvent.click(panel.getByRole("button", { name: "Reload report" }));
+    const labels = await panel.findByRole("region", { name: "Capability changes" });
+    expect(labels).toHaveTextContent("Modified Docker");
+    expect(labels).not.toHaveTextContent("Git");
+    expect(panel.queryByRole("region", { name: "Changed Slot mac-default" })).toBeNull();
+    fireEvent.click(panel.getByRole("button", { name: "Apply revision 4" }));
+    await waitFor(() => expect(applies).toEqual([{ revision: 4 }]));
   });
 
   it("shows a change of default Harness when the same executors are reordered", async () => {
@@ -349,7 +372,7 @@ describe("Reviewed configuration revision", () => {
     const card = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
     expect(card).not.toBeNull();
     await waitFor(() =>
-      expect(card?.querySelector(".worker-slot-list")?.textContent ?? "").toMatch(/old/),
+      expect(card?.textContent ?? "").toMatch(/old/),
     );
 
     // A new configuration is applied while configurationPending stays false.
@@ -363,7 +386,7 @@ describe("Reviewed configuration revision", () => {
     fireEvent.click(within(drawer).getByRole("button", { name: "Refresh Workers" }));
 
     await waitFor(() =>
-      expect(card?.querySelector(".worker-slot-list")?.textContent ?? "").toMatch(/fresh/),
+      expect(card?.textContent ?? "").toMatch(/fresh/),
     );
   });
 

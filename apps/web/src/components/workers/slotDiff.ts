@@ -1,5 +1,4 @@
 import type { SlotInventory } from "../../api/types";
-import { CAPABILITY_STATE_LABELS } from "../../format";
 import { harnessName } from "./WorkerInventory";
 
 interface Item {
@@ -37,7 +36,6 @@ function slotFields(slot: SlotInventory | undefined) {
   return {
     Status: slot ? [{ name: "", value: slot.enabled ? "Enabled" : "Disabled" }] : [],
     Harnesses: slot?.executors.map(({ id, kind }) => ({ name: id, value: harnessName(kind) })) ?? [],
-    Capabilities: slot?.capabilities.map(({ name, state }) => ({ name, value: CAPABILITY_STATE_LABELS[state] })) ?? [],
     Roles: slot?.roles.map((name) => ({ name })) ?? [],
     "Advisory capacity": slot ? [{ name: "", value: slot.advisoryCapacity?.toString() ?? "Unknown" }] : [],
   };

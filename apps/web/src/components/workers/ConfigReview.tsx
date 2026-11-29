@@ -1,5 +1,6 @@
 import type { WorkerDetail } from "../../api/types";
 import type { ReviewedConfig } from "../../state/useWorkerConfigReview";
+import { capabilityChanges } from "./workerCapabilities";
 import { slotDiff } from "./slotDiff";
 import "../../styles/config-review.css";
 
@@ -13,7 +14,9 @@ export function ConfigReview({ reviewed, appliedDetail, loading }: ConfigReviewP
   if (!reviewed || !appliedDetail) {
     return <p className="detail-empty">{loading ? "Loading the report…" : "No report loaded for review."}</p>;
   }
-  const applied = new Map(appliedDetail.appliedConfig?.slots.map((slot) => [slot.slotId, slot]));
+  const appliedSlots = appliedDetail.appliedConfig?.slots ?? [];
+  const labels = capabilityChanges(appliedSlots, reviewed.config.slots);
+  const applied = new Map(appliedSlots.map((slot) => [slot.slotId, slot]));
   const reported = new Map(reviewed.config.slots.map((slot) => [slot.slotId, slot]));
   const diffs = [...new Set([...reported.keys(), ...applied.keys()])]
     .map((id) => ({ id, ...slotDiff(applied.get(id), reported.get(id)) }))
@@ -29,9 +32,18 @@ export function ConfigReview({ reviewed, appliedDetail, loading }: ConfigReviewP
         <span>{appliedDetail.appliedRevision === null ? "No applied revision" : `Applied rev ${appliedDetail.appliedRevision}`}</span>
         <span aria-hidden="true">→</span><strong>Reported rev {reviewed.revision}</strong>
       </p>
-      <p className="review-scope">{diffs.length
-        ? `Applying affects ${diffs.length} ${diffs.length === 1 ? "Slot" : "Slots"} · ${counts.join(" · ")}`
-        : "No Slot fields changed."}</p>
+      {diffs.length > 0 && <p className="review-scope">
+        {diffs.length} {diffs.length === 1 ? "Slot change" : "Slot changes"} · {counts.join(" · ")}
+      </p>}
+      {labels.length > 0 && (
+        <section className="review-slot" aria-label="Capability changes">
+          <h5>Capabilities</h5>
+          <ul className="review-label-changes">{labels.map(({ name, kind }) => (
+            <li key={name}><span>{kind}</span> {name}</li>
+          ))}</ul>
+        </section>
+      )}
+      {!diffs.length && !labels.length && <p className="review-scope">No configuration changes.</p>}
       {diffs.map(({ id, kind, fields }) => (
         <section key={id} className="review-slot" aria-label={`${kind} Slot ${id}`}>
           <h5><code>{id}</code><span data-kind={kind}>{kind}</span></h5>

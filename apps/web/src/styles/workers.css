@@ -207,17 +207,3 @@
   padding-inline-start: 18px;
   overflow-wrap: anywhere;
 }
-
-.capability-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 20px;
-  padding: 0 7px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xs);
-  background: var(--bg-well);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}

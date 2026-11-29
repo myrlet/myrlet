@@ -19,3 +19,7 @@
 .review-sign { font-family: var(--font-mono); }
 .review-change[data-change="Added"] .review-sign { color: var(--status-online-fg); }
 .review-change[data-change="Removed"] .review-sign { color: var(--status-revoked-fg); }
+
+.review-label-changes { display: grid; gap: 4px; margin: 7px 0 0; padding: 0; list-style: none; font-size: 12px; }
+.review-label-changes li { display: grid; grid-template-columns: 65px minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.review-label-changes li > span { color: var(--text-secondary); }
