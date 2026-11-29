@@ -88,6 +88,31 @@ pub async fn execute<W: Write>(
                 .map_err(runtime)?;
             render(output::task_record(stdout, &record, json))
         }
+        Command::TasksRetry {
+            id,
+            idempotency_key,
+        } => {
+            let source_id = TaskId::new(id);
+            let read = client.get_task(&source_id).await.map_err(runtime)?;
+            let source = read.task.ok_or_else(|| {
+                CliError::Runtime(
+                    "the source Task is not readable in full; a business retry needs its \
+                     definition"
+                        .to_string(),
+                )
+            })?;
+            // A retry repeats the source definition as a brand-new Task; it never touches
+            // the source itself and always links back to it.
+            let mut definition = source.task;
+            definition.client_ref = None;
+            definition.source_task_id = Some(source_id);
+            let key = idempotency_key.unwrap_or_else(new_key);
+            let record = client
+                .create_task(&key, &definition)
+                .await
+                .map_err(runtime)?;
+            render(output::task_record(stdout, &record, json))
+        }
         Command::TasksImport {
             file,
             idempotency_key,
@@ -315,6 +340,7 @@ impl Command {
             Command::TasksShow { .. } => "tasks show",
             Command::TasksTree { .. } => "tasks tree",
             Command::TasksSubmit { .. } => "tasks submit",
+            Command::TasksRetry { .. } => "tasks retry",
             Command::TasksImport { .. } => "tasks import",
             Command::TasksUpdate { .. } => "tasks update",
             Command::TasksCancel { .. } => "tasks cancel",

@@ -15,8 +15,8 @@ use crate::idempotency::{check_idempotency, digest_request, record_idempotency};
 use crate::tasks::{
     are_dependencies_satisfied, build_record, force_task_state, generate_task_id, insert_task,
     load_task, recompute_readiness, status_str, transition_task, validate_definition,
-    EVENT_TASK_CANCELLED, EVENT_TASK_CREATED, EVENT_TASK_FINISHED, EVENT_TASK_QUEUED,
-    EVENT_TASK_UPDATED, MAX_TREE_DEPTH,
+    validate_source_task, EVENT_TASK_CANCELLED, EVENT_TASK_CREATED, EVENT_TASK_FINISHED,
+    EVENT_TASK_QUEUED, EVENT_TASK_UPDATED, MAX_TREE_DEPTH,
 };
 use crate::{CancellationOutcome, TaskMutation};
 
@@ -41,6 +41,7 @@ pub fn create_task(
         return Ok((response.task, None, true));
     }
     let id = generate_task_id();
+    validate_source_task(&tx, def)?;
     let (root_task_id, depth) = match &def.parent_task_id {
         Some(parent_id) => {
             let parent = load_task(&tx, parent_id)?;

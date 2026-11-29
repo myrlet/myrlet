@@ -405,6 +405,46 @@ async fn cancel_and_finish_fetch_the_current_version_when_omitted() {
 }
 
 #[tokio::test]
+async fn retry_resubmits_the_source_definition_as_a_new_linked_task() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (human, _) = ok(
+        &["tasks", "retry", "task_01", "--idempotency-key", "retry-1"],
+        &url,
+    )
+    .await;
+    assert!(human.contains("Status: queued"), "{human}");
+
+    let requests = hub.all();
+    assert_eq!(requests.len(), 2, "one read, one submit");
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(requests[0].path, "/v1/tasks/task_01");
+    let submit = &requests[1];
+    assert_eq!(submit.method, "POST");
+    assert_eq!(submit.path, "/v1/tasks", "a retry uses the submit route");
+    assert_eq!(submit.key.as_deref(), Some("retry-1"));
+    assert_eq!(submit.body["title"], "Verify the build");
+    assert_eq!(submit.body["prompt"], "Run the test suite.");
+    assert_eq!(submit.body["sourceTaskId"], "task_01");
+    assert!(submit.body["clientRef"].is_null());
+    assert!(
+        !requests
+            .iter()
+            .any(|request| request.path.ends_with("/cancel") || request.path.ends_with("/finish")),
+        "a retry never cancels or replaces the source"
+    );
+
+    // A related-Task summary carries no definition, so the retry refuses locally.
+    let (code, _, err) = ok_err(&["tasks", "retry", "task_related"], &url).await;
+    assert_eq!(code, ExitCode::from(1u8));
+    assert!(err.contains("not readable in full"), "{err}");
+}
+
+async fn ok_err(args: &[&str], url: &str) -> (ExitCode, String, String) {
+    run(args, Some(url), Some("admin-token")).await
+}
+
+#[tokio::test]
 async fn list_import_workers_show_and_events_watch() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

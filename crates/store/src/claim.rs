@@ -122,6 +122,9 @@ pub fn claim_task(
 
 /// Return the claimed Slot only when the applied snapshot enables it and it satisfies the
 /// Task's hard rules.
+///
+/// An ineligible Slot is a conflict with the Task's current eligibility, not malformed
+/// input, so the Hub reports it as `409 InvalidTransition` and leaves the Task `queued`.
 fn claimable_slot(
     applied_config_json: &Option<String>,
     slot_id: &SlotId,
@@ -135,12 +138,10 @@ fn claimable_slot(
     let slot = applied
         .as_ref()
         .and_then(|applied| applied.slots.iter().find(|slot| &slot.slot_id == slot_id))
-        .ok_or_else(|| StoreError::invalid("the applied Slot does not exist"))?
+        .ok_or(StoreError::InvalidTransition)?
         .clone();
     if !slot.accepts(&definition.routing, executor_id) {
-        return Err(StoreError::invalid(
-            "the Slot does not satisfy this Task's capabilities or Executor",
-        ));
+        return Err(StoreError::InvalidTransition);
     }
     Ok(slot)
 }

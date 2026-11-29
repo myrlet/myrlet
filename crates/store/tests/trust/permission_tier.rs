@@ -1,5 +1,5 @@
 //! Server-controlled Worker permission tier: pairing defaults, Admin-only changes,
-//! rotation/re-pair semantics, and the in-place schema step.
+//! rotation/re-pair semantics, and the fresh-schema default.
 
 use std::collections::HashMap;
 
@@ -114,28 +114,17 @@ async fn repairing_a_revoked_worker_resets_the_tier() {
 }
 
 #[test]
-fn an_existing_database_gains_the_worker_tier_column_safely() {
-    // Simulate a pre-three-tier database: a workers table without `permission_tier`.
+fn a_fresh_schema_always_carries_the_worker_tier_column() {
+    // Pre-release: the V1 schema is created fresh, with no in-place migration step.
     let connection = rusqlite::Connection::open_in_memory().unwrap();
+    myrlet_store::schema::initialize(&connection).unwrap();
     connection
-        .execute_batch(
-            "CREATE TABLE workers ( \
-                 worker_id TEXT PRIMARY KEY NOT NULL, \
-                 token_sha256 TEXT NOT NULL, \
-                 revoked INTEGER NOT NULL DEFAULT 0, \
-                 approval TEXT NOT NULL DEFAULT 'pending', \
-                 connection_epoch INTEGER NOT NULL DEFAULT 0, \
-                 inventory_json TEXT, reported_revision INTEGER, \
-                 reported_config_json TEXT, applied_revision INTEGER, \
-                 applied_config_json TEXT, \
-                 revision_high_water INTEGER NOT NULL DEFAULT 0, \
-                 last_seen_at_ms INTEGER, created_at_ms INTEGER NOT NULL, \
-                 rotated_at_ms INTEGER); \
-             INSERT INTO workers (worker_id, token_sha256, approval, created_at_ms) \
-             VALUES ('wkr_000000000000', 'deadbeef', 'approved', 1);",
+        .execute(
+            "INSERT INTO workers (worker_id, token_sha256, created_at_ms) \
+             VALUES ('wkr_000000000000', 'deadbeef', 1)",
+            [],
         )
         .unwrap();
-    myrlet_store::schema::initialize(&connection).unwrap();
     let tier: String = connection
         .query_row(
             "SELECT permission_tier FROM workers WHERE worker_id = 'wkr_000000000000'",
@@ -143,5 +132,5 @@ fn an_existing_database_gains_the_worker_tier_column_safely() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(tier, "worker", "existing rows receive the safe default");
+    assert_eq!(tier, "worker", "a fresh Worker defaults to the safe tier");
 }

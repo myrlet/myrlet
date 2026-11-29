@@ -41,6 +41,10 @@ pub enum Command {
         idempotency_key: Option<String>,
         definition: Option<Box<TaskDefinition>>,
     },
+    TasksRetry {
+        id: String,
+        idempotency_key: Option<String>,
+    },
     TasksImport {
         file: String,
         idempotency_key: Option<String>,
