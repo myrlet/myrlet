@@ -75,8 +75,8 @@ Never collapse these identities into one another or let one grant the authority 
 | --- | --- |
 | `taskId` | Durable logical unit of work owned by Hub; the single identity of a handoff. |
 | `workerId` | One enrolled machine (`wkr_` + 12 Crockford Base32 chars, randomly generated, never hardware-fingerprinted). |
-| `slotId` | Selectable execution/concurrency unit inside a Worker (not a separate Worker identity or OS sandbox). |
-| `executorId` | Operator-configured adapter selected for a Task. |
+| `slotId` | One of a Worker's derived `slot-1`…`slot-N` execution/concurrency units (not a separate Worker identity or OS sandbox). |
+| `executorKind` | The configured Harness adapter kind (`claude`, `codex`, `pi`, or `process`) selected for a Task. |
 | `executionRef` | Worker-local handle to one submitted Harness process. It encodes the boot ID, the process-group ID, and the group leader's start time, so a restarted Worker can prove or disprove process identity. |
 
 ### Authorization Principals and Tiers
@@ -92,9 +92,9 @@ Harness Session, Thread, and Workspace identifiers are **Harness-private** and a
 ## Glossary
 
 - **Task** — the durable unit of work owned by the Hub and the single identity of a Hub-to-Worker handoff.
-- **Worker** — one enrolled machine with a stable `workerId`; every Agent and Harness inside it shares that Worker's identity and tier.
-- **Slot** — a selectable execution/concurrency unit inside a Worker, not a separate Worker or OS sandbox.
-- **Executor** — an operator-configured adapter selected for a Task.
+- **Worker** — one enrolled machine with a stable `workerId`; every Agent and Harness inside it shares that Worker's identity and tier. Its optional display `name` and its `roles` are Hub-stored attributes set by Admin (display and soft `preferredRole` matching only), never part of `worker.yaml`.
+- **Slot** — one of a Worker's `slot-1`…`slot-N` execution/concurrency units, where N is the Worker's `slots` count; not a separate Worker or OS sandbox.
+- **Executor** — one of the Worker's ordered, configured Harness adapters, identified by kind (`claude`, `codex`, `pi`, `process`); the first configured kind is the default.
 - **Harness** — the external execution runtime (Claude Code, Codex, Pi, or a plain Process) that owns its own installation, config, credentials, Sessions, and Workspaces.
 - **Owner** — the stored owner recorded on a Task as `ownerWorkerId`; it confers authority only while it is an unrevoked, owner-tier effective owner, and authority inherits from an effectively owned Task down to its subtree. `ownerWorkerId` is a Hub-generated field.
 - **Claim** — the committed assignment of one `queued` Task to one Worker and Slot, recorded on the Task when it moves to `dispatched`.
@@ -113,7 +113,7 @@ Harness Session, Thread, and Workspace identifiers are **Harness-private** and a
 5. **Finish means handling ended**: Worker reports `finished` over Hub HTTP when its local handling ends (even if no Progress was written). `cancelled` is never overwritten by a later finish report.
 6. **Result is one optional latest Markdown text, owned by the claiming Worker**: A Harness may write one bounded Markdown file; the claiming Worker is its only writer and reconciles the Hub copy with the current content. The Hub keeps the latest value plus its SHA-256 and stores no revision, history, or content CAS. A confirmed absent or empty file clears the copy; an unreadable one never does. Result sync is independent of Progress and Finish, survives restarts, and carries no artifact, file, or verdict model.
 7. **Non-invasive Harness integration**: Myrlet never modifies, forks, injects hooks/plugins/MCP servers into, or sandboxes a Harness, and never makes an extra LLM call to produce Progress, a Result, or activity. It reads only the Harness's own structured stdout for best-effort Tool Call and Summary capture.
-8. **Capacity is advisory**: Reported Slot capacity informs Owner selection only. Neither Hub nor Worker reserves Slots or rejects work based on capacity. Missing capacity is `null` (unknown), never `0`.
+8. **Capacity is the Slot count**: A Worker's capacity is exactly its configured `slots` count; one Slot runs one Task. Neither Hub nor Worker reserves Slots or rejects work based on capacity.
 9. **Idempotent handoff, no silent retries**: Worker durably registers `taskId` before invoking an adapter; replay never double-submits. A Task is claimed at most once; a business retry creates a new `held` Task linked by `sourceTaskId` and submits it explicitly.
 10. **Uncertainty stays visible**: Disconnects, timeouts, and missing reports never prove process termination and never synthesize terminal outcomes.
 11. **Model-free control plane**: Hub, Worker, CLI, and core App require no LLM.

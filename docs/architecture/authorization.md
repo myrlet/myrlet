@@ -47,10 +47,10 @@ It may not list or inspect unrelated Tasks, read global events or other Workers,
 An `owner` principal includes all Worker permissions and may:
 - Read all Tasks, Task relationships, blockers, claims, executions, Progress, Results, Summaries, and Tool Calls.
 - Use Task coordination operations subject to **Task ownership**: create a Root Task; manage a Task it effectively owns or whose ancestor it effectively owns (edit, cancel, coordination-finish, create children); take ownership via `POST /v1/tasks/{id}/owner`.
-- Read all Worker operational status and scheduling-relevant inventory, including connectivity, health/availability, Slots, capabilities, Executors, and advisory capacity.
+- Read all Worker operational status and scheduling-relevant inventory, including connectivity, health/availability, Slots, capabilities, Executor kinds, and the Worker's `name` and `roles`.
 - Read internal Agent runtime state when it is reported by the Worker.
 
-Owner is observational and coordinative with respect to Workers. It cannot enroll, approve, revoke, rotate, or otherwise administer a Worker; change Worker capabilities/labels/inventory; issue or revoke credentials; change permission tiers; or modify Hub/system/security configuration.
+Owner is observational and coordinative with respect to Workers. It cannot enroll, approve, revoke, rotate, or otherwise administer a Worker; change Worker capabilities, name/roles, or inventory; issue or revoke credentials; change permission tiers; or modify Hub/system/security configuration.
 
 This tier does not add a separate dispatch or Task Assignment API. Workers still claim queued Tasks under the existing Task Model; `preferredWorkerId` remains a soft preference, not an assignment or read grant.
 
@@ -59,7 +59,7 @@ This tier does not add a separate dispatch or Task Assignment API. Workers still
 The Admin principal can perform all global Task reads and every Task coordination operation, and additionally:
 - Enroll, approve, and revoke Workers through the supported trust operations.
 - Issue, rotate, and revoke Worker credentials.
-- Set a Worker's permission tier to `worker` or `owner`.
+- Set a Worker's permission tier to `worker` or `owner`, and set its display `name` and `roles`, through `PATCH /v1/workers/{id}`.
 - Read Worker-reported scheduling inventory; this does not write to the Worker's local `worker.yaml` or manage Harness configuration.
 - Modify Hub and system configuration, including security-related settings.
 
@@ -124,11 +124,11 @@ A settings write takes effect for subsequent decisions and leaves existing decis
 Admin-only `GET`/`PATCH /v1/settings/security-trust` reads or updates one or both booleans.
 
 - A pending Worker can connect, send heartbeats, present its configuration, and perform ordinary reads, but it **claims nothing**. Admin may approve or revoke it.
-- **Two snapshots per Worker**: the Hub keeps the **Reported Config** (latest received from `worker.hello`) and the **Applied Config** (what it schedules against). Each carries `configSha256`, the SHA-256 of its canonical reviewable content.
-- **Reviewable content**: Slots, enabled flags, roles, capabilities and their states, advisory capacity, and ordered Executor IDs and kinds. Executor order matters for default selection. Host observations and timestamps remain ordinary telemetry. Commands, arguments, timeouts, credentials, and the Hub URL stay local.
+- **Two snapshots per Worker**: the Hub keeps the **Reported Config** (latest received from `worker.hello`) and the **Applied Config** (what it schedules capabilities against). Each carries `configSha256`, the SHA-256 of its canonical reviewable content.
+- **Reviewable content**: `capabilities` only. Every other reported fact — `slots` and ordered Executor kinds — is inventory that takes effect immediately with no Apply. The Worker `name` and `roles` are Hub-stored attributes set by Admin through `PATCH /v1/workers/{id}`; they take effect immediately, are never sent to the Worker, and are outside the configuration review. `name` is an optional display name (at most 64 characters, not unique) and is never used for identity, authorization, or routing; readers show `workerId` when it is absent. `roles` feeds only the soft `preferredRole` match. Host observations and timestamps remain ordinary telemetry. Executor `path` / `args`, `hub`, `hubCaFile`, `shutdownTimeoutMs`, and credentials stay local and are never reported.
 - **Apply by content hash**: Admin-only `POST /v1/workers/{id}/config/apply` takes `{ configSha256 }` and applies the Reported Config only if its hash equals the supplied value, so a newer, unreviewed report can never be applied by mistake. A mismatch returns `409 InvalidTransition`; the response is `{ appliedConfigSha256 }`. Applies the Worker's current Reported Config as its Applied Config, and from then on the Hub schedules against it.
-- **Pending is derived**: a configuration is pending when the reported hash differs from the applied hash; `reportedConfigSha256 != appliedConfigSha256`. Nothing extra is stored. The Hub offers work and accepts a claim only when both gates pass.
+- **Pending is derived**: a configuration is pending when the reported hash differs from the applied hash; `reportedConfigSha256 != appliedConfigSha256`. Nothing extra is stored. Only a `capabilities` change moves that hash and pauses new work; a `slots` or Executor-kind change on reconnect updates the reported inventory without creating a pending review or pausing scheduling. The Hub offers work and accepts a claim only when both gates pass.
 - **Apply off**: with `requireConfigurationApply` off, a changed report is applied in the same transaction as it arrives; the route remains available.
-- **Scheduling**: the Hub offers new work, and accepts a claim, only when the Worker is approved and its `reportedConfigSha256` equals its `appliedConfigSha256`.
+- **Scheduling**: the Hub offers new work, and accepts a claim, only when the Worker is approved and its `reportedConfigSha256` equals its `appliedConfigSha256`. It reads `capabilities` from the Applied Config, `slots` and Executor kinds from the latest reported inventory, and `roles` from the Hub-stored Worker attribute.
 - **Re-pairing** a revoked Worker ID clears both snapshots. An Apply binds to content, so no counter, revision, or other ordering metadata exists.
 - Configuration changes arrive only by reconnect. There is no separate inventory frame or exchange, no pause-until-ack, and no revision number.

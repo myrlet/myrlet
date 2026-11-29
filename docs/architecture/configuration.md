@@ -8,45 +8,45 @@ Hub configuration is YAML at `$MYRLET_HOME/hub/hub.yaml` and accepts only `bindA
 
 ## `worker.yaml`
 
-`$MYRLET_HOME/worker/worker.yaml` describes the Worker's Slots, capabilities, and Executors; it is YAML only and is validated by `worker check-config` before use. It carries only inventory-relevant facts, so Hub connectivity can be overridden by `MYRLET_HUB_URL`.
+`$MYRLET_HOME/worker/worker.yaml` describes the Worker's Hub connection and its scheduling inventory at the Worker level; it is YAML only and is validated by `worker check-config` before use. Unknown keys are rejected. It is the sole source of these settings; environment variables never override it.
 
-- `hubUrl` — the Hub base URL the Worker connects to (overridable by `MYRLET_HUB_URL`).
-- `slots` — each Slot names a `slotId`, optional `roles`, `capabilities` (`name` + `state`, where state is the closed enum `available | degraded | unavailable`), `executors`, `enabled` (default `true`; a disabled Slot is never offered work), and `advisoryCapacity` (optional, `null` = unknown, never `0`).
-- `executors` — an operator-configured adapter selected by the `kind` tag (`claude`, `codex`, `pi`, or `process`) plus an `id`, and reported to the Hub in inventory as an Executor ID and kind. Commands, arguments, timeouts, credentials, and the Hub URL stay local and are never part of the reviewable configuration.
+- `hub` — the Hub base URL the Worker connects to.
+- `hubCaFile` — optional extra CA bundle for mandatory `wss://` TLS verification.
+- `shutdownTimeoutMs` — optional drain bound on `SIGTERM` / `SIGINT` (default 30 s).
+- `slots` — Slot count, `0..=256` (default `0`, so a Worker with no Slots never claims). The Worker derives the Slot IDs `slot-1` … `slot-N`; `slotId` stays on the wire and on the Task.
+- `capabilities` — Worker-level capability names, as a list of plain names with no state.
+- `executors` — ordered adapters, each a `kind` (`claude`, `codex`, `pi`, or `process`) plus an optional local `path` (default: resolve the kind's binary from `PATH`). Only `process` takes `args`. The first Executor is the default; each kind appears at most once. There is no Executor `id` and no Executor timeout: the only execution timeout is the Task's `execution.timeoutSeconds`. At least one Executor is required when `slots > 0`.
+
+The Worker identity `workerId` is not configured in YAML: it is Hub-assigned at pairing and stored in `worker/credentials.json` (see [Worker protocol](worker-protocol.md#worker-topology-enrollment-and-inventory)). The Worker display `name` and its `roles` are Hub-stored Worker attributes set by Admin, not `worker.yaml` fields (see [Storage](storage.md) and [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review)).
+
+`hub`, `hubCaFile`, `shutdownTimeoutMs`, `slots`, Executor kinds, and Executor `path` / `args` are never hashed. Only `capabilities` forms the reviewable content (`configSha256`), owned by [Authorization — Worker trust and configuration review](authorization.md#worker-trust-and-configuration-review).
 
 Example:
 
 ```yaml
-hubUrl: http://127.0.0.1:4140
-slots:
-  - slotId: mac-default
-    roles: [coding, build]
-    capabilities:
-      - name: rust
-        state: available
-    executors:
-      - kind: claude
-        id: claude-code
-      - kind: codex
-        id: codex-cli
-      - kind: pi
-        id: pi-cli
+hub: https://myrlet.example.com
+hubCaFile: /etc/myrlet/ca.pem
+shutdownTimeoutMs: 30000
+slots: 4
+capabilities: [rust, docker]
+executors:
+  - kind: claude
+    path: /usr/local/bin/claude
+  - kind: codex
+  - kind: process
+    path: /bin/sh
+    args: ["-c", "..."]
 ```
 
 ## Environment Variables
 
-These variables keep their behavior and are not extended.
+Hub and Worker configuration lives only in YAML; environment variables never override `hub.yaml` or `worker.yaml`.
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `MYRLET_HOME` | Hub, Worker, CLI | Absolute data root on a local filesystem, outside any Git checkout. |
 | `MYRLET_ADMIN_TOKEN` | Hub, CLI | Admin principal bearer token. |
-| `MYRLET_HUB_BIND` | Hub | Hub bind address (default `127.0.0.1:4140`). |
-| `MYRLET_HUB_UI` | Hub | Set `false` to disable the embedded Web UI (default enabled). |
-| `MYRLET_HUB_SHUTDOWN_TIMEOUT_MS` | Hub | Drain bound on shutdown (overridable default below). |
-| `MYRLET_HUB_URL` | Worker, CLI | Hub base URL for the CLI and Worker (default `http://127.0.0.1:4140`). |
-| `MYRLET_HUB_CA_FILE` | Worker | Operator-supplied CA bundle for mandatory `wss://` TLS verification. |
-| `MYRLET_WORKER_SHUTDOWN_TIMEOUT_MS` | Worker | Drain bound on shutdown (overridable default below). |
+| `MYRLET_HUB_URL` | CLI | Hub base URL; the CLI has no YAML (default `http://127.0.0.1:4140`). |
 
 ## Fixed Constants
 
@@ -59,7 +59,7 @@ These bounds are fixed and are not configurable.
 | Bundle size | 100 Tasks | Maximum Tasks in one atomic import. |
 | Related-summary page | 200 summaries | One-hop related-Task page, ordered by `(createdAtMs, id)`. |
 | WSS frame size | 512 KiB | Maximum size of one WSS frame. |
-| Inventory payload | 256 KiB and 256 Slots | Maximum `worker.hello` inventory. |
+| Inventory payload | 256 KiB, `slots` ≤ 256 | Maximum `worker.hello` inventory; at most 256 Slots. |
 | Heartbeat interval | 5 s | Fixed liveness keepalive interval. |
 | Lease TTL | 15 s | Fixed connection lease. |
 | Request body | 2 MiB | Maximum command request body. |
@@ -78,8 +78,9 @@ These values are defaults that an operator may override; every other bound is fi
 
 | Setting | Default | Override | Meaning |
 | --- | --- | --- | --- |
-| Hub bind address | `127.0.0.1:4140` | `bindAddr` in `hub.yaml`, `MYRLET_HUB_BIND` | Address the Hub listens on. |
-| UI enabled | `true` | `uiEnabled` in `hub.yaml`, `MYRLET_HUB_UI` | Serve the embedded Web UI. |
-| Hub shutdown timeout | 30 s | `shutdownTimeoutMs` in `hub.yaml`, `MYRLET_HUB_SHUTDOWN_TIMEOUT_MS` | In-flight drain on `SIGTERM` / `SIGINT`. |
-| Worker shutdown timeout | 30 s | `MYRLET_WORKER_SHUTDOWN_TIMEOUT_MS` | Drain of active work on `SIGTERM` / `SIGINT`. |
-| Hub URL | `http://127.0.0.1:4140` | `MYRLET_HUB_URL` (and `hubUrl` in `worker.yaml`) | Hub base URL for the CLI and Worker. |
+| Hub bind address | `127.0.0.1:4140` | `bindAddr` in `hub.yaml` | Address the Hub listens on. |
+| UI enabled | `true` | `uiEnabled` in `hub.yaml` | Serve the embedded Web UI. |
+| Hub shutdown timeout | 30 s | `shutdownTimeoutMs` in `hub.yaml` | In-flight drain on `SIGTERM` / `SIGINT`. |
+| Worker shutdown timeout | 30 s | `shutdownTimeoutMs` in `worker.yaml` | Drain of active work on `SIGTERM` / `SIGINT`. |
+| Worker Hub URL | required | `hub` in `worker.yaml` | Hub base URL the Worker connects to. |
+| Worker Hub CA bundle | OS trust roots | `hubCaFile` in `worker.yaml` | Extra CA bundle for mandatory `wss://` TLS verification. |
