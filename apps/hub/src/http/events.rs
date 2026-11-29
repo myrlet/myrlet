@@ -106,6 +106,13 @@ fn event_stream(
     interval: Duration,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     async_stream::stream! {
+        // A stream can be opened after the drain began: axum keeps accepting connections
+        // until `shutdown_signal` finishes draining, and `GET /v1/events` does not go
+        // through `run_bounded`. Such a subscriber's `changed()` would wait for a state
+        // change that already happened, so end it here instead of waiting forever.
+        if state.is_shutting_down() {
+            return;
+        }
         let mut last_sent = cursor;
         // Revalidate before the first frame too, covering a change that landed between
         // authentication and the stream starting.
@@ -291,6 +298,36 @@ mod tests {
         state.begin_shutdown();
         assert!(state.is_shutting_down());
         assert!(*state.shutdown_signal().borrow());
+    }
+
+    /// A stream opened after the drain began must end immediately, not wait for a change.
+    ///
+    /// `watch::Receiver::changed()` only reports a change that happens after subscribing,
+    /// so a late subscriber would otherwise wait forever and keep the Hub alive past its
+    /// drain budget.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_ends_a_stream_created_after_drain_began() {
+        let (state, _worker_id) = test_state();
+        state.begin_shutdown();
+        let cursor = state.store.latest_seq().await.unwrap();
+        // No backfill and no live event: only the shutting-down check can end this stream.
+        let stream = event_stream(
+            state.clone(),
+            None,
+            cursor,
+            Vec::new(),
+            state.events_tx.subscribe(),
+            state.shutdown_signal(),
+            Duration::from_secs(300),
+        );
+        tokio::pin!(stream);
+        let ended = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .expect("a stream created during the drain must end instead of hanging");
+        assert!(
+            ended.is_none(),
+            "a stream created during the drain ends without a frame"
+        );
     }
 
     /// An owner-tier Worker credential already bound in the store.
