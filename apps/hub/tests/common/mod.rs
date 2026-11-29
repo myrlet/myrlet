@@ -45,7 +45,6 @@ fn config(retention_window: usize, ui_enabled: bool) -> HubConfig {
         snapshot_max_tasks: 100,
         heartbeat_interval_ms: 1_000,
         lease_ttl_ms: 30_000,
-        auth_revalidate_interval_ms: 60_000,
         ui_enabled,
     }
 }

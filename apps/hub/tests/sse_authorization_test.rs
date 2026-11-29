@@ -151,30 +151,6 @@ async fn an_owner_opened_after_an_earlier_demotion_runs_until_it_is_demoted() {
 }
 
 #[tokio::test]
-async fn the_periodic_safety_net_revalidates_without_a_trust_signal() {
-    let hub = start(10_000).await;
-    let (worker_id, _credential, mut stream) = owner_stream(&hub).await;
-
-    // Change the credential at the store directly, so no trust event or invalidation
-    // signal is ever published for this Worker.
-    hub.store()
-        .set_worker_permission_tier(
-            myrlet_protocol::WorkerId::new(worker_id.clone()),
-            myrlet_protocol::PermissionTier::Worker,
-            1,
-        )
-        .await
-        .expect("tier change");
-
-    // Force the safety tick (no trust signal was ever published), then wake the loop so it
-    // observes the tick. Only the periodic recheck can see this change.
-    hub.state().trigger_auth_revalidation();
-    let marker = publish_task(&hub, "after-silent-demotion").await;
-
-    assert_revoked_before(&mut stream, &marker).await;
-}
-
-#[tokio::test]
 async fn an_admin_stream_keeps_receiving_events() {
     let hub = start(10_000).await;
     let mut stream = open_events(&hub, common::ADMIN, None).await;

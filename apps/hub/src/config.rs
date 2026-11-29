@@ -17,7 +17,6 @@ const EVENT_RETENTION: usize = 10_000;
 const SNAPSHOT_MAX_TASKS: usize = 500;
 const HEARTBEAT_INTERVAL_MS: u64 = 5_000;
 const LEASE_TTL_MS: u64 = 15_000;
-const AUTH_REVALIDATE_INTERVAL_MS: u64 = 60_000;
 
 const ENV_ADMIN_TOKEN: &str = "MYRLET_ADMIN_TOKEN";
 const ENV_BIND: &str = "MYRLET_HUB_BIND";
@@ -38,8 +37,6 @@ pub struct HubConfig {
     pub snapshot_max_tasks: usize,
     pub heartbeat_interval_ms: u64,
     pub lease_ttl_ms: u64,
-    /// Safety-net period for revalidating an open stream's Worker credential.
-    pub auth_revalidate_interval_ms: u64,
     pub ui_enabled: bool,
 }
 
@@ -54,10 +51,6 @@ impl std::fmt::Debug for HubConfig {
             .field("request_timeout_ms", &self.request_timeout_ms)
             .field("max_concurrent_requests", &self.max_concurrent_requests)
             .field("shutdown_timeout_ms", &self.shutdown_timeout_ms)
-            .field(
-                "auth_revalidate_interval_ms",
-                &self.auth_revalidate_interval_ms,
-            )
             .field("ui_enabled", &self.ui_enabled)
             .finish_non_exhaustive()
     }
@@ -76,7 +69,6 @@ struct FileConfig {
     snapshot_max_tasks: Option<usize>,
     heartbeat_interval_ms: Option<u64>,
     lease_ttl_ms: Option<u64>,
-    auth_revalidate_interval_ms: Option<u64>,
     ui_enabled: Option<bool>,
 }
 
@@ -110,9 +102,6 @@ impl HubConfig {
             snapshot_max_tasks: file.snapshot_max_tasks.unwrap_or(SNAPSHOT_MAX_TASKS),
             heartbeat_interval_ms: file.heartbeat_interval_ms.unwrap_or(HEARTBEAT_INTERVAL_MS),
             lease_ttl_ms: file.lease_ttl_ms.unwrap_or(LEASE_TTL_MS),
-            auth_revalidate_interval_ms: file
-                .auth_revalidate_interval_ms
-                .unwrap_or(AUTH_REVALIDATE_INTERVAL_MS),
             ui_enabled,
         })
     }

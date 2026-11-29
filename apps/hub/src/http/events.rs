@@ -8,8 +8,10 @@ use axum::http::HeaderMap;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use futures::Stream;
 use myrlet_protocol::{HubEventEnvelope, WorkerId};
-use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::sync::broadcast;
+use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 
 use crate::auth;
@@ -20,6 +22,8 @@ use crate::state::{now_ms, HubState};
 const BACKFILL_LIMIT: usize = 10_000;
 /// Period of SSE keepalive comments.
 const KEEPALIVE_SECS: u64 = 15;
+/// Safety-net period: recheck a Worker stream's credential even without a trust event.
+const REVALIDATE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// `GET /v1/snapshot`: consistent bounded read model of the whole Hub.
 pub async fn snapshot(
@@ -40,26 +44,20 @@ pub async fn snapshot(
 
 /// `GET /v1/events`: replay, then stream live invalidation hints deduplicated by `seq`.
 ///
-/// A Worker principal's authority is tied to the credential it presented. The stream keeps
-/// that credential and revalidates it before it emits protected events: on a Worker trust
-/// change signalled by the Hub, on the periodic safety tick, and once before the replay
-/// begins. Any change therefore ends the stream *before* a protective event it should not
-/// see is emitted. The Admin principal is permanent for the life of its token and never
-/// touches the store.
+/// A Worker principal's authority is tied to the credential it presented. The stream
+/// revalidates that credential before it emits protected events: once before replay, when a
+/// trust event for its Worker arrives on the same stream, and on the periodic safety tick.
+/// An authorization change ends the stream instead of exposing a later event. The Admin
+/// principal is permanent for the life of its token and never touches the store.
 pub async fn events(
     State(state): State<HubState>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, ApiError> {
-    // Subscribe to trust changes before authenticating so one that lands during
-    // authentication is buffered for this stream rather than lost.
-    let mut invalidations = state.auth_invalidations.subscribe();
     let caller = auth::require_global_reader(&state, &headers).await?;
     let cursor = resume_cursor(&headers, query.as_deref())?;
-
-    // Only a Worker credential needs revalidation; retain it and its identity now that the
-    // request headers are still available.
-    let revalidation = match &caller {
+    // Retain the original credential and identity now that the headers are still available.
+    let stream_auth = match &caller {
         auth::Caller::Admin => None,
         auth::Caller::Worker { worker_id, .. } => {
             auth::extract_bearer(&headers).map(|token| StreamAuth {
@@ -69,83 +67,102 @@ pub async fn events(
         }
     };
 
-    // Subscribe to the event log before reading it so no committed event falls between.
-    let mut receiver = state.events_tx.subscribe();
+    // Subscribe to the log before reading it so no committed event falls between the two.
+    let receiver = state.events_tx.subscribe();
     let backfill = state
         .store
         .list_events_after(cursor, BACKFILL_LIMIT, state.config.event_retention_window)
         .await?;
-    let interval = Duration::from_millis(state.config.auth_revalidate_interval_ms.max(1));
 
-    let stream = async_stream::stream! {
-        let mut last_sent = cursor;
-        let mut backfill = backfill.into_iter();
-        // A trust event this stream must not emit until it has rechecked its authority.
-        let mut pending: Option<HubEventEnvelope> = None;
-        // The first iteration always rechecks, covering a change that landed before or
-        // during backfill loading.
-        let mut recheck_due = true;
-        let mut deadline = Instant::now() + interval;
-        loop {
-            // Recheck before emitting anything protected. Pending signals and the periodic
-            // deadline are cheap to poll; the store query only runs when one is due.
-            if let Some(check) = &revalidation {
-                if drain_invalidations(&mut invalidations, &check.worker_id) {
-                    recheck_due = true;
-                }
-                // A test can force the safety tick early to prove it revalidates.
-                if Instant::now() >= deadline || state.take_auth_revalidation_tick() {
-                    deadline = Instant::now() + interval;
-                    recheck_due = true;
-                }
-                if recheck_due {
-                    recheck_due = false;
-                    // Fail closed: a lost or unreadable credential ends the stream.
-                    if !reauthorize(&state, check).await {
-                        return;
-                    }
-                }
-            }
-
-            if let Some(event) = pending.take() {
-                if event.seq > last_sent {
-                    last_sent = event.seq;
-                    yield Ok::<Event, Infallible>(sse_event(&event));
-                }
-                continue;
-            }
-            if let Some(event) = backfill.next() {
-                if event.seq > last_sent {
-                    last_sent = event.seq;
-                    yield Ok::<Event, Infallible>(sse_event(&event));
-                }
-                continue;
-            }
-
-            let until_deadline = deadline.saturating_duration_since(Instant::now());
-            tokio::select! {
-                received = receiver.recv() => match received {
-                    Ok(event) if event.seq > last_sent => {
-                        // Defer emission to the top of the loop so any authorization
-                        // change (signal, forced tick, deadline) is rechecked first.
-                        if names_this_worker(&event, revalidation.as_ref()) {
-                            recheck_due = true;
-                        }
-                        pending = Some(event);
-                    }
-                    Ok(_) => {}
-                    // A lagged event receiver cannot be replayed; end the stream so the
-                    // client reloads the Snapshot instead of silently missing events.
-                    Err(RecvError::Lagged(_)) | Err(RecvError::Closed) => break,
-                },
-                () = wait_for_invalidation(&mut invalidations, revalidation.as_ref()),
-                    if revalidation.is_some() => { recheck_due = true; }
-                () = tokio::time::sleep(until_deadline), if revalidation.is_some() => {}
-            }
-        }
-    };
+    let stream = event_stream(
+        state,
+        stream_auth,
+        cursor,
+        backfill,
+        receiver,
+        REVALIDATE_INTERVAL,
+    );
     let keepalive = KeepAlive::new().interval(Duration::from_secs(KEEPALIVE_SECS));
     Ok(Sse::new(stream).keep_alive(keepalive).into_response())
+}
+
+/// Replay `backfill`, then stream live events, revalidating a Worker stream's credential
+/// before emitting anything it may no longer be allowed to see.
+fn event_stream(
+    state: HubState,
+    stream_auth: Option<StreamAuth>,
+    cursor: u64,
+    backfill: Vec<HubEventEnvelope>,
+    mut receiver: broadcast::Receiver<HubEventEnvelope>,
+    interval: Duration,
+) -> impl Stream<Item = Result<Event, Infallible>> {
+    async_stream::stream! {
+        let mut last_sent = cursor;
+        // Revalidate before the first frame too, covering a change that landed between
+        // authentication and the stream starting.
+        if let Some(auth) = &stream_auth {
+            if !reauthorize(&state, auth).await {
+                return;
+            }
+        }
+        for event in backfill {
+            if event.seq <= last_sent {
+                continue;
+            }
+            if !authorized_to_emit(&state, stream_auth.as_ref(), &event).await {
+                return;
+            }
+            last_sent = event.seq;
+            yield Ok::<Event, Infallible>(sse_event(&event));
+        }
+        let mut deadline = Instant::now() + interval;
+        loop {
+            let received = tokio::select! {
+                received = receiver.recv() => received,
+                () = tokio::time::sleep_until(deadline), if stream_auth.is_some() => {
+                    deadline = Instant::now() + interval;
+                    if !reauthorized(&state, stream_auth.as_ref()).await {
+                        return;
+                    }
+                    continue;
+                }
+            };
+            match received {
+                Ok(event) if event.seq > last_sent => {
+                    if !authorized_to_emit(&state, stream_auth.as_ref(), &event).await {
+                        return;
+                    }
+                    last_sent = event.seq;
+                    yield Ok::<Event, Infallible>(sse_event(&event));
+                }
+                Ok(_) => {}
+                // A lagged receiver cannot be replayed; end the stream so the client
+                // reloads the Snapshot instead of silently missing events.
+                Err(RecvError::Lagged(_)) | Err(RecvError::Closed) => break,
+            }
+        }
+    }
+}
+
+/// Whether the stream may emit `event`, revalidating first if it is a trust event about
+/// the stream's own Worker. Admin streams and unrelated events never revalidate.
+async fn authorized_to_emit(
+    state: &HubState,
+    stream_auth: Option<&StreamAuth>,
+    event: &HubEventEnvelope,
+) -> bool {
+    match stream_auth {
+        Some(auth) if is_trust_event_for(event, auth) => reauthorize(state, auth).await,
+        _ => true,
+    }
+}
+
+/// Revalidate an optional stream credential: always true for an Admin stream.
+async fn reauthorized(state: &HubState, stream_auth: Option<&StreamAuth>) -> bool {
+    match stream_auth {
+        Some(auth) => reauthorize(state, auth).await,
+        None => true,
+    }
 }
 
 /// One Worker stream's original credential, retained only for revalidation.
@@ -154,68 +171,33 @@ struct StreamAuth {
     token: String,
 }
 
-/// Drain buffered trust signals without blocking and report whether one targeted `target`.
-///
-/// A lagged receiver cannot tell which Workers it missed, so any lag forces a recheck.
-fn drain_invalidations(
-    invalidations: &mut tokio::sync::broadcast::Receiver<WorkerId>,
-    target: &WorkerId,
-) -> bool {
-    let mut hit = false;
-    loop {
-        match invalidations.try_recv() {
-            Ok(id) => hit |= &id == target,
-            Err(TryRecvError::Empty) => break,
-            Err(TryRecvError::Lagged(_)) => hit = true,
-            Err(TryRecvError::Closed) => break,
-        }
-    }
-    hit
-}
-
-/// Resolve when a trust signal for this stream's Worker arrives.
-///
-/// A lagged receiver may have dropped the exact signal, so it also resolves to force a
-/// recheck. An Admin stream (no `StreamAuth`) waits forever.
-async fn wait_for_invalidation(
-    invalidations: &mut tokio::sync::broadcast::Receiver<WorkerId>,
-    auth: Option<&StreamAuth>,
-) {
-    let Some(auth) = auth else {
-        return std::future::pending().await;
-    };
-    loop {
-        match invalidations.recv().await {
-            Ok(id) if id == auth.worker_id => return,
-            Ok(_) => continue,
-            Err(RecvError::Lagged(_)) => return,
-            Err(RecvError::Closed) => return std::future::pending().await,
-        }
-    }
+/// Event kinds that change a Worker's trust state or global-read authorization.
+fn is_trust_event_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "worker.permission_tier"
+            | "worker.revoked"
+            | "worker.rotated"
+            | "worker.paired"
+            | "worker.approved"
+    )
 }
 
 /// Whether `event` is a trust-state change for this stream's own Worker.
-fn names_this_worker(event: &HubEventEnvelope, auth: Option<&StreamAuth>) -> bool {
-    match auth {
-        None => false,
-        Some(auth) => {
-            event.payload.get("workerId").and_then(|id| id.as_str())
-                == Some(auth.worker_id.as_str())
-                && crate::state::is_trust_event_kind(&event.kind)
-        }
-    }
+fn is_trust_event_for(event: &HubEventEnvelope, auth: &StreamAuth) -> bool {
+    is_trust_event_kind(&event.kind)
+        && event.payload.get("workerId").and_then(|id| id.as_str()) == Some(auth.worker_id.as_str())
 }
 
 /// Re-read the original credential and confirm it still grants global-read authority.
+///
+/// It must still authenticate, still be the same Worker, and still carry the `owner` tier.
+/// Any store error is treated as a lost credential.
 async fn reauthorize(state: &HubState, auth: &StreamAuth) -> bool {
-    match state.store.reauthenticate_worker(auth.token.clone()).await {
-        // The Worker must still authenticate *and* still be the same identity with a
-        // global-read tier; a re-pair that reused the token cannot borrow another Worker.
-        Ok(Some(worker)) => {
-            worker.worker_id == auth.worker_id && worker.permission_tier.is_global()
-        }
-        Ok(None) | Err(_) => false,
-    }
+    matches!(
+        state.store.reauthenticate_worker(auth.token.clone()).await,
+        Ok(Some(worker)) if worker.worker_id == auth.worker_id && worker.permission_tier.is_global()
+    )
 }
 
 fn sse_event(event: &HubEventEnvelope) -> Event {
@@ -245,4 +227,103 @@ fn resume_cursor(headers: &HeaderMap, query: Option<&str>) -> Result<u64, ApiErr
         }
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use futures::StreamExt;
+    use myrlet_protocol::{MyrletHome, PermissionTier, WorkerId};
+
+    use super::*;
+    use crate::config::HubConfig;
+
+    fn test_state() -> (HubState, WorkerId) {
+        let home = tempfile::tempdir().unwrap();
+        let config = HubConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            admin_token: "admin".into(),
+            home: MyrletHome::resolve(Some(home.path())).unwrap(),
+            max_body_bytes: 1024,
+            max_bundle_bytes: 1024,
+            request_timeout_ms: 1_000,
+            max_concurrent_requests: 8,
+            shutdown_timeout_ms: 1_000,
+            event_retention_window: 10_000,
+            snapshot_max_tasks: 100,
+            heartbeat_interval_ms: 1_000,
+            lease_ttl_ms: 30_000,
+            ui_enabled: false,
+        };
+        let store = Arc::new(myrlet_store::HubStore::open_in_memory().unwrap());
+        let state = HubState::new(config, store, "hub_test".to_string());
+        let worker_id = WorkerId::new("wkr_000000000000");
+        (state, worker_id)
+    }
+
+    /// The safety tick must end a Worker stream whose authority changed with no trust event.
+    #[tokio::test]
+    async fn the_safety_tick_ends_a_stream_that_lost_authority_silently() {
+        let (state, worker_id) = test_state();
+        let token = format!("{}-credential", "owner");
+        state
+            .store
+            .pair_with_credential(worker_id.clone(), token.clone(), 1)
+            .await
+            .unwrap();
+        state
+            .store
+            .set_worker_permission_tier(worker_id.clone(), PermissionTier::Owner, 1)
+            .await
+            .unwrap();
+        // Demote at the store: no trust event is published, so only the tick can see it.
+        state
+            .store
+            .set_worker_permission_tier(worker_id.clone(), PermissionTier::Worker, 2)
+            .await
+            .unwrap();
+
+        let auth = StreamAuth {
+            worker_id,
+            token: token.clone(),
+        };
+        let cursor = state.store.latest_seq().await.unwrap();
+        let stream = event_stream(
+            state.clone(),
+            Some(auth),
+            cursor,
+            Vec::new(),
+            state.events_tx.subscribe(),
+            Duration::from_millis(20),
+        );
+        tokio::pin!(stream);
+        // With no further events, the stream ends only by the periodic recheck.
+        let ended = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .expect("the safety tick must fire");
+        assert!(
+            ended.is_none(),
+            "a lost-authority stream ends without a frame"
+        );
+    }
+
+    /// An Admin stream (no credential) ignores the periodic tick and keeps running.
+    #[tokio::test]
+    async fn an_admin_stream_ignores_the_safety_tick() {
+        let (state, _worker_id) = test_state();
+        let cursor = state.store.latest_seq().await.unwrap();
+        let stream = event_stream(
+            state.clone(),
+            None,
+            cursor,
+            Vec::new(),
+            state.events_tx.subscribe(),
+            Duration::from_millis(20),
+        );
+        tokio::pin!(stream);
+        let next = tokio::time::timeout(Duration::from_millis(150), stream.next()).await;
+        assert!(next.is_err(), "an idle Admin stream never ends on the tick");
+    }
 }

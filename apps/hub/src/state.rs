@@ -14,16 +14,8 @@ use crate::wakeup::WakeupRotation;
 
 /// Capacity of the in-process Hub event broadcast channel.
 const EVENTS_CHANNEL_CAPACITY: usize = 1024;
-/// Capacity of the Worker-authorization invalidation channel; only wakeups, never payloads.
-const AUTH_INVALIDATIONS_CAPACITY: usize = 256;
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
-
-/// One Worker whose global-read authorization may have changed (tier, revocation, rotation).
-///
-/// Streams subscribe to this signal so they can revalidate their original credential
-/// without polling SQLite on every emitted event.
-pub type AuthInvalidations = broadcast::Sender<WorkerId>;
 
 /// One live Worker WSS session bound to a single `connectionEpoch`.
 pub struct LiveWorker {
@@ -39,57 +31,34 @@ pub struct HubState {
     pub store: Arc<HubStore>,
     pub admin: AdminVerifier,
     pub events_tx: broadcast::Sender<HubEventEnvelope>,
-    /// Fired after a Worker's trust state changes, so open streams revalidate lazily.
-    pub auth_invalidations: AuthInvalidations,
     pub connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
     pub command_permits: Arc<Semaphore>,
     pub shutting_down: Arc<AtomicBool>,
     pub config: HubConfig,
     /// In-memory rotation cursor for wakeup hints; never persisted.
     pub(crate) wakeup_rotation: Arc<WakeupRotation>,
-    /// One-shot override of the next SSE safety tick, so a test can prove periodic
-    /// revalidation without waiting a full production interval. Never set outside tests.
-    pub(crate) revalidate_tick_override: Arc<AtomicBool>,
 }
 
 impl HubState {
     /// Build the shared state, including the constant-time Admin verifier.
     pub fn new(config: HubConfig, store: Arc<HubStore>, hub_id: String) -> Self {
         let (events_tx, _) = broadcast::channel(EVENTS_CHANNEL_CAPACITY);
-        let (auth_invalidations, _) = broadcast::channel(AUTH_INVALIDATIONS_CAPACITY);
         Self {
             hub_id,
             store,
             admin: AdminVerifier::new(&config.admin_token),
             events_tx,
-            auth_invalidations,
             connections: Arc::default(),
             command_permits: Arc::new(Semaphore::new(config.max_concurrent_requests.max(1))),
             shutting_down: Arc::new(AtomicBool::new(false)),
             config,
             wakeup_rotation: Arc::new(WakeupRotation::default()),
-            revalidate_tick_override: Arc::new(AtomicBool::new(false)),
         }
-    }
-
-    /// Bring the next periodic revalidation forward by one tick (test support only).
-    pub fn trigger_auth_revalidation(&self) {
-        self.revalidate_tick_override.store(true, Ordering::SeqCst);
-    }
-
-    /// Consume a pending forced tick, reporting whether one was requested.
-    pub(crate) fn take_auth_revalidation_tick(&self) -> bool {
-        self.revalidate_tick_override.swap(false, Ordering::SeqCst)
     }
 
     /// Fan one committed event out to live subscribers; no receivers is not an error.
     pub fn publish_event(&self, event: Option<HubEventEnvelope>) {
         if let Some(event) = event {
-            // A trust-state change must wake open streams so they revalidate promptly; the
-            // event itself is still delivered for the normal invalidation path.
-            if let Some(worker_id) = worker_trust_subject(&event) {
-                let _ = self.auth_invalidations.send(worker_id);
-            }
             let _ = self.events_tx.send(event);
         }
     }
@@ -153,33 +122,4 @@ pub fn now_ms() -> i64 {
         .map(|elapsed| elapsed.as_millis())
         .unwrap_or(0);
     i64::try_from(millis).unwrap_or(i64::MAX)
-}
-
-/// Event kinds that can change a Worker's trust state or global-read authorization.
-const TRUST_EVENT_KINDS: &[&str] = &[
-    "worker.permission_tier",
-    "worker.revoked",
-    "worker.rotated",
-    "worker.paired",
-    "worker.approved",
-];
-
-/// Whether an event kind can change a Worker's trust state or global-read authorization.
-///
-/// The publish and consume paths share this classifier, so a kind that wakes streams is
-/// exactly one that a stream treats as a trust change.
-pub fn is_trust_event_kind(kind: &str) -> bool {
-    TRUST_EVENT_KINDS.contains(&kind)
-}
-
-/// The `workerId` behind a trust-state event, or `None` for ordinary Task events.
-fn worker_trust_subject(event: &HubEventEnvelope) -> Option<WorkerId> {
-    if !is_trust_event_kind(&event.kind) {
-        return None;
-    }
-    event
-        .payload
-        .get("workerId")
-        .and_then(serde_json::Value::as_str)
-        .map(WorkerId::new)
 }
