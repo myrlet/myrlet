@@ -100,6 +100,11 @@ pub fn import_bundle(
         }
     }
 
+    // Every Task must resolve its own stored position and a stored `sourceTaskId`.
+    for def in &resolved {
+        crate::tasks::validate_source_task(&tx, def)?;
+    }
+
     let mut placement = Vec::with_capacity(ids.len());
     for (index, depth) in raw_depths.into_iter().enumerate() {
         let Some(depth) = depth else {

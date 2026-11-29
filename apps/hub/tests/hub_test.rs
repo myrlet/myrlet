@@ -243,6 +243,55 @@ async fn a_stale_epoch_cannot_claim() {
 }
 
 #[tokio::test]
+async fn ineligible_slots_and_unmet_capabilities_are_claim_conflicts() {
+    let hub = start(10_000).await;
+    let (_worker_id, credential, _socket, epoch) = hub.enrolled().await;
+
+    // A Slot that the applied snapshot does not contain is a conflict, not bad input.
+    let slotless = json!({ "title": "Slotless", "prompt": "p" }).to_string();
+    let created = hub
+        .post_admin("/v1/tasks", Some("slotless"), Some(&slotless))
+        .await;
+    let slotless_id = created.1["task"]["id"].as_str().unwrap().to_string();
+    let missing_slot = json!({
+        "taskId": slotless_id,
+        "slotId": "slot-missing",
+        "connectionEpoch": epoch,
+    })
+    .to_string();
+    let refused = hub
+        .post_worker("/v1/workers/claim", &credential, &missing_slot)
+        .await;
+    assert_eq!(refused.0, 409, "{}", refused.1);
+    assert_eq!(refused.1["error"], "InvalidTransition");
+
+    // An unmet required capability is the same class of conflict and stays claimable later.
+    let demanding = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("capability"),
+            Some(
+                r#"{"title":"Needs GPU","prompt":"p","routing":{"requiredCapabilities":["gpu"]}}"#,
+            ),
+        )
+        .await;
+    let demanding_id = demanding.1["task"]["id"].as_str().unwrap().to_string();
+    let unmet = json!({
+        "taskId": demanding_id,
+        "slotId": "slot-a",
+        "connectionEpoch": epoch,
+    })
+    .to_string();
+    let refused = hub
+        .post_worker("/v1/workers/claim", &credential, &unmet)
+        .await;
+    assert_eq!(refused.0, 409, "{}", refused.1);
+    assert_eq!(refused.1["error"], "InvalidTransition");
+    let detail = hub.get_admin(&format!("/v1/tasks/{demanding_id}")).await;
+    assert_eq!(detail.1["task"]["status"], "queued");
+}
+
+#[tokio::test]
 async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
     let hub = start(10_000).await;
     let (_worker_id, credential, mut socket, epoch) = hub.enrolled().await;

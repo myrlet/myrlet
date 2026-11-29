@@ -363,11 +363,69 @@ async fn claim_requires_the_live_epoch_and_an_eligible_slot() {
     let unmet = store
         .claim_task(worker(), claim(&demanding.id, epoch), T0)
         .await;
-    assert!(matches!(unmet, Err(StoreError::InvalidInput(_))));
+    assert!(
+        matches!(unmet, Err(StoreError::InvalidTransition)),
+        "an unmet hard constraint is a conflict, not malformed input"
+    );
     assert_eq!(
         store.get_task(demanding.id).await.unwrap().status,
         TaskStatus::Queued,
         "an unmet hard constraint leaves the Task queued"
+    );
+}
+
+#[tokio::test]
+async fn ineligible_slots_and_executors_are_claim_conflicts() {
+    let store = HubStore::open_in_memory().unwrap();
+    let epoch = enrolled(&store).await;
+    let record = submit(&store, "slot", definition("slot conflicts")).await;
+
+    // A Slot the applied snapshot does not contain cannot be claimed into.
+    let missing_slot = ClaimTaskRequest {
+        task_id: record.id.clone(),
+        slot_id: "slot-missing".into(),
+        connection_epoch: epoch,
+        executor_id: None,
+    };
+    assert!(matches!(
+        store.claim_task(worker(), missing_slot, T0).await,
+        Err(StoreError::InvalidTransition)
+    ));
+
+    // A requested Executor absent from the Slot is likewise a conflict.
+    let absent_executor = ClaimTaskRequest {
+        task_id: record.id.clone(),
+        slot_id: SLOT.into(),
+        connection_epoch: epoch,
+        executor_id: Some("exec-missing".into()),
+    };
+    assert!(matches!(
+        store.claim_task(worker(), absent_executor, T0).await,
+        Err(StoreError::InvalidTransition)
+    ));
+
+    // A disabled Slot is not claimable even when it exists in the applied snapshot.
+    let disabled_record = submit(&store, "disabled", definition("disabled")).await;
+    let mut disabled_inventory = inventory();
+    disabled_inventory.slots[0].enabled = false;
+    store
+        .update_worker_inventory(worker(), epoch, disabled_inventory, T0 + 10)
+        .await
+        .unwrap();
+    // The changed snapshot is applied at its new revision, still with the Slot disabled.
+    store
+        .apply_worker_config(worker(), 2, T0 + 10)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .claim_task(worker(), claim(&disabled_record.id, epoch), T0 + 10)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert_eq!(
+        store.get_task(disabled_record.id).await.unwrap().status,
+        TaskStatus::Queued
     );
 }
 
@@ -457,6 +515,42 @@ fn bundle_request() -> TaskBundleImportRequest {
         ]
     }))
     .unwrap()
+}
+
+#[tokio::test]
+async fn a_retrying_task_must_reference_an_existing_source() {
+    let store = HubStore::open_in_memory().unwrap();
+    let mut dangling = definition("dangling source");
+    dangling.source_task_id = Some(TaskId::new("task_missing"));
+    let refused = store.create_task("dangling".into(), dangling, T0).await;
+    assert!(matches!(refused, Err(StoreError::InvalidInput(_))));
+    assert!(
+        store.get_task(TaskId::new("task_missing")).await.is_err(),
+        "the refused submission persisted nothing"
+    );
+
+    let bad_bundle: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+        "tasks": [{ "title": "retry", "prompt": "p", "sourceTaskId": "task_missing" }]
+    }))
+    .unwrap();
+    let refused_bundle = store
+        .import_bundle("dangling-bundle".into(), bad_bundle, T0)
+        .await;
+    assert!(matches!(refused_bundle, Err(StoreError::InvalidInput(_))));
+
+    // A stored source makes the retry a new Task that never touches the source.
+    let source = submit(&store, "source", definition("source")).await;
+    let mut retry = definition("retry");
+    retry.source_task_id = Some(source.id.clone());
+    let created = submit(&store, "retry", retry).await;
+    assert_ne!(created.id, source.id);
+    assert_eq!(created.task.source_task_id, Some(source.id.clone()));
+    assert_eq!(created.status, TaskStatus::Queued);
+    assert_eq!(
+        store.get_task(source.id).await.unwrap().status,
+        TaskStatus::Queued,
+        "a business retry never cancels or replaces its source"
+    );
 }
 
 #[tokio::test]

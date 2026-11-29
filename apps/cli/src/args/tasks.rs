@@ -24,6 +24,16 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<Command, CliError> {
         }
         Some("tree") => parse_tree(scanner),
         Some("submit") => parse_submit(scanner),
+        Some("retry") => {
+            let mut raw = RawArgs::parse(scanner)?;
+            let id = raw.positional("tasks retry <id>")?;
+            let idempotency_key = raw.single("--idempotency-key");
+            raw.finish("tasks retry")?;
+            Ok(Command::TasksRetry {
+                id,
+                idempotency_key,
+            })
+        }
         Some("import") => parse_import(scanner),
         Some("update") => parse_update(scanner),
         Some("cancel") => parse_cancel(scanner),

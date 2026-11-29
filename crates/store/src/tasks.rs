@@ -314,3 +314,21 @@ pub fn validate_definition(def: &TaskDefinition) -> Result<(), StoreError> {
     def.validate()
         .map_err(|source: TaskValidationError| StoreError::invalid(source.to_string()))
 }
+
+/// Reject a `sourceTaskId` that does not name an already stored Task.
+///
+/// A business retry links a new Task to the Task it repeats; a dangling link would make
+/// the provenance unreadable, so submission and bundle import refuse it as invalid input.
+pub fn validate_source_task(conn: &Connection, def: &TaskDefinition) -> Result<(), StoreError> {
+    let Some(source_id) = &def.source_task_id else {
+        return Ok(());
+    };
+    load_task(conn, source_id)
+        .map(|_| ())
+        .map_err(|error| match error {
+            StoreError::NotFound => {
+                StoreError::invalid("sourceTaskId does not reference an existing Task")
+            }
+            other => other,
+        })
+}
