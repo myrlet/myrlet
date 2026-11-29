@@ -8,7 +8,7 @@ Myrlet uses single-word directory names under `crates/` and `apps/`, shipping th
 crates/protocol (myrlet-protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & path safety)
    ▲
    ├── crates/store  (myrlet-store: Hub SQLite persistence & append-only event log)
-   ├── crates/worker (myrlet-worker: Worker per-Task local records, Progress watch, thin Harness adapters, activity parsers)
+   ├── crates/worker (myrlet-worker: Worker per-Task local records, Progress watch, thin Harness adapters, Activity/run parsers)
    └── crates/client (myrlet-client: transport-neutral native + WASM HTTP/SSE Client SDK)
          ▲
          └── apps/
@@ -36,7 +36,7 @@ V1 (`0.1.0`) ships **three pure-Rust binaries** (`hub`, `worker`, `myrlet`), the
 | --- | --- | --- |
 | **CLI** | `myrlet` (`apps/cli`) | Supports all three tiers. A `worker`-tier Worker credential is limited to its claimed Task and direct related-Task summaries plus execution-local commands. An `owner`-tier Worker credential adds global Task reads and Task coordination subject to Task ownership, plus Worker/Agent observability. The Admin token adds Worker and system administration. The CLI does not grant or infer authority; Hub checks every operation. |
 | **Shared Client SDK** | `myrlet-client` (`crates/client`) | One `Client` over `native` (`reqwest`/Tokio) and `wasm` (`fetch`) transports using canonical `myrlet-protocol` DTOs. A programmatic client may authenticate with a `worker`, `owner`, or `admin` credential; the Hub enforces authorization per route. |
-| **Web UI** | `apps/web` → embedded in `hub` | React/TypeScript/Vite app compiled and embedded into the `hub` binary at build time and served same-origin: zero CORS, strict CSP, Admin credential in memory only. All Web UI access requires Admin. Scope: Hub connection, **List and read-only Board**, **Task Detail** (hierarchy, dependencies and blockers, claim, latest Progress, latest Result Markdown, Tool Calls, Summary), and Worker/pairing management. |
+| **Web UI** | `apps/web` → embedded in `hub` | React/TypeScript/Vite app compiled and embedded into the `hub` binary at build time and served same-origin: zero CORS, strict CSP, Admin credential in memory only. All Web UI access requires Admin. Scope: Hub connection, **List and read-only Board**, **Task Detail** (hierarchy, dependencies and blockers, claim, latest Progress, latest Result Markdown, the Activity timeline, the run record, Summary), and Worker/pairing management. |
 | **Agent Skill** | [skills/myrlet/SKILL.md](../../skills/myrlet/SKILL.md) | Concise CLI operating instructions for external Agents and Harnesses. The Agent uses its Worker's credential and inherits the Worker's `worker` or `owner` tier; there is no separate Agent credential. |
 
 ### Tiered CLI authorization
