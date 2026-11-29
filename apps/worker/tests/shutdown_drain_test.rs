@@ -73,11 +73,10 @@ async fn shutdown_reaps_owned_groups_within_a_small_budget() {
         "trap '' TERM; echo $$ > {}; while :; do sleep 0.05; done",
         pid_file.display()
     );
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-long", script.as_str())]),
-    )
-    .expect("write config");
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-long", script.as_str())]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");

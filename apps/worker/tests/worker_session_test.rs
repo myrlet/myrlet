@@ -32,11 +32,10 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_and_result() {
         written.display(),
         result_file.display()
     );
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-progress", script.as_str())]),
-    )
-    .expect("write config");
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-progress", script.as_str())]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
@@ -106,17 +105,16 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
     let mut hub = support::start(None).await;
     let (_directory, home) = temp_home();
     // The leader ignores TERM, so cleanup falls through to the SIGKILL phase.
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(
+    support::write_config(
+        &home,
+        &support::process_yaml(
             &hub.url,
             &[(
                 "exec-stubborn",
                 "trap '' TERM; while :; do sleep 0.05; done",
             )],
         ),
-    )
-    .expect("write config");
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
@@ -163,11 +161,10 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
 async fn a_wakeup_with_no_free_slot_claims_nothing() {
     let mut hub = support::start(None).await;
     let (_directory, home) = temp_home();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-slow", "sleep 3")]),
-    )
-    .expect("write config");
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-slow", "sleep 3")]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
@@ -191,15 +188,57 @@ async fn a_wakeup_with_no_free_slot_claims_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_welcome_from_a_different_hub_disconnects_the_worker() {
+    // The credential binds this Worker to `hub_stub`; a welcome naming any other hub must
+    // end the session instead of being accepted. A rejected welcome sends no resync and no
+    // claim, so the next frame the Worker emits is a fresh `worker.hello` from reconnecting.
+    let mut hub = support::start(None).await;
+    let (_directory, home) = temp_home();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
+    );
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let credentials = load_credentials(&home.worker_credentials()).expect("credentials");
+    let runtime = WorkerRuntime::new(home, config, credentials).expect("runtime");
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    let mut welcome = support::welcome_frame();
+    welcome["payload"]["hubId"] = serde_json::json!("hub_somewhere_else");
+    hub.send_frame(welcome);
+    hub.send_frame(support::wakeup_frame("task_wrong_hub"));
+
+    // The Worker discards the session and reconnects; it never sends `worker.resync` and
+    // never claims the hinted Task on a Hub it is not paired with.
+    hub.expect_authorized().await;
+    assert_eq!(
+        hub.next_frame().await["kind"],
+        "worker.hello",
+        "a mismatched hubId forces a reconnect, not a resync"
+    );
+    let claimed = tokio::time::timeout(Duration::from_millis(500), hub.next_report()).await;
+    assert!(
+        claimed.is_err(),
+        "a Worker paired with another Hub must not treat this Hub as current"
+    );
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn local_control_channel_answers_done_and_result_commands_by_delivery_id() {
     let mut hub = support::start(None).await;
     let (_directory, home) = temp_home();
     let result_file = home.worker_results_dir().join("delivery_task_one.md");
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
-    )
-    .expect("write config");
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
     let socket_path = home.worker_control_socket();
 

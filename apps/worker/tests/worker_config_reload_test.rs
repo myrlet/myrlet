@@ -36,11 +36,10 @@ async fn next_frame_of(hub: &mut support::StubHub, kind: &str) -> serde_json::Va
 async fn a_valid_worker_yaml_reload_pauses_claims_until_the_hub_acknowledges() {
     let mut hub = support::start(None).await;
     let (_directory, home) = temp_home();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
-    )
-    .unwrap();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
@@ -55,11 +54,10 @@ async fn a_valid_worker_yaml_reload_pauses_claims_until_the_hub_acknowledges() {
     assert_eq!(hub.next_frame().await["kind"], "worker.resync");
 
     // A valid scheduling change is activated locally and reported as `worker.inventory`.
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-new", "sleep 5")]),
-    )
-    .unwrap();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-new", "sleep 5")]),
+    );
     let inventory = next_frame_of(&mut hub, "worker.inventory").await;
     let revision = inventory["payload"]["revision"]
         .as_u64()
@@ -94,11 +92,10 @@ async fn a_valid_worker_yaml_reload_pauses_claims_until_the_hub_acknowledges() {
 async fn an_invalid_worker_yaml_edit_keeps_the_last_valid_configuration() {
     let mut hub = support::start(None).await;
     let (_directory, home) = temp_home();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-keep", "sleep 5")]),
-    )
-    .unwrap();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-keep", "sleep 5")]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
@@ -112,7 +109,7 @@ async fn an_invalid_worker_yaml_edit_keeps_the_last_valid_configuration() {
 
     // An invalid edit is diagnosed locally; no inventory frame is emitted and the last
     // valid configuration keeps scheduling.
-    std::fs::write(home.worker_config(), "hubUrl: ftp://nope\n").unwrap();
+    support::write_config(&home, "hubUrl: ftp://nope\n");
     hub.send_frame(support::wakeup_frame("task_invalid"));
     let claim = hub.next_report().await;
     assert!(
@@ -137,11 +134,10 @@ async fn a_committed_delivery_keeps_its_adapter_across_a_config_reload() {
     let (directory, home) = temp_home();
     let counter = directory.path().join("runs.txt");
     let script = format!("echo run >> {}; sleep 5", counter.display());
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-old", script.as_str())]),
-    )
-    .unwrap();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-old", script.as_str())]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
@@ -164,11 +160,10 @@ async fn a_committed_delivery_keeps_its_adapter_across_a_config_reload() {
     assert!(registered.exists(), "the Delivery is registered");
 
     // Reload to a configuration that no longer declares the Delivery's Executor.
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-new", "sleep 5")]),
-    )
-    .unwrap();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-new", "sleep 5")]),
+    );
     let inventory = next_frame_of(&mut hub, "worker.inventory").await;
     let revision = inventory["payload"]["revision"]
         .as_u64()
@@ -213,11 +208,10 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
     let new_runs = directory.path().join("new-runs.txt");
     let old_script = format!("echo old >> {}; sleep 5", old_runs.display());
     let new_script = format!("echo new >> {}; sleep 5", new_runs.display());
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-old", &old_script)]),
-    )
-    .unwrap();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-old", &old_script)]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
@@ -234,11 +228,10 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
 
     // The Hub committed the claim but its response is delayed. Replace the Slot and
     // Executor before admitting it; the Delivery must still start the claimed adapter.
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-new", &new_script)]),
-    )
-    .unwrap();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-new", &new_script)]),
+    );
     // The session is awaiting the claim response, but the independent watcher still
     // activates the replacement after its one-second poll.
     tokio::time::sleep(Duration::from_millis(1300)).await;
@@ -266,11 +259,10 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
 async fn an_older_inventory_ack_cannot_resume_claims_for_a_newer_report() {
     let mut hub = support::start(None).await;
     let (_directory, home) = temp_home();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-one", "sleep 5")]),
-    )
-    .unwrap();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-one", "sleep 5")]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
@@ -284,18 +276,16 @@ async fn an_older_inventory_ack_cannot_resume_claims_for_a_newer_report() {
 
     // Two scheduling changes in a row: revision 2 is reported, then revision 3 before the
     // Hub answers the first report.
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-two", "sleep 5")]),
-    )
-    .unwrap();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-two", "sleep 5")]),
+    );
     let two = next_frame_of(&mut hub, "worker.inventory").await;
     assert_eq!(two["payload"]["revision"], 2);
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-three", "sleep 5")]),
-    )
-    .unwrap();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-three", "sleep 5")]),
+    );
     let three = next_frame_of(&mut hub, "worker.inventory").await;
     assert_eq!(three["payload"]["revision"], 3);
 

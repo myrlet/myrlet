@@ -73,7 +73,8 @@ pub struct WorkerInventory {
 }
 
 impl WorkerInventory {
-    /// Enforce V1 bounds: at most [`MAX_INVENTORY_SLOTS`] Slots with unique IDs.
+    /// Enforce V1 bounds: at most [`MAX_INVENTORY_SLOTS`] Slots with unique IDs, and an
+    /// encoded inventory no larger than [`MAX_INVENTORY_BYTES`].
     pub fn validate(&self) -> Result<(), InventoryValidationError> {
         if self.slots.len() > MAX_INVENTORY_SLOTS {
             return Err(InventoryValidationError::TooManySlots {
@@ -82,11 +83,19 @@ impl WorkerInventory {
             });
         }
         let unique: HashSet<_> = self.slots.iter().map(|slot| &slot.slot_id).collect();
-        if unique.len() == self.slots.len() {
-            Ok(())
-        } else {
-            Err(InventoryValidationError::DuplicateSlotId)
+        if unique.len() != self.slots.len() {
+            return Err(InventoryValidationError::DuplicateSlotId);
         }
+        let bytes = serde_json::to_vec(self)
+            .map_err(|_| InventoryValidationError::Unencodable)?
+            .len();
+        if bytes > MAX_INVENTORY_BYTES {
+            return Err(InventoryValidationError::TooLarge {
+                bytes,
+                max: MAX_INVENTORY_BYTES,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -96,6 +105,10 @@ pub enum InventoryValidationError {
     TooManySlots { reported: usize, max: usize },
     #[error("inventory reports duplicate slot ids")]
     DuplicateSlotId,
+    #[error("encoded inventory is {bytes} bytes, maximum is {max}")]
+    TooLarge { bytes: usize, max: usize },
+    #[error("inventory could not be encoded to measure its size")]
+    Unencodable,
 }
 
 impl SlotInventory {
@@ -167,6 +180,18 @@ mod tests {
         assert!(inventory(vec![slot("same"), slot("same")])
             .validate()
             .is_err());
+    }
+
+    #[test]
+    fn validate_rejects_an_inventory_over_the_byte_cap() {
+        // Few Slots, but one role string larger than the 256 KiB cap: the Slot and
+        // duplicate checks pass and only the encoded size can reject it.
+        let mut padded = slot("slot-a");
+        padded.roles = vec!["r".repeat(MAX_INVENTORY_BYTES + 1)];
+        assert!(matches!(
+            inventory(vec![padded]).validate(),
+            Err(InventoryValidationError::TooLarge { .. })
+        ));
     }
 
     #[test]

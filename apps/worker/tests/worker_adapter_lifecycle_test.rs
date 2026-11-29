@@ -81,11 +81,10 @@ async fn a_finished_delivery_releases_its_pinned_adapter() {
     let mut hub = support::start(None).await;
     let (_directory, home) = temp_home();
     // The executor exits shortly after start, so the adapter reports end of handling.
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-quick", "sleep 1.2")]),
-    )
-    .expect("write config");
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-quick", "sleep 1.2")]),
+    );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
@@ -131,11 +130,10 @@ async fn a_resolved_claim_leaves_no_pending_adapter() {
     // with it so the pending registry never accumulates stale references.
     let mut hub = support::start(None).await;
     let (_directory, home) = temp_home();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-idle", "sleep 5")]),
-    )
-    .expect("write config");
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-idle", "sleep 5")]),
+    );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
@@ -181,11 +179,10 @@ async fn a_cancellation_ack_releases_the_pinned_adapter_on_its_own() {
     // independently of the Finish-ACK path.
     let mut hub = support::start_with_failing_finish(None).await;
     let (_directory, home) = temp_home();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-long", "sleep 30")]),
-    )
-    .expect("write config");
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-long", "sleep 30")]),
+    );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
@@ -274,11 +271,10 @@ async fn a_cancellation_ack_releases_the_pinned_adapter_on_its_own() {
 async fn a_refused_claim_drops_its_pending_adapter() {
     let mut hub = support::start_with_refused_claim(None).await;
     let (_directory, home) = temp_home();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-idle", "sleep 5")]),
-    )
-    .expect("write config");
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-idle", "sleep 5")]),
+    );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");

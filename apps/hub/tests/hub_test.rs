@@ -5,10 +5,12 @@ mod common;
 use std::time::Duration;
 
 use common::{is_closed, read_frame, start, start_with_ui, ADMIN};
+use futures::SinkExt;
 use myrlet_protocol::SNAPSHOT_SCHEMA_VERSION;
 use serde_json::json;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::Message;
 
 #[tokio::test]
 async fn authentication_precedes_body_parsing_and_separates_principals() {
@@ -663,4 +665,46 @@ async fn wakeup_rotates_past_two_silent_workers() {
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
     assert_eq!(claimed.1["delivery"]["workerId"], workers[2].0);
+}
+
+/// An inventory over the 256 KiB cap is refused at the handshake, even though the whole
+/// frame still fits under the 512 KiB WSS cap: the Hub closes instead of accepting it.
+#[tokio::test]
+async fn an_oversized_inventory_is_refused_at_the_worker_hello_handshake() {
+    let hub = start(10_000).await;
+    let (worker_id, credential) = hub.pair().await;
+    let mut socket = hub.raw_worker_socket(&credential).await;
+
+    // Pad one Slot with roles far past the inventory cap but under the frame cap.
+    let padding = "r".repeat(300 * 1024);
+    let hello = json!({
+        "v": myrlet_protocol::WORKER_PROTOCOL_VERSION,
+        "kind": "worker.hello",
+        "messageId": "msg_hello",
+        "workerId": worker_id,
+        "sentAtMs": 1,
+        "payload": {
+            "inventory": {
+                "revision": 1,
+                "observedAtMs": 1,
+                "host": { "os": "linux", "arch": "x86_64", "deploymentMode": "native" },
+                "slots": [{
+                    "slotId": "slot-a",
+                    "enabled": true,
+                    "advisoryCapacity": null,
+                    "roles": [padding],
+                    "capabilities": [],
+                    "executors": [],
+                }],
+            },
+        },
+    });
+    socket
+        .send(Message::Text(hello.to_string()))
+        .await
+        .expect("send oversized hello");
+    assert!(
+        is_closed(&mut socket).await,
+        "the Hub closes a session whose inventory exceeds the cap"
+    );
 }

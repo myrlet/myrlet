@@ -60,7 +60,7 @@ fn worker_yaml_is_parsed_and_validated() {
     let (_directory, home) = temp_home();
     let path = home.worker_config();
 
-    std::fs::write(&path, VALID_YAML).expect("write config");
+    support::write_config(&home, VALID_YAML);
     let config = WorkerConfig::load(&path).expect("valid configuration");
     assert_eq!(config.slots.len(), 1);
     assert_eq!(config.build_adapters().len(), 4);
@@ -69,15 +69,63 @@ fn worker_yaml_is_parsed_and_validated() {
     assert_eq!(inventory.revision, 7);
     assert_eq!(inventory.slots[0].executors.len(), 4);
 
-    std::fs::write(&path, DUPLICATE_SLOT_YAML).expect("write config");
+    support::write_config(&home, DUPLICATE_SLOT_YAML);
     assert!(
         WorkerConfig::load(&path).is_err(),
         "duplicate slots must fail"
     );
-    std::fs::write(&path, BAD_HUB_YAML).expect("write config");
+    support::write_config(&home, BAD_HUB_YAML);
     assert!(
         WorkerConfig::load(&path).is_err(),
         "non-http hub URL must fail"
+    );
+}
+
+/// An inventory over the 256 KiB cap is rejected when `worker.yaml` is loaded, so the
+/// Worker never encodes or sends an oversized `worker.hello`.
+#[test]
+fn worker_yaml_rejects_an_inventory_over_the_byte_cap() {
+    let (_directory, home) = temp_home();
+    let path = home.worker_config();
+    // A single Slot with one role far beyond the cap: every structural check passes and
+    // only the encoded inventory size can reject it.
+    let yaml = format!(
+        "hubUrl: \"http://127.0.0.1:4140\"\nslots:\n  - slotId: \"slot-a\"\n    roles: [\"{}\"]\n",
+        "r".repeat(myrlet_protocol::inventory::MAX_INVENTORY_BYTES + 1)
+    );
+    support::write_config(&home, &yaml);
+    assert!(
+        WorkerConfig::load(&path).is_err(),
+        "an inventory over the byte cap must fail closed before it is reported"
+    );
+}
+
+/// `worker.yaml` is a managed path: a symlink or a group/world-readable file fails
+/// closed exactly like credentials, even when the YAML itself is valid.
+#[test]
+fn worker_yaml_fails_closed_on_symlink_and_permissive_mode() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let (directory, home) = temp_home();
+    let path = home.worker_config();
+    support::write_config(&home, VALID_YAML);
+    assert!(WorkerConfig::load(&path).is_ok(), "the private file loads");
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    assert!(
+        WorkerConfig::load(&path).is_err(),
+        "a group/world-readable worker.yaml must fail closed"
+    );
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+
+    let target = directory.path().join("elsewhere.yaml");
+    std::fs::write(&target, VALID_YAML).expect("write target");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    std::fs::remove_file(&path).expect("remove config");
+    symlink(&target, &path).expect("symlink worker.yaml");
+    assert!(
+        WorkerConfig::load(&path).is_err(),
+        "a symlinked worker.yaml must fail closed"
     );
 }
 

@@ -65,6 +65,14 @@ impl RuntimeCore {
                 expected: self.creds.worker_id.clone(),
             });
         }
+        // The credential binds this Worker to one Hub installation; a welcome from any
+        // other Hub means the credential is being offered to the wrong control plane.
+        if welcome.hub_id != self.creds.hub_id {
+            return Err(RuntimeError::HubMismatch {
+                reported: welcome.hub_id,
+                expected: self.creds.hub_id.clone(),
+            });
+        }
         if welcome.connection_epoch == 0 {
             return Err(RuntimeError::ZeroEpoch);
         }
@@ -213,7 +221,7 @@ impl RuntimeCore {
 
     async fn send_hello(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
         let payload = WorkerHelloPayload {
-            inventory: self.inventory(),
+            inventory: self.reportable_inventory()?,
             active_delivery_ids: self.active_delivery_ids(),
         };
         let envelope = self.envelope(WorkerWireKind::WorkerHello, None, None, payload);
@@ -226,7 +234,7 @@ impl RuntimeCore {
             sink,
             WorkerWireKind::WorkerInventory,
             None,
-            self.inventory(),
+            self.reportable_inventory()?,
         )
         .await
     }

@@ -260,6 +260,17 @@ impl RuntimeCore {
         self.state().inventory.clone()
     }
 
+    /// The inventory this Worker may put on the wire.
+    ///
+    /// `worker.hello` and `worker.inventory` are distinct frames but share the same
+    /// payload bound, so both go through here and an oversized inventory is refused before
+    /// it is encoded rather than after.
+    pub(super) fn reportable_inventory(&self) -> Result<WorkerInventory, RuntimeError> {
+        let inventory = self.inventory();
+        inventory.validate()?;
+        Ok(inventory)
+    }
+
     pub(super) fn hub_url(&self) -> String {
         self.state().config.hub_url.clone()
     }
@@ -317,11 +328,15 @@ pub enum RuntimeError {
     Report(#[from] crate::reporting::ReportError),
     #[error(transparent)]
     Config(#[from] crate::config::ConfigError),
+    #[error(transparent)]
+    Inventory(#[from] myrlet_protocol::InventoryValidationError),
     #[error("hub.welcome named worker {reported} but this Worker is {expected}")]
     WorkerMismatch {
         reported: WorkerId,
         expected: WorkerId,
     },
+    #[error("hub.welcome named hub {reported:?} but this Worker is paired with {expected:?}")]
+    HubMismatch { reported: String, expected: String },
     #[error("hub.welcome issued a zero connection epoch")]
     ZeroEpoch,
     #[error("the Hub closed the connection before hub.welcome")]

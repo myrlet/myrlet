@@ -9,6 +9,7 @@ use std::sync::Arc;
 use myrlet_protocol::inventory::{
     CapabilityClaim, ExecutorInfo, InventoryValidationError, SlotInventory, WorkerInventory,
 };
+use myrlet_protocol::paths::{verify_private_file, PathError};
 use myrlet_protocol::{ExecutorId, SlotId};
 use myrlet_worker::{host_facts, ExecutorAdapter, HarnessCliAdapter, HarnessKind, ProcessAdapter};
 use serde::{Deserialize, Serialize};
@@ -110,7 +111,11 @@ impl ExecutorConfig {
 
 impl WorkerConfig {
     /// Parse `worker.yaml`, apply `MYRLET_HUB_URL`, and validate the result.
+    ///
+    /// The file is a managed `security.md` path: a symlink or a group/world-readable file
+    /// fails closed before its contents are read, exactly like credentials and state.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        verify_private_file(path)?;
         let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Io {
             path: path.to_path_buf(),
             source,
@@ -285,4 +290,6 @@ pub enum ConfigError {
     EmptyProgram { executor_id: String },
     #[error(transparent)]
     Inventory(#[from] InventoryValidationError),
+    #[error(transparent)]
+    Path(#[from] PathError),
 }

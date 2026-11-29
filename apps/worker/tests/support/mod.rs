@@ -685,3 +685,9 @@ pub fn process_yaml(hub_url: &str, executors: &[(&str, &str)]) -> String {
     }
     yaml
 }
+
+/// Write `worker.yaml` with the owner-only mode the Worker's path vetting requires.
+pub fn write_config(home: &myrlet_protocol::paths::MyrletHome, yaml: &str) {
+    myrlet_protocol::paths::write_private_file_atomic(&home.worker_config(), yaml.as_bytes())
+        .expect("write worker.yaml");
+}
