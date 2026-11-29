@@ -189,9 +189,9 @@ fn tls_verification_is_always_on() {
 #[tokio::test]
 async fn a_second_runtime_on_the_same_home_fails_closed_naming_the_holder() {
     let (_directory, home) = temp_home();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml("http://127.0.0.1:4140", &[("exec-noop", "true")]),
+    myrlet_protocol::paths::write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml("http://127.0.0.1:4140", &[("exec-noop", "true")]).as_bytes(),
     )
     .expect("write config");
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");

@@ -713,7 +713,7 @@ async fn wakeup_rotates_past_two_silent_workers() {
 /// frame still fits under the 512 KiB WSS cap: the Hub closes instead of accepting it.
 #[tokio::test]
 async fn an_oversized_inventory_is_refused_at_the_worker_hello_handshake() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential) = hub.pair().await;
     let mut socket = hub.raw_worker_socket(&credential).await;
 

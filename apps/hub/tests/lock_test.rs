@@ -190,8 +190,12 @@ fn enroll_and_pair(
         "pair failed: {}",
         String::from_utf8_lossy(&paired.stderr)
     );
-    std::fs::write(home.join("worker/worker.yaml"), worker_yaml(&hub_url))
-        .expect("write worker.yaml");
+    // `worker.yaml` is a managed private file: the Worker refuses a group/world-readable one.
+    myrlet_protocol::paths::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        worker_yaml(&hub_url).as_bytes(),
+    )
+    .expect("write worker.yaml");
     hub
 }
 
