@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 use myrlet_protocol::ensure_private_dir;
 
 use crate::harness::{
-    binaries, cli, enroll_and_pair, field, free_port, shutdown, start_hub_on_port, ADMIN_TOKEN,
+    binaries, cli, enroll_and_pair, field, free_port, shutdown, start_hub_on_port, ChildGuard,
+    ADMIN_TOKEN,
 };
 
 /// The entrypoint shipped in the image, located relative to this crate.
@@ -759,91 +760,74 @@ async fn the_entrypoint_converges_its_local_worker_on_fresh_boot_and_restart() {
     restarted.stop();
 }
 
-/// Spawn a stubborn process-group leader with one ordinary descendant.
+/// Spawn a SIGTERM-resistant process-group leader and a second member of its group.
 ///
-/// The leader and its child ignore SIGTERM; the child repeatedly appends to a marker file.
-/// Checking that writes stop avoids treating an orphaned zombie as a still-running process.
-fn spawn_stubborn_entrypoint(marker: &Path) -> (Entrypoint, u32) {
-    let mut command = Command::new("/bin/sh");
-    command
+/// The second process is owned by the test, so it can be reaped directly after group cleanup.
+fn spawn_stubborn_process_group() -> (Entrypoint, ChildGuard) {
+    let leader = Command::new("/bin/sh")
         .arg("-c")
-        .arg("trap '' TERM; (trap '' TERM; while :; do printf x >> \"$1\"; sleep 0.05; done) & wait")
-        .arg("stubborn-entrypoint")
-        .arg(marker)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let child = command
+        .arg("trap '' TERM; exec sleep 60")
         .process_group(0)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
         .expect("spawn stubborn process-group leader");
+    let pgid = i32::try_from(leader.id()).expect("process id fits process-group type");
     let entry = Entrypoint {
-        child: Some(child),
+        child: Some(leader),
         hub_url: String::new(),
-        log_path: marker.with_extension("log"),
+        log_path: PathBuf::new(),
     };
 
+    let member = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("trap '' TERM; exec sleep 60")
+        .process_group(pgid)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn stubborn process-group member");
+    (entry, ChildGuard(member))
+}
+
+/// The member ignores SIGTERM, so it must exit only after the group receives SIGKILL.
+fn assert_group_member_killed(member: &mut ChildGuard) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if std::fs::metadata(marker).is_ok_and(|metadata| metadata.len() > 0) {
-            let pid = entry.child.as_ref().expect("entrypoint child").id();
-            return (entry, pid);
+        match member.0.try_wait().expect("wait for process-group member") {
+            Some(status) => {
+                assert!(
+                    !status.success(),
+                    "the SIGTERM-resistant process-group member must be force-killed"
+                );
+                return;
+            }
+            None if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            None => panic!("the process-group member survived cleanup"),
         }
-        assert!(
-            Instant::now() < deadline,
-            "the stubborn descendant did not start writing"
-        );
-        std::thread::sleep(Duration::from_millis(10));
     }
-}
-
-/// Assert that the descendant stopped executing after its process group was killed.
-fn assert_marker_stopped(marker: &Path) {
-    let before = std::fs::metadata(marker)
-        .expect("descendant marker exists")
-        .len();
-    std::thread::sleep(Duration::from_millis(200));
-    let after = std::fs::metadata(marker)
-        .expect("descendant marker remains readable")
-        .len();
-    assert_eq!(
-        after, before,
-        "a descendant kept running after process-group cleanup"
-    );
-}
-
-/// Wait for a direct child, which the harness owns and reaps, to leave the process table.
-fn wait_for_pid_exit(pid: u32) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while pid_alive(pid) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    assert!(!pid_alive(pid), "entrypoint process {pid} survived cleanup");
 }
 
 #[test]
-fn dropping_an_entrypoint_kills_descendants_after_sigterm_timeout() {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let marker = directory.path().join("descendant.marker");
-    let (entry, entrypoint_pid) = spawn_stubborn_entrypoint(&marker);
+fn dropping_an_entrypoint_kills_its_process_group_without_panicking() {
+    let (entry, mut member) = spawn_stubborn_process_group();
 
-    // Drop is non-panicking and must stop the leader and its still-writing descendant.
+    // Drop must be non-panicking and must stop every member, not just the direct child.
     drop(entry);
 
-    wait_for_pid_exit(entrypoint_pid);
-    assert_marker_stopped(&marker);
+    assert_group_member_killed(&mut member);
 }
 
 #[test]
 fn wait_exit_timeout_kills_the_entire_process_group() {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let marker = directory.path().join("descendant.marker");
-    let (mut entry, entrypoint_pid) = spawn_stubborn_entrypoint(&marker);
+    let (mut entry, mut member) = spawn_stubborn_process_group();
 
     let timed_out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         entry.wait_exit(Duration::from_millis(100));
     }));
     assert!(timed_out.is_err(), "the stubborn entrypoint must time out");
 
-    wait_for_pid_exit(entrypoint_pid);
-    assert_marker_stopped(&marker);
+    assert_group_member_killed(&mut member);
 }
