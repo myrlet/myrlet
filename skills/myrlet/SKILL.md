@@ -59,25 +59,30 @@ An owner-tier Worker takes ownership with `POST /v1/tasks/{id}/owner` (via the H
 
 ## Worker Trust
 
-Two trust gates default on with the Hub: `requireWorkerApproval` and `requireConfigurationApply`. A freshly paired Worker is `pending` and claims nothing until an Admin approves it and applies its reported configuration by hash. The approval and apply rules are owned by [Authorization — Worker trust and configuration review](../../docs/architecture/authorization.md#worker-trust-and-configuration-review).
+The Hub enables the **Worker approval** gate by default: `requireWorkerApproval`. A freshly paired Worker is `pending` and claims nothing until an Admin approves it. The approval rules are owned by [Authorization — Worker trust and approval](../../docs/architecture/authorization.md#worker-trust-and-approval).
 
 ```bash
-myrlet --json workers list                              # tier, approval, configuration state
+myrlet --json workers list                              # tier, approval, scheduling inventory
 myrlet --json workers show '<worker-id>'                # same detail for one Worker (Owner or Admin)
 myrlet --json workers approve '<worker-id>'
-myrlet --json workers config show '<worker-id>'         # reported/applied snapshots and hashes
-myrlet workers config apply '<worker-id>' --config-sha256 '<hash>'
-myrlet --json workers permission set '<worker-id>' --tier owner   # Admin; promote or demote
+myrlet --json workers update '<worker-id>' --permission-tier owner --name 'Builder' --role coding   # Admin; promote, demote, or relabel
 ```
 
-`workers config apply` succeeds only when the hash matches the current Reported Config; a newer, unreviewed report returns `409 InvalidTransition`. A Worker can never change its own tier; only an Admin can promote it to `owner` or demote it back. A scheduling change to `worker.yaml` reconnects the Worker and its new Reported Config is recorded before `hub.welcome`, but no new work is offered until that hash is applied (see [Worker protocol — Scheduling-change reload](../../docs/architecture/worker-protocol.md#scheduling-change-reload)).
+A Worker can never change its own tier; only an Admin can promote it to `owner` or demote it back, and `workers update` sets any present attribute (permission tier, display `name`, `roles`). The Hub schedules against the latest inventory the Worker reports, so there is no configuration-approval step. A scheduling change to `worker.yaml` reconnects the Worker, its new inventory is recorded before `hub.welcome`, and it applies immediately (see [Worker protocol — Scheduling-change reload](../../docs/architecture/worker-protocol.md#scheduling-change-reload)).
 
-To automate approval for a trusted fleet, an Admin may change the Hub policies; they only affect later decisions:
+To automate approval for a trusted fleet, an Admin may change the Hub policy; it only affects later decisions:
 
 ```bash
 myrlet --json policy show
 myrlet --json policy set --auto-approve true     # approve every later Pair
-myrlet --json policy set --auto-apply true       # apply every later changed report
+```
+
+Tasks may require capabilities by name, and names must come from the Hub's Admin-managed list (owned by [Authorization — Capability list](../../docs/architecture/authorization.md#capability-list)):
+
+```bash
+myrlet --json capabilities list
+myrlet --json capabilities add gpu --description 'Host with an attached NVIDIA GPU'
+myrlet --json capabilities remove gpu
 ```
 
 ## Change Pending Work and Cancel
