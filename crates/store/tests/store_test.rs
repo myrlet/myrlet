@@ -495,6 +495,39 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
 }
 
 #[tokio::test]
+async fn bundle_import_holds_task_with_forward_dependency() {
+    let store = HubStore::open_in_memory().unwrap();
+    let request = serde_json::from_value(serde_json::json!({
+        "tasks": [
+            { "clientRef": "second", "title": "second", "prompt": "p", "dependencies": ["first"] },
+            { "clientRef": "first", "title": "first", "prompt": "p" }
+        ]
+    }))
+    .unwrap();
+    let (response, events, _) = store
+        .import_bundle("bundle".into(), request, T0)
+        .await
+        .unwrap();
+    let first = &response.client_ref_to_task_id["first"];
+    let second = &response.client_ref_to_task_id["second"];
+    let dependent = &response.tasks[0];
+    assert_eq!(&dependent.id, second);
+    assert_eq!(dependent.status, TaskStatus::Held);
+    assert_eq!(dependent.blocked_by.len(), 1);
+    assert_eq!(&dependent.blocked_by[0].task_id, first);
+    assert_eq!(dependent.blocked_by[0].status, TaskStatus::Queued);
+    assert_eq!(&response.tasks[1].id, first);
+    assert_eq!(response.tasks[1].status, TaskStatus::Queued);
+    assert_eq!(response.eligible_task_ids, vec![first.clone()]);
+    let queued: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == "task.queued")
+        .collect();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].payload["taskId"], first.as_str());
+}
+
+#[tokio::test]
 async fn pairing_rotation_and_revocation_fence_credentials() {
     let store = HubStore::open_in_memory().unwrap();
     let issued = store

@@ -8,7 +8,6 @@ pub mod state;
 pub mod wakeup;
 pub mod ws;
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -48,7 +47,7 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
 async fn shutdown_signal(state: HubState) {
     wait_for_signal().await;
     tracing::info!("shutdown signal received; draining in-flight commands");
-    state.shutting_down.store(true, Ordering::SeqCst);
+    state.begin_shutdown();
     let timeout = Duration::from_millis(state.config.shutdown_timeout_ms);
     let deadline = tokio::time::Instant::now() + timeout;
     while state.command_permits.available_permits() < state.config.max_concurrent_requests

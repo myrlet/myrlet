@@ -129,9 +129,6 @@ pub fn import_bundle(
         }
     }
 
-    let mut events = Vec::with_capacity(ids.len());
-    let mut records = Vec::with_capacity(ids.len());
-    let mut eligible_task_ids = Vec::new();
     for (index, id) in ids.iter().enumerate() {
         let (depth, root) = &placement[index];
         insert_task(
@@ -143,10 +140,12 @@ pub fn import_bundle(
             TaskStatus::Held,
             now_ms,
         )?;
-        // Submission authorizes every Task in the bundle; readiness is computed after all
-        // rows exist so in-bundle prerequisite references resolve against real statuses.
-        let row =
-            crate::tasks::recompute_readiness(&tx, &crate::tasks::load_task(&tx, id)?, now_ms)?;
+    }
+
+    let mut events = Vec::with_capacity(ids.len());
+    let mut eligible_task_ids = Vec::new();
+    for id in &ids {
+        let row = crate::tasks::recompute_readiness(&tx, &load_task(&tx, id)?, now_ms)?;
         if row.status == TaskStatus::Queued {
             eligible_task_ids.push(id.clone());
         }
@@ -155,8 +154,8 @@ pub fn import_bundle(
             EVENT_TASK_CREATED,
             &serde_json::json!({
                 "taskId": id.as_str(),
-                "parentTaskId": resolved[index].parent_task_id.as_ref().map(TaskId::as_str),
-                "rootTaskId": root.as_str(),
+                "parentTaskId": row.parent_task_id.as_ref().map(TaskId::as_str),
+                "rootTaskId": row.root_task_id.as_str(),
                 "status": status_str(row.status),
                 "version": 1,
             }),
@@ -174,7 +173,11 @@ pub fn import_bundle(
                 now_ms,
             )?);
         }
-        records.push(build_record(&tx, &crate::tasks::load_task(&tx, id)?)?);
+    }
+
+    let mut records = Vec::with_capacity(ids.len());
+    for id in &ids {
+        records.push(build_record(&tx, &load_task(&tx, id)?)?);
     }
 
     let response = TaskBundleImportResponse {
