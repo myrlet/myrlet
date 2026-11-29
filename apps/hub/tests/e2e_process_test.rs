@@ -279,8 +279,11 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         home.join("worker/credentials.json").exists(),
         "pair wrote no credentials"
     );
-    std::fs::write(home.join("worker/worker.yaml"), worker_yaml(&hub_url))
-        .expect("write worker.yaml");
+    myrlet_protocol::paths::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        worker_yaml(&hub_url).as_bytes(),
+    )
+    .expect("write worker.yaml");
     run_worker(&worker_bin, &home, &["check-config"]);
 
     // 5. Start the daemon and wait until the hub reports it online.
@@ -404,9 +407,9 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
         &home,
         &["pair", "--hub-url", &hub_url, "--code", code],
     );
-    std::fs::write(
-        home.join("worker/worker.yaml"),
-        done_yaml(&hub_url, &cli_bin),
+    myrlet_protocol::paths::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        done_yaml(&hub_url, &cli_bin).as_bytes(),
     )
     .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);

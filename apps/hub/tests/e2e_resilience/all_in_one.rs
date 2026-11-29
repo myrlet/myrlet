@@ -584,7 +584,11 @@ async fn a_separately_enrolled_worker_connects_but_stays_pending() {
         "hub: '{}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - {{kind: process, path: /bin/sh, args: ['-c', 'true']}}\n",
         entry.hub_url
     );
-    std::fs::write(other_home.join("worker/worker.yaml"), worker_yaml).expect("write other yaml");
+    myrlet_protocol::paths::write_private_file_atomic(
+        &other_home.join("worker/worker.yaml"),
+        worker_yaml.as_bytes(),
+    )
+    .expect("write other yaml");
     let other_daemon = Command::new(&worker_bin)
         .env("MYRLET_HOME", &other_home)
         .stdout(Stdio::null())

@@ -93,15 +93,16 @@ impl RuntimeCore {
         let core = Arc::clone(self);
         tokio::spawn(async move {
             // The recovered process is not our child, so only its disappearance is evidence.
-            while probe(execution_ref.as_str()) == Probe::Alive {
+            // A leader that exits before the rest of its group makes the probe `Unprovable`;
+            // keep watching until the whole group is observed gone, so the Slot is freed then
+            // rather than held forever.
+            while probe(execution_ref.as_str()) != Probe::Gone {
                 tokio::time::sleep(READOPT_POLL).await;
                 if core.shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
                     return;
                 }
             }
-            if probe(execution_ref.as_str()) == Probe::Gone {
-                core.observed_gone(&record);
-            }
+            core.observed_gone(&record);
         });
     }
 

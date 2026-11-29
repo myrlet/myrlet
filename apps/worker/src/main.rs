@@ -94,10 +94,24 @@ fn pair(options: &[String]) -> Result<(), String> {
     let home = owned(MyrletHome::resolve(None))?;
     // Fail closed while a Worker owns this MYRLET_HOME; never write its credential.
     let _lock = owned(InstanceLock::acquire(&home.worker_lock()))?;
-    let config = owned(WorkerConfig::load(&home.worker_config()))?;
-    let hub_url = option(options, "--hub-url").unwrap_or_else(|| config.hub.clone());
+    // Pairing may run before `worker.yaml` exists: `--hub-url` alone is then enough, and
+    // only Mozilla roots are trusted. When the file exists it supplies the default Hub URL
+    // and any extra trust anchors in `hubCaFile`.
+    let config_path = home.worker_config();
+    let config = if config_path.exists() {
+        Some(owned(WorkerConfig::load(&config_path))?)
+    } else {
+        None
+    };
+    let hub_url = match option(options, "--hub-url") {
+        Some(url) => url,
+        None => config
+            .as_ref()
+            .map(|config| config.hub.clone())
+            .ok_or("pair requires --hub-url when worker.yaml does not exist")?,
+    };
     let worker_id = option(options, "--worker-id").map(WorkerId::new);
-    let ca_file = config.hub_ca_file.clone();
+    let ca_file = config.and_then(|config| config.hub_ca_file);
     let issued = new_runtime()?.block_on(credentials::pair_with_hub(
         &hub_url,
         ca_file.as_deref(),
