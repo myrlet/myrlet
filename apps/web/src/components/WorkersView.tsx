@@ -36,6 +36,8 @@ export interface WorkersViewProps {
   readonly workers: readonly WorkerRecord[];
   /** Read one Worker's detail; revision and report come from that single response. */
   readonly fetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
+  /** Bumped by an explicit Refresh so each card reloads its displayed Detail. */
+  readonly refreshTick: number;
   readonly issued: CreateEnrollmentCodeResponse | null;
   readonly busy: boolean;
   readonly onCreateEnrollmentCode: (
@@ -54,6 +56,7 @@ export function WorkersView(props: WorkersViewProps) {
     baseUrl,
     workers,
     fetchWorkerDetail,
+    refreshTick,
     onCreateEnrollmentCode,
     onApproveWorker,
     onApplyWorkerConfig,
@@ -114,7 +117,7 @@ export function WorkersView(props: WorkersViewProps) {
             type="search"
             data-view-search
             aria-label="Search workers"
-            placeholder="Search workers, Slots, capabilities…"
+            placeholder="Search workers…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -147,6 +150,7 @@ export function WorkersView(props: WorkersViewProps) {
                 key={worker.workerId}
                 worker={worker}
                 fetchWorkerDetail={fetchWorkerDetail}
+                refreshTick={refreshTick}
                 onApproveWorker={onApproveWorker}
                 onApplyWorkerConfig={onApplyWorkerConfig}
                 onRotateWorker={onRotateWorker}

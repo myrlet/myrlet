@@ -1,16 +1,21 @@
 /**
- * The scheduling report one Administrator is reviewing for one Worker.
+ * The scheduling report one Administrator is reviewing for one Worker, plus the Worker's
+ * current applied state.
  *
- * Apply exists so an Admin admits exactly the report they inspected. `reportedRevision`
- * and `reportedConfig` must therefore come from the *same* Worker Detail response, so a
- * reviewer can submit exactly the revision whose content they saw. This hook loads both
- * from one `GET /v1/workers/{id}` read and stores them as one immutable pair, and it
- * refuses a response that a newer explicit read superseded.
+ * Two independent reads of `GET /v1/workers/{id}` serve two purposes:
  *
- * The Global Snapshot is a bounded, potentially stale read model and is deliberately not
- * consulted here: a newer report appearing in the Snapshot must not invalidate or control
- * an active review. Correctness against a stale Apply is the Hub's atomic revision check;
- * when it rejects one, the card surfaces the conflict and the Admin reloads the report.
+ * - `reviewed` is the immutable revision/content pair under review. It is set only by an
+ *   explicit `load` (the "Review & apply" action), so an Admin always submits exactly the
+ *   revision whose body they saw. It is never replaced by a background refresh.
+ * - `detail` is the Worker's current applied configuration, revisions, and Slots, for
+ *   display. It is refreshed on mount, when the Snapshot's `configurationPending` flips,
+ *   and on explicit Refresh, and never touches `reviewed`.
+ *
+ * Because `detail` refreshes independently, applied Slots stay correct even when automatic
+ * Apply keeps `configurationPending` false. A `null` reported revision is the normal "no
+ * inventory yet" state, not an error; a genuine request failure is reported as an error.
+ * The Global Snapshot is a bounded, potentially stale read model and is not consulted for
+ * the review pair; the Hub's atomic revision check guards every Apply.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -21,16 +26,19 @@ import type { WorkerDetail, WorkerSchedulingConfig } from "../api/types";
 export interface ReviewedConfig {
   readonly revision: number;
   readonly config: WorkerSchedulingConfig;
-  /** The applied side, taken from the same Detail response as the reviewed report. */
-  readonly detail: WorkerDetail;
 }
 
 /** One Worker's reviewed report plus the lifecycle of the read that fills it. */
 export interface WorkerReview {
+  /** The immutable revision/content pair under review; changed only by `load`/`clear`. */
   readonly reviewed: ReviewedConfig | null;
+  /** The Worker's current Detail for display (applied Slots, revisions); independently refreshed. */
+  readonly detail: WorkerDetail | null;
   readonly loading: boolean;
   readonly error: string | null;
-  /** Load the report now, binding the body to the revision of that same response. */
+  /** Refresh the display Detail; never replaces the pair under review. */
+  readonly refresh: () => Promise<void>;
+  /** Load the report under review now, binding the body to the revision of that same read. */
   readonly load: () => Promise<ReviewedConfig | null>;
   /** Discard the reviewed pair (e.g. after a successful Apply). */
   readonly clear: () => void;
@@ -38,7 +46,7 @@ export interface WorkerReview {
 
 interface UseWorkerConfigReviewOptions {
   readonly workerId: string;
-  /** Read one Worker's Detail; revision and body below come from that single response. */
+  /** Read one Worker's Detail; both the review pair and the display Detail come from it. */
   readonly fetchDetail: (workerId: string) => Promise<WorkerDetail>;
 }
 
@@ -47,10 +55,13 @@ export function useWorkerConfigReview({
   fetchDetail,
 }: UseWorkerConfigReviewOptions): WorkerReview {
   const [reviewed, setReviewed] = useState<ReviewedConfig | null>(null);
+  const [detail, setDetail] = useState<WorkerDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** Bumped on every load; a response whose token is stale is dropped. */
-  const tokenRef = useRef(0);
+  /** Bumped on every review load; a response whose token is stale is dropped. */
+  const reviewTokenRef = useRef(0);
+  /** Bumped on every display refresh so an older response cannot overwrite a newer one. */
+  const refreshTokenRef = useRef(0);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -60,31 +71,49 @@ export function useWorkerConfigReview({
     };
   }, []);
 
+  // Refresh the display Detail only: the applied Slots and revisions, not the review pair.
+  const refresh = useCallback(async (): Promise<void> => {
+    const token = ++refreshTokenRef.current;
+    try {
+      const next = await fetchDetail(workerId);
+      if (mountedRef.current && refreshTokenRef.current === token) {
+        setDetail(next);
+        // A successful read clears a prior refresh failure.
+        setError(null);
+      }
+    } catch (refreshError) {
+      if (mountedRef.current && refreshTokenRef.current === token) {
+        setError(
+          refreshError instanceof Error
+            ? refreshError.message
+            : "The Worker detail could not be loaded.",
+        );
+      }
+    }
+  }, [fetchDetail, workerId]);
+
+  // Load the report under review and freeze that revision/content pair.
   const load = useCallback(async (): Promise<ReviewedConfig | null> => {
-    const token = ++tokenRef.current;
-    // Clear the previous pair before the read so the view never shows one revision's
-    // body under another revision's label while this request is outstanding.
-    setReviewed(null);
+    const token = ++reviewTokenRef.current;
     setLoading(true);
     setError(null);
     try {
-      const detail = await fetchDetail(workerId);
-      if (!mountedRef.current || tokenRef.current !== token) {
+      const next = await fetchDetail(workerId);
+      if (!mountedRef.current || reviewTokenRef.current !== token) {
         return null; // an older response never replaces newer reviewed content
       }
-      // Revision and body are read from the same response; neither is taken from the
-      // Snapshot, so they can never describe different reports.
-      const revision = detail.reportedRevision;
-      const config = detail.reportedConfig;
+      setDetail(next);
+      const revision = next.reportedRevision;
+      const config = next.reportedConfig;
+      // No reported revision is the normal "no inventory yet" state, not an error.
       if (revision === null || config === null) {
-        setError("The Hub has no report to review for this Worker yet.");
         return null;
       }
-      const pair: ReviewedConfig = { revision, config, detail };
+      const pair: ReviewedConfig = { revision, config };
       setReviewed(pair);
       return pair;
     } catch (loadError) {
-      if (!mountedRef.current || tokenRef.current !== token) {
+      if (!mountedRef.current || reviewTokenRef.current !== token) {
         return null;
       }
       setError(
@@ -94,18 +123,17 @@ export function useWorkerConfigReview({
       );
       return null;
     } finally {
-      if (mountedRef.current && tokenRef.current === token) {
+      if (mountedRef.current && reviewTokenRef.current === token) {
         setLoading(false);
       }
     }
   }, [fetchDetail, workerId]);
 
   const clear = useCallback(() => {
-    tokenRef.current += 1;
+    reviewTokenRef.current += 1;
     setReviewed(null);
-    setError(null);
     setLoading(false);
   }, []);
 
-  return { reviewed, loading, error, load, clear };
+  return { reviewed, detail, loading, error, refresh, load, clear };
 }

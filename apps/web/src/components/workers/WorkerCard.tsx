@@ -4,9 +4,9 @@
  * The card is the presentation surface for `useWorkerActions`, which owns the
  * armed confirmation, the in-flight flag, honest error wording, and the once-shown
  * rotated credential. The report under review comes from `useWorkerConfigReview`,
- * which binds the displayed body to the exact revision Apply submits. The review is
- * loaded as soon as the Snapshot says configuration is pending. The Snapshot carries no
- * revision or configuration fields; both come from that Worker Detail read.
+ * which binds the displayed body to the exact revision Apply submits. Applied Slots and
+ * revisions come from a separately refreshed Detail read; the review pair under inspection
+ * stays frozen until the Admin reloads or applies it.
  */
 
 import { useEffect } from "react";
@@ -24,6 +24,8 @@ export interface WorkerCardProps {
   readonly worker: WorkerRecord;
   /** Read one Worker's detail; revision and report come from that single response. */
   readonly fetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
+  /** Bumped by the drawer's Refresh so each card reloads its displayed Detail. */
+  readonly refreshTick?: number;
   readonly onApproveWorker: (workerId: string) => Promise<void>;
   readonly onApplyWorkerConfig: (workerId: string, revision: number) => Promise<void>;
   readonly onRotateWorker: (workerId: string) => Promise<RotateWorkerResponse>;
@@ -35,6 +37,7 @@ export interface WorkerCardProps {
 export function WorkerCard({
   worker,
   fetchWorkerDetail,
+  refreshTick = 0,
   onApproveWorker,
   onApplyWorkerConfig,
   onRotateWorker,
@@ -72,18 +75,23 @@ export function WorkerCard({
   const pendingApply = applyPending(worker);
   const canApprove = !worker.revoked && worker.approval === "pending";
   const reviewedRevision = review.reviewed?.revision ?? null;
-  // Revisions and the applied configuration come from the reviewed Detail response,
-  // never the Snapshot, which carries only whether configuration is pending.
-  const reviewedDetail = review.reviewed?.detail ?? null;
+  // Applied Slots and revisions come from the display Detail, refreshed independently of
+  // the review pair. A not-yet-reported inventory is normal; only a request failure errors.
+  const appliedDetail = review.detail;
 
-  // Load the Worker Detail on mount and whenever `configurationPending` flips (a new
-  // report, or a completed Apply). The Snapshot carries no revisions or configuration, so
-  // the applied Slots, the revisions, and the report under review all come from this read.
-  // A failed read leaves the card without a report; Apply stays disabled until one loads.
-  const { load: loadReview } = review;
+  const { load: loadReview, refresh: refreshDetail } = review;
+  // Populate the report under review once a report is pending, so Apply is actionable.
+  // It never replaces an active review: it loads only when none exists yet.
   useEffect(() => {
-    void loadReview();
-  }, [loadReview, worker.configurationPending]);
+    if (pendingApply && review.reviewed === null) {
+      void loadReview();
+    }
+  }, [pendingApply, review.reviewed, loadReview]);
+  // Keep the display Detail (applied Slots, revisions) fresh on configurationPending
+  // changes and on explicit Refresh; this never touches the review pair.
+  useEffect(() => {
+    void refreshDetail();
+  }, [refreshDetail, worker.configurationPending, refreshTick]);
 
   return (
     <article className="worker-card" data-worker-id={worker.workerId}>
@@ -246,13 +254,13 @@ export function WorkerCard({
         <span>
           reported{" "}
           <strong className="tabular">
-            {reviewedDetail?.reportedRevision == null ? "—" : reviewedDetail.reportedRevision}
+            {appliedDetail?.reportedRevision == null ? "—" : appliedDetail.reportedRevision}
           </strong>
         </span>
         <span>
           applied{" "}
           <strong className="tabular">
-            {reviewedDetail?.appliedRevision == null ? "—" : reviewedDetail.appliedRevision}
+            {appliedDetail?.appliedRevision == null ? "—" : appliedDetail.appliedRevision}
           </strong>
         </span>
         <span>
@@ -277,11 +285,12 @@ export function WorkerCard({
         <ConfigReview
           worker={worker}
           reviewed={review.reviewed}
+          appliedDetail={appliedDetail}
           loading={review.loading}
         />
       ) : (
         <SlotTable
-          slots={reviewedDetail?.appliedConfig?.slots ?? []}
+          slots={appliedDetail?.appliedConfig?.slots ?? []}
           caption={`Applied Slots for ${worker.workerId}: enabled state, advisory capacity, roles, capabilities, and executors`}
         />
       )}

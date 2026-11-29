@@ -67,6 +67,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   /* Phone layout: the five status counters collapse into one filter menu. */
   const [compactStatusBar, setCompactStatusBar] = useState(false);
+  /* Bumped by the Workers drawer's Refresh so each card reloads its displayed Detail. */
+  const [workerRefreshTick, setWorkerRefreshTick] = useState(0);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const atlasRef = useRef<TaskGraphControls | null>(null);
@@ -337,7 +339,12 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           fetchWorkerDetail={hub.fetchWorkerDetail}
           issued={hub.enrollmentCode}
           busy={hub.issuingCode}
-          onRefresh={refresh}
+          onRefresh={() => {
+            // Orchestrated Refresh: reload the Snapshot and every displayed Worker Detail.
+            refresh();
+            setWorkerRefreshTick((tick) => tick + 1);
+          }}
+          refreshTick={workerRefreshTick}
           onClose={() => setWorkersOpen(false)}
           onCreateEnrollmentCode={hub.createEnrollmentCode}
           onApproveWorker={approveWorker}
