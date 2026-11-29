@@ -72,8 +72,9 @@ Ownership is a coordination boundary between Workers; per-Agent identity stays o
 - The owner of a Task is an owner-tier Worker (`ownerWorkerId`). All Agents on that Worker share it.
 - A Task submitted with a Worker credential is owned by that Worker; a Task submitted by the Admin has no owner.
 - **Authority inherits down the tree**: A Worker W may manage Task T iff W owns T or owns any ancestor of T. Managing covers creating a child under T, editing T, cancelling T, and coordination-finishing T. A Bundle imported under an existing parent requires authority on that parent; imported Tasks are owned by the importer.
-- Any owner-tier Worker may create a Root Task. **Takeover**: any owner-tier Worker may become owner of a Task via `POST /v1/tasks/{id}/owner`; the transfer emits `task.owner_changed`.
-- **Lost owner**: if the owner is revoked or demoted, the owner record is kept but its writes are rejected; another owner-tier Worker takes over, or the Admin acts.
+- Any owner-tier Worker may create a Root Task. **Takeover**: any owner-tier Worker may become owner of a Task via `POST /v1/tasks/{id}/owner`. Takeover is unconditional by design: ownership is a coordination boundary that prevents accidental cross-Worker writes, not an isolation boundary against another owner-tier Worker. Each takeover appends `task.owner_changed { taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }` to the Hub event log. Accepted limitation: events live only within the fixed retention window and the Task keeps only its current owner, so this is not a permanent audit trail.
+- **Stored vs effective owner**: `ownerWorkerId` is the stored owner and may point at a revoked or demoted Worker. Authority comes only from an effective owner: the stored owner while it is unrevoked and owner-tier. A revoked or demoted owner keeps the record but loses its write authority; another owner-tier Worker takes over, or the Admin acts.
+- **Denial**: an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields; `requiredTier` / `currentTier` remain for tier denials only.
 - The Admin may perform every action.
 
 ## Task Read Visibility

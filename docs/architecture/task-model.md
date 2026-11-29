@@ -15,9 +15,7 @@ Harness Sessions and Workspaces are private to the Harness and are not Task fiel
 
 ## Ownership
 
-A Task's owner is an owner-tier **Worker**, recorded as `ownerWorkerId` on the Task; all Agents on that Worker share it, and there is no per-Agent identity. The executing Worker gains no authority from its claim: Tasks arrive already planned, so it executes and does not decompose.
-
-Ownership authority, inheritance down the tree, takeover, and lost-owner handling are owned by [Authorization — Task ownership](authorization.md#task-ownership).
+A Task records its owner as `ownerWorkerId`. Ownership authority, inheritance, takeover, stored vs effective owner, and denial are owned by [Authorization — Task ownership](authorization.md#task-ownership).
 
 ## Submission and Readiness
 
@@ -34,7 +32,7 @@ There is **no separate dispatch step**: `submit` authorizes a Task for execution
 
 ### Edits to an unclaimed Task
 
-While a Task is `held` or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`POST /v1/tasks/{id}`) by a principal with authority on the Task. The Hub revalidates sibling rules, rejects cycles, recomputes `held` ⇄ `queued`, and reissues wakeups. There is no version fence: the single SQLite writer checks the Task is still unclaimed inside the transaction, and among authorized writers the last write wins. An edit that races a claim fails with `409 InvalidTransition`, so a claimed Task keeps the execution context it was claimed with.
+While a Task is `held` or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`POST /v1/tasks/{id}`) by a principal with authority on the Task, except `parentTaskId`, `sourceTaskId`, and `clientRef`, which are immutable. The Hub revalidates sibling rules, rejects cycles, recomputes `held` ⇄ `queued`, and reissues wakeups. There is no version fence: the single SQLite writer checks the Task is still unclaimed inside the transaction, and among authorized writers the last write wins. An edit that races a claim fails with `409 InvalidTransition`, so a claimed Task keeps the execution context it was claimed with.
 
 ## Lifecycle
 
@@ -60,7 +58,7 @@ Every Task has one Hub-owned `status` from five values:
 
 ## Task Definition
 
-Client-supplied fields are immutable after submission, except the pending edits above:
+Client-supplied fields may be changed only by the pending edits above. `parentTaskId`, `sourceTaskId`, and `clientRef` are always immutable.
 
 - **Relationships**: `parentTaskId`, `sourceTaskId`, `dependencies`.
 - **Classification**: `category` (free ASCII token up to 64 chars, default `"general"`, retrieval/filter only), `tags`.

@@ -2,6 +2,8 @@
 
 Local source-development setup. For deployment, see [Deployment](deployment.md).
 
+> Pre-release: commands follow the [#41 contract](https://github.com/myrlet/myrlet/issues/41); parts of it are still being implemented.
+
 ## Prerequisites
 
 - Git and stable Rust (`rustfmt`, `clippy`).

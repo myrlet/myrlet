@@ -42,9 +42,11 @@ Slot and Capability are hard constraints. `preferredWorkerId`, `preferredRole`, 
 ## Current Connection
 
 - The Hub keeps each Worker's **current WSS connection in memory**. Frames from a superseded connection are dropped and that connection is closed.
-- A claim requires that the Worker currently holds a live connection; an offline Worker cannot claim over HTTP.
-- Any valid frame from Hub refreshes the Worker's lease deadline. Missing heartbeats mark the Worker offline and trigger reconnect, but **never prove execution stopped**. Heartbeat interval and lease TTL are fixed constants (see [Configuration](configuration.md#fixed-constants)); neither is configurable.
-- If one credential is copied to two hosts, the newest connection wins and the Hub logs the repeated replacement.
+- `hub.welcome` carries a random opaque `connectionId` that exists only in Hub memory: it is never persisted, never ordered, and needs no resync.
+- Every Worker HTTP write — `POST /v1/workers/claim` and `POST /v1/worker/tasks/{taskId}/progress|result|finish|activity` — MUST send `Myrlet-Connection-Id: <connectionId>`. The Hub accepts the write only when the value equals that Worker's current connection and otherwise returns `409 StaleWrite`. After a reconnect the Worker retries with the new token. This isolates a superseded process that shares a copied credential. `GET /v1/worker/tasks/{taskId}/result` is a read and needs no token. `observedAtMs` ordering stays as is; it orders writes within a connection.
+- **Lease**: the Hub marks a Worker offline when it receives no Worker frame within the lease TTL; the Worker reconnects when it receives no Hub frame within the lease TTL. Missing heartbeats **never prove execution stopped**. Heartbeat interval and lease TTL are fixed constants (see [Configuration](configuration.md#fixed-constants)); neither is configurable.
+- A Worker MUST disconnect when `hub.welcome.hubId` differs from the `hubId` in its credential.
+- If one credential is copied to two hosts, the newest connection wins, the Hub logs the repeated replacement, and the superseded process's writes are rejected by the connection-token check.
 
 ## Minimal WSS Frame Matrix
 
@@ -55,7 +57,7 @@ Frames are capped at 512 KiB; inventory payloads are capped at 256 KiB and 256 S
 | Kind | Direction | Purpose |
 | --- | --- | --- |
 | `worker.hello` | Worker → Hub | Present `workerId`, current inventory (host, Slots, Executors, capabilities), and locally retained non-terminal Task IDs. |
-| `hub.welcome` | Hub → Worker | Confirm `hubId`, `workerId`, and heartbeat/lease timings (fixed 5 s / 15 s). |
+| `hub.welcome` | Hub → Worker | Provide `hubId`, `workerId`, the in-memory `connectionId`, and heartbeat/lease timings (fixed 5 s / 15 s). |
 | `worker.heartbeat` / `hub.heartbeat_ack` | Bidirectional | Connection liveness keepalive (does not resend full inventory). |
 | `hub.wakeup` | Hub → Worker | Hint that one `queued` Task may be claimable (`taskId`, `eligibleSlotIds`); reserves nothing and creates no claim. |
 | `task.cancel` | Hub → Worker | Request cancellation of a Task (`taskId`). |
@@ -104,7 +106,7 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
   - anything else: `uncertain`, and the group is never signalled.
 - **Pending cancels**: `worker.hello` lists the Worker's retained Task IDs, so the Hub replays unacknowledged `task.cancel` while handling `hello`.
 - **Flush**: The Worker flushes unacknowledged HTTP Progress/Result/Finish (guarded against concurrent duplicate finish posts) and WSS cancel reports. It never blindly resubmits.
-- **Slot release**: A Slot is free once its Task's Finish is acked, or its cancel is acked with any `CancelState`. A Slot is never leaked by a Worker crash.
+- **Slot release**: A Slot is free only once its Task's Finish is acked, or once the Worker has itself observed the original process group gone (`confirmed`). An acknowledged `failed` or `uncertain` cancel never frees it; the Worker keeps probing and frees the Slot as soon as the group is observed gone, including after an operator kills it by hand. A Slot whose execution can never be shown to have ended stays occupied.
 
 ## Worker Local State, Control Socket, and Shutdown
 

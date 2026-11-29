@@ -56,6 +56,8 @@ Slots advertise where work can run. The OS or container enforces access. Keep th
 ## Quick Start
 
 > **Pre-release (`0.1.0`)**: Build from source with stable Rust (`cargo`), or run the pre-built [containers](#4-or-run-from-containers). Set `MYRLET_HOME` to an absolute path **outside** any Git checkout.
+>
+> Pre-release: commands follow the [#41 contract](https://github.com/myrlet/myrlet/issues/41); parts of it are still being implemented.
 
 ### 1. Build & Start the Hub
 

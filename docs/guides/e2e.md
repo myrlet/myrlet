@@ -2,18 +2,30 @@
 
 Myrlet tests drive real HTTP/WSS/CLI interfaces over disposable temporary `MYRLET_HOME` directories and ephemeral loopback ports, inspecting SQLite and local Worker state read-only. No production debug or mutation endpoints exist.
 
-## Current test layers
+## Current coverage
 
 | Layer | Scope |
 | --- | --- |
-| **Protocol & Store** | DTO round-trips, SQLite schema invariants, idempotency, precondition and ownership checks, event backfill |
-| **Hub API & WSS** | Auth, pairing, Task submit/Tree/Bundle, ownership, wakeup and claim, cancel, SSE resume, HTTP Progress/Result/Finish/Activity |
-| **Worker & Adapters** | per-Task local registry idempotency, Progress file watch, Process/Harness adapter launch & cancel |
+| **Protocol & Store** | DTO round-trips, SQLite schema invariants, idempotency, precondition checks, event backfill |
+| **Hub API & WSS** | Auth, pairing, Task submit/Tree/Bundle, wakeup and claim, cancel, SSE resume, HTTP Progress/Result/Finish |
+| **Worker & Adapters** | Claim/handoff idempotency via local files, Progress file watch, Process/Harness adapter launch & cancel |
 | **Integration E2E** | Real `hub` + `worker` + `myrlet` CLI end-to-end over WSS/HTTP, including reconnect & restart |
+
+## Planned with #41
+
+| Area | Behavior |
+| --- | --- |
+| **Authorization** | Ownership and takeover. |
+| **Worker protocol** | Connection-token write fencing. |
+| **Harness integration** | Activity capture. |
+| **Worker local state** | Per-Task directory and in-memory index. |
+| **Restart recovery** | Process identity and Slot release. |
+| **Process safety** | Single-instance locks. |
+| **Worker trust** | Configuration apply by hash. |
 
 ## Submission, claim, and Result acceptance
 
-The [scenarios](../design/agent-workflow.md#acceptance-scenarios) cover an unclaimed wakeup, two racing claims, a lost claim acknowledgment, delayed writes following reconnect, and recovered empty or deleted Result files, plus global reads and denied administrative writes. These are the implemented behaviors the suite exercises.
+The [scenarios](../design/agent-workflow.md#acceptance-scenarios) cover an unclaimed wakeup, two racing claims, a lost claim acknowledgment, delayed writes following reconnect, and recovered empty or deleted Result files, plus global reads and denied administrative writes. The Current coverage layers are the implemented behaviors the suite exercises.
 
 ## Evidence Boundaries
 

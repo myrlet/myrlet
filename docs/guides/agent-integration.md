@@ -2,6 +2,8 @@
 
 Recommended interaction loop for an external Owner Agent operating Myrlet through the `myrlet` CLI or Hub HTTP/SSE API. Myrlet imposes no mandatory Planner, DAG engine, or prompt format. The Hub exposes capabilities; the agent makes the decisions.
 
+> Pre-release: commands follow the [#41 contract](https://github.com/myrlet/myrlet/issues/41); parts of it are still being implemented.
+
 ## Standard loop
 
 1. **Observe**: Read `GET /v1/snapshot` (or `myrlet --json tasks list` / `workers list` / `workers show <id>`) to inspect Tasks, trees, blockers, Workers, capabilities, active claims, and claimable Task IDs. Every read works with either the Admin token or an enrolled Worker credential.

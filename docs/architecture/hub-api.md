@@ -19,7 +19,7 @@ Every failure returns `{ "error": "<StableCode>", "message": "<fixed safe messag
 }
 ```
 
-`401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. `403 Forbidden` means the credential authenticated but the tier or Task authority is insufficient, and carries `requiredTier` / `currentTier`. `404 NotFound` may conceal a Task outside a Worker's visibility boundary.
+`401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. `404 NotFound` may conceal a Task outside a Worker's visibility boundary.
 
 ## Authorization on the Wire
 
@@ -33,7 +33,7 @@ Worker read authorization is established by the Task's claim (`claimedWorkerId`)
 
 Task writes require **authority on the Task**: a Worker may manage a Task only if it owns that Task or an ancestor of it (see [Authorization — Task ownership](authorization.md#task-ownership)). The Worker executing a Task gains no authority from its claim.
 
-Global reads and streams are Owner/Admin-only. Worker credentials cannot enumerate all Tasks, events, or Workers. Worker reads of `GET /v1/tasks/{id}`, `/tree`, and `/eligibility` are authorized against the Worker's claimed Task and the direct related-Task boundary. A valid credential that lacks the required tier or Task authority receives `403 Forbidden`; a Task outside the Worker's visibility boundary may return `404 NotFound` to avoid disclosing its existence. Invalid or missing credentials return `401 Unauthorized`.
+Global reads and streams are Owner/Admin-only. Worker credentials cannot enumerate all Tasks, events, or Workers. Worker reads of `GET /v1/tasks/{id}`, `/tree`, and `/eligibility` are authorized against the Worker's claimed Task and the direct related-Task boundary. A valid credential that lacks the required tier receives `403 Forbidden`; a Worker without Task authority receives `403 NotTaskOwner`. A Task outside the Worker's visibility boundary may return `404 NotFound` to avoid disclosing its existence. Invalid or missing credentials return `401 Unauthorized`.
 
 The Admin token is a distinct principal. It is checked before the Worker verifier and is never accepted on Worker-only paths (WSS, claims, Progress, Result, Finish, Activity), even if an operator misconfigured it to equal a stored Worker credential. The full tier and authentication rules live in [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers).
 
@@ -97,7 +97,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | Method & Path | Purpose |
 | --- | --- |
 | `POST /v1/tasks` | Submit one Task, authorizing execution (`Idempotency-Key` required). Returns `SubmitTaskResponse { task, eligible }`. Readiness rules are owned by [Task model — Submission and readiness](task-model.md#submission-and-readiness). |
-| `POST /v1/tasks/{id}` | Pending edit of any `TaskDefinition` field or `dependencies` on an unclaimed Task (`Idempotency-Key` required). See [Task model — Edits to an unclaimed Task](task-model.md#edits-to-an-unclaimed-task). |
+| `POST /v1/tasks/{id}` | Pending edit of any mutable `TaskDefinition` field or `dependencies` on an unclaimed Task (`Idempotency-Key` required); `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. See [Task model — Edits to an unclaimed Task](task-model.md#edits-to-an-unclaimed-task). |
 | `POST /v1/tasks/{id}/cancel` | Cancel any non-terminal Task (`Idempotency-Key` required). |
 | `POST /v1/tasks/{id}/finish` | Explicitly finish a coordination-only Task that was never claimed (`Idempotency-Key` required). |
 | `POST /v1/tasks/{id}/owner` | Take ownership of a Task (`Idempotency-Key` required); emits `task.owner_changed`. See [Authorization — Task ownership](authorization.md#task-ownership). |
@@ -149,7 +149,7 @@ Returns `{ appliedConfigSha256 }`; a hash mismatch returns `409 InvalidTransitio
 { "taskId": "task_…", "slotId": "slot-a", "executorId": null }
 ```
 
-- The Worker credential identifies the claimant, and the Worker must currently hold a live WSS connection; otherwise the Hub returns `409 InvalidTransition`.
+- The Worker credential identifies the claimant, and the request must carry the current connection token (`Myrlet-Connection-Id`); a missing or superseded token returns `409 StaleWrite`. See [Worker protocol — Current Connection](worker-protocol.md#current-connection).
 - The Hub also requires Worker approval and, when `requireConfigurationApply` is on, an applied configuration: `reportedConfigSha256` must equal `appliedConfigSha256`. In the same transaction it rechecks: Task `queued` with every dependency `finished`, no existing claim for the Task, the named Slot exists and is enabled, every `requiredCapabilities` entry is `available`, and any requested Executor is present on that Slot.
 - If `executorId` is omitted the Hub resolves the Task's own `preferredExecutorId` against the Slot (falling back to the Slot's first Executor); a preference never blocks a claim.
 - The claim is committed by writing the claim fields onto the Task and moving it to `dispatched`. The unique claim index means exactly one racing claim wins; a loser receives `409 InvalidTransition` / `409 AlreadyClaimed`.
@@ -158,7 +158,7 @@ Returns `{ appliedConfigSha256 }`; a hash mismatch returns `409 InvalidTransitio
 
 ## Worker Progress, Result, Finish, and Activity Reporting (HTTP)
 
-Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All require the Worker's bearer token matching the Task's `claimedWorkerId`; a different or revoked credential returns `401` / `403`. The Hub keeps **one latest value per Task** for each of Progress and Result; there is no history and no revision counter. Tool Calls are append-only per Task. The convergence rules are owned by [Harness integration — Result, Progress, and activity convergence](harness-integration.md#result-progress-and-activity-convergence).
+Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All require the Worker's bearer token matching the Task's `claimedWorkerId` plus the current `Myrlet-Connection-Id` token; a different or revoked credential returns `401` / `403`, and a superseded connection token returns `409 StaleWrite` (see [Worker protocol — Current Connection](worker-protocol.md#current-connection)). The Hub keeps **one latest value per Task** for each of Progress and Result; there is no history and no revision counter. Tool Calls are append-only per Task. The convergence rules are owned by [Harness integration — Result, Progress, and activity convergence](harness-integration.md#result-progress-and-activity-convergence).
 
 ### `POST /v1/worker/tasks/{taskId}/progress`
 
@@ -238,6 +238,7 @@ Snapshot is purely observational and never reserves capacity.
 Hub writes one row to a single append-only `hub_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind, payload_json, created_at_ms)` table inside each committed state-transition transaction, then immediately publishes the event to an in-process `broadcast` channel after commit. There is no separate multi-table polling Outbox worker.
 
 - Kinds include Task lifecycle transitions, `task.result`, `task.activity`, `task.owner_changed`, and Worker trust changes including `worker.inventory_reported` and `worker.config_applied`.
+- `task.owner_changed` payload: `{ taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }`. It is written on every takeover. The fixed retention window and the single stored owner make this a bounded record, not a permanent audit trail.
 - SSE frames are **invalidation hints**, not authoritative state. Clients refresh Snapshot or Task detail when needed.
 - Clients reconnect with `Last-Event-ID` (or `?cursor=<seq>`). Hub backfills from `hub_events` up to the fixed retention window of 10,000 events (see [Configuration](configuration.md#fixed-constants)); if the cursor falls behind retention, Hub fails closed with `410 CursorExpired` so the client reloads `GET /v1/snapshot`.
 
