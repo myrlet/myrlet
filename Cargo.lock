@@ -947,9 +947,9 @@ name = "myrlet-hub"
 version = "0.1.0"
 dependencies = [
  "async-stream",
- "libc",
  "axum",
  "futures",
+ "libc",
  "myrlet-client",
  "myrlet-protocol",
  "myrlet-store",
