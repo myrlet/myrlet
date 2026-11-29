@@ -28,9 +28,27 @@ pub(crate) fn binaries() -> (PathBuf, PathBuf, PathBuf) {
     (hub, worker, cli)
 }
 
+/// A loopback port no live probe has handed out in this test process yet.
+///
+/// Binding `127.0.0.1:0` and dropping the listener frees the port immediately, so the
+/// kernel may hand the same ephemeral port to a sibling test running in parallel before a
+/// daemon binds it. Remembering the ports already issued keeps concurrent tests distinct;
+/// the kernel's own ephemeral rotation does the rest.
 pub(crate) fn free_port() -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind port");
-    listener.local_addr().expect("addr").port()
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    static ISSUED: Mutex<Option<HashSet<u16>>> = Mutex::new(None);
+    let mut issued = ISSUED.lock().unwrap_or_else(|poison| poison.into_inner());
+    let issued = issued.get_or_insert_with(HashSet::new);
+    loop {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind port");
+        let port = listener.local_addr().expect("addr").port();
+        drop(listener);
+        if issued.insert(port) {
+            return port;
+        }
+    }
 }
 
 /// Read `key` from a CLI document, falling back to the Task record nested under `task`.
@@ -138,39 +156,59 @@ pub(crate) fn spawn_daemon(bin: &Path, envs: &[(&str, &str)]) -> ChildGuard {
     ChildGuard(command.spawn().expect("spawn daemon"))
 }
 
-/// Poll the hub health endpoint until it answers `200 OK` (max 10s).
-pub(crate) async fn wait_healthy(hub_url: &str) {
-    let health = format!("{hub_url}/v1/health");
-    let client = reqwest::Client::new();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if client
-            .get(&health)
-            .send()
-            .await
-            .is_ok_and(|r| r.status().is_success())
-        {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("hub never healthy at {health}");
-}
-
 /// Start a real hub on an ephemeral port and wait until it is healthy.
 pub(crate) async fn start_hub(hub: &Path, home: &Path) -> (ChildGuard, String) {
-    let port = free_port();
-    let url = format!("http://127.0.0.1:{port}");
-    let guard = start_hub_on_port(hub, home, port).await;
-    (guard, url)
+    let (guard, port) = start_hub_retrying(hub, home).await;
+    (guard, hub_url(port))
 }
 
-/// Start a real hub on an already-chosen port so a restart can reuse the same URL.
+pub(crate) fn hub_url(port: u16) -> String {
+    format!("http://127.0.0.1:{port}")
+}
+
+/// Start a real Hub on a freshly chosen port, retrying a lost race for that port.
+///
+/// A port `free_port` just released can be claimed before the Hub binds it: an unrelated
+/// concurrent bind, or the kernel reusing it for another test's outgoing connection. The
+/// Hub then exits with `Address already in use`, which is a harness collision rather than
+/// a Hub failure. Retrying on a new port keeps the scenario honest; the returned port is
+/// the one the Hub actually holds, so a restart can reuse it.
+pub(crate) async fn start_hub_retrying(hub: &Path, home: &Path) -> (ChildGuard, u16) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let port = free_port();
+        match try_start_hub_on_port(hub, home, port, Duration::from_secs(10)).await {
+            Some(guard) => return (guard, port),
+            None if Instant::now() < deadline => continue,
+            None => panic!("the hub never bound a loopback port within 30s"),
+        }
+    }
+}
+
+/// Start a real hub on an already-chosen port, so a restart can reuse the same URL.
+///
+/// This is for a restart of a Hub this same test already started; a first start uses
+/// [`start_hub_retrying`] so a lost port race is retried instead of failing.
 pub(crate) async fn start_hub_on_port(hub: &Path, home: &Path, port: u16) -> ChildGuard {
+    try_start_hub_on_port(hub, home, port, Duration::from_secs(10))
+        .await
+        .unwrap_or_else(|| panic!("hub never healthy at {}/v1/health", hub_url(port)))
+}
+
+/// Spawn one Hub and wait for health; `None` when it exited or never answered in time.
+///
+/// The guard is dropped on failure, so a Hub that could not bind is reaped rather than
+/// leaked before the caller retries.
+async fn try_start_hub_on_port(
+    hub: &Path,
+    home: &Path,
+    port: u16,
+    limit: Duration,
+) -> Option<ChildGuard> {
     let bind = format!("127.0.0.1:{port}");
     let url = format!("http://127.0.0.1:{port}");
     let env_home = home.to_str().expect("utf-8 home");
-    let guard = spawn_daemon(
+    let mut guard = spawn_daemon(
         hub,
         &[
             ("MYRLET_HOME", env_home),
@@ -178,8 +216,25 @@ pub(crate) async fn start_hub_on_port(hub: &Path, home: &Path, port: u16) -> Chi
             ("MYRLET_HUB_BIND", bind.as_str()),
         ],
     );
-    wait_healthy(&url).await;
-    guard
+    let health = format!("{url}/v1/health");
+    let client = reqwest::Client::new();
+    let deadline = Instant::now() + limit;
+    while Instant::now() < deadline {
+        // A Hub that already exited (busy port, unreadable home) can never get healthy.
+        if guard.0.try_wait().ok().flatten().is_some() {
+            return None;
+        }
+        if client
+            .get(&health)
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success())
+        {
+            return Some(guard);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    None
 }
 
 /// Enroll a fresh Worker and pair the real binary with its one-shot code.

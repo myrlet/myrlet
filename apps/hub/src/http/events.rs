@@ -47,8 +47,11 @@ pub async fn snapshot(
 /// A Worker principal's authority is tied to the credential it presented. The stream
 /// revalidates that credential before it emits protected events: once before replay, when a
 /// trust event for its Worker arrives on the same stream, and on the periodic safety tick.
-/// An authorization change ends the stream instead of exposing a later event. The Admin
-/// principal is permanent for the life of its token and never touches the store.
+/// The tick covers the whole lifecycle — replay included — so a long backfill cannot delay
+/// it. Neither revocation path is atomic: frames already written to the transport are
+/// delivered data, and the guarantee covers events not yet emitted. An authorization change
+/// ends the stream instead of exposing a later event. The Admin principal is permanent for
+/// the life of its token and never touches the store.
 pub async fn events(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -88,6 +91,11 @@ pub async fn events(
 
 /// Replay `backfill`, then stream live events, revalidating a Worker stream's credential
 /// before emitting anything it may no longer be allowed to see.
+///
+/// One deadline covers the whole lifecycle: the replay consults it between frames, so a
+/// long backfill cannot defer a due recheck, and the same timer then drives the live loop.
+/// A Worker stream's tick rechecks its credential; an Admin stream has no credential and
+/// ignores it.
 fn event_stream(
     state: HubState,
     stream_auth: Option<StreamAuth>,
@@ -105,9 +113,21 @@ fn event_stream(
                 return;
             }
         }
+        // Armed before replay: a long backfill must not defer the periodic recheck. A plain
+        // deadline check between frames is enough here, and avoids racing the live
+        // receiver; the same instant then arms the live loop's timer below.
+        let mut deadline = Instant::now() + interval;
+        let mut tick = Box::pin(tokio::time::sleep_until(deadline));
         for event in backfill {
             if event.seq <= last_sent {
                 continue;
+            }
+            if stream_auth.is_some() && Instant::now() >= deadline {
+                deadline = Instant::now() + interval;
+                tick.as_mut().reset(deadline);
+                if !reauthorized(&state, stream_auth.as_ref()).await {
+                    return;
+                }
             }
             if !authorized_to_emit(&state, stream_auth.as_ref(), &event).await {
                 return;
@@ -115,12 +135,12 @@ fn event_stream(
             last_sent = event.seq;
             yield Ok::<Event, Infallible>(sse_event(&event));
         }
-        let mut deadline = Instant::now() + interval;
         loop {
             let received = tokio::select! {
                 received = receiver.recv() => received,
-                () = tokio::time::sleep_until(deadline), if stream_auth.is_some() => {
+                () = &mut tick, if stream_auth.is_some() => {
                     deadline = Instant::now() + interval;
+                    tick.as_mut().reset(deadline);
                     if !reauthorized(&state, stream_auth.as_ref()).await {
                         return;
                     }
@@ -263,11 +283,9 @@ mod tests {
         (state, worker_id)
     }
 
-    /// The safety tick must end a Worker stream whose authority changed with no trust event.
-    #[tokio::test]
-    async fn the_safety_tick_ends_a_stream_that_lost_authority_silently() {
-        let (state, worker_id) = test_state();
-        let token = format!("{}-credential", "owner");
+    /// An owner-tier Worker credential already bound in the store.
+    async fn owner(state: &HubState, worker_id: &WorkerId) -> StreamAuth {
+        let token = "owner-credential".to_string();
         state
             .store
             .pair_with_credential(worker_id.clone(), token.clone(), 1)
@@ -278,17 +296,42 @@ mod tests {
             .set_worker_permission_tier(worker_id.clone(), PermissionTier::Owner, 1)
             .await
             .unwrap();
-        // Demote at the store: no trust event is published, so only the tick can see it.
-        state
-            .store
-            .set_worker_permission_tier(worker_id.clone(), PermissionTier::Worker, 2)
-            .await
-            .unwrap();
+        StreamAuth {
+            worker_id: worker_id.clone(),
+            token,
+        }
+    }
 
-        let auth = StreamAuth {
-            worker_id,
-            token: token.clone(),
-        };
+    /// One openable Task, so a test can publish a live event through the store.
+    fn task_definition(title: &str) -> myrlet_protocol::TaskDefinition {
+        myrlet_protocol::TaskDefinition {
+            client_ref: None,
+            parent_task_id: None,
+            source_task_id: None,
+            dependencies: Vec::new(),
+            category: "test".into(),
+            tags: Vec::new(),
+            title: title.into(),
+            prompt: "p".into(),
+            input: None,
+            expected_output: None,
+            external_references: Vec::new(),
+            routing: Default::default(),
+            execution: Default::default(),
+            metadata: Default::default(),
+        }
+    }
+
+    /// The safety tick must end a Worker stream whose authority changed with no trust event.
+    ///
+    /// The stream is established and proven live first; only then is the Worker demoted
+    /// straight in the store. The initial check and the trust-event path cannot see that,
+    /// so the stream can only end on the periodic recheck.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_safety_tick_ends_a_stream_that_lost_authority_silently() {
+        let (state, worker_id) = test_state();
+        let auth = owner(&state, &worker_id).await;
+
         let cursor = state.store.latest_seq().await.unwrap();
         let stream = event_stream(
             state.clone(),
@@ -296,10 +339,35 @@ mod tests {
             cursor,
             Vec::new(),
             state.events_tx.subscribe(),
-            Duration::from_millis(20),
+            // A tick that fires well before the demotion still reauthorizes successfully,
+            // so only the tick after the demotion ends the stream.
+            Duration::from_millis(50),
         );
         tokio::pin!(stream);
-        // With no further events, the stream ends only by the periodic recheck.
+
+        // Prove the stream is operational: it delivers a live frame, so the pre-replay
+        // check passed and it is not already dead.
+        let (_, event, _) = state
+            .store
+            .create_task("live-key".into(), task_definition("live"), 2)
+            .await
+            .unwrap();
+        state.publish_event(event);
+        let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .expect("an authorized stream delivers a committed event");
+        assert!(
+            matches!(first, Some(Ok(_))),
+            "the live event reaches the stream: {first:?}"
+        );
+
+        // Demote at the store: no trust event is published, so only the tick can see it.
+        state
+            .store
+            .set_worker_permission_tier(worker_id.clone(), PermissionTier::Worker, 3)
+            .await
+            .unwrap();
+
         let ended = tokio::time::timeout(Duration::from_secs(5), stream.next())
             .await
             .expect("the safety tick must fire");
@@ -309,8 +377,63 @@ mod tests {
         );
     }
 
+    /// The deadline is consulted while the stream is still replaying, not only afterwards.
+    ///
+    /// The first replayed frame is delivered while authority is intact; the Worker is then
+    /// demoted with no trust event and nothing is ever published to the live receiver. Only
+    /// a replay-phase recheck can stop the remaining frames.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_safety_tick_revalidates_during_backfill() {
+        let (state, worker_id) = test_state();
+        let auth = owner(&state, &worker_id).await;
+        let cursor = state.store.latest_seq().await.unwrap();
+
+        let receiver = state.events_tx.subscribe();
+        let backfill: Vec<HubEventEnvelope> = (cursor + 1..=cursor + 64)
+            .map(|seq| HubEventEnvelope {
+                seq,
+                kind: "task.queued".into(),
+                created_at_ms: 1,
+                payload: serde_json::json!({ "taskId": "tsk_far" }),
+            })
+            .collect();
+        let stream = event_stream(
+            state.clone(),
+            Some(auth),
+            cursor,
+            backfill,
+            receiver,
+            // Already due: every replayed frame consults it.
+            Duration::ZERO,
+        );
+        tokio::pin!(stream);
+
+        let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .expect("the replay delivers its first frame");
+        assert!(
+            matches!(first, Some(Ok(_))),
+            "the first replayed frame is delivered: {first:?}"
+        );
+
+        // Demote at the store: no trust event is published, so only the deadline can see it.
+        state
+            .store
+            .set_worker_permission_tier(worker_id.clone(), PermissionTier::Worker, 3)
+            .await
+            .unwrap();
+
+        let ended = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .expect("the deadline must be checked during replay");
+        assert!(
+            ended.is_none(),
+            "the replay stops instead of delivering the remaining frames"
+        );
+    }
+
     /// An Admin stream (no credential) ignores the periodic tick and keeps running.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_admin_stream_ignores_the_safety_tick() {
         let (state, _worker_id) = test_state();
         let cursor = state.store.latest_seq().await.unwrap();

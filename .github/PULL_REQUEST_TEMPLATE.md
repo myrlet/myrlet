@@ -6,7 +6,7 @@
 
 ## Simplicity, Modularity & Boundary Check
 - [ ] Does not introduce anything in `docs/architecture/README.md` Explicit V1 Non-Goals
-- [ ] No new SQLite table, Task/Delivery state, HTTP route, WSS frame, or config option outside `docs/architecture/` (or approved in an Architecture Change Issue)
+- [ ] No new SQLite table, Task state, HTTP route, WSS frame, or config option outside `docs/architecture/` (or approved in an Architecture Change Issue)
 - [ ] Concerns are cleanly decoupled into focused modules (no monolithic god-files > ~500 LOC, and no speculative wrapper abstractions)
 - [ ] No compatibility shims, dual-read paths, or `#[allow(dead_code)]`
 - [ ] Net LOC (`git diff --shortstat`): <!-- paste output -->

@@ -1,5 +1,5 @@
 //! Worker approval, applied scheduling inventory, and the two Hub Security & Trust
-//! policies (`worker-protocol.md`).
+//! policies (`authorization.md`).
 
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +18,7 @@ pub enum WorkerApprovalStatus {
     Revoked,
 }
 
-/// Server-controlled permission tier of a Worker principal (`security.md`).
+/// Server-controlled permission tier of a Worker principal (`authorization.md`).
 ///
 /// Only these two tiers can be stored on a Worker; the Admin principal is a
 /// separate identity authenticated by the Hub Admin token.

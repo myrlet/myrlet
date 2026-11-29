@@ -30,6 +30,7 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+libc.workspace = true
 myrlet-client.workspace = true
 # Integration tests import explicit Worker credentials to prove principal separation.
 myrlet-store = { workspace = true, features = ["test-support"] }

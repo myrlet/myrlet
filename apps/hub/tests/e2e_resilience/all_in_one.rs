@@ -1,20 +1,27 @@
 //! All-in-one deployment regression: execute the **actual** `docker/myrlet-start.sh`
 //! entrypoint against freshly built binaries, covering the full startup lifecycle — first
-//! Task completion, identity recovery across a restart and across an interrupted first boot,
-//! a separately enrolled Worker staying pending, both daemons' unexpected-exit handling, and
-//! the Hub policies staying untouched throughout.
+//! Task completion, identity recovery across a restart and across a paired-but-unapproved
+//! persistent state, a separately enrolled Worker staying pending, both daemons'
+//! unexpected-exit handling, and the Hub policies staying untouched throughout.
+//!
+//! Every process these tests start is owned by the `Entrypoint` they spawn, whose `Drop`
+//! stops it and the daemons it supervises — on success, on failure, and on a panic alike.
 //!
 //! The entrypoint uses `wait -n` (Bash 4.3+, as the image provides), so these tests need a
 //! modern Bash — `bash` on `PATH`, Homebrew bash, or `MYRLET_TEST_BASH`. They fail loudly on
 //! an older shell rather than bending the entrypoint to support one.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use myrlet_protocol::ensure_private_dir;
 
-use crate::harness::{binaries, field, ADMIN_TOKEN};
+use crate::harness::{
+    binaries, cli, enroll_and_pair, field, free_port, shutdown, start_hub_on_port, ChildGuard,
+    ADMIN_TOKEN,
+};
 
 /// The entrypoint shipped in the image, located relative to this crate.
 fn entrypoint() -> PathBuf {
@@ -60,16 +67,29 @@ fn supported_bash() -> PathBuf {
     );
 }
 
-fn free_port() -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind port");
-    listener.local_addr().expect("addr").port()
-}
-
 /// Parse the integer immediately following `marker` in `text`.
 fn pid_after(text: &str, marker: &str) -> Option<u32> {
     let rest = text.split(marker).nth(1)?;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
+}
+
+/// Send a signal to one process. PIDs originate from Child::id and must fit the Unix pid type.
+fn signal_process(pid: u32, signal: libc::c_int) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: kill takes a process ID and signal; it does not dereference pointers.
+    unsafe { libc::kill(pid, signal) == 0 }
+}
+
+/// Send a signal to every process in the isolated entrypoint process group.
+fn signal_process_group(pgid: u32, signal: libc::c_int) -> bool {
+    let Ok(pgid) = libc::pid_t::try_from(pgid) else {
+        return false;
+    };
+    // SAFETY: a negative PID targets the process group; kill does not dereference pointers.
+    unsafe { libc::kill(-pgid, signal) == 0 }
 }
 
 /// Whether a pid is still running.
@@ -79,54 +99,6 @@ fn pid_alive(pid: u32) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
-}
-
-/// Whether anything is listening on `port` yet.
-fn port_in_use(port: u16) -> bool {
-    std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
-}
-
-/// SIGKILL an entrypoint and every daemon it spawned, modelling an abrupt stop that runs no
-/// cleanup. Daemons are killed by the pids the entrypoint logged when known; any process
-/// still listening on `port` is reaped too, since a SIGKILL'd entrypoint cannot clean up.
-fn kill_tree(entry: &mut Entrypoint, port: u16) {
-    let entry_pid = entry.child.as_ref().map(std::process::Child::id);
-    let daemons = port_listener_pids(port);
-    if let Some(pid) = entry_pid {
-        let _ = Command::new("/bin/kill")
-            .args(["-KILL", &pid.to_string()])
-            .status();
-    }
-    if let Some(mut child) = entry.child.take() {
-        let _ = child.wait();
-    }
-    for pid in daemons {
-        let _ = Command::new("/bin/kill")
-            .args(["-KILL", &pid.to_string()])
-            .status();
-    }
-    // A Worker binds no port; reap it by the pid the entrypoint reported if it got that far.
-    if let Some((_, worker_pid)) = entry.daemon_pids() {
-        let _ = Command::new("/bin/kill")
-            .args(["-KILL", &worker_pid.to_string()])
-            .status();
-    }
-}
-
-/// PIDs listening on `port`, via `lsof` (present on macOS and the CI runner). Empty if none.
-fn port_listener_pids(port: u16) -> Vec<u32> {
-    let output = Command::new("lsof")
-        .args(["-t", "-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output();
-    match output {
-        Ok(output) => String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| line.trim().parse().ok())
-            .collect(),
-        Err(_) => Vec::new(),
-    }
 }
 
 /// One running `myrlet-start` instance and the Hub it supervises.
@@ -149,7 +121,10 @@ impl Entrypoint {
         let port = bind.rsplit(':').next().expect("port");
         let hub_url = format!("http://127.0.0.1:{port}");
         let log = std::fs::File::create(log_path).expect("create entrypoint log");
+        // The entrypoint, Hub, Worker, and ordinary descendants share this isolated group.
+        // It lets timeout cleanup reap the whole test-owned process tree without PID discovery.
         let child = Command::new(supported_bash())
+            .process_group(0)
             .arg(entrypoint())
             .env("MYRLET_HOME", home)
             .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
@@ -158,7 +133,7 @@ impl Entrypoint {
             .env("MYRLET_WORKER_BIN", worker)
             .env("MYRLET_CLI_BIN", cli)
             .stdout(Stdio::null())
-            .stderr(Stdio::from(log))
+            .stderr(log)
             .spawn()
             .expect("spawn myrlet-start");
         Self {
@@ -175,8 +150,10 @@ impl Entrypoint {
 
     /// The `(hub, worker)` pids the entrypoint reported it started, if it got that far.
     ///
-    /// The entrypoint logs: "myrlet is running (hub pid N, worker pid M)".
-    fn daemon_pids(&self) -> Option<(u32, u32)> {
+    /// The entrypoint logs: "myrlet is running (hub pid N, worker pid M)". It prints that
+    /// line after approving and applying the local Worker, so a converged Worker does not
+    /// prove it is already on disk: this may be read while the line is still buffered.
+    fn logged_daemon_pids(&self) -> Option<(u32, u32)> {
         let log = self.log();
         let line = log
             .lines()
@@ -187,18 +164,51 @@ impl Entrypoint {
         ))
     }
 
-    /// Wait for the entrypoint to exit (with a bound) and return its status.
-    fn wait_exit(&mut self, limit: Duration) -> ExitStatus {
-        let mut child = self.child.take().expect("entrypoint still running");
+    /// Wait for both daemon pids the entrypoint logs once it is supervising them.
+    ///
+    /// Approval converges before that log line is written, so reading the log once races
+    /// it. Poll instead of sleeping a fixed time, and fail with the captured log.
+    fn daemon_pids(&self, limit: Duration) -> (u32, u32) {
         let deadline = Instant::now() + limit;
-        while Instant::now() < deadline {
-            if let Some(status) = child.try_wait().expect("try_wait") {
-                return status;
+        loop {
+            if let Some(pids) = self.logged_daemon_pids() {
+                return pids;
             }
-            std::thread::sleep(Duration::from_millis(100));
+            if Instant::now() >= deadline {
+                panic!(
+                    "the entrypoint never logged both daemon pids within {limit:?}\n--- entrypoint log ---\n{}",
+                    self.log()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
-        let _ = child.kill();
-        let _ = child.wait();
+    }
+
+    /// Wait for the entrypoint to exit (with a bound) and return its status.
+    ///
+    /// A timeout uses the same process-group fallback as Drop, but skips the grace period:
+    /// this path has already exceeded its expected lifetime and must not leave daemons behind.
+    fn wait_exit(&mut self, limit: Duration) -> ExitStatus {
+        let deadline = Instant::now() + limit;
+        loop {
+            let result = self
+                .child
+                .as_mut()
+                .expect("entrypoint still running")
+                .try_wait();
+            match result {
+                Ok(Some(status)) => return status,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    let _ = self.terminate_with_grace(Duration::ZERO);
+                    panic!("failed to wait for myrlet-start: {error}");
+                }
+            }
+        }
+        let _ = self.terminate_with_grace(Duration::ZERO);
         panic!("myrlet-start did not exit within {limit:?}");
     }
 
@@ -243,19 +253,63 @@ impl Entrypoint {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-        panic!("timed out waiting for {what}");
+        panic!(
+            "timed out waiting for {what}\n--- entrypoint log ---\n{}",
+            self.log()
+        );
+    }
+
+    /// Stop the entrypoint and whatever it still supervises; used on every exit path.
+    ///
+    /// SIGTERM is the path docker stop takes: the entrypoint's existing trap stops and
+    /// reaps both daemons. If that graceful path times out, SIGKILL targets the isolated
+    /// process group, covering the Hub, Worker, and their ordinary descendants.
+    fn terminate(&mut self) -> Option<ExitStatus> {
+        self.terminate_with_grace(Duration::from_secs(10))
+    }
+
+    /// Send SIGTERM to the entrypoint, then force-kill its process group after the grace
+    /// period. This function is deliberately best-effort so Drop can call it while unwinding.
+    fn terminate_with_grace(&mut self, grace_period: Duration) -> Option<ExitStatus> {
+        let mut child = self.child.take()?;
+        let pid = child.id();
+
+        // A failed entrypoint may have exited without reaping its descendants. Its process
+        // group remains the cleanup boundary; a successful graceful exit already reaped them.
+        if let Ok(Some(status)) = child.try_wait() {
+            if !status.success() {
+                let _ = signal_process_group(pid, libc::SIGKILL);
+            }
+            return Some(status);
+        }
+
+        let _ = signal_process(pid, libc::SIGTERM);
+        let deadline = Instant::now() + grace_period;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if !status.success() {
+                        let _ = signal_process_group(pid, libc::SIGKILL);
+                    }
+                    return Some(status);
+                }
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Ok(None) | Err(_) => break,
+            }
+        }
+
+        // The leader did not complete its graceful shutdown. Kill every process that
+        // inherited the dedicated group, then reap the direct child as well.
+        let _ = signal_process_group(pid, libc::SIGKILL);
+        let _ = child.kill();
+        child.wait().ok()
     }
 
     /// Stop the entrypoint with SIGTERM; it forwards to both daemons and exits cleanly.
     fn stop(&mut self) {
-        let Some(child) = self.child.as_ref() else {
-            return;
-        };
-        let pid = child.id();
-        let _ = Command::new("/bin/kill")
-            .args(["-TERM", &pid.to_string()])
-            .status();
-        let status = self.wait_exit(Duration::from_secs(10));
+        let status = self.terminate().expect("entrypoint still running");
         assert!(
             status.success(),
             "a SIGTERM shutdown exits cleanly: {status}"
@@ -303,10 +357,9 @@ fn enroll_extra_worker(entry: &Entrypoint, cli: &Path, worker: &Path, other_home
 
 impl Drop for Entrypoint {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        // Drop must never panic: it can run during an existing panic unwind. Allow a short
+        // graceful window, then terminate the whole isolated group on a best-effort basis.
+        let _ = self.terminate_with_grace(Duration::from_secs(1));
     }
 }
 
@@ -419,65 +472,102 @@ async fn a_fresh_install_reaches_a_completed_first_task() {
     entry.stop();
 }
 
+/// Recover the local Worker from a genuine "paired, but never approved or applied" state.
+///
+/// The fixture uses the product's own Hub, CLI, and Worker pairing, then stops the Hub;
+/// the entrypoint must recover that exact identity from the persistent data directory.
+/// Every precondition is asserted before the entrypoint runs, which replaces the old race
+/// where a kill could land after the Worker had already converged.
 #[tokio::test]
-async fn a_restart_completes_convergence_interrupted_after_pairing() {
+async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let fixture = Fixture::new();
     let home = fixture.home();
-    let bind = format!("127.0.0.1:{}", free_port());
+    let port = free_port();
+    let bind = format!("127.0.0.1:{port}");
 
-    // First boot pairs (credentials.json is written before the Worker starts), then is
-    // killed mid-startup so approval/apply never completes. The whole tree is killed — the
-    // entrypoint, and the Hub/Worker it spawned — because a SIGKILL'd entrypoint cannot run
-    // its own cleanup (this models an abrupt container stop).
-    let mut first = fixture.start(
+    // Pair a local Worker into the directory the entrypoint will use, then stop the Hub so
+    // the entrypoint binds the same port and opens the same database.
+    let worker_id = {
+        let mut hub = start_hub_on_port(&hub_bin, &home, port).await;
+        let hub_url = format!("http://127.0.0.1:{port}");
+        let admin = cli(&cli_bin, &home, &hub_url);
+        enroll_and_pair(&admin, &worker_bin, &home, &hub_url);
+
+        let credentials = home.join("worker/credentials.json");
+        let document = std::fs::read_to_string(&credentials).expect("pairing wrote credentials");
+        let parsed: serde_json::Value = serde_json::from_str(&document).expect("credentials");
+        let worker_id = parsed["workerId"]
+            .as_str()
+            .expect("the credential names a worker")
+            .to_owned();
+
+        // The interrupted-state preconditions, stated explicitly while the Hub is up.
+        let list = admin.run(&["--json", "workers", "list"]);
+        assert_eq!(
+            list["workers"].as_array().map(Vec::len),
+            Some(1),
+            "exactly one Worker is enrolled before the entrypoint runs"
+        );
+        let detail = admin.run(&["--json", "workers", "show", &worker_id]);
+        assert_eq!(detail["worker"]["approval"], "pending", "{detail}");
+        assert!(
+            detail["reportedRevision"].is_null(),
+            "the Worker never connected, so nothing was reported: {detail}"
+        );
+        assert!(
+            detail["appliedRevision"].is_null(),
+            "nothing was applied: {detail}"
+        );
+        let policies = admin.run(&["--json", "policy", "show"]);
+        assert_eq!(policies["requireWorkerApproval"], true);
+        assert_eq!(policies["requireConfigurationApply"], true);
+        assert!(
+            !home.join("worker/worker.yaml").exists(),
+            "the entrypoint still owns writing the default worker configuration"
+        );
+
+        shutdown(&mut hub.0, "the fixture hub");
+        worker_id
+    };
+
+    let mut entry = fixture.start(
         &hub_bin,
         &worker_bin,
         &cli_bin,
         &home,
         &bind,
-        "interrupted.log",
+        "recovered.log",
     );
-    let credentials = home.join("worker/credentials.json");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !credentials.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(
-        credentials.exists(),
-        "the interrupted boot paired before exit"
+    let recovered_id =
+        wait_worker_approved(&entry, &cli_bin, &home, "recovery of the paired worker");
+    assert_eq!(
+        recovered_id, worker_id,
+        "the entrypoint recovers the credential-bound identity"
     );
-    let port: u16 = bind
-        .rsplit(':')
-        .next()
-        .expect("port")
-        .parse()
-        .expect("port");
-    kill_tree(&mut first, port);
-    // Wait until the port is free so the restart can bind it.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while port_in_use(port) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    assert!(!port_in_use(port), "the interrupted tree released the port");
-
-    // Restart on the same data directory recovers the paired identity and converges.
-    let mut restarted = fixture.start(&hub_bin, &worker_bin, &cli_bin, &home, &bind, "resumed.log");
-    let local_id = wait_worker_approved(&restarted, &cli_bin, &home, "convergence after restart");
-    let detail = restarted
-        .cli(&cli_bin, &home, &["--json", "workers", "show", &local_id])
+    let list = entry
+        .cli(&cli_bin, &home, &["--json", "workers", "list"])
+        .expect("workers list");
+    assert_eq!(
+        list["workers"].as_array().map(Vec::len),
+        Some(1),
+        "the entrypoint enrolls no additional Worker"
+    );
+    let detail = entry
+        .cli(&cli_bin, &home, &["--json", "workers", "show", &worker_id])
         .expect("workers show");
+    assert_eq!(detail["worker"]["approval"], "approved", "{detail}");
     assert_eq!(
         detail["appliedRevision"], detail["reportedRevision"],
-        "the restarted entrypoint applied the report: {detail}"
+        "the recovered Worker reaches the applied state: {detail}"
     );
-    let policies = restarted
+    let policies = entry
         .cli(&cli_bin, &home, &["--json", "policy", "show"])
         .expect("policy show");
     assert_eq!(policies["requireWorkerApproval"], true);
     assert_eq!(policies["requireConfigurationApply"], true);
 
-    restarted.stop();
+    entry.stop();
 }
 
 #[tokio::test]
@@ -563,7 +653,7 @@ async fn an_unexpected_worker_exit_stops_the_hub_and_fails() {
         "worker-dies.log",
     );
     wait_worker_approved(&entry, &cli_bin, &home, "the local worker approved");
-    let (hub_pid, worker_pid) = entry.daemon_pids().expect("daemon pids logged");
+    let (hub_pid, worker_pid) = entry.daemon_pids(Duration::from_secs(10));
 
     let _ = Command::new("/bin/kill")
         .args(["-KILL", &worker_pid.to_string()])
@@ -598,7 +688,7 @@ async fn an_unexpected_hub_exit_stops_the_worker_and_fails() {
         "hub-dies.log",
     );
     wait_worker_approved(&entry, &cli_bin, &home, "the local worker approved");
-    let (hub_pid, worker_pid) = entry.daemon_pids().expect("daemon pids logged");
+    let (hub_pid, worker_pid) = entry.daemon_pids(Duration::from_secs(10));
 
     let _ = Command::new("/bin/kill")
         .args(["-KILL", &hub_pid.to_string()])
@@ -668,4 +758,80 @@ async fn the_entrypoint_converges_its_local_worker_on_fresh_boot_and_restart() {
     assert_eq!(policies["requireConfigurationApply"], true);
 
     restarted.stop();
+}
+
+/// Spawn a SIGTERM-resistant process-group leader and a second member of its group.
+///
+/// The second process is owned by the test, so it can be reaped directly after group cleanup.
+fn spawn_stubborn_process_group() -> (Entrypoint, ChildGuard) {
+    let leader = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("trap '' TERM; exec sleep 60")
+        .process_group(0)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn stubborn process-group leader");
+    let pgid = i32::try_from(leader.id()).expect("process id fits process-group type");
+    let entry = Entrypoint {
+        child: Some(leader),
+        hub_url: String::new(),
+        log_path: PathBuf::new(),
+    };
+
+    let member = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("trap '' TERM; exec sleep 60")
+        .process_group(pgid)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn stubborn process-group member");
+    (entry, ChildGuard(member))
+}
+
+/// The member ignores SIGTERM, so it must exit only after the group receives SIGKILL.
+fn assert_group_member_killed(member: &mut ChildGuard) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match member.0.try_wait().expect("wait for process-group member") {
+            Some(status) => {
+                assert!(
+                    !status.success(),
+                    "the SIGTERM-resistant process-group member must be force-killed"
+                );
+                return;
+            }
+            None if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            None => panic!("the process-group member survived cleanup"),
+        }
+    }
+}
+
+#[test]
+fn dropping_during_unwind_kills_the_process_group_without_double_panic() {
+    let (entry, mut member) = spawn_stubborn_process_group();
+
+    // Drop runs while another panic is unwinding; a cleanup panic would abort the test process.
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _entry = entry;
+        panic!("exercise EntryPoint::drop during unwinding");
+    }));
+    assert!(unwound.is_err(), "the intentional panic should be caught");
+
+    assert_group_member_killed(&mut member);
+}
+
+#[test]
+fn wait_exit_timeout_kills_the_entire_process_group() {
+    let (mut entry, mut member) = spawn_stubborn_process_group();
+
+    let timed_out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        entry.wait_exit(Duration::from_millis(100));
+    }));
+    assert!(timed_out.is_err(), "the stubborn entrypoint must time out");
+
+    assert_group_member_killed(&mut member);
 }

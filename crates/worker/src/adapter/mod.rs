@@ -1,6 +1,6 @@
 //! The strict two-method Harness Adapter contract: `submit` and `cancel` only.
 //! Capability probing, validation, inspection, reconciliation, reattach, resume, and
-//! interactive steering/input are deliberately absent (`worker-protocol.md`).
+//! interactive steering/input are deliberately absent (`harness-integration.md`).
 
 use async_trait::async_trait;
 use myrlet_protocol::delivery::CancelState;

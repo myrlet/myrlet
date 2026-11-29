@@ -1,21 +1,20 @@
 //! Real SSE lifecycle: an established global stream must stop exposing events as soon as
 //! the Worker credential behind it loses global-read authorization, must do so before it
 //! emits an event it is no longer allowed to see, and must also revalidate on its own when
-//! a trust signal is missed.
+//! a trust signal is missed. A stream that ends is proven by a normal EOF; a transport
+//! error or a timeout is a failed expectation, never a pass.
 
 mod common;
 
 use std::time::Duration;
 
-use common::{open_events, start, SseOutcome, SseStream};
+use common::{collect_until_end, open_events, start, SseOutcome, SseStream};
 use serde_json::{json, Value};
 
 /// How long a demoted/revoked stream may keep delivering before it must end.
 const REVOCATION_BOUND: Duration = Duration::from_secs(5);
 /// How long to wait for a committed event that the stream must still deliver.
 const DELIVERY_BOUND: Duration = Duration::from_secs(5);
-/// A short pause used only to prove that no unauthorized frame is *pending*.
-const QUIET: Duration = Duration::from_millis(250);
 
 /// Submit one Task as Admin, producing a global `task.created`/`task.queued` pair.
 async fn publish_task(hub: &common::Hub, key: &str) -> String {
@@ -41,21 +40,6 @@ async fn wait_for_task(stream: &mut SseStream, task_id: &str, timeout: Duration)
     }
 }
 
-/// Read frames until the stream ends, returning every frame it delivered.
-async fn collect_until_end(stream: &mut SseStream, timeout: Duration) -> Vec<Value> {
-    let mut frames = Vec::new();
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match stream.next(remaining).await {
-            Ok(Some(event)) => frames.push(event),
-            Ok(None) | Err(SseOutcome::Ended) | Err(SseOutcome::TransportError) => break,
-            Err(SseOutcome::TimedOut) => panic!("stream did not terminate within {timeout:?}"),
-        }
-    }
-    frames
-}
-
 /// An owner-tier Worker with a live global stream proven by one delivered event.
 ///
 /// The stream resumes at the newest committed event so a later authorization change cannot
@@ -70,26 +54,24 @@ async fn owner_stream(hub: &common::Hub) -> (String, String, SseStream) {
     (worker_id, credential, stream)
 }
 
-/// Assert the stream terminates and never delivers a Task event created after it started
-/// draining, then confirm no further frame is delivered.
-async fn assert_revoked_before(stream: &mut SseStream, revoke_marker: &TaskId) {
+/// Assert the stream terminates with EOF and never delivers a Task event created after it
+/// started draining, then confirm no further frame is delivered.
+async fn assert_revoked_before(stream: &mut SseStream, revoke_marker: &str) {
     let frames = collect_until_end(stream, REVOCATION_BOUND).await;
     let leaked: Vec<&Value> = frames
         .iter()
-        .filter(|event| event["payload"]["taskId"] == revoke_marker.as_str())
+        .filter(|event| event["payload"]["taskId"] == *revoke_marker)
         .collect();
     assert!(
         leaked.is_empty(),
         "a revoked stream must not deliver an event created after authorization loss: {leaked:?}"
     );
-    // A terminated stream never resumes.
-    assert!(
-        stream.next(Duration::from_millis(200)).await.is_err(),
-        "a terminated stream cannot resume"
-    );
+    // A terminated stream never resumes, and it is still a normal EOF, not a new error.
+    match stream.next(Duration::from_millis(200)).await {
+        Err(SseOutcome::Ended) => {}
+        other => panic!("a terminated stream stays ended, not {other:?}"),
+    }
 }
-
-type TaskId = String;
 
 #[tokio::test]
 async fn demoting_an_owner_terminates_its_global_stream() {
@@ -214,7 +196,6 @@ async fn revoking_a_live_owner_does_not_leak_a_pre_marked_event() {
     );
     // The pre-revocation event may or may not have been buffered; it is never claimed lost.
     let _ = before;
-    let _ = QUIET;
 }
 
 #[tokio::test]
@@ -252,7 +233,7 @@ async fn the_reader_preserves_frames_across_chunks_and_never_drops_buffered_data
         match stream.next(Duration::from_secs(2)).await {
             Ok(Some(event)) => seqs.push(event["seq"].as_u64().unwrap()),
             Ok(None) | Err(SseOutcome::Ended) => break,
-            Err(outcome) => panic!("unexpected {outcome:?}"),
+            Err(outcome) => panic!("the stream must end with EOF, not {outcome:?}"),
         }
     }
     assert_eq!(seqs, vec![1, 2, 3]);

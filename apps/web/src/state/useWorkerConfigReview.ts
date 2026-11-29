@@ -6,7 +6,10 @@
  *
  * - `reviewed` is the immutable revision/content pair under review. It is set only by an
  *   explicit `load` (the "Review & apply" action), so an Admin always submits exactly the
- *   revision whose body they saw. It is never replaced by a background refresh.
+ *   revision whose body they saw. It is never replaced by a background refresh; instead, an
+ *   explicit `load` clears it while the read is in flight, and a failed read leaves it
+ *   null. Apply is therefore unavailable from the moment an explicit reload starts until a
+ *   successful read supplies both revision and body from the same response.
  * - `detail` is the Worker's current applied configuration, revisions, and Slots, for
  *   display. It is refreshed on mount, when the Snapshot's `configurationPending` flips,
  *   and on explicit Refresh, and never touches `reviewed`.
@@ -94,6 +97,9 @@ export function useWorkerConfigReview({
   }, [fetchDetail, workerId]);
 
   // Load the report under review and freeze that revision/content pair.
+  //
+  // Clearing the previous pair first is what keeps Apply unavailable while the read is in
+  // flight and after it fails: there is no older revision left to submit by mistake.
   const load = useCallback(async (): Promise<ReviewedConfig | null> => {
     const token = ++reviewTokenRef.current;
     const detailToken = ++refreshTokenRef.current;

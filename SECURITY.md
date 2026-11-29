@@ -29,6 +29,6 @@ The maintainers will acknowledge and assess reports, coordinate remediation, and
 
 ## Scope and security boundaries
 
-The architecture and trust assumptions are documented in [Security Architecture](docs/architecture/security.md). Its credential matrix and [read visibility](docs/architecture/security.md#read-visibility) describe the current binary. Operators provide isolation for Workers and execution backends. Report a vulnerability if an implementation violates a documented boundary or exposes credentials, data, or authority beyond the intended Scope.
+The architecture and trust assumptions are documented in [Authorization and Worker Trust](docs/architecture/authorization.md) and [Security Architecture](docs/architecture/security.md). Their permission-tier table and [Task read visibility](docs/architecture/authorization.md#task-read-visibility) describe the current binary. Operators provide isolation for Workers and execution backends. Report a vulnerability if an implementation violates a documented boundary or exposes credentials, data, or authority beyond the intended Scope.
 
 Please distinguish a security vulnerability from a general bug or hardening suggestion. For non-sensitive bugs, use the public [Bug Report issue form](https://github.com/myrlet/myrlet/issues/new/choose).

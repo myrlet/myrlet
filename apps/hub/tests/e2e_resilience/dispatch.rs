@@ -4,7 +4,8 @@
 use std::time::{Duration, Instant};
 
 use crate::fixtures::{
-    clear_trust_gates, create_task, finished, gpu_yaml, line_count, resync_yaml, show, status,
+    clear_trust_gates, create_task, finished, finished_with_progress, gpu_yaml, line_count,
+    resync_yaml, show, status,
 };
 use crate::harness::{
     binaries, cli, enroll_and_pair, json_file_count, online_epoch, poll, record, run_worker,
@@ -44,8 +45,8 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
     clear_trust_gates(&cli);
 
     let shown = poll("the queued task to finish", Duration::from_secs(15), || {
-        let shown = show(&cli, &task);
-        (status(&shown) == "finished").then_some(shown)
+        // Finish and Progress are reconciled independently, so wait for both in one read.
+        finished_with_progress(&cli, &task, "gpu queued ok")
     });
     let delivery = record(&shown)
         .and_then(|task| task.get("currentDelivery"))
