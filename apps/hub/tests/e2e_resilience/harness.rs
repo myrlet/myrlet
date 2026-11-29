@@ -248,6 +248,13 @@ pub(crate) fn enroll_and_pair(cli: &Cli<'_>, worker: &Path, home: &Path, hub_url
     );
 }
 
+/// Write `worker.yaml` owner-only, the mode the Worker's path vetting requires.
+pub(crate) fn write_worker_yaml(home: &Path, yaml: &str) {
+    let path = home.join("worker/worker.yaml");
+    myrlet_protocol::paths::write_private_file_atomic(&path, yaml.as_bytes())
+        .expect("write worker.yaml");
+}
+
 pub(crate) fn worker_json(cli: &Cli<'_>) -> serde_json::Value {
     cli.run(&["--json", "workers", "list"])["workers"][0].clone()
 }

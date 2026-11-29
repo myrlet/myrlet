@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use myrlet_protocol::ensure_private_dir;
 
 use crate::harness::{
-    binaries, cli, enroll_and_pair, field, free_port, shutdown, start_hub_on_port, ChildGuard,
-    ADMIN_TOKEN,
+    binaries, cli, enroll_and_pair, field, free_port, shutdown, start_hub_on_port,
+    write_worker_yaml, ChildGuard, ADMIN_TOKEN,
 };
 
 /// The entrypoint shipped in the image, located relative to this crate.
@@ -589,7 +589,7 @@ async fn a_separately_enrolled_worker_connects_but_stays_pending() {
         "hubUrl: '{}'\nslots:\n  - slotId: other-slot\n    capabilities: [{{name: shell, state: available}}]\n    executors:\n      - {{id: exec-other, kind: process, program: /bin/sh, args: ['-c', 'true']}}\n",
         entry.hub_url
     );
-    std::fs::write(other_home.join("worker/worker.yaml"), worker_yaml).expect("write other yaml");
+    write_worker_yaml(&other_home, &worker_yaml);
     let other_daemon = Command::new(&worker_bin)
         .env("MYRLET_HOME", &other_home)
         .stdout(Stdio::null())

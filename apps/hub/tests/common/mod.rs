@@ -219,10 +219,7 @@ impl Hub {
 
     /// Connect a Worker over WSS and complete the `worker.hello` handshake.
     pub async fn connect(&self, worker_id: &str, credential: &str) -> (Socket, u64) {
-        let mut request = self.connect_url.clone().into_client_request().unwrap();
-        let bearer = HeaderValue::from_str(&format!("Bearer {credential}")).unwrap();
-        request.headers_mut().insert("authorization", bearer);
-        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let mut socket = self.raw_worker_socket(credential).await;
         let hello = json!({
             "v": WORKER_PROTOCOL_VERSION,
             "kind": "worker.hello",
@@ -238,6 +235,14 @@ impl Hub {
             socket,
             welcome["payload"]["connectionEpoch"].as_u64().unwrap(),
         )
+    }
+
+    /// Open the Worker WSS upgrade without sending a `worker.hello`.
+    pub async fn raw_worker_socket(&self, credential: &str) -> Socket {
+        let mut request = self.connect_url.clone().into_client_request().unwrap();
+        let bearer = HeaderValue::from_str(&format!("Bearer {credential}")).unwrap();
+        request.headers_mut().insert("authorization", bearer);
+        tokio_tungstenite::connect_async(request).await.unwrap().0
     }
 
     /// Approve the Worker and apply its latest reported inventory, clearing both

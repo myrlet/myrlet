@@ -27,11 +27,10 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
     let counter = directory.path().join("runs.txt");
     // Record one launch, then stay alive so the Delivery is still live across the reconnect.
     let script = format!("echo run >> {}; sleep 30", counter.display());
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-count", script.as_str())]),
-    )
-    .expect("write config");
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-count", script.as_str())]),
+    );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
@@ -109,11 +108,10 @@ async fn an_ambiguous_timed_out_result_write_retries_at_the_new_epoch() {
     let mut hub = support::start_with_result_timeout(gate.clone()).await;
     let (_directory, home) = temp_home();
     let path = home.worker_results_dir().join("delivery_task_one.md");
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
-    )
-    .unwrap();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
+    );
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
     let runtime = WorkerRuntime::new(home, config, support::credentials()).unwrap();
     let (shutdown, rx) = watch::channel(false);
@@ -187,11 +185,10 @@ async fn result_sync_waits_for_background_write_and_reads_latest_content() {
     let (_directory, home) = temp_home();
     let path = home.worker_results_dir().join("delivery_task_one.md");
     let socket = home.worker_control_socket();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
-    )
-    .unwrap();
+    support::write_config(
+        &home,
+        &support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
+    );
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
     let runtime = WorkerRuntime::new(home, config, support::credentials()).unwrap();
     let (shutdown, rx) = watch::channel(false);

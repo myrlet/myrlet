@@ -9,7 +9,7 @@ use crate::fixtures::{
 };
 use crate::harness::{
     binaries, cli, enroll_and_pair, json_file_count, online_epoch, poll, record, run_worker,
-    shutdown, spawn_daemon, start_hub, worker_json, worker_offline,
+    shutdown, spawn_daemon, start_hub, worker_json, worker_offline, write_worker_yaml,
 };
 
 #[tokio::test]
@@ -37,7 +37,7 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
     );
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    std::fs::write(home.join("worker/worker.yaml"), gpu_yaml(&hub_url)).expect("write worker.yaml");
+    write_worker_yaml(&home, &gpu_yaml(&hub_url));
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
     poll("worker online", Duration::from_secs(10), || {
         online_epoch(&cli)
@@ -78,8 +78,7 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
     let env_home = home.to_str().expect("utf-8 home");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    let yaml = home.join("worker/worker.yaml");
-    std::fs::write(&yaml, resync_yaml(&hub_url, &counter)).expect("write worker.yaml");
+    write_worker_yaml(&home, &resync_yaml(&hub_url, &counter));
 
     let mut first = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
     let epoch_one = poll("worker online", Duration::from_secs(10), || {
@@ -168,7 +167,7 @@ async fn worker_uses_second_slot_when_only_it_meets_capability() {
     let cpu = "  - slotId: cpu-first\n    capabilities: [{name: cpu, state: available}]\n    executors: [{id: exec-cpu, kind: process, program: /usr/bin/true, args: []}]\n";
     let gpu_config = gpu_yaml(&url);
     let config = gpu_config.replace("slots:\n", &format!("slots:\n{cpu}"));
-    std::fs::write(home.join("worker/worker.yaml"), config).unwrap();
+    write_worker_yaml(&home, &config);
     run_worker(&worker_bin, &home, &["check-config"]);
     let _worker = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
     poll("two-slot worker online", Duration::from_secs(4), || {

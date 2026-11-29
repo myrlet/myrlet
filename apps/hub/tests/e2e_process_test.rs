@@ -157,6 +157,13 @@ fn shutdown(child: &mut Child, name: &str) {
     panic!("{name} did not exit within 5s");
 }
 
+/// Write `worker.yaml` owner-only, the mode the Worker's path vetting requires.
+fn write_worker_yaml(home: &Path, yaml: &str) {
+    let path = home.join("worker/worker.yaml");
+    myrlet_protocol::paths::write_private_file_atomic(&path, yaml.as_bytes())
+        .expect("write worker.yaml");
+}
+
 fn worker_yaml(hub_url: &str) -> String {
     let document = r#"hubUrl: 'HUB_URL'
 slots:
@@ -279,8 +286,7 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         home.join("worker/credentials.json").exists(),
         "pair wrote no credentials"
     );
-    std::fs::write(home.join("worker/worker.yaml"), worker_yaml(&hub_url))
-        .expect("write worker.yaml");
+    write_worker_yaml(&home, &worker_yaml(&hub_url));
     run_worker(&worker_bin, &home, &["check-config"]);
 
     // 5. Start the daemon and wait until the hub reports it online.
@@ -404,11 +410,7 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
         &home,
         &["pair", "--hub-url", &hub_url, "--code", code],
     );
-    std::fs::write(
-        home.join("worker/worker.yaml"),
-        done_yaml(&hub_url, &cli_bin),
-    )
-    .expect("write worker.yaml");
+    write_worker_yaml(&home, &done_yaml(&hub_url, &cli_bin));
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
     poll("the worker to come online", || {
         let listed = cli.run(&["--json", "workers", "list"]);
