@@ -11,16 +11,6 @@
     padding: 0 16px 24px;
   }
 
-  /* Pairing: one field per line, the action spans the card. */
-  .workers-drawer-body .pairing-controls {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .workers-drawer-body .pairing-action .button {
-    flex: 1 1 auto;
-    justify-content: center;
-  }
-
   /* Status filter keeps every option visible; search takes its own line. */
   .workers-toolbar {
     flex-wrap: wrap;
@@ -30,10 +20,6 @@
   .workers-toolbar .view-search {
     flex: 1 1 100%;
     width: auto;
-  }
-
-  .worker-technical {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
 }

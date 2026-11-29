@@ -20,7 +20,7 @@ beforeEach(installWorkspaceHub);
 afterEach(resetWorkspaceTest);
 
 describe("Workers drawer", () => {
-  it("opens the Workers drawer over the List and labels unknown capacity explicitly", async () => {
+  it("opens the Workers drawer over the List with runtime and details disclosed separately", async () => {
     await connectWorkspace();
     openList();
 
@@ -40,12 +40,11 @@ describe("Workers drawer", () => {
     const card = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
     expect(card).not.toBeNull();
     const worker = within(card as HTMLElement);
-    fireEvent.click(worker.getByRole("button", { name: /macOS/i }));
-    expect(await worker.findByRole("list", { name: /applied slots/i })).toBeVisible();
-    fireEvent.click(worker.getByRole("button", { name: "Details" }));
-    const specs = worker.getByRole("region", { name: "Slot roles and capacity" });
-    expect(specs).toHaveTextContent("mac-default");
-    expect(specs).toHaveTextContent("Advisory capacity: Unknown");
+    expect(await worker.findByText("rust", { exact: true })).toBeVisible();
+    fireEvent.click(worker.getByRole("button", { name: "Worker details" }));
+    const detail = worker.getByRole("region", { name: "Worker details" });
+    expect(detail).toHaveTextContent("Configuration revision");
+    expect(detail).toHaveTextContent("Connection epoch");
 
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => {

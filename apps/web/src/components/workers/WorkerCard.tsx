@@ -9,25 +9,28 @@
  * stays frozen until the Admin reloads or applies it.
  */
 
-import { ArrowLeft, GitCompareArrows, SlidersHorizontal } from "lucide-react";
+import { Copy, Ellipsis, GitCompareArrows } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import type {
   PermissionTier,
   RotateWorkerResponse,
+  SnapshotTaskSummary,
   WorkerDetail,
   WorkerRecord,
 } from "../../api/types";
 import { formatRelativeTime } from "../../format";
 import { useWorkerConfigReview } from "../../state/useWorkerConfigReview";
 import { ConfigReview } from "./ConfigReview";
-import { SlotLedger } from "./WorkerInventory";
 import { WorkerSummary } from "./WorkerSummary";
 import { useWorkerActions } from "./useWorkerActions";
-import { applyPending, defaultWorkerName } from "./workerFilters";
+import { applyPending, workerPlatform } from "./workerFilters";
 
 export interface WorkerCardProps {
   readonly worker: WorkerRecord;
+  readonly defaultExpanded: boolean;
+  readonly recentFinishes: readonly SnapshotTaskSummary[];
+  readonly assignments: readonly SnapshotTaskSummary[];
   readonly canManage: boolean;
   /** Read one Worker's detail; revision and report come from that single response. */
   readonly fetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
@@ -43,6 +46,9 @@ export interface WorkerCardProps {
 
 export function WorkerCard({
   worker,
+  assignments,
+  recentFinishes,
+  defaultExpanded,
   canManage,
   fetchWorkerDetail,
   refreshTick = 0,
@@ -81,12 +87,14 @@ export function WorkerCard({
     onUpdateWorkerPermissionTier,
   });
 
-  const name = defaultWorkerName(worker);
   const headingId = useId();
-  const inventoryId = useId();
   const detailsId = useId();
+  const runtimeId = useId();
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [animateFold,setAnimateFold] = useState(false);
+  const moreRef = useRef<HTMLDetailsElement>(null);
   const reviewId = useId();
-  const [openPanel, setOpenPanel] = useState<"inventory" | "details" | "review" | null>(null);
+  const [openPanel, setOpenPanel] = useState<"details" | "review" | null>(null);
   const reviewTriggerRef = useRef<HTMLButtonElement>(null);
   const reviewHeadingRef = useRef<HTMLHeadingElement>(null);
   const restoreReviewFocus = useRef(false);
@@ -103,9 +111,6 @@ export function WorkerCard({
   // Applied Slots and revisions come from the display Detail, refreshed independently of
   // the review pair. A not-yet-reported inventory is normal; only a request failure errors.
   const appliedDetail = review.detail;
-  const slots = appliedDetail?.appliedConfig?.slots ?? [];
-  const enabledSlots = slots.filter((slot) => slot.enabled);
-  const claimableTaskIds = appliedDetail?.claimableTaskIds;
   const canEditTier = canManage && !worker.revoked && onUpdateWorkerPermissionTier !== undefined;
   const targetTier = pending === "worker" || pending === "owner" ? pending : null;
   const cardError = error ?? review.error ?? review.detailError;
@@ -126,23 +131,27 @@ export function WorkerCard({
       className="worker-equipment-card"
       aria-labelledby={headingId}
       data-worker-id={worker.workerId}
-      data-pane-open={openPanel === "inventory" || openPanel === "details" || (openPanel === "review" && pendingApply)}
+      data-pane-open={expanded} data-animate-fold={animateFold}
     >
       <WorkerSummary
         worker={worker}
         headingId={headingId}
-        inventoryId={inventoryId}
-        expanded={openPanel === "inventory"}
-        onToggleInventory={() => {
+        detailsId={runtimeId}
+        assignments={assignments}
+        recentFinishes={recentFinishes}
+        expanded={expanded}
+        onToggleDetails={(pointer) => {
+          setAnimateFold(pointer);
           cancel();
-          const opening = openPanel !== "inventory";
-          setOpenPanel(opening ? "inventory" : null);
+          setExpanded(!expanded);
+          setOpenPanel(null);
         }}
         appliedSlots={appliedDetail?.appliedConfig?.slots ?? null}
         loading={appliedDetail === null && review.detailError === null}
         unavailable={review.detailError !== null}
       />
 
+      {expanded && <>
       {canApprove || (pendingApply && openPanel !== "review") ? (
         <div className="worker-inline-actions">
           {canApprove && (
@@ -180,41 +189,6 @@ export function WorkerCard({
         <div className="alert alert-error" role="alert"><span>{cardError}</span></div>
       ) : null}
 
-      <section
-        id={inventoryId}
-        className="worker-inventory-inspect"
-        aria-label={`Applied inventory for ${name}`}
-        hidden={openPanel !== "inventory"}
-      >
-        {openPanel === "inventory" && (
-          <>
-            <div className="worker-inventory-heading">
-              <div>
-                <h4>{worker.revoked ? "Last applied Slots" : "Applied Slots"}</h4>
-                {appliedDetail?.appliedConfig ? <span>{enabledSlots.length} of {slots.length} enabled</span> : null}
-              </div>
-              <button
-                type="button"
-                className="button button-sm worker-card-details"
-                aria-controls={detailsId}
-                onClick={() => setOpenPanel("details")}
-              >
-                <SlidersHorizontal size={13} aria-hidden="true" /> Details
-              </button>
-            </div>
-            {review.detailError ? (
-              <p className="detail-empty">Inventory unavailable.</p>
-            ) : appliedDetail === null ? (
-              <p className="detail-empty">Loading inventory…</p>
-            ) : appliedDetail.appliedConfig === null ? (
-              <p className="detail-empty">No configuration applied.</p>
-            ) : (
-              <SlotLedger slots={slots} caption={`Applied Slots for ${name}`} />
-            )}
-          </>
-        )}
-      </section>
-
       <section id={reviewId} className="worker-review-panel" aria-label="Configuration review" hidden={!pendingApply || openPanel !== "review"}>
         {pendingApply && openPanel === "review" ? (
           <>
@@ -249,141 +223,53 @@ export function WorkerCard({
         ) : null}
       </section>
 
-      <section id={detailsId} className="worker-detail-content" aria-label="Worker details" hidden={openPanel !== "details"}>
-        <div className="worker-inventory-heading">
-          <h4>Worker details</h4>
-          <button
-            type="button"
-            className="button button-sm worker-card-details"
-            aria-controls={inventoryId}
-            onClick={() => setOpenPanel("inventory")}
-          >
-            <ArrowLeft size={13} aria-hidden="true" /> Slots
-          </button>
-        </div>
-        <div className="worker-identity">
-          <dl className="worker-technical">
-            <div><dt>Worker ID</dt><dd className="mono">{worker.workerId}</dd></div>
-            {worker.host && (
-              <div>
-                <dt>Host</dt>
-                <dd>{worker.host.os} · {worker.host.arch} · {worker.host.deploymentMode === "container" ? "Container" : "Native"}</dd>
-              </div>
-            )}
-            <div><dt>Connection epoch</dt><dd>{worker.connectionEpoch}</dd></div>
-            <div><dt>Approval</dt><dd>{worker.approval}</dd></div>
-            <div><dt>Permission tier</dt><dd>{worker.permissionTier}</dd></div>
-            <div><dt>Last seen</dt><dd>{formatRelativeTime(worker.lastSeenAtMs)}</dd></div>
-            <div><dt>Reported revision</dt><dd>{appliedDetail?.reportedRevision ?? "—"}</dd></div>
-            <div><dt>Applied revision</dt><dd>{appliedDetail?.appliedRevision ?? "—"}</dd></div>
-          </dl>
-          <button
-            type="button"
-            className="button button-sm"
-            onClick={() => onCopyText("worker ID", worker.workerId)}
-          >
-            Copy ID
-          </button>
-        </div>
-
-        {appliedDetail?.appliedConfig?.slots.length ? (
-          <section className="worker-claimable" aria-label="Slot roles and capacity">
-            <h4>Slot roles and capacity</h4>
-            <ul className="worker-slot-specs">
-              {appliedDetail.appliedConfig.slots.map((slot) => (
-                <li key={slot.slotId}>
-                  <strong className="mono">{slot.slotId}</strong>
-                  <span>{slot.roles.join(", ") || "No roles"}</span>
-                  <span>Advisory capacity: {slot.advisoryCapacity ?? "Unknown"}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
-
-        {!review.detailError && claimableTaskIds !== undefined ? (
+      <div className="worker-details-top">
+        <button className="worker-details-toggle" type="button" aria-controls={openPanel === "details" ? detailsId : undefined} aria-expanded={openPanel === "details"}
+          aria-labelledby={`${detailsId}-label`} aria-describedby={`${detailsId}-description`}
+          onClick={() => { cancel(); setOpenPanel(openPanel === "details" ? null : "details"); }}>
+          <span className="worker-details-title" id={`${detailsId}-label`}>Worker details</span>
+          <span className="worker-details-subtitle" id={`${detailsId}-description`}>Identity, permissions and connection diagnostics</span>
+          <span className="details-caret" aria-hidden="true">{openPanel === "details" ? "▴" : "▾"}</span>
+        </button>
+        {openPanel === "details" && canManage && !worker.revoked && <details className="worker-more" ref={moreRef}
+            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}
+            onKeyDown={(e) => { if (e.key === "Escape" && e.currentTarget.open) {
+              e.preventDefault(); e.stopPropagation(); e.currentTarget.open = false; e.currentTarget.querySelector("summary")?.focus();
+            } }}>
+            <summary aria-label="More actions" title="More actions"><Ellipsis size={16} /></summary>
+            <div className="worker-more-options" onClick={() => { if (moreRef.current) { moreRef.current.open = false; moreRef.current.querySelector("summary")?.focus(); } }}>
+              <button type="button" disabled={busy} onClick={() => request("rotate")}>Rotate credential</button>
+              {canEditTier && <button type="button" disabled={busy} onClick={() => request(worker.permissionTier === "owner" ? "worker" : "owner")}>Change tier</button>}
+              <button className="danger-option" type="button" disabled={busy} onClick={() => request("revoke")}>Revoke</button>
+            </div>
+          </details>}
+      </div>
+      {openPanel === "details" && <section id={detailsId} className="worker-detail-content" aria-label="Worker details">
+        <dl className="worker-facts">
+          <dt>Worker ID</dt><dd className="worker-copy-id"><code>{worker.workerId}</code><button type="button" className="icon-button" title="Copy Worker ID" aria-label="Copy Worker ID" onClick={() => onCopyText("worker ID", worker.workerId)}><Copy size={13}/></button></dd>
+          {worker.host && <><dt>Host</dt><dd>{workerPlatform(worker.host.os)} · {worker.host.arch === "aarch64" ? "ARM64" : worker.host.arch.toUpperCase()} · {worker.host.deploymentMode === "container" ? "Container" : "Native"}</dd></>}
+          <dt>Permission tier</dt><dd className="worker-tier-value">{worker.permissionTier}</dd>
+          <dt>Last Hub contact</dt><dd>{worker.lastSeenAtMs == null ? "Unknown" : formatRelativeTime(worker.lastSeenAtMs)}</dd>
+          <dt>Configuration revision</dt><dd>{appliedDetail?.reportedRevision === appliedDetail?.appliedRevision
+            ? appliedDetail?.appliedRevision ?? "None" : `Applied ${appliedDetail?.appliedRevision ?? "none"} · Reported ${appliedDetail?.reportedRevision ?? "none"}`}</dd>
+          <dt>Connection epoch</dt><dd>{worker.connectionEpoch}</dd>
+          <dt>Approval</dt><dd>{worker.approval}</dd>
+        </dl>
+        {!review.detailError && appliedDetail?.claimableTaskIds !== undefined && (
           <section className="worker-claimable" aria-label="Queued task matches">
             <h4>Queued task matches</h4>
-            {claimableTaskIds.length ? (
-              <>
-                <p>Preview from the first 50 queued tasks.</p>
-                <ul className="mono">
-                  {claimableTaskIds.map((taskId) => <li key={taskId}>{taskId}</li>)}
-                </ul>
-              </>
+            {appliedDetail.claimableTaskIds.length ? (
+              <ul className="mono">
+                {appliedDetail.claimableTaskIds.map(taskId => <li key={taskId}>{taskId}</li>)}
+              </ul>
             ) : <p>No matches returned in the bounded preview.</p>}
           </section>
-        ) : null}
-
-        {!canManage || worker.revoked ? null : (
-          <div className="worker-actions">
-            {pending === "rotate" ? (
-              <>
-                <button type="button" className="button button-sm" disabled={busy} onClick={cancel}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="button button-sm button-primary"
-                  aria-busy={busy ? "true" : undefined}
-                  disabled={busy}
-                  onClick={() => {
-                    void rotate();
-                  }}
-                >
-                  {busy ? "Rotating…" : "Confirm rotate"}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="button button-sm"
-                disabled={busy}
-                onClick={() => request("rotate")}
-              >
-                Rotate credential
-              </button>
-            )}
-            {pending === "revoke" ? (
-              <>
-                <button type="button" className="button button-sm" disabled={busy} onClick={cancel}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="button button-sm button-danger"
-                  aria-busy={busy ? "true" : undefined}
-                  disabled={busy}
-                  onClick={() => {
-                    void revoke();
-                  }}
-                >
-                  {busy ? "Revoking…" : "Confirm revoke"}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="button button-sm"
-                disabled={busy}
-                onClick={() => request("revoke")}
-              >
-                Revoke
-              </button>
-            )}
-            {canEditTier && targetTier === null ? (
-              <button
-                type="button"
-                className="button button-sm"
-                disabled={busy || pending !== null}
-                onClick={() => request(worker.permissionTier === "owner" ? "worker" : "owner")}
-              >
-                Change tier
-              </button>
-            ) : null}
-          </div>
         )}
-
+        {canManage && !worker.revoked && (pending === "rotate" || pending === "revoke") && <div className="worker-actions">
+          <button type="button" className="button button-sm" disabled={busy} onClick={cancel}>Cancel</button>
+          <button type="button" className={`button button-sm ${pending === "revoke" ? "button-danger" : "button-primary"}`} disabled={busy}
+            onClick={() => void (pending === "rotate" ? rotate() : revoke())}>{pending === "revoke" ? "Confirm revoke" : "Confirm rotate"}</button>
+        </div>}
         {canManage && !worker.revoked && pending === "revoke" ? (
           <div className="alert alert-error" role="alert">
             <span>
@@ -432,7 +318,8 @@ export function WorkerCard({
             </button>
           </div>
         ) : null}
-      </section>
+      </section>}
+      </>}
     </article>
   );
 }

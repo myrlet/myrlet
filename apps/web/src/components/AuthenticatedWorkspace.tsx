@@ -258,6 +258,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       returnFocusRef={workersTriggerRef}
       baseUrl={baseUrl}
       workers={workers}
+      tasks={tasks}
       fetchWorkerDetail={hub.fetchWorkerDetail}
       issued={hub.enrollmentCode}
       busy={hub.issuingCode}

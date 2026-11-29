@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type {
   GlobalSnapshot,
+  SnapshotTaskSummary,
   WorkerRecord,
   WorkerSchedulingConfig,
 } from "../../api/types";
@@ -60,15 +61,15 @@ function reviewWorker(): WorkerRecord {
   };
 }
 
-function snapshot(workers: WorkerRecord[]): GlobalSnapshot {
+function snapshot(workers: WorkerRecord[], tasks: SnapshotTaskSummary[]): GlobalSnapshot {
   return {
     schemaVersion: "myrlet.snapshot/v1",
     generatedAtMs: 1,
     eventCursor: 1,
     tasksTruncated: false,
-    totalTasks: 1,
+    totalTasks: tasks.length,
     workers,
-    tasks: [taskSummary({ id: "t1", title: "Work", status: "queued" })],
+    tasks,
   };
 }
 
@@ -82,6 +83,7 @@ afterEach(resetWorkspaceTest);
 
 describe("Worker trust", () => {
   let worker: WorkerRecord;
+  let tasks: SnapshotTaskSummary[];
   let reported: WorkerSchedulingConfig | null;
   // The Detail-only fields the Snapshot does not carry.
   let detailReportedRevision: number | null;
@@ -92,6 +94,7 @@ describe("Worker trust", () => {
 
   beforeEach(() => {
     worker = pendingWorker();
+    tasks = [taskSummary({ id: "t1", title: "Work", status: "queued" })];
     reported = null;
     detailReportedRevision = 1;
     detailAppliedRevision = null;
@@ -104,7 +107,7 @@ describe("Worker trust", () => {
       const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
       calls.push({ method, path, body });
       if (path.startsWith("/v1/events")) return idleEventStream();
-      if (path.startsWith("/v1/snapshot")) return jsonResponse(snapshot([worker]));
+      if (path.startsWith("/v1/snapshot")) return jsonResponse(snapshot([worker], tasks));
       if (path.startsWith("/v1/settings/security-trust")) {
         if (method === "PATCH") {
           policies = { ...policies, ...body };
@@ -150,11 +153,11 @@ describe("Worker trust", () => {
     await connectWorkspace();
     const drawer = within(await openWorkers());
 
-    fireEvent.click(drawer.getByRole("button", { name: /macOS/i }));
-    fireEvent.click(drawer.getByRole("button", { name: "Details" }));
+    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
     await drawer.findByRole("region", { name: "Queued task matches" });
     expect(drawer.getByText("t1", { selector: "li" })).toBeInTheDocument();
 
+    fireEvent.click(drawer.getByLabelText("More actions"));
     fireEvent.click(drawer.getByRole("button", { name: "Change tier" }));
     expect(calls.some((call) => call.path.endsWith("/permission-tier"))).toBe(false);
     fireEvent.click(drawer.getByRole("button", { name: "Set tier to owner" }));
@@ -178,10 +181,34 @@ describe("Worker trust", () => {
     const panel = within(await openWorkers());
     expect(await panel.findByText("Browser", { exact: true })).toBeVisible();
     expect(panel.getAllByText("Git", { exact: true })).toHaveLength(1);
-    fireEvent.click(panel.getByRole("button", { name: /macOS/i }));
-    const ledger = panel.getByRole("list", { name: /applied slots/i });
+    const ledger = panel.getByRole("region", { name: "Slot assignments" });
     expect(ledger).not.toHaveTextContent(/Git|Browser|Degraded|Unavailable/);
     expect(panel.queryByText(/capability alerts/i)).toBeNull();
+  });
+
+  it("matches Tasks to Slot ordinals and keeps extra capabilities behind a disclosure", async () => {
+    worker = { ...reviewWorker(), configurationPending: false, activeDeliveries: 1 };
+    detailAppliedConfig = { slots: [SLOT("Git"), { ...SLOT("Docker"), slotId: "validation",
+      capabilities: ["Docker", "Browser", "GPU", "Shell", "Network"].map(name => ({ name, state: "available" })),
+    }] };
+    tasks.push(taskSummary({ id: "validate", title: "Verify bundle", status: "dispatched", currentDelivery: {
+      id: "delivery-validate", taskId: "validate", workerId: worker.workerId, slotId: "validation",
+      executorId: "claude-code", state: "accepted", connectionEpoch: 4,
+      cancelState: null, cancelReason: null, createdAtMs: 1, updatedAtMs: 1, progress: null,
+    } }));
+    await connectWorkspace();
+    const panel = within(await openWorkers());
+    const row = (await panel.findByText("Verify bundle", { exact: true })).closest("li");
+    expect(row).toHaveTextContent("02");
+    expect(row).toHaveTextContent("Assigned");
+    expect(row).toHaveTextContent("Claude Code");
+    expect(row).not.toHaveTextContent("validation");
+    const labels = within(panel.getByRole("list", { name: "Configured capabilities" }));
+    expect(labels.getAllByRole("listitem")).toHaveLength(4);
+    fireEvent.click(panel.getByRole("button", { name: "+2 more" }));
+    expect(labels.getAllByRole("listitem")).toHaveLength(6);
+    fireEvent.click(panel.getByRole("button", { name: "Show less" }));
+    expect(labels.getAllByRole("listitem")).toHaveLength(4);
   });
 
   it("renders a revoked Worker without pairing or tier controls", async () => {
@@ -189,8 +216,7 @@ describe("Worker trust", () => {
     await connectWorkspace();
     const drawer = within(await openWorkers());
 
-    fireEvent.click(drawer.getByRole("button", { name: /macOS/i }));
-    fireEvent.click(drawer.getByRole("button", { name: "Details" }));
+    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
     expect(await drawer.findByText("No matches returned in the bounded preview.")).toBeInTheDocument();
     expect(drawer.queryByRole("button", { name: /pair again|change tier/i })).toBeNull();
   });
@@ -201,10 +227,9 @@ describe("Worker trust", () => {
     const summary = drawer.getByRole("button", { name: /macOS/i });
     expect(summary).toHaveTextContent(worker.workerId.slice(-5));
     expect(summary).not.toHaveTextContent(worker.workerId);
-    fireEvent.click(summary);
-    fireEvent.click(drawer.getByRole("button", { name: "Details" }));
+    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
     expect(drawer.getByText(worker.workerId)).toBeVisible();
-    expect(drawer.getByRole("button", { name: "Copy ID" })).toBeVisible();
+    expect(drawer.getByRole("button", { name: "Copy Worker ID" })).toBeVisible();
   });
 
   it("shows a pending Worker as awaiting approval and approves it", async () => {

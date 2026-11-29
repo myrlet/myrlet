@@ -157,6 +157,22 @@ describe("Workers drawer focus", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("opens pairing in a separate dialog and restores focus on Escape", async () => {
+    render(<Harness workers={[worker()]} />);
+    openDrawer();
+    const panel = drawer();
+    const trigger = within(panel).getByRole("button", { name: "Pair worker" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "Pair a Worker" });
+    expect(within(dialog).getByLabelText(/Code lifetime/)).toHaveValue(600);
+    expect(within(panel).getByRole("button", { name: /macOS/i })).toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Pair a Worker" })).toBeNull();
+    expect(panel).toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
   it("wraps Tab forward off the last control and backward off the first", async () => {
     render(<Harness workers={[worker()]} />);
     openDrawer();
@@ -164,7 +180,7 @@ describe("Workers drawer focus", () => {
     await waitFor(() => expect(document.activeElement).toBe(panel));
 
     const first = within(panel).getByRole("button", { name: "Pair worker" });
-    const last = within(panel).getByRole("button", { name: /macOS/i });
+    const last = within(panel).getByRole("button", { name: "Worker details" });
     expect(first).toBeDefined();
     expect(last).toBeDefined();
     expect(first).not.toBe(last);
@@ -193,8 +209,8 @@ describe("Workers drawer focus", () => {
     openDrawer();
     const panel = drawer();
 
-    fireEvent.click(within(panel).getByRole("button", { name: /macOS/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Worker details" }));
+    fireEvent.click(screen.getByLabelText("More actions"));
     fireEvent.click(screen.getByRole("button", { name: /^revoke$/i }));
     expect(screen.getByRole("button", { name: /confirm revoke/i })).toBeInTheDocument();
     expect(panel).toBeInTheDocument();
@@ -213,8 +229,7 @@ describe("Workers drawer focus", () => {
     expect(within(panel).queryByRole("button", { name: /^(pair worker|approve )/i })).toBeNull();
     const summary = within(panel).getByRole("button", { name: /macOS/i });
     expect(fireEvent.keyDown(summary, { key: "Tab" })).toBe(true);
-    fireEvent.click(summary);
-    fireEvent.click(within(panel).getByRole("button", { name: "Details" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Worker details" }));
     expect(within(panel).queryByRole("button", { name: /rotate|revoke|change tier/i })).toBeNull();
   });
 

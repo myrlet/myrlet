@@ -74,7 +74,7 @@ function snapshot(record: WorkerRecord): GlobalSnapshot {
 async function openWorkers(review = true): Promise<HTMLElement> {
   fireEvent.click(within(appBar()).getByRole("button", { name: /workers/i }));
   const drawer = await screen.findByRole("dialog", { name: /workers and pairing/i });
-  fireEvent.click(within(drawer).getByRole("button", { name: review ? "Review changes" : /macOS/i }));
+  if (review) fireEvent.click(within(drawer).getByRole("button", { name: "Review changes" }));
   return drawer;
 }
 

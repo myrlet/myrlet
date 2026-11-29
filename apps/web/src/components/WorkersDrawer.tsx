@@ -3,19 +3,18 @@ import type { RefObject } from "react";
 import { Plus, RefreshCw, X } from "lucide-react";
 
 import { useModalFocus } from "../state/useModalFocus";
+import type { PairingCardProps } from "./workers/PairingCard";
+import { PairingCard } from "./workers/PairingCard";
 import { WorkersView } from "./WorkersView";
 import type { WorkersViewProps } from "./WorkersView";
 import { workerCounts } from "./workers/workerFilters";
 
 type WorkersSurfaceProps = Pick<
   WorkersViewProps,
-  | "baseUrl"
   | "workers"
+  | "tasks"
   | "fetchWorkerDetail"
   | "refreshTick"
-  | "issued"
-  | "busy"
-  | "onCreateEnrollmentCode"
   | "onApproveWorker"
   | "onApplyWorkerConfig"
   | "onRotateWorker"
@@ -25,6 +24,10 @@ type WorkersSurfaceProps = Pick<
 >;
 
 export interface WorkersDrawerProps extends WorkersSurfaceProps {
+  readonly baseUrl: string;
+  readonly issued: PairingCardProps["issued"];
+  readonly busy: boolean;
+  readonly onCreateEnrollmentCode: PairingCardProps["onCreateEnrollmentCode"];
   readonly docked?: boolean;
   readonly canManage: boolean;
   readonly onRefresh: () => Promise<void>;
@@ -39,6 +42,7 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
     canManage,
     baseUrl,
     workers,
+    tasks,
     fetchWorkerDetail,
     refreshTick,
     issued,
@@ -55,13 +59,13 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
     returnFocusRef,
   } = props;
 
+  const [pairingOpen, setPairingOpen] = useState(false);
   const { panelRef, onKeyDown } = useModalFocus({
     open: true,
     trapTab: !docked,
     fallbackRef: returnFocusRef,
   });
 
-  const [pairingOpen, setPairingOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const { online, offline, pending, revoked } = workerCounts(workers);
   const panel = (
@@ -91,6 +95,7 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
           <button
             type="button"
             className="button button-sm button-primary worker-pair-trigger"
+            aria-haspopup="dialog"
             aria-expanded={pairingOpen}
             aria-controls="worker-pairing"
             onClick={() => setPairingOpen((open) => !open)}
@@ -125,17 +130,23 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
           <X size={15} aria-hidden="true" />
         </button>
       </header>
-      <div className="workers-drawer-body">
-        <WorkersView
+      {canManage && pairingOpen && (
+        <PairingCard
+          baseUrl={baseUrl}
           issued={issued}
           busy={busy}
-          pairingOpen={canManage && pairingOpen}
+          onCreateEnrollmentCode={onCreateEnrollmentCode}
+          onCopyText={onCopyText}
+          onClose={() => setPairingOpen(false)}
+        />
+      )}
+      <div className="workers-drawer-body">
+        <WorkersView
           canManage={canManage}
-          baseUrl={baseUrl}
           workers={workers}
+          tasks={tasks}
           fetchWorkerDetail={fetchWorkerDetail}
           refreshTick={refreshTick}
-          onCreateEnrollmentCode={onCreateEnrollmentCode}
           onApproveWorker={onApproveWorker}
           onApplyWorkerConfig={onApplyWorkerConfig}
           onRotateWorker={onRotateWorker}
