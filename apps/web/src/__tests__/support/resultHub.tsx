@@ -54,9 +54,7 @@ const WORKER: WorkerRecord = {
   permissionTier: "worker",
   name: null,
   roles: [],
-  slots: 2,
-  capabilities: ["docker"],
-  executorKinds: ["claude"],
+  inventory: { slots: 2, capabilities: ["docker"], executorKinds: ["claude"] },
   unknownCapabilities: [],
   lastSeenAtMs: 1_700_000_000_000,
 };
@@ -204,7 +202,7 @@ export function stubHub(initial: string | null): Harness {
       }
       const [pathname] = path.split("?");
       if (/^\/v1\/tasks\/[^/]+\/activity$/.test(pathname)) {
-        return jsonResponse({ taskId: "t1", items: [], nextAfter: null, hasMore: false });
+        return jsonResponse({ taskId: "t1", items: [], nextSeq: null, truncated: false });
       }
       if (/^\/v1\/tasks\/[^/]+\/tree$/.test(pathname)) {
         return jsonResponse({

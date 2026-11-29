@@ -32,7 +32,7 @@ describe("Workers drawer", () => {
 
     const drawer = await screen.findByRole("dialog", { name: /workers and pairing/i });
     expect(drawer).toHaveClass("workers-drawer-panel");
-    expect(within(drawer).getByText(/1 of 1 online/i)).toBeInTheDocument();
+    expect(within(drawer).getByText(/^1 Online$/)).toBeInTheDocument();
 
     // The workspace stays mounted underneath: this is a drawer, not a page.
     expect(document.querySelector('.view-body[data-view="list"]')).not.toBeNull();
@@ -45,9 +45,10 @@ describe("Workers drawer", () => {
     );
     expect(card?.textContent ?? "").toMatch(/docker/);
     expect(card?.textContent ?? "").toMatch(/Claude Code/);
-    // No advisory capacity or Delivery epoch survives from the old contract.
+    // No advisory capacity, configuration revision, or Delivery epoch survives.
     expect(card?.textContent ?? "").not.toMatch(/advisory/i);
     expect(card?.textContent ?? "").not.toMatch(/epoch/i);
+    expect(card?.textContent ?? "").not.toMatch(/revision/i);
 
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => {

@@ -3,12 +3,13 @@
  *
  * A Worker's filter state is derived from live Hub facts only: `revoked` wins
  * over everything, an unapproved Worker is `pending`, and only an approved,
- * connected Worker is `online`. Search matches the Worker ID and ID, the
- * Hub-stored name and roles, and the reported inventory (capabilities and
- * executor kinds). Nothing here infers health, capacity, or a verdict.
+ * connected Worker is `online`. Search matches the Worker ID, the Hub-stored
+ * name and roles, and the reported inventory (capabilities, unknown
+ * capabilities, and executor kinds). Nothing here infers health or a verdict.
  */
 
 import type { WorkerRecord } from "../../api/types";
+import { workerCapabilities, workerExecutorKinds, workerSlots } from "../../model/workerInventory";
 
 export type WorkerFilter = "all" | "pending" | "approved" | "offline" | "revoked";
 
@@ -43,9 +44,9 @@ export function workerMatchesQuery(worker: WorkerRecord, query: string): boolean
     worker.permissionTier,
     worker.name ?? "",
     ...worker.roles,
-    ...worker.capabilities,
+    ...workerCapabilities(worker),
     ...worker.unknownCapabilities,
-    ...worker.executorKinds,
+    ...workerExecutorKinds(worker),
   ];
   return parts.join(" ").toLowerCase().includes(query);
 }
@@ -55,6 +56,7 @@ export interface WorkerCounts {
   readonly online: number;
   readonly offline: number;
   readonly pending: number;
+  readonly revoked: number;
   readonly slots: number;
 }
 
@@ -67,18 +69,19 @@ export function workerCounts(workers: readonly WorkerRecord[]): WorkerCounts {
   let online = 0;
   let offline = 0;
   let pending = 0;
+  let revoked = 0;
   let slots = 0;
   for (const worker of workers) {
-    if (!worker.revoked) {
-      if (worker.approval === "pending") {
-        pending += 1;
-      } else if (worker.online) {
-        online += 1;
-      } else {
-        offline += 1;
-      }
+    if (worker.revoked) {
+      revoked += 1;
+    } else if (worker.approval === "pending") {
+      pending += 1;
+    } else if (worker.online) {
+      online += 1;
+    } else {
+      offline += 1;
     }
-    slots += worker.slots;
+    slots += workerSlots(worker);
   }
-  return { registered: workers.length, online, offline, pending, slots };
+  return { registered: workers.length, online, offline, pending, revoked, slots };
 }

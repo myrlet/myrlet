@@ -4,7 +4,9 @@
 
 .workers-drawer-backdrop {
   position: fixed;
-  inset: 0;
+  /* Same frame as the Inspector's scrim: the app bar and the status bar stay
+     live chrome, so the two overlays do not dim different regions. */
+  inset: var(--app-bar-height) 0 var(--status-bar-height) 0;
   z-index: var(--z-overlay);
   display: flex;
   justify-content: flex-end;
@@ -63,34 +65,35 @@
 
 .workers-drawer-body .workers-scroll {
   max-width: none;
-  padding: 16px 20px 28px;
-  gap: 16px;
+  padding: 0 20px 24px;
+  gap: 0;
 }
 
-.workers-drawer-body .pairing-card {
-  gap: 13px;
-  padding: 16px;
+.workers-drawer-panel[data-docked="true"] {
+  flex: 0 0 min(536px, 46vw);
+  width: min(536px, 46vw);
+  min-width: 0;
+  box-shadow: none;
+  animation: none;
 }
+.workers-drawer-panel { color: var(--text-primary); }
+.worker-fleet-counts { list-style: none; margin: 0; padding: 0; }
+.worker-fleet-counts, .worker-pair-trigger { display: flex; align-items: center; gap: 5px; }
+.worker-fleet-counts { flex-wrap: wrap; gap: 2px 8px; color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.worker-fleet-counts [data-tone="online"] { color: var(--status-online-fg); }
+.worker-fleet-counts [data-tone="revoked"] { color: var(--status-revoked-fg); }
+.worker-fleet-counts [data-tone="pending"] { color: var(--status-pending-fg); }
+.worker-refresh[aria-busy="true"] { opacity: .6; }
+.workers-toolbar { padding: 12px 0; border-bottom: 1px solid var(--border-subtle); }
 
-.workers-drawer-body .pairing-controls {
-  grid-template-columns: 140px minmax(0, 1fr) auto;
-  gap: 10px;
-}
-
-.workers-drawer-body .kpi-cell {
-  padding: 12px 14px;
-}
-
-.workers-drawer-body .kpi-value {
-  font-size: 18px;
-}
-
-.workers-drawer-body .worker-card {
-  gap: 12px;
-  padding: 14px 16px;
-}
-
-.workers-drawer-body .slot-table th,
-.workers-drawer-body .slot-table td {
-  padding-right: 8px;
-}
+.worker-pair-dialog { margin: auto; padding: 0; width: min(420px, 90vw); max-height: 85vh; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-surface); color: var(--text-primary); }
+.worker-pair-dialog::backdrop { background: rgba(7, 10, 15, .60); }
+.worker-pair-dialog .pairing-card { position: relative; border: 0; margin: 0; padding: 22px; border-radius: 0; background: transparent; }
+.worker-pair-dialog .pairing-controls { grid-template-columns: 1fr; gap: 14px; }
+.worker-pair-dialog .pairing-action { justify-content: flex-end; }
+.worker-pair-dialog .pairing-card .terminal-command { white-space: normal; overflow-wrap: anywhere; }
+.worker-pair-dialog .pairing-card .terminal-bar { display: grid; align-items: start; }
+.worker-pair-dialog .terminal-bar button { justify-self: start; }
+.worker-pair-dialog .pairing-description { margin: 4px 0 0; }
+.pair-dialog-heading { display: flex; justify-content: space-between; gap: 15px; align-items: center; }
+.worker-pair-dialog .pairing-result { padding: 0; border: none; }

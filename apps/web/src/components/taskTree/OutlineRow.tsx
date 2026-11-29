@@ -10,7 +10,7 @@
  * progress/worker cells render nothing rather than an em-dash placeholder.
  */
 
-import type { KeyboardEvent } from "react";
+import type { CSSProperties, KeyboardEvent } from "react";
 import { ChevronRight, Copy, GitBranch, RotateCcw } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
@@ -77,6 +77,7 @@ export function OutlineRow(props: OutlineRowProps) {
       className="list-row"
       data-task-id={row.id}
       data-depth={row.depth}
+      style={{ "--list-depth": row.depth } as CSSProperties}
       data-root={row.depth === 0}
       data-selected={selected}
       data-match={row.matchesFilter}

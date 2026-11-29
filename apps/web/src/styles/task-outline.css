@@ -195,7 +195,11 @@
   background: var(--border-default);
 }
 
+/* Out of flow so the drawing stretches to the row instead of sizing it: an
+   in-flow 52px SVG made every child row taller than its root row. */
 .list-guide-svg {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;

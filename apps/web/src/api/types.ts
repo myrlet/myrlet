@@ -109,7 +109,7 @@ export interface ProgressView {
   observedAtMs: number;
   receivedAtMs: number;
   /** Immutable timestamp of the first accepted Progress (execution-start evidence). */
-  firstAcceptedAtMs: number;
+  firstReceivedAtMs: number;
 }
 
 /* --------------------------------------------------------------------- */
@@ -157,9 +157,10 @@ export interface ActivityItem {
 export interface TaskActivityResponse {
   taskId: TaskId;
   items: ActivityItem[];
-  /** `seq` to pass as `after` for the next page, or `null` at the end. */
-  nextAfter: number | null;
-  hasMore: boolean;
+  /** Cursor to pass as `after` for the next page; present only when more items exist. */
+  nextSeq?: number | null;
+  /** `true` when Activity items exist beyond this page. */
+  truncated: boolean;
 }
 
 /* --------------------------------------------------------------------- */
@@ -270,9 +271,6 @@ export interface TaskTreeResponse {
 /* Worker inventory, attributes, capabilities, settings                   */
 /* --------------------------------------------------------------------- */
 
-/** Basic host facts only; Worker Core never probes toolchains or SDKs. */
-export type DeploymentMode = "native" | "container";
-
 /** Effective trust state of one enrolled Worker. */
 export type WorkerApprovalStatus = "pending" | "approved" | "revoked";
 
@@ -280,8 +278,18 @@ export type WorkerApprovalStatus = "pending" | "approved" | "revoked";
 export type PermissionTier = "worker" | "owner";
 
 /**
+ * The reported scheduling inventory exactly as `worker.hello` reported it:
+ * Slot count, capability names, and ordered executor kinds (first is default).
+ */
+export interface WorkerInventory {
+  slots: number;
+  capabilities: string[];
+  executorKinds: ExecutorKind[];
+}
+
+/**
  * One enrolled Worker: connectivity, approval, server-controlled tier, Hub-stored
- * display attributes, and the flat scheduling inventory from the latest report.
+ * display attributes, and the latest reported scheduling inventory.
  *
  * `unknownCapabilities` is derived by the Hub: reported names that are not in the
  * capability list. An unknown name can never match a Task requirement.
@@ -292,22 +300,26 @@ export interface WorkerRecord {
   revoked: boolean;
   approval: WorkerApprovalStatus;
   permissionTier: PermissionTier;
-  /** Admin-set display name; readers show `workerId` when it is absent. */
+  /** Admin-set display name; readers show a short `workerId` when it is absent. */
   name: string | null;
   /** Admin-set roles; used only for soft `preferredRole` matching. */
   roles: string[];
-  /** Slot count; Slot IDs are derived as `slot-1`…`slot-N`. */
-  slots: number;
-  capabilities: string[];
-  /** Ordered adapter kinds; the first is the default. */
-  executorKinds: ExecutorKind[];
+  /** Latest reported inventory, or `null` before the first report. */
+  inventory: WorkerInventory | null;
   unknownCapabilities: string[];
   lastSeenAtMs: number | null;
 }
 
-/** `GET /v1/workers/{id}` response. */
+/** `GET /v1/workers/{id}` response: the Admin view of one Worker. */
 export interface WorkerDetail {
   worker: WorkerRecord;
+  /** Present only in the Admin view. */
+  permissionTier?: PermissionTier | null;
+  /** Present only in the Admin view. */
+  createdAtMs?: number | null;
+  /** Present only in the Admin view. */
+  rotatedAtMs?: number | null;
+  /** Claimable Task IDs, oldest first; empty in the Owner view. */
   claimableTaskIds: TaskId[];
 }
 

@@ -35,7 +35,7 @@ function defaultWorkspaceHandler(url: string): Response | Promise<Response> {
     return jsonResponse({ workers: [workerRecord()] });
   }
   if (/^\/v1\/tasks\/[^/]+\/activity/.test(path.split("?")[0])) {
-    return jsonResponse({ taskId: "t1", items: [], nextAfter: null, hasMore: false });
+    return jsonResponse({ taskId: "t1", items: [], nextSeq: null, truncated: false });
   }
   if (path.startsWith("/v1/tasks/")) {
     const [pathname] = path.split("?");

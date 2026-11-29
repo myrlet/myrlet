@@ -170,6 +170,15 @@
   pointer-events: none;
 }
 
+/* The hint is centred on the stage, so a narrow stage pushes it over the
+   overview map in the bottom-left corner. Measure the stage: the docked Workers
+   rail narrows it without changing the window. */
+@container atlas-stage (max-width: 960px) {
+  .atlas-hint {
+    display: none;
+  }
+}
+
 /* Board control buttons: quiet, compact, docked in the Board header row. */
 .atlas-floating-btn {
   display: inline-flex;

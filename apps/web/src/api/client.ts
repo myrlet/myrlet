@@ -288,7 +288,7 @@ export class HubClient {
 
   /**
    * One page of the Task's Activity timeline, ordered by `seq`. Pass the
-   * previous page's `nextAfter` as `after` to continue.
+   * previous page's `nextSeq` as `after` to continue.
    */
   async getTaskActivity(
     taskId: string,

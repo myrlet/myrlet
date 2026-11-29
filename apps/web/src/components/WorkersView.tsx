@@ -1,9 +1,9 @@
 /**
- * Workers & Pairing — the inventory surface shared by the slide-over drawer.
+ * Workers & Pairing — the enrolled Worker inventory shared by the drawer.
  *
- * Three bands, top to bottom: a one-step pairing card that issues a single-use
- * enrollment code and a copy-ready `worker pair` command, a KPI strip, and the
- * enrolled Worker cards with their flat reported inventory.
+ * Three bands, top to bottom: a KPI strip, the status filter and search, and
+ * the Worker cards with their flat reported inventory and live Slot assignments.
+ * The drawer header owns pairing, so this view never issues a code.
  *
  * Trust is explicit. A pending Worker can connect but never claims until an
  * Admin approves it. The Hub schedules against the latest reported inventory, so
@@ -13,13 +13,11 @@
 import { useMemo, useState } from "react";
 
 import type {
-  CreateEnrollmentCodeRequest,
-  CreateEnrollmentCodeResponse,
   RotateWorkerResponse,
+  SnapshotTaskSummary,
   WorkerRecord,
   WorkerUpdateRequest,
 } from "../api/types";
-import { PairingCard } from "./workers/PairingCard";
 import { WorkerCard } from "./workers/WorkerCard";
 import { KpiStrip } from "./workers/WorkerInventory";
 import {
@@ -30,14 +28,12 @@ import {
 } from "./workers/workerFilters";
 import type { WorkerFilter } from "./workers/workerFilters";
 
+const NO_TASKS: readonly SnapshotTaskSummary[] = [];
+
 export interface WorkersViewProps {
-  readonly baseUrl: string;
   readonly workers: readonly WorkerRecord[];
-  readonly issued: CreateEnrollmentCodeResponse | null;
-  readonly busy: boolean;
-  readonly onCreateEnrollmentCode: (
-    request: CreateEnrollmentCodeRequest,
-  ) => Promise<void>;
+  readonly tasks?: readonly SnapshotTaskSummary[];
+  readonly canManage: boolean;
   readonly onApproveWorker: (workerId: string) => Promise<void>;
   readonly onRotateWorker: (workerId: string) => Promise<RotateWorkerResponse>;
   readonly onRevokeWorker: (workerId: string) => Promise<void>;
@@ -51,10 +47,10 @@ export interface WorkersViewProps {
 
 export function WorkersView(props: WorkersViewProps) {
   const {
-    baseUrl,
     workers,
-    onCreateEnrollmentCode,
+    tasks,
     onApproveWorker,
+    canManage,
     onRotateWorker,
     onRevokeWorker,
     onUpdateWorker,
@@ -64,7 +60,6 @@ export function WorkersView(props: WorkersViewProps) {
 
   const [filter, setFilter] = useState<WorkerFilter>("all");
   const [query, setQuery] = useState("");
-
   const trimmedQuery = query.trim().toLowerCase();
 
   const visible = useMemo(
@@ -79,50 +74,65 @@ export function WorkersView(props: WorkersViewProps) {
 
   const counts = useMemo(() => workerCounts(workers), [workers]);
 
+  /**
+   * Live claims per Worker, from the bounded Snapshot summaries. A Task keeps its
+   * claim after it ends, so a `finished` Task is shown once more as a recent finish
+   * and only `dispatched`/`finished` Tasks belong to a Slot view.
+   */
+  const claimsByWorker = useMemo(() => {
+    const claims = new Map<
+      string,
+      { assignments: SnapshotTaskSummary[]; finishes: SnapshotTaskSummary[] }
+    >();
+    for (const task of tasks ?? NO_TASKS) {
+      if (task.claimedWorkerId === null) continue;
+      if (task.status !== "dispatched" && task.status !== "finished") continue;
+      const entry = claims.get(task.claimedWorkerId) ?? { assignments: [], finishes: [] };
+      if (task.status === "dispatched") entry.assignments.push(task);
+      else entry.finishes.push(task);
+      claims.set(task.claimedWorkerId, entry);
+    }
+    return claims;
+  }, [tasks]);
+
   return (
     <section className="workers-view" aria-label="Workers and pairing">
       <div className="workers-scroll">
-        <PairingCard
-          issued={props.issued}
-          busy={props.busy}
-          baseUrl={baseUrl}
-          onCreateEnrollmentCode={onCreateEnrollmentCode}
-          onCopyText={onCopyText}
-        />
-
         <KpiStrip {...counts} />
 
-        <div className="workers-toolbar">
-          <div className="filter-pills" role="group" aria-label="Filter Workers by status">
-            {WORKER_FILTERS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                className="filter-pill"
-                data-active={filter === option.value}
-                aria-pressed={filter === option.value}
-                onClick={() => setFilter(option.value)}
-              >
-                {option.label}
-              </button>
-            ))}
+        {workers.length > 0 ? (
+          <div className="workers-toolbar">
+            <div className="filter-pills" role="group" aria-label="Filter Workers by status">
+              {WORKER_FILTERS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className="filter-pill"
+                  data-active={filter === option.value}
+                  aria-pressed={filter === option.value}
+                  onClick={() => setFilter(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <span className="view-header-spacer" />
+            <input
+              className="input view-search"
+              type="search"
+              data-view-search
+              aria-label="Search workers"
+              placeholder="Search workers…"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
           </div>
-          <span className="view-header-spacer" />
-          <input
-            className="input view-search"
-            type="search"
-            data-view-search
-            aria-label="Search workers"
-            placeholder="Search workers…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </div>
+        ) : null}
 
         {workers.length === 0 ? (
           <div className="pane-empty">
             <span className="pane-empty-title">No Workers enrolled</span>
-            <span>Pair a host with the code above, then start its Worker daemon.</span>
+            {canManage && <span>Pair a host, then start its Worker daemon.</span>}
           </div>
         ) : visible.length === 0 ? (
           <div className="pane-empty">
@@ -140,19 +150,26 @@ export function WorkersView(props: WorkersViewProps) {
             </button>
           </div>
         ) : (
-          <div className="worker-card-list">
-            {visible.map((worker) => (
-              <WorkerCard
-                key={worker.workerId}
-                worker={worker}
-                onApproveWorker={onApproveWorker}
-                onRotateWorker={onRotateWorker}
-                onRevokeWorker={onRevokeWorker}
-                onUpdateWorker={onUpdateWorker}
-                onOpenPairing={onOpenPairing}
-                onCopyText={onCopyText}
-              />
-            ))}
+          <div className="worker-equipment-list">
+            {visible.map((worker, index) => {
+              const claims = claimsByWorker.get(worker.workerId);
+              return (
+                <WorkerCard
+                  key={worker.workerId}
+                  worker={worker}
+                  defaultExpanded={index === 0}
+                  assignments={claims?.assignments ?? NO_TASKS}
+                  recentFinishes={claims?.finishes ?? NO_TASKS}
+                  canManage={canManage}
+                  onApproveWorker={onApproveWorker}
+                  onRotateWorker={onRotateWorker}
+                  onRevokeWorker={onRevokeWorker}
+                  onUpdateWorker={onUpdateWorker}
+                  onOpenPairing={onOpenPairing}
+                  onCopyText={onCopyText}
+                />
+              );
+            })}
           </div>
         )}
       </div>

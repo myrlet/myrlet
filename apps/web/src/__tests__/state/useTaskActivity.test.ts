@@ -13,9 +13,9 @@ import { useTaskActivity } from "../../state/useTaskActivity";
 
 function page(
   items: TaskActivityResponse["items"],
-  nextAfter: number | null = null,
+  nextSeq: number | null = null,
 ): TaskActivityResponse {
-  return { taskId: "t1", items, nextAfter, hasMore: nextAfter !== null };
+  return { taskId: "t1", items, nextSeq, truncated: nextSeq !== null };
 }
 
 afterEach(() => {

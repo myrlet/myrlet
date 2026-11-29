@@ -49,6 +49,16 @@ describe("Command Palette", () => {
     });
   });
 
+  it("omits Board layout commands in List mode", async () => {
+    await connectWorkspace();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+
+    const palette = within(await screen.findByRole("dialog", { name: /command palette/i }));
+    expect(palette.queryByRole("option", { name: /fit board to view/i })).toBeNull();
+    expect(palette.queryByRole("option", { name: /arrange board layout/i })).toBeNull();
+  });
+
   it("wraps Tab inside the palette panel so focus never escapes to the workspace", async () => {
     await connectWorkspace();
 

@@ -103,8 +103,8 @@ export function useTaskActivity({
             mode === "more" && current !== null && current.taskId === taskId
               ? mergeItems(current.items, page.items)
               : page.items,
-          nextAfter: page.nextAfter,
-          hasMore: page.hasMore,
+          nextAfter: page.nextSeq ?? null,
+          hasMore: page.truncated,
         }));
       } catch (loadError) {
         if (!mountedRef.current || tokenRef.current !== token) {

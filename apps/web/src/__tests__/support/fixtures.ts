@@ -46,7 +46,7 @@ export function taskSummary(
   };
 }
 
-/** One approved, enrolled Worker with a flat reported inventory. */
+/** One approved, enrolled Worker with a reported scheduling inventory. */
 export function workerRecord(overrides: Partial<WorkerRecord> = {}): WorkerRecord {
   return {
     workerId: "wkr_00000000000a",
@@ -56,9 +56,7 @@ export function workerRecord(overrides: Partial<WorkerRecord> = {}): WorkerRecor
     permissionTier: "worker",
     name: null,
     roles: [],
-    slots: 2,
-    capabilities: ["docker"],
-    executorKinds: ["claude"],
+    inventory: { slots: 2, capabilities: ["docker"], executorKinds: ["claude"] },
     unknownCapabilities: [],
     lastSeenAtMs: Date.now(),
     ...overrides,

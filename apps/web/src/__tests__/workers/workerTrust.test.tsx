@@ -1,7 +1,9 @@
 /**
- * Worker trust and attributes in the Web UI: a pending Worker cannot schedule, the
- * single Security & Trust policy toggles, and an Admin edits a Worker's display
- * name, roles, and permission tier through `PATCH /v1/workers/{id}`.
+ * Worker trust, attributes, and Slot occupancy in the Web UI: a pending Worker
+ * cannot schedule, the single Security & Trust policy toggles, an Admin edits a
+ * Worker's display name, roles, and permission tier through `PATCH /v1/workers/{id}`,
+ * and the summary drives Slot occupancy and capability disclosure from the flat
+ * `{ slots, capabilities, executorKinds }` inventory.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -9,7 +11,7 @@ import "@testing-library/jest-dom/vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { GlobalSnapshot, WorkerRecord } from "../../api/types";
+import type { GlobalSnapshot, SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { taskSummary } from "../support/fixtures";
 import { idleEventStream, jsonResponse, stubFetch } from "../support/hub";
 import {
@@ -28,23 +30,21 @@ function pendingWorker(): WorkerRecord {
     permissionTier: "worker",
     name: null,
     roles: [],
-    slots: 2,
-    capabilities: ["docker", "gpu"],
-    executorKinds: ["claude", "codex"],
+    inventory: { slots: 2, capabilities: ["docker", "gpu"], executorKinds: ["claude", "codex"] },
     unknownCapabilities: ["gpu"],
     lastSeenAtMs: Date.now(),
   };
 }
 
-function snapshot(workers: WorkerRecord[]): GlobalSnapshot {
+function snapshot(workers: WorkerRecord[], tasks: SnapshotTaskSummary[]): GlobalSnapshot {
   return {
     schemaVersion: "myrlet.snapshot/v1",
     generatedAtMs: 1,
     eventCursor: 1,
     tasksTruncated: false,
-    totalTasks: 1,
+    totalTasks: tasks.length,
     workers,
-    tasks: [taskSummary({ id: "t1", title: "Work", status: "queued" })],
+    tasks,
   };
 }
 
@@ -58,11 +58,13 @@ afterEach(resetWorkspaceTest);
 
 describe("Worker trust and attributes", () => {
   let worker: WorkerRecord;
+  let tasks: SnapshotTaskSummary[];
   let policies: { requireWorkerApproval: boolean };
   let calls: { method: string; path: string; body: unknown }[];
 
   beforeEach(() => {
     worker = pendingWorker();
+    tasks = [taskSummary({ id: "t1", title: "Work", status: "queued" })];
     policies = { requireWorkerApproval: true };
     calls = [];
     stubFetch((url, init) => {
@@ -71,7 +73,7 @@ describe("Worker trust and attributes", () => {
       const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
       calls.push({ method, path, body });
       if (path.startsWith("/v1/events")) return idleEventStream();
-      if (path.startsWith("/v1/snapshot")) return jsonResponse(snapshot([worker]));
+      if (path.startsWith("/v1/snapshot")) return jsonResponse(snapshot([worker], tasks));
       if (path.startsWith("/v1/settings/security-trust")) {
         if (method === "PATCH") {
           policies = { ...policies, ...body };
@@ -99,6 +101,30 @@ describe("Worker trust and attributes", () => {
       }
       return jsonResponse({ error: "NotFound", message: "Not found." }, 404);
     });
+  });
+
+  it("renders a revoked Worker with a re-pair path but no attribute controls", async () => {
+    worker = { ...worker, online: false, revoked: true, approval: "revoked" };
+    await connectWorkspace();
+    const drawer = within(await openWorkers());
+
+    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
+    expect(await drawer.findByText("revoked")).toBeInTheDocument();
+    // A revoked Worker can be paired again, but its attributes are no longer editable.
+    expect(drawer.getByRole("button", { name: /^pair again$/i })).toBeInTheDocument();
+    expect(drawer.queryByRole("button", { name: /edit attributes/i })).toBeNull();
+  });
+
+  it("shows a short identity and reveals the full copyable ID in Details", async () => {
+    await connectWorkspace();
+    const drawer = within(await openWorkers());
+    const summary = drawer.getByRole("button", { name: /^Worker 0000a —/i });
+    // The short ID suffix names the summary; the full ID stays in Details.
+    expect(summary).toHaveTextContent(worker.workerId.slice(-5));
+    expect(summary).not.toHaveTextContent(worker.workerId);
+    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
+    expect(drawer.getByText(worker.workerId)).toBeVisible();
+    expect(drawer.getByRole("button", { name: "Copy Worker ID" })).toBeVisible();
   });
 
   it("shows a pending Worker as awaiting approval and approves it", async () => {
@@ -141,6 +167,57 @@ describe("Worker trust and attributes", () => {
     expect(card?.textContent ?? "").toMatch(/default/);
   });
 
+  it("matches Tasks to Slot ordinals and keeps extra capabilities behind a disclosure", async () => {
+    worker = {
+      ...pendingWorker(),
+      approval: "approved",
+      inventory: {
+        slots: 4,
+        capabilities: ["Git", "Docker", "Browser", "GPU", "Shell", "Network"],
+        executorKinds: ["claude"],
+      },
+      unknownCapabilities: [],
+    };
+    tasks = [
+      taskSummary({
+        id: "validate",
+        title: "Verify bundle",
+        status: "dispatched",
+        claimedWorkerId: worker.workerId,
+        slotId: "slot-2",
+        executorKind: "claude",
+      }),
+    ];
+    await connectWorkspace();
+    const panel = within(await openWorkers());
+    // Open the first Worker's runtime so its Slot assignments render.
+    fireEvent.click(panel.getByRole("button", { name: /worker 0000a/i }));
+    const row = (await panel.findByText("Verify bundle", { exact: true })).closest("li");
+    // The Task's claim lands on the Slot named by its `slotId`, numbered by ordinal.
+    expect(row).toHaveTextContent("02");
+    expect(row).toHaveTextContent("Assigned");
+    expect(row).toHaveTextContent("Claude Code");
+    expect(row).not.toHaveTextContent("slot-2");
+    // The capability disclosure is collapsed after opening the runtime; reopen it.
+    fireEvent.click(panel.getByRole("button", { name: /worker 0000a/i }));
+    const labels = within(panel.getByRole("list", { name: "Reported capabilities" }));
+    expect(labels.getAllByRole("listitem")).toHaveLength(4);
+    fireEvent.click(panel.getByRole("button", { name: "+2 more" }));
+    expect(labels.getAllByRole("listitem")).toHaveLength(6);
+    fireEvent.click(panel.getByRole("button", { name: "Show less" }));
+    expect(labels.getAllByRole("listitem")).toHaveLength(4);
+  });
+
+  it("marks an unreported inventory instead of inventing Slots or executors", async () => {
+    worker = { ...pendingWorker(), inventory: null, unknownCapabilities: [] };
+    await connectWorkspace();
+    const drawer = await openWorkers();
+    const card = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
+    expect(card?.querySelector('[data-inventory="slots"]')?.textContent).toMatch(/not reported/i);
+    expect(card?.textContent ?? "").toMatch(/Inventory not reported/);
+    expect(card?.textContent ?? "").not.toMatch(/never claims/);
+  });
+
   it("edits a Worker's name, roles, and permission tier through PATCH", async () => {
     worker = { ...pendingWorker(), approval: "approved" };
     await connectWorkspace();
@@ -172,6 +249,8 @@ describe("Worker trust and attributes", () => {
     await waitFor(() =>
       expect(within(drawer).getByText("Builder One")).toBeInTheDocument(),
     );
+    // No configuration review or apply path survives the new contract.
+    expect(calls.some((call) => call.path.endsWith("/config/apply"))).toBe(false);
   });
 
   it("toggles the one Security & Trust policy", async () => {

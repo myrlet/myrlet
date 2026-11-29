@@ -101,6 +101,17 @@
   .result-reader-body {
     padding: 14px 16px 20px;
   }
+
+  /* Icon-only copy leaves the title its room; the label stays the button's
+     accessible name. */
+  .result-reader-copy-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

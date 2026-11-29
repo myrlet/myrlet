@@ -86,9 +86,7 @@ function workerRecord(): WorkerRecord {
     permissionTier: "worker",
     name: null,
     roles: [],
-    slots: 2,
-    capabilities: ["docker"],
-    executorKinds: ["claude"],
+    inventory: { slots: 2, capabilities: ["docker"], executorKinds: ["claude"] },
     unknownCapabilities: [],
     lastSeenAtMs: Date.now(),
   };
@@ -212,7 +210,7 @@ beforeEach(() => {
     }
     const [pathname] = path.split("?");
     if (/^\/v1\/tasks\/[^/]+\/activity$/.test(pathname)) {
-      return jsonResponse({ taskId: "t1", items: [], nextAfter: null, hasMore: false });
+      return jsonResponse({ taskId: "t1", items: [], nextSeq: null, truncated: false });
     }
     const match = /^\/v1\/tasks\/([^/]+)(\/tree)?$/.exec(pathname);
     const id = match === null ? "t1" : decodeURIComponent(match[1]);

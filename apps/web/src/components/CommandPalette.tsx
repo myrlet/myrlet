@@ -50,6 +50,7 @@ const GROUP_ORDER: readonly CommandGroup[] = ["Tasks", "Views", "Appearance", "A
 
 export interface CommandPaletteProps {
   readonly open: boolean;
+  readonly mode: WorkspaceMode;
   readonly tasks: readonly SnapshotTaskSummary[];
   readonly selectedTask: TaskRecord | null;
   readonly theme: Theme;
@@ -66,6 +67,7 @@ export interface CommandPaletteProps {
 export function CommandPalette(props: CommandPaletteProps) {
   const {
     open,
+    mode,
     tasks,
     selectedTask,
     theme,
@@ -132,23 +134,28 @@ export function CommandPalette(props: CommandPaletteProps) {
         keywords: "inspector detail panel toggle",
         run: onToggleInspector,
       },
-      {
-        id: "action:fit-board",
-        group: "Actions",
-        label: "Fit Board to view",
-        hint: "F",
-        keywords: "fit board zoom frame atlas",
-        run: onFitBoard,
-      },
-      {
-        id: "action:arrange-board",
-        group: "Actions",
-        label: "Arrange Board layout",
-        hint: "layout",
-        keywords: "arrange board layout reorganize atlas",
-        run: onArrangeBoard,
-      },
     ];
+
+    if (mode === "board") {
+      actionCommands.push(
+        {
+          id: "action:fit-board",
+          group: "Actions",
+          label: "Fit Board to view",
+          hint: "F",
+          keywords: "fit board zoom frame atlas",
+          run: onFitBoard,
+        },
+        {
+          id: "action:arrange-board",
+          group: "Actions",
+          label: "Arrange Board layout",
+          hint: "layout",
+          keywords: "arrange board layout reorganize atlas",
+          run: onArrangeBoard,
+        },
+      );
+    }
 
     const themeCommands: Command[] = THEME_OPTIONS.map((option) => ({
       id: `theme:${option.theme}`,
@@ -162,6 +169,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     return [...taskCommands, ...viewCommands, ...actionCommands, ...themeCommands];
   }, [
     tasks,
+    mode,
     theme,
     selectedTask,
     onSelectTask,

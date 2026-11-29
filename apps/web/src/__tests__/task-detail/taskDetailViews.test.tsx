@@ -36,7 +36,7 @@ function progress(overrides: Partial<ProgressView> = {}): ProgressView {
     text: "Halfway through the build.",
     observedAtMs: 1_700_000_000_100,
     receivedAtMs: 1_700_000_000_120,
-    firstAcceptedAtMs: 1_700_000_000_050,
+    firstReceivedAtMs: 1_700_000_000_050,
     ...overrides,
   };
 }

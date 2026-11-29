@@ -163,8 +163,8 @@ export function ClaimRunTabView({ task }: ClaimRunViewProps) {
           <div className="progress-block">
             <p className="progress-block-text">{progress.text}</p>
             <div className="progress-block-meta">
-              <span title={formatTimestamp(progress.firstAcceptedAtMs)}>
-                Execution started: {formatRelativeTime(progress.firstAcceptedAtMs)}
+              <span title={formatTimestamp(progress.firstReceivedAtMs)}>
+                Execution started: {formatRelativeTime(progress.firstReceivedAtMs)}
               </span>
               <span title={formatTimestamp(progress.receivedAtMs)}>
                 Last updated: {formatRelativeTime(progress.receivedAtMs)}

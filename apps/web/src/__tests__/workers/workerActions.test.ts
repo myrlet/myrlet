@@ -22,8 +22,18 @@ import {
   workerMatchesQuery,
   workerState,
 } from "../../components/workers/workerFilters";
+import {
+  workerCapabilities,
+  workerExecutorKinds,
+  workerSlots,
+} from "../../model/workerInventory";
 
-function worker(overrides: Partial<WorkerRecord> = {}): WorkerRecord {
+function worker(
+  overrides: Partial<Omit<WorkerRecord, "inventory">> & {
+    inventory?: WorkerRecord["inventory"] | { slots?: number; capabilities?: string[]; executorKinds?: ("claude" | "codex" | "pi" | "process")[] };
+  } = {},
+): WorkerRecord {
+  const { inventory: inventoryOverride, ...rest } = overrides;
   return {
     workerId: "wkr_00000000000a",
     online: true,
@@ -32,12 +42,18 @@ function worker(overrides: Partial<WorkerRecord> = {}): WorkerRecord {
     permissionTier: "worker",
     name: null,
     roles: [],
-    slots: 2,
-    capabilities: ["docker"],
-    executorKinds: ["claude", "codex"],
+    inventory:
+      inventoryOverride === null
+        ? null
+        : {
+            slots: 2,
+            capabilities: ["docker"],
+            executorKinds: ["claude", "codex"],
+            ...inventoryOverride,
+          },
     unknownCapabilities: [],
     lastSeenAtMs: 1_700_000_000_000,
-    ...overrides,
+    ...rest,
   };
 }
 
@@ -56,15 +72,16 @@ describe("worker inventory predicates", () => {
     expect(workerState(worker({ online: false, revoked: true }))).toBe("revoked");
   });
 
-  it("counts revoked Workers as registered but neither online, offline, nor pending", () => {
+  it("counts each Worker in exactly one status total", () => {
     const counts = workerCounts([
-      worker({ workerId: "w1", slots: 4 }),
-      worker({ workerId: "w2", online: false, slots: 2 }),
-      worker({ workerId: "w3", revoked: true, slots: 8 }),
-      worker({ workerId: "w4", approval: "pending", slots: 0 }),
+      worker({ workerId: "w1", inventory: { slots: 4 } }),
+      worker({ workerId: "w2", online: false, inventory: { slots: 2 } }),
+      worker({ workerId: "w3", revoked: true, inventory: { slots: 8 } }),
+      worker({ workerId: "w4", approval: "pending", inventory: { slots: 0 } }),
     ]);
     expect(counts).toEqual({
       registered: 4,
+      revoked: 1,
       online: 1,
       offline: 1,
       pending: 1,
@@ -76,15 +93,24 @@ describe("worker inventory predicates", () => {
     const record = worker({
       name: "Builder One",
       roles: ["coding"],
-      capabilities: ["docker"],
+      inventory: { capabilities: ["docker"], executorKinds: ["claude"] },
       unknownCapabilities: ["gpu"],
-      executorKinds: ["claude"],
     });
     for (const query of ["00000000000a", "builder one", "coding", "docker", "gpu", "claude"]) {
       expect(workerMatchesQuery(record, query)).toBe(true);
     }
     expect(workerMatchesQuery(record, "windows")).toBe(false);
     expect(workerMatchesQuery(record, "")).toBe(true);
+  });
+
+  it("reads absent inventory as zero Slots and no executors, never a guess", () => {
+    const record = worker({ inventory: null, unknownCapabilities: [] });
+    expect(workerSlots(record)).toBe(0);
+    expect(workerCapabilities(record)).toEqual([]);
+    expect(workerExecutorKinds(record)).toEqual([]);
+    expect(workerCounts([record]).slots).toBe(0);
+    // An unreported inventory is still matchable by ID and attributes.
+    expect(workerMatchesQuery(record, "00000000000a")).toBe(true);
   });
 });
 

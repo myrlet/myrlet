@@ -9,6 +9,7 @@
  */
 
 import { shortId } from "../model/shortId";
+import { workerExecutorKinds, workerSlots } from "../model/workerInventory";
 import { isWorkerOnline, workerLabel } from "../model/workerPresence";
 import { ArrowUpRight, Server, X } from "lucide-react";
 
@@ -28,11 +29,13 @@ export interface WorkspaceInspectorProps {
 const ATTENTION_STATUSES: readonly TaskStatus[] = ["dispatched", "queued"];
 
 function workerInventoryLabel(worker: WorkerRecord): string {
-  if (worker.slots === 0) {
+  const slots = workerSlots(worker);
+  const executorKinds = workerExecutorKinds(worker);
+  if (slots === 0) {
     return "No Slots reported";
   }
-  const kinds = worker.executorKinds.length === 0 ? "no executors" : worker.executorKinds.join(", ");
-  return `${worker.slots} ${worker.slots === 1 ? "Slot" : "Slots"} · ${kinds}`;
+  const kinds = executorKinds.length === 0 ? "no executors" : executorKinds.join(", ");
+  return `${slots} ${slots === 1 ? "Slot" : "Slots"} · ${kinds}`;
 }
 
 function workerStateLabel(worker: WorkerRecord): string {
@@ -68,7 +71,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
   const registeredCount = workers.length;
   const onlineCount = workers.filter((worker) => isWorkerOnline(worker)).length;
   const offlineCount = registeredCount - onlineCount;
-  const slotTotal = workers.reduce((total, worker) => total + worker.slots, 0);
+  const slotTotal = workers.reduce((total, worker) => total + workerSlots(worker), 0);
 
   return (
     <aside
@@ -185,7 +188,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                       className="inspector-worker"
                       onClick={onOpenWorkers}
                       title={`Open Workers — ${worker.workerId}`}
-                      aria-label={`Worker ${workerLabel(worker)}, ${workerStateLabel(worker)}, ${worker.slots} Slots`}
+                      aria-label={`Worker ${workerLabel(worker)}, ${workerStateLabel(worker)}, ${workerSlots(worker)} Slots`}
                     >
                       <span
                         className="connection-dot"
@@ -204,7 +207,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                         className="inspector-worker-count tabular"
                         title="Reported Slots"
                       >
-                        {formatCount(worker.slots)}
+                        {formatCount(workerSlots(worker))}
                       </span>
                     </button>
                   </li>
