@@ -95,10 +95,8 @@ impl MyrletHome {
     layout! {
         /// `hub/`.
         hub_dir => "hub";
-        /// `hub/config.toml`.
-        hub_config => "hub"."config.toml";
-        /// `hub/credentials.json` (mode `0600`).
-        hub_credentials => "hub"."credentials.json";
+        /// `hub/hub.yaml`.
+        hub_config => "hub"."hub.yaml";
         /// `hub/hub.sqlite` (mode `0600`).
         hub_database => "hub"."hub.sqlite";
         /// `worker/`.

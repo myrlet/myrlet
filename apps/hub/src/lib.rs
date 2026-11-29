@@ -15,6 +15,7 @@ use myrlet_store::HubStore;
 use tokio::net::TcpListener;
 
 pub use config::HubConfig;
+use config::MAX_CONCURRENT_REQUESTS;
 pub use error::ConfigError;
 pub use http::build_router;
 pub use state::HubState;
@@ -32,8 +33,8 @@ pub enum HubError {
 
 /// Open the Hub store and serve until `SIGTERM` / `SIGINT` completes a bounded drain.
 pub async fn serve(config: HubConfig) -> Result<(), HubError> {
-    let hub_id = config::load_or_init_hub_id(&config.home)?;
     let store = HubStore::open(&config.home.hub_database())?;
+    let hub_id = store.hub_id().await?;
     let state = HubState::new(config.clone(), Arc::new(store), hub_id);
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(bind = %config.bind_addr, hub_id = %state.hub_id, "myrlet hub listening");
@@ -50,7 +51,7 @@ async fn shutdown_signal(state: HubState) {
     state.begin_shutdown();
     let timeout = Duration::from_millis(state.config.shutdown_timeout_ms);
     let deadline = tokio::time::Instant::now() + timeout;
-    while state.command_permits.available_permits() < state.config.max_concurrent_requests
+    while state.command_permits.available_permits() < MAX_CONCURRENT_REQUESTS
         && tokio::time::Instant::now() < deadline
     {
         tokio::time::sleep(Duration::from_millis(50)).await;

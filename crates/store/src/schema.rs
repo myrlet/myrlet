@@ -101,11 +101,12 @@ CREATE TABLE IF NOT EXISTS workers (
 CREATE TABLE IF NOT EXISTS hub_settings (
     singleton                     INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
     require_worker_approval       INTEGER NOT NULL,
-    require_configuration_apply   INTEGER NOT NULL
+    require_configuration_apply   INTEGER NOT NULL,
+    hub_id                        TEXT NOT NULL
 );
 
-INSERT OR IGNORE INTO hub_settings (singleton, require_worker_approval, require_configuration_apply)
-VALUES (1, 1, 1);
+INSERT OR IGNORE INTO hub_settings (singleton, require_worker_approval, require_configuration_apply, hub_id)
+VALUES (1, 1, 1, 'hub_' || lower(hex(randomblob(16))));
 
 CREATE TABLE IF NOT EXISTS enrollment_codes (
     code_sha256         TEXT PRIMARY KEY NOT NULL,

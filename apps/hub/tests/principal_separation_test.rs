@@ -16,7 +16,7 @@ fn claim_body(task_id: &str, epoch: u64) -> String {
 #[tokio::test]
 async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
     // Configure the Hub Admin token and a stored Worker credential to the same value.
-    let hub = start_with_config(10_000, |config| {
+    let hub = start_with_config(|config| {
         config.admin_token = COLLIDING_TOKEN.to_string();
     })
     .await;

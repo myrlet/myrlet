@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 
 #[tokio::test]
 async fn authentication_precedes_body_parsing_and_separates_principals() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let anonymous = hub
         .request("POST", "/v1/tasks", None, Some("k1"), Some("{nope"))
         .await;
@@ -69,7 +69,7 @@ async fn authentication_precedes_body_parsing_and_separates_principals() {
 
 #[tokio::test]
 async fn owner_tier_reads_globally_and_coordinates_but_cannot_administer() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential, _socket, _epoch) = hub.enrolled().await;
     assert_eq!(
         hub.patch_admin(
@@ -138,7 +138,7 @@ async fn owner_tier_reads_globally_and_coordinates_but_cannot_administer() {
 
 #[tokio::test]
 async fn submit_authorizes_ready_work_and_holds_blocked_work() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let root = json!({ "title": "Root", "prompt": "p" }).to_string();
     let created = hub.post_admin("/v1/tasks", Some("root"), Some(&root)).await;
     assert_eq!(created.0, 201, "{}", created.1);
@@ -171,7 +171,7 @@ async fn submit_authorizes_ready_work_and_holds_blocked_work() {
 
 #[tokio::test]
 async fn waking_a_worker_creates_no_delivery_and_a_claim_commits_one() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (_worker_id, credential, mut socket, epoch) = hub.enrolled().await;
 
     let definition = json!({ "title": "Wake", "prompt": "p" }).to_string();
@@ -222,7 +222,7 @@ async fn waking_a_worker_creates_no_delivery_and_a_claim_commits_one() {
 
 #[tokio::test]
 async fn a_stale_epoch_cannot_claim() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (_worker_id, credential, _socket, epoch) = hub.enrolled().await;
     let definition = json!({ "title": "Epoch", "prompt": "p" }).to_string();
     let created = hub
@@ -244,7 +244,7 @@ async fn a_stale_epoch_cannot_claim() {
 
 #[tokio::test]
 async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (_worker_id, credential, mut socket, epoch) = hub.enrolled().await;
     let (task_id, delivery_id) = hub.claim_one(&mut socket, &credential, epoch, "flow").await;
 
@@ -274,7 +274,7 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
 
 #[tokio::test]
 async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (_worker_id, credential, mut socket, epoch) = hub.enrolled().await;
     let (task_id, delivery_id) = hub
         .claim_one(&mut socket, &credential, epoch, "cancel")
@@ -310,7 +310,7 @@ async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
 
 #[tokio::test]
 async fn result_reconciles_latest_content_and_clears_when_absent() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (_worker_id, credential, mut socket, epoch) = hub.enrolled().await;
     let (task_id, delivery_id) = hub
         .claim_one(&mut socket, &credential, epoch, "result")
@@ -378,7 +378,7 @@ async fn result_reconciles_latest_content_and_clears_when_absent() {
 
 #[tokio::test]
 async fn a_delayed_old_epoch_result_cannot_overwrite_a_newer_value() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential, mut socket, epoch1) = hub.enrolled().await;
     let (task_id, delivery_id) = hub
         .claim_one(&mut socket, &credential, epoch1, "late")
@@ -413,7 +413,7 @@ async fn a_delayed_old_epoch_result_cannot_overwrite_a_newer_value() {
 
 #[tokio::test]
 async fn a_finished_prerequisite_releases_only_ready_dependents() {
-    let hub = start(10_000).await;
+    let hub = start().await;
 
     let root = json!({ "title": "Root", "prompt": "p" }).to_string();
     let root = hub.post_admin("/v1/tasks", Some("r"), Some(&root)).await;
@@ -449,7 +449,7 @@ async fn a_finished_prerequisite_releases_only_ready_dependents() {
 
 #[tokio::test]
 async fn dispatch_idempotency_replays_after_version_bump_and_rejects_cross_payload() {
-    let hub = start(10_000).await;
+    let hub = start().await;
 
     let definition = json!({ "title": "Idempotent", "prompt": "replay me" }).to_string();
     let created = hub
@@ -471,7 +471,7 @@ async fn dispatch_idempotency_replays_after_version_bump_and_rejects_cross_paylo
 
 #[tokio::test]
 async fn event_stream_backfills_streams_and_fails_closed_when_expired() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let definition = json!({ "title": "t", "prompt": "p" }).to_string();
     let created = hub
         .post_admin("/v1/tasks", Some("sse-1"), Some(&definition))
@@ -489,20 +489,13 @@ async fn event_stream_backfills_streams_and_fails_closed_when_expired() {
     let live = live.expect("a live frame");
     assert!(live["seq"].as_u64().unwrap() > backfilled["seq"].as_u64().unwrap());
 
-    let tiny = start(1).await;
-    for index in 0..3 {
-        let key = format!("tiny-{index}");
-        let created = tiny.post_admin("/v1/tasks", Some(&key), Some(&definition));
-        assert_eq!(created.await.0, 201);
-    }
-    let expired = tiny.get_admin("/v1/events?cursor=0").await;
-    assert_eq!(expired.0, 410);
-    assert_eq!(expired.1["error"], "CursorExpired");
+    // Cursor expiry needs a smaller retention window than the fixed 10,000; the store
+    // test `event_backfill_and_cursor_expiry` owns that path.
 }
 
 #[tokio::test]
 async fn rotation_and_revocation_fence_the_live_worker_session() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential, mut socket, _) = hub.enrolled().await;
 
     let path = format!("/v1/workers/{worker_id}/rotate");
@@ -529,7 +522,7 @@ async fn rotation_and_revocation_fence_the_live_worker_session() {
 
 #[tokio::test]
 async fn snapshot_and_task_list_stay_bounded_and_camel_case() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let definition = json!({ "title": "t", "prompt": "p" }).to_string();
     let created = hub
         .post_admin("/v1/tasks", Some("list-1"), Some(&definition))
@@ -548,19 +541,19 @@ async fn snapshot_and_task_list_stay_bounded_and_camel_case() {
 
 #[tokio::test]
 async fn embedded_ui_never_shadows_the_api_and_respects_the_toggle() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let unknown = hub.get_admin("/v1/does-not-exist").await;
     assert_eq!(unknown.0, 404, "{}", unknown.1);
     assert_eq!(unknown.1["error"], "NotFound");
 
-    let disabled = start_with_ui(10_000, false).await;
+    let disabled = start_with_ui(false).await;
     for path in ["/", "/tasks/task_1"] {
         let (status, body) = disabled.request("GET", path, None, None, None).await;
         assert_eq!(status, 404, "{path}: {body}");
         assert_eq!(body["error"], "NotFound", "{path}");
     }
 
-    let enabled = start_with_ui(10_000, true).await;
+    let enabled = start_with_ui(true).await;
     let response = reqwest::Client::new()
         .get(format!("{}/", enabled.base))
         .send()
@@ -583,7 +576,7 @@ async fn embedded_ui_never_shadows_the_api_and_respects_the_toggle() {
 
 #[tokio::test]
 async fn same_worker_recovers_claim_with_discarded_response() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker, cred, mut socket, epoch) = hub.enrolled().await;
     let task = hub
         .post_admin(
@@ -627,7 +620,7 @@ async fn same_worker_recovers_claim_with_discarded_response() {
 
 #[tokio::test]
 async fn wakeup_rotates_past_two_silent_workers() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let mut paired = [hub.pair().await, hub.pair().await, hub.pair().await];
     paired.sort();
     let mut connected = Vec::new();

@@ -15,6 +15,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::auth::require_worker;
+use crate::config::{HEARTBEAT_INTERVAL_MS, LEASE_TTL_MS};
 use crate::error::ApiError;
 use crate::state::{now_ms, HubState, LiveWorker, CONNECTION_QUEUE};
 use crate::wakeup::spawn_wakeup;
@@ -120,8 +121,8 @@ async fn run(state: HubState, worker_id: WorkerId, mut socket: WebSocket) {
         worker_id: worker_id.clone(),
         connection_id: connection_id.clone(),
         connection_epoch: epoch,
-        heartbeat_interval_ms: state.config.heartbeat_interval_ms,
-        lease_ttl_ms: state.config.lease_ttl_ms,
+        heartbeat_interval_ms: HEARTBEAT_INTERVAL_MS,
+        lease_ttl_ms: LEASE_TTL_MS,
     };
     let sent = send_frame(
         &mut socket,
@@ -155,7 +156,7 @@ async fn lease_loop(
     socket: &mut WebSocket,
     rx: &mut mpsc::Receiver<String>,
 ) {
-    let lease = Duration::from_millis(state.config.lease_ttl_ms.max(1));
+    let lease = Duration::from_millis(LEASE_TTL_MS);
     let mut deadline = tokio::time::Instant::now() + lease;
     loop {
         tokio::select! {

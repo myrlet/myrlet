@@ -10,6 +10,7 @@ use myrlet_protocol::{
 };
 
 use crate::auth;
+use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::{read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
@@ -25,8 +26,7 @@ pub async fn report_progress(
     let worker = auth::require_worker(&state, &headers).await?;
     let worker_id = worker.worker_id;
     run_bounded(state.clone(), async move {
-        let request: ProgressReportRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+        let request: ProgressReportRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let recorded = state
             .store
             .record_progress(worker_id, DeliveryId::new(delivery_id), request, now_ms())
@@ -48,8 +48,7 @@ pub async fn report_finish(
     let worker = auth::require_worker(&state, &headers).await?;
     let worker_id = worker.worker_id;
     run_bounded(state.clone(), async move {
-        let request: FinishReportRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+        let request: FinishReportRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let recorded = state
             .store
             .record_finish(worker_id, DeliveryId::new(delivery_id), request, now_ms())
@@ -72,8 +71,7 @@ pub async fn report_result(
     let worker = auth::require_worker(&state, &headers).await?;
     let worker_id = worker.worker_id;
     run_bounded(state.clone(), async move {
-        let request: ResultReportRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+        let request: ResultReportRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         if state.online_map().get(&worker_id) != Some(&request.epoch) {
             return Err(myrlet_store::StoreError::StaleDelivery.into());
         }

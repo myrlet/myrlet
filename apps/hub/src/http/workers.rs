@@ -12,6 +12,7 @@ use myrlet_protocol::{
 };
 
 use crate::auth;
+use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::{read_bounded_json, require_global_reader, run_bounded};
 use crate::state::{now_ms, HubState};
@@ -31,8 +32,7 @@ pub async fn health() -> Json<HealthResponse> {
 /// `POST /v1/pair`: redeem a one-time pairing code (unauthenticated but bounded).
 pub async fn pair_worker(State(state): State<HubState>, body: Body) -> Result<Response, ApiError> {
     run_bounded(state.clone(), async move {
-        let request: PairWorkerRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+        let request: PairWorkerRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (paired, event) = state
             .store
             .redeem_pairing_code(state.hub_id.clone(), request, now_ms())
@@ -51,8 +51,7 @@ pub async fn create_enrollment_code(
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: CreateEnrollmentCodeRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+        let request: CreateEnrollmentCodeRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let issued = state
             .store
             .create_enrollment_code(request.ttl_seconds, request.suggested_worker_id, now_ms())
@@ -103,8 +102,7 @@ pub async fn claim_task(
 ) -> Result<Response, ApiError> {
     let worker = auth::require_worker(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: ClaimTaskRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+        let request: ClaimTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (response, event) = state
             .store
             .claim_task(worker.worker_id, request, now_ms())
@@ -128,7 +126,7 @@ pub async fn update_permission_tier(
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
         let request: UpdateWorkerPermissionTierRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+            read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (response, event) = state
             .store
             .set_worker_permission_tier(WorkerId::new(worker_id), request.permission_tier, now_ms())
@@ -212,8 +210,7 @@ pub async fn apply_worker_config(
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: ApplyWorkerConfigRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+        let request: ApplyWorkerConfigRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (applied_revision, event) = state
             .store
             .apply_worker_config(WorkerId::new(worker_id), request.revision, now_ms())

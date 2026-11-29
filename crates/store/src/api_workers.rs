@@ -16,6 +16,11 @@ use crate::{
 };
 
 impl HubStore {
+    /// The Hub installation ID stored in the singleton `hub_settings` row.
+    pub async fn hub_id(&self) -> Result<String, StoreError> {
+        self.db.call(|conn| settings::load_hub_id(conn)).await
+    }
+
     /// The two Hub-wide Security & Trust policies.
     pub async fn load_settings(&self) -> Result<SecurityTrustSettings, StoreError> {
         self.db.call(|conn| settings::load_settings(conn)).await

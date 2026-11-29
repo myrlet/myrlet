@@ -14,6 +14,7 @@ use myrlet_protocol::{
 };
 
 use crate::auth::{authenticate, require_global_reader};
+use crate::config::{MAX_BODY_BYTES, MAX_BUNDLE_BYTES};
 use crate::error::ApiError;
 use crate::http::{authorize_command, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
@@ -34,8 +35,7 @@ pub async fn create_task(
 ) -> Result<Response, ApiError> {
     let key = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let definition: TaskDefinition =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+        let definition: TaskDefinition = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (record, event, _) = state.store.create_task(key, definition, now_ms()).await?;
         state.publish_event(event);
         let eligible = record.status == TaskStatus::Queued;
@@ -58,8 +58,7 @@ pub async fn import_bundle(
 ) -> Result<Response, ApiError> {
     let key = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: TaskBundleImportRequest =
-            read_bounded_json(body, state.config.max_bundle_bytes).await?;
+        let request: TaskBundleImportRequest = read_bounded_json(body, MAX_BUNDLE_BYTES).await?;
         let (response, events, _) = state.store.import_bundle(key, request, now_ms()).await?;
         for event in events {
             state.publish_event(Some(event));
@@ -188,8 +187,7 @@ pub async fn update_task(
 ) -> Result<Response, ApiError> {
     let key = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: UpdateTaskRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+        let request: UpdateTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let updated = state
             .store
             .update_task(key, TaskId::new(task_id), request, now_ms())
@@ -212,8 +210,7 @@ pub async fn cancel_task(
 ) -> Result<Response, ApiError> {
     let key = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: CancelTaskRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+        let request: CancelTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let cancelled = state
             .store
             .cancel_task(key, TaskId::new(task_id), request, now_ms());
@@ -235,8 +232,7 @@ pub async fn finish_task(
 ) -> Result<Response, ApiError> {
     let key = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: FinishTaskRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
+        let request: FinishTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let finished =
             state
                 .store
