@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use myrlet_protocol::paths::MyrletHome;
-use myrlet_protocol::WorkerId;
+use myrlet_protocol::{InstanceLock, WorkerId};
 use myrlet_worker::process_group::CANCEL_ACK_BOUND;
 use myrlet_worker_daemon::credentials::{self, WorkerCredentials};
 use myrlet_worker_daemon::{tls, wait_for_shutdown_signal, WorkerConfig, WorkerRuntime};
@@ -90,6 +90,8 @@ fn check_config() -> Result<(), String> {
 fn pair(options: &[String]) -> Result<(), String> {
     let code = option(options, "--code").ok_or("pair requires --code")?;
     let home = owned(MyrletHome::resolve(None))?;
+    // Fail closed while a Worker owns this MYRLET_HOME; never write its credential.
+    let _lock = owned(InstanceLock::acquire(&home.worker_lock()))?;
     let hub_url = match option(options, "--hub-url") {
         Some(url) => url,
         None => owned(WorkerConfig::load(&home.worker_config()))?.hub_url,

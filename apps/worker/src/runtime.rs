@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use myrlet_protocol::inventory::WorkerInventory;
 use myrlet_protocol::paths::{ensure_private_dir, MyrletHome, PathError};
-use myrlet_protocol::{ClaimTaskRequest, DeliveryId, ExecutorId, SlotId, WorkerId};
+use myrlet_protocol::{ClaimTaskRequest, DeliveryId, ExecutorId, InstanceLock, SlotId, WorkerId};
 use myrlet_worker::{ExecutorAdapter, HandlingEnded, LocalRegistry, RegistryError};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{watch, Notify};
@@ -87,6 +87,8 @@ impl ClaimAdapters {
 
 pub(super) struct RuntimeCore {
     pub(super) home: MyrletHome,
+    /// Held for the runtime's lifetime so a second Worker on this `MYRLET_HOME` fails closed.
+    pub(super) _lock: InstanceLock,
     pub(super) state: RwLock<RuntimeState>,
     pub(super) creds: WorkerCredentials,
     pub(super) registry: Arc<LocalRegistry>,
@@ -123,6 +125,8 @@ impl WorkerRuntime {
         config: WorkerConfig,
         credentials: WorkerCredentials,
     ) -> Result<Self, RuntimeError> {
+        // The lock precedes every other Worker path: directories, registry, and socket.
+        let lock = InstanceLock::acquire(&home.worker_lock())?;
         ensure_home(&home)?;
         let registry = LocalRegistry::open(home.worker_state_dir())?;
         let revision = registry.load_or_bump_inventory_revision(&config.inventory_fingerprint())?;
@@ -139,6 +143,7 @@ impl WorkerRuntime {
         Ok(Self {
             core: Arc::new(RuntimeCore {
                 home,
+                _lock: lock,
                 state: RwLock::new(RuntimeState {
                     config,
                     inventory,
@@ -305,6 +310,8 @@ impl RuntimeCore {
 pub enum RuntimeError {
     #[error(transparent)]
     Path(#[from] PathError),
+    #[error(transparent)]
+    Lock(#[from] myrlet_protocol::LockError),
     #[error(transparent)]
     Registry(#[from] RegistryError),
     #[error(transparent)]

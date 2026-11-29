@@ -13,6 +13,7 @@ use myrlet_worker_daemon::credentials::{load_credentials, save_credentials};
 use myrlet_worker_daemon::reporting::{HubReporter, ReportError};
 use myrlet_worker_daemon::tls::{build_http_client, build_tls_config, hub_ws_url};
 use myrlet_worker_daemon::WorkerConfig;
+use myrlet_worker_daemon::WorkerRuntime;
 use support::{Report, CREDENTIAL};
 
 const VALID_YAML: &str = r#"
@@ -135,6 +136,44 @@ fn tls_verification_is_always_on() {
         "wss://hub.example:4140/v1/workers/connect"
     );
     assert!(hub_ws_url("ftp://hub.example").is_err());
+}
+
+#[tokio::test]
+async fn a_second_runtime_on_the_same_home_fails_closed_naming_the_holder() {
+    let (_directory, home) = temp_home();
+    std::fs::write(
+        home.worker_config(),
+        support::process_yaml("http://127.0.0.1:4140", &[("exec-noop", "true")]),
+    )
+    .expect("write config");
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+
+    let first = WorkerRuntime::new(home.clone(), config.clone(), support::credentials())
+        .expect("first runtime holds the lock");
+    let lock = home.worker_lock();
+    assert_eq!(
+        std::fs::read_to_string(&lock)
+            .expect("lock file is readable")
+            .trim(),
+        std::process::id().to_string()
+    );
+
+    match WorkerRuntime::new(home.clone(), config.clone(), support::credentials()) {
+        Err(myrlet_worker_daemon::RuntimeError::Lock(myrlet_protocol::LockError::HeldBy {
+            path,
+            pid,
+        })) => {
+            assert_eq!(path, lock);
+            assert_eq!(pid, std::process::id(), "the holder PID is named");
+        }
+        Err(other) => panic!("unexpected error: {other}"),
+        Ok(_) => panic!("a second Worker must not share this MYRLET_HOME"),
+    }
+
+    // Releasing the first runtime frees the kernel lock for the next process.
+    drop(first);
+    WorkerRuntime::new(home, config, support::credentials()).expect("lock is free again");
 }
 
 #[tokio::test]

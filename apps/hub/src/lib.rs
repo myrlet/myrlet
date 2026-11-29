@@ -26,13 +26,17 @@ pub enum HubError {
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error(transparent)]
+    Lock(#[from] myrlet_protocol::LockError),
+    #[error(transparent)]
     Store(#[from] myrlet_store::StoreError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
 
-/// Open the Hub store and serve until `SIGTERM` / `SIGINT` completes a bounded drain.
+/// Take the single-instance lock, then open the Hub store and serve until
+/// `SIGTERM` / `SIGINT` completes a bounded drain.
 pub async fn serve(config: HubConfig) -> Result<(), HubError> {
+    let _lock = myrlet_protocol::InstanceLock::acquire(&config.home.hub_lock())?;
     let store = HubStore::open(&config.home.hub_database())?;
     let hub_id = store.hub_id().await?;
     let state = HubState::new(config.clone(), Arc::new(store), hub_id);
