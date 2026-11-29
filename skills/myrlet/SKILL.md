@@ -77,6 +77,7 @@ To automate approval for a trusted fleet, an Admin may change the Hub policies; 
 ```bash
 myrlet --json policy show
 myrlet --json policy set --auto-approve true     # approve every later Pair
+myrlet --json policy set --auto-apply true       # apply every later changed report
 ```
 
 ## Change Pending Work and Cancel

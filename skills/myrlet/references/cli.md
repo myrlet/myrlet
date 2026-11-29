@@ -29,7 +29,7 @@ Executable: `myrlet`.
 | `myrlet [--json] workers config apply <id> --config-sha256 <hash>` | Admin | Apply the Reported Config when its hash matches; a mismatch returns `409 InvalidTransition` |
 | `myrlet [--json] workers permission set <id> --tier worker\|owner` | Admin | Set the server-stored permission tier; never creates a credential or Agent identity |
 | `myrlet [--json] policy show` | Owner or Admin | Read the Worker trust policies |
-| `myrlet [--json] policy set [--auto-approve <bool>]` | Admin | Enable/disable automatic approval |
+| `myrlet [--json] policy set [--auto-approve <bool>] [--auto-apply <bool>]` | Admin | Enable/disable automatic Worker approval or configuration apply |
 
 `--json` may appear before or after the subcommand. Diagnostics write to `stderr`; structured output writes to `stdout`.
 
