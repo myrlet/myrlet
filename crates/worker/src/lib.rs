@@ -1,5 +1,6 @@
 //! Worker local Delivery registry, Progress file watch, and thin Harness adapters.
 
+pub mod activity;
 pub mod adapter;
 pub mod process_group;
 pub mod progress_watch;
