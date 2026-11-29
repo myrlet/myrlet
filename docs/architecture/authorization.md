@@ -35,7 +35,7 @@ Rules:
 ### Worker — execution
 
 A `worker` principal may:
-- Read a Task it claimed (`claimedWorkerId` matches its authenticated `workerId`), including that Task's execution context, latest Progress, Result, and activity.
+- Read a Task it claimed (`claimedWorkerId` matches its authenticated `workerId`), including that Task's execution context, latest Progress, Result, Activity, and run record.
 - Read the direct related-Task summaries defined below.
 - Claim eligible Tasks and report Progress, Result, Finish, and Activity for Tasks it claimed.
 - Respond to cancellation for its own Tasks through the Worker protocol.
@@ -45,7 +45,7 @@ It may not list or inspect unrelated Tasks, read global events or other Workers,
 ### Owner — global Task reads, coordination subject to ownership
 
 An `owner` principal includes all Worker permissions and may:
-- Read all Tasks, Task relationships, blockers, claims, executions, Progress, Results, Summaries, and Tool Calls.
+- Read all Tasks, Task relationships, blockers, claims, executions, Progress, Results, Summaries, Activity, and run records.
 - Use Task coordination operations subject to **Task ownership**: create a Root Task; manage a Task it effectively owns or whose ancestor it effectively owns (edit, cancel, coordination-finish, create children); take ownership via `POST /v1/tasks/{id}/owner`.
 - Read all Worker operational status and scheduling-relevant inventory, including connectivity, health/availability, Slots, capabilities, Executors, and advisory capacity.
 - Read internal Agent runtime state when it is reported by the Worker.
@@ -85,11 +85,11 @@ A `worker` principal may read:
 - Its claimed Task in full.
 - One-hop related Tasks: the direct parent, direct children, direct declared dependencies, and direct dependents (Tasks that declare the claimed Task as a dependency). Dependencies remain subject to the sibling-only rule in the Task Model.
 
-Related Tasks are returned as a limited coordination summary: identifiers, title, status, hierarchy/dependency relationships, and blocker information. Related-task access does not expose the related Task's prompt, input, expected output, external references, arbitrary metadata, claim details, Progress, Result, Summary, or Tool Calls. Visibility does not recursively expand from a related Task to its other relatives or subtree.
+Related Tasks are returned as a limited coordination summary: identifiers, title, status, hierarchy/dependency relationships, and blocker information. Related-task access does not expose the related Task's prompt, input, expected output, external references, arbitrary metadata, claim details, Progress, Result, Summary, run record, or Activity. Visibility does not recursively expand from a related Task to its other relatives or subtree.
 
 A claim in any state, including `finished` and `cancelled`, keeps its Task readable by the claiming Worker. The one-hop page is bounded to `200` summaries ordered by `(createdAtMs, id)`; the read reports `relatedTruncated: true` when a Task has more direct relatives than that, and never silently shortens the response.
 
-Owner and Admin may read all Task records and their full supported coordination/execution data, including Tool Calls and Summaries. Owner and Admin global reads do not imply access to Worker-local files, environment variables, Harness Provider Credentials, or other local secrets.
+Owner and Admin may read all Task records and their full supported coordination/execution data, including Activity, Summaries, and run records. Captured Activity may contain secrets; it follows the Task's read scope and is not redacted (see [Security — Non-Invasive Harness boundary](security.md#non-invasive-harness-boundary-explicitly-no-sandbox)). Owner and Admin global reads do not imply access to Worker-local files, environment variables, Harness Provider Credentials, or other local secrets.
 
 ## Worker and Agent Observability
 

@@ -39,7 +39,7 @@ Coding agents can already decide when to split a task, ask for a second opinion,
 
 Suppose Codex has prepared a patch on your Mac and decides that a change to authentication deserves a second review. It can use `myrlet` to send a Linux worker a task naming the repository, base and head commits, and the question it wants Claude Code to investigate. The operator gives that worker read access to the repository and a writable directory for progress. The reviewer uses its own tools and session. Codex can read the reported findings and decide whether to revise the patch.
 
-The commit references matter. Each harness owns its workspace and conversation. The task supplies the context the next agent needs. A thin adapter starts or cancels the harness, which keeps its existing configuration, credentials, and skills. A harness can optionally write a small JSON progress file for the worker to relay; the worker also reads the harness's own structured stdout to show its Tool Calls and Summary.
+The commit references matter. Each harness owns its workspace and conversation. The task supplies the context the next agent needs. A thin adapter starts or cancels the harness, which keeps its existing configuration, credentials, and skills. A harness can optionally write a small JSON progress file for the worker to relay; the worker also reads the harness's own structured stdout to show its activity timeline, run record, and Summary.
 
 ### Give each worker the access its work requires
 
@@ -51,7 +51,7 @@ Slots advertise where work can run. The OS or container enforces access. Keep th
 
 1. **Submit a task.** A human or owner agent submits a task, which authorizes it. One Hub keeps the task tree, dependencies, and worker inventory in SQLite. A task whose prerequisites have not finished stays `held` and reports which ones block it.
 2. **A worker claims it.** A ready (`queued`) task waits for an eligible worker. The Hub wakes one eligible worker; the worker chooses a free slot and explicitly claims the task. Workers connect outbound to the Hub over WSS with TLS verification for remote deployments.
-3. **Observe the handoff.** Before starting a harness, the worker records the task ID so a replay cannot start it twice. It relays optional Progress, the latest Markdown Result, and the harness's own structured stdout as Tool Calls and a Summary, and reports when handling ends. Read the stored Result with `myrlet tasks show <id>`. A disconnected worker may still be executing. A `finished` task tells its owner when to inspect the work and decide what comes next.
+3. **Observe the handoff.** Before starting a harness, the worker records the task ID so a replay cannot start it twice. It relays optional Progress, the latest Markdown Result, and the harness's own structured stdout as an activity timeline, a run record, and a Summary, and reports when handling ends. Read the stored Result with `myrlet tasks show <id>`. A disconnected worker may still be executing. A `finished` task tells its owner when to inspect the work and decide what comes next.
 
 ## Quick Start
 

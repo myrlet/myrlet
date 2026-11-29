@@ -25,14 +25,106 @@ The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `tas
 
 ## Activity Capture
 
-Myrlet reads a Harness's own structured stdout to show what it did. This is a read of the Harness's native output, not an injection.
+Myrlet shows what a Harness did by reading the Harness's own structured stdout. This is a read of native output, not an injection: there are no hooks, plugins, MCP servers, file injection, or extra LLM call.
 
-- **Launch flags**: claude `-p --output-format stream-json --verbose`; codex `exec --json`; pi `-p --mode json`. stdin is `/dev/null` (in local captures codex errors and pi hangs otherwise). The Process executor is unchanged.
-- **Files, not pipes**: stdout is written to `events.jsonl` and stderr to `stderr.log` in the Task directory, so a Worker crash never breaks the Harness.
-- **Parsing**: The Worker tails `events.jsonl` (offset persisted in `task.json`, resumed after restart) and maps each Harness's events into `ToolCall { name, input, output, isError }` and `Summary { text }`. Capture is best-effort for display: no timestamps are recorded, start/end pairing is not strict, and unparsable lines are skipped. Sources: claude pairs `tool_use` and `tool_result` blocks and takes the final `result` event as the Summary; codex uses `item.started` / `item.completed` and the last `agent_message`; pi uses `tool_execution_start` / `tool_execution_end` and the last assistant message.
-- **Upload**: append-only with a Worker-assigned `seq` via `POST /v1/worker/tasks/{taskId}/activity` (`{ toolCalls: [...], harnessSummary? }`), idempotent by `(taskId, seq)`. The Worker uploads the Harness Summary as `harnessSummary` with the final flush and posts Finish after it.
-- **Rules**: a Summary never replaces a Result (clients show the Result, else the Summary). Activity never changes Task status and is not a verdict.
+### Launch and Isolation
+
+There is exactly one permission mode, and it is unrestricted. Myrlet launches each supported Harness with its approvals and sandbox bypassed, because isolation comes from the VM or container the Worker runs in, not from the adapter.
+
+| Harness | Launch command |
+| --- | --- |
+| Claude Code | `claude -p --output-format stream-json --verbose --dangerously-skip-permissions` (without `--include-partial-messages`) |
+| Codex | `codex exec --json --dangerously-bypass-approvals-and-sandbox` |
+| Pi | `pi -p --mode json` |
+
+- **stdin is `/dev/null`**: codex errors and Pi hangs otherwise.
+- **Files, not pipes**: stdout goes to `events.jsonl` and stderr to `stderr.log` in the Task directory, so a Worker crash never breaks the Harness.
+- **Isolation is external**: the Harness can reach everything the Worker user can, so **a Worker MUST run in an isolated VM or container**. Myrlet provides no sandbox itself; that boundary is owned by [Security — Non-Invasive Harness boundary](security.md#non-invasive-harness-boundary-explicitly-no-sandbox).
+
+### Activity Model
+
+The claiming Worker reports one **run record** and one ordered **activity timeline** per Task:
+
+```text
+Task
+├── harnessSummary?                 // last assistant text; absent if none
+├── run?
+│   ├── executorKind                // claude | codex | pi
+│   ├── model?                      // read from the Harness output only; null when not emitted
+│   ├── sessionId?                  // Harness session/thread id, observational only
+│   ├── startedAtMs / endedAtMs     // Harness process spawn and exit, Worker clock
+│   └── usage? { inputTokens?, outputTokens?, cacheReadTokens?, cacheWriteTokens?, reasoningTokens? }
+├── activityCount
+└── activity[] ordered by seq
+    ├── seq 0 { kind: "prompt",   text }   // the exact startup prompt the Worker passed
+    ├── { kind: "message",  text }         // intermediate assistant text (the last one is also harnessSummary)
+    └── { kind: "toolCall", name, input, output?, isError?, status: running | completed | unknown }
+```
+
+- **`seq`** is assigned in order of first appearance. `seq 0` is always the exact startup prompt the Worker passed, so `message` and `toolCall` items interleave in one timeline in emission order.
+- **A `toolCall` is upserted by `(taskId, seq)`**: it is written as `running` at start and replaced at end. Any call still unpaired when handling ends becomes `unknown`.
+- **No per-event timestamps**: pairing is best-effort, and unparsable lines are skipped.
+- **File-modifying tools** (claude `Edit` / `Write` / `MultiEdit`, codex `file_change`, pi `edit` / `write`) keep only the file path(s) and the change kind in `input`, never content or diffs.
+- **`sessionId` is observational**: Myrlet never reuses it to resume a Task's Harness session.
+
+### Field Sources
+
+| Field | Claude Code | Codex | Pi |
+| --- | --- | --- | --- |
+| Tool start / end | `tool_use` / `tool_result` by `tool_use_id` | `item.started` / `item.completed` by `item.id` | `tool_execution_start` / `_end` by `toolCallId` |
+| name / input | `name` / `input` | `item.type` / `command` or `changes[].path` | `toolName` / `args` |
+| output / isError | `tool_result` text / `is_error` | `aggregated_output` / `exit_code != 0` | `result.content` text / `isError` |
+| message | assistant `text` blocks | `agent_message` | assistant `message_end` text |
+| harnessSummary | `result.result` | last `agent_message` | last assistant message |
+| model | `system/init.model` | not emitted → `null` | assistant `message.model` |
+| sessionId | `session_id` | `thread.started.thread_id` | `session.id` |
+| usage | `result.usage` (totals) | `turn.completed.usage` (totals) | sum of assistant `message.usage` |
+
+### Token Normalization
+
+- **`inputTokens`** always means non-cached input: Codex `input_tokens − cached_input_tokens`; Claude `input_tokens`; Pi `input`.
+- **`cacheReadTokens`**: Claude `cache_read_input_tokens`, Codex `cached_input_tokens`, Pi `cacheRead`.
+- **`cacheWriteTokens`**: Claude `cache_creation_input_tokens`, Codex `cache_write_input_tokens`, Pi `cacheWrite`.
+- **`reasoningTokens`**: Codex only.
+- Any value a Harness does not emit stays `null`.
+
+### Not Collected
+
+- thinking content;
+- streaming deltas (`stream_event`, `message_update`, `thinking_tokens`) and partial tool output;
+- diffs and file contents of edits;
+- Claude-only structured `tool_use_result`;
+- cost (unreliable across all three);
+- the Harness's self-reported success or failure as a field (it would be a verdict);
+- subagent events (top level only);
+- system prompts, hook, init, and `permission_denied` events;
+- stderr (kept only in the Worker-local `stderr.log`).
+
+### Upload and Reads
+
+- **Upload**: `POST /v1/worker/tasks/{taskId}/activity` with `{ run?, items: [{ seq, kind, … }], harnessSummary? }`. `items` are upserted by `(taskId, seq)`, and `run` fields are merged as they become known. The wire shapes live in [Hub API — Worker reporting](hub-api.md#worker-progress-result-finish-and-activity-reporting-http).
+- **Storage**: the Hub table `task_activity(task_id, seq, kind, name, input, output, is_error, status, text)` holds the timeline; the Task carries `harness_summary` and the run fields. See [Storage — Tables](storage.md#tables).
+- **No size limits** on activity for now.
+- **Reads**: Task detail adds `run`, `activityCount`, and `harnessSummary`; `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` is paginated by `seq`; the event is `task.activity`; the Snapshot carries only the count.
+
+### Process Executor
+
+The plain `process` Executor is kept for tests, demos (including the all-in-one image), and custom bridges. It is not a supported production Harness: it captures no activity and has no session.
+
+### Unchanged Rules
+
+- A Summary never replaces a Result (clients show the Result, else the Summary).
+- Activity never changes Task status and is **not** a verdict.
+- Finish is posted after the final activity flush.
+- There is no extra LLM call and no hooks, plugins, MCP servers, or file injection: reading the Harness's own stdout is non-invasive.
+
+### Accepted Limitations
+
+- **Session resume is not supported**: `sessionId` is captured but never reused to continue a Task's Harness session.
+- A Harness inherits the operator's global agent instructions and may spawn nested Harnesses, which are not captured.
+- Harnesses persist their own session files in the user's home.
+- Harness output still needs human review.
 
 ## Result, Progress, and Activity Convergence
 
-The claiming Worker is the single writer of Progress, Result, and activity. It serializes reconciliation per Task, rereads current local content on every attempt, and compares content hashes so equal values cause no write. The three streams are independent: updating one leaves the others untouched. The Hub write boundary validates Task ownership and the monotonic `observedAtMs` / `seq` stamps, which is the whole conflict story — there is no revision counter, history, multi-writer resolution, content CAS, or distinct missing/clear business state. The HTTP request/response shapes for these reports live in [Hub API](hub-api.md).
+The claiming Worker is the single writer of Progress, Result, and activity. It serializes reconciliation per Task, rereads current local content on every attempt, compares content hashes so identical Progress/Result values cause no write, and re-uploads an activity item only when its stored form changes. The three streams are independent: updating one leaves the others untouched. The Hub write boundary validates Task ownership, the monotonic `observedAtMs` stamp on Progress and Result, and the ordered `seq` of Activity items, which is the whole conflict story — there is no revision counter, history, multi-writer resolution, content CAS, or distinct missing/clear business state. Activity keeps no history: a `(taskId, seq)` row is replaced in place. The HTTP request/response shapes for these reports live in [Hub API](hub-api.md).

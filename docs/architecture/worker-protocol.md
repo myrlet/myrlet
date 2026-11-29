@@ -84,7 +84,7 @@ Hub commits the claim ─> replies ClaimTaskResponse
   └─> Worker: register taskId durably ─> Adapter.submit()
                  ├─ Watch local Progress file ─> HTTP POST /progress (first accepted ─> start evidence)
                  ├─ Poll local Markdown Result ─> HTTP POST /result (Option Some = set, None = clear)
-                 ├─ Tail Harness stdout ─> HTTP POST /activity (Tool Calls + Summary)
+                 ├─ Tail Harness stdout ─> HTTP POST /activity (run + Activity items + Summary)
                  └─ Observe end of Harness process group ─> HTTP POST /finish (Task ─> finished)
 ```
 
@@ -110,6 +110,6 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
 
 ## Worker Local State, Control Socket, and Shutdown
 
-- Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` (atomic per-Task JSON, loaded into an in-memory index) for task correlation, pending finish/cancel/result intent, and the last content hashes and activity offset reconciled with the Hub. There is no separate state, progress, results, or inventory directory. See [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
+- Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` (atomic per-Task JSON, loaded into an in-memory index) for task correlation, pending finish/cancel/result intent, and the last content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory. See [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
 - **Local control socket** (`worker/control.sock`, mode `0600`): the `myrlet done` and `myrlet result check/sync/status <task-id>` commands write one JSON request line here and read one `LocalReply`. Every such operation names its actual Task ID; the Worker resolves its own recorded paths and rejects an ID it never registered. A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot.
 - On `SIGTERM` / `SIGINT`, Worker closes WSS, stops admitting claims, drains active work up to `MYRLET_WORKER_SHUTDOWN_TIMEOUT_MS` (default 30 s per [Configuration — Overridable Defaults](configuration.md#overridable-defaults)), reaps owned Unix process groups where applicable, and exits without fabricating `finished` reports.

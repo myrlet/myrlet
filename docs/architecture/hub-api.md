@@ -47,11 +47,11 @@ The Admin token is a distinct principal. It is checked before the Worker verifie
 
 - Owner, Admin, and the claiming Worker receive the full `task` record, with `summary: null`.
 - A Worker reading a **directly related** Task receives `task: null` and the limited `summary` instead, with an empty `related` list.
-- `related` carries one-hop relatives as limited summaries (identifiers, `parentTaskId`, `depth`, `title`, `status`, `dependencies`, `blockedBy`) — never the prompt, input, expected output, external references, metadata, claim, Progress, Result, Summary, or Tool Calls.
+- `related` carries one-hop relatives as limited summaries (identifiers, `parentTaskId`, `depth`, `title`, `status`, `dependencies`, `blockedBy`) — never the prompt, input, expected output, external references, metadata, claim, Progress, Result, Summary, run record, or Activity.
 - `related` is bounded to `200` entries ordered by `(createdAtMs, id)`, read through the parent and reverse-dependency indexes. When a Task has more direct relatives than that page, `relatedTruncated` is `true`; the response is never silently short.
 - Visibility anchors on the Task's claim and never expands recursively from a related Task.
 
-The full Task record adds the activity fields `toolCallCount` and `harnessSummary`. It never carries Tool Call bodies; read those through `GET /v1/tasks/{id}/tool-calls`.
+The full Task record adds the run record (`executorKind`, `model`, `sessionId`, `startedAtMs`, `endedAtMs`, `usage`), `activityCount`, and `harnessSummary`. It never carries Activity item bodies; read those through `GET /v1/tasks/{id}/activity`. The model semantics are owned by [Harness integration — Activity capture](harness-integration.md#activity-capture).
 
 `GET /v1/tasks/{id}/tree` uses the same `related` / `relatedTruncated` page for a Worker anchor. Owner/Admin reads leave `related` empty because their global reads already expose every Task.
 
@@ -86,7 +86,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | `GET /v1/tasks/{id}` | Owner/Admin may read any Task in full. Worker may read its claimed Task in full, or a directly related Task as a limited summary. |
 | `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its claimed Task and returns only one-hop related-Task summaries. |
 | `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. |
-| `GET /v1/tasks/{id}/tool-calls?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated by `seq`. |
+| `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated Activity timeline ordered by `seq`. |
 | `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`). Worker credentials do not receive the global event stream. A Worker stream is revalidated against its original credential before it emits: once before replay, on each trust signal for its Worker, and on a 60-second safety tick that runs throughout the stream — replay included. Demotion, revocation, or rotation ends it without emitting a later protected event. Termination is not atomic: frames already written to the transport are delivered data, so the guarantee covers events not yet emitted. The revalidation rule is owned by [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). |
 | `GET /v1/workers` | Owner/Admin. Owner receives operational status, scheduling-relevant inventory, and `reportedConfigSha256` / `appliedConfigSha256`; Admin additionally receives administration-only fields. |
 | `GET /v1/workers/{id}` | Owner/Admin. Owner receives Worker status, the reported and applied configuration hashes, scheduling inventory and reported Agent runtime observations; Admin receives the full administrative view. |
@@ -127,7 +127,7 @@ This tier exposes the Task coordination operations already defined by the V1 Tas
 | `POST /v1/worker/tasks/{taskId}/result` | Reconcile the Task's latest Markdown Result, or clear it, for a Task claimed by this Worker. |
 | `GET /v1/worker/tasks/{taskId}/result` | Read the current Hub Result copy for this Worker's own Task (`result status` comparison; no write). |
 | `POST /v1/worker/tasks/{taskId}/finish` | Report Worker end of handling for a Task claimed by this Worker. |
-| `POST /v1/worker/tasks/{taskId}/activity` | Append Harness Tool Calls, and optionally the Summary, for a Task claimed by this Worker. |
+| `POST /v1/worker/tasks/{taskId}/activity` | Upload Harness Activity items, the optional run record, and the optional Summary for a Task claimed by this Worker. |
 
 The Admin principal is not accepted on Worker Control & Reporting routes.
 
@@ -158,7 +158,7 @@ Returns `{ appliedConfigSha256 }`; a hash mismatch returns `409 InvalidTransitio
 
 ## Worker Progress, Result, Finish, and Activity Reporting (HTTP)
 
-Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All require the Worker's bearer token matching the Task's `claimedWorkerId` plus the current `Myrlet-Connection-Id` token; a different or revoked credential returns `401` / `403`, and a superseded connection token returns `409 StaleWrite` (see [Worker protocol — Current Connection](worker-protocol.md#current-connection)). The Hub keeps **one latest value per Task** for each of Progress and Result; there is no history and no revision counter. Tool Calls are append-only per Task. The convergence rules are owned by [Harness integration — Result, Progress, and activity convergence](harness-integration.md#result-progress-and-activity-convergence).
+Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All require the Worker's bearer token matching the Task's `claimedWorkerId` plus the current `Myrlet-Connection-Id` token; a different or revoked credential returns `401` / `403`, and a superseded connection token returns `409 StaleWrite` (see [Worker protocol — Current Connection](worker-protocol.md#current-connection)). The Hub keeps **one latest value per Task** for each of Progress and Result, and one row per `(taskId, seq)` for Activity; there is no history and no revision counter. The convergence rules are owned by [Harness integration — Result, Progress, and activity convergence](harness-integration.md#result-progress-and-activity-convergence).
 
 ### `POST /v1/worker/tasks/{taskId}/progress`
 
@@ -206,18 +206,31 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
 
 ```json
 {
-  "toolCalls": [
-    { "seq": 12, "name": "Read", "input": "{\"path\":\"src/lib.rs\"}", "output": "…", "isError": false }
+  "run": {
+    "executorKind": "claude",
+    "model": "claude-…",
+    "sessionId": "…",
+    "startedAtMs": 1764070000000,
+    "endedAtMs": 1764070060000,
+    "usage": { "inputTokens": 1200, "outputTokens": 340, "cacheReadTokens": 0, "cacheWriteTokens": 0, "reasoningTokens": null }
+  },
+  "items": [
+    { "seq": 0, "kind": "prompt", "text": "…the exact startup prompt…" },
+    { "seq": 1, "kind": "message", "text": "…intermediate assistant text…" },
+    { "seq": 2, "kind": "toolCall", "name": "Read", "input": "{\"path\":\"src/lib.rs\"}", "output": "…", "isError": false, "status": "completed" }
   ],
   "harnessSummary": "Optional latest Summary text"
 }
 ```
 
-- Append-only. The Worker assigns each Tool Call a monotonically increasing `seq`; the Hub stores `(taskId, seq)` idempotently, so a replay of the same `seq` is not duplicated.
+- **Upsert by `(taskId, seq)`**: every `items` entry replaces the row with that `seq`, so a replay is not duplicated and a `toolCall` first uploaded as `running` is replaced when it ends. A call left `running` when handling ends is uploaded once more as `unknown`.
+- **`run` is merged field by field** as it becomes known. `model` and each `usage` token stay `null` when the Harness never emitted them; `executorKind` is `claude`, `codex`, or `pi`.
 - `harnessSummary`, when present, replaces the Task's stored `harnessSummary`; omitting it leaves the stored value unchanged.
 - Activity never changes Task status and is **not** a verdict. It emits one `task.activity` invalidation event when it changes anything.
 - There is **no size limit on activity content for now** beyond the fixed request-body limit; retention is not yet implemented.
 - Finish is posted after the final activity flush.
+
+The Activity model, field sources, token normalization, and the not-collected list are owned by [Harness integration — Activity capture](harness-integration.md#activity-capture).
 
 ## Global Snapshot
 
@@ -225,7 +238,7 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
 
 - `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAt`, `eventCursor`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Configuration](configuration.md#fixed-constants));
 - connected/disconnected Workers with approval status, configuration-apply status, permission tier, and observation timestamps. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
-- Task summaries (status, hierarchy, `dependencies`, `blockedBy`, claim summary, latest `ProgressView`, and `toolCallCount`). Summaries never carry Tool Call bodies or the Summary (`harnessSummary`) text.
+- Task summaries (status, hierarchy, `dependencies`, `blockedBy`, claim summary, latest `ProgressView`, and `activityCount`). Summaries never carry Activity item bodies or the Summary (`harnessSummary`) text.
 
 Snapshot is purely observational and never reserves capacity.
 

@@ -66,7 +66,7 @@ Client-supplied fields may be changed only by the pending edits above. `parentTa
 - **Routing**: `requiredCapabilities` and Slot choice are **hard** constraints; `preferredWorkerId`, `preferredRole`, `preferredExecutorId` are **soft** preferences the Hub never uses to block a claim.
 - **Execution**: optional `preferredModel` (soft pass-through only; omitted if Harness lacks a native flag), optional `timeoutSeconds`, opaque `parameters`.
 
-Hub generates and owns: `id`, `rootTaskId`, `depth`, `status`, `ownerWorkerId`, `createdAtMs`, `updatedAtMs`, `finishedAtMs`, the claim fields (`claimedWorkerId`, `slotId`, `executorId`, `claimedAtMs`, `cancelState`, `cancelReason`), `blockedBy`, the latest Progress and Result (`resultMarkdown`, `resultSha256`, `resultRecordedAtMs`), the activity `harnessSummary` and `toolCallCount`, and derived subtree counts. There is no Task `version`.
+Hub generates and owns: `id`, `rootTaskId`, `depth`, `status`, `ownerWorkerId`, `createdAtMs`, `updatedAtMs`, `finishedAtMs`, the claim fields (`claimedWorkerId`, `slotId`, `executorId`, `claimedAtMs`, `cancelState`, `cancelReason`), `blockedBy`, the latest Progress and Result (`resultMarkdown`, `resultSha256`, `resultRecordedAtMs`), the activity `harnessSummary` and `activityCount`, the run record (`executorKind`, `model`, `sessionId`, `startedAtMs`, `endedAtMs`, `usage`), and derived subtree counts. There is no Task `version`. The activity and run-record model is owned by [Harness integration — Activity capture](harness-integration.md#activity-capture).
 
 ### Concurrency
 

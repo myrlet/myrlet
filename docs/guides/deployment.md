@@ -95,7 +95,7 @@ The Worker watches `worker.yaml`. An invalid edit is rejected locally and the la
 
 ### Harness Environment Boundary
 
-Myrlet does not bundle Harnesses, manage Provider Credentials, or sandbox execution. Install Harnesses and configure OS users, container mounts, and network controls externally (see [Security — Non-Invasive Harness Boundary](../architecture/security.md#non-invasive-harness-boundary-explicitly-no-sandbox)).
+Myrlet does not bundle Harnesses, manage Provider Credentials, or sandbox execution. It launches Harnesses in one unrestricted mode, so run each Worker in an isolated VM or container and install Harnesses and configure OS users, container mounts, and network controls externally (see [Security — Non-Invasive Harness Boundary](../architecture/security.md#non-invasive-harness-boundary-explicitly-no-sandbox)).
 
 ## Containers
 
@@ -140,7 +140,7 @@ docker run --rm \
 
 Set `MYRLET_HUB_UI=false` on the `hub` or `myrlet` image to serve the API only.
 
-The all-in-one image starts the Hub with both Security & Trust gates on, exactly like the other images. The container entrypoint never changes those policies. Instead it identifies the Worker it enrolled from the `workerId` that pairing reported, waits for that Worker to come online, approves it through the same Admin CLI an operator would use, then applies its reported configuration by hash — converging again on every restart. Because the policies are untouched, any other Worker enrolled with the same Hub stays subject to the configured trust gates, and no other Worker is ever approved or applied. The default local `slotId` is `local`, and its single `process` Executor writes one Progress line so a first Task visibly completes.
+The all-in-one image starts the Hub with both Security & Trust gates on, exactly like the other images. The container entrypoint never changes those policies. Instead it identifies the Worker it enrolled from the `workerId` that pairing reported, waits for that Worker to come online, approves it through the same Admin CLI an operator would use, then applies its reported configuration by hash — converging again on every restart. Because the policies are untouched, any other Worker enrolled with the same Hub stays subject to the configured trust gates, and no other Worker is ever approved or applied. The default local `slotId` is `local`, and its single `process` Executor writes one Progress line so a first Task visibly completes. The Process executor is kept for tests, demos, and custom bridges only: it captures no Activity and has no session, so a production Worker runs a real Harness in an isolated VM or container (see [Harness integration — Activity capture](../architecture/harness-integration.md#activity-capture)).
 
 ### Readiness and Health
 

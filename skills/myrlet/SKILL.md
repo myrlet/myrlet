@@ -49,7 +49,7 @@ myrlet --json workers show '<worker-id>'
 myrlet --json events watch
 ```
 
-`tasks show` includes `blockedBy` (the dependencies keeping a Task `held`), the claim, latest Progress, the latest result Markdown, the `harnessSummary`, and `toolCallCount`. Tool Call bodies are read separately with `GET /v1/tasks/{id}/tool-calls?after=<seq>&limit=<n>` for the Task you claimed or, as Owner/Admin, any Task.
+`tasks show` includes `blockedBy` (the dependencies keeping a Task `held`), the claim, latest Progress, the latest result Markdown, the `harnessSummary`, the `run` record, and `activityCount`. Activity item bodies are read separately with `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` for the Task you claimed or, as Owner/Admin, any Task. Activity is the ordered timeline of the Harness's own output (`prompt`, `message`, `toolCall`); its model is owned by [Harness integration — Activity capture](../../docs/architecture/harness-integration.md#activity-capture).
 
 ## Task Ownership
 
@@ -104,7 +104,7 @@ myrlet result sync '<task-id>'       # reconcile the Hub copy now
 myrlet result status '<task-id>'     # compare local and Hub copies; never writes
 ```
 
-The reply separates local receipt from Hub confirmation. `done` is optional and repeatable: Worker-observed end of the Harness process group still triggers the final sync and Finish. The Worker captures your own structured stdout as Tool Calls and a Summary on a best-effort basis; a Summary never replaces the Result (see [Harness integration — Activity capture](../../docs/architecture/harness-integration.md#activity-capture)).
+The reply separates local receipt from Hub confirmation. `done` is optional and repeatable: Worker-observed end of the Harness process group still triggers the final sync and Finish. The Worker captures your own structured stdout as an Activity timeline and a Summary on a best-effort basis; a Summary never replaces the Result (see [Harness integration — Activity capture](../../docs/architecture/harness-integration.md#activity-capture)).
 
 ## Interpret Task Status Honestly
 
