@@ -84,8 +84,9 @@ impl Cli<'_> {
         serde_json::from_slice(&output.stdout).expect("cli stdout is json")
     }
 
-    /// Submit a Task pinned to one executor and assert it is authorized (`queued`).
-    fn submit(&self, key: &str, title: &str, prompt: &str, executor: &str) -> String {
+    /// Submit a Task requiring the registered `shell` capability and assert it is
+    /// authorized (`queued`).
+    fn submit(&self, key: &str, title: &str, prompt: &str) -> String {
         let submitted = self.run(&[
             "--json",
             "tasks",
@@ -99,13 +100,26 @@ impl Cli<'_> {
             "--capability",
             "shell",
             "--preferred-executor-kind",
-            executor,
+            "process",
         ]);
         assert_eq!(status(&submitted), "queued", "submit {key}: {submitted}");
         field(&submitted, "id")
             .and_then(serde_json::Value::as_str)
             .expect("task id")
             .to_owned()
+    }
+
+    /// Register one capability in the Hub's Admin-managed list.
+    fn register_capability(&self, name: &str) {
+        let added = self.run(&[
+            "--json",
+            "capabilities",
+            "add",
+            name,
+            "--description",
+            "cross-process e2e fixture",
+        ]);
+        assert_eq!(added["capability"]["name"], name, "capability: {added}");
     }
 }
 
@@ -157,7 +171,12 @@ fn shutdown(child: &mut Child, name: &str) {
     panic!("{name} did not exit within 5s");
 }
 
-fn worker_yaml(hub_url: &str) -> String {
+/// A Worker whose `process` Executor relays optional Progress and writes a Result.
+///
+/// Executor kinds are unique per Worker and the first is the default, so two Executors for
+/// one Worker need distinct kinds; `pi` is the second, pointed at a local sleep script
+/// because only `process` takes `args`.
+fn worker_yaml(hub_url: &str, sleep_script: &Path) -> String {
     let document = r#"hub: 'HUB_URL'
 slots: 2
 capabilities: [shell]
@@ -174,11 +193,25 @@ executors:
             'Optionally write the final Markdown result '*) printf '# Findings\n' > "${line##* to }" ;;
           esac
         done
-  - kind: process
-    path: /bin/sh
-    args: ['-c', 'sleep 30']
+  - kind: pi
+    path: GROUND_SLEEP
 "#;
-    document.replace("HUB_URL", hub_url)
+    document
+        .replace("HUB_URL", hub_url)
+        .replace("GROUND_SLEEP", &sleep_script.display().to_string())
+}
+
+/// Write an executable helper script (`0700`).
+fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, body).expect("write script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+            .expect("make script executable");
+    }
+    path
 }
 
 /// Spawn a long-running daemon with detached output, guarded against leaks.
@@ -263,6 +296,7 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         home: &home,
         hub_url: &hub_url,
     };
+    cli.register_capability("shell");
 
     // 1. Enroll a worker and grab its one-shot code.
     let enrolled = cli.run(&["--json", "workers", "enroll"]);
@@ -279,9 +313,10 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         home.join("worker/credentials.json").exists(),
         "pair wrote no credentials"
     );
+    let sleep_script = write_script(directory.path(), "sleep.sh", "#!/bin/sh\nexec sleep 30\n");
     myrlet_protocol::paths::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
-        worker_yaml(&hub_url).as_bytes(),
+        worker_yaml(&hub_url, &sleep_script).as_bytes(),
     )
     .expect("write worker.yaml");
     run_worker(&worker_bin, &home, &["check-config"]);
@@ -295,7 +330,7 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     clear_trust_gates(&cli);
 
     // 6. Submit authorizes work; the Worker claims it after a wakeup and runs it.
-    let first = cli.submit("e2e-1", "E2E progress", "Write progress", "exec-progress");
+    let first = cli.submit("e2e-1", "E2E progress", "Write progress");
     let shown = poll("the submitted task to finish", || {
         let shown = cli.run(&["--json", "tasks", "show", &first]);
         (status(&shown) == "finished").then_some(shown)
@@ -317,7 +352,7 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     );
 
     // 7. Submit -> claim -> cancel while the Harness sleeps.
-    let second = cli.submit("e2e-2", "E2E cancel", "Sleep", "exec-slow");
+    let second = cli.submit("e2e-2", "E2E cancel", "Sleep");
     poll("the second task to be claimed", || {
         (status(&cli.run(&["--json", "tasks", "show", &second])) == "dispatched").then_some(())
     });
@@ -347,7 +382,10 @@ async fn cross_process_hub_worker_cli_end_to_end() {
 }
 
 /// A Harness-style worker that writes a Result and calls `myrlet done` before exiting.
-fn done_yaml(hub_url: &str, cli: &Path) -> String {
+///
+/// The local CLI talks to the Worker over `worker/control.sock` under `MYRLET_HOME`, so the
+/// executor sets it rather than depending on the daemon's inherited environment.
+fn done_yaml(hub_url: &str, cli: &Path, home: &Path) -> String {
     let document = r#"hub: 'HUB_URL'
 slots: 1
 capabilities: [shell]
@@ -362,15 +400,17 @@ executors:
         result=""
         while IFS= read -r line; do
           case "$line" in
-            'Task ID: '*) task="${line#Task ID: }" ;;
+            'Myrlet Task ID: '*) task="${line#Myrlet Task ID: }" ;;
             'Optionally write the final Markdown result '*) result="${line##* to }" ;;
           esac
         done
         printf '# Harness result\n\n- done via CLI\n' > "$result"
-        "$MYRLET_CLI" done "$task" > /dev/null 2>&1 || printf 'done command failed\n' >> "$result"
+        MYRLET_HOME=MYRLET_HOME_VALUE "$MYRLET_CLI" done "$task" > /dev/null 2>&1 || printf 'done command failed\n' >> "$result"
 "#;
+    let escaped_home = home.display().to_string().replace('\'', r"'\''");
     document
         .replace("HUB_URL", hub_url)
+        .replace("MYRLET_HOME_VALUE", &format!("'{escaped_home}'"))
         .replace("$MYRLET_CLI", &cli.display().to_string())
 }
 
@@ -398,6 +438,7 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
         home: &home,
         hub_url: &hub_url,
     };
+    cli.register_capability("shell");
     let enrolled = cli.run(&["--json", "workers", "enroll"]);
     let code = field(&enrolled, "enrollmentCode")
         .and_then(|code| code.as_str())
@@ -409,7 +450,7 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
     );
     myrlet_protocol::paths::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
-        done_yaml(&hub_url, &cli_bin).as_bytes(),
+        done_yaml(&hub_url, &cli_bin, &home).as_bytes(),
     )
     .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
@@ -419,7 +460,7 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
     });
     clear_trust_gates(&cli);
 
-    let task = cli.submit("done-1", "Done via CLI", "Write the result", "exec-done");
+    let task = cli.submit("done-1", "Done via CLI", "Write the result");
     // `done` syncs the Result independently of Finish, so the Result can arrive while
     // the Task is still `dispatched`; wait for the Worker-observed exit separately.
     poll("the harness result to reach the Hub", || {

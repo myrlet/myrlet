@@ -1,15 +1,16 @@
-//! Dispatch and restart scenarios: a queued Task waits for a compatible Worker, a restart
-//! replays without a duplicate submission, and Slot capability selection is enforced.
+//! Dispatch and restart scenarios: a queued Task waits for a Worker that reports the
+//! required capability, a restart replays without a duplicate submission, and a Task's soft
+//! `preferredExecutorKind` selects the reported kind.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::fixtures::{
-    clear_trust_gates, create_task, finished, finished_with_progress, gpu_yaml, line_count,
-    resync_yaml, show, status,
+    bare_yaml, clear_trust_gates, create_task, finished, finished_with_progress,
+    gpu_two_executor_yaml, gpu_yaml, line_count, resync_yaml, show, status, submit_task_preferring,
 };
 use crate::harness::{
-    binaries, cli, enroll_and_pair, json_file_count, online, poll, record, run_worker, shutdown,
-    spawn_daemon, start_hub,
+    binaries, cli, enroll_and_pair, online, poll, record, register_capability,
+    registered_task_count, run_worker, shutdown, spawn_daemon, start_hub, write_script,
 };
 
 #[tokio::test]
@@ -21,9 +22,10 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     let env_home = home.to_str().expect("utf-8 home");
+    register_capability(&cli, "gpu");
 
     // Submission authorizes the Task; with no Worker online it simply stays queued.
-    let task = create_task(&cli, "queue-create", "Queued GPU work", "gpu", "exec-gpu");
+    let task = create_task(&cli, "queue-create", "Queued GPU work", "gpu");
     assert_eq!(status(&show(&cli, &task)), "queued");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
@@ -36,33 +38,49 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
         "no wakeup or queue admission creates a claim"
     );
 
+    // A Worker that reports no `gpu` cannot run it: it connects and stays approved, but the
+    // Task remains queued because capability fit is a hard constraint.
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
+    myrlet_protocol::paths::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        bare_yaml(&hub_url).as_bytes(),
+    )
+    .expect("write worker.yaml");
+    let mut bare_worker = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
+    poll("worker without gpu online", Duration::from_secs(10), || {
+        online(&cli)
+    });
+    clear_trust_gates(&cli);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        status(&show(&cli, &task)),
+        "queued",
+        "a Worker that does not report the required capability claims nothing"
+    );
+    shutdown(&mut bare_worker.0, "worker");
+
+    // The same identity reconfigured with `gpu` reconnects and claims the Task.
     myrlet_protocol::paths::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         gpu_yaml(&hub_url).as_bytes(),
     )
     .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
-    poll("worker online", Duration::from_secs(10), || online(&cli));
-    clear_trust_gates(&cli);
+    poll("gpu worker online", Duration::from_secs(10), || {
+        online(&cli)
+    });
 
-    poll("the queued task to finish", Duration::from_secs(15), || {
-        // Finish and Progress are reconciled independently, so wait for both in one read.
+    // Finish and Progress are reconciled independently, so wait for both facts.
+    let summary = poll("the queued task to finish", Duration::from_secs(15), || {
         finished_with_progress(&cli, &task, "gpu queued ok")
     });
-    let summary = cli.run(&["--json", "tasks", "list"]);
-    let listed = summary["tasks"]
-        .as_array()
-        .expect("task summaries")
-        .iter()
-        .find(|candidate| candidate["id"] == task.as_str())
-        .expect("the finished task summary");
-    assert_eq!(listed["progress"]["text"], "gpu queued ok");
+    assert_eq!(summary["progress"]["text"], "gpu queued ok");
     assert!(
-        listed["progress"]["firstReceivedAtMs"]
+        summary["progress"]["firstReceivedAtMs"]
             .as_i64()
             .unwrap_or(0)
-            > 0
+            > 0,
+        "the first accepted Progress is stamped: {summary}"
     );
 
     shutdown(&mut worker_guard.0, "worker");
@@ -76,15 +94,17 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
     let home = directory.path().join("home");
     myrlet_protocol::ensure_private_dir(&home).expect("create home");
     let counter = directory.path().join("counter.txt");
+    let sleep_script = write_script(directory.path(), "sleep.sh", "#!/bin/sh\nexec sleep 30\n");
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     let env_home = home.to_str().expect("utf-8 home");
+    register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     let yaml = home.join("worker/worker.yaml");
     myrlet_protocol::paths::write_private_file_atomic(
         &yaml,
-        resync_yaml(&hub_url, &counter).as_bytes(),
+        resync_yaml(&hub_url, &counter, &sleep_script).as_bytes(),
     )
     .expect("write worker.yaml");
 
@@ -92,19 +112,21 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
     poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
-    let counted = create_task(&cli, "resync-a", "Count one run", "shell", "exec-count");
+    let counted = create_task(&cli, "resync-a", "Count one run", "shell");
     poll("Task A to finish", Duration::from_secs(15), || {
         finished(&cli, &counted)
     });
     assert_eq!(line_count(&counter), 1, "Task A must run exactly once");
 
-    let sleeping = create_task(&cli, "resync-b", "Sleep", "shell", "exec-sleep");
+    // Task B soft-prefers the long-running `pi` Executor so it is still dispatched when the
+    // Worker is killed; capabilities and Slots are Worker-level, so no Slot is pinned.
+    let sleeping = submit_task_preferring(&cli, "resync-b", "Sleep", "shell", "pi");
     poll("Task B to be claimed", Duration::from_secs(15), || {
         (status(&show(&cli, &sleeping)) == "dispatched").then_some(())
     });
     let tasks_dir = home.join("worker/tasks");
     poll("Task B registered", Duration::from_secs(10), || {
-        let registered = json_file_count(&tasks_dir) >= 2;
+        let registered = registered_task_count(&tasks_dir) >= 2;
         registered.then_some(())
     });
     // Registration precedes adapter submit; wait for the running sleep to be durable
@@ -117,8 +139,8 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
         (online(&cli).is_none() && crate::harness::worker_json(&cli)["online"] == false)
             .then_some(())
     });
-    // The killed Worker cannot flush a Finish queued just as it died; resync/retry at the
-    // new epoch must carry the outcome without rerunning the completed Task A.
+    // The killed Worker cannot flush a Finish queued just as it died; resync/retry on the
+    // reconnect must carry the outcome without rerunning the completed Task A.
     tokio::time::sleep(Duration::from_millis(1000)).await;
     let cancel_args = [
         "--json",
@@ -152,45 +174,54 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
 }
 
 #[tokio::test]
-async fn worker_uses_second_slot_when_only_it_meets_capability() {
+async fn a_task_preferring_the_non_default_executor_runs_on_that_kind() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     myrlet_protocol::ensure_private_dir(&home).unwrap();
-    let (_hub, url) = start_hub(&hub_bin, &home).await;
+    let (mut hub_guard, url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &url);
+    register_capability(&cli, "gpu");
     enroll_and_pair(&cli, &worker_bin, &home, &url);
-    // One Slot needs `gpu`, the other runs a bare process; the Task requires `gpu`, so the
-    // Worker may claim it but only the reported capability fit decides eligibility.
-    let gpu_config = gpu_yaml(&url);
-    let config = format!("{gpu_config}  - kind: codex\n    path: /usr/bin/true\n")
-        .replace("slots: 1", "slots: 2");
+    // `process` is the default (first) Executor; the Task soft-prefers `pi`, which the Worker
+    // also reports, so the Hub resolves `pi` for the claim without blocking it.
+    let sleep_script = write_script(dir.path(), "sleep.sh", "#!/bin/sh\nexec sleep 30\n");
     myrlet_protocol::paths::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
-        config.as_bytes(),
+        gpu_two_executor_yaml(&url, &sleep_script).as_bytes(),
     )
     .unwrap();
     run_worker(&worker_bin, &home, &["check-config"]);
-    let _worker = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
-    poll("two-slot worker online", Duration::from_secs(4), || {
-        online(&cli)
-    });
+    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
+    poll(
+        "two-executor worker online",
+        Duration::from_secs(10),
+        || online(&cli),
+    );
     clear_trust_gates(&cli);
-    let id = create_task(&cli, "two-slots", "test", "gpu", "exec-gpu");
-    let limit = Instant::now() + Duration::from_secs(4);
-    loop {
-        let task = show(&cli, &id);
-        if let Some(slot) = record(&task).and_then(|task| task["slotId"].as_str()) {
-            // The claim records a derived Slot ID; either free Slot may win the race.
-            assert!(slot == "slot-1" || slot == "slot-2", "slot: {slot}");
-            break;
-        }
-        assert!(
-            Instant::now() < limit,
-            "online two-slot Worker with an eligible Slot: Task {}, Claim {}",
-            status(&task),
-            record(&task).map_or(&serde_json::Value::Null, |task| &task["slotId"])
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+
+    let id = submit_task_preferring(&cli, "non-default-kind", "Prefer pi", "gpu", "pi");
+    let claimed = poll("the preferred-kind claim", Duration::from_secs(10), || {
+        let shown = show(&cli, &id);
+        let task = record(&shown)?;
+        task["executorKind"].as_str().map(|kind| kind.to_owned())
+    });
+    assert_eq!(
+        claimed, "pi",
+        "the soft preference selects the reported kind over the default"
+    );
+
+    // The `pi` Executor sleeps, so the Task is still running and can be cancelled cleanly.
+    let cancelled = cli.run(&[
+        "--json",
+        "tasks",
+        "cancel",
+        &id,
+        "--reason",
+        "stop preferred-kind task",
+    ]);
+    assert_eq!(status(&cancelled), "cancelled", "cancel: {cancelled}");
+
+    shutdown(&mut worker_guard.0, "worker");
+    shutdown(&mut hub_guard.0, "hub");
 }

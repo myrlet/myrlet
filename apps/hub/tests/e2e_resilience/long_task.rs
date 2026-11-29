@@ -8,8 +8,8 @@ use crate::fixtures::{
     show, silent_long_yaml, status,
 };
 use crate::harness::{
-    binaries, cli, enroll_and_pair, hub_url, online, poll, record, shutdown, spawn_daemon,
-    start_hub, start_hub_on_port, start_hub_retrying,
+    binaries, cli, enroll_and_pair, hub_url, online, poll, record, register_capability, shutdown,
+    spawn_daemon, start_hub, start_hub_on_port, start_hub_retrying,
 };
 
 /// Result every silent long-task executor writes.
@@ -27,6 +27,7 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     let env_home = home.to_str().expect("utf-8 home");
+    register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     myrlet_protocol::paths::write_private_file_atomic(
@@ -38,13 +39,7 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
     poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
-    let task = create_task(
-        &cli,
-        "long-silent",
-        "Silent long task",
-        "shell",
-        "exec-long",
-    );
+    let task = create_task(&cli, "long-silent", "Silent long task", "shell");
     poll(
         "the silent task to finish with its Result",
         Duration::from_secs(30),
@@ -97,6 +92,7 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     let env_home = home.to_str().expect("utf-8 home");
+    register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     myrlet_protocol::paths::write_private_file_atomic(
@@ -108,13 +104,8 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
     poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
-    let task = create_task_with_timeout(
-        &cli,
-        "long-2h",
-        "Two-hour long task",
-        "exec-long",
-        TWO_HOURS_10_MINUTES,
-    );
+    let task =
+        create_task_with_timeout(&cli, "long-2h", "Two-hour long task", TWO_HOURS_10_MINUTES);
     // Claimed and running: the Task must not be finished by any timeout sweep.
     poll(
         "the long task to be claimed",
@@ -170,6 +161,7 @@ async fn a_real_duration_long_task_runs_and_finishes_once() {
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     let env_home = home.to_str().expect("utf-8 home");
+    register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     // The YAML sleep is the real duration; the Task timeout stays comfortably above it.
@@ -185,7 +177,7 @@ async fn a_real_duration_long_task_runs_and_finishes_once() {
     clear_trust_gates(&cli);
 
     let timeout = seconds + 600;
-    let task = create_task_with_timeout(&cli, "real-long", "Real long task", "exec-long", timeout);
+    let task = create_task_with_timeout(&cli, "real-long", "Real long task", timeout);
     let started = std::time::Instant::now();
     poll(
         "the real long task to finish with its Result",
@@ -221,6 +213,7 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
     let hub_url = hub_url(port);
     let cli = cli(&cli_bin, &home, &hub_url);
     let env_home = home.to_str().expect("utf-8 home");
+    register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     myrlet_protocol::paths::write_private_file_atomic(
@@ -232,13 +225,7 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
     poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
-    let task = create_task(
-        &cli,
-        "long-outage",
-        "Long task across outage",
-        "shell",
-        "exec-long",
-    );
+    let task = create_task(&cli, "long-outage", "Long task across outage", "shell");
     poll("the task to be claimed", Duration::from_secs(15), || {
         (status(&show(&cli, &task)) == "dispatched").then_some(())
     });
