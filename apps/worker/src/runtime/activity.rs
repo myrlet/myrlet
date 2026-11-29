@@ -1,0 +1,94 @@
+//! In-memory Activity state for the Tasks this process is handling.
+//!
+//! Parsing is incremental and the queue is only cleared once the Hub accepts an upload, so
+//! a failed or stale upload is retried verbatim: `(taskId, seq)` upserts make that safe.
+//! The persisted `activity_offset` is the offset the Hub accepted, so a restart re-parses
+//! anything that was never acknowledged.
+//!
+//! `seq 0` is always the exact startup prompt the Worker passed, seeded before the first
+//! poll, so message and tool-call items follow it in emission order.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use myrlet_protocol::activity::{ActivityItem, ActivityKind};
+use myrlet_protocol::id::TaskId;
+use myrlet_worker::activity::RunFacts;
+use myrlet_worker::ActivityTailer;
+
+/// Activity state for one Task.
+pub(crate) struct ActivityTracker {
+    tailer: ActivityTailer,
+    events_path: PathBuf,
+    /// Parsed items not yet accepted by the Hub.
+    queue: Vec<ActivityItem>,
+    /// Latest Summary text observed.
+    summary: Option<String>,
+    /// The stream was finalized (Summary emitted, unpaired calls marked `unknown`).
+    finalized: bool,
+}
+
+impl ActivityTracker {
+    /// Seed the timeline with `seq 0`: the exact startup prompt the Worker passed.
+    pub(crate) fn new(
+        tailer: ActivityTailer,
+        events_path: PathBuf,
+        startup_prompt: String,
+    ) -> Self {
+        let prompt = ActivityItem {
+            seq: 0,
+            kind: ActivityKind::Prompt,
+            text: Some(startup_prompt),
+            name: None,
+            input: None,
+            output: None,
+            is_error: None,
+            status: None,
+        };
+        Self {
+            tailer,
+            events_path,
+            queue: vec![prompt],
+            summary: None,
+            finalized: false,
+        }
+    }
+
+    /// Parse new complete lines, or finalize the stream once handling has ended.
+    pub(crate) fn refresh(&mut self, finish: bool) {
+        let batch = if finish && !self.finalized {
+            self.finalized = true;
+            self.tailer.finish(&self.events_path)
+        } else if self.finalized {
+            return;
+        } else {
+            self.tailer.poll(&self.events_path)
+        };
+        self.queue.extend(batch.items);
+        if let Some(summary) = batch.summary {
+            self.summary = Some(summary);
+        }
+    }
+
+    /// Everything to upload now: the queued items, the latest Summary, and the offset that
+    /// becomes acknowledged once the Hub accepts them.
+    pub(crate) fn take(&self) -> (Vec<ActivityItem>, Option<String>, u64) {
+        (
+            self.queue.clone(),
+            self.summary.clone(),
+            self.tailer.offset(),
+        )
+    }
+
+    /// The Hub accepted an upload of the current queue: drop it and advance the offset.
+    pub(crate) fn acknowledged(&mut self) {
+        self.queue.clear();
+    }
+
+    pub(crate) fn facts(&self) -> &RunFacts {
+        self.tailer.facts()
+    }
+}
+
+/// Every Task's Activity state this process is handling.
+pub(crate) type ActivityMap = HashMap<TaskId, ActivityTracker>;

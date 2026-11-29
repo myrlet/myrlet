@@ -28,7 +28,6 @@ use tokio_tungstenite::WebSocketStream;
 
 const CREDENTIAL: &str = "tls-test-cred";
 const CONNECT_PATH: &str = "/v1/workers/connect";
-const EPOCH: u64 = 7;
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 struct Pki {
@@ -70,7 +69,12 @@ async fn verify_wss_tls() {
     let reply = wss::next(&mut source).await.expect("read the Hub reply");
     let reply = reply.expect("the Hub replies before closing");
     assert_eq!(reply.kind, WorkerWireKind::HubWelcome);
-    assert_eq!(reply.connection_epoch, Some(EPOCH));
+    assert_eq!(
+        serde_json::from_value::<myrlet_protocol::HubWelcomePayload>(reply.payload)
+            .unwrap()
+            .connection_id,
+        "conn_tls_test"
+    );
     assert_eq!(reply.worker_id, hello.worker_id);
     assert_eq!(
         observed.recv().await.expect("the Hub saw the upgrade"),
@@ -105,8 +109,6 @@ fn hello_envelope(worker_id: WorkerId) -> WorkerWireEnvelope<Value> {
         message_id: "msg_worker_hello".to_owned(),
         worker_id,
         slot_id: None,
-        connection_id: None,
-        connection_epoch: None,
         sent_at_ms: 0,
         reply_to: None,
         payload: json!({}),
@@ -246,16 +248,14 @@ where
         v: WORKER_PROTOCOL_VERSION.to_owned(),
         kind: WorkerWireKind::HubWelcome,
         message_id: "msg_hub_welcome".to_owned(),
-        worker_id: request.worker_id,
+        worker_id: request.worker_id.clone(),
         slot_id: None,
-        connection_id: Some("conn_tls_test".to_owned()),
-        connection_epoch: Some(EPOCH),
         sent_at_ms: 0,
         reply_to: Some(request.message_id),
         payload: json!({
             "hubId": "hub_tls_test",
+            "workerId": request.worker_id,
             "connectionId": "conn_tls_test",
-            "connectionEpoch": EPOCH,
             "heartbeatIntervalMs": 5_000,
             "leaseTtlMs": 15_000,
         }),

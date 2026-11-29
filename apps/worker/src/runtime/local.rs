@@ -1,16 +1,16 @@
 //! Owner-only Unix-socket control channel for `myrlet done` and `myrlet result ...`.
 //!
 //! The CLI never talks to the Hub for execution-local operations. Each request names one
-//! Delivery ID; the Worker resolves its own recorded paths, rereads local content, and
-//! decides what to reconcile. A request for a Delivery this Worker never registered is
-//! rejected, so a late or duplicate command for an old Delivery cannot touch a newer one.
+//! Task ID; the Worker resolves its own recorded paths, rereads local content, and decides
+//! what to reconcile. A request for a Task this Worker never registered is rejected, so a
+//! late or duplicate command cannot touch a newer Task.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
-use myrlet_protocol::{result_sha256, DeliveryId, LocalCommand, LocalReply, ResultComparison};
-use myrlet_worker::{read_result, LocalDeliveryRecord, LocalResult};
+use myrlet_protocol::{result_sha256, LocalCommand, LocalReply, ResultComparison, TaskId};
+use myrlet_worker::{read_result, LocalResult, LocalTaskRecord};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
@@ -66,27 +66,23 @@ async fn handle(core: Arc<RuntimeCore>, stream: UnixStream) {
     }
 }
 
-/// Resolve one command against the local registry and local files.
+/// Resolve one command against the local store and local files.
 async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
-    let delivery = DeliveryId::new(command.delivery_id().to_string());
-    let record = match core.registry.get(&delivery) {
-        Ok(Some(record)) => record,
-        Ok(None) => {
-            return LocalReply::rejected(
-                &command,
-                "no locally recorded Delivery has this ID on this Worker",
-            )
-        }
-        Err(error) => return LocalReply::rejected(&command, error.to_string()),
+    let task_id = TaskId::new(command.task_id());
+    let Some(record) = core.store.get(&task_id) else {
+        return LocalReply::rejected(
+            &command,
+            "no locally recorded Task has this ID on this Worker",
+        );
     };
     match command {
         LocalCommand::Done { .. } => {
-            if core.epoch() == 0 {
+            if core.connection_id().is_none() {
                 return LocalReply::rejected(&command, "no live Hub connection; sync will resume");
             }
             // `done` requests reconciliation; it never authorizes Finish, which remains
             // the Worker's own observation of the Harness process ending.
-            match core.sync_result_now(&record.delivery_id).await {
+            match core.sync_result_now(&task_id).await {
                 Ok(sha) => LocalReply {
                     hub_confirmed: Some(true),
                     local_sha256: sha.clone(),
@@ -95,9 +91,9 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
                         .into(),
                     ..LocalReply::accepted(&command, "")
                 },
-                Err(ReportError::StaleDelivery(_)) => LocalReply::rejected(
+                Err(ReportError::StaleWrite(_)) => LocalReply::rejected(
                     &command,
-                    "the Hub refused this Delivery epoch; reconnect and retry",
+                    "the Hub refused this connection token; reconnect and retry",
                 ),
                 Err(error) => LocalReply {
                     hub_confirmed: Some(false),
@@ -107,7 +103,7 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             }
         }
         LocalCommand::ResultCheck { .. } => {
-            let local = read_result(&record.result_path);
+            let local = read_result(&record.result_path());
             let warnings = check_markdown(&local);
             LocalReply {
                 local_sha256: local_text(&local).map(result_sha256),
@@ -117,10 +113,10 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             }
         }
         LocalCommand::ResultSync { .. } => {
-            if core.epoch() == 0 {
+            if core.connection_id().is_none() {
                 return LocalReply::rejected(&command, "no live Hub connection; retry later");
             }
-            match core.sync_result_now(&record.delivery_id).await {
+            match core.sync_result_now(&task_id).await {
                 Ok(sha) => LocalReply {
                     hub_confirmed: Some(true),
                     local_sha256: sha.clone(),
@@ -128,9 +124,9 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
                     outcome: "the Hub holds the current local result".into(),
                     ..LocalReply::accepted(&command, "")
                 },
-                Err(ReportError::StaleDelivery(_)) => LocalReply::rejected(
+                Err(ReportError::StaleWrite(_)) => LocalReply::rejected(
                     &command,
-                    "the Hub refused this Delivery epoch; reconnect and retry",
+                    "the Hub refused this connection token; reconnect and retry",
                 ),
                 Err(error) => LocalReply {
                     hub_confirmed: Some(false),
@@ -147,11 +143,11 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
 async fn status(
     core: &Arc<RuntimeCore>,
     command: &LocalCommand,
-    record: &LocalDeliveryRecord,
+    record: &LocalTaskRecord,
 ) -> LocalReply {
-    let local = read_result(&record.result_path);
+    let local = read_result(&record.result_path());
     let local_sha = local_text(&local).map(result_sha256);
-    let (comparison, hub_sha) = match core.hub_result_sha(&record.delivery_id).await {
+    let (comparison, hub_sha) = match core.hub_result_sha(&record.task_id).await {
         Ok(hub) => (compare(local_sha.as_deref(), hub.as_deref()), hub),
         Err(_) => (ResultComparison::Unknown, None),
     };

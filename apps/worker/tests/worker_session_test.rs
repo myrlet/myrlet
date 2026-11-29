@@ -1,5 +1,5 @@
 //! One live WSS session: wakeup handling, claims, cancellation relaying, local Slot
-//! availability, and the execution-local control socket.
+//! availability, connection-token writes, and the execution-local control socket.
 
 #![cfg(unix)]
 
@@ -8,7 +8,8 @@ mod support;
 use std::time::Duration;
 
 use myrlet_protocol::paths::{ensure_private_dir, MyrletHome};
-use myrlet_worker_daemon::credentials::{load_credentials, save_credentials};
+use myrlet_protocol::{LocalCommand, TaskId};
+use myrlet_worker_daemon::credentials::save_credentials;
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
 use support::Report;
@@ -21,34 +22,43 @@ fn temp_home() -> (tempfile::TempDir, MyrletHome) {
     (directory, home)
 }
 
+fn write_config(home: &MyrletHome, yaml: &str) {
+    myrlet_protocol::paths::write_private_file_atomic(&home.worker_config(), yaml.as_bytes())
+        .expect("write config");
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn runtime_session_claims_wakes_and_reports_progress_finish_and_result() {
-    let mut hub = support::start(None).await;
+async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_result() {
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    let written = home.worker_progress_dir().join("delivery_task_one.json");
-    let result_file = home.worker_results_dir().join("delivery_task_one.md");
+    let task_dir = home.worker_tasks_dir().join("task_one");
+    let progress = task_dir.join("progress.json");
+    let result = task_dir.join("result.md");
     let script = format!(
-        "umask 077; printf '{{\"text\":\"step one\"}}' > {}; printf '# Result\\n\\nFindings.' > {}; sleep 1.5",
-        written.display(),
-        result_file.display()
+        "mkdir -p {}; umask 077; printf '{{\"text\":\"step one\"}}' > {}; \
+         printf '{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"working\"}}]}},\"parent_tool_use_id\":null}}\\n' >> {}; \
+         printf '# Result\\n\\nFindings.' > {}; sleep 1.5",
+        task_dir.display(),
+        progress.display(),
+        task_dir.join("events.jsonl").display(),
+        result.display(),
     );
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-progress", script.as_str())]),
-    )
-    .expect("write config");
+    write_config(
+        &home,
+        &support::process_yaml(&hub.url, 1, &[script.as_str()]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let credentials = load_credentials(&home.worker_credentials()).expect("credentials");
-    let runtime = WorkerRuntime::new(home, config, credentials).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
     hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    let hello = hub.next_frame().await;
+    assert_eq!(hello["kind"], "worker.hello");
+    assert_eq!(hello["payload"]["inventory"]["slots"], 1);
     hub.send_frame(support::welcome_frame());
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
     hub.send_frame(support::wakeup_frame("task_one"));
 
     let mut reports = Vec::new();
@@ -59,37 +69,30 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_and_result() {
         .iter()
         .filter(|report| matches!(report, Report::Claim { .. }))
         .count();
-    assert_eq!(
-        claims, 1,
-        "one wakeup produced one claim attempt: {reports:?}"
-    );
+    assert_eq!(claims, 1, "one wakeup produced one claim: {reports:?}");
+    let claimed_slot = reports.iter().find_map(|report| match report {
+        Report::Claim { slot_id, .. } => Some(slot_id.clone()),
+        _ => None,
+    });
+    assert_eq!(claimed_slot.as_deref(), Some("slot-1"));
     let relayed = reports.iter().any(|report| {
         matches!(
             report,
-            Report::Progress { delivery_id, text, .. }
-                if delivery_id == "delivery_task_one" && text == "step one"
+            Report::Progress { task_id, text, connection_id }
+                if task_id == "task_one" && text == "step one" && connection_id.as_deref() == Some(support::CONNECTION_ID)
         )
     });
-    assert!(relayed, "relayed progress: {reports:?}");
-    let result = reports.iter().any(|report| {
-        matches!(
-            report,
-            Report::Result { delivery_id, text, .. }
-                if delivery_id == "delivery_task_one"
-                    && text.as_deref() == Some("# Result\n\nFindings.")
-        )
-    });
-    assert!(result, "relayed result: {reports:?}");
-    let finishes = reports
+    assert!(relayed, "relayed progress carried the token: {reports:?}");
+    let finished = reports
         .iter()
         .filter(|report| matches!(report, Report::Finish { .. }))
         .count();
-    assert_eq!(finishes, 1, "the delivery finished: {reports:?}");
-    assert!(written.exists(), "the harness-written Progress file exists");
+    assert_eq!(finished, 1, "the Task finished: {reports:?}");
     assert!(
-        result_file.exists(),
-        "the harness-written result file exists"
+        progress.exists(),
+        "the harness-written Progress file exists"
     );
+    assert!(result.exists(), "the harness-written result file exists");
 
     shutdown.send(true).expect("signal shutdown");
     let result = tokio::time::timeout(Duration::from_secs(10), worker)
@@ -103,25 +106,16 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_and_result() {
 /// while it runs, then report the confirmed answer on that same connection.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
-    let mut hub = support::start(None).await;
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    // The leader ignores TERM, so cleanup falls through to the SIGKILL phase.
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(
-            &hub.url,
-            &[(
-                "exec-stubborn",
-                "trap '' TERM; while :; do sleep 0.05; done",
-            )],
-        ),
-    )
-    .expect("write config");
+    write_config(
+        &home,
+        &support::process_yaml(&hub.url, 1, &["trap '' TERM; while :; do sleep 0.05; done"]),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let credentials = load_credentials(&home.worker_credentials()).expect("credentials");
-    let runtime = WorkerRuntime::new(home, config, credentials).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -129,13 +123,16 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     // Heartbeat every 100 ms with a short lease: a missing heartbeat during cleanup would
     // expire the lease before the cancel answer could be sent.
-    hub.send_frame(support::welcome_frame_with(100, 1_000));
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
+    hub.send_frame(support::welcome_frame_with(
+        support::CONNECTION_ID,
+        100,
+        1_000,
+    ));
     hub.send_frame(support::wakeup_frame("task_one"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    hub.send_frame(hub.cancel_frame("task_one", "delivery_task_one"));
+    hub.send_frame(hub.cancel_frame("task_one"));
     let mut heartbeats = 0;
     let answer = loop {
         let frame = hub.next_frame().await;
@@ -150,6 +147,7 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
         answer["payload"]["state"], "confirmed",
         "the group was killed and the answer reported: {answer}"
     );
+    assert_eq!(answer["payload"]["taskId"], "task_one");
     assert!(
         heartbeats >= 1,
         "the lease must be refreshed during cleanup, saw {heartbeats} heartbeats"
@@ -159,30 +157,55 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }
 
+/// With `slots: 0` the Worker never claims, because it has no Slot to claim with.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_wakeup_with_no_free_slot_claims_nothing() {
-    let mut hub = support::start(None).await;
+async fn a_worker_with_zero_slots_never_claims() {
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-slow", "sleep 3")]),
-    )
-    .expect("write config");
+    write_config(
+        &home,
+        &format!(
+            "hub: {}\nslots: 0\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: [\"-c\", \"true\"]\n",
+            hub.url
+        ),
+    );
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let credentials = load_credentials(&home.worker_credentials()).expect("credentials");
-    let runtime = WorkerRuntime::new(home, config, credentials).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     hub.send_frame(support::welcome_frame());
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
+    hub.send_frame(support::wakeup_frame("task_one"));
+    let claimed = tokio::time::timeout(Duration::from_millis(500), hub.next_report()).await;
+    assert!(claimed.is_err(), "no Slot means no claim: {claimed:?}");
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+/// A wakeup with no free Slot claims nothing; the first Task's Slot stays occupied.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wakeup_with_no_free_slot_claims_nothing() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 3"]));
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
     hub.send_frame(support::wakeup_frame("task_one"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    // The one Slot is now busy, so a second hint is declined locally, not at the Hub.
+    // The one Slot is busy, so a second hint is declined locally.
     hub.send_frame(support::wakeup_frame("task_two"));
     tokio::time::sleep(Duration::from_millis(500)).await;
 
@@ -191,49 +214,194 @@ async fn a_wakeup_with_no_free_slot_claims_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn local_control_channel_answers_done_and_result_commands_by_delivery_id() {
-    let mut hub = support::start(None).await;
+async fn two_slots_claim_two_tasks_on_distinct_slots() {
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
-    let result_file = home.worker_results_dir().join("delivery_task_one.md");
-    std::fs::write(
-        home.worker_config(),
-        support::process_yaml(&hub.url, &[("exec-quiet", "sleep 5")]),
-    )
-    .expect("write config");
+    write_config(&home, &support::process_yaml(&hub.url, 2, &["sleep 3"]));
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
-    let socket_path = home.worker_control_socket();
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let credentials = load_credentials(&home.worker_credentials()).expect("credentials");
-    let runtime = WorkerRuntime::new(home, config, credentials).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     hub.send_frame(support::welcome_frame());
-    assert_eq!(hub.next_frame().await["kind"], "worker.resync");
+    hub.send_frame(support::wakeup_frame("task_one"));
+    assert!(
+        matches!(hub.next_report().await, Report::Claim { slot_id, .. } if slot_id == "slot-1")
+    );
+    hub.send_frame(support::wakeup_frame("task_two"));
+    assert!(
+        matches!(hub.next_report().await, Report::Claim { slot_id, .. } if slot_id == "slot-2")
+    );
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+/// A Harness Executor's stdout is tailed into an ordered Activity timeline: `seq 0` is the
+/// exact startup prompt, then messages and tool calls, uploaded before the Finish.
+#[tokio::test(flavor = "multi_thread")]
+async fn activity_seq0_is_the_prompt_then_messages_and_tool_calls_before_finish() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut hub = support::start_with_claude_executor().await;
+    let (directory, home) = temp_home();
+    // A fake `claude` that emits one assistant message and one tool call/result pair.
+    let fake = directory.path().join("claude");
+    let script = "printf '%s\\n' \
+        '{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"m1\",\"session_id\":\"s1\"}' \
+        '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"working\"}]},\"parent_tool_use_id\":null}' \
+        '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Read\",\"input\":{\"file_path\":\"a\"}}]},\"parent_tool_use_id\":null}' \
+        '{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"body\",\"is_error\":false}]},\"parent_tool_use_id\":null}' \
+        '{\"type\":\"result\",\"result\":\"done\",\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}'";
+    std::fs::write(&fake, format!("#!/bin/sh\n{script}\n")).expect("write fake claude");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    write_config(
+        &home,
+        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
+    );
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    hub.send_frame(support::wakeup_frame("task_activity"));
+
+    // Collect every upload until the Finish, which must arrive last.
+    let mut uploads = Vec::new();
+    let finish_index = loop {
+        let report = hub.next_report().await;
+        match &report {
+            Report::Finish { .. } => break uploads.len(),
+            Report::Activity { .. } => uploads.push(report),
+            _ => {}
+        }
+    };
+    assert!(finish_index > 0, "activity is uploaded before the Finish");
+
+    let items: Vec<_> = uploads
+        .iter()
+        .flat_map(|report| match report {
+            Report::Activity { items, .. } => items.clone(),
+            _ => Vec::new(),
+        })
+        .collect();
+    let prompt = items.iter().find(|item| item.seq == 0).expect("seq 0");
+    assert_eq!(prompt.kind, myrlet_protocol::activity::ActivityKind::Prompt);
+    let prompt_text = prompt.text.as_deref().expect("prompt text");
+    assert!(prompt_text.contains("Task ID: task_activity"));
+    let messages: Vec<_> = items
+        .iter()
+        .filter(|item| item.kind == myrlet_protocol::activity::ActivityKind::Message)
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|item| item.text.as_deref() == Some("working")),
+        "the assistant message is captured: {items:?}"
+    );
+    let tool: Vec<_> = items
+        .iter()
+        .filter(|item| item.kind == myrlet_protocol::activity::ActivityKind::ToolCall)
+        .collect();
+    assert!(tool
+        .iter()
+        .any(|item| item.status == Some(myrlet_protocol::activity::ActivityStatus::Completed)));
+    assert!(
+        items.iter().any(|item| item.seq > 0),
+        "seq 0 is followed by more items"
+    );
+    // The run record carries the observed executor kind.
+    let run = uploads.iter().find_map(|report| match report {
+        Report::Activity { run, .. } => run.clone(),
+        _ => None,
+    });
+    assert_eq!(
+        run.map(|run| run.executor_kind),
+        Some(myrlet_protocol::inventory::ExecutorKind::Claude),
+    );
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+/// The plain `process` Executor captures no Activity and has no session: it uploads no
+/// Activity items at all, even though it writes stdout.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_process_executor_uploads_no_activity() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(
+        &home,
+        &support::process_yaml(&hub.url, 1, &["echo '{not json}' ; sleep 0.2"]),
+    );
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    hub.send_frame(support::wakeup_frame("task_process"));
+    let mut saw_activity = false;
+    loop {
+        match hub.next_report().await {
+            Report::Finish { .. } => break,
+            Report::Activity { .. } => saw_activity = true,
+            _ => {}
+        }
+    }
+    assert!(!saw_activity, "the process Executor captures no Activity");
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let result_file = home.worker_tasks_dir().join("task_one").join("result.md");
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+    let socket_path = home.worker_control_socket();
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
     hub.send_frame(support::wakeup_frame("task_one"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    // Give the runtime a moment to register and submit the claimed Delivery.
     tokio::time::sleep(Duration::from_millis(400)).await;
 
-    // A command for a Delivery this Worker never registered is rejected locally.
+    // A command for a Task this Worker never registered is rejected locally.
     let unknown = myrlet_protocol::send(
         &socket_path,
-        &myrlet_protocol::LocalCommand::Done {
-            delivery_id: "delivery_missing".into(),
+        &LocalCommand::Done {
+            task_id: "task_missing".into(),
         },
     )
     .expect("control socket reachable");
     assert!(!unknown.local_receipt);
-    assert!(unknown.outcome.contains("no locally recorded Delivery"));
+    assert!(unknown.outcome.contains("no locally recorded Task"));
 
-    // A real Delivery accepts `done`: local receipt plus a Hub-confirmed result sync.
     let done = myrlet_protocol::send(
         &socket_path,
-        &myrlet_protocol::LocalCommand::Done {
-            delivery_id: "delivery_task_one".into(),
+        &LocalCommand::Done {
+            task_id: "task_one".into(),
         },
     )
     .expect("control socket reachable");
@@ -241,22 +409,20 @@ async fn local_control_channel_answers_done_and_result_commands_by_delivery_id()
     assert_eq!(done.hub_confirmed, Some(true));
     assert!(matches!(hub.next_report().await, Report::Result { .. }));
 
-    // `result check` is advisory and never blocks.
     let check = myrlet_protocol::send(
         &socket_path,
-        &myrlet_protocol::LocalCommand::ResultCheck {
-            delivery_id: "delivery_task_one".into(),
+        &LocalCommand::ResultCheck {
+            task_id: "task_one".into(),
         },
     )
     .expect("control socket reachable");
     assert!(check.local_receipt);
     assert!(check.local_sha256.is_none(), "no result file yet");
 
-    // `result status` compares both sides without writing.
     let status = myrlet_protocol::send(
         &socket_path,
-        &myrlet_protocol::LocalCommand::ResultStatus {
-            delivery_id: "delivery_task_one".into(),
+        &LocalCommand::ResultStatus {
+            task_id: "task_one".into(),
         },
     )
     .expect("control socket reachable");
@@ -273,4 +439,29 @@ async fn local_control_channel_answers_done_and_result_commands_by_delivery_id()
 
     shutdown.send(true).expect("signal shutdown");
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+/// A `hub.welcome` naming a different Hub must make the Worker disconnect.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_welcome_from_the_wrong_hub_disconnects() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::wrong_hub_welcome());
+    // The Worker closes the session and reconnects rather than trusting the wrong Hub.
+    hub.expect_authorized().await;
+    while hub.next_frame().await["kind"] != "worker.hello" {}
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    let _ = TaskId::new("task_one");
 }

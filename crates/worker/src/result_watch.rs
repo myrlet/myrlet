@@ -1,5 +1,5 @@
 //! Read-only access to the optional Harness-authored Markdown result file. The Worker
-//! creates `worker/results/` but never creates, writes, or edits `<delivery_id>.md`.
+//! creates `worker/tasks/<taskId>/` but never creates, writes, or edits `result.md`.
 
 use std::fs::File;
 use std::io::{self, Read};

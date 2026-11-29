@@ -1,262 +1,205 @@
-//! `worker/worker.yaml`: the Worker's Slots, capabilities, and Executor Adapters.
-//! Only inventory-relevant facts live here; Hub connectivity can be overridden by
-//! `MYRLET_HUB_URL`.
+//! `worker/worker.yaml`: the Worker-level Hub connection, Slot count, capabilities, and
+//! ordered Executor adapters (`configuration.md`).
+//!
+//! YAML only: environment variables never override it. `hub`, `hubCaFile`,
+//! `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never reported;
+//! only the derived inventory (`slots`, `capabilities`, `executorKinds`) leaves the Worker.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use myrlet_protocol::inventory::{
-    CapabilityClaim, ExecutorInfo, InventoryValidationError, SlotInventory, WorkerInventory,
+    is_capability_name, ExecutorKind, InventoryValidationError, WorkerInventory,
+    MAX_EXECUTOR_KINDS, MAX_WORKER_CAPABILITIES,
 };
-use myrlet_protocol::{ExecutorId, SlotId};
-use myrlet_worker::{host_facts, ExecutorAdapter, HarnessCliAdapter, HarnessKind, ProcessAdapter};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use myrlet_protocol::paths::verify_private_file;
+use myrlet_protocol::{SlotId, MAX_SLOTS};
+use myrlet_worker::{ExecutorAdapter, HarnessCliAdapter, HarnessKind, ProcessAdapter};
+use serde::Deserialize;
 use url::Url;
 
-const ENV_HUB_URL: &str = "MYRLET_HUB_URL";
-const ENV_SHUTDOWN_TIMEOUT_MS: &str = "MYRLET_WORKER_SHUTDOWN_TIMEOUT_MS";
 const DEFAULT_SHUTDOWN_TIMEOUT_MS: u64 = 30_000;
 
-/// Hub endpoint plus the Slots this Worker advertises.
-#[derive(Debug, Clone, Deserialize)]
+/// Flat Worker configuration; unknown keys are rejected.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkerConfig {
-    pub hub_url: String,
+    /// Hub base URL the Worker connects to.
+    pub hub: String,
+    /// Optional extra CA bundle added to the Mozilla roots for `wss://`.
+    pub hub_ca_file: Option<PathBuf>,
+    /// Drain bound on `SIGTERM` / `SIGINT`.
+    pub shutdown_timeout_ms: Option<u64>,
+    /// Slot count; the derived Slot IDs are `slot-1` … `slot-N`.
     #[serde(default)]
-    pub slots: Vec<SlotConfig>,
-}
-
-/// One execution/concurrency unit inside this Worker.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SlotConfig {
-    pub slot_id: SlotId,
-    #[serde(default = "enabled_by_default")]
-    pub enabled: bool,
-    pub advisory_capacity: Option<u32>,
+    pub slots: u16,
+    /// Worker-level capability names from the Hub's Capability list.
     #[serde(default)]
-    pub roles: Vec<String>,
-    #[serde(default)]
-    pub capabilities: Vec<CapabilityClaim>,
+    pub capabilities: Vec<String>,
+    /// Ordered Executors; the first configured kind is the default.
     #[serde(default)]
     pub executors: Vec<ExecutorConfig>,
 }
 
-/// One operator-configured adapter. `kind` selects the thin Harness bridge.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ExecutorConfig {
-    Claude {
-        id: ExecutorId,
-    },
-    Codex {
-        id: ExecutorId,
-    },
-    Pi {
-        id: ExecutorId,
-    },
-    #[serde(rename_all = "camelCase")]
-    Process {
-        id: ExecutorId,
-        program: String,
-        #[serde(default)]
-        args: Vec<String>,
-        timeout_seconds: Option<u64>,
-    },
-}
-
-impl ExecutorConfig {
-    pub fn id(&self) -> &ExecutorId {
-        match self {
-            Self::Claude { id }
-            | Self::Codex { id }
-            | Self::Pi { id }
-            | Self::Process { id, .. } => id,
-        }
-    }
-
-    /// Inventory label for this adapter (`claude`, `codex`, `pi`, `process`).
-    pub fn kind_label(&self) -> &'static str {
-        match self {
-            Self::Claude { .. } => "claude",
-            Self::Codex { .. } => "codex",
-            Self::Pi { .. } => "pi",
-            Self::Process { .. } => "process",
-        }
-    }
-
-    fn build(&self) -> Arc<dyn ExecutorAdapter> {
-        let id = self.id().clone();
-        match self {
-            Self::Claude { .. } => Arc::new(HarnessCliAdapter::new(id, HarnessKind::Claude)),
-            Self::Codex { .. } => Arc::new(HarnessCliAdapter::new(id, HarnessKind::Codex)),
-            Self::Pi { .. } => Arc::new(HarnessCliAdapter::new(id, HarnessKind::Pi)),
-            Self::Process {
-                program,
-                args,
-                timeout_seconds,
-                ..
-            } => Arc::new(ProcessAdapter::new(
-                id,
-                program.clone(),
-                args.clone(),
-                *timeout_seconds,
-            )),
-        }
-    }
+/// One configured Harness adapter: `kind`, an optional local `path`, and `args` only for
+/// the plain `process` Executor. There is no Executor `id` and no Executor timeout.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExecutorConfig {
+    pub kind: ExecutorKind,
+    /// Local binary; default is the kind's name resolved from `PATH` (`/bin/sh` for
+    /// `process`).
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    /// Only `process` accepts `args`; any other kind naming `args` is rejected.
+    #[serde(default)]
+    pub args: Option<Vec<String>>,
 }
 
 impl WorkerConfig {
-    /// Parse `worker.yaml`, apply `MYRLET_HUB_URL`, and validate the result.
+    /// Parse `worker.yaml` from `path` and validate it. No environment variable overrides
+    /// any value; only `MYRLET_HOME` locates the file.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        // `worker.yaml` is a managed path: fail closed on a symlink or a group/world-readable
+        // file rather than silently trusting an operator-replaced config.
+        verify_private_file(path)?;
         let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Io {
             path: path.to_path_buf(),
             source,
         })?;
-        let mut config: Self =
-            serde_saphyr::from_str(&text).map_err(|error| ConfigError::Parse {
-                path: path.to_path_buf(),
-                message: error.to_string(),
-            })?;
-        if let Some(url) =
-            std::env::var_os(ENV_HUB_URL).and_then(|value| value.to_str().map(str::to_owned))
-        {
-            if !url.is_empty() {
-                config.hub_url = url;
-            }
-        }
+        let config: Self = serde_saphyr::from_str(&text).map_err(|error| ConfigError::Parse {
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        })?;
         config.validate()?;
         Ok(config)
     }
 
-    /// Fail-closed structural checks: usable Hub URL, unique ids, valid inventory.
+    /// Fail-closed structural checks: usable Hub URL, bounded Slots and capability names,
+    /// unique Executor kinds, `args` only for `process`, and a valid derived inventory.
     pub fn validate(&self) -> Result<(), ConfigError> {
-        let url = Url::parse(self.hub_url.trim()).map_err(|error| ConfigError::InvalidHubUrl {
+        let url = Url::parse(self.hub.trim()).map_err(|error| ConfigError::InvalidHubUrl {
             message: error.to_string(),
         })?;
         if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
             return Err(ConfigError::InvalidHubUrl {
-                message: "hubUrl must be an http(s) URL with a host".to_owned(),
+                message: "hub must be an http(s) URL with a host".to_owned(),
             });
         }
-        let mut slot_ids = HashSet::new();
-        for slot in &self.slots {
-            if !slot.slot_id.is_valid_segment() {
-                return Err(ConfigError::InvalidId {
-                    field: "slotId",
-                    value: slot.slot_id.to_string(),
+        if self.slots > MAX_SLOTS {
+            return Err(ConfigError::TooManySlots {
+                reported: self.slots,
+            });
+        }
+        if self.executors.len() > MAX_EXECUTOR_KINDS {
+            return Err(ConfigError::TooManyExecutors {
+                reported: self.executors.len(),
+            });
+        }
+        let mut kinds = HashSet::with_capacity(self.executors.len());
+        for executor in &self.executors {
+            if !kinds.insert(executor.kind) {
+                return Err(ConfigError::DuplicateKind {
+                    kind: executor.kind.as_str(),
                 });
             }
-            if !slot_ids.insert(&slot.slot_id) {
-                return Err(ConfigError::DuplicateSlotId {
-                    slot_id: slot.slot_id.to_string(),
+            if executor.args.is_some() && executor.kind != ExecutorKind::Process {
+                return Err(ConfigError::UnexpectedArgs {
+                    kind: executor.kind.as_str(),
                 });
             }
-            let mut executor_ids = HashSet::new();
-            for executor in &slot.executors {
-                if !executor.id().is_valid_segment() {
-                    return Err(ConfigError::InvalidId {
-                        field: "executorId",
-                        value: executor.id().to_string(),
-                    });
-                }
-                if !executor_ids.insert(executor.id()) {
-                    return Err(ConfigError::DuplicateExecutorId {
-                        slot_id: slot.slot_id.to_string(),
-                        executor_id: executor.id().to_string(),
-                    });
-                }
-                if let ExecutorConfig::Process { program, .. } = executor {
-                    if program.trim().is_empty() {
-                        return Err(ConfigError::EmptyProgram {
-                            executor_id: executor.id().to_string(),
-                        });
-                    }
-                }
+            if executor
+                .path
+                .as_ref()
+                .is_some_and(|path| path.as_os_str().is_empty())
+            {
+                return Err(ConfigError::EmptyPath {
+                    kind: executor.kind.as_str(),
+                });
             }
         }
-        self.build_inventory(0, 0).validate()?;
+        if self.slots > 0 && self.executors.is_empty() {
+            return Err(ConfigError::NoExecutor);
+        }
+        if let Some(invalid) = self
+            .capabilities
+            .iter()
+            .find(|name| !is_capability_name(name))
+        {
+            return Err(ConfigError::InvalidCapability {
+                name: invalid.clone(),
+            });
+        }
+        if self.capabilities.len() > MAX_WORKER_CAPABILITIES {
+            return Err(ConfigError::TooManyCapabilities {
+                reported: self.capabilities.len(),
+            });
+        }
+        self.inventory().validate()?;
         Ok(())
     }
 
-    /// Reportable inventory for `worker.hello` / `worker.inventory`.
-    pub fn build_inventory(&self, revision: u64, observed_at_ms: i64) -> WorkerInventory {
+    /// Reportable inventory for `worker.hello`.
+    pub fn inventory(&self) -> WorkerInventory {
         WorkerInventory {
-            revision,
-            observed_at_ms,
-            host: host_facts(),
-            slots: self
-                .slots
+            slots: self.slots,
+            capabilities: self.capabilities.clone(),
+            executor_kinds: self
+                .executors
                 .iter()
-                .map(|slot| SlotInventory {
-                    slot_id: slot.slot_id.clone(),
-                    enabled: slot.enabled,
-                    advisory_capacity: slot.advisory_capacity,
-                    roles: slot.roles.clone(),
-                    capabilities: slot.capabilities.clone(),
-                    executors: slot
-                        .executors
-                        .iter()
-                        .map(|executor| ExecutorInfo {
-                            id: executor.id().clone(),
-                            kind: executor.kind_label().to_owned(),
-                        })
-                        .collect(),
-                })
+                .map(|executor| executor.kind)
                 .collect(),
         }
     }
 
-    /// SHA-256 over the canonical JSON of the inventory-relevant configuration.
-    pub fn inventory_fingerprint(&self) -> String {
-        #[derive(Serialize)]
-        struct Canonical<'a> {
-            slots: &'a [SlotConfig],
-        }
-        let bytes = serde_json::to_vec(&Canonical { slots: &self.slots }).unwrap_or_default();
-        let digest = Sha256::digest(bytes);
-        let mut fingerprint = String::with_capacity(digest.len() * 2);
-        for &byte in digest.iter() {
-            use std::fmt::Write;
-            let _ = write!(fingerprint, "{byte:02x}");
-        }
-        fingerprint
+    /// The derived Slot IDs `slot-1` … `slot-N`.
+    pub fn slot_ids(&self) -> Vec<SlotId> {
+        (1..=self.slots)
+            .map(|index| SlotId::new(format!("slot-{index}")))
+            .collect()
     }
 
-    /// Enabled adapters keyed by `(slotId, executorId)`.
-    pub fn build_adapters(&self) -> HashMap<(SlotId, ExecutorId), Arc<dyn ExecutorAdapter>> {
-        let mut adapters: HashMap<(SlotId, ExecutorId), Arc<dyn ExecutorAdapter>> = HashMap::new();
-        for slot in self.slots.iter().filter(|slot| slot.enabled) {
-            for executor in &slot.executors {
-                let key = (slot.slot_id.clone(), executor.id().clone());
-                adapters.insert(key, executor.build());
-            }
-        }
-        adapters
-    }
-
-    /// Executor selected when a claim omits `executorId`.
-    pub fn default_executor(&self, slot_id: &SlotId) -> Option<ExecutorId> {
-        let slot = self
-            .slots
+    /// Enabled adapters keyed by Executor kind.
+    pub fn build_adapters(&self) -> Vec<(ExecutorKind, Arc<dyn ExecutorAdapter>)> {
+        self.executors
             .iter()
-            .find(|slot| slot.enabled && &slot.slot_id == slot_id)?;
-        slot.executors.first().map(|executor| executor.id().clone())
+            .map(|executor| (executor.kind, executor.build()))
+            .collect()
     }
 
-    /// Graceful shutdown drain bound in milliseconds.
+    /// The Executor selected when a claim omits a kind: the Task's preference when this
+    /// Worker configures it, else the first configured Executor.
+    pub fn resolve_kind(&self, preferred: Option<ExecutorKind>) -> Option<ExecutorKind> {
+        preferred
+            .filter(|kind| self.executors.iter().any(|executor| executor.kind == *kind))
+            .or_else(|| self.executors.first().map(|executor| executor.kind))
+    }
+
+    /// Graceful shutdown drain bound in milliseconds (default 30 s).
     pub fn shutdown_timeout_ms(&self) -> u64 {
-        std::env::var(ENV_SHUTDOWN_TIMEOUT_MS)
-            .ok()
-            .and_then(|value| value.parse().ok())
+        self.shutdown_timeout_ms
             .unwrap_or(DEFAULT_SHUTDOWN_TIMEOUT_MS)
     }
 }
 
-fn enabled_by_default() -> bool {
-    true
+impl ExecutorConfig {
+    /// Instantiate the adapter for this Executor.
+    pub fn build(&self) -> Arc<dyn ExecutorAdapter> {
+        let harness = match self.kind {
+            ExecutorKind::Claude => Some(HarnessKind::Claude),
+            ExecutorKind::Codex => Some(HarnessKind::Codex),
+            ExecutorKind::Pi => Some(HarnessKind::Pi),
+            ExecutorKind::Process => None,
+        };
+        match harness {
+            Some(kind) => Arc::new(HarnessCliAdapter::new(kind, self.path.clone())),
+            None => Arc::new(ProcessAdapter::new(
+                self.path.clone(),
+                self.args.clone().unwrap_or_default(),
+            )),
+        }
+    }
 }
 
 /// Worker configuration failures.
@@ -270,19 +213,26 @@ pub enum ConfigError {
     },
     #[error("Worker configuration at {path:?} is not valid YAML: {message}")]
     Parse { path: PathBuf, message: String },
-    #[error("hubUrl is invalid: {message}")]
+    #[error("hub is invalid: {message}")]
     InvalidHubUrl { message: String },
-    #[error("{field} {value:?} is not a safe identifier")]
-    InvalidId { field: &'static str, value: String },
-    #[error("duplicate slot id {slot_id:?}")]
-    DuplicateSlotId { slot_id: String },
-    #[error("slot {slot_id:?} declares duplicate executor id {executor_id:?}")]
-    DuplicateExecutorId {
-        slot_id: String,
-        executor_id: String,
-    },
-    #[error("executor {executor_id:?} has an empty program")]
-    EmptyProgram { executor_id: String },
+    #[error("worker.yaml reports {reported} slots, maximum is {MAX_SLOTS}")]
+    TooManySlots { reported: u16 },
+    #[error("worker.yaml configures {reported} executors, maximum is {MAX_EXECUTOR_KINDS}")]
+    TooManyExecutors { reported: usize },
+    #[error("worker.yaml configures the executor kind {kind:?} more than once")]
+    DuplicateKind { kind: &'static str },
+    #[error("executor kind {kind:?} must not declare args; only process does")]
+    UnexpectedArgs { kind: &'static str },
+    #[error("executor kind {kind:?} has an empty path")]
+    EmptyPath { kind: &'static str },
+    #[error("worker.yaml has slots but configures no executor")]
+    NoExecutor,
+    #[error("capability name {name:?} is not a valid capability name")]
+    InvalidCapability { name: String },
+    #[error("worker.yaml reports {reported} capabilities, maximum is {MAX_WORKER_CAPABILITIES}")]
+    TooManyCapabilities { reported: usize },
     #[error(transparent)]
     Inventory(#[from] InventoryValidationError),
+    #[error(transparent)]
+    Path(#[from] myrlet_protocol::paths::PathError),
 }

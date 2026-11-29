@@ -8,7 +8,7 @@ pub mod runtime;
 pub mod tls;
 pub mod wss;
 
-pub use config::{ConfigError, ExecutorConfig, SlotConfig, WorkerConfig};
+pub use config::{ConfigError, ExecutorConfig, WorkerConfig};
 pub use credentials::{CredentialsError, WorkerCredentials};
 pub use reporting::{HubReporter, ReportError};
 pub use runtime::{wait_for_shutdown_signal, RuntimeError, WorkerRuntime};
