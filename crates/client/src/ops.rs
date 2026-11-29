@@ -3,10 +3,10 @@
 use std::fmt;
 
 use myrlet_protocol::{
-    CancelTaskRequest, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot,
-    HealthResponse, TaskBundleImportRequest, TaskBundleImportResponse, TaskDefinition, TaskId,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
-    UpdateTaskRequest, SNAPSHOT_SCHEMA_VERSION,
+    ActivityPage, CancelTaskRequest, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest,
+    GlobalSnapshot, HealthResponse, TakeOwnershipRequest, TaskBundleImportRequest,
+    TaskBundleImportResponse, TaskDefinition, TaskId, TaskListResponse, TaskReadResponse,
+    TaskRecord, TaskTreeDirection, TaskTreeResponse, UpdateTaskRequest, SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 
@@ -145,7 +145,7 @@ impl<T: Transport> Client<T> {
         decode_direct(&self.get(&path).await?)
     }
 
-    /// Apply version-fenced edits to an unclaimed Task (`POST /v1/tasks/{id}`).
+    /// Apply edits to an unclaimed Task (`POST /v1/tasks/{id}`); no version fence.
     pub async fn update_task(
         &self,
         idempotency_key: &str,
@@ -188,6 +188,44 @@ impl<T: Transport> Client<T> {
             .post(&path, Some(idempotency_key), encode_json(req)?)
             .await?;
         decode_direct(&body)
+    }
+
+    /// Take ownership of a Task (`POST /v1/tasks/{id}/owner`); emits `task.owner_changed`.
+    pub async fn take_ownership(
+        &self,
+        idempotency_key: &str,
+        id: &TaskId,
+    ) -> Result<TaskRecord, ClientError> {
+        ensure_path_segment(id.as_str())?;
+        let path = format!("/v1/tasks/{id}/owner");
+        let body = self
+            .post(
+                &path,
+                Some(idempotency_key),
+                encode_json(&TakeOwnershipRequest {})?,
+            )
+            .await?;
+        decode_direct(&body)
+    }
+
+    /// Read one page of a Task's Activity timeline (`GET /v1/tasks/{id}/activity`).
+    pub async fn get_task_activity(
+        &self,
+        id: &TaskId,
+        after: Option<u64>,
+        limit: Option<usize>,
+    ) -> Result<ActivityPage, ClientError> {
+        ensure_path_segment(id.as_str())?;
+        let mut path = format!("/v1/tasks/{id}/activity");
+        let mut separator = '?';
+        if let Some(after) = after {
+            path.push_str(&format!("{separator}after={after}"));
+            separator = '&';
+        }
+        if let Some(limit) = limit {
+            path.push_str(&format!("{separator}limit={limit}"));
+        }
+        decode_direct(&self.get(&path).await?)
     }
 
     /// Claim one queued Task for this Worker (`POST /v1/workers/claim`).

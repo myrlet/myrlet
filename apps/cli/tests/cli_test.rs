@@ -8,7 +8,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
@@ -74,7 +74,7 @@ fn router(hub: Hub) -> Router {
         .route(
             "/v1/tasks",
             get(|| async { Json(task_list()) }).post(|| async {
-                Json(json!({ "task": task("queued", 1, Value::Null), "eligible": true }))
+                Json(json!({ "task": task("queued", Value::Null), "eligible": true }))
             }),
         )
         .route(
@@ -82,28 +82,49 @@ fn router(hub: Hub) -> Router {
             get(
                 |axum::extract::Path(id): axum::extract::Path<String>| async move {
                     if id == "task_related" {
-                        Json(summary_only_read(&id, 7))
+                        Json(summary_only_read(&id))
                     } else {
-                        Json(task_read("dispatched", 3, delivery()))
+                        Json(task_read("dispatched", claim()))
                     }
                 },
             )
-            .post(|| async { Json(task("queued", 4, Value::Null)) }),
+            .post(|| async { Json(task("queued", Value::Null)) }),
+        )
+        .route(
+            "/v1/tasks/:id/activity",
+            get(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| async move {
+                    Json(json!({
+                        "taskId": id,
+                        "items": [
+                            { "seq": 0, "kind": "prompt", "text": "do the thing" },
+                            { "seq": 1, "kind": "toolCall", "name": "Read", "status": "completed" }
+                        ],
+                        "nextSeq": query.get("after").map(|_| 2),
+                        "truncated": query.contains_key("after"),
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/tasks/:id/owner",
+            post(|| async { Json(task("queued", Value::Null)) }),
         )
         .route(
             "/v1/tasks/:id/cancel",
-            post(|| async { Json(task("cancelled", 5, Value::Null)) }),
+            post(|| async { Json(task("cancelled", Value::Null)) }),
         )
         .route(
             "/v1/tasks/:id/finish",
-            post(|| async { Json(task("finished", 6, Value::Null)) }),
+            post(|| async { Json(task("finished", Value::Null)) }),
         )
         .route(
             "/v1/task-bundles/import",
             post(|| async {
                 Json(json!({
                     "clientRefToTaskId": { "a": "task_01" },
-                    "tasks": [task("queued", 1, Value::Null)],
+                    "tasks": [task("queued", Value::Null)],
                     "eligibleTaskIds": ["task_01"],
                 }))
             }),
@@ -114,43 +135,67 @@ fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/workers/:id",
-            get(|| async { Json(worker_detail_value()) }),
+            get(|| async { Json(worker_detail_value()) }).patch(
+                |Json(body): Json<Value>| async move {
+                    // The Hub stores the present fields and answers with all stored values.
+                    let permission_tier = match body.get("permissionTier") {
+                        Some(Value::String(tier)) => Value::String(tier.clone()),
+                        _ => json!("worker"),
+                    };
+                    let roles = match body.get("roles") {
+                        Some(Value::Array(roles)) => Value::Array(roles.clone()),
+                        _ => json!([]),
+                    };
+                    Json(json!({
+                        "workerId": "wkr_000000000000",
+                        "permissionTier": permission_tier,
+                        "name": body.get("name").cloned().unwrap_or(Value::Null),
+                        "roles": roles,
+                    }))
+                },
+            ),
         )
         .route(
             "/v1/workers/:id/approve",
             post(|| async { StatusCode::NO_CONTENT }),
         )
         .route(
-            "/v1/workers/:id/config/apply",
-            post(|| async { Json(json!({ "appliedRevision": 1 })) }),
+            "/v1/capabilities",
+            get(|| async {
+                Json(json!({
+                    "capabilities": [
+                        { "name": "docker", "description": "run containers", "createdAtMs": 1 }
+                    ]
+                }))
+            })
+            .post(|Json(body): Json<Value>| async move {
+                Json(json!({ "capability": {
+                    "name": body["name"].clone(),
+                    "description": body["description"].clone(),
+                    "createdAtMs": 2
+                }}))
+            }),
+        )
+        .route(
+            "/v1/capabilities/:name",
+            delete(
+                |axum::extract::Path(name): axum::extract::Path<String>| async move {
+                    Json(json!({ "name": name, "removed": true }))
+                },
+            ),
         )
         .route(
             "/v1/settings/security-trust",
-            get(|| async {
-                Json(json!({
-                    "requireWorkerApproval": true,
-                    "requireConfigurationApply": false,
-                }))
-            })
-            .patch(|Json(body): Json<Value>| async move {
-                let stored = json!({
-                    "requireWorkerApproval": body
-                        .get("requireWorkerApproval")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true),
-                    "requireConfigurationApply": body
-                        .get("requireConfigurationApply")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                });
-                Json(stored)
-            }),
-        )
-        .route(
-            "/v1/workers/:id/permission-tier",
-            axum::routing::patch(|| async {
-                Json(json!({ "workerId": "wkr_000000000000", "permissionTier": "owner" }))
-            }),
+            get(|| async { Json(json!({ "requireWorkerApproval": true })) }).patch(
+                |Json(body): Json<Value>| async move {
+                    Json(json!({
+                        "requireWorkerApproval": body
+                            .get("requireWorkerApproval")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true),
+                    }))
+                },
+            ),
         )
         .route("/v1/events", get(events_route))
         .layer(axum::middleware::from_fn_with_state(hub, capture))
@@ -190,30 +235,58 @@ fn temp_json(name: &str, contents: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn delivery() -> Value {
+fn claim() -> Value {
     json!({
-        "id":"delivery_01","taskId":"task_01","workerId":"wkr_000000000000","slotId":"slot-a",
-        "executorId":null,"connectionEpoch":7,"state":"accepted",
-        "cancelState":null,"cancelReason":null,"createdAtMs":30,"updatedAtMs":40,
-        "progress":{ "deliveryId":"delivery_01","taskId":"task_01","text":"hello progress",
-            "observedAtMs":41,"receivedAtMs":42,"firstReceivedAtMs":42 }
+        "claimedWorkerId": "wkr_000000000000",
+        "slotId": "slot-1",
+        "executorKind": "claude",
+        "claimedAtMs": 30,
+        "cancelState": null,
+        "cancelReason": null,
     })
 }
 
-fn task(status: &str, version: u64, current: Value) -> Value {
-    json!({
-        "id":"task_01","rootTaskId":"task_01","depth":1,"status":status,"version":version,
+fn task(status: &str, claim: Value) -> Value {
+    let mut record = json!({
+        "id":"task_01","rootTaskId":"task_01","depth":1,"status":status,
+        "ownerWorkerId":"wkr_000000000000",
         "createdAtMs":10,"updatedAtMs":20,"finishedAtMs":null,
         "task":{ "title":"Verify the build","prompt":"Run the test suite." },
-        "currentDelivery":current,
         "blockedBy":[],
         "resultMarkdown":"# Findings\n\n- one","resultRecordedAtMs":45,
+        "resultSha256":"abc123",
+        "harnessSummary":"wrapped up",
+        "activityCount":3,
+        "run":{
+            "executorKind":"claude","model":"claude-sonnet","sessionId":"sess_1",
+            "startedAtMs":100,"endedAtMs":200,
+            "usage":{"inputTokens":1200,"outputTokens":340,"cacheReadTokens":0,
+                     "cacheWriteTokens":null,"reasoningTokens":null}
+        },
         "subtree":{"total":1,"held":1,"queued":0,"dispatched":0,"finished":0,"cancelled":0}
-    })
+    });
+    if let Value::Object(object) = &mut record {
+        match claim {
+            Value::Object(fields) => object.extend(fields),
+            _ => {
+                for field in [
+                    "claimedWorkerId",
+                    "slotId",
+                    "executorKind",
+                    "claimedAtMs",
+                    "cancelState",
+                    "cancelReason",
+                ] {
+                    object.insert(field.into(), Value::Null);
+                }
+            }
+        }
+    }
+    record
 }
 
-fn task_read(status: &str, version: u64, current: Value) -> Value {
-    json!({ "task": task(status, version, current), "summary": null, "related": [] })
+fn task_read(status: &str, claim: Value) -> Value {
+    json!({ "task": task(status, claim), "summary": null, "related": [] })
 }
 
 fn task_list() -> Value {
@@ -221,8 +294,10 @@ fn task_list() -> Value {
         "tasks":[{
             "id":"task_01","parentTaskId":null,"rootTaskId":"task_01","depth":1,
             "sourceTaskId":null,"dependencies":[],"blockedBy":[],"category":"general",
-            "title":"Verify the build","status":"held","version":1,"createdAtMs":10,
-            "updatedAtMs":20,"finishedAtMs":null,"currentDelivery":null,
+            "title":"Verify the build","status":"held","createdAtMs":10,
+            "updatedAtMs":20,"finishedAtMs":null,
+            "claimedWorkerId":null,"slotId":null,"executorKind":null,
+            "progress":null,"activityCount":2,
             "subtree":{"total":1,"held":1,"queued":0,"dispatched":0,"finished":0,"cancelled":0}
         }],
         "totalTasks":1,"truncated":false,"eventCursor":41
@@ -240,25 +315,26 @@ fn snapshot_value() -> Value {
 fn worker_value() -> Value {
     json!({
         "workerId":"wkr_000000000000","online":true,"revoked":false,"approval":"approved",
-        "permissionTier":"worker","connectionEpoch":7,"lastSeenAtMs":null,
-        "activeDeliveries":0,"host":null,"configurationPending":false
+        "permissionTier":"worker","lastSeenAtMs":null,"activeTasks":0,
+        "inventory":{"slots":4,"capabilities":["docker"],"executorKinds":["claude"]},
+        "unknownCapabilities":["gone"],
+        "name":"builder","roles":["gpu"]
     })
 }
 
 fn worker_detail_value() -> Value {
     json!({
         "worker": worker_value(),
-        "reportedRevision": 1,
-        "appliedRevision": 1,
-        "appliedConfig": null,
-        "reportedConfig": null,
+        "permissionTier": "worker",
+        "createdAtMs": 5,
+        "rotatedAtMs": 6,
         "claimableTaskIds": ["task_02"],
     })
 }
 
 async fn events_route() -> Response {
     let first = json!({"seq":42,"kind":"task.created","createdAtMs":1,"payload":{}});
-    let second = json!({"seq":43,"kind":"delivery.progress","createdAtMs":2,"payload":{}});
+    let second = json!({"seq":43,"kind":"task.result","createdAtMs":2,"payload":{}});
     let body = format!("data: {first}\n\ndata: {second}\n\n");
     Response::builder()
         .status(StatusCode::OK)
@@ -285,7 +361,7 @@ async fn json_flag_anywhere_and_usage_errors() {
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("unknown command"), "{err}");
     // Execution-local commands do not need the Admin token, only `MYRLET_HOME`.
-    let (code, _, err) = run(&["done", "delivery_01"], Some(url.as_str()), None).await;
+    let (code, _, err) = run(&["done", "task_01"], Some(url.as_str()), None).await;
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("MYRLET_HOME"), "{err}");
 }
@@ -304,6 +380,8 @@ async fn submit_show_and_update() {
             "P",
             "--idempotency-key",
             "k1",
+            "--preferred-executor-kind",
+            "codex",
         ],
         &url,
     )
@@ -314,29 +392,69 @@ async fn submit_show_and_update() {
     assert_eq!(create.path, "/v1/tasks");
     assert_eq!(create.key.as_deref(), Some("k1"));
     assert_eq!(create.body["title"], "T");
+    assert_eq!(create.body["routing"]["preferredExecutorKind"], "codex");
+
+    // The removed `--preferred-executor-id` flag is refused, and an unknown kind is a usage error.
+    let (code, _, err) = ok_err(
+        &[
+            "tasks",
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--preferred-executor-id",
+            "exec_1",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    let (code, _, err) = ok_err(
+        &[
+            "tasks",
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--preferred-executor-kind",
+            "bogus",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(err.contains("--preferred-executor-kind"), "{err}");
 
     let (human, _) = ok(&["tasks", "show", "task_01"], &url).await;
     assert!(human.contains("Root: task_01"), "{human}");
-    assert!(human.contains("FirstReceivedAtMs: 42"), "{human}");
-    assert!(human.contains("hello progress"), "{human}");
+    assert!(human.contains("Owner: wkr_000000000000"), "{human}");
+    assert!(human.contains("  Worker: wkr_000000000000"), "{human}");
+    assert!(human.contains("  Slot: slot-1"), "{human}");
+    assert!(human.contains("  ExecutorKind: claude"), "{human}");
     assert!(human.contains("Result:"), "{human}");
     assert!(human.contains("  # Findings"), "{human}");
+    assert!(human.contains("HarnessSummary: wrapped up"), "{human}");
+    assert!(human.contains("ActivityCount: 3"), "{human}");
+    assert!(human.contains("Run:"), "{human}");
+    assert!(human.contains("  Model: claude-sonnet"), "{human}");
+    assert!(human.contains("  Usage: input=1200 output=340"), "{human}");
     let (json_out, _) = ok(&["--json", "tasks", "show", "task_01"], &url).await;
     let show: Value = serde_json::from_str(&json_out).unwrap();
-    assert_eq!(
-        show["task"]["currentDelivery"]["progress"]["text"],
-        "hello progress"
-    );
-    assert_eq!(show["task"]["resultMarkdown"], "# Findings\n\n- one");
-    assert_eq!(show["task"]["resultRecordedAtMs"], 45);
+    assert_eq!(show["task"]["claimedWorkerId"], "wkr_000000000000");
+    assert_eq!(show["task"]["slotId"], "slot-1");
+    assert_eq!(show["task"]["executorKind"], "claude");
+    assert_eq!(show["task"]["harnessSummary"], "wrapped up");
+    assert_eq!(show["task"]["activityCount"], 3);
+    assert_eq!(show["task"]["run"]["executorKind"], "claude");
+    assert_eq!(show["task"]["resultSha256"], "abc123");
 
     let _ = ok(
         &[
             "tasks",
             "update",
             "task_01",
-            "--expected-version",
-            "3",
             "--depends-on",
             "task_a",
             "--idempotency-key",
@@ -348,8 +466,17 @@ async fn submit_show_and_update() {
     let update = hub.all().pop().unwrap();
     assert_eq!(update.method, "POST");
     assert_eq!(update.path, "/v1/tasks/task_01");
-    assert_eq!(update.body["expectedTaskVersion"], 3);
     assert_eq!(update.body["dependencies"], json!(["task_a"]));
+    assert!(update.body.get("expectedTaskVersion").is_none());
+
+    // Every `--expected-version` flag is gone.
+    let (code, _, err) = ok_err(
+        &["tasks", "update", "task_01", "--expected-version", "3"],
+        &url,
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(err.contains("--expected-version"), "{err}");
 
     let file = temp_json("submit-file", r#"{"title":"From file","prompt":"Do it"}"#);
     let _ = ok(
@@ -369,7 +496,7 @@ async fn submit_show_and_update() {
 }
 
 #[tokio::test]
-async fn cancel_and_finish_fetch_the_current_version_when_omitted() {
+async fn cancel_finish_and_take_write_without_a_version_fetch() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let _ = ok(
@@ -378,14 +505,12 @@ async fn cancel_and_finish_fetch_the_current_version_when_omitted() {
     )
     .await;
     let requests = hub.all();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].method, "GET");
-    assert_eq!(requests[0].path, "/v1/tasks/task_01");
-    assert_eq!(requests[1].path, "/v1/tasks/task_01/cancel");
-    assert_eq!(requests[1].body["expectedTaskVersion"], 3);
-    assert_eq!(requests[1].body["reason"], "no longer needed");
+    assert_eq!(requests.len(), 1, "cancel no longer pre-reads the Task");
+    assert_eq!(requests[0].path, "/v1/tasks/task_01/cancel");
+    assert!(requests[0].body.get("expectedTaskVersion").is_none());
+    assert_eq!(requests[0].body["reason"], "no longer needed");
     assert!(
-        requests[1]
+        requests[0]
             .key
             .as_deref()
             .is_some_and(|key| key.starts_with("myrlet-")),
@@ -398,10 +523,44 @@ async fn cancel_and_finish_fetch_the_current_version_when_omitted() {
     )
     .await;
     let requests = hub.all();
-    assert_eq!(requests.len(), 4);
-    assert_eq!(requests[3].path, "/v1/tasks/task_01/finish");
-    assert_eq!(requests[3].body["expectedTaskVersion"], 3);
-    assert_eq!(requests[3].key.as_deref(), Some("f1"));
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].path, "/v1/tasks/task_01/finish");
+    assert_eq!(requests[1].body, json!({}));
+    assert_eq!(requests[1].key.as_deref(), Some("f1"));
+
+    let (human, _) = ok(
+        &["tasks", "take", "task_01", "--idempotency-key", "t1"],
+        &url,
+    )
+    .await;
+    assert!(human.contains("Owner: wkr_000000000000"), "{human}");
+    let requests = hub.all();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[2].method, "POST");
+    assert_eq!(requests[2].path, "/v1/tasks/task_01/owner");
+    assert_eq!(requests[2].key.as_deref(), Some("t1"));
+}
+
+#[tokio::test]
+async fn activity_reads_the_task_scoped_timeline() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (human, _) = ok(&["tasks", "activity", "task_01"], &url).await;
+    assert!(human.contains("Task: task_01"), "{human}");
+    assert!(human.contains("[0] prompt do the thing"), "{human}");
+    assert!(human.contains("[1] toolCall Read"), "{human}");
+    assert_eq!(hub.all().pop().unwrap().path, "/v1/tasks/task_01/activity");
+
+    let (paged, _) = ok(
+        &[
+            "--json", "tasks", "activity", "task_01", "--after", "4", "--limit", "10",
+        ],
+        &url,
+    )
+    .await;
+    let paged: Value = serde_json::from_str(&paged).unwrap();
+    assert_eq!(paged["nextSeq"], 2);
+    assert_eq!(paged["items"][0]["kind"], "prompt");
 }
 
 #[tokio::test]
@@ -474,53 +633,45 @@ async fn list_import_workers_show_and_events_watch() {
     let (workers, _) = ok(&["--json", "workers", "list"], &url).await;
     let workers: Value = serde_json::from_str(&workers).unwrap();
     assert_eq!(workers["workers"][0]["workerId"], "wkr_000000000000");
+    assert_eq!(workers["workers"][0]["name"], "builder");
 
     let (detail, _) = ok(&["workers", "show", "wkr_000000000000"], &url).await;
     assert!(detail.contains("Approval: approved"), "{detail}");
     assert!(detail.contains("ClaimableTasks: task_02"), "{detail}");
-    let (config, _) = ok(&["workers", "config", "show", "wkr_000000000000"], &url).await;
-    assert!(config.contains("ReportedRevision: 1"), "{config}");
-    assert!(config.contains("ConfigurationPending: false"), "{config}");
+    assert!(detail.contains("Name: builder"), "{detail}");
+    assert!(detail.contains("Roles: gpu"), "{detail}");
+    assert!(detail.contains("UnknownCapabilities: gone"), "{detail}");
+    assert!(
+        detail.contains("Inventory: slots=4 capabilities=docker executorKinds=claude"),
+        "{detail}"
+    );
 
     let _ = ok(&["workers", "approve", "wkr_000000000000"], &url).await;
     let approve = hub.all().pop().unwrap();
     assert_eq!(approve.method, "POST");
     assert_eq!(approve.path, "/v1/workers/wkr_000000000000/approve");
 
-    let (applied, _) = ok(
-        &[
-            "--json",
+    // The removed `workers config` and `workers permission` groups are usage errors.
+    for args in [
+        vec!["workers", "config", "show", "wkr_000000000000"],
+        vec!["workers", "config", "apply", "wkr_000000000000"],
+        vec![
             "workers",
-            "config",
-            "apply",
+            "permission",
+            "set",
             "wkr_000000000000",
-            "--revision",
-            "1",
+            "--tier",
+            "owner",
         ],
-        &url,
-    )
-    .await;
-    let applied: Value = serde_json::from_str(&applied).unwrap();
-    assert_eq!(applied["workerId"], "wkr_000000000000");
-    assert_eq!(applied["appliedRevision"], 1);
-    let apply = hub.all().pop().unwrap();
-    assert_eq!(apply.method, "POST");
-    assert_eq!(apply.path, "/v1/workers/wkr_000000000000/config/apply");
-    assert_eq!(apply.body["revision"], 1);
-
-    let (code, _, err) = run(
-        &["workers", "config", "apply", "wkr_000000000000"],
-        Some(url.as_str()),
-        Some("admin-token"),
-    )
-    .await;
-    assert_eq!(code, ExitCode::from(2u8));
-    assert!(err.contains("--revision"), "{err}");
+    ] {
+        let (code, _, err) = ok_err(&args, &url).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+        assert!(err.contains("unknown workers command"), "{args:?}: {err}");
+    }
 
     let (policies, _) = ok(&["--json", "policy", "show"], &url).await;
     let policies: Value = serde_json::from_str(&policies).unwrap();
     assert_eq!(policies["requireWorkerApproval"], true);
-    assert_eq!(policies["requireConfigurationApply"], false);
 
     let (changed, _) = ok(&["--json", "policy", "set", "--auto-approve", "true"], &url).await;
     let changed: Value = serde_json::from_str(&changed).unwrap();
@@ -529,15 +680,15 @@ async fn list_import_workers_show_and_events_watch() {
     assert_eq!(patch.method, "PATCH");
     assert_eq!(patch.path, "/v1/settings/security-trust");
     assert_eq!(patch.body["requireWorkerApproval"], false);
-    // The untouched policy is never set to a value: absent or null both leave it stored.
-    assert!(patch
-        .body
-        .get("requireConfigurationApply")
-        .is_none_or(Value::is_null));
+    assert!(patch.body.get("requireConfigurationApply").is_none());
 
     let (code, _, err) = run(&["policy", "set"], Some(url.as_str()), Some("admin-token")).await;
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("--auto-approve"), "{err}");
+
+    let (code, _, err) = ok_err(&["policy", "set", "--auto-apply", "true"], &url).await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("--auto-apply"), "{err}");
 
     let (events, _) = ok(&["events", "watch", "--limit", "1", "--json"], &url).await;
     let lines: Vec<&str> = events.lines().collect();
@@ -550,12 +701,112 @@ async fn list_import_workers_show_and_events_watch() {
 }
 
 #[tokio::test]
+async fn workers_update_sets_each_present_attribute() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    let (human, _) = ok(
+        &[
+            "workers",
+            "update",
+            "wkr_000000000000",
+            "--permission-tier",
+            "owner",
+            "--name",
+            "Builder",
+            "--role",
+            "gpu",
+            "--role",
+            "coding",
+        ],
+        &url,
+    )
+    .await;
+    assert!(human.contains("PermissionTier: owner"), "{human}");
+    assert!(human.contains("Name: Builder"), "{human}");
+    assert!(human.contains("Roles: gpu, coding"), "{human}");
+    let patch = hub.all().pop().unwrap();
+    assert_eq!(patch.method, "PATCH");
+    assert_eq!(patch.path, "/v1/workers/wkr_000000000000");
+    assert_eq!(patch.body["permissionTier"], "owner");
+    assert_eq!(patch.body["name"], "Builder");
+    assert_eq!(patch.body["roles"], json!(["gpu", "coding"]));
+
+    // `--name` alone leaves the tier and roles untouched (absent, not null).
+    let _ = ok(
+        &["workers", "update", "wkr_000000000000", "--name", "Rename"],
+        &url,
+    )
+    .await;
+    let patch = hub.all().pop().unwrap();
+    assert_eq!(patch.body["name"], "Rename");
+    assert!(patch.body["permissionTier"].is_null());
+    assert!(patch.body["roles"].is_null());
+
+    // An update with no attribute, or an invalid tier, is a usage error.
+    let (code, _, err) = ok_err(&["workers", "update", "wkr_000000000000"], &url).await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("--permission-tier"), "{err}");
+    let (code, _, err) = ok_err(
+        &[
+            "workers",
+            "update",
+            "wkr_000000000000",
+            "--permission-tier",
+            "admin",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("worker or owner"), "{err}");
+}
+
+#[tokio::test]
+async fn capabilities_list_add_and_remove() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    let (human, _) = ok(&["capabilities", "list"], &url).await;
+    assert!(human.contains("docker"), "{human}");
+    assert!(human.contains("run containers"), "{human}");
+
+    let (added, _) = ok(
+        &[
+            "capabilities",
+            "add",
+            "xcode",
+            "--description",
+            "macOS Xcode tooling",
+        ],
+        &url,
+    )
+    .await;
+    assert!(added.contains("Added capability xcode"), "{added}");
+    let create = hub.all().pop().unwrap();
+    assert_eq!(create.method, "POST");
+    assert_eq!(create.path, "/v1/capabilities");
+    assert_eq!(create.body["name"], "xcode");
+    assert_eq!(create.body["description"], "macOS Xcode tooling");
+
+    let (removed, _) = ok(&["capabilities", "remove", "xcode"], &url).await;
+    assert!(removed.contains("Removed capability xcode"), "{removed}");
+    let remove = hub.all().pop().unwrap();
+    assert_eq!(remove.method, "DELETE");
+    assert_eq!(remove.path, "/v1/capabilities/xcode");
+
+    let (code, _, err) = ok_err(&["capabilities", "add", "xcode"], &url).await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("--description"), "{err}");
+}
+
+#[tokio::test]
 async fn execution_local_commands_require_a_worker_socket() {
     let url = "http://127.0.0.1:1";
     for args in [
-        vec!["result", "check", "delivery_01"],
-        vec!["result", "sync", "delivery_01"],
-        vec!["result", "status", "delivery_01"],
+        vec!["result", "check", "task_01"],
+        vec!["result", "sync", "task_01"],
+        vec!["result", "status", "task_01"],
     ] {
         let (code, _, err) = run(&args, Some(url), Some("admin-token")).await;
         assert_eq!(code, ExitCode::from(2u8), "result {args:?}");
@@ -622,21 +873,17 @@ async fn worker_tier_commands_use_the_worker_credential_and_admin_commands_do_no
         hub.all().pop().unwrap().authorization.as_deref(),
         Some("Bearer worker-bearer")
     );
-    let (code, _, err) = run_with_home(&["workers", "list"], &url, None, &home).await;
+    // Capability listing is any authenticated tier, so the Worker credential is enough.
+    let (code, _, err) = run_with_home(&["capabilities", "list"], &url, None, &home).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
-    assert_eq!(
-        hub.all().pop().unwrap().authorization.as_deref(),
-        Some("Bearer worker-bearer")
-    );
 
     // An Admin-only command never downgrades to the Worker credential.
     let (code, _, err) = run_with_home(
         &[
             "workers",
-            "permission",
-            "set",
+            "update",
             "wkr_000000000000",
-            "--tier",
+            "--permission-tier",
             "owner",
         ],
         &url,
@@ -652,10 +899,9 @@ async fn worker_tier_commands_use_the_worker_credential_and_admin_commands_do_no
         &[
             "--json",
             "workers",
-            "permission",
-            "set",
+            "update",
             "wkr_000000000000",
-            "--tier",
+            "--permission-tier",
             "owner",
         ],
         &url,
@@ -668,10 +914,7 @@ async fn worker_tier_commands_use_the_worker_credential_and_admin_commands_do_no
     assert_eq!(response["permissionTier"], "owner");
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "PATCH");
-    assert_eq!(
-        recorded.path,
-        "/v1/workers/wkr_000000000000/permission-tier"
-    );
+    assert_eq!(recorded.path, "/v1/workers/wkr_000000000000");
     assert_eq!(
         recorded.authorization.as_deref(),
         Some("Bearer admin-token")
@@ -694,7 +937,7 @@ async fn worker_commands_fail_closed_without_any_credential() {
     assert!(err.contains("credential"), "{err}");
 }
 
-fn summary_only_read(id: &str, version: u64) -> Value {
+fn summary_only_read(id: &str) -> Value {
     json!({
         "task": null,
         "summary": {
@@ -705,31 +948,110 @@ fn summary_only_read(id: &str, version: u64) -> Value {
             "blockedBy": [],
             "title": "Related work",
             "status": "queued",
-            "version": version,
         },
         "related": []
     })
 }
 
 #[tokio::test]
-async fn a_worker_coordination_command_reads_the_summary_version() {
+async fn a_worker_coordination_command_reaches_the_hub_with_the_summary_read() {
     // A Worker may read a directly related Task only as a summary; a coordination command
-    // that omits `--expected-version` must still reach the Hub and surface its 403.
+    // must still reach the Hub and surface its 403.
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = worker_home("worker-bearer");
 
     let (code, _, err) =
         run_with_home(&["tasks", "cancel", "task_related"], &url, None, &home).await;
-    // The Hub stub answers 200, but the important part is that the CLI reached it using
-    // the summary version rather than failing locally.
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let requests = hub.all();
-    assert_eq!(requests[0].path, "/v1/tasks/task_related");
-    assert_eq!(requests[1].path, "/v1/tasks/task_related/cancel");
-    assert_eq!(requests[1].body["expectedTaskVersion"], 7);
+    assert_eq!(requests.len(), 1, "a cancel no longer pre-reads the Task");
+    assert_eq!(requests[0].path, "/v1/tasks/task_related/cancel");
     assert_eq!(
-        requests[1].authorization.as_deref(),
+        requests[0].authorization.as_deref(),
         Some("Bearer worker-bearer")
     );
+}
+
+/// Every `<group> <command>` pair in `myrlet --help` must appear in the documented CLI
+/// reference, and every documented command must exist in `--help`.
+#[tokio::test]
+async fn help_and_cli_reference_agree() {
+    let (help, _) = ok(&["--help"], "http://127.0.0.1:1").await;
+    let help_commands = help_commands(&help);
+    assert!(!help_commands.is_empty(), "{help}");
+
+    let reference = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../skills/myrlet/references/cli.md"),
+    )
+    .unwrap();
+    let documented = reference_commands(&reference);
+    assert!(!documented.is_empty(), "{reference}");
+
+    for command in &help_commands {
+        assert!(
+            documented.contains(command),
+            "`{command}` is in --help but missing from cli.md"
+        );
+    }
+    for command in &documented {
+        assert!(
+            help_commands.contains(command),
+            "`{command}` is in cli.md but missing from --help"
+        );
+    }
+}
+
+/// The `<group> <command>` pair a command line names, ignoring option and placeholder
+/// tokens such as `[--json]` and `<id>`.
+fn command_pair(line: &str) -> Option<String> {
+    let mut tokens = line.split_whitespace().filter(|token| {
+        !token.starts_with('-') && !token.starts_with('[') && !token.starts_with('<')
+    });
+    let group = tokens.next()?;
+    match tokens.next() {
+        Some(subcommand) if subcommand.chars().all(|c| c.is_ascii_lowercase()) => {
+            Some(format!("{group} {subcommand}"))
+        }
+        _ => Some(group.to_string()),
+    }
+}
+
+/// The `<group> <command>` prefix of each entry in the `--help` usage block.
+///
+/// Entries are indented by exactly two spaces; continuation lines and description-only
+/// lines are indented further, and credential/env lines start with `MYRLET_`.
+fn help_commands(help: &str) -> std::collections::BTreeSet<String> {
+    help.lines()
+        .filter_map(|line| {
+            let line = line.strip_prefix("  ")?;
+            if line.starts_with(' ') || line.starts_with("MYRLET_") {
+                return None;
+            }
+            command_pair(line)
+        })
+        .collect()
+}
+
+/// The `<group> <command>` pairs documented in the `cli.md` command table.
+///
+/// Each row's Command cell may contain two alternatives separated by `/` (for example
+/// `workers rotate <id>` / `workers revoke <id>`); both are documented commands.
+fn reference_commands(reference: &str) -> std::collections::BTreeSet<String> {
+    let mut commands = std::collections::BTreeSet::new();
+    for row in reference
+        .lines()
+        .filter(|line| line.starts_with("| `myrlet "))
+    {
+        let cell = row.split('|').nth(1).unwrap_or_default().replace('`', "");
+        for alternative in cell.split('/') {
+            let alternative = alternative.trim();
+            let alternative = alternative.strip_prefix("myrlet ").unwrap_or(alternative);
+            if let Some(command) = command_pair(alternative) {
+                commands.insert(command);
+            }
+        }
+    }
+    commands
 }

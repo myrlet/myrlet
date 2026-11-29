@@ -11,7 +11,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::StreamExt;
 use myrlet_client::{Client, ClientError};
-use myrlet_protocol::{TaskDefinition, TaskId, SNAPSHOT_SCHEMA_VERSION};
+use myrlet_protocol::{
+    PermissionTier, TaskDefinition, TaskId, WorkerId, WorkerUpdateRequest, SNAPSHOT_SCHEMA_VERSION,
+};
 use serde_json::{json, Value};
 
 async fn spawn(app: Router) -> String {
@@ -39,12 +41,24 @@ fn task_record() -> Value {
         "rootTaskId": "task_01",
         "depth": 1,
         "status": "held",
-        "version": 1,
+        "ownerWorkerId": null,
         "createdAtMs": 10,
         "updatedAtMs": 10,
         "finishedAtMs": null,
         "task": { "title": "Verify the build", "prompt": "Run the test suite." },
-        "currentDelivery": null,
+        "blockedBy": [],
+        "claimedWorkerId": null,
+        "slotId": null,
+        "executorKind": null,
+        "claimedAtMs": null,
+        "cancelState": null,
+        "cancelReason": null,
+        "resultMarkdown": null,
+        "resultSha256": null,
+        "resultRecordedAtMs": null,
+        "harnessSummary": null,
+        "activityCount": 0,
+        "run": null,
         "subtree": { "total": 1, "held": 1, "queued": 0, "dispatched": 0, "finished": 0, "cancelled": 0 }
     })
 }
@@ -226,4 +240,163 @@ async fn path_traversal_ids_are_rejected_client_side() {
     let client = Client::new("http://127.0.0.1:1", "token").unwrap();
     let bad = client.get_task(&TaskId::new("../workers")).await;
     assert!(matches!(bad, Err(ClientError::InvalidUrl(_))));
+}
+
+/// One recorded request: method, path, and an optional key or body payload.
+type RecordedRequest = (String, String, Option<String>);
+
+#[derive(Clone, Default)]
+struct SeenPaths(Arc<Mutex<Vec<RecordedRequest>>>);
+
+#[tokio::test]
+async fn ownership_and_activity_use_the_task_scoped_routes() {
+    let seen = SeenPaths::default();
+    let app = Router::new()
+        .route(
+            "/v1/tasks/:id/owner",
+            post(
+                |State(seen): State<SeenPaths>, headers: HeaderMap| async move {
+                    let key = headers
+                        .get("idempotency-key")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned);
+                    seen.0.lock().unwrap().push((
+                        "POST".to_string(),
+                        "/v1/tasks/task_01/owner".to_string(),
+                        key,
+                    ));
+                    Json(task_record())
+                },
+            ),
+        )
+        .route(
+            "/v1/tasks/:id/activity",
+            get(
+                |State(seen): State<SeenPaths>, uri: axum::http::Uri| async move {
+                    seen.0
+                        .lock()
+                        .unwrap()
+                        .push(("GET".to_string(), uri.to_string(), None));
+                    Json(json!({
+                        "taskId": "task_01",
+                        "items": [
+                            { "seq": 0, "kind": "prompt", "text": "do it" },
+                            { "seq": 1, "kind": "toolCall", "name": "Read", "status": "completed" }
+                        ],
+                        "nextSeq": 2,
+                        "truncated": true
+                    }))
+                },
+            ),
+        )
+        .with_state(seen.clone());
+    let client = Client::new(spawn(app).await, "admin-token").unwrap();
+
+    let taken = client
+        .take_ownership("owner-key", &TaskId::new("task_01"))
+        .await
+        .unwrap();
+    assert_eq!(taken.id, TaskId::new("task_01"));
+
+    let page = client
+        .get_task_activity(&TaskId::new("task_01"), Some(4), Some(10))
+        .await
+        .unwrap();
+    assert_eq!(page.task_id, TaskId::new("task_01"));
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.next_seq, Some(2));
+    assert!(page.truncated);
+
+    let requests = seen.0.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].0, "POST");
+    assert_eq!(requests[0].2.as_deref(), Some("owner-key"));
+    assert_eq!(requests[1].0, "GET");
+    assert_eq!(requests[1].1, "/v1/tasks/task_01/activity?after=4&limit=10");
+}
+
+#[tokio::test]
+async fn worker_update_and_capabilities_use_the_contract_routes() {
+    let seen = SeenPaths::default();
+    let app = Router::new()
+        .route(
+            "/v1/workers/:id",
+            axum::routing::patch(
+                |State(seen): State<SeenPaths>, axum::Json(body): axum::Json<Value>| async move {
+                    seen.0.lock().unwrap().push((
+                        "PATCH".to_string(),
+                        "/v1/workers/wkr_000000000000".to_string(),
+                        Some(body.to_string()),
+                    ));
+                    Json(json!({
+                        "workerId": "wkr_000000000000",
+                        "permissionTier": "owner",
+                        "name": "builder",
+                        "roles": ["gpu"]
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/capabilities",
+            get(|| async {
+                Json(json!({
+                    "capabilities": [
+                        { "name": "docker", "description": "containers", "createdAtMs": 1 }
+                    ]
+                }))
+            })
+            .post(|axum::Json(body): axum::Json<Value>| async move {
+                Json(json!({ "capability": {
+                    "name": body["name"].clone(),
+                    "description": body["description"].clone(),
+                    "createdAtMs": 2
+                }}))
+            }),
+        )
+        .route(
+            "/v1/capabilities/:name",
+            axum::routing::delete(
+                |axum::extract::Path(name): axum::extract::Path<String>| async move {
+                    Json(json!({ "name": name, "removed": true }))
+                },
+            ),
+        )
+        .with_state(seen.clone());
+    let client = Client::new(spawn(app).await, "admin-token").unwrap();
+
+    let updated = client
+        .update_worker(
+            &WorkerId::new("wkr_000000000000"),
+            &WorkerUpdateRequest {
+                permission_tier: Some(PermissionTier::Owner),
+                name: Some("builder".into()),
+                roles: Some(vec!["gpu".into()]),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.permission_tier, PermissionTier::Owner);
+    assert_eq!(updated.name.as_deref(), Some("builder"));
+    let recorded = seen.0.lock().unwrap().pop().unwrap();
+    assert_eq!(recorded.0, "PATCH");
+    assert_eq!(recorded.1, "/v1/workers/wkr_000000000000");
+    let body: Value = serde_json::from_str(recorded.2.as_deref().unwrap()).unwrap();
+    assert_eq!(body["permissionTier"], "owner");
+    assert_eq!(body["name"], "builder");
+    assert_eq!(body["roles"], json!(["gpu"]));
+
+    let list = client.list_capabilities().await.unwrap();
+    assert_eq!(list.capabilities[0].name, "docker");
+    let added = client
+        .create_capability(&myrlet_protocol::CreateCapabilityRequest {
+            name: "xcode".into(),
+            description: "macOS Xcode".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(added.capability.name, "xcode");
+    let removed = client.remove_capability("xcode").await.unwrap();
+    assert_eq!(removed.name, "xcode");
+    assert!(removed.removed);
 }

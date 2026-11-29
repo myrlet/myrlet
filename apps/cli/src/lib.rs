@@ -33,40 +33,43 @@ Credentials:
 
 Hub reads (Owner or Admin; Worker only for its own Task and direct related Tasks):
   tasks list [--limit <n>]                 Bounded newest-first Task summaries
-  tasks show <id>                          One Task with its Delivery and Result
+  tasks show <id>                          One Task with its claim, Result, run record, and Summary
   tasks tree <id> [--direction ancestors|descendants] [--max-depth <n>] [--limit <n>]
-  workers list                             Enrolled Workers, approval, and revisions
-  workers show <id>                        One Worker, approval, inventory, and claimable Tasks
+  tasks activity <id> [--after <seq>] [--limit <n>]
+  workers list                             Enrolled Workers, approval, inventory, and roles
+  workers show <id>                        One Worker with inventory, unknownCapabilities, and claimable Tasks
+  capabilities list                        The Hub's Admin-managed capability list
   events watch [--cursor <seq>] [--limit <n>]
 
 Task coordination (Owner or Admin):
   tasks submit --file <def.json> | --title <t> --prompt <p> [--idempotency-key <k>]
                [--parent-task-id <id>] [--depends-on <id>]... [--capability <name>]...
+               [--preferred-executor-kind claude|codex|pi|process]
   tasks retry <id> [--idempotency-key <k>]
                Resubmit <id>'s definition as a new Task linked by sourceTaskId
   tasks import --file <bundle.json> [--idempotency-key <k>]
-  tasks update <id> --expected-version <n> [--depends-on <id>]... [--idempotency-key <k>]
-  tasks cancel <id> [--expected-version <n>] [--reason <text>]
-  tasks finish <id> [--expected-version <n>]   Coordination-only Task with no Delivery
+  tasks update <id> [--depends-on <id>]... [--idempotency-key <k>]
+  tasks cancel <id> [--reason <text>] [--idempotency-key <k>]
+  tasks finish <id> [--idempotency-key <k>]   Coordination-only Task that was never claimed
+  tasks take <id> [--idempotency-key <k>]     Take ownership of a Task
 
 Admin (Worker and system administration):
   workers enroll [--ttl-seconds <n>]       Issue a one-time pairing code
   workers rotate <id>                      Rotate a Worker credential
   workers revoke <id>                      Revoke a Worker credential
   workers approve <id>                     Admit a pending Worker to scheduling
-  workers config show <id>                 Both scheduling snapshots under review
-  workers config apply <id> --revision <n> Apply the reported scheduling revision
-  workers permission set <id> --tier worker|owner
-                                           Change the server-stored permission tier
-  policy show                              Read automatic approval and apply policies
-  policy set [--auto-approve <bool>] [--auto-apply <bool>]
-                                           Enable/disable automatic approval or apply
+  workers update <id> [--permission-tier worker|owner] [--name <n>] [--role <r>]...
+                                           Set any present Worker attribute
+  capabilities add <name> --description <text>
+  capabilities remove <name>               Remove a capability name
+  policy show                              Read the Worker approval policy
+  policy set [--auto-approve <bool>]       Enable/disable automatic Worker approval
 
 Execution-local (no Hub credential; uses the local Worker control socket):
-  done <delivery-id>                       Harness finished its work
-  result check <delivery-id>               Advisory Markdown feedback
-  result sync <delivery-id>                Request one Result reconciliation
-  result status <delivery-id>              Compare local and Hub Result content
+  done <task-id>                         Harness finished its work
+  result check <task-id>                 Advisory Markdown feedback
+  result sync <task-id>                  Request one Result reconciliation
+  result status <task-id>                Compare local and Hub Result content
 
 env: MYRLET_HUB_URL (default http://127.0.0.1:4140), MYRLET_ADMIN_TOKEN (Admin),
      MYRLET_HOME (Worker credential and execution-local commands)
