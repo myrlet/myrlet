@@ -10,7 +10,7 @@
  */
 
 import { ArrowLeft, GitCompareArrows, SlidersHorizontal } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import type {
   PermissionTier,
@@ -87,6 +87,16 @@ export function WorkerCard({
   const detailsId = useId();
   const reviewId = useId();
   const [openPanel, setOpenPanel] = useState<"inventory" | "details" | "review" | null>(null);
+  const reviewTriggerRef = useRef<HTMLButtonElement>(null);
+  const reviewHeadingRef = useRef<HTMLHeadingElement>(null);
+  const restoreReviewFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (openPanel === "review") reviewHeadingRef.current?.focus();
+    else if (restoreReviewFocus.current) {
+      reviewTriggerRef.current?.focus();
+      restoreReviewFocus.current = false;
+    }
+  }, [openPanel]);
   const pendingApply = !worker.revoked && applyPending(worker);
   const canApprove = canManage && !worker.revoked && worker.approval === "pending";
   const reviewedRevision = review.reviewed?.revision ?? null;
@@ -133,7 +143,7 @@ export function WorkerCard({
         unavailable={review.detailError !== null}
       />
 
-      {canApprove || pendingApply ? (
+      {canApprove || (pendingApply && openPanel !== "review") ? (
         <div className="worker-inline-actions">
           {canApprove && (
             <button
@@ -146,26 +156,22 @@ export function WorkerCard({
               Approve worker
             </button>
           )}
-          {pendingApply && (
+          {pendingApply && openPanel !== "review" && (
             <button
+              ref={reviewTriggerRef}
               type="button"
               className="button button-sm worker-review-trigger"
-              aria-expanded={openPanel === "review"}
+              aria-expanded={false}
               aria-controls={reviewId}
               disabled={busy}
               onClick={() => {
                 cancel();
-                if (openPanel === "review") {
-                  setOpenPanel(null);
-                  review.clear();
-                } else {
-                  setOpenPanel("review");
-                  void reloadReview();
-                }
+                setOpenPanel("review");
+                void reloadReview();
               }}
             >
               <GitCompareArrows size={13} aria-hidden="true" />
-              {openPanel === "review" ? "Exit review" : "Review changes"}
+              Review changes
             </button>
           )}
         </div>
@@ -212,6 +218,15 @@ export function WorkerCard({
       <section id={reviewId} className="worker-review-panel" aria-label="Configuration review" hidden={!pendingApply || openPanel !== "review"}>
         {pendingApply && openPanel === "review" ? (
           <>
+            <header className="review-header">
+              <h4 ref={reviewHeadingRef} tabIndex={-1}>Configuration review</h4>
+              <button type="button" className="button button-sm" disabled={busy} onClick={() => {
+                restoreReviewFocus.current = true;
+                cancel();
+                review.clear();
+                setOpenPanel(null);
+              }}>Exit review</button>
+            </header>
             <ConfigReview
               reviewed={review.reviewed}
               appliedDetail={appliedDetail}

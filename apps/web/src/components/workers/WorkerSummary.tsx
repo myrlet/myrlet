@@ -5,6 +5,7 @@
 import { ChevronDown, TriangleAlert } from "lucide-react";
 
 import type { SlotInventory, WorkerRecord } from "../../api/types";
+import { CAPABILITY_STATE_LABELS } from "../../format";
 import { WorkerStatusBadge } from "../StatusBadge";
 import { CapabilityDiagnostic, HarnessLabel } from "./WorkerInventory";
 import { workerPlatform } from "./workerFilters";
@@ -60,6 +61,9 @@ export function WorkerSummary({
     }
   }
   const alerts = [...exceptions.values()];
+  const alertCounts = (["degraded", "unavailable"] as const)
+    .map((state) => ({ state, count: alerts.filter((item) => item.state === state).length }))
+    .filter((entry) => entry.count > 0);
   const slotSummary = visibleSlots === null ? null : plural(enabledSlots.length, "enabled Slot", "enabled Slots");
 
   return (
@@ -105,8 +109,16 @@ export function WorkerSummary({
       </button>
       {alerts.length > 0 && (
         <details className="worker-capability-alerts">
-          <summary className="worker-summary-warning" data-state={alerts.some((item) => item.state === "unavailable") ? "unavailable" : "degraded"}>
-            <TriangleAlert size={12} aria-hidden="true" /> {plural(alerts.length, "capability alert", "capability alerts")}
+          <summary className="worker-summary-warning">
+            <TriangleAlert size={12} aria-hidden="true" />
+            <span className="visually-hidden">Capability alerts </span>
+            <span className="worker-summary-warning-states">
+              {alertCounts.map(({ state, count }) => (
+                <span key={state} data-state={state}>
+                  {count} {CAPABILITY_STATE_LABELS[state]}
+                </span>
+              ))}
+            </span>
           </summary>
           {alerts.map((item) => <CapabilityDiagnostic key={`${item.state}:${item.name}`} capability={item} slots={visibleSlots ?? []} />)}
         </details>

@@ -174,7 +174,8 @@ describe("Worker trust", () => {
     })) };
     await connectWorkspace();
     const panel = within(await openWorkers());
-    const alerts = await panel.findByText("1 capability alert");
+    const alerts = await panel.findByText("1 Unavailable");
+    expect(alerts.closest("summary")).toHaveTextContent("1 Unavailable");
     fireEvent.click(alerts);
     expect(panel.getByText("Applied Slots: build, review")).toBeVisible();
     fireEvent.click(alerts);
@@ -182,6 +183,36 @@ describe("Worker trust", () => {
     const slot = within(panel.getByRole("list", { name: /applied slots/i }).querySelector("li")!);
     fireEvent.click(slot.getByRole("button", { name: "Browser Unavailable" }));
     expect(slot.getByText(/cannot match Tasks that require Browser/)).toBeVisible();
+  });
+
+  it("counts capability alerts by state and keeps the details operable", async () => {
+    worker = { ...worker, approval: "approved", configurationPending: false };
+    detailAppliedConfig = { slots: [
+      {
+        ...SLOT("Git"),
+        slotId: "build",
+        capabilities: [
+          { name: "Browser", state: "degraded" as const },
+          { name: "Git", state: "available" as const },
+        ],
+      },
+      {
+        ...SLOT("Git"),
+        slotId: "review",
+        capabilities: [{ name: "GPU", state: "unavailable" as const }],
+      },
+    ] };
+    await connectWorkspace();
+    const panel = within(await openWorkers());
+    const alerts = await panel.findByText("1 Degraded");
+    const summary = alerts.closest("summary");
+    expect(summary).not.toBeNull();
+    expect(summary).toHaveTextContent("1 Degraded");
+    expect(summary).toHaveTextContent("1 Unavailable");
+    expect(summary).not.toHaveAttribute("tabindex");
+    fireEvent.click(summary!);
+    expect(panel.getByText("Applied Slots: build")).toBeVisible();
+    expect(panel.getByText("Applied Slots: review")).toBeVisible();
   });
 
   it("renders a revoked Worker without pairing or tier controls", async () => {

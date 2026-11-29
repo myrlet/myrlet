@@ -167,12 +167,47 @@ describe("Reviewed configuration revision", () => {
     expect(panel.getByText(/Applying affects 3 Slots/)).toHaveTextContent("1 changed · 1 added · 1 removed");
     const added = panel.getByRole("region", { name: "Added Slot review" });
     expect(added).toHaveTextContent("Unknown");
-    expect(added).toHaveTextContent("Not configured");
+    expect(added).not.toHaveTextContent("Roles");
     expect(added).not.toHaveTextContent("Applied");
     expect(panel.getByRole("region", { name: "Removed Slot legacy" })).not.toHaveTextContent("Reported");
-    fireEvent.click(panel.getByRole("button", { name: "Exit review" }));
+    const review = within(panel.getByRole("region", { name: "Configuration review" }));
+    expect(review.getByRole("heading", { name: "Configuration review" })).toHaveFocus();
+    fireEvent.click(review.getByRole("button", { name: "Exit review" }));
+    expect(panel.getByRole("button", { name: "Review changes" })).toHaveFocus();
     expect(panel.queryByRole("region", { name: "Configuration review" })).toBeNull();
     expect(applies).toEqual([]);
+  });
+
+  it("lists item additions and removals and pairs a capability state change", async () => {
+    const base = slot("Rust");
+    detail.appliedConfig = { slots: [{ ...base, capabilities: [
+      ...base.capabilities, { name: "Docker", state: "available" }, { name: "Git", state: "available" },
+    ] }] };
+    detail.reportedConfig = { slots: [{ ...base, capabilities: [
+      { name: "Go", state: "available" }, { name: "Docker", state: "degraded" }, ...base.capabilities,
+    ], executors: [...base.executors, { id: "pi-cli", kind: "pi" }] }] };
+    await connectWorkspace();
+    const panel = within(await openWorkers());
+    const changed = await panel.findByRole("region", { name: "Changed Slot mac-default" });
+    const rows = within(changed).getAllByRole("listitem");
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toHaveTextContent(/Added pi-cli/i);
+    expect(rows[1]).toHaveTextContent(/Added Go · Available/);
+    expect(rows[2]).toHaveTextContent(/Docker Available.*Degraded/);
+    expect(rows[3]).toHaveTextContent(/Removed Git · Available/);
+    expect(changed).not.toHaveTextContent(/Rust|claude-code/);
+  });
+
+  it("shows a change of default Harness when the same executors are reordered", async () => {
+    const base = slot("Git");
+    const pi = { id: "pi-cli", kind: "pi" as const };
+    detail.appliedConfig = { slots: [{ ...base, executors: [...base.executors, pi] }] };
+    detail.reportedConfig = { slots: [{ ...base, executors: [pi, ...base.executors] }] };
+    await connectWorkspace();
+    const panel = within(await openWorkers());
+    const changed = await panel.findByRole("region", { name: "Changed Slot mac-default" });
+    expect(changed).toHaveTextContent(/Default Harness.*claude-code.*pi-cli/);
+    expect(changed).not.toHaveTextContent("Capabilities");
   });
 
   it("does not let a newer Snapshot invalidate an active review", async () => {

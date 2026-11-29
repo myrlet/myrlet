@@ -73,8 +73,6 @@
 .worker-summary-meta > span { display: inline-flex; align-items: center; gap: 4px; }
 .worker-summary-meta > span + span::before { content: "·"; margin-inline-end: 4px; color: var(--text-secondary); }
 .worker-summary-meta svg { flex: none; }
-.worker-summary-warning[data-state="degraded"] { color: var(--status-pending-fg); }
-.worker-summary-warning[data-state="unavailable"] { color: var(--status-revoked-fg); }
 .worker-summary-button:not(:has(.worker-summary-harnesses)) .worker-summary-meta { grid-row: 2; }
 .worker-summary-chevron { grid-area: 1 / 2; justify-self: end; align-self: center; color: var(--text-secondary); }
 .worker-summary-button[aria-expanded="true"] .worker-summary-chevron { transform: rotate(180deg); }
@@ -115,8 +113,28 @@
 .worker-harness-mark[data-kind="pi"] { filter: invert(1); }
 :root[data-theme="light"] .workers-drawer-panel[data-docked="false"] .worker-harness-mark[data-kind="pi"] { filter: none; }
 .worker-capability-alerts { margin: -5px 3px 12px; }
-.worker-summary-warning { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; cursor: pointer; }
+.worker-summary-warning {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: -4px;
+  padding: 2px 6px 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 11px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-secondary);
+}
+@media (hover: hover) and (pointer: fine) {
+  .worker-summary-warning:hover { border-color: var(--border-default); }
+}
 .worker-summary-warning::-webkit-details-marker { display: none; }
+.worker-summary-warning-states { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; color: var(--text-secondary); }
+.worker-summary-warning-states > span { display: inline-flex; align-items: center; gap: 4px; }
+.worker-summary-warning-states > span + span::before { content: "·"; margin-inline-end: 2px; color: var(--text-secondary); }
+.worker-summary-warning-states > span[data-state="degraded"] { color: var(--status-pending-fg); }
+.worker-summary-warning-states > span[data-state="unavailable"] { color: var(--status-revoked-fg); }
 .worker-capability-diagnostic { margin: 6px 0; padding-inline-start: 9px; border-inline-start: 2px solid var(--border-strong); color: var(--text-secondary); font-size: 12px; }
 .worker-capability-diagnostic p { margin: 2px 0; overflow-wrap: anywhere; }
 .worker-chip-diagnostic { flex-basis: 100%; }

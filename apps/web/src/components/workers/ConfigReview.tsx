@@ -1,37 +1,12 @@
-import type { SlotInventory, WorkerDetail } from "../../api/types";
-import { CAPABILITY_STATE_LABELS } from "../../format";
+import type { WorkerDetail } from "../../api/types";
 import type { ReviewedConfig } from "../../state/useWorkerConfigReview";
-import { harnessName } from "./WorkerInventory";
+import { slotDiff } from "./slotDiff";
 import "../../styles/config-review.css";
 
 interface ConfigReviewProps {
   readonly reviewed: ReviewedConfig | null;
   readonly appliedDetail: WorkerDetail | null;
   readonly loading: boolean;
-}
-
-function fields(slot: SlotInventory) {
-  return [
-    { name: "Status", values: [slot.enabled ? "Enabled" : "Disabled"] },
-    // The first configured executor is the default when a Task omits executorId.
-    { name: "Harnesses", values: slot.executors.map(({ id, kind }) => `${id} (${harnessName(kind)})`) },
-    { name: "Capabilities", values: slot.capabilities.map(({ name, state }) => `${name} · ${CAPABILITY_STATE_LABELS[state]}`).sort() },
-    { name: "Roles", values: [...slot.roles].sort() },
-    { name: "Advisory capacity", values: [slot.advisoryCapacity?.toString() ?? "Unknown"] },
-  ];
-}
-
-function slotDiff(applied: SlotInventory | undefined, reported: SlotInventory | undefined) {
-  const before = applied && fields(applied);
-  const after = reported && fields(reported);
-  const changes = (after ?? before ?? []).flatMap(({ name }, index) => {
-    const oldValues = before?.[index].values;
-    const newValues = after?.[index].values;
-    if (oldValues && newValues && oldValues.length === newValues.length &&
-        oldValues.every((value, i) => value === newValues[i])) return [];
-    return [{ name, before: oldValues, after: newValues }];
-  });
-  return { kind: !applied ? "Added" : !reported ? "Removed" : "Changed", changes };
 }
 
 export function ConfigReview({ reviewed, appliedDetail, loading }: ConfigReviewProps) {
@@ -42,7 +17,7 @@ export function ConfigReview({ reviewed, appliedDetail, loading }: ConfigReviewP
   const reported = new Map(reviewed.config.slots.map((slot) => [slot.slotId, slot]));
   const diffs = [...new Set([...reported.keys(), ...applied.keys()])]
     .map((id) => ({ id, ...slotDiff(applied.get(id), reported.get(id)) }))
-    .filter(({ changes }) => changes.length > 0);
+    .filter(({ fields }) => fields.length > 0);
   const counts = ["Changed", "Added", "Removed"].flatMap((kind) => {
     const count = diffs.filter((diff) => diff.kind === kind).length;
     return count ? [`${count} ${kind.toLowerCase()}`] : [];
@@ -50,7 +25,6 @@ export function ConfigReview({ reviewed, appliedDetail, loading }: ConfigReviewP
 
   return (
     <div className="worker-config-review">
-      <h4>Configuration review</h4>
       <p className="review-revisions">
         <span>{appliedDetail.appliedRevision === null ? "No applied revision" : `Applied rev ${appliedDetail.appliedRevision}`}</span>
         <span aria-hidden="true">→</span><strong>Reported rev {reviewed.revision}</strong>
@@ -58,16 +32,25 @@ export function ConfigReview({ reviewed, appliedDetail, loading }: ConfigReviewP
       <p className="review-scope">{diffs.length
         ? `Applying affects ${diffs.length} ${diffs.length === 1 ? "Slot" : "Slots"} · ${counts.join(" · ")}`
         : "No Slot fields changed."}</p>
-      {diffs.map(({ id, kind, changes }) => (
+      {diffs.map(({ id, kind, fields }) => (
         <section key={id} className="review-slot" aria-label={`${kind} Slot ${id}`}>
           <h5><code>{id}</code><span data-kind={kind}>{kind}</span></h5>
-          <dl>{changes.map(({ name, before, after }) => (
-            <div className="review-field" key={name}>
-              <dt>{name}</dt>
-              <dd>
-                {before && <div><small>Applied</small>{before.join(", ") || "Not configured"}</div>}
-                {after && <div><small>Reported</small>{after.join(", ") || "Not configured"}</div>}
-              </dd>
+          <dl>{fields.map(({ label, items }) => (
+            <div className="review-field" key={label}>
+              <dt>{label}</dt>
+              <dd><ul>{items.map(({ kind: change, name, before, after }, index) => (
+                <li className="review-change" data-change={change} key={index}>
+                  {change !== "Changed" && <span className="review-sign" aria-hidden="true">{change === "Added" ? "+" : "−"}</span>}
+                  <span className="visually-hidden">{change} </span>
+                  <span>
+                    {name && <strong>{name} </strong>}
+                    {name && change !== "Changed" && (before || after) && <span className="review-qualifier">· </span>}
+                    {before && <span className="review-before">{before}</span>}
+                    {change === "Changed" && <><span aria-hidden="true"> → </span><span className="visually-hidden"> to </span></>}
+                    {after && <span>{after}</span>}
+                  </span>
+                </li>
+              ))}</ul></dd>
             </div>
           ))}</dl>
         </section>
