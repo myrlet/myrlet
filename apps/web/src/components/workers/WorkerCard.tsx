@@ -9,7 +9,7 @@
  * stays frozen until the Admin reloads or applies it.
  */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import type { RotateWorkerResponse, WorkerDetail, WorkerRecord } from "../../api/types";
 import { formatRelativeTime } from "../../format";
@@ -80,12 +80,21 @@ export function WorkerCard({
   const appliedDetail = review.detail;
 
   const { load: loadReview, refresh: refreshDetail } = review;
+  /** Whether this card already auto-loaded the report for the current pending cycle. */
+  const autoLoadedRef = useRef(false);
   // Populate the report under review once a report is pending, so Apply is actionable.
-  // It never replaces an active review: it loads only when none exists yet.
+  // It never replaces an active review, and an explicit Reload failing here must not be
+  // retried automatically: that would hide the failure the Admin needs to see.
   useEffect(() => {
-    if (pendingApply && review.reviewed === null) {
-      void loadReview();
+    if (!pendingApply) {
+      autoLoadedRef.current = false;
+      return;
     }
+    if (review.reviewed !== null || autoLoadedRef.current) {
+      return;
+    }
+    autoLoadedRef.current = true;
+    void loadReview();
   }, [pendingApply, review.reviewed, loadReview]);
   // Keep the display Detail (applied Slots, revisions) fresh on configurationPending
   // changes and on explicit Refresh; this never touches the review pair.

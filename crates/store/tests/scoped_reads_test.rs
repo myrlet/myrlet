@@ -80,7 +80,12 @@ async fn claim(store: &HubStore, worker_id: WorkerId, task_id: &TaskId, epoch: u
 
 /// Create one Task and return its ID.
 async fn create(store: &HubStore, key: &str, def: TaskDefinition) -> TaskId {
-    let (record, _, _) = store.create_task(key.into(), def, T0).await.unwrap();
+    create_at(store, key, def, T0).await
+}
+
+/// Create one Task committed at `now_ms`, returning its ID.
+async fn create_at(store: &HubStore, key: &str, def: TaskDefinition, now_ms: i64) -> TaskId {
+    let (record, _, _) = store.create_task(key.into(), def, now_ms).await.unwrap();
     record.id
 }
 
@@ -271,10 +276,14 @@ async fn related_summaries_are_bounded_and_ordered_deterministically() {
     let limit = myrlet_store::scoped::MAX_RELATED_SUMMARIES;
     let overflow = limit + 5;
     for index in 0..overflow {
-        create(
+        // Each child is created a millisecond later than the last. Every Task in this test
+        // otherwise shares `T0`, so the page order would fall back to a random UUID and the
+        // bounded page could exclude the parent at random.
+        create_at(
             &store,
             &format!("child-{index}"),
             definition(&format!("Child {index:03}"), Some(&assigned), &[]),
+            T0 + index as i64,
         )
         .await;
     }

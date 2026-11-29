@@ -8,8 +8,8 @@ use crate::fixtures::{
     show, silent_long_yaml, status,
 };
 use crate::harness::{
-    binaries, cli, enroll_and_pair, free_port, online_epoch, poll, record, shutdown, spawn_daemon,
-    start_hub, start_hub_on_port,
+    binaries, cli, enroll_and_pair, hub_url, online_epoch, poll, record, shutdown, spawn_daemon,
+    start_hub, start_hub_on_port, start_hub_retrying,
 };
 
 /// Result every silent long-task executor writes.
@@ -217,9 +217,8 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
     let home = directory.path().join("home");
     myrlet_protocol::ensure_private_dir(&home).expect("create home");
     let launches = directory.path().join("launches.txt");
-    let port = free_port();
-    let hub_url = format!("http://127.0.0.1:{port}");
-    let mut hub_guard = start_hub_on_port(&hub_bin, &home, port).await;
+    let (mut hub_guard, port) = start_hub_retrying(&hub_bin, &home).await;
+    let hub_url = hub_url(port);
     let cli = cli(&cli_bin, &home, &hub_url);
     let env_home = home.to_str().expect("utf-8 home");
 

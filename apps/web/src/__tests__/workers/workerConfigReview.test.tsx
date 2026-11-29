@@ -85,6 +85,8 @@ describe("Reviewed configuration revision", () => {
   let detail: WorkerDetail;
   let applies: { revision: number }[];
   let applyStatus: number;
+  /** When set, the next Detail read awaits it instead of returning `detail`. */
+  let detailForNextRead: Promise<Response> | null = null;
 
   beforeEach(() => {
     record = worker();
@@ -98,6 +100,7 @@ describe("Reviewed configuration revision", () => {
     };
     applies = [];
     applyStatus = 200;
+    detailForNextRead = null;
     stubFetch((url, init) => {
       const path = url.replace(/^https?:\/\/[^/]+/, "");
       const method = init.method ?? "GET";
@@ -122,6 +125,11 @@ describe("Reviewed configuration revision", () => {
         return jsonResponse({ appliedRevision: body.revision });
       }
       if (path.startsWith("/v1/workers/")) {
+        if (detailForNextRead !== null) {
+          const pending = detailForNextRead;
+          detailForNextRead = null; // only one read waits on the controlled response
+          return pending;
+        }
         return jsonResponse(detail);
       }
       if (path.startsWith("/v1/workers")) {
@@ -221,6 +229,49 @@ describe("Reviewed configuration revision", () => {
     await waitFor(() => expect(drawer.textContent ?? "").toMatch(/restarting/i));
     const apply = within(drawer).getByRole("button", { name: /apply revision/i });
     expect(apply).toBeDisabled();
+  });
+
+  it("keeps Apply unavailable when an explicit reload fails", async () => {
+    await connectWorkspace();
+    const drawer = await openWorkers();
+    await waitFor(() =>
+      expect(within(drawer).getByRole("button", { name: /apply revision 3/i })).toBeInTheDocument(),
+    );
+
+    // The explicit reload is in flight: Apply is gone while the read is pending, so the
+    // previous revision can no longer be submitted by mistake.
+    let failDetail: (() => void) | undefined;
+    detailForNextRead = new Promise<Response>((resolve) => {
+      failDetail = () =>
+        resolve(
+          jsonResponse({ error: "Unavailable", message: "The Hub is restarting." }, 503),
+        );
+    });
+    fireEvent.click(within(drawer).getByRole("button", { name: /reload report/i }));
+    // Apply is disabled for the whole read: its label reflects the in-flight state and no
+    // revision is offered.
+    await waitFor(() =>
+      expect(within(drawer).getByRole("button", { name: /appl/i })).toBeDisabled(),
+    );
+
+    failDetail?.();
+    // The actual request failure surfaces, and Apply stays unavailable: there is no
+    // reviewed pair to submit until a later load succeeds.
+    await waitFor(() => expect(drawer.textContent ?? "").toMatch(/restarting/i));
+    expect(within(drawer).getByRole("button", { name: /apply revision/i })).toBeDisabled();
+    expect(applies).toEqual([]);
+
+    // A successful reload supplies revision and body together and restores Apply.
+    detailForNextRead = null;
+    detail = {
+      ...detail,
+      reportedRevision: 4,
+      reportedConfig: config("tensor"),
+    };
+    fireEvent.click(within(drawer).getByRole("button", { name: /reload report/i }));
+    const restored = await within(drawer).findByRole("button", { name: /apply revision 4/i });
+    fireEvent.click(restored);
+    await waitFor(() => expect(applies).toEqual([{ revision: 4 }]));
   });
 
   it("reloads applied Slots on explicit Refresh even when nothing is pending", async () => {

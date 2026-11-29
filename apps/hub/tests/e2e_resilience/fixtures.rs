@@ -43,6 +43,26 @@ pub(crate) fn finished_with_result(cli: &Cli<'_>, id: &str, expected: &str) -> O
     complete.then_some(())
 }
 
+/// The Task record once it has finished with the expected Progress relayed.
+///
+/// Finish and Progress are likewise reconciled independently: the Worker's exit handler
+/// posts Finish, then relays Progress, then syncs the Result. `finished` alone therefore
+/// does not prove Progress has arrived, so both facts must hold in the same `tasks show`
+/// response before the caller asserts on Progress.
+pub(crate) fn finished_with_progress(
+    cli: &Cli<'_>,
+    id: &str,
+    expected: &str,
+) -> Option<serde_json::Value> {
+    let shown = show(cli, id);
+    let progress = crate::harness::record(&shown)
+        .and_then(|task| task.get("currentDelivery"))
+        .and_then(|delivery| delivery.get("progress"))
+        .and_then(|progress| progress.get("text"))
+        .and_then(|text| text.as_str());
+    (status(&shown) == "finished" && progress == Some(expected)).then_some(shown)
+}
+
 /// Submit one authorized Task with an explicit execution timeout.
 pub(crate) fn create_task_with_timeout(
     cli: &Cli<'_>,
