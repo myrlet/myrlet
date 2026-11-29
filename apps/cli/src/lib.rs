@@ -48,7 +48,7 @@ Task coordination (Owner or Admin):
   tasks retry <id> [--idempotency-key <k>]
                Resubmit <id>'s definition as a new Task linked by sourceTaskId
   tasks import --file <bundle.json> [--idempotency-key <k>]
-  tasks update <id> [--depends-on <id>]... [--idempotency-key <k>]
+  tasks update <id> [--depends-on <id>]... [--title <t>] [--prompt <p>] [--file <update.json>] [--idempotency-key <k>]
   tasks cancel <id> [--reason <text>] [--idempotency-key <k>]
   tasks finish <id> [--idempotency-key <k>]   Coordination-only Task that was never claimed
   tasks take <id> [--idempotency-key <k>]     Take ownership of a Task

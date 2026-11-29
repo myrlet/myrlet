@@ -58,6 +58,9 @@ pub enum Command {
         id: String,
         idempotency_key: Option<String>,
         dependencies: Option<Vec<String>>,
+        title: Option<String>,
+        prompt: Option<String>,
+        file: Option<String>,
     },
     TasksCancel {
         id: String,

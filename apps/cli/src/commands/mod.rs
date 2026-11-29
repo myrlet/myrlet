@@ -5,14 +5,21 @@ use std::io::{self, Write};
 
 use myrlet_client::{Client, ClientError, NativeTransport};
 use myrlet_protocol::{
-    load_worker_credentials, CancelTaskRequest, FinishTaskRequest, LocalCommand, LocalReply,
-    PermissionTier, TaskBundleImportRequest, TaskDefinition, TaskId, UpdateTaskRequest, WorkerId,
+    load_worker_credentials, CancelTaskRequest, FinishTaskRequest, PermissionTier,
+    TaskBundleImportRequest, TaskDefinition, TaskId, UpdateTaskRequest, WorkerId,
     WorkerUpdateRequest,
 };
 
 use crate::args::Command;
 use crate::output;
 use crate::CliError;
+
+mod local;
+mod watch;
+
+pub use local::control_socket;
+use local::{local_only, run_local};
+use watch::watch;
 
 type NativeClient = Client<NativeTransport>;
 
@@ -22,17 +29,6 @@ pub struct Env<'a> {
     pub admin_token: Option<&'a str>,
     pub home: Option<&'a str>,
     pub worker_socket: Option<&'a str>,
-}
-
-/// Whether a command is execution-local (Worker control socket only, no Hub credential).
-fn local_only(command: &Command) -> Option<&str> {
-    match command {
-        Command::Done { task_id }
-        | Command::ResultCheck { task_id }
-        | Command::ResultSync { task_id }
-        | Command::ResultStatus { task_id } => Some(task_id),
-        _ => None,
-    }
 }
 
 /// Execute one command, writing structured output to `stdout`.
@@ -137,15 +133,27 @@ pub async fn execute<W: Write>(
             id,
             idempotency_key,
             dependencies,
+            title,
+            prompt,
+            file,
         } => {
             let task_id = TaskId::new(id);
-            let request = UpdateTaskRequest {
-                update: myrlet_protocol::PendingTaskUpdate {
-                    dependencies: dependencies
-                        .map(|ids| ids.into_iter().map(TaskId::new).collect()),
-                    routing: None,
-                },
+            // `--file` carries any editable field as a JSON `PendingTaskUpdate`; the
+            // dedicated flags override the same fields from the file.
+            let mut update: myrlet_protocol::PendingTaskUpdate = match file {
+                Some(path) => read_json(&path)?,
+                None => Default::default(),
             };
+            if let Some(ids) = dependencies {
+                update.dependencies = Some(ids.into_iter().map(TaskId::new).collect());
+            }
+            if title.is_some() {
+                update.title = title;
+            }
+            if prompt.is_some() {
+                update.prompt = prompt;
+            }
+            let request = UpdateTaskRequest { update };
             let key = idempotency_key.unwrap_or_else(new_key);
             let record = client
                 .update_task(&key, &task_id, &request)
@@ -379,103 +387,8 @@ impl Command {
     }
 }
 
-/// Execute one execution-local command through the Worker's private control socket.
-fn run_local<W: Write>(
-    env: &Env<'_>,
-    command: Command,
-    json: bool,
-    stdout: &mut W,
-) -> Result<(), CliError> {
-    let socket = env.worker_socket.ok_or_else(|| {
-        CliError::Usage(
-            "MYRLET_HOME is required for execution-local commands; the Worker control socket is \
-             under $MYRLET_HOME/worker"
-                .to_string(),
-        )
-    })?;
-    let request = to_local(command);
-    let reply = send_local(socket, &request)?;
-    render(output::local_reply(stdout, &reply, json))
-}
-
-/// Resolve the control-socket path from `MYRLET_HOME`, outside any Hub HTTP call.
-pub fn control_socket(home: &str) -> std::path::PathBuf {
-    std::path::Path::new(home)
-        .join("worker")
-        .join("control.sock")
-}
-
-fn to_local(command: Command) -> LocalCommand {
-    let task_id = local_only(&command)
-        .expect("only local commands reach the control socket")
-        .to_string();
-    match command {
-        Command::Done { .. } => LocalCommand::Done { task_id },
-        Command::ResultCheck { .. } => LocalCommand::ResultCheck { task_id },
-        Command::ResultSync { .. } => LocalCommand::ResultSync { task_id },
-        Command::ResultStatus { .. } => LocalCommand::ResultStatus { task_id },
-        _ => unreachable!("only local commands reach the control socket"),
-    }
-}
-
-fn send_local(socket: &str, request: &LocalCommand) -> Result<LocalReply, CliError> {
-    myrlet_protocol::send(std::path::Path::new(socket), request)
-        .map_err(|error| CliError::Runtime(error.to_string()))
-}
-
 fn new_key() -> String {
     format!("myrlet-{}", uuid::Uuid::new_v4().simple())
-}
-
-async fn watch<W: Write>(
-    client: &NativeClient,
-    cursor: Option<u64>,
-    limit: Option<usize>,
-    json: bool,
-    stdout: &mut W,
-) -> Result<(), CliError> {
-    let mut snapshot = client.snapshot().await.map_err(runtime)?;
-    render(output::snapshot_line(stdout, &snapshot, json))?;
-    if limit == Some(0) {
-        return Ok(());
-    }
-    let mut cursor = cursor.unwrap_or(snapshot.event_cursor);
-    let mut emitted = 0usize;
-    loop {
-        let mut stream = match client.open_events(Some(cursor)).await {
-            Ok(stream) => stream,
-            Err(ClientError::CursorExpired) => {
-                snapshot = client.snapshot().await.map_err(runtime)?;
-                cursor = snapshot.event_cursor;
-                render(output::snapshot_line(stdout, &snapshot, json))?;
-                continue;
-            }
-            Err(error) => return Err(runtime(error)),
-        };
-        let mut expired = false;
-        while let Some(item) = stream.next().await {
-            match item {
-                Ok(event) => {
-                    render(output::event_line(stdout, &event, json))?;
-                    emitted += 1;
-                    if limit.is_some_and(|max| emitted >= max) {
-                        return Ok(());
-                    }
-                }
-                Err(ClientError::CursorExpired) => {
-                    expired = true;
-                    break;
-                }
-                Err(error) => return Err(runtime(error)),
-            }
-        }
-        if !expired {
-            return Ok(());
-        }
-        snapshot = client.snapshot().await.map_err(runtime)?;
-        cursor = snapshot.event_cursor;
-        render(output::snapshot_line(stdout, &snapshot, json))?;
-    }
 }
 
 fn runtime(error: ClientError) -> CliError {

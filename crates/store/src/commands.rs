@@ -191,12 +191,39 @@ pub fn update_task(
 }
 
 fn apply_pending_update(def: &mut TaskDefinition, request: &UpdateTaskRequest) {
-    let update = &request.update;
-    if let Some(dependencies) = &update.dependencies {
-        def.dependencies = dependencies.clone();
+    let update = request.update.clone();
+    if let Some(value) = update.dependencies {
+        def.dependencies = value;
     }
-    if let Some(routing) = &update.routing {
-        def.routing = routing.clone();
+    if let Some(value) = update.category {
+        def.category = value;
+    }
+    if let Some(value) = update.tags {
+        def.tags = value;
+    }
+    if let Some(value) = update.title {
+        def.title = value;
+    }
+    if let Some(value) = update.prompt {
+        def.prompt = value;
+    }
+    if let Some(value) = update.input {
+        def.input = value;
+    }
+    if let Some(value) = update.expected_output {
+        def.expected_output = value;
+    }
+    if let Some(value) = update.external_references {
+        def.external_references = value;
+    }
+    if let Some(value) = update.routing {
+        def.routing = value;
+    }
+    if let Some(value) = update.execution {
+        def.execution = value;
+    }
+    if let Some(value) = update.metadata {
+        def.metadata = value;
     }
 }
 

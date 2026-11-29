@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::{TaskId, WorkerId};
 use crate::snapshot::{SnapshotTaskSummary, SnapshotWorker};
-use crate::task::{RelatedTaskSummary, TaskRecord, TaskRouting};
+use crate::task::{RelatedTaskSummary, TaskExecution, TaskRecord, TaskRouting};
 
 /// Stable error body; never leaks internal SQLite causes.
 ///
@@ -86,21 +86,59 @@ pub struct SubmitTaskResponse {
     pub eligible: bool,
 }
 
-/// Fields a principal with authority may still change while a Task is unclaimed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Fields a principal with authority may still change while a Task is unclaimed: every
+/// `TaskDefinition` field except `parentTaskId`, `sourceTaskId`, and `clientRef`, which are
+/// immutable (`deny_unknown_fields` rejects them). An absent field is left unchanged;
+/// `input` / `expectedOutput` distinguish absent from an explicit `null` that clears them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PendingTaskUpdate {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies: Option<Vec<TaskId>>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub input: Option<Option<serde_json::Value>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_output: Option<Option<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_references: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing: Option<TaskRouting>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<TaskExecution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+/// A present field (even `null`) deserializes to `Some(..)`, so an explicit `null` clears.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 /// `POST /v1/tasks/{id}` request: edits to an unclaimed Task.
 ///
 /// `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable, so no field here may
 /// change them. There is no version fence.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateTaskRequest {
     #[serde(flatten)]
@@ -189,6 +227,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pending_edits_cover_every_mutable_field_but_never_the_immutable_three() {
+        let request: UpdateTaskRequest = serde_json::from_value(serde_json::json!({
+            "title": "renamed",
+            "prompt": "new prompt",
+            "tags": ["x"],
+            "input": null,
+            "execution": { "timeoutSeconds": 30 },
+        }))
+        .unwrap();
+        assert_eq!(request.update.title.as_deref(), Some("renamed"));
+        assert_eq!(request.update.prompt.as_deref(), Some("new prompt"));
+        // An explicit `null` clears the field; an absent field stays untouched.
+        assert_eq!(request.update.input, Some(None));
+        assert_eq!(request.update.expected_output, None);
+        for immutable in ["parentTaskId", "sourceTaskId", "clientRef"] {
+            let body = serde_json::json!({ immutable: "task_x", "title": "t" });
+            assert!(
+                serde_json::from_value::<UpdateTaskRequest>(body).is_err(),
+                "{immutable} must never be editable"
+            );
+        }
+    }
+
+    #[test]
     fn update_request_flattens_pending_fields_without_a_version() {
         let request: UpdateTaskRequest =
             serde_json::from_str(r#"{"dependencies":["task_a"]}"#).unwrap();
@@ -201,7 +263,7 @@ mod tests {
             r#"{"expectedTaskVersion":3,"dependencies":["task_a"]}"#
         )
         .is_err());
-        assert!(serde_json::from_str::<UpdateTaskRequest>(r#"{"title":"no"}"#).is_err());
+        assert!(serde_json::from_str::<UpdateTaskRequest>(r#"{"clientRef":"no"}"#).is_err());
     }
 
     #[test]

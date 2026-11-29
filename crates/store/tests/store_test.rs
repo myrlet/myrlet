@@ -243,6 +243,30 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
 }
 
 #[tokio::test]
+async fn an_unclaimed_task_accepts_edits_to_any_mutable_field() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let root = submit(&store, "root", definition("root")).await;
+    let request: UpdateTaskRequest = serde_json::from_value(serde_json::json!({
+        "title": "renamed",
+        "prompt": "a sharper prompt",
+        "tags": ["urgent"],
+        "execution": { "timeoutSeconds": 120 },
+    }))
+    .unwrap();
+    store
+        .update_task("edit".into(), root.id.clone(), request, None, T0)
+        .await
+        .unwrap();
+    let edited = store.get_task(root.id.clone()).await.unwrap();
+    assert_eq!(edited.task.title, "renamed");
+    assert_eq!(edited.task.prompt, "a sharper prompt");
+    assert_eq!(edited.task.tags, vec!["urgent".to_string()]);
+    assert_eq!(edited.task.execution.timeout_seconds, Some(120));
+    assert_eq!(edited.task.parent_task_id, None, "parent stays unchanged");
+}
+
+#[tokio::test]
 async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;

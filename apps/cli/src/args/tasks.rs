@@ -155,11 +155,17 @@ fn parse_update(scanner: &mut Scanner) -> Result<Command, CliError> {
     } else {
         None
     };
+    let title = raw.single("--title");
+    let prompt = raw.single("--prompt");
+    let file = raw.single("--file");
     raw.finish("tasks update")?;
     Ok(Command::TasksUpdate {
         id,
         idempotency_key,
         dependencies,
+        title,
+        prompt,
+        file,
     })
 }
 

@@ -17,7 +17,7 @@ Executable: `myrlet`.
 | `myrlet [--json] tasks submit --file <def.json> --idempotency-key <key>` | Owner or Admin | Submit from a full `TaskDefinition` |
 | `myrlet [--json] tasks retry <id> [--idempotency-key <key>]` | Owner or Admin | Business retry: read `<id>`'s definition and submit a **new** Task with the same definition and `sourceTaskId` = `<id>`; never cancels or replaces the source |
 | `myrlet [--json] tasks import --file <bundle> --idempotency-key <key>` | Owner or Admin | Atomically submit up to 100 Tasks from a Bundle |
-| `myrlet [--json] tasks update <id> [--depends-on <id>…] [--idempotency-key <key>]` | Owner or Admin | Edit an unclaimed Task's dependencies |
+| `myrlet [--json] tasks update <id> [--depends-on <id>…] [--title <t>] [--prompt <p>] [--file <update.json>] [--idempotency-key <key>]` | Owner or Admin | Edit an unclaimed Task: any field except `parentTaskId`, `sourceTaskId`, and `clientRef` (`--file` takes a JSON object of the fields to change) |
 | `myrlet [--json] tasks cancel <id> [--reason <t>] [--idempotency-key <key>]` | Owner or Admin | Cancel a non-terminal Task |
 | `myrlet [--json] tasks finish <id> [--idempotency-key <key>]` | Owner or Admin | Finish a coordination-only Task that was never claimed |
 | `myrlet [--json] tasks take <id> [--idempotency-key <key>]` | Owner or Admin | Take ownership of a Task; emits `task.owner_changed` |
