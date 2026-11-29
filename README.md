@@ -39,19 +39,19 @@ Coding agents can already decide when to split a task, ask for a second opinion,
 
 Suppose Codex has prepared a patch on your Mac and decides that a change to authentication deserves a second review. It can use `myrlet` to send a Linux worker a task naming the repository, base and head commits, and the question it wants Claude Code to investigate. The operator gives that worker read access to the repository and a writable directory for progress. The reviewer uses its own tools and session. Codex can read the reported findings and decide whether to revise the patch.
 
-The commit references matter. Each harness owns its workspace and conversation. The task supplies the context the next agent needs. A thin adapter starts or cancels the harness, which keeps its existing configuration, credentials, and skills. A harness can optionally write a small JSON progress file for the worker to relay.
+The commit references matter. Each harness owns its workspace and conversation. The task supplies the context the next agent needs. A thin adapter starts or cancels the harness, which keeps its existing configuration, credentials, and skills. A harness can optionally write a small JSON progress file for the worker to relay; the worker also reads the harness's own structured stdout to show its Tool Calls and Summary.
 
 ### Give each worker the access its work requires
 
 A Mac with Xcode, a Linux test runner, and a read-only review environment offer different capabilities. We recommend a separate Docker worker for each permission boundary where the toolchain supports containers. Run the harness inside that boundary. Mount only the files it needs, scope its network access, and supply only its own credentials. You can provision those credentials with an external secrets manager such as Infisical.
 
-Slots advertise where work can run. The OS or container enforces access. Keep the Hub Admin token with trusted operators: it authorizes Worker enrollment, credential and permission-tier management, and Hub configuration. A Worker credential receives a server-controlled `worker` or `owner` tier. A `worker`-tier Worker can read only Tasks bound to its own Delivery plus direct related-Task summaries. An `owner`-tier Worker can coordinate all Tasks and observe Worker and Worker-reported Agent runtime state, but cannot administer Workers. The CLI supports all three tiers; Web and other non-CLI clients require Admin. [Security model](docs/architecture/security.md)
+Slots advertise where work can run. The OS or container enforces access. Keep the Hub Admin token with trusted operators: it authorizes Worker enrollment, credential and permission-tier management, and Hub configuration. A Worker credential receives a server-controlled `worker` or `owner` tier. A `worker`-tier Worker can read only Tasks it has claimed plus direct related-Task summaries. An `owner`-tier Worker can coordinate Tasks it owns (or whose ancestor it owns) and observe Worker and Worker-reported Agent runtime state, but cannot administer Workers. The CLI supports all three tiers; Web and other non-CLI clients require Admin. [Security model](docs/architecture/security.md)
 
 ## How It Works
 
 1. **Submit a task.** A human or owner agent submits a task, which authorizes it. One Hub keeps the task tree, dependencies, and worker inventory in SQLite. A task whose prerequisites have not finished stays `held` and reports which ones block it.
-2. **A worker claims it.** A ready (`queued`) task waits for an eligible worker. The Hub wakes one eligible worker; the worker chooses a free slot and explicitly claims the task, and the Hub commits exactly one delivery. Workers connect outbound to the Hub over WSS with TLS verification for remote deployments.
-3. **Observe the handoff.** Before starting a harness, the worker records the delivery ID so a replay cannot start it twice. It relays optional Progress and the latest Markdown Result, and reports when handling ends. Read the stored Result with `myrlet tasks show <id>`. A disconnected worker may still be executing. A `finished` task tells its owner when to inspect the work and decide what comes next.
+2. **A worker claims it.** A ready (`queued`) task waits for an eligible worker. The Hub wakes one eligible worker; the worker chooses a free slot and explicitly claims the task. Workers connect outbound to the Hub over WSS with TLS verification for remote deployments.
+3. **Observe the handoff.** Before starting a harness, the worker records the task ID so a replay cannot start it twice. It relays optional Progress, the latest Markdown Result, and the harness's own structured stdout as Tool Calls and a Summary, and reports when handling ends. Read the stored Result with `myrlet tasks show <id>`. A disconnected worker may still be executing. A `finished` task tells its owner when to inspect the work and decide what comes next.
 
 ## Quick Start
 
@@ -68,6 +68,8 @@ export MYRLET_ADMIN_TOKEN="$(openssl rand -hex 32)"
 
 ./target/release/hub
 ```
+
+Optional Hub configuration lives in `$MYRLET_HOME/hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`; every other bound is fixed.
 
 ### 2. Enroll & Start a Worker
 
@@ -109,19 +111,18 @@ unset MYRLET_ADMIN_TOKEN
 ./target/release/worker
 ```
 
-A new Worker is `pending` until an Admin approves it, and its first scheduling report is
-applied explicitly. In the owner terminal:
+A new Worker is `pending` until an Admin approves it, and its configuration must be applied before the Hub schedules work to it. In the owner terminal:
 
 ```bash
 worker_id="$(./target/release/myrlet --json workers list | jq -er '.workers[0].workerId')"
 ./target/release/myrlet --json workers approve "$worker_id"
-revision="$(./target/release/myrlet --json workers show "$worker_id" | jq -er '.worker.reportedRevision')"
-./target/release/myrlet --json workers config apply "$worker_id" --revision "$revision"
+
+# Apply the reviewed configuration by its content hash (inspect it with `workers config show`)
+hash="$(./target/release/myrlet --json workers config show "$worker_id" | jq -er '.reportedConfigSha256')"
+./target/release/myrlet workers config apply "$worker_id" --config-sha256 "$hash"
 ```
 
-Both gates default on and can be changed per installation under Web **Settings → Security
-& Trust** or `PATCH /v1/settings/security-trust`. Changing a policy never alters an
-existing approval or a pending report.
+Both trust gates default on: `requireWorkerApproval` and `requireConfigurationApply`. Change them per installation under Web **Settings → Security & Trust** or `PATCH /v1/settings/security-trust`. Changing a policy never alters an existing approval or applied configuration. A later scheduling change to `worker.yaml` reconnects the Worker and its new Reported Config waits for a matching apply.
 
 ### 3. Submit & Watch a Task
 
@@ -133,7 +134,7 @@ task_id="$(./target/release/myrlet --json tasks submit \
   --idempotency-key demo-1 \
   --title 'Run workspace tests' \
   --prompt 'Run cargo test and write a short summary to the Progress file.' \
-  | jq -er '.task.id')"
+  | jq -er '.id')"
 
 # Stream live invalidation events or inspect authoritative Task state
 ./target/release/myrlet --json events watch

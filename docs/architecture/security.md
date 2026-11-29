@@ -8,11 +8,11 @@ V1 has two principal kinds and three permission tiers. The `worker` and `owner` 
 
 | Permission tier | Principal / credential | Authority |
 | --- | --- | --- |
-| `worker` | Worker principal authenticated by its Hub-issued bearer credential | Execute assigned Deliveries, read its assigned Task and direct related-Task summaries, and report its own execution state. |
-| `owner` | The same Worker principal and credential, with an Admin-assigned tier | All Worker permissions, global Task coordination, and read-only observation of Worker and Worker-reported Agent runtime state. |
+| `worker` | Worker principal authenticated by its Hub-issued bearer credential | Execute Tasks it claims, read its claimed Task and direct related-Task summaries, and report its own execution state. |
+| `owner` | The same Worker principal and credential, with an Admin-assigned tier | All Worker permissions, global Task reads, Task coordination subject to Task ownership, and read-only observation of Worker and Worker-reported Agent runtime state. |
 | `admin` | Admin principal authenticated by `MYRLET_ADMIN_TOKEN` | Global Task coordination plus Worker, credential, permission-tier, Hub, and system administration. |
 
-The `owner` tier is an authorization level on a Worker identity, **not a separate Agent identity** and not the same thing as a Task Owner. A Worker credential authenticates `workerId`; the Hub loads the Worker's permission tier from server-controlled state. The client cannot select or elevate its tier. A newly paired Worker defaults to `worker`; only Admin may promote or demote it to `owner`. The `admin` tier is never assigned to a Worker.
+The `owner` tier is an authorization level on a Worker identity, **not a separate Agent identity**. A Worker credential authenticates `workerId`; the Hub loads the Worker's permission tier from server-controlled state. The client cannot select or elevate its tier. A newly paired Worker defaults to `worker`; only Admin may promote or demote it to `owner`. The `admin` tier is never assigned to a Worker.
 
 All Agents, Harnesses, and execution processes running within one Worker share that Worker's complete Myrlet authority. Agent IDs and Harness/session identifiers may be used for local correlation or reported observability, but they are not authorization principals. Myrlet does not claim to isolate Agents that share one Worker runtime and credential.
 
@@ -20,9 +20,9 @@ Rules:
 - Hub stores only **SHA-256 verifiers** (never plaintext Worker tokens or pairing codes) and compares verifiers in constant time.
 - Authentication runs **before** request bodies are buffered or parsed (`401` on missing, invalid, or revoked credentials).
 - Credentials in URL query parameters are forbidden.
-- Worker credentials with either `worker` or `owner` tier may use Worker-bound WSS, claim, Progress, Result, and Finish operations for their own `workerId`.
-- Owner-tier credentials additionally authorize global Task coordination and Worker/Agent observability, but never Worker administration.
-- Admin credentials authorize global reads, Task coordination, and system administration. They **cannot spoof** Worker claims, Progress, Result, Finish, cancellation acknowledgements, or WSS connections; those operations must originate from the assigned Worker credential. The Admin principal is excluded before Worker-verifier lookup, so a token collision (an Admin token equal to a stored Worker credential) still cannot authenticate as a Worker.
+- Worker credentials with either `worker` or `owner` tier may use Worker-bound WSS, claim, Progress, Result, Finish, and Activity operations for Tasks they claimed.
+- Owner-tier credentials additionally authorize global Task reads and Task coordination writes subject to Task ownership, plus Worker/Agent observability, but never Worker administration.
+- Admin credentials authorize global reads, Task coordination, and system administration. They **cannot spoof** Worker claims, Progress, Result, Finish, Activity, cancellation acknowledgements, or WSS connections; those operations must originate from the claiming Worker credential. The Admin principal is excluded before Worker-verifier lookup, so a token collision (an Admin token equal to a stored Worker credential) still cannot authenticate as a Worker.
 - A long-lived global SSE stream checks authorization before emitting protected events, using two independent paths:
   - **Event-driven.** It subscribes to trust-change signals before authenticating, rechecks once before replay begins, and rechecks whenever a trust signal for its Worker arrives (including a lagged receiver, which forces a recheck). A trust event about the stream's own Worker is held until that recheck passes, so it is never emitted after authority is lost.
   - **Periodic fallback.** A 60-second safety tick revalidates the same original credential, covering changes that publish no trust signal (for example an out-of-band store write). The tick runs for the whole stream lifecycle: during backfill replay as well as live streaming, so a long replay cannot delay it.
@@ -35,18 +35,18 @@ Rules:
 ### Worker — execution
 
 A `worker` principal may:
-- Read a Task whose current Delivery is bound to its authenticated `workerId`, including that Task's execution context and latest Result/Progress.
+- Read a Task it claimed (`claimedWorkerId` matches its authenticated `workerId`), including that Task's execution context, latest Progress, Result, and activity.
 - Read the direct related-Task summaries defined below.
-- Claim eligible Tasks and report Progress, Result, and Finish for Deliveries bound to its own `workerId`.
-- Respond to cancellation for its own Deliveries through the Worker protocol.
+- Claim eligible Tasks and report Progress, Result, Finish, and Activity for Tasks it claimed.
+- Respond to cancellation for its own Tasks through the Worker protocol.
 
-It may not list or inspect unrelated Tasks, read global events or other Workers, create or coordinate Tasks, alter Task definitions or relationships, or administer Workers and Hub configuration.
+It may not list or inspect unrelated Tasks, read global events or other Workers, create or coordinate Tasks, alter Task definitions or relationships, or administer Workers and Hub configuration. **A claim grants no Task authority**: the claiming Worker executes the Task and does not decompose or manage it.
 
-### Owner — global task coordination
+### Owner — global Task reads, coordination subject to ownership
 
 An `owner` principal includes all Worker permissions and may:
-- Read all Tasks, Task relationships, blockers, Deliveries, Executions, Progress, and Results.
-- Use all Task coordination operations currently defined by the V1 Task Model and Hub API, including submission/import, supported pending edits, cancellation, and coordination-only finish.
+- Read all Tasks, Task relationships, blockers, claims, executions, Progress, Results, Summaries, and Tool Calls.
+- Use Task coordination operations subject to **Task ownership**: create a Root Task; manage a Task it owns or whose ancestor it owns (edit, cancel, coordination-finish, create children); take ownership via `POST /v1/tasks/{id}/owner`.
 - Read all Worker operational status and scheduling-relevant inventory, including connectivity, health/availability, Slots, capabilities, Executors, and advisory capacity.
 - Read internal Agent runtime state when it is reported by the Worker.
 
@@ -56,28 +56,39 @@ This tier does not add a separate dispatch or Task Assignment API. Workers still
 
 ### Admin — system administration
 
-The Admin principal can perform all global Task reads and supported Task coordination operations, and additionally:
+The Admin principal can perform all global Task reads and every Task coordination operation, and additionally:
 - Enroll, approve, and revoke Workers through the supported trust operations.
 - Issue, rotate, and revoke Worker credentials.
 - Set a Worker's permission tier to `worker` or `owner`.
-- Review and apply Worker-reported scheduling inventory revisions; this does not write to the Worker's local `worker.yaml` or manage Harness configuration.
+- Read Worker-reported scheduling inventory; this does not write to the Worker's local `worker.yaml` or manage Harness configuration.
 - Modify Hub and system configuration, including security-related settings.
 
 Admin remains a distinct principal and cannot impersonate a Worker for Worker-originated execution operations.
 
+## Task Ownership
+
+Ownership is a coordination boundary between Workers; per-Agent identity stays out of scope.
+
+- The owner of a Task is an owner-tier Worker (`ownerWorkerId`). All Agents on that Worker share it.
+- A Task submitted with a Worker credential is owned by that Worker; a Task submitted by the Admin has no owner.
+- A Worker W may manage Task T iff W owns T or owns any ancestor of T. Managing covers creating a child under T, editing T, cancelling T, and coordination-finishing T. A Bundle imported under an existing parent requires authority on that parent; imported Tasks are owned by the importer.
+- Any owner-tier Worker may take ownership of a Task via `POST /v1/tasks/{id}/owner`; the transfer emits `task.owner_changed`.
+- If the owner is revoked or demoted, the owner record is kept but its writes are rejected; another owner-tier Worker takes over, or the Admin acts.
+- The Admin may perform every action.
+
 ## Task Read Visibility
 
-For authorization, a Task is assigned to a Worker only after Hub commits a Delivery whose `workerId` matches that Worker. A Task's `preferredWorkerId` is a routing preference and grants no read access.
+For authorization, a Task is assigned to a Worker when that Worker claims it (`claimedWorkerId`). A Task's `preferredWorkerId` is a routing preference and grants no read access.
 
 A `worker` principal may read:
-- Its assigned Task in full.
-- One-hop related Tasks: the direct parent, direct children, direct declared dependencies, and direct dependents (Tasks that declare the assigned Task as a dependency). Dependencies remain subject to the sibling-only rule in the Task Model.
+- Its claimed Task in full.
+- One-hop related Tasks: the direct parent, direct children, direct declared dependencies, and direct dependents (Tasks that declare the claimed Task as a dependency). Dependencies remain subject to the sibling-only rule in the Task Model.
 
-Related Tasks are returned as a limited coordination summary: identifiers, title, status, hierarchy/dependency relationships, and blocker information. Related-task access does not expose the related Task's prompt, input, expected output, external references, arbitrary metadata, Delivery details, Progress, or Result. Visibility does not recursively expand from a related Task to its other relatives or subtree.
+Related Tasks are returned as a limited coordination summary: identifiers, title, status, hierarchy/dependency relationships, and blocker information. Related-task access does not expose the related Task's prompt, input, expected output, external references, arbitrary metadata, claim details, Progress, Result, Summary, or Tool Calls. Visibility does not recursively expand from a related Task to its other relatives or subtree.
 
-Assignment is established by any committed Delivery in any state, including `finished` and `cancelled`, so a historical handoff keeps its Task readable. The one-hop page is bounded to `200` summaries ordered by `(createdAtMs, id)`; the read reports `relatedTruncated: true` when a Task has more direct relatives than that, and never silently shortens the response.
+A claim in any state, including `finished` and `cancelled`, keeps its Task readable by the claiming Worker. The one-hop page is bounded to `200` summaries ordered by `(createdAtMs, id)`; the read reports `relatedTruncated: true` when a Task has more direct relatives than that, and never silently shortens the response.
 
-Owner and Admin may read all Task records and their full supported coordination/execution data. Owner and Admin global reads do not imply access to Worker-local files, environment variables, Harness Provider Credentials, or other local secrets.
+Owner and Admin may read all Task records and their full supported coordination/execution data, including Tool Calls and Summaries. Owner and Admin global reads do not imply access to Worker-local files, environment variables, Harness Provider Credentials, or other local secrets.
 
 ## Worker and Agent Observability
 
@@ -90,21 +101,31 @@ Myrlet can expose only runtime information actually reported by the Worker. The 
 - Pairing codes are one-time, short-lived, and issued only by an authenticated Admin.
 - Redeeming a valid code via `POST /v1/pair` immediately issues a Worker bearer credential bound to `(hubId, workerId)` and consumes the code. A newly paired Worker starts at `permissionTier: worker`.
 - Only Admin may change the server-stored Worker permission tier to `worker` or `owner`; a Worker cannot elevate itself through pairing, inventory, or API payloads.
-- Credential rotation invalidates the previous credential immediately and fences active WSS sessions while preserving the Worker's permission tier.
-- Re-pairing a revoked Worker starts a fresh trust decision and resets its permission tier to `worker`; an Admin must explicitly promote it again if needed.
+- Credential rotation invalidates the previous credential immediately and closes active WSS sessions while preserving the Worker's permission tier.
+- Re-pairing a revoked Worker starts a fresh trust decision, resets its permission tier to `worker`, and clears both configuration snapshots; an Admin must explicitly promote it again if needed.
 - Worker stores its binding atomically in `worker/credentials.json` with mode `0600` (POSIX) or equivalent owner-only ACL. Missing or corrupt credential files fail closed rather than silently generating a new identity.
 - Revocation removes trust and disconnects the Worker. Token and pairing-code plaintext must never appear in Task data, logs, code, or release artifacts.
+
+## Worker Trust and Configuration Review
+
+Two Admin-controlled **Security & Trust** gates default on and are managed through Admin-only `GET`/`PATCH /v1/settings/security-trust`:
+
+- `requireWorkerApproval`: a newly paired Worker is `pending` and claims nothing until an Admin approves it.
+- `requireConfigurationApply`: a reported configuration that differs from the applied one blocks new work until an Admin applies it.
+
+The Hub keeps a **Reported Config** and an **Applied Config** per Worker, each with `configSha256` over its canonical reviewable content (Slots, enabled flags, roles, capabilities and their states, advisory capacity, and ordered Executor IDs and kinds). Commands, arguments, timeouts, credentials, and the Hub URL stay local. `POST /v1/workers/{id}/config/apply` takes `{ configSha256 }` and applies the report only when the hash matches, so content the Admin did not review can never be applied by mistake; a mismatch returns `409 InvalidTransition`. With `requireConfigurationApply` off, a changed report is applied in the same transaction. Pending is derived from `reportedConfigSha256 != appliedConfigSha256`; the Hub offers work and accepts a claim only when both gates pass. Because an Apply binds to content rather than a counter, no revision or ordering metadata is stored.
 
 ## Transport and Filesystem Safety
 
 - **Mandatory TLS verification**: `wss://` connections always verify the Hub TLS certificate chain and hostname against Mozilla roots or an operator-supplied `MYRLET_HUB_CA_FILE` bundle. No option disables verification. Plaintext `ws://` / `http://` is for loopback or private container networks only.
-- **Epoch and version fencing**: Monotonic `connectionEpoch` fences stale Worker sockets and every Worker write; `expectedTaskVersion` fences stale Task mutations. A delayed write from an old epoch, including a Result or Progress report, is refused at the Hub boundary and can never undo a newer committed value.
-- **Path safety**: Hub and Worker reject `MYRLET_HOME` inside a Git repository, `..` traversal, symlinked databases/credentials/state directories, and group/world-accessible (`>0700` dir / `>0600` file) managed paths. Myrlet fails closed instead of silently `chmod`-ing operator files.
+- **Current connection and monotonic stamps**: The Hub tracks one in-memory current WSS connection per Worker and drops frames from a superseded connection. Worker Result, Progress, and activity writes carry monotonic `observedAtMs` / `seq` stamps, and the Hub rejects a value that moves backwards. Single-writer precondition checks inside each SQLite transaction, the unique claim, and Task ownership are the whole stale-write defence. A delayed write can never undo a newer committed value.
+- **Single-instance locks**: `MYRLET_HOME/hub/hub.lock` and `MYRLET_HOME/worker/worker.lock` (`0600`) are exclusive, non-blocking OS locks held for the process lifetime and released by the kernel on any exit. `hub`, `worker`, and `worker pair` take the lock before touching any state and exit non-zero naming the holder's PID if it is taken. The control socket is unlinked and bound only after the lock is held. `MYRLET_HOME` must be on a local filesystem.
+- **Path safety**: Hub and Worker reject `MYRLET_HOME` inside a Git repository, `..` traversal, symlinked databases/credentials/locks/state directories, `worker.yaml`, and per-Task directories, and group/world-accessible (`>0700` dir / `>0600` file) managed paths. Myrlet fails closed instead of silently `chmod`-ing operator files.
 
 ## Non-Invasive Harness Boundary (Explicitly No Sandbox)
 
 - Myrlet provides **no** filesystem, network, process, device, resource, Session, or Workspace isolation for Harnesses. A Harness runs with the OS permissions of the Worker process/container chosen by the operator.
 - Harness Provider Credentials (LLM API keys, CLI logins) are 100% Harness/operator-owned. Myrlet never stores, injects, rotates, or inspects them.
-- **Accepted risk**: When a Harness invokes the `myrlet` CLI on the same OS account, it operates under whatever credentials are exposed to that account. Operators who require isolation must apply OS users, containers, VMs, or network policies externally.
-- **Progress is untrusted text**: Myrlet bounds payload sizes and validates JSON shape, but does not guarantee secret redaction inside Harness-authored Progress text.
-- **Result is untrusted Markdown**: Hub stores and bounds it as opaque text. The Web UI renders it with raw HTML disabled and no remote image loading, and only `http(s)`/`mailto` links are clickable. The Worker reads `<delivery_id>.md` through a no-symlink, owner-only (`0600` file, `0700` directory) open and never modifies it.
+- **Accepted risk**: When a Harness invokes the `myrlet` CLI on the same OS account, it operates under whatever credentials are exposed to that account. Operators who require isolation must apply OS users, containers, VMs, or network policies externally. Ownership is a coordination boundary between Workers, not isolation between Agents on one Worker.
+- **Progress, Summary, and Tool Calls are untrusted text**: Myrlet bounds payload sizes and validates JSON shape, but does not guarantee secret redaction. Captured tool inputs and outputs may contain secrets; they are stored on the Hub with the same read scope as the Task (claimed Worker, Owner, Admin) and are not redacted.
+- **Result is untrusted Markdown**: Hub stores and bounds it as opaque text. The Web UI renders it with raw HTML disabled and no remote image loading, and only `http(s)`/`mailto` links are clickable. The Worker reads `result.md` through a no-symlink, owner-only (`0600` file, `0700` directory) open and never modifies it.

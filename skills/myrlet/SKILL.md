@@ -17,10 +17,11 @@ export MYRLET_ADMIN_TOKEN='<hub-admin-token>'   # Admin only
 
 A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json`
 (set `MYRLET_HOME`) and inherits the Hub-assigned `worker` or `owner` tier; there is no separate
-Agent credential. A `worker`-tier credential can read only its own Delivery-bound Task and direct
-related-Task summaries; an `owner`-tier credential can coordinate every Task. The Admin token is a
-separate principal for Worker administration and cannot impersonate Worker execution. Never place
-tokens in command arguments, committed files, Task prompts, or logs.
+Agent credential. A `worker`-tier credential can read only the Task it claimed and direct
+related-Task summaries; an `owner`-tier credential can coordinate every Task it owns (or whose
+ancestor it owns) and take ownership through `POST /v1/tasks/{id}/owner`. The Admin token is a separate principal for
+Worker administration and cannot impersonate Worker execution. Never place tokens in command
+arguments, committed files, Task prompts, or logs.
 
 ## Submit and Inspect
 
@@ -48,26 +49,30 @@ myrlet --json workers show '<worker-id>'
 myrlet --json events watch
 ```
 
-`tasks show` includes `blockedBy` (the dependencies keeping a Task `held`), the current Delivery, latest Progress, and the latest result Markdown.
+`tasks show` includes `blockedBy` (the dependencies keeping a Task `held`), the claim, latest Progress, the latest result Markdown, the `harnessSummary`, and `toolCallCount`. Tool Call bodies are read separately with `GET /v1/tasks/{id}/tool-calls?after=<seq>&limit=<n>` for the Task you claimed or, as Owner/Admin, any Task.
+
+## Task Ownership
+
+An owner-tier Worker may manage a Task only if it owns that Task or owns an ancestor of it. A Task submitted with a Worker credential is owned by that Worker; an Admin-submitted Task has no owner.
+
+An owner-tier Worker takes ownership with `POST /v1/tasks/{id}/owner` (via the Hub HTTP API); the transfer emits `task.owner_changed`. The Worker executing a Task gains no authority from its claim: it executes and does not decompose.
 
 ## Worker Trust
 
-A freshly paired Worker is `pending` by default: it can connect and read, but claims nothing until an Admin approves it. Its first scheduling report also waits for an explicit Apply. Operators handle both:
+Two trust gates default on with the Hub: `requireWorkerApproval` and `requireConfigurationApply`. A freshly paired Worker is `pending` and claims nothing until an Admin approves it and applies its reported configuration by hash.
 
 ```bash
-myrlet --json workers list                              # tier, approval, reported/applied revisions
+myrlet --json workers list                              # tier, approval, configuration state
 myrlet --json workers show '<worker-id>'                # same detail for one Worker (Owner or Admin)
-myrlet --json workers config show '<worker-id>'         # both snapshots, for review (Admin)
 myrlet --json workers approve '<worker-id>'
-myrlet --json workers config apply '<worker-id>' --revision '<revision>'
+myrlet --json workers config show '<worker-id>'         # reported/applied snapshots and hashes
+myrlet workers config apply '<worker-id>' --config-sha256 '<hash>'
 myrlet --json workers permission set '<worker-id>' --tier owner   # Admin; promote or demote
 ```
 
-A Worker can never change its own tier; only an Admin can promote it to `owner` or demote it back.
+`workers config apply` succeeds only when the hash matches the current Reported Config; a newer, unreviewed report returns `409 InvalidTransition`. A Worker can never change its own tier; only an Admin can promote it to `owner` or demote it back. A scheduling change to `worker.yaml` reconnects the Worker and its new Reported Config is recorded before `hub.welcome`, but no new work is offered until that hash is applied.
 
-Approval and Apply are independent and may happen in either order. If Apply answers `ConfigRevisionMismatch`, re-read the Worker; the report changed since you looked. These commands never change an existing Worker retroactively.
-
-To automate both decisions for a trusted fleet, an Admin may instead enable the Hub policies; each switch is independent and only affects later Pair/report decisions:
+To automate approval for a trusted fleet, an Admin may change the Hub policies; they only affect later decisions:
 
 ```bash
 myrlet --json policy show
@@ -77,35 +82,36 @@ myrlet --json policy set --auto-apply true       # apply every later changed rep
 
 ## Change Pending Work and Cancel
 
-Before a Task is claimed you may change its dependencies; the Hub recomputes `held`/`queued`.
+While a Task is unclaimed you may change any of its fields or dependencies; the Hub recomputes `held`/`queued`. Among authorized writers the last write wins; there is no version fence.
 
 ```bash
-myrlet --json tasks update '<task-id>' --expected-version '<n>' --depends-on '<other-id>'
+myrlet --json tasks update '<task-id>' --depends-on '<other-id>'
+myrlet --json tasks update '<task-id>' --title 'New title'
 myrlet --json tasks cancel '<task-id>'
-myrlet --json tasks finish '<task-id>'   # coordination-only Task with no Delivery
+myrlet --json tasks finish '<task-id>'   # coordination-only Task that was never claimed
 ```
 
 Cancelling a prerequisite does **not** change its dependents: they stay `held` until you edit their dependencies or cancel them.
 
 ## Report from a Harness
 
-Every execution-local command names its real Delivery ID (from the startup prompt) and uses only `MYRLET_HOME`; it needs no Hub token. A Delivery ID from an old execution never affects a newer one on the same Slot.
+Every execution-local command names its real Task ID (from the startup prompt) and uses only `MYRLET_HOME`; it needs no Hub token. A Task ID from an old execution never affects a newer one on the same Slot.
 
 ```bash
-myrlet done '<delivery-id>'              # last command before exit; requests sync and finish
-myrlet result check '<delivery-id>'      # advisory Markdown feedback; warnings never block
-myrlet result sync '<delivery-id>'       # reconcile the Hub copy now
-myrlet result status '<delivery-id>'     # compare local and Hub copies; never writes
+myrlet done '<task-id>'              # last command before exit; requests sync and finish
+myrlet result check '<task-id>'      # advisory Markdown feedback; warnings never block
+myrlet result sync '<task-id>'       # reconcile the Hub copy now
+myrlet result status '<task-id>'     # compare local and Hub copies; never writes
 ```
 
-The reply separates local receipt from Hub confirmation. `done` is optional and repeatable: Worker-observed exit still triggers the final sync and Finish.
+The reply separates local receipt from Hub confirmation. `done` is optional and repeatable: Worker-observed end of the Harness process group still triggers the final sync and Finish. The Worker captures your own structured stdout as Tool Calls and a Summary on a best-effort basis; a Summary never replaces the Result.
 
 ## Interpret Task Status Honestly
 
 - `held`: submitted, but a named prerequisite is not `finished`.
 - `queued`: authorized and ready; waiting for an eligible Worker to claim it.
-- `dispatched`: a Worker claimed the Task; a Delivery exists. Execution appears started only after Hub accepts a Progress report (`firstReceivedAtMs`).
-- `finished`: the Delivery's Worker reported handling ended. **Not a success or failure verdict.**
+- `dispatched`: a Worker claimed the Task; the Task records its `claimedWorkerId` and `slotId`. Execution appears started only after Hub accepts a Progress report (`firstAcceptedAtMs`).
+- `finished`: the claiming Worker reported handling ended. **Not a success or failure verdict.**
 - `cancelled`: explicitly cancelled. Terminal (`finished` never overwrites `cancelled`), and **not** proof that a remote process or side effect stopped.
 
 ## Retry Safely
