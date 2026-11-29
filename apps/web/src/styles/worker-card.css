@@ -173,7 +173,7 @@
 .worker-capabilities li { border: 1px solid var(--border-subtle); background: var(--bg-well); border-radius: 4px; padding: 1px 6px; font-size: 11px; }
 .worker-capabilities ul { gap: 4px; }
 .worker-capabilities { margin-top: 2px; }
-.worker-details-toggle { display: inline-flex; gap: 7px; align-items: center; margin: 0 3px 12px; padding: 2px 0; }
+.worker-details-toggle { color: var(--text-secondary); background: transparent; border: 0; font: inherit; font-size: 12px; cursor: pointer; }
 .worker-details-top { display: flex; align-items: center; justify-content: space-between; }
 .worker-facts { margin: 0; display: grid; grid-template-columns: minmax(105px, .85fr) minmax(0, 1.6fr); align-items: baseline; gap: 8px 12px; font-size: 12px; }
 .worker-facts dt { color: var(--text-secondary); }
