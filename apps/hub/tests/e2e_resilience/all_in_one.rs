@@ -11,6 +11,7 @@
 //! modern Bash — `bash` on `PATH`, Homebrew bash, or `MYRLET_TEST_BASH`. They fail loudly on
 //! an older shell rather than bending the entrypoint to support one.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -18,7 +19,8 @@ use std::time::{Duration, Instant};
 use myrlet_protocol::ensure_private_dir;
 
 use crate::harness::{
-    binaries, cli, enroll_and_pair, field, free_port, shutdown, start_hub_on_port, ADMIN_TOKEN,
+    binaries, cli, enroll_and_pair, field, free_port, shutdown, start_hub_on_port, ChildGuard,
+    ADMIN_TOKEN,
 };
 
 /// The entrypoint shipped in the image, located relative to this crate.
@@ -72,6 +74,24 @@ fn pid_after(text: &str, marker: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
+/// Send a signal to one process. PIDs originate from Child::id and must fit the Unix pid type.
+fn signal_process(pid: u32, signal: libc::c_int) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: kill takes a process ID and signal; it does not dereference pointers.
+    unsafe { libc::kill(pid, signal) == 0 }
+}
+
+/// Send a signal to every process in the isolated entrypoint process group.
+fn signal_process_group(pgid: u32, signal: libc::c_int) -> bool {
+    let Ok(pgid) = libc::pid_t::try_from(pgid) else {
+        return false;
+    };
+    // SAFETY: a negative PID targets the process group; kill does not dereference pointers.
+    unsafe { libc::kill(-pgid, signal) == 0 }
+}
+
 /// Whether a pid is still running.
 fn pid_alive(pid: u32) -> bool {
     std::process::Command::new("/bin/kill")
@@ -101,7 +121,10 @@ impl Entrypoint {
         let port = bind.rsplit(':').next().expect("port");
         let hub_url = format!("http://127.0.0.1:{port}");
         let log = std::fs::File::create(log_path).expect("create entrypoint log");
+        // The entrypoint, Hub, Worker, and ordinary descendants share this isolated group.
+        // It lets timeout cleanup reap the whole test-owned process tree without PID discovery.
         let child = Command::new(supported_bash())
+            .process_group(0)
             .arg(entrypoint())
             .env("MYRLET_HOME", home)
             .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
@@ -162,17 +185,30 @@ impl Entrypoint {
     }
 
     /// Wait for the entrypoint to exit (with a bound) and return its status.
+    ///
+    /// A timeout uses the same process-group fallback as Drop, but skips the grace period:
+    /// this path has already exceeded its expected lifetime and must not leave daemons behind.
     fn wait_exit(&mut self, limit: Duration) -> ExitStatus {
-        let mut child = self.child.take().expect("entrypoint still running");
         let deadline = Instant::now() + limit;
-        while Instant::now() < deadline {
-            if let Some(status) = child.try_wait().expect("try_wait") {
-                return status;
+        loop {
+            let result = self
+                .child
+                .as_mut()
+                .expect("entrypoint still running")
+                .try_wait();
+            match result {
+                Ok(Some(status)) => return status,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    let _ = self.terminate_with_grace(Duration::ZERO);
+                    panic!("failed to wait for myrlet-start: {error}");
+                }
             }
-            std::thread::sleep(Duration::from_millis(100));
         }
-        let _ = child.kill();
-        let _ = child.wait();
+        let _ = self.terminate_with_grace(Duration::ZERO);
         panic!("myrlet-start did not exit within {limit:?}");
     }
 
@@ -225,24 +261,50 @@ impl Entrypoint {
 
     /// Stop the entrypoint and whatever it still supervises; used on every exit path.
     ///
-    /// SIGTERM is the path `docker stop` takes: the entrypoint stops and reaps both daemons
-    /// itself, so cleanup never has to rediscover them from logs or ports. A bounded wait
-    /// falls back to SIGKILL only if it fails to exit.
+    /// SIGTERM is the path docker stop takes: the entrypoint's existing trap stops and
+    /// reaps both daemons. If that graceful path times out, SIGKILL targets the isolated
+    /// process group, covering the Hub, Worker, and their ordinary descendants.
     fn terminate(&mut self) -> Option<ExitStatus> {
+        self.terminate_with_grace(Duration::from_secs(10))
+    }
+
+    /// Send SIGTERM to the entrypoint, then force-kill its process group after the grace
+    /// period. This function is deliberately best-effort so Drop can call it while unwinding.
+    fn terminate_with_grace(&mut self, grace_period: Duration) -> Option<ExitStatus> {
         let mut child = self.child.take()?;
-        let _ = Command::new("/bin/kill")
-            .args(["-TERM", &child.id().to_string()])
-            .status();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if let Some(status) = child.try_wait().expect("try_wait") {
-                return Some(status);
+        let pid = child.id();
+
+        // A failed entrypoint may have exited without reaping its descendants. Its process
+        // group remains the cleanup boundary; a successful graceful exit already reaped them.
+        if let Ok(Some(status)) = child.try_wait() {
+            if !status.success() {
+                let _ = signal_process_group(pid, libc::SIGKILL);
             }
-            std::thread::sleep(Duration::from_millis(50));
+            return Some(status);
         }
+
+        let _ = signal_process(pid, libc::SIGTERM);
+        let deadline = Instant::now() + grace_period;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if !status.success() {
+                        let _ = signal_process_group(pid, libc::SIGKILL);
+                    }
+                    return Some(status);
+                }
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Ok(None) | Err(_) => break,
+            }
+        }
+
+        // The leader did not complete its graceful shutdown. Kill every process that
+        // inherited the dedicated group, then reap the direct child as well.
+        let _ = signal_process_group(pid, libc::SIGKILL);
         let _ = child.kill();
-        let _ = child.wait();
-        panic!("myrlet-start did not exit within 10s of SIGTERM");
+        child.wait().ok()
     }
 
     /// Stop the entrypoint with SIGTERM; it forwards to both daemons and exits cleanly.
@@ -295,9 +357,9 @@ fn enroll_extra_worker(entry: &Entrypoint, cli: &Path, worker: &Path, other_home
 
 impl Drop for Entrypoint {
     fn drop(&mut self) {
-        // Covers success, failure, and a panicking assertion alike: nothing this test
-        // started outlives it.
-        self.terminate();
+        // Drop must never panic: it can run during an existing panic unwind. Allow a short
+        // graceful window, then terminate the whole isolated group on a best-effort basis.
+        let _ = self.terminate_with_grace(Duration::from_secs(1));
     }
 }
 
@@ -696,4 +758,80 @@ async fn the_entrypoint_converges_its_local_worker_on_fresh_boot_and_restart() {
     assert_eq!(policies["requireConfigurationApply"], true);
 
     restarted.stop();
+}
+
+/// Spawn a SIGTERM-resistant process-group leader and a second member of its group.
+///
+/// The second process is owned by the test, so it can be reaped directly after group cleanup.
+fn spawn_stubborn_process_group() -> (Entrypoint, ChildGuard) {
+    let leader = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("trap '' TERM; exec sleep 60")
+        .process_group(0)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn stubborn process-group leader");
+    let pgid = i32::try_from(leader.id()).expect("process id fits process-group type");
+    let entry = Entrypoint {
+        child: Some(leader),
+        hub_url: String::new(),
+        log_path: PathBuf::new(),
+    };
+
+    let member = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("trap '' TERM; exec sleep 60")
+        .process_group(pgid)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn stubborn process-group member");
+    (entry, ChildGuard(member))
+}
+
+/// The member ignores SIGTERM, so it must exit only after the group receives SIGKILL.
+fn assert_group_member_killed(member: &mut ChildGuard) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match member.0.try_wait().expect("wait for process-group member") {
+            Some(status) => {
+                assert!(
+                    !status.success(),
+                    "the SIGTERM-resistant process-group member must be force-killed"
+                );
+                return;
+            }
+            None if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            None => panic!("the process-group member survived cleanup"),
+        }
+    }
+}
+
+#[test]
+fn dropping_during_unwind_kills_the_process_group_without_double_panic() {
+    let (entry, mut member) = spawn_stubborn_process_group();
+
+    // Drop runs while another panic is unwinding; a cleanup panic would abort the test process.
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _entry = entry;
+        panic!("exercise EntryPoint::drop during unwinding");
+    }));
+    assert!(unwound.is_err(), "the intentional panic should be caught");
+
+    assert_group_member_killed(&mut member);
+}
+
+#[test]
+fn wait_exit_timeout_kills_the_entire_process_group() {
+    let (mut entry, mut member) = spawn_stubborn_process_group();
+
+    let timed_out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        entry.wait_exit(Duration::from_millis(100));
+    }));
+    assert!(timed_out.is_err(), "the stubborn entrypoint must time out");
+
+    assert_group_member_killed(&mut member);
 }
