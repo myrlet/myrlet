@@ -8,24 +8,26 @@
  * Slot), never a judgement about whether the Worker or its capacity is healthy.
  */
 
-import type { WorkerRecord } from "../../api/types";
+import type { WorkerDetail, WorkerRecord } from "../../api/types";
 import type { ReviewedConfig } from "../../state/useWorkerConfigReview";
 import { SlotTable } from "./WorkerInventory";
 
 export interface ConfigReviewProps {
   readonly worker: WorkerRecord;
   /**
-   * The reviewed report, its exact revision, and the applied side — all from the same
-   * Worker Detail response, so the reported and applied snapshots describe one moment.
+   * The immutable report under review and its exact revision — the pair Apply submits.
+   * Held static until explicitly reloaded, so a background refresh never swaps it.
    */
   readonly reviewed: ReviewedConfig | null;
+  /** The Worker's current Detail, for the applied side (independently refreshed). */
+  readonly appliedDetail: WorkerDetail | null;
   /** Whether a fresh report is being loaded. */
   readonly loading: boolean;
 }
 
-export function ConfigReview({ worker, reviewed, loading }: ConfigReviewProps) {
+export function ConfigReview({ worker, reviewed, appliedDetail, loading }: ConfigReviewProps) {
   const reportedSlots = reviewed?.config.slots ?? [];
-  const appliedSlots = reviewed?.detail.appliedConfig?.slots ?? [];
+  const appliedSlots = appliedDetail?.appliedConfig?.slots ?? [];
   const offered = reportedSlots.filter(
     (slot) => !appliedSlots.some((applied) => applied.slotId === slot.slotId),
   );
@@ -69,9 +71,9 @@ export function ConfigReview({ worker, reviewed, loading }: ConfigReviewProps) {
           <h3 className="config-review-title">
             Applied{" "}
             <span className="tabular">
-              {reviewed?.detail.appliedRevision == null
+              {appliedDetail?.appliedRevision == null
                 ? "none"
-                : `rev ${reviewed.detail.appliedRevision}`}
+                : `rev ${appliedDetail.appliedRevision}`}
             </span>
           </h3>
           <SlotTable

@@ -212,19 +212,6 @@ pub struct EligibilityResponse {
     pub tasks: Vec<TaskEligibility>,
 }
 
-/// `GET /v1/workers/{id}` detail: applied inventory plus the reported snapshot under review
-/// and the next claimable Task IDs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkerDetail {
-    pub worker: SnapshotWorker,
-    /// The latest accepted scheduling report; the applied snapshot lives on `worker`.
-    pub reported_config: Option<crate::trust::WorkerSchedulingConfig>,
-    /// Claimable Task IDs that this Worker's applied Slots could run, oldest first.
-    #[serde(default)]
-    pub claimable_task_ids: Vec<TaskId>,
-}
-
 /// The Hub's authoritative administrative view of one Worker on the wire.
 ///
 /// This is the wire form of [`crate::snapshot::WorkerSnapshot`]: it carries the reported and

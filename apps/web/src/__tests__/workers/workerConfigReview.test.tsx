@@ -222,4 +222,66 @@ describe("Reviewed configuration revision", () => {
     const apply = within(drawer).getByRole("button", { name: /apply revision/i });
     expect(apply).toBeDisabled();
   });
+
+  it("reloads applied Slots on explicit Refresh even when nothing is pending", async () => {
+    // Automatic Apply is on: a Worker can report a new configuration while
+    // configurationPending stays false, so the card is not in review mode. Explicit
+    // Refresh must still reload the displayed applied Slots.
+    record = worker({ configurationPending: false });
+    detail = {
+      ...detail,
+      worker: record,
+      reportedRevision: 2,
+      appliedRevision: 2,
+      appliedConfig: config("old"),
+      reportedConfig: config("old"),
+    };
+    await connectWorkspace();
+    const drawer = await openWorkers();
+    const card = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
+    expect(card).not.toBeNull();
+    await waitFor(() =>
+      expect(card?.querySelector(".slot-table")?.textContent ?? "").toMatch(/old/),
+    );
+
+    // A new configuration is applied while configurationPending stays false.
+    detail = {
+      ...detail,
+      reportedRevision: 3,
+      appliedRevision: 3,
+      appliedConfig: config("fresh"),
+      reportedConfig: config("fresh"),
+    };
+    fireEvent.click(within(drawer).getByRole("button", { name: /^refresh$/i }));
+
+    await waitFor(() =>
+      expect(card?.querySelector(".slot-table")?.textContent ?? "").toMatch(/fresh/),
+    );
+  });
+
+  it("keeps the reviewed pair frozen while the display Detail refreshes", async () => {
+    record = worker({ configurationPending: true });
+    await connectWorkspace();
+    const drawer = await openWorkers();
+    await waitFor(() => expect(drawer.textContent ?? "").toMatch(/Reported rev 3/));
+
+    // A newer configuration is applied elsewhere; a Refresh updates the applied side but
+    // must not replace the report the Admin is reviewing.
+    detail = {
+      ...detail,
+      reportedRevision: 5,
+      appliedRevision: 5,
+      appliedConfig: config("newer"),
+      reportedConfig: config("newer"),
+    };
+    fireEvent.click(within(drawer).getByRole("button", { name: /^refresh$/i }));
+
+    const apply = await within(drawer).findByRole("button", { name: /apply revision 3/i });
+    expect(apply).toBeInTheDocument();
+    // The applied side caught up; the reviewed pair still shows revision 3.
+    await waitFor(() =>
+      expect(drawer.querySelector(".config-review")?.textContent ?? "").toMatch(/Applied rev 5/),
+    );
+    expect(drawer.querySelector(".config-review")?.textContent ?? "").toMatch(/Reported rev 3/);
+  });
 });

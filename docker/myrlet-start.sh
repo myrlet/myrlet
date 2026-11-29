@@ -266,44 +266,19 @@ fi
 
 # --- Supervise --------------------------------------------------------------
 log "myrlet is running (hub pid ${hub_pid}, worker pid ${worker_pid})"
+# Wait for whichever daemon exits first (bash 4.3+, which the image provides). The guard is
+# disabled for this one command so a nonzero status is captured rather than ending the
+# script before the cleanup below runs.
+status=0
+wait -n "$hub_pid" "$worker_pid" || status=$?
 
-# Join whichever daemon exits first and return its status. `wait -n` does this directly on
-# bash 5+ (the Debian image); a polling fallback keeps this script runnable on an older
-# host shell (bash 3.2 on macOS) for non-container integration tests.
-wait_first_exit() {
-  if wait -n 2>/dev/null; then
-    return 0
-  else
-    first_status=$?
-  fi
-  # `wait -n` is unsupported (it rejects its own usage), so poll the two children instead.
-  if [ "$first_status" -eq 2 ]; then
-    while kill -0 "$hub_pid" 2>/dev/null && kill -0 "$worker_pid" 2>/dev/null; do
-      sleep 1
-    done
-    set +e
-    wait "$hub_pid"
-    hub_exit=$?
-    wait "$worker_pid"
-    worker_exit=$?
-    set -e
-    # Report the daemon that stopped first; a clean stop is 0.
-    if [ "$hub_exit" -eq 0 ] || [ "$worker_exit" -eq 0 ]; then
-      return 0
-    fi
-    return "$hub_exit"
-  fi
-  return "$first_status"
-}
-wait_first_exit
-status=$?
-
+# A shutdown signal already stopped both daemons; exit cleanly.
 if [ "$shutting_down" -eq 1 ]; then
   exit 0
 fi
 
-# One daemon died: stop the other and report the failure so the container
-# restarts as a unit rather than running half-alive.
+# One daemon died: stop and reap the other so the unit never runs half-alive, then report
+# the failure so the container restarts as a unit.
 log "a Myrlet daemon exited unexpectedly (status ${status}); stopping the other"
 set +e
 if kill -0 "$worker_pid" 2>/dev/null; then

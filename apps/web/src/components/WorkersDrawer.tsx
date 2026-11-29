@@ -22,6 +22,7 @@ type WorkersSurfaceProps = Pick<
   | "baseUrl"
   | "workers"
   | "fetchWorkerDetail"
+  | "refreshTick"
   | "issued"
   | "busy"
   | "onCreateEnrollmentCode"
@@ -47,6 +48,7 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
     baseUrl,
     workers,
     fetchWorkerDetail,
+    refreshTick,
     issued,
     busy,
     onRefresh,
@@ -110,6 +112,7 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
             baseUrl={baseUrl}
             workers={workers}
             fetchWorkerDetail={fetchWorkerDetail}
+            refreshTick={refreshTick}
             onCreateEnrollmentCode={onCreateEnrollmentCode}
             onApproveWorker={onApproveWorker}
             onApplyWorkerConfig={onApplyWorkerConfig}

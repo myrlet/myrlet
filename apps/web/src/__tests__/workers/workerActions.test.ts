@@ -271,8 +271,8 @@ describe("useWorkerActions", () => {
     await act(async () => result.current.actions.review());
     expect(result.current.review.reviewed?.revision).toBe(3);
     expect(result.current.review.reviewed?.config).toEqual(report("cuda"));
-    // The applied side travels with the same Detail response.
-    expect(result.current.review.reviewed?.detail.appliedRevision).toBeNull();
+    // The display Detail (applied side) is refreshed independently of the review pair.
+    expect(result.current.review.detail?.appliedRevision).toBeNull();
     expect(result.current.actions.pending).toBe("apply");
     expect(result.current.review.reviewed?.revision).toBe(3);
 
@@ -382,7 +382,8 @@ describe("useWorkerActions", () => {
     await act(async () => result.current.actions.review());
     expect(result.current.actions.pending).toBeNull();
     expect(result.current.review.reviewed).toBeNull();
-    expect(result.current.review.error).toMatch(/no report to review/i);
+    // A Worker that has not reported its first inventory is a normal state, not an error.
+    expect(result.current.review.error).toBeNull();
     await act(async () => result.current.actions.apply());
     expect(onApplyWorkerConfig).not.toHaveBeenCalled();
   });
