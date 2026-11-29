@@ -19,7 +19,7 @@ cargo test --workspace --all-targets
 
 ## 2. Start Local Hub
 
-Use an absolute `MYRLET_HOME` outside the Git checkout (startup rejects roots inside a repository):
+Use an absolute `MYRLET_HOME` on a local filesystem, outside the Git checkout (startup rejects roots inside a repository):
 
 ```bash
 export MYRLET_HOME="$HOME/.local/share/myrlet"
@@ -53,22 +53,18 @@ cargo run -p myrlet-worker-daemon -- check-config
 cargo run -p myrlet-worker-daemon
 ```
 
-The Hub starts with both **Security & Trust** policies on, so a freshly paired Worker is
-`pending`. In the owner terminal, approve it and apply the inventory it reported:
+The Hub starts with the **Security & Trust** Worker-approval policy on, so a freshly paired
+Worker is `pending`. In the owner terminal, approve it:
 
 ```bash
 export MYRLET_HUB_URL='http://127.0.0.1:4140'
 worker_id="$(cargo run --quiet -p myrlet-cli -- --json workers list | jq -er '.workers[0].workerId')"
-cargo run --quiet -p myrlet-cli -- --json workers config show "$worker_id"
 cargo run --quiet -p myrlet-cli -- --json workers approve "$worker_id"
-revision="$(cargo run --quiet -p myrlet-cli -- --json workers show "$worker_id" | jq -er '.worker.reportedRevision')"
-cargo run --quiet -p myrlet-cli -- --json workers config apply "$worker_id" --revision "$revision"
 ```
 
-A later scheduling change to `worker.yaml` is picked up live: the Worker pauses claims,
-activates the new adapters, reports the change, and resumes once the Hub acknowledges it —
-but the Hub only schedules the new Slots after another `workers config apply` for the new
-revision.
+A later scheduling change to `worker.yaml` is picked up live: the Worker validates the new
+file, reconnects, and presents the new inventory in `worker.hello`; the Hub stores it before
+`hub.welcome`, so subsequent wakeups and claims see it.
 
 ## 4. Submit a Task
 
@@ -88,7 +84,7 @@ cargo run -p myrlet-cli -- events watch
 
 Submission authorizes the Task: with no earlier prerequisites it becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot. A Task whose prerequisites are not all `finished` instead stays `held` and lists its `blockedBy`.
 
-A Harness may optionally write the final Markdown result to `$MYRLET_HOME/worker/results/<delivery-id>.md` (owner-only, up to 64 KiB). The Worker reconciles the latest content to the Hub; `tasks show <task-id>` and the Web Task Detail display it even if the Worker later goes offline. The Harness asks the Worker to sync and finish by running `myrlet done <delivery-id>` before exit.
+A Harness may optionally write the final Markdown result to `$MYRLET_HOME/worker/tasks/<task-id>/result.md` (owner-only, up to 64 KiB). The Worker reconciles the latest content to the Hub; `tasks show <task-id>` and the Web Task Detail display it even if the Worker later goes offline. The Harness asks the Worker to sync and finish by running `myrlet done <task-id>` before exit.
 
 ## Next Steps
 

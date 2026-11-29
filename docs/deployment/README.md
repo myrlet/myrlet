@@ -6,23 +6,24 @@ V1 ships three binaries — `hub`, `worker`, and `myrlet` — or the equivalent 
 
 ## Canonical Local State (`MYRLET_HOME`)
 
-Set an explicit absolute `MYRLET_HOME` outside any Git repository (e.g. `/var/lib/myrlet`). Hub and Worker fail closed on symlinked paths, `..` traversal, Git checkout roots, or group/world-accessible directories (`>0700`) and credential/database files (`>0600`).
+Set an explicit absolute `MYRLET_HOME` on a local filesystem, outside any Git repository (e.g. `/var/lib/myrlet`). Hub and Worker fail closed on symlinked paths, `..` traversal, Git checkout roots, or group/world-accessible directories (`>0700`) and credential/database/lock files (`>0600`).
 
 ```text
 MYRLET_HOME/
 ├── hub/
-│   ├── config.toml
-│   ├── credentials.json      # Hub installation ID (0600)
-│   └── hub.sqlite            # Hub database (0600)
+│   ├── hub.yaml              # optional Hub configuration
+│   ├── hub.lock              # exclusive single-instance lock (0600)
+│   └── hub.sqlite            # Hub database (0600, holds hubId)
 └── worker/
     ├── worker.yaml           # Worker Slots, capabilities, Executors
     ├── credentials.json      # Worker machine credential (0600)
-    ├── state/                # Local Delivery registry & inventory state
-    ├── progress/             # Harness Progress JSON files
-    └── results/              # Harness Markdown result files (<delivery-id>.md)
+    ├── worker.lock           # exclusive single-instance lock (0600)
+    ├── control.sock          # local CLI control channel (0600)
+    └── tasks/<taskId>/       # 0700 per-Task directory
+        ├── task.json  progress.json  result.md  events.jsonl  stderr.log
 ```
 
-Pre-release development state has no in-place migration contract: back up and start from a fresh `MYRLET_HOME` across breaking schema changes.
+`MYRLET_HOME` must be on a local filesystem. Pre-release development state has no in-place migration contract: back up and start from a fresh `MYRLET_HOME` across breaking schema changes.
 
 ## Build from Source
 
@@ -43,9 +44,11 @@ export MYRLET_ADMIN_TOKEN='<long-random-secret>'
 hub
 ```
 
-The Hub embeds and serves the Web UI same-origin on `http://127.0.0.1:4140/` by default. To run API-only, set `MYRLET_HUB_UI=false` (or `uiEnabled = false` in `$MYRLET_HOME/hub/config.toml`); UI paths then return `404 NotFound`.
+The Hub embeds and serves the Web UI same-origin on `http://127.0.0.1:4140/` by default. To run API-only, set `MYRLET_HUB_UI=false` (or `uiEnabled = false` in `$MYRLET_HOME/hub/hub.yaml`); UI paths then return `404 NotFound`.
 
-Optional overrides live in `$MYRLET_HOME/hub/config.toml` (defaults: 2 MiB max body, 1 MiB bundle import, 30s request timeout, 128 concurrent requests, `MYRLET_HUB_SHUTDOWN_TIMEOUT_MS=30000`, `MYRLET_HUB_UI=true`). Put a TLS reverse proxy in front of Hub for any non-loopback network.
+Optional overrides live in `$MYRLET_HOME/hub/hub.yaml` and accept only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`. Every other bound is a fixed constant: 2 MiB max body, 1 MiB Bundle import, 30 s request timeout, 128 concurrent requests, 10,000 retained events, a 500-Task Snapshot page, 5 s heartbeat, and 15 s lease. Put a TLS reverse proxy in front of Hub for any non-loopback network.
+
+The Hub holds `hub/hub.lock` for its process lifetime; a second Hub on the same `MYRLET_HOME` exits non-zero naming the holder's PID.
 
 ### 2. Enroll and Start Worker (Single-Step Pairing)
 
@@ -63,42 +66,24 @@ worker check-config
 worker
 ```
 
-### 3. Approve the Worker and Apply its Inventory
+`MYRLET_HUB_URL` is the Hub base URL the CLI and Worker use (default `http://127.0.0.1:4140`). `worker pair --hub-url` accepts the same value.
 
-The Hub starts with both **Security & Trust** policies on. A newly paired Worker is
-`pending`: it connects, reports inventory, and can read, but it **claims nothing** until an
-Admin approves it, and its first scheduling report takes effect only after an explicit
-Apply.
+### 3. Approve the Worker
+
+The Hub starts with the **Security & Trust** Worker-approval policy on. A newly paired Worker is
+`pending`: it connects, presents inventory, and can read, but it **claims nothing** until an
+Admin approves it.
 
 ```bash
-myrlet --json workers list                        # find approval + reportedRevision
-myrlet --json workers config show '<worker-id>'   # inspect both snapshots
+myrlet --json workers list        # find approval state
 myrlet --json workers approve '<worker-id>'
-myrlet --json workers config apply '<worker-id>' --revision '<reportedRevision>'
 ```
 
-Approval and Apply may happen in either order. Rotation keeps both decisions; revoking a
-Worker and re-pairing the same ID starts a fresh approval and clears both snapshots. Apply
-answers `409 NoPendingConfig` when nothing awaits review and `409 ConfigRevisionMismatch`
-when a newer report arrived — re-read the Worker before retrying. Neither change can
-retroactively alter a Worker that is already approved or a committed Delivery.
-
-The same operations live in the Web UI: the Workers page filters pending Workers, shows
-both snapshots field by field, and submits the revision the Admin actually viewed. Web
-**Settings → Security & Trust** edits the two Hub-wide policies independently. A settings
-write applies to the next Pair or inventory report; it never changes an existing decision
-or a pending report. The same policies are editable without the Web UI through the Admin
-CLI (`myrlet policy show`, `myrlet policy set --auto-approve/--auto-apply`) or
-`GET`/`PATCH /v1/settings/security-trust`.
+Approval applies to later Pair decisions and never acts retroactively on a committed claim. Rotation keeps the approval decision; revoking a Worker and re-pairing the same ID starts a fresh approval. The same operation lives in the Web UI: the Workers page filters pending Workers and offers Approve and Revoke. Web **Settings → Security & Trust** edits the policy; it is also editable without the Web UI through the Admin CLI (`myrlet policy show`, `myrlet policy set --auto-approve`) or `GET`/`PATCH /v1/settings/security-trust`.
 
 ### Worker Configuration Reload
 
-The Worker watches `worker.yaml`. An invalid edit is rejected locally and the last valid
-runtime configuration stays active. A valid scheduling change pauses new claims, swaps the
-adapters, reports the new inventory, and resumes once the Hub acknowledges it. Existing
-Deliveries keep the adapter and reporting path that admitted them, so a reload never
-strands a running execution. Apply never writes `worker.yaml`, installs a Harness, or
-restarts one.
+The Worker watches `worker.yaml`. An invalid edit is rejected locally and the last valid runtime configuration stays active. A valid scheduling change reconnects the Worker so its new inventory arrives in `worker.hello` and is stored before `hub.welcome`; subsequent wakeups and claims see it. A reload never writes `worker.yaml`, installs a Harness, or restarts one.
 
 ### Worker TLS (`wss://`)
 
@@ -151,31 +136,18 @@ docker run --rm \
 
 Set `MYRLET_HUB_UI=false` on the `hub` or `myrlet` image to serve the API only.
 
-The all-in-one image starts the Hub with both Security & Trust policies on, exactly like
-the other images. The container entrypoint never changes those policies. Instead it
-identifies the Worker it enrolled from the `workerId` the pairing reported, waits for that
-Worker to come online and report its inventory, then approves it and applies its latest
-reported revision through the same Admin CLI an operator would use — converging again on
-every restart. Because the policies are untouched, any other Worker enrolled with the same
-Hub stays subject to the configured approval and review rules, and no other Worker is ever
-approved or applied. The default local `slotId` is `local`, and its single `process`
-Executor writes one Progress line so a first Task visibly completes.
+The all-in-one image starts the Hub with the Security & Trust Worker-approval policy on, exactly like the other images. The container entrypoint never changes that policy. Instead it identifies the Worker it enrolled from the `workerId` that pairing reported, waits for that Worker to come online, then approves it through the same Admin CLI an operator would use — converging again on every restart. Because the policy is untouched, any other Worker enrolled with the same Hub stays subject to the configured approval rule, and no other Worker is ever approved. The default local `slotId` is `local`, and its single `process` Executor writes one Progress line so a first Task visibly completes.
 
 ### Readiness and Health
 
-`GET /health` (also `/v1/health`) is the unauthenticated liveness probe used by the
-all-in-one entrypoint and container health checks; it answers once the Hub is serving.
-Readiness for scheduling is a separate, explicit fact: a Worker appears in
-`GET /v1/workers` with `online: true`, `approval: "approved"`, and matching
-`reportedRevision` / `appliedRevision`. A Worker whose revisions differ is healthy but not
-yet scheduling; it will claim nothing until an Admin applies the reviewed revision.
+`GET /health` (also `/v1/health`) is the unauthenticated liveness probe used by the all-in-one entrypoint and container health checks; it answers once the Hub is serving. Readiness for scheduling is a separate, explicit fact: a Worker appears in `GET /v1/workers` with `online: true` and `approval: "approved"`, and its latest inventory is the one the Hub schedules against. A pending Worker is healthy but not scheduling; it will claim nothing until an Admin approves it.
 
 Published by [`.github/workflows/docker.yml`](../../.github/workflows/docker.yml) on `main` (tag `edge` + `sha-*`), on `v*` tags (`latest` + semver), and on `workflow_dispatch`. Pull requests build with `push: false` to verify the Dockerfile. Bind-mount data dirs with the `10001` owner so state stays readable/writable, and keep Hub/Workers on the same release per the rollback rules below.
 
 ## Backup and Rollback
 
-Restore the Worker’s Delivery registry and its local Progress/Result content before reconciliation. A missing volume, failed read, or incomplete restore cannot establish that an operator cleared a Result, so it preserves the Hub copy; only confirmed absence or emptiness after recovery clears it. See [reporting semantics](../architecture/hub-api.md#result-and-progress-convergence).
+Restore each Worker's `worker/tasks/` directory — including `task.json` and its local Progress/Result content — before reconciliation. A missing volume, failed read, or incomplete restore cannot establish that an operator cleared a Result, so it preserves the Hub copy; only confirmed absence or emptiness after recovery clears it. See [reporting semantics](../architecture/hub-api.md#result-progress-and-activity-convergence).
 
-Use SQLite's online backup (`sqlite3 /var/lib/myrlet/hub/hub.sqlite ".backup '/path/to/backup.sqlite'"`) and back up `hub/credentials.json` and each Worker's `worker/credentials.json` separately with mode `0600`. Treat database backups as sensitive (they contain token verifiers).
+Use SQLite's online backup (`sqlite3 /var/lib/myrlet/hub/hub.sqlite ".backup '/path/to/backup.sqlite'"`) and back up each Worker's `worker/credentials.json` separately with mode `0600`. Treat database backups as sensitive (they contain token verifiers).
 
 Upgrade Hub and Workers together on wire changes (no mixed-version compatibility in pre-release): stop Workers, stop Hub, back up `hub.sqlite` + credentials, deploy new binaries, start Hub then Workers, and verify handshake + one submitted Task being claimed to `finished`.

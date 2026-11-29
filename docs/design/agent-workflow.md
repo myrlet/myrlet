@@ -8,23 +8,23 @@ A build has been cancelled and its dependent review Task is still `held`. The Ow
 
 ## Two Harnesses finishing on one machine
 
-The prompt for execution A supplies `done` with A’s Delivery ID. A calls it and receives a local acknowledgment while its process is still alive. The Hub can have its Result before the Worker observes exit and reports Finish. After Slot reuse, replay A’s command and verify that B’s Result and lifecycle remain untouched. Compare the [local command boundary](../architecture/local-runtime.md#execution-local-cli-commands) with the [Worker’s wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
+The prompt for execution A supplies `done` with A’s Task ID. A calls it and receives a local acknowledgment while its process is still alive. The Hub can have its Result before the Worker observes process-group end and reports Finish. After Slot reuse, replay A’s command and verify that B’s Result and lifecycle remain untouched. Compare the [local command boundary](../architecture/local-runtime.md#execution-local-cli-commands) with the [Worker’s wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
 
 ## Acceptance scenarios
 
-Exercise the [reporting contract](../architecture/hub-api.md#worker-progress-result-and-finish-reporting-http) and [read visibility](../architecture/security.md#read-visibility) as well as ordinary pickup.
+Exercise the [reporting contract](../architecture/hub-api.md#worker-progress-result-finish-and-activity-reporting-http) and [read visibility](../architecture/security.md#task-read-visibility) as well as ordinary pickup.
 
 | Scenario | Expected observation |
 | --- | --- |
-| Worker A stays silent. The Hub wakes B, then both claim. | Before either claim the Task is `queued` with no Delivery. After the race exactly one Delivery exists. A lost claim acknowledgment recovers the winning assignment. |
-| Sync A times out, local content changes to B, and the Worker reconnects. | After the old epoch is fenced and B is confirmed, delayed A cannot overwrite B. If A committed but its acknowledgment was lost, restart also converges to B. Exercise both cases independently for Progress and Result. |
+| Worker A stays silent. The Hub wakes B, then both claim. | Before either claim the Task is `queued` with no claim. After the race exactly one claim exists. A lost claim acknowledgment recovers the winning assignment. |
+| Sync A times out, local content changes to B, and the Worker reconnects. | After the monotonic `observedAtMs` stamp advances and B is confirmed, delayed A cannot overwrite B. If A committed but its acknowledgment was lost, restart also converges to B. Exercise both cases independently for Progress and Result. |
 | A stored Hub Result exists when the Worker restarts. | Incomplete recovery and read errors preserve it. After recovery, test an empty file and a confirmed deletion separately. Each clears the Hub Result, and repeating the sync leaves it absent. |
 
 ## Boundaries these scenarios pin down
 
 - The atomic pickup exchange covers competing Workers, concurrent cancellation, and a crash between claim and Harness launch. A coordination-only parent closes with `tasks finish` once its own work is done.
-- Local Worker signaling and its acknowledgment boundary: a duplicate `done` for an old Delivery leaves a newer Delivery on the same Slot untouched.
-- Digest inputs are the exact Markdown bytes; the Hub enforces Delivery ownership and epoch fencing at its write boundary.
-- Global reads and operator bootstrap: a Harness can read Tasks but cannot cancel one or rotate a credential. Bearer, Task version, connection epoch, and file-safety checks are preserved.
+- Local Worker signaling and its acknowledgment boundary: a duplicate `done` for an old Task leaves a newer Task on the same Slot untouched.
+- Digest inputs are the exact Markdown bytes; the Hub enforces Task ownership and the monotonic `observedAtMs` stamp at its write boundary.
+- Global reads and operator bootstrap: a Harness can read Tasks but cannot cancel one or rotate a credential. Bearer, Task ownership, current-connection, and file-safety checks are preserved.
 
 Pre-release formats can change directly, with no shims. The [Result reader](https://github.com/myrlet/myrlet/issues/9) renders the latest Task detail independently.
