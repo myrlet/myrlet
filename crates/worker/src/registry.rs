@@ -1,5 +1,5 @@
 //! Worker local Delivery registry: one atomic JSON file per Delivery plus the
-//! persisted inventory revision, under `worker/state/` (`local-runtime.md`).
+//! persisted inventory revision, under `worker/state/` (`storage.md`).
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};

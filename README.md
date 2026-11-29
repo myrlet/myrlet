@@ -69,7 +69,7 @@ export MYRLET_ADMIN_TOKEN="$(openssl rand -hex 32)"
 ./target/release/hub
 ```
 
-Optional Hub configuration lives in `$MYRLET_HOME/hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`; every other bound is fixed.
+Optional Hub configuration lives in `$MYRLET_HOME/hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`; every other bound is fixed (see [Configuration](docs/architecture/configuration.md)).
 
 ### 2. Enroll & Start a Worker
 
@@ -111,7 +111,7 @@ unset MYRLET_ADMIN_TOKEN
 ./target/release/worker
 ```
 
-A new Worker is `pending` until an Admin approves it, and its configuration must be applied before the Hub schedules work to it. In the owner terminal:
+A new Worker is `pending` until an Admin approves it, and its configuration must be applied before the Hub schedules work to it (see [Worker trust and configuration review](docs/architecture/authorization.md#worker-trust-and-configuration-review)). In the owner terminal:
 
 ```bash
 worker_id="$(./target/release/myrlet --json workers list | jq -er '.workers[0].workerId')"
@@ -122,7 +122,7 @@ hash="$(./target/release/myrlet --json workers config show "$worker_id" | jq -er
 ./target/release/myrlet workers config apply "$worker_id" --config-sha256 "$hash"
 ```
 
-Both trust gates default on: `requireWorkerApproval` and `requireConfigurationApply`. Change them per installation under Web **Settings → Security & Trust** or `PATCH /v1/settings/security-trust`. Changing a policy never alters an existing approval or applied configuration. A later scheduling change to `worker.yaml` reconnects the Worker and its new Reported Config waits for a matching apply.
+Both trust gates default on: `requireWorkerApproval` and `requireConfigurationApply`. Change them per installation under Web **Settings → Security & Trust** or `PATCH /v1/settings/security-trust`; their semantics are owned by [Worker trust and configuration review](docs/architecture/authorization.md#worker-trust-and-configuration-review). A later scheduling change to `worker.yaml` reconnects the Worker and its new Reported Config waits for a matching apply (see [Scheduling-change reload](docs/architecture/worker-protocol.md#scheduling-change-reload)).
 
 ### 3. Submit & Watch a Task
 
@@ -156,13 +156,13 @@ docker run --rm -e MYRLET_ADMIN_TOKEN="$MYRLET_ADMIN_TOKEN" \
   -v /var/lib/myrlet:/var/lib/myrlet -p 4140:4140 ghcr.io/myrlet/hub:latest
 ```
 
-The Hub image includes the web UI. The worker image includes the daemon and CLI. Supply the harness and toolchain for each worker environment. The all-in-one `myrlet` image runs a Hub and a paired local worker for trying the system on one machine. [Deployment guide](docs/deployment/README.md)
+The Hub image includes the web UI. The worker image includes the daemon and CLI. Supply the harness and toolchain for each worker environment. The all-in-one `myrlet` image runs a Hub and a paired local worker for trying the system on one machine. [Deployment guide](docs/guides/deployment.md)
 
 ## Documentation
 
-- **[Developer Quickstart](docs/development/getting-started.md)** · local setup, verification commands, and end-to-end walkthrough
-- **[Deployment Guide](docs/deployment/README.md)** · native binaries, containers, GHCR images, TLS (`MYRLET_HUB_CA_FILE`), backup, and restore
-- **[Architecture Contract](docs/architecture/README.md)** · normative V1 specs for [Task Model](docs/architecture/task-model.md), [Hub API](docs/architecture/hub-api.md), [Worker Protocol](docs/architecture/worker-protocol.md), [Security](docs/architecture/security.md), and [Local Runtime](docs/architecture/local-runtime.md)
+- **[Developer Quickstart](docs/guides/getting-started.md)** · local setup, verification commands, and end-to-end walkthrough
+- **[Deployment Guide](docs/guides/deployment.md)** · native binaries, containers, GHCR images, TLS (`MYRLET_HUB_CA_FILE`), backup, and restore
+- **[Architecture Contract](docs/architecture/README.md)** · normative V1 specs for [Task Model](docs/architecture/task-model.md), [Authorization](docs/architecture/authorization.md), [Security](docs/architecture/security.md), [Worker Protocol](docs/architecture/worker-protocol.md), [Harness Integration](docs/architecture/harness-integration.md), [Hub API](docs/architecture/hub-api.md), [Storage](docs/architecture/storage.md), [Configuration](docs/architecture/configuration.md), and [Platform](docs/architecture/platform.md)
 - **[Documentation Index](docs/README.md)** · **[Brand Assets](assets/brand/README.md)**
 
 ---

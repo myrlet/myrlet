@@ -2,6 +2,7 @@
 
 - Read this file, `CONTRIBUTING.md`, and `docs/architecture/README.md` before writing code.
 - `docs/architecture/` is the **single normative contract** for Myrlet V1 (`0.1.0`). **Never** implement anything listed under Explicit V1 Non-Goals, and **never** silently alter a contract without an approved Architecture Change Issue.
+- Each concept has one owning section listed in `docs/architecture/README.md` (Concept ownership index); change the rule only there and link to it elsewhere.
 - **Anti-overengineering guardrails**:
   - Do not add new SQLite tables, Task states, HTTP routes, WSS frames, env vars, or trait methods outside `docs/architecture/`.
   - Keep the generic Harness Adapter trait strictly to `submit` and `cancel` (no `capabilities`, `validate`, `inspect`, `reconcile`, `reattach`, `resume_execution`, or `steer`).
