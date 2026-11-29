@@ -244,7 +244,7 @@ async fn a_stale_epoch_cannot_claim() {
 
 #[tokio::test]
 async fn ineligible_slots_and_unmet_capabilities_are_claim_conflicts() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (_worker_id, credential, _socket, epoch) = hub.enrolled().await;
 
     // A Slot that the applied snapshot does not contain is a conflict, not bad input.
