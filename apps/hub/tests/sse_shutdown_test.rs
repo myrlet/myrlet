@@ -37,15 +37,30 @@ fn free_port() -> u16 {
 }
 
 /// Spawn the real Hub over `home` on `port` with a short drain bound.
+///
+/// The bind address and drain bound come from `hub/hub.yaml` alone; environment variables
+/// never override it.
 fn spawn_hub(home: &Path, port: u16) -> HubProcess {
+    let hub_dir = home.join("hub");
+    std::fs::create_dir_all(&hub_dir).expect("create hub dir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hub_dir, std::fs::Permissions::from_mode(0o700))
+            .expect("private hub dir");
+    }
+    let yaml = format!("bindAddr: 127.0.0.1:{port}\nshutdownTimeoutMs: {SHUTDOWN_TIMEOUT_MS}\n");
+    let path = hub_dir.join("hub.yaml");
+    std::fs::write(&path, yaml).expect("write hub.yaml");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .expect("private hub.yaml");
+    }
     let child = Command::new(env!("CARGO_BIN_EXE_hub"))
         .env("MYRLET_HOME", home)
         .env("MYRLET_ADMIN_TOKEN", ADMIN)
-        .env("MYRLET_HUB_BIND", format!("127.0.0.1:{port}"))
-        .env(
-            "MYRLET_HUB_SHUTDOWN_TIMEOUT_MS",
-            SHUTDOWN_TIMEOUT_MS.to_string(),
-        )
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

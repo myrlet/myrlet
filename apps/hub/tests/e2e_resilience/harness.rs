@@ -205,15 +205,16 @@ async fn try_start_hub_on_port(
     port: u16,
     limit: Duration,
 ) -> Option<ChildGuard> {
-    let bind = format!("127.0.0.1:{port}");
     let url = format!("http://127.0.0.1:{port}");
     let env_home = home.to_str().expect("utf-8 home");
+    // The bind address comes from `hub/hub.yaml` alone; environment variables never
+    // override it.
+    write_hub_yaml(home, port);
     let mut guard = spawn_daemon(
         hub,
         &[
             ("MYRLET_HOME", env_home),
             ("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN),
-            ("MYRLET_HUB_BIND", bind.as_str()),
         ],
     );
     let health = format!("{url}/v1/health");
@@ -237,6 +238,26 @@ async fn try_start_hub_on_port(
     None
 }
 
+/// Write the Hub's private `hub/hub.yaml`, the only source of its bind address.
+pub(crate) fn write_hub_yaml(home: &Path, port: u16) {
+    let hub_dir = home.join("hub");
+    std::fs::create_dir_all(&hub_dir).expect("create hub dir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hub_dir, std::fs::Permissions::from_mode(0o700))
+            .expect("private hub dir");
+    }
+    let path = hub_dir.join("hub.yaml");
+    std::fs::write(&path, format!("bindAddr: 127.0.0.1:{port}\n")).expect("write hub.yaml");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .expect("private hub.yaml");
+    }
+}
+
 /// Enroll a fresh Worker and pair the real binary with its one-shot code.
 pub(crate) fn enroll_and_pair(cli: &Cli<'_>, worker: &Path, home: &Path, hub_url: &str) {
     let enrolled = cli.run(&["--json", "workers", "enroll"]);
@@ -252,16 +273,12 @@ pub(crate) fn worker_json(cli: &Cli<'_>) -> serde_json::Value {
     cli.run(&["--json", "workers", "list"])["workers"][0].clone()
 }
 
-/// Epoch of the single Worker when it is online, else `None`.
-pub(crate) fn online_epoch(cli: &Cli<'_>) -> Option<u64> {
-    let worker = worker_json(cli);
-    worker["online"]
-        .as_bool()?
-        .then_some(worker["connectionEpoch"].as_u64())?
-}
-
-pub(crate) fn worker_offline(cli: &Cli<'_>) -> bool {
-    worker_json(cli)["online"].as_bool() == Some(false)
+/// Whether the single Worker is online right now.
+///
+/// Connectivity is Hub memory, so there is no connection epoch to compare across a
+/// reconnect.
+pub(crate) fn online(cli: &Cli<'_>) -> Option<()> {
+    worker_json(cli)["online"].as_bool()?.then_some(())
 }
 
 /// Approve the single enrolled Worker and apply the revision it reported, clearing both

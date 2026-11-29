@@ -95,11 +95,6 @@ impl From<StoreError> for ApiError {
                 "NotFound",
                 "the requested resource does not exist",
             ),
-            StoreError::VersionConflict => (
-                StatusCode::CONFLICT,
-                "VersionConflict",
-                "expectedTaskVersion does not match the current task version",
-            ),
             StoreError::IdempotencyConflict => (
                 StatusCode::CONFLICT,
                 "IdempotencyConflict",
@@ -108,27 +103,32 @@ impl From<StoreError> for ApiError {
             StoreError::AlreadyClaimed => (
                 StatusCode::CONFLICT,
                 "AlreadyClaimed",
-                "the task already has a delivery",
+                "the task is already claimed",
             ),
             StoreError::InvalidTransition => (
                 StatusCode::CONFLICT,
                 "InvalidTransition",
                 "the task cannot make this transition",
             ),
-            StoreError::StaleDelivery => (
+            StoreError::StaleWrite => (
                 StatusCode::CONFLICT,
-                "StaleDelivery",
-                "a stale connection epoch or delivery report was rejected",
+                "StaleWrite",
+                "a superseded connection or an older report stamp was rejected",
             ),
-            StoreError::NoPendingConfig => (
+            StoreError::CapabilityExists => (
                 StatusCode::CONFLICT,
-                "NoPendingConfig",
-                "the worker has no scheduling report awaiting Apply",
+                "CapabilityExists",
+                "a capability with this name already exists",
             ),
-            StoreError::ConfigRevisionMismatch => (
+            StoreError::CapabilityInUse => (
                 StatusCode::CONFLICT,
-                "ConfigRevisionMismatch",
-                "the pending report has moved on; inspect the latest reported revision",
+                "CapabilityInUse",
+                "a non-terminal task still requires this capability",
+            ),
+            StoreError::NotTaskOwner => (
+                StatusCode::FORBIDDEN,
+                "NotTaskOwner",
+                "the worker is not the owner of this task or one of its ancestors",
             ),
             StoreError::InvalidInput(_) => (
                 StatusCode::BAD_REQUEST,
@@ -170,10 +170,6 @@ pub enum ConfigError {
     MissingAdminToken,
     #[error("bind address {0:?} is not a valid socket address")]
     InvalidBindAddr(String),
-    #[error("{name} must be a non-negative integer, got {value:?}")]
-    InvalidNumber { name: String, value: String },
-    #[error("{name} must be one of true/false, 1/0, yes/no, on/off, got {value:?}")]
-    InvalidBool { name: String, value: String },
     #[error("hub/hub.yaml is not valid YAML: {message}")]
     Yaml {
         path: std::path::PathBuf,

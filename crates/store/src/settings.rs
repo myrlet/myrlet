@@ -1,4 +1,4 @@
-//! The singleton Security & Trust policies stored in one `hub_settings` row.
+//! The single Security & Trust policy stored in the `hub_settings` row.
 
 use rusqlite::{params, Connection, Transaction};
 
@@ -9,28 +9,16 @@ use crate::events::insert_event;
 
 pub const EVENT_SECURITY_TRUST_UPDATED: &str = "settings.security_trust";
 
-type RawSettings = (i64, i64);
-
-fn map_settings(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawSettings> {
-    Ok((row.get(0)?, row.get(1)?))
-}
-
-fn to_settings(raw: RawSettings) -> SecurityTrustSettings {
-    SecurityTrustSettings {
-        require_worker_approval: raw.0 != 0,
-        require_configuration_apply: raw.1 != 0,
-    }
-}
-
-/// Read the stored policy pair; the schema always seeds the singleton row.
+/// Read the stored policy; the schema always seeds the singleton row.
 pub fn load_settings(conn: &Connection) -> Result<SecurityTrustSettings, StoreError> {
-    let raw = conn.query_row(
-        "SELECT require_worker_approval, require_configuration_apply \
-         FROM hub_settings WHERE singleton = 1",
+    let require_worker_approval: i64 = conn.query_row(
+        "SELECT require_worker_approval FROM hub_settings WHERE singleton = 1",
         [],
-        map_settings,
+        |row| row.get(0),
     )?;
-    Ok(to_settings(raw))
+    Ok(SecurityTrustSettings {
+        require_worker_approval: require_worker_approval != 0,
+    })
 }
 
 /// Read the Hub installation ID; the schema seeds exactly one stable `hub_` value.
@@ -45,17 +33,13 @@ pub fn load_hub_id(conn: &Connection) -> Result<String, StoreError> {
 
 fn write_settings(tx: &Transaction<'_>, settings: SecurityTrustSettings) -> Result<(), StoreError> {
     tx.execute(
-        "UPDATE hub_settings SET require_worker_approval = ?1, require_configuration_apply = ?2 \
-         WHERE singleton = 1",
-        params![
-            i64::from(settings.require_worker_approval),
-            i64::from(settings.require_configuration_apply)
-        ],
+        "UPDATE hub_settings SET require_worker_approval = ?1 WHERE singleton = 1",
+        params![i64::from(settings.require_worker_approval)],
     )?;
     Ok(())
 }
 
-/// Merge a settings patch over the stored pair. Policies never act retroactively.
+/// Merge a settings patch over the stored policy. Policies never act retroactively.
 pub fn update_settings(
     conn: &mut Connection,
     request: &UpdateSecurityTrustRequest,
@@ -70,7 +54,6 @@ pub fn update_settings(
         EVENT_SECURITY_TRUST_UPDATED,
         &serde_json::json!({
             "requireWorkerApproval": next.require_worker_approval,
-            "requireConfigurationApply": next.require_configuration_apply,
         }),
         now_ms,
     )?;

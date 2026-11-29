@@ -1,10 +1,12 @@
-//! Worker row loading, approval derivation, and the fleet event names shared by the
-//! enrollment and administration modules.
+//! Worker rows: the stored trust decision, Admin-set attributes, and latest inventory.
+//!
+//! The row carries no connection epoch, scheduling revision, or configuration snapshot:
+//! connectivity is Hub memory, and the inventory is only the latest `worker.hello` report.
 
 use rand::RngCore;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use myrlet_protocol::{PermissionTier, WorkerApprovalStatus, WorkerId};
+use myrlet_protocol::{PermissionTier, WorkerApprovalStatus, WorkerId, WorkerInventory};
 
 use crate::error::StoreError;
 use crate::idempotency::hex;
@@ -14,17 +16,17 @@ pub(crate) const ENROLLMENT_CODE_BYTES: usize = 16;
 pub(crate) const DEFAULT_TTL_SECS: u64 = 900;
 pub(crate) const MAX_TTL_SECS: u64 = 86_400;
 
+/// Stored free text; an absent column reads as `None`.
+type Text = String;
+
 pub const EVENT_WORKER_PAIRED: &str = "worker.paired";
 pub const EVENT_WORKER_ROTATED: &str = "worker.rotated";
 pub const EVENT_WORKER_REVOKED: &str = "worker.revoked";
 pub const EVENT_WORKER_APPROVED: &str = "worker.approved";
-pub const EVENT_WORKER_PERMISSION_TIER: &str = "worker.permission_tier";
+pub const EVENT_WORKER_UPDATED: &str = "worker.updated";
+pub const EVENT_WORKER_INVENTORY_REPORTED: &str = "worker.inventory_reported";
 
-/// Stored Worker row without the derived Snapshot fields.
-///
-/// `reported_*` is the latest scheduling report under review; `applied_*` is the snapshot
-/// the Hub uses for Slot matching. `revision_high_water` survives a re-pair so an Apply
-/// from a previous pairing cannot match a new report.
+/// Stored Worker row before the derived Snapshot fields.
 #[derive(Debug, Clone)]
 pub struct WorkerRow {
     pub worker_id: WorkerId,
@@ -32,14 +34,14 @@ pub struct WorkerRow {
     pub approval: WorkerApprovalStatus,
     /// Server-controlled tier of this Worker principal; never supplied by a client.
     pub permission_tier: PermissionTier,
-    pub connection_epoch: u64,
-    pub inventory_json: Option<String>,
-    pub reported_revision: Option<u64>,
-    pub reported_config_json: Option<String>,
-    pub applied_revision: Option<u64>,
-    pub applied_config_json: Option<String>,
-    pub revision_high_water: u64,
+    /// Admin-set optional display name; never part of `worker.yaml`.
+    pub name: Option<Text>,
+    /// Admin-set roles; only the soft `preferredRole` match reads them.
+    pub roles: Vec<String>,
+    pub inventory_json: Option<Text>,
     pub last_seen_at_ms: Option<i64>,
+    pub created_at_ms: i64,
+    pub rotated_at_ms: Option<i64>,
 }
 
 impl WorkerRow {
@@ -52,11 +54,17 @@ impl WorkerRow {
         }
     }
 
-    /// Whether the Hub may create a new Delivery for this Worker.
+    /// Whether the Hub may accept a new claim from this Worker.
     pub fn may_claim(&self) -> bool {
-        self.status() == WorkerApprovalStatus::Approved
-            && self.applied_revision.is_some()
-            && self.applied_revision == self.reported_revision
+        !self.revoked && self.approval == WorkerApprovalStatus::Approved
+    }
+
+    /// The Worker's latest reported inventory, when it ever reported one.
+    pub fn inventory(&self) -> Result<Option<WorkerInventory>, StoreError> {
+        match &self.inventory_json {
+            Some(raw) => Ok(Some(serde_json::from_str(raw)?)),
+            None => Ok(None),
+        }
     }
 }
 
@@ -65,15 +73,16 @@ type RawWorker = (
     i64,
     String,
     String,
-    i64,
-    Option<String>,
+    Option<Text>,
+    String,
+    Option<Text>,
     Option<i64>,
-    Option<String>,
-    Option<i64>,
-    Option<String>,
     i64,
     Option<i64>,
 );
+
+const WORKER_COLUMNS: &str = "worker_id, revoked, approval, permission_tier, name, roles_json, \
+     inventory_json, last_seen_at_ms, created_at_ms, rotated_at_ms";
 
 fn map_worker(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawWorker> {
     Ok((
@@ -87,8 +96,6 @@ fn map_worker(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawWorker> {
         row.get(7)?,
         row.get(8)?,
         row.get(9)?,
-        row.get(10)?,
-        row.get(11)?,
     ))
 }
 
@@ -114,37 +121,20 @@ pub(crate) fn parse_permission_tier(raw: &str) -> Result<PermissionTier, StoreEr
     })
 }
 
-fn parse_revision(value: Option<i64>) -> Result<Option<u64>, StoreError> {
-    value
-        .map(|raw| {
-            u64::try_from(raw)
-                .map_err(|_| StoreError::invalid("stored worker revision is negative"))
-        })
-        .transpose()
-}
-
 fn to_worker_row(raw: RawWorker) -> Result<WorkerRow, StoreError> {
     Ok(WorkerRow {
         worker_id: WorkerId::new(raw.0),
         revoked: raw.1 != 0,
         approval: parse_approval(&raw.2)?,
         permission_tier: parse_permission_tier(&raw.3)?,
-        connection_epoch: u64::try_from(raw.4)
-            .map_err(|_| StoreError::invalid("stored connection epoch is negative"))?,
-        inventory_json: raw.5,
-        reported_revision: parse_revision(raw.6)?,
-        reported_config_json: raw.7,
-        applied_revision: parse_revision(raw.8)?,
-        applied_config_json: raw.9,
-        revision_high_water: u64::try_from(raw.10)
-            .map_err(|_| StoreError::invalid("stored revision high-water mark is negative"))?,
-        last_seen_at_ms: raw.11,
+        name: raw.4,
+        roles: serde_json::from_str(&raw.5)?,
+        inventory_json: raw.6,
+        last_seen_at_ms: raw.7,
+        created_at_ms: raw.8,
+        rotated_at_ms: raw.9,
     })
 }
-
-const WORKER_COLUMNS: &str = "worker_id, revoked, approval, permission_tier, connection_epoch, \
-     inventory_json, reported_revision, reported_config_json, applied_revision, \
-     applied_config_json, revision_high_water, last_seen_at_ms";
 
 pub fn load_worker(conn: &Connection, worker_id: &WorkerId) -> Result<WorkerRow, StoreError> {
     let sql = format!("SELECT {WORKER_COLUMNS} FROM workers WHERE worker_id = ?1");

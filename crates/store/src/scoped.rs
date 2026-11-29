@@ -1,10 +1,11 @@
-//! Worker-tier Task visibility: the assigned Task in full plus one-hop related summaries.
+//! Worker-tier Task visibility: the claimed Task in full plus one-hop related summaries.
 //!
-//! A Task is assigned to a Worker only after a Delivery with that `workerId` is committed;
-//! `preferredWorkerId` grants nothing. Related visibility is exactly one hop (direct
-//! parent, direct children, declared dependencies, and direct dependents) and never
-//! expands recursively. Related Tasks are projected as [`RelatedTaskSummary`] so prompts,
-//! inputs, metadata, Delivery, Progress, and Result never leak.
+//! A Task is assigned to a Worker when that Worker's claim is recorded on it; a claim in
+//! any state (including `finished` and `cancelled`) keeps it readable. Related visibility
+//! is exactly one hop (direct parent, direct children, declared dependencies, and direct
+//! dependents) and never expands recursively. Related Tasks are projected as
+//! [`RelatedTaskSummary`] so prompts, inputs, metadata, claim, Progress, Result, Summary,
+//! run record, and Activity never leak.
 
 use rusqlite::{params, Connection};
 
@@ -12,30 +13,29 @@ use myrlet_protocol::{
     RelatedTaskSummary, TaskEligibility, TaskId, TaskReadResponse, TaskTreeResponse, WorkerId,
 };
 
+use crate::activity;
 use crate::error::StoreError;
 use crate::reads;
-use crate::tasks::{blocked_dependencies, build_record, load_task};
+use crate::task_row::load_task;
+use crate::tasks::{blocked_dependencies, build_record};
 
 /// Maximum number of one-hop related Tasks returned with a Worker-scoped read.
-///
-/// It matches the bounded Task-tree read depth of the V1 contract: a page large enough for
-/// realistic sibling sets while keeping a response under a heavy fan-out bounded.
 pub const MAX_RELATED_SUMMARIES: usize = 200;
 
 /// The one-hop assignment-authorization `EXISTS`.
 ///
-/// It joins the Worker's committed Deliveries (any state) against the requested Task's
-/// direct parent, direct children, declared dependencies, and direct dependents. Shared
-/// verbatim with [`explain_assignment_lookup`] so a test plans the production statement.
+/// It joins the Worker's claims (any Task state) against the requested Task's direct
+/// parent, direct children, declared dependencies, and direct dependents. Shared verbatim
+/// with [`explain_assignment_lookup`] so a test plans the production statement.
 const RELATED_TO_ASSIGNMENT_SQL: &str = "SELECT EXISTS ( \
-     SELECT 1 FROM deliveries d JOIN tasks t ON t.id = d.task_id \
-     WHERE d.worker_id = ?1 AND ( \
-         t.parent_task_id = ?2 \
-         OR t.id = (SELECT parent_task_id FROM tasks WHERE id = ?2) \
+     SELECT 1 FROM tasks claimed JOIN tasks t ON t.id = ?2 \
+     WHERE claimed.claimed_worker_id = ?1 AND ( \
+         t.parent_task_id = claimed.id \
+         OR claimed.parent_task_id = t.id \
          OR EXISTS (SELECT 1 FROM task_deps \
-                    WHERE task_id = t.id AND depends_on_task_id = ?2) \
+                    WHERE task_id = t.id AND depends_on_task_id = claimed.id) \
          OR EXISTS (SELECT 1 FROM task_deps \
-                    WHERE task_id = ?2 AND depends_on_task_id = t.id) \
+                    WHERE task_id = claimed.id AND depends_on_task_id = t.id) \
      ) \
  )";
 
@@ -53,26 +53,21 @@ const RELATED_IDS_SQL: &str = "WITH related(id) AS ( \
  ORDER BY t.created_at_ms ASC, t.id ASC \
  LIMIT ?2";
 
-/// Whether the given Worker holds a Delivery for this Task.
-pub fn worker_has_delivery_for(
+/// Whether the given Worker's claim is recorded on this Task (any state).
+pub fn worker_claimed(
     conn: &Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,
 ) -> Result<bool, StoreError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM deliveries WHERE task_id = ?1 AND worker_id = ?2",
+        "SELECT COUNT(*) FROM tasks WHERE id = ?1 AND claimed_worker_id = ?2",
         params![task_id.as_str(), worker_id.as_str()],
         |row| row.get(0),
     )?;
     Ok(count > 0)
 }
 
-/// Whether `task_id` is a direct relative of a Task assigned to this Worker.
-///
-/// The check is one SQL `EXISTS`: it only looks at the Worker's committed Deliveries (any
-/// state, never just the active one) and the requested Task's one-hop neighborhood. It
-/// never walks outward from the request, so a Worker cannot follow the graph past its own
-/// assignment.
+/// Whether `task_id` is a direct relative of a Task this Worker claimed.
 fn related_to_assignment(
     conn: &Connection,
     worker_id: &WorkerId,
@@ -87,10 +82,6 @@ fn related_to_assignment(
 }
 
 /// Bounded, deterministically ordered one-hop related-Task IDs for `task_id`.
-///
-/// Ordering is `(createdAtMs, id)` — the same sort as the global Task list — so repeated
-/// reads return the same page. One extra row is fetched to report truncation without a
-/// second `COUNT` query. The Task itself is always excluded.
 fn related_ids(
     conn: &Connection,
     task_id: &TaskId,
@@ -122,7 +113,6 @@ fn related_summary(conn: &Connection, task_id: &TaskId) -> Result<RelatedTaskSum
         blocked_by: blocked_dependencies(conn, &row.id)?,
         title: row.title,
         status: row.status,
-        version: row.version,
     })
 }
 
@@ -141,7 +131,7 @@ fn related_summaries(
 
 /// Worker-tier `GET /v1/tasks/{id}`.
 ///
-/// The assigned Task is returned in full with its one-hop relatives. A directly related
+/// The claimed Task is returned in full with its one-hop relatives. A directly related
 /// Task is returned as its limited summary, and its own relatives are never expanded.
 /// A Task outside the boundary yields `None`, which the Hub reports as `404`.
 pub fn task_read_for_worker(
@@ -149,7 +139,7 @@ pub fn task_read_for_worker(
     worker_id: &WorkerId,
     task_id: &TaskId,
 ) -> Result<Option<TaskReadResponse>, StoreError> {
-    if worker_has_delivery_for(conn, worker_id, task_id)? {
+    if worker_claimed(conn, worker_id, task_id)? {
         let (related, related_truncated) = related_summaries(conn, task_id)?;
         return Ok(Some(TaskReadResponse {
             task: Some(reads::get_task(conn, task_id)?),
@@ -169,14 +159,14 @@ pub fn task_read_for_worker(
     }))
 }
 
-/// Worker-tier `GET /v1/tasks/{id}/tree`: anchor to the assigned Task and return it plus
+/// Worker-tier `GET /v1/tasks/{id}/tree`: anchor to the claimed Task and return it plus
 /// one-hop related summaries. A Task outside the boundary yields `None`.
 pub fn task_tree_for_worker(
     conn: &Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,
 ) -> Result<Option<TaskTreeResponse>, StoreError> {
-    if !worker_has_delivery_for(conn, worker_id, task_id)? {
+    if !worker_claimed(conn, worker_id, task_id)? {
         return Ok(None);
     }
     let row = load_task(conn, task_id)?;
@@ -196,12 +186,26 @@ pub fn eligibility_for_worker(
     worker_id: &WorkerId,
     task_id: &TaskId,
 ) -> Result<Option<TaskEligibility>, StoreError> {
-    let visible = worker_has_delivery_for(conn, worker_id, task_id)?
+    let visible = worker_claimed(conn, worker_id, task_id)?
         || related_to_assignment(conn, worker_id, task_id)?;
     if !visible {
         return Ok(None);
     }
     reads::eligibility(conn, task_id).map(Some)
+}
+
+/// Worker-tier `GET /v1/tasks/{id}/activity`: the claiming Worker may page its own Task.
+pub fn activity_for_worker(
+    conn: &Connection,
+    worker_id: &WorkerId,
+    task_id: &TaskId,
+    after: Option<u64>,
+    limit: usize,
+) -> Result<Option<myrlet_protocol::ActivityPage>, StoreError> {
+    if !worker_claimed(conn, worker_id, task_id)? {
+        return Ok(None);
+    }
+    activity::read_activity(conn, task_id, after, limit).map(Some)
 }
 
 /// `EXPLAIN QUERY PLAN` for the bounded related-page query, for index assertions.
@@ -210,7 +214,6 @@ pub fn explain_related_lookup(
     conn: &Connection,
     task_id: &TaskId,
 ) -> Result<Vec<String>, StoreError> {
-    // Explain the exact production statement, not a re-typed copy.
     let sql = format!("EXPLAIN QUERY PLAN {RELATED_IDS_SQL}");
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![task_id.as_str(), 10i64], |row| {
@@ -230,7 +233,6 @@ pub fn explain_assignment_lookup(
     worker_id: &WorkerId,
     task_id: &TaskId,
 ) -> Result<Vec<String>, StoreError> {
-    // Explain the exact production statement, including every relationship arm.
     let sql = format!("EXPLAIN QUERY PLAN {RELATED_TO_ASSIGNMENT_SQL}");
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![worker_id.as_str(), task_id.as_str()], |row| {

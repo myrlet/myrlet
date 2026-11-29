@@ -1,34 +1,32 @@
-//! Worker approval: a pending Worker cannot claim, approval alone is not enough, and a
-//! revoked or re-paired identity starts a fresh decision.
+//! Worker approval: a pending Worker cannot claim, and a revoked or re-paired identity
+//! starts a fresh decision.
 
 use std::collections::HashMap;
 
 use myrlet_protocol::{SecurityTrustSettings, TaskStatus, WorkerApprovalStatus};
 use myrlet_store::{HubStore, StoreError};
 
-use super::helpers::{approve_and_apply, claim, connect, definition, inventory, pair, worker, T0};
+use super::helpers::{
+    approve, claim, connect, definition, inventory, list_capability, pair, worker, T0,
+};
 
 #[tokio::test]
-async fn policies_default_on_and_a_pending_worker_cannot_claim() {
+async fn the_policy_defaults_on_and_a_pending_worker_cannot_claim() {
     let store = HubStore::open_in_memory().unwrap();
     assert_eq!(
         store.load_settings().await.unwrap(),
         SecurityTrustSettings {
             require_worker_approval: true,
-            require_configuration_apply: true,
         }
     );
+    list_capability(&store, "shell").await;
     let (worker_id, credential) = pair(&store).await;
     let snapshot = store.list_workers(HashMap::new()).await.unwrap();
     assert_eq!(snapshot[0].approval, WorkerApprovalStatus::Pending);
-    // Before any report there is nothing to apply, so configuration is not pending.
-    assert!(!snapshot[0].configuration_pending);
+    assert!(snapshot[0].inventory.is_none(), "no report yet");
 
-    // A pending Worker may still connect, heartbeat, and read; it just cannot claim.
-    let epoch = connect(&store, inventory(1, "shell", "exec-a")).await;
-    // Its first report now awaits Apply.
-    let snapshot = store.list_workers(HashMap::new()).await.unwrap();
-    assert!(snapshot[0].configuration_pending);
+    // A pending Worker may still connect, report its inventory, and read; it just cannot claim.
+    connect(&store, inventory("shell")).await;
     assert_eq!(
         store
             .authenticate_worker(credential)
@@ -37,13 +35,14 @@ async fn policies_default_on_and_a_pending_worker_cannot_claim() {
             .worker_id,
         worker_id
     );
-    store.touch_worker_seen(worker(), epoch, T0).await.unwrap();
+    let snapshot = store.list_workers(HashMap::new()).await.unwrap();
+    assert_eq!(snapshot[0].inventory.as_ref().unwrap().slots, 1);
     let (record, _, _) = store
-        .create_task("pending".into(), definition("shell"), T0)
+        .create_task("pending".into(), definition("shell"), None, T0)
         .await
         .unwrap();
     let refused = store
-        .claim_task(worker(), claim(record.id.as_str(), epoch), T0)
+        .claim_task(worker(), claim(record.id.as_str()), T0)
         .await;
     assert!(matches!(refused, Err(StoreError::InvalidTransition)));
     assert_eq!(
@@ -53,23 +52,23 @@ async fn policies_default_on_and_a_pending_worker_cannot_claim() {
 }
 
 #[tokio::test]
-async fn approval_alone_still_waits_for_the_applied_revision() {
+async fn approval_alone_admits_a_claim() {
     let store = HubStore::open_in_memory().unwrap();
+    list_capability(&store, "shell").await;
     pair(&store).await;
-    let epoch = connect(&store, inventory(1, "shell", "exec-a")).await;
+    connect(&store, inventory("shell")).await;
     let (record, _, _) = store
-        .create_task("waiting".into(), definition("shell"), T0)
+        .create_task("waiting".into(), definition("shell"), None, T0)
         .await
         .unwrap();
-    store.approve_worker(worker(), T0).await.unwrap();
-    let still_gated = store
-        .claim_task(worker(), claim(record.id.as_str(), epoch), T0)
+    let gated = store
+        .claim_task(worker(), claim(record.id.as_str()), T0)
         .await;
-    assert!(matches!(still_gated, Err(StoreError::InvalidTransition)));
+    assert!(matches!(gated, Err(StoreError::InvalidTransition)));
 
-    approve_and_apply(&store).await;
+    approve(&store).await;
     let (claimed, _) = store
-        .claim_task(worker(), claim(record.id.as_str(), epoch), T0)
+        .claim_task(worker(), claim(record.id.as_str()), T0)
         .await
         .unwrap();
     assert_eq!(claimed.task.status, TaskStatus::Dispatched);
@@ -79,14 +78,13 @@ async fn approval_alone_still_waits_for_the_applied_revision() {
 async fn a_pending_worker_can_be_revoked_and_a_repaired_id_starts_fresh() {
     let store = HubStore::open_in_memory().unwrap();
     let (_id, credential) = pair(&store).await;
-    let epoch = connect(&store, inventory(1, "shell", "exec-a")).await;
+    connect(&store, inventory("shell")).await;
     store.revoke_worker(worker(), T0).await.unwrap();
     assert_eq!(
         store
-            .get_worker_snapshot(worker(), HashMap::new())
+            .get_worker(worker(), HashMap::new())
             .await
             .unwrap()
-            .summary
             .approval,
         WorkerApprovalStatus::Revoked
     );
@@ -98,16 +96,15 @@ async fn a_pending_worker_can_be_revoked_and_a_repaired_id_starts_fresh() {
         Err(StoreError::InvalidTransition)
     ));
 
-    // Re-pairing the revoked ID starts a fresh decision and clears both snapshots.
+    // Re-pairing the revoked ID starts a fresh decision and clears the stored inventory.
     let (repaired, credential) = pair(&store).await;
     assert_eq!(repaired, worker());
-    let worker_row = store
-        .get_worker_snapshot(worker(), HashMap::new())
-        .await
-        .unwrap();
-    assert_eq!(worker_row.summary.approval, WorkerApprovalStatus::Pending);
-    assert!(worker_row.applied_revision.is_none());
-    assert!(worker_row.reported_revision.is_none());
+    let row = store.get_worker(worker(), HashMap::new()).await.unwrap();
+    assert_eq!(row.approval, WorkerApprovalStatus::Pending);
+    assert!(
+        row.inventory.is_none(),
+        "a re-pair clears the stored inventory"
+    );
     assert_eq!(
         store
             .authenticate_worker(credential)
@@ -116,42 +113,19 @@ async fn a_pending_worker_can_be_revoked_and_a_repaired_id_starts_fresh() {
             .worker_id,
         worker()
     );
-
-    // The retained high-water mark means a pre-repair revision cannot be applied.
-    let next_epoch = connect(&store, inventory(1, "shell", "exec-a")).await;
-    assert!(next_epoch > epoch);
-    let repaired_revision = store
-        .get_worker_snapshot(worker(), HashMap::new())
-        .await
-        .unwrap()
-        .reported_revision
-        .unwrap();
-    assert!(
-        repaired_revision > 1,
-        "revisions keep increasing across re-pair"
-    );
-    let stale_apply = store.apply_worker_config(worker(), 1, T0).await;
-    assert!(matches!(
-        stale_apply,
-        Err(StoreError::ConfigRevisionMismatch)
-    ));
 }
 
 #[tokio::test]
-async fn rotation_preserves_approval_and_both_snapshots() {
+async fn rotation_preserves_approval_and_inventory() {
     let store = HubStore::open_in_memory().unwrap();
     pair(&store).await;
-    connect(&store, inventory(1, "shell", "exec-a")).await;
-    approve_and_apply(&store).await;
+    connect(&store, inventory("shell")).await;
+    approve(&store).await;
     store
         .rotate_worker_credential("hub_1".into(), worker(), T0)
         .await
         .unwrap();
-    let row = store
-        .get_worker_snapshot(worker(), HashMap::new())
-        .await
-        .unwrap();
-    assert_eq!(row.summary.approval, WorkerApprovalStatus::Approved);
-    assert_eq!(row.reported_revision, Some(1));
-    assert_eq!(row.applied_revision, Some(1));
+    let row = store.get_worker(worker(), HashMap::new()).await.unwrap();
+    assert_eq!(row.approval, WorkerApprovalStatus::Approved);
+    assert_eq!(row.inventory.unwrap().slots, 1);
 }

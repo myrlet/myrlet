@@ -1,11 +1,13 @@
-//! Shared Hub state: store handle, credentials, live Worker sessions, and event fan-out.
+//! Shared Hub state: store handle, credentials, live Worker connections, and event fan-out.
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use myrlet_protocol::{HubEventEnvelope, WorkerId};
+use myrlet_protocol::WorkerId;
 use myrlet_store::HubStore;
 use tokio::sync::{broadcast, mpsc, watch, Semaphore};
+
+use myrlet_protocol::HubEventEnvelope;
 
 use crate::auth::AdminVerifier;
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS};
@@ -16,10 +18,10 @@ const EVENTS_CHANNEL_CAPACITY: usize = 1024;
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
 
-/// One live Worker WSS session bound to a single `connectionEpoch`.
+/// One live Worker WSS session. Its opaque `connection_id` is the current connection token
+/// every Worker HTTP write must present; a superseded session is dropped and closed.
 pub struct LiveWorker {
     pub connection_id: String,
-    pub epoch: u64,
     pub tx: mpsc::Sender<String>,
 }
 
@@ -63,28 +65,51 @@ impl HubState {
         }
     }
 
-    /// Live `(workerId, connectionEpoch)` map used to derive Worker connectivity.
+    /// Live Worker IDs, used to derive connectivity.
     pub fn online_map(&self) -> HashMap<WorkerId, u64> {
         match self.connections.read() {
-            Ok(guard) => guard
-                .iter()
-                .map(|(id, live)| (id.clone(), live.epoch))
-                .collect(),
+            Ok(guard) => guard.keys().map(|id| (id.clone(), 0)).collect(),
             Err(_) => HashMap::new(),
         }
     }
 
-    /// Install the newest session for a Worker; any older session is dropped (fenced).
+    /// Whether `worker_id` holds a live connection.
+    pub fn is_online(&self, worker_id: &WorkerId) -> bool {
+        self.connections
+            .read()
+            .map(|guard| guard.contains_key(worker_id))
+            .unwrap_or(false)
+    }
+
+    /// The `connection_id` of a Worker's current connection, when it is online.
+    pub fn current_connection(&self, worker_id: &WorkerId) -> Option<String> {
+        self.connections
+            .read()
+            .ok()?
+            .get(worker_id)
+            .map(|live| live.connection_id.clone())
+    }
+
+    /// Whether `connection_id` is the Worker's current connection token.
+    pub fn is_current_connection(&self, worker_id: &WorkerId, connection_id: &str) -> bool {
+        self.current_connection(worker_id)
+            .is_some_and(|current| current == connection_id)
+    }
+
+    /// Install the newest session for a Worker; the superseded session is dropped (fenced).
     pub fn register_connection(&self, worker_id: WorkerId, live: LiveWorker) {
         if let Ok(mut guard) = self.connections.write() {
             let _previous = guard.insert(worker_id, live);
         }
     }
 
-    /// Remove a session only while it is still the session for `epoch`.
-    pub fn unregister_connection(&self, worker_id: &WorkerId, epoch: u64) {
+    /// Remove a session only while it is still the Worker's current one.
+    pub fn unregister_connection(&self, worker_id: &WorkerId, connection_id: &str) {
         if let Ok(mut guard) = self.connections.write() {
-            if guard.get(worker_id).is_some_and(|live| live.epoch == epoch) {
+            if guard
+                .get(worker_id)
+                .is_some_and(|live| live.connection_id == connection_id)
+            {
                 guard.remove(worker_id);
             }
         }
@@ -98,21 +123,19 @@ impl HubState {
         };
     }
 
-    /// Queue one frame for a current-epoch session; `false` means no bytes were handed off.
-    pub fn send_to_worker(&self, worker_id: &WorkerId, epoch: u64, frame: String) -> bool {
+    /// Queue one frame for the Worker's current connection; `false` means no bytes were sent.
+    pub fn send_to_worker(&self, worker_id: &WorkerId, frame: String) -> bool {
         let Ok(guard) = self.connections.read() else {
             return false;
         };
         match guard.get(worker_id) {
-            Some(live) if live.epoch == epoch => live.tx.try_send(frame).is_ok(),
-            _ => false,
+            Some(live) => live.tx.try_send(frame).is_ok(),
+            None => false,
         }
     }
 
     /// Begin the shutdown drain: refuse new mutations and end open SSE streams.
     pub fn begin_shutdown(&self) {
-        // `send_replace` stores the value even when no SSE stream is subscribed, so
-        // `is_shutting_down` and later subscribers always observe the drain.
         self.shutdown.send_replace(true);
     }
 

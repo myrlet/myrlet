@@ -7,20 +7,20 @@ use thiserror::Error;
 pub enum StoreError {
     #[error("record not found")]
     NotFound,
-    #[error("expectedTaskVersion does not match the current task version")]
-    VersionConflict,
     #[error("idempotency key was reused with a different request")]
     IdempotencyConflict,
     #[error("illegal state transition")]
     InvalidTransition,
-    #[error("the task already has a committed delivery")]
+    #[error("the task already has a committed claim")]
     AlreadyClaimed,
-    #[error("stale delivery report or connection epoch")]
-    StaleDelivery,
-    #[error("worker has no scheduling report awaiting Apply")]
-    NoPendingConfig,
-    #[error("the pending scheduling report has a different revision")]
-    ConfigRevisionMismatch,
+    #[error("a superseded connection or an older report stamp was rejected")]
+    StaleWrite,
+    #[error("the worker is not the effective owner of this task or an ancestor")]
+    NotTaskOwner,
+    #[error("a capability with this name already exists")]
+    CapabilityExists,
+    #[error("a live task still requires this capability")]
+    CapabilityInUse,
     #[error("invalid input: {0}")]
     InvalidInput(String),
     #[error("event cursor is older than the retained window")]

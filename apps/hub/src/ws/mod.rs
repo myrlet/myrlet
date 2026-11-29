@@ -1,4 +1,8 @@
 //! Worker WSS upgrade, `worker.hello` handshake, lease loop, and Hub frame encoding.
+//!
+//! The Hub keeps one current connection per Worker in memory. A `worker.hello` stores the
+//! reported inventory and replays unacknowledged cancellations before `hub.welcome` hands
+//! out the opaque `connectionId` every Worker HTTP write must present.
 
 use std::time::Duration;
 
@@ -7,8 +11,8 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use myrlet_protocol::{
-    HubWelcomePayload, WorkerHelloPayload, WorkerId, WorkerWireEnvelope, WorkerWireKind,
-    MAX_WS_FRAME_BYTES, WORKER_PROTOCOL_VERSION,
+    HubWelcomePayload, TaskCancelPayload, WorkerHelloPayload, WorkerId, WorkerWireEnvelope,
+    WorkerWireKind, MAX_WS_FRAME_BYTES, WORKER_PROTOCOL_VERSION,
 };
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -38,9 +42,6 @@ pub(super) async fn send_message(
 }
 
 /// `GET /v1/workers/connect`: reject non-Worker credentials before the upgrade runs.
-///
-/// The Admin principal is not accepted here: WSS is a Worker-only execution channel, and
-/// a missing or Admin credential receives `401`.
 pub async fn connect_worker(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -60,8 +61,6 @@ pub async fn connect_worker(
 pub fn build_hub_frame<T: Serialize>(
     kind: WorkerWireKind,
     worker_id: &WorkerId,
-    connection_id: Option<&str>,
-    connection_epoch: u64,
     sent_at_ms: i64,
     payload: T,
 ) -> Option<String> {
@@ -71,8 +70,6 @@ pub fn build_hub_frame<T: Serialize>(
         message_id: format!("msg_{}", Uuid::new_v4().simple()),
         worker_id: worker_id.clone(),
         slot_id: None,
-        connection_id: connection_id.map(str::to_owned),
-        connection_epoch: Some(connection_epoch),
         sent_at_ms,
         reply_to: None,
         payload,
@@ -91,28 +88,26 @@ async fn run(state: HubState, worker_id: WorkerId, mut socket: WebSocket) {
         close(&mut socket, 1008, "expected a valid worker.hello").await;
         return;
     };
-    let (epoch, events) = match state
+    match state
         .store
-        .open_worker_connection(worker_id.clone(), hello.inventory, now_ms())
+        .record_inventory(worker_id.clone(), hello.inventory, now_ms())
         .await
     {
-        Ok(outcome) => outcome,
+        Ok(event) => state.publish_event(event),
         Err(error) => {
             tracing::warn!(%error, %worker_id, "worker connection refused");
             close(&mut socket, 1011, "connection refused").await;
             return;
         }
     };
-    for event in events {
-        state.publish_event(Some(event));
-    }
     let connection_id = format!("conn_{}", Uuid::new_v4().simple());
     let (tx, mut rx) = mpsc::channel(CONNECTION_QUEUE);
+    // Installing this session supersedes any older one: dropping the previous sender
+    // closes that socket's queue, so its lease loop ends and the connection is closed.
     state.register_connection(
         worker_id.clone(),
         LiveWorker {
             connection_id: connection_id.clone(),
-            epoch,
             tx,
         },
     );
@@ -120,45 +115,61 @@ async fn run(state: HubState, worker_id: WorkerId, mut socket: WebSocket) {
         hub_id: state.hub_id.clone(),
         worker_id: worker_id.clone(),
         connection_id: connection_id.clone(),
-        connection_epoch: epoch,
         heartbeat_interval_ms: HEARTBEAT_INTERVAL_MS,
         lease_ttl_ms: LEASE_TTL_MS,
     };
-    let sent = send_frame(
-        &mut socket,
-        WorkerWireKind::HubWelcome,
-        &worker_id,
-        &connection_id,
-        epoch,
-        welcome,
-    )
-    .await;
-    if sent {
+    if send_frame(&mut socket, WorkerWireKind::HubWelcome, &worker_id, welcome).await {
+        replay_cancels(&state, &worker_id, hello.retained_task_ids).await;
         spawn_wakeup(&state);
-        lease_loop(
-            &state,
-            &worker_id,
-            &connection_id,
-            epoch,
-            &mut socket,
-            &mut rx,
-        )
-        .await;
+        lease_loop(&state, &worker_id, &connection_id, &mut socket, &mut rx).await;
     }
-    state.unregister_connection(&worker_id, epoch);
+    state.unregister_connection(&worker_id, &connection_id);
+}
+
+/// Replay one `task.cancel` for each retained Task whose cancellation is still unacknowledged.
+async fn replay_cancels(
+    state: &HubState,
+    worker_id: &WorkerId,
+    retained_task_ids: Vec<myrlet_protocol::TaskId>,
+) {
+    if retained_task_ids.is_empty() {
+        return;
+    }
+    let cancels = match state
+        .store
+        .unacknowledged_cancels(worker_id.clone(), retained_task_ids)
+        .await
+    {
+        Ok(cancels) => cancels,
+        Err(error) => {
+            tracing::warn!(%error, %worker_id, "could not replay pending cancels");
+            return;
+        }
+    };
+    for (task_id, reason) in cancels {
+        let payload = TaskCancelPayload { task_id, reason };
+        let Some(frame) = build_hub_frame(WorkerWireKind::TaskCancel, worker_id, now_ms(), payload)
+        else {
+            continue;
+        };
+        let _ = state.send_to_worker(worker_id, frame);
+    }
 }
 
 async fn lease_loop(
     state: &HubState,
     worker_id: &WorkerId,
     connection_id: &str,
-    epoch: u64,
     socket: &mut WebSocket,
     rx: &mut mpsc::Receiver<String>,
 ) {
     let lease = Duration::from_millis(LEASE_TTL_MS);
     let mut deadline = tokio::time::Instant::now() + lease;
     loop {
+        // A superseded connection never acts again: drop its frames and close it.
+        if !state.is_current_connection(worker_id, connection_id) {
+            break;
+        }
         tokio::select! {
             incoming = next_message(socket) => {
                 let Some(Ok(message)) = incoming else { break };
@@ -170,9 +181,7 @@ async fn lease_loop(
                 if text.len() > MAX_WS_FRAME_BYTES {
                     break;
                 }
-                match frames::handle_frame(state, socket, worker_id, connection_id, epoch, &text)
-                    .await
-                {
+                match frames::handle_frame(state, socket, worker_id, &text).await {
                     frames::FrameOutcome::Accepted => {
                         deadline = tokio::time::Instant::now() + lease;
                     }
@@ -228,19 +237,9 @@ pub(super) async fn send_frame<T: Serialize>(
     socket: &mut WebSocket,
     kind: WorkerWireKind,
     worker_id: &WorkerId,
-    connection_id: &str,
-    epoch: u64,
     payload: T,
 ) -> bool {
-    let frame = build_hub_frame(
-        kind,
-        worker_id,
-        Some(connection_id),
-        epoch,
-        now_ms(),
-        payload,
-    );
-    match frame {
+    match build_hub_frame(kind, worker_id, now_ms(), payload) {
         Some(frame) => send_message(socket, Message::Text(frame)).await.is_ok(),
         None => false,
     }

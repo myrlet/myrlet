@@ -98,7 +98,7 @@ impl Cli<'_> {
             prompt,
             "--capability",
             "shell",
-            "--preferred-executor-id",
+            "--preferred-executor-kind",
             executor,
         ]);
         assert_eq!(status(&submitted), "queued", "submit {key}: {submitted}");
@@ -158,30 +158,25 @@ fn shutdown(child: &mut Child, name: &str) {
 }
 
 fn worker_yaml(hub_url: &str) -> String {
-    let document = r#"hubUrl: 'HUB_URL'
-slots:
-  - slotId: e2e-slot
-    capabilities:
-      - name: shell
-        state: available
-    executors:
-      - id: exec-progress
-        kind: process
-        program: /bin/sh
-        args:
-          - -c
-          - |
-            umask 077
-            while IFS= read -r line; do
-              case "$line" in
-                'Write optional JSON progress '*) printf '{"text":"e2e progress ok"}' > "${line##* to }" ;;
-                'Optionally write the final Markdown result '*) printf '# Findings\n' > "${line##* to }" ;;
-              esac
-            done
-      - id: exec-slow
-        kind: process
-        program: /bin/sh
-        args: ['-c', 'sleep 30']
+    let document = r#"hub: 'HUB_URL'
+slots: 2
+capabilities: [shell]
+executors:
+  - kind: process
+    path: /bin/sh
+    args:
+      - -c
+      - |
+        umask 077
+        while IFS= read -r line; do
+          case "$line" in
+            'Write optional JSON progress '*) printf '{"text":"e2e progress ok"}' > "${line##* to }" ;;
+            'Optionally write the final Markdown result '*) printf '# Findings\n' > "${line##* to }" ;;
+          esac
+        done
+  - kind: process
+    path: /bin/sh
+    args: ['-c', 'sleep 30']
 "#;
     document.replace("HUB_URL", hub_url)
 }
@@ -200,27 +195,33 @@ fn spawn_daemon(bin: &Path, envs: &[(&str, &str)]) -> ChildGuard {
     ChildGuard(child)
 }
 
-/// Approve the single enrolled Worker and apply the revision it reported, clearing both
-/// default-on trust gates before any Task can be claimed.
+/// Write a private `hub/hub.yaml`; it is the only source of the Hub's bind address.
+fn write_hub_yaml(home: &Path, port: u16) {
+    let hub_dir = home.join("hub");
+    std::fs::create_dir_all(&hub_dir).expect("create hub dir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hub_dir, std::fs::Permissions::from_mode(0o700))
+            .expect("private hub dir");
+    }
+    let path = hub_dir.join("hub.yaml");
+    std::fs::write(&path, format!("bindAddr: 127.0.0.1:{port}\n")).expect("write hub.yaml");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .expect("private hub.yaml");
+    }
+}
+
+/// Approve the single enrolled Worker, clearing the only default-on claim gate.
 fn clear_trust_gates(cli: &Cli<'_>) {
     let worker_id = cli.run(&["--json", "workers", "list"])["workers"][0]["workerId"]
         .as_str()
         .expect("worker id")
         .to_owned();
     cli.run(&["--json", "workers", "approve", &worker_id]);
-    let detail = cli.run(&["--json", "workers", "show", &worker_id]);
-    let revision = detail["reportedRevision"]
-        .as_u64()
-        .expect("the online Worker reported an inventory");
-    cli.run(&[
-        "--json",
-        "workers",
-        "config",
-        "apply",
-        &worker_id,
-        "--revision",
-        &revision.to_string(),
-    ]);
 }
 
 /// Poll the hub health endpoint until it answers `200 OK` (max 10s).
@@ -248,13 +249,12 @@ async fn cross_process_hub_worker_cli_end_to_end() {
 
     let port = free_port();
     let hub_url = format!("http://127.0.0.1:{port}");
-    let bind = format!("127.0.0.1:{port}");
+    write_hub_yaml(&home, port);
     let mut hub_guard = spawn_daemon(
         &hub_bin,
         &[
             ("MYRLET_HOME", home.to_str().expect("utf-8 home")),
             ("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN),
-            ("MYRLET_HUB_BIND", &bind),
         ],
     );
     wait_healthy(&hub_url).await;
@@ -297,15 +297,20 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         let shown = cli.run(&["--json", "tasks", "show", &first]);
         (status(&shown) == "finished").then_some(shown)
     });
-    let finished = field(&shown, "currentDelivery").expect("current delivery");
-    assert_eq!(finished["state"], "finished", "delivery: {finished}");
-    assert_eq!(
-        finished["progress"]["text"], "e2e progress ok",
-        "progress: {finished}"
-    );
+    let record = shown["task"].clone();
+    assert_eq!(record["status"], "finished", "task: {record}");
+    assert_eq!(record["slotId"], "slot-1");
+    let summary = cli.run(&["--json", "tasks", "list"]);
+    let listed = summary["tasks"]
+        .as_array()
+        .expect("task summaries")
+        .iter()
+        .find(|task| task["id"] == first.as_str())
+        .expect("the finished task summary");
+    assert_eq!(listed["progress"]["text"], "e2e progress ok");
     assert!(
-        finished["progress"]["firstReceivedAtMs"].as_i64().unwrap() > 0,
-        "progress timestamp: {finished}"
+        listed["progress"]["firstReceivedAtMs"].as_i64().unwrap() > 0,
+        "progress timestamp: {listed}"
     );
 
     // 7. Submit -> claim -> cancel while the Harness sleeps.
@@ -340,30 +345,26 @@ async fn cross_process_hub_worker_cli_end_to_end() {
 
 /// A Harness-style worker that writes a Result and calls `myrlet done` before exiting.
 fn done_yaml(hub_url: &str, cli: &Path) -> String {
-    let document = r#"hubUrl: 'HUB_URL'
-slots:
-  - slotId: e2e-slot
-    capabilities:
-      - name: shell
-        state: available
-    executors:
-      - id: exec-done
-        kind: process
-        program: /bin/sh
-        args:
-          - -c
-          - |
-            umask 077
-            delivery=""
-            result=""
-            while IFS= read -r line; do
-              case "$line" in
-                'Delivery ID: '*) delivery="${line#Delivery ID: }" ;;
-                'Optionally write the final Markdown result '*) result="${line##* to }" ;;
-              esac
-            done
-            printf '# Harness result\n\n- done via CLI\n' > "$result"
-            "$MYRLET_CLI" done "$delivery" > /dev/null 2>&1 || printf 'done command failed\n' >> "$result"
+    let document = r#"hub: 'HUB_URL'
+slots: 1
+capabilities: [shell]
+executors:
+  - kind: process
+    path: /bin/sh
+    args:
+      - -c
+      - |
+        umask 077
+        task=""
+        result=""
+        while IFS= read -r line; do
+          case "$line" in
+            'Task ID: '*) task="${line#Task ID: }" ;;
+            'Optionally write the final Markdown result '*) result="${line##* to }" ;;
+          esac
+        done
+        printf '# Harness result\n\n- done via CLI\n' > "$result"
+        "$MYRLET_CLI" done "$task" > /dev/null 2>&1 || printf 'done command failed\n' >> "$result"
 "#;
     document
         .replace("HUB_URL", hub_url)
@@ -379,13 +380,12 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
 
     let port = free_port();
     let hub_url = format!("http://127.0.0.1:{port}");
-    let bind = format!("127.0.0.1:{port}");
+    write_hub_yaml(&home, port);
     let mut hub_guard = spawn_daemon(
         &hub_bin,
         &[
             ("MYRLET_HOME", home.to_str().expect("utf-8 home")),
             ("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN),
-            ("MYRLET_HUB_BIND", &bind),
         ],
     );
     wait_healthy(&hub_url).await;
@@ -424,21 +424,16 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
         (field(&shown, "resultMarkdown") == Some(&json!("# Harness result\n\n- done via CLI\n")))
             .then_some(())
     });
-    let shown = poll("worker exit to finish the Task", || {
+    poll("worker exit to finish the Task", || {
         let shown = cli.run(&["--json", "tasks", "show", &task]);
-        (status(&shown) == "finished").then_some(shown)
+        (status(&shown) == "finished").then_some(())
     });
 
     // The Harness deleted its file; a later sync after Finish clears the Hub copy.
-    let delivery_id = field(&shown, "currentDelivery")
-        .and_then(|delivery| delivery["id"].as_str())
-        .expect("delivery");
-    let result_path = home
-        .join("worker/results")
-        .join(format!("{delivery_id}.md"));
+    let result_path = home.join("worker/tasks").join(&task).join("result.md");
     assert!(result_path.exists(), "harness wrote its result file");
     std::fs::remove_file(&result_path).expect("delete result file");
-    let cleared = cli.run(&["result", "sync", delivery_id, "--json"]);
+    let cleared = cli.run(&["result", "sync", &task, "--json"]);
     assert!(
         cleared["hubConfirmed"].as_bool() == Some(true),
         "sync confirmed: {cleared}"

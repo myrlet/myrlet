@@ -96,6 +96,26 @@ fn run_bounded(bin: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
 /// Bound for a process that must refuse to start or exit on its own.
 const BOUND: Duration = Duration::from_secs(10);
 
+/// Write the Hub's private `hub/hub.yaml`, which is the only source of its bind address.
+fn write_hub_yaml(home: &Path, port: u16) {
+    let hub_dir = home.join("hub");
+    std::fs::create_dir_all(&hub_dir).expect("create hub dir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hub_dir, std::fs::Permissions::from_mode(0o700))
+            .expect("private hub dir");
+    }
+    let path = hub_dir.join("hub.yaml");
+    std::fs::write(&path, format!("bindAddr: 127.0.0.1:{port}\n")).expect("write hub.yaml");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .expect("private hub.yaml");
+    }
+}
+
 /// Poll the Hub health endpoint until it answers (max 10s).
 async fn wait_healthy(hub_url: &str) {
     let health = format!("{hub_url}/v1/health");
@@ -137,7 +157,7 @@ fn wait_exit(child: &mut Child) {
 
 fn worker_yaml(hub_url: &str) -> String {
     format!(
-        "hubUrl: '{hub_url}'\nslots:\n  - slotId: lock-slot\n    capabilities:\n      - name: shell\n        state: available\n    executors:\n      - id: exec-shell\n        kind: process\n        program: /bin/sh\n        args: ['-c', 'true']\n"
+        "hub: '{hub_url}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: ['-c', 'true']\n"
     )
 }
 
@@ -149,14 +169,13 @@ fn enroll_and_pair(
     home: &Path,
     port: u16,
 ) -> ChildGuard {
-    let bind = format!("127.0.0.1:{port}");
     let home_env = home.to_str().expect("utf-8 home");
+    write_hub_yaml(home, port);
     let hub = spawn_daemon(
         hub_bin,
         &[
             ("MYRLET_HOME", home_env),
             ("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN),
-            ("MYRLET_HUB_BIND", &bind),
         ],
     );
     // The Hub must be healthy before it can issue a pairing code.
@@ -203,25 +222,24 @@ async fn a_second_hub_fails_fast_and_a_new_one_starts_after_sigkill() {
     myrlet_protocol::ensure_private_dir(&home).expect("create home");
     let home_env = home.to_str().expect("utf-8 home");
     let first_port = free_port();
+    write_hub_yaml(&home, first_port);
     let mut first = spawn_daemon(
         &hub_bin,
         &[
             ("MYRLET_HOME", home_env),
             ("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN),
-            ("MYRLET_HUB_BIND", &format!("127.0.0.1:{first_port}")),
         ],
     );
     wait_healthy(&format!("http://127.0.0.1:{first_port}")).await;
     let holder = first.0.id();
 
-    let second_port = free_port();
+    // A second Hub on the same home must fail closed on the lock, whatever it would bind.
     let second = run_bounded(
         &hub_bin,
         &[],
         &[
             ("MYRLET_HOME", home_env),
             ("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN),
-            ("MYRLET_HUB_BIND", &format!("127.0.0.1:{second_port}")),
         ],
     );
     assert_held_by(&second, holder, "a second hub");
@@ -232,12 +250,12 @@ async fn a_second_hub_fails_fast_and_a_new_one_starts_after_sigkill() {
     assert_eq!(killed, 0, "SIGKILL the first hub");
     let _ = first.0.wait();
     let third_port = free_port();
+    write_hub_yaml(&home, third_port);
     let mut third = spawn_daemon(
         &hub_bin,
         &[
             ("MYRLET_HOME", home_env),
             ("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN),
-            ("MYRLET_HUB_BIND", &format!("127.0.0.1:{third_port}")),
         ],
     );
     wait_healthy(&format!("http://127.0.0.1:{third_port}")).await;

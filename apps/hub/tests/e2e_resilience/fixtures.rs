@@ -55,9 +55,9 @@ pub(crate) fn finished_with_progress(
     expected: &str,
 ) -> Option<serde_json::Value> {
     let shown = show(cli, id);
+    // A Task summary carries its latest Progress directly; the full record does not.
     let progress = crate::harness::record(&shown)
-        .and_then(|task| task.get("currentDelivery"))
-        .and_then(|delivery| delivery.get("progress"))
+        .and_then(|task| task.get("progress"))
         .and_then(|progress| progress.get("text"))
         .and_then(|text| text.as_str());
     (status(&shown) == "finished" && progress == Some(expected)).then_some(shown)
@@ -104,7 +104,7 @@ pub(crate) fn submit_task(
         prompt,
         "--capability",
         capability,
-        "--preferred-executor-id",
+        "--preferred-executor-kind",
         executor,
     ];
     if let Some(timeout) = timeout.as_deref() {
@@ -124,19 +124,6 @@ pub(crate) fn clear_trust_gates(cli: &Cli<'_>) {
         .expect("worker id")
         .to_owned();
     cli.run(&["--json", "workers", "approve", &worker_id]);
-    let detail = cli.run(&["--json", "workers", "show", &worker_id]);
-    let revision = detail["reportedRevision"]
-        .as_u64()
-        .expect("the online Worker reported an inventory");
-    cli.run(&[
-        "--json",
-        "workers",
-        "config",
-        "apply",
-        &worker_id,
-        "--revision",
-        &revision.to_string(),
-    ]);
 }
 
 pub(crate) fn line_count(path: &Path) -> usize {
@@ -144,24 +131,26 @@ pub(crate) fn line_count(path: &Path) -> usize {
 }
 
 pub(crate) fn gpu_yaml(hub_url: &str) -> String {
-    let document = r#"hubUrl: 'HUB_URL'
-slots:
-  - slotId: gpu-slot
-    capabilities: [{name: gpu, state: available}]
-    executors:
-      - {id: exec-gpu, kind: process, program: /bin/sh, args: ['-c', 'p=$(sed -n ''s/.*to \(\/.*\.json\).*/\1/p'' | head -n1); printf ''{"text":"gpu queued ok"}'' > "$p"']}
+    let document = r#"hub: 'HUB_URL'
+slots: 1
+capabilities: [gpu]
+executors:
+  - kind: process
+    path: /bin/sh
+    args: ['-c', 'p=$(sed -n ''s/.*to \(\/.*\.json\).*/\1/p'' | head -n1); printf ''{"text":"gpu queued ok"}'' > "$p"']
 "#;
     document.replace("HUB_URL", hub_url)
 }
 
 pub(crate) fn resync_yaml(hub_url: &str, counter: &Path) -> String {
-    let document = r#"hubUrl: 'HUB_URL'
-slots:
-  - slotId: resync-slot
-    capabilities: [{name: shell, state: available}]
-    executors:
-      - {id: exec-count, kind: process, program: /bin/sh, args: ['-c', 'echo run >> COUNTER']}
-      - {id: exec-sleep, kind: process, program: /bin/sh, args: ['-c', 'sleep 30']}
+    // Two Slots so one can run the counter while the other sleeps; the Executor kinds are
+    // unique, so the longer-running Task is pinned to `codex`.
+    let document = r#"hub: 'HUB_URL'
+slots: 2
+capabilities: [shell]
+executors:
+  - {kind: process, path: /bin/sh, args: ['-c', 'echo run >> COUNTER']}
+  - {kind: codex, path: /bin/sh, args: ['-c', 'sleep 30']}
 "#;
     document
         .replace("HUB_URL", hub_url)
@@ -169,27 +158,25 @@ slots:
 }
 
 pub(crate) fn silent_long_yaml(hub_url: &str, launches: &Path) -> String {
-    let document = r#"hubUrl: 'HUB_URL'
-slots:
-  - slotId: long-slot
-    capabilities: [{name: shell, state: available}]
-    executors:
-      - id: exec-long
-        kind: process
-        program: /bin/sh
-        args:
-          - -c
-          - |
-            umask 077
-            echo launch >> LAUNCH_COUNTER
-            result=""
-            while IFS= read -r line; do
-              case "$line" in
-                'Optionally write the final Markdown result '*) result="${line##* to }" ;;
-              esac
-            done
-            sleep 2
-            printf '# Long task result\n\nNo progress was ever written.\n' > "$result"
+    let document = r#"hub: 'HUB_URL'
+slots: 1
+capabilities: [shell]
+executors:
+  - kind: process
+    path: /bin/sh
+    args:
+      - -c
+      - |
+        umask 077
+        echo launch >> LAUNCH_COUNTER
+        result=""
+        while IFS= read -r line; do
+          case "$line" in
+            'Optionally write the final Markdown result '*) result="${line##* to }" ;;
+          esac
+        done
+        sleep 2
+        printf '# Long task result\n\nNo progress was ever written.\n' > "$result"
 "#;
     document
         .replace("HUB_URL", hub_url)
