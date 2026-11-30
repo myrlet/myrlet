@@ -81,7 +81,7 @@ Frames are capped at 512 KiB; inventory payloads are capped at 256 KiB with at m
 ```text
 Hub commits the claim ─> replies ClaimTaskResponse
   └─> Worker: register taskId durably ─> Adapter.submit()
-                 ├─ Watch local Progress file ─> HTTP POST /progress (first accepted ─> start evidence)
+                 ├─ Watch local Progress file ─> HTTP POST /progress (latest step snapshot)
                  ├─ Poll local Markdown Result ─> HTTP POST /result (Option Some = set, None = clear)
                  ├─ Tail Harness stdout ─> HTTP POST /activity (run + Activity items + Summary)
                  └─ Observe end of Harness process group ─> HTTP POST /finish (Task ─> finished)

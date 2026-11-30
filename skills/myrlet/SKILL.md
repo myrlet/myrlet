@@ -121,7 +121,7 @@ The reply separates local receipt from Hub confirmation. `done` is optional and 
 
 - `held`: submitted, but a named prerequisite is not `finished`.
 - `queued`: authorized and ready; waiting for an eligible Worker to claim it.
-- `dispatched`: a Worker claimed the Task; the Task records its `claimedWorkerId` and `slotId`. Execution appears started only after Hub accepts a Progress report (`firstAcceptedAtMs`).
+- `dispatched`: a Worker claimed the Task; the Task records its `claimedWorkerId` and `slotId`. Read the latest [Harness-authored steps](../../docs/architecture/harness-integration.md#progress-steps) for progress and step timing.
 - `finished`: the claiming Worker reported handling ended. **Not a success or failure verdict.**
 - `cancelled`: explicitly cancelled. Terminal (`finished` never overwrites `cancelled`), and **not** proof that a remote process or side effect stopped.
 

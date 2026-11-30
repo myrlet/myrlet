@@ -68,7 +68,7 @@ These bounds are fixed and are not configurable.
 | Concurrent requests | 128 | Maximum concurrent commands (over-limit returns `413` / `408` / `503`). |
 | Event retention | 10,000 | Retained events for SSE backfill. |
 | Snapshot page | 500 Tasks | Maximum Task summaries in one Snapshot. |
-| Progress file size | 64 KiB file / 16 KiB text | Maximum `progress.json` and its `text`. |
+| Progress size | 64 KiB file / 16 KiB compact step array | Maximum raw `progress.json` bytes and maximum UTF-8 bytes of the normalized array in a file or HTTP report. The array budget covers all steps together. |
 | Result text size | 64 KiB | Maximum `result.md` text. |
 | SSE revalidation tick | 60 s | Periodic fallback revalidation of a Worker stream. |
 
