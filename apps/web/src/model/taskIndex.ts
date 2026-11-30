@@ -1,9 +1,20 @@
-import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
+import type { ProgressSummary, SnapshotTaskSummary, TaskRecord } from "../api/types";
 
 export type TaskTreeSource = SnapshotTaskSummary | TaskRecord;
 
 export function taskParentId(task: TaskTreeSource): string | null {
   return "task" in task ? task.task.parentTaskId : task.parentTaskId;
+}
+
+/**
+ * The derived Progress summary, which only a Snapshot summary carries. A full
+ * Task record exposes the ordered steps instead, so a list row built from one
+ * states no summary rather than inventing counts from the steps.
+ */
+export function taskProgressSummary(
+  task: TaskTreeSource,
+): ProgressSummary | null {
+  return "task" in task ? null : task.progressSummary;
 }
 
 export function compareTasks(a: TaskTreeSource, b: TaskTreeSource): number {

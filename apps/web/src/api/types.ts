@@ -7,8 +7,8 @@
  * variant serde emits. Identifiers are opaque strings on the wire (`taskId`,
  * `workerId`, `slotId`).
  *
- * These are *facts*. Do not model success/failure verdicts, percentages, or
- * step counts here — Hub does not own them.
+ * These are *facts*. Do not model success/failure verdicts here — Hub does not
+ * own them. Progress counts are the Harness's own report, never derived.
  */
 
 export type TaskId = string;
@@ -102,14 +102,36 @@ export interface TaskDefinitionInput {
  */
 export type CancelState = "confirmed" | "failed" | "uncertain" | "unsupported";
 
-/** Latest accepted Harness Progress for a Task; Hub stores no Progress history. */
-export interface ProgressView {
-  taskId: TaskId;
-  text: string;
-  observedAtMs: number;
-  receivedAtMs: number;
-  /** Immutable timestamp of the first accepted Progress (execution-start evidence). */
-  firstReceivedAtMs: number;
+/** Observation of one Harness-authored step; several steps may run at once. */
+export type StepStatus = "pending" | "running" | "blocked" | "done" | "skipped";
+
+/** One step of the latest accepted Harness Progress report, ordered by `index`. */
+export interface ProgressStep {
+  /** Unique positive integer, stable across reports. */
+  index: number;
+  title: string;
+  status: StepStatus;
+  /** Optional Harness free-text note. */
+  detail?: string | null;
+  /** Actual start in nonnegative Unix milliseconds; absent when unknown. */
+  startedAtMs?: number | null;
+  /** Actual end in nonnegative Unix milliseconds; absent when unknown. */
+  endedAtMs?: number | null;
+  /** Harness estimate of this step's end; absent when unknown. */
+  estimatedEndAtMs?: number | null;
+}
+
+/**
+ * Derived counts from the latest accepted report (Task lists and the Snapshot).
+ * `percentage` is `null` for an accepted empty plan; the estimate is passed
+ * through as reported, including zero — never predicted or counted down.
+ */
+export interface ProgressSummary {
+  /** Steps whose status is `done` or `skipped`. */
+  resolvedSteps: number;
+  totalSteps: number;
+  percentage: number | null;
+  estimatedRemainingMs: number | null;
 }
 
 /* --------------------------------------------------------------------- */
@@ -186,8 +208,11 @@ export interface TaskRecord {
   claimedAtMs: number | null;
   cancelState: CancelState | null;
   cancelReason: string | null;
-  /** Latest accepted Progress; Hub stores no history. */
-  progress: ProgressView | null;
+  /**
+   * Latest accepted Progress steps in index order; `null` before the first
+   * report, `[]` for an explicitly empty plan. Hub stores no history.
+   */
+  progress: ProgressStep[] | null;
   /** Dependencies that are not `finished`, with their status. */
   blockedBy: BlockingDependency[];
   /** Latest Harness-written Markdown; independent of `finishedAtMs`. */
@@ -224,8 +249,8 @@ export interface SnapshotTaskSummary {
   slotId: SlotId | null;
   executorKind: ExecutorKind | null;
   cancelState: CancelState | null;
-  /** Latest accepted Progress, when the Harness reported one. */
-  progress: ProgressView | null;
+  /** Derived Progress counts; `null` before any accepted report. */
+  progressSummary: ProgressSummary | null;
   activityCount: number;
   subtree: SubtreeCounts;
 }

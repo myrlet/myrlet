@@ -1,11 +1,41 @@
 import type {
   GlobalSnapshot,
+  ProgressStep,
+  ProgressSummary,
   SecurityTrustSettings,
   SnapshotTaskSummary,
   TaskRecord,
   WorkerDetail,
   WorkerRecord,
 } from "../../api/types";
+
+/** The three-step report from the architecture example, in index order. */
+export function progressSteps(): ProgressStep[] {
+  return [
+    { index: 1, title: "Build Worker", status: "done", startedAtMs: 1_000, endedAtMs: 4_000 },
+    {
+      index: 2,
+      title: "Run tests",
+      status: "running",
+      detail: "Checking reconnect",
+      startedAtMs: 4_000,
+      estimatedEndAtMs: 12_000,
+    },
+    { index: 3, title: "Review results", status: "pending" },
+  ];
+}
+
+/** The Hub's derived summary for `progressSteps()`: 1 of 3 resolved, 15 s reported. */
+export function progressSummary(overrides: Partial<ProgressSummary> = {}): ProgressSummary {
+  return {
+    resolvedSteps: 1,
+    totalSteps: 3,
+    percentage: 33,
+    estimatedRemainingMs: 15_000,
+    ...overrides,
+  };
+}
+
 
 /** The Hub's default Security & Trust policy: Worker approval on. */
 export function trustSettings(
@@ -39,7 +69,7 @@ export function taskSummary(
     slotId: null,
     executorKind: null,
     cancelState: null,
-    progress: null,
+    progressSummary: null,
     activityCount: 0,
     subtree: { total: 1, held: 1, queued: 0, dispatched: 0, finished: 0, cancelled: 0 },
     ...overrides,
@@ -75,8 +105,16 @@ export function workerDetail(
   };
 }
 
-/** A full Task record, so `GET /v1/tasks/{id}` can satisfy a selection. */
-export function taskRecord(summary: SnapshotTaskSummary): TaskRecord {
+/**
+ * A full Task record, so `GET /v1/tasks/{id}` can satisfy a selection.
+ *
+ * A summary that carries a Progress summary gets the matching step report here:
+ * full detail carries the ordered steps, the summary carries only the counts.
+ */
+export function taskRecord(
+  summary: SnapshotTaskSummary,
+  steps: ProgressStep[] | null = summary.progressSummary === null ? null : progressSteps(),
+): TaskRecord {
   return {
     id: summary.id,
     rootTaskId: summary.rootTaskId,
@@ -92,7 +130,7 @@ export function taskRecord(summary: SnapshotTaskSummary): TaskRecord {
     claimedAtMs: null,
     cancelState: summary.cancelState,
     cancelReason: null,
-    progress: summary.progress,
+    progress: steps,
     blockedBy: summary.blockedBy,
     resultMarkdown: null,
     resultSha256: null,
@@ -144,6 +182,7 @@ export function buildSnapshot(): GlobalSnapshot {
       claimedWorkerId: "wkr_00000000000a",
       slotId: "slot-1",
       executorKind: "claude",
+      progressSummary: progressSummary(),
       subtree: { total: 1, held: 0, queued: 0, dispatched: 1, finished: 0, cancelled: 0 },
     }),
     taskSummary({

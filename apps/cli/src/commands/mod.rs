@@ -303,7 +303,8 @@ pub async fn execute<W: Write>(
             render(output::capability_removed(stdout, &response, json))
         }
         Command::EventsWatch { cursor, limit } => watch(&client, cursor, limit, json, stdout).await,
-        Command::Done { .. }
+        Command::ProgressSync { .. }
+        | Command::Done { .. }
         | Command::ResultCheck { .. }
         | Command::ResultSync { .. }
         | Command::ResultStatus { .. } => unreachable!("local commands are handled above"),
@@ -394,6 +395,7 @@ impl Command {
             Command::PolicyShow => "policy show",
             Command::PolicySet { .. } => "policy set",
             Command::EventsWatch { .. } => "events watch",
+            Command::ProgressSync { .. } => "progress sync",
             Command::Done { .. } => "done",
             Command::ResultCheck { .. } => "result check",
             Command::ResultSync { .. } => "result sync",

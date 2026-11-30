@@ -11,6 +11,8 @@ import type {
   ActivityStatus,
   CancelState,
   ExecutorKind,
+  ProgressSummary,
+  StepStatus,
   TaskStatus,
 } from "./api/types";
 
@@ -111,6 +113,48 @@ export const ACTIVITY_STATUS_LABELS: Readonly<Record<ActivityStatus, string>> = 
   completed: "Completed",
   unknown: "Unknown",
 };
+
+/** Plain labels for the five observed step statuses; `done` and `skipped` stay distinct. */
+export const STEP_STATUS_LABELS: Readonly<Record<StepStatus, string>> = {
+  pending: "Pending",
+  running: "Running",
+  blocked: "Blocked",
+  done: "Done",
+  skipped: "Skipped",
+};
+
+/**
+ * `resolved/total` from the Hub's Progress summary. A `null` summary means the
+ * Harness never reported, which is stated as `—`, never as zero.
+ */
+export function formatProgressCounts(summary: ProgressSummary | null | undefined): string {
+  if (summary == null) {
+    return "—";
+  }
+  return `${formatCount(summary.resolvedSteps)}/${formatCount(summary.totalSteps)}`;
+}
+
+/**
+ * The Harness's own remaining-time estimate, rendered exactly as reported
+ * (`0s` included). `null` means unknown and stays `—`; nothing counts it down.
+ */
+export function formatEstimate(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) {
+    return "—";
+  }
+  const totalSeconds = Math.floor(ms / 1_000);
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
+  }
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) {
+    return seconds === 0 ? `${minutes}m` : `${minutes}m ${seconds}s`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return remainder === 0 ? `${hours}h` : `${hours}h ${remainder}m`;
+}
 
 /* --------------------------------------------------------------------- */
 /* Value formatting                                                       */

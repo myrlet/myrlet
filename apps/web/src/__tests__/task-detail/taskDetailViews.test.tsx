@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
   ActivityItem,
-  ProgressView,
+  ProgressStep,
   TaskRecord,
   TaskTreeResponse,
 } from "../../api/types";
@@ -30,15 +30,20 @@ import type { TaskActivityState } from "../../state/useTaskActivity";
 /* Fixtures                                                               */
 /* --------------------------------------------------------------------- */
 
-function progress(overrides: Partial<ProgressView> = {}): ProgressView {
-  return {
-    taskId: "leaf",
-    text: "Halfway through the build.",
-    observedAtMs: 1_700_000_000_100,
-    receivedAtMs: 1_700_000_000_120,
-    firstReceivedAtMs: 1_700_000_000_050,
-    ...overrides,
-  };
+/** The architecture's three-step example, in index order. */
+function progressSteps(): ProgressStep[] {
+  return [
+    { index: 1, title: "Build Worker", status: "done", startedAtMs: 1_000, endedAtMs: 4_000 },
+    {
+      index: 2,
+      title: "Run tests",
+      status: "running",
+      detail: "Checking reconnect",
+      startedAtMs: 4_000,
+      estimatedEndAtMs: 12_000,
+    },
+    { index: 3, title: "Review results", status: "pending" },
+  ];
 }
 
 interface RecordOptions {
@@ -49,7 +54,7 @@ interface RecordOptions {
   readonly claimedWorkerId?: string | null;
   readonly slotId?: string | null;
   readonly executorKind?: TaskRecord["executorKind"];
-  readonly progress?: ProgressView | null;
+  readonly progress?: ProgressStep[] | null;
   readonly resultMarkdown?: string | null;
 }
 
@@ -131,12 +136,12 @@ describe("OverviewView", () => {
     expect(screen.getByText("Work on leaf.")).toBeInTheDocument();
   });
 
-  it("shows routing hints, tags, the claiming Worker, and the latest Progress", () => {
+  it("shows routing hints, tags, the claiming Worker, and the latest Progress steps", () => {
     const task = record("leaf", {
       claimedWorkerId: "wkr_00000000000a",
       slotId: "slot-1",
       executorKind: "claude",
-      progress: progress(),
+      progress: progressSteps(),
     });
     task.task.category = "release";
     task.task.tags = ["urgent", "ci"];
@@ -166,10 +171,22 @@ describe("OverviewView", () => {
     expect(screen.getByText("ci")).toBeInTheDocument();
     // The claim's Worker is the same fact the routing hint repeats.
     expect(screen.getAllByText("wkr_00000000000a")).toHaveLength(2);
-    expect(screen.getByLabelText("Latest Harness progress")).toHaveTextContent(
-      "Halfway through the build.",
-    );
+    expect(screen.getByLabelText("Latest Harness progress")).toHaveTextContent("Build Worker");
+    // All three statuses stay distinct in the step list; one is resolved.
+    const card = screen.getByLabelText("Latest Harness progress");
+    expect(within(card).getByText("Done")).toBeInTheDocument();
+    expect(within(card).getByText("Running")).toBeInTheDocument();
+    expect(within(card).getByText("Pending")).toBeInTheDocument();
     expect(screen.queryByText("No tags.")).toBeNull();
+  });
+
+  it("states an accepted empty plan instead of guessing a step", () => {
+    const task = record("leaf", { progress: [] });
+    render(<OverviewView task={task} onCopyText={noop} onOpenReader={noop} />);
+
+    const card = screen.getByLabelText("Latest Harness progress");
+    expect(card).toHaveTextContent("The Harness reported an empty plan.");
+    expect(card.querySelectorAll("li")).toHaveLength(0);
   });
 
   it("shows the Harness summary only when there is no Result", () => {
@@ -411,21 +428,74 @@ describe("ClaimRunTabView", () => {
     expect(screen.getByText("Worker disconnected mid-cancel.")).toBeInTheDocument();
   });
 
-  it("relays the latest Progress with its execution-start and last-update times", () => {
+  it("renders every step in index order with its status and Harness times", () => {
+    const task = claimedTask({ progress: progressSteps() });
     render(
       <ClaimRunTabView
-        task={claimedTask({
-          progress: progress({
-            text: "Compiling workspace.",
-            receivedAtMs: 1_700_000_360_000,
-          }),
-        })}
+        task={task}
+        progressSummary={{
+          resolvedSteps: 1,
+          totalSteps: 3,
+          percentage: 33,
+          estimatedRemainingMs: 15_000,
+        }}
       />,
     );
 
-    expect(screen.getByText("Compiling workspace.")).toBeInTheDocument();
-    expect(screen.getByText(/Execution started:/)).toBeInTheDocument();
-    expect(screen.getByText(/Last updated:/)).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: /harness progress steps/i });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.getAttribute("data-status"))).toEqual([
+      "done",
+      "running",
+      "pending",
+    ]);
+    expect(within(list).getByText("Build Worker")).toBeInTheDocument();
+    expect(within(list).getByText("Checking reconnect")).toBeInTheDocument();
+    // Resolved counts, the floor percentage, and the reported estimate.
+    expect(screen.getByText(/1 of 3 steps resolved/)).toBeInTheDocument();
+    expect(screen.getByText(/33%/)).toBeInTheDocument();
+    expect(screen.getByText(/Estimated remaining: 15s/)).toBeInTheDocument();
+  });
+
+  it("shows a zero estimate as reported and an unknown one as a dash", () => {
+    const base = {
+      resolvedSteps: 2,
+      totalSteps: 2,
+      percentage: 100,
+      estimatedRemainingMs: 0,
+    };
+    const { rerender } = render(
+      <ClaimRunTabView task={claimedTask({ progress: progressSteps() })} progressSummary={base} />,
+    );
+    expect(screen.getByText(/Estimated remaining: 0s/)).toBeInTheDocument();
+
+    rerender(
+      <ClaimRunTabView
+        task={claimedTask({ progress: progressSteps() })}
+        progressSummary={{ ...base, percentage: null, estimatedRemainingMs: null }}
+      />,
+    );
+    expect(screen.getByText(/Estimated remaining: —/)).toBeInTheDocument();
+    expect(screen.queryByText(/Estimated remaining: 0s/)).toBeNull();
+  });
+
+  it("keeps all five statuses distinct and leaves unknown step times as a dash", () => {
+    const steps: ProgressStep[] = [
+      { index: 1, title: "Plan", status: "done", startedAtMs: 1_000 },
+      { index: 2, title: "Build", status: "skipped" },
+      { index: 3, title: "Test", status: "blocked" },
+      { index: 4, title: "Ship", status: "running" },
+      { index: 5, title: "Review", status: "pending" },
+    ];
+    render(<ClaimRunTabView task={claimedTask({ progress: steps })} />);
+
+    for (const label of ["Done", "Skipped", "Blocked", "Running", "Pending"]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    // `done` and `skipped` are both resolved but never collapsed into one status.
+    expect(screen.getByText(/2 of 5 steps resolved/)).toBeInTheDocument();
+    // No reported estimate means `—`, never an inferred value.
+    expect(screen.getByText(/Estimated remaining: —/)).toBeInTheDocument();
   });
 });
 

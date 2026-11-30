@@ -49,7 +49,7 @@ myrlet --json workers show '<worker-id>'
 myrlet --json events watch
 ```
 
-`tasks show` includes `blockedBy` (the dependencies keeping a Task `held`), the claim, latest Progress, the latest result Markdown, the `harnessSummary`, the `run` record, and `activityCount`. Activity item bodies are read separately with `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` for the Task you claimed or, as Owner/Admin, any Task. Activity is the ordered timeline of the Harness's own output (`prompt`, `message`, `toolCall`); its model is owned by [Harness integration — Activity capture](../../docs/architecture/harness-integration.md#activity-capture).
+`tasks show` includes `blockedBy` (the dependencies keeping a Task `held`), the claim, the latest Progress steps, the latest result Markdown, the `harnessSummary`, the `run` record, and `activityCount`. The steps keep their own status (`pending`, `running`, `blocked`, `done`, `skipped`), index order, and Harness-reported times. Task lists and the Snapshot carry only `progressSummary` (`resolvedSteps`, `totalSteps`, a floor `percentage`, and the reported `estimatedRemainingMs`); a `null` estimate is unknown and is never counted down or predicted. Activity item bodies are read separately with `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` for the Task you claimed or, as Owner/Admin, any Task. Activity is the ordered timeline of the Harness's own output (`prompt`, `message`, `toolCall`); its model is owned by [Harness integration — Activity capture](../../docs/architecture/harness-integration.md#activity-capture).
 
 ## Task Ownership
 
@@ -109,13 +109,14 @@ Cancelling a prerequisite does **not** change its dependents: they stay `held` u
 Every execution-local command names its real Task ID (from the startup prompt) and uses only `MYRLET_HOME`; it needs no Hub token. A Task ID from an old execution never affects a newer one on the same Slot (see [Worker protocol — Worker local state, control socket, and shutdown](../../docs/architecture/worker-protocol.md#worker-local-state-control-socket-and-shutdown)).
 
 ```bash
+myrlet progress sync '<task-id>'     # after each complete progress.json write
 myrlet done '<task-id>'              # last command before exit; requests sync and finish
 myrlet result check '<task-id>'      # advisory Markdown feedback; warnings never block
 myrlet result sync '<task-id>'       # reconcile the Hub copy now
 myrlet result status '<task-id>'     # compare local and Hub copies; never writes
 ```
 
-The reply separates local receipt from Hub confirmation. `done` is optional and repeatable: Worker-observed end of the Harness process group still triggers the final sync and Finish. The Worker captures your own structured stdout as an Activity timeline and a Summary on a best-effort basis; a Summary never replaces the Result (see [Harness integration — Activity capture](../../docs/architecture/harness-integration.md#activity-capture)).
+The reply separates local receipt from Hub confirmation. `progress sync` never requests Finish, and a local receipt alone does not confirm Hub storage: a valid report awaiting delivery is pending and unconfirmed, and an invalid file is rejected with no Hub write. `done` is optional and repeatable: Worker-observed end of the Harness process group still triggers the final sync and Finish. The Worker captures your own structured stdout as an Activity timeline and a Summary on a best-effort basis; a Summary never replaces the Result (see [Harness integration — Activity capture](../../docs/architecture/harness-integration.md#activity-capture)).
 
 ## Interpret Task Status Honestly
 

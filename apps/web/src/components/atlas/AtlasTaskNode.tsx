@@ -14,6 +14,8 @@ import {
   EXECUTOR_KIND_LABELS,
   TASK_STATUS_META,
   formatCount,
+  formatEstimate,
+  formatProgressCounts,
   formatRelativeTime,
 } from "../../format";
 import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
@@ -37,15 +39,25 @@ interface AtlasTaskNodeProps {
 const NODE_STYLE = { width: NODE_WIDTH, height: NODE_HEIGHT } as const;
 
 /**
- * Footer line under the card. Real Harness Progress always wins; otherwise only a
- * claim fact the Task badge does not already imply earns a line, such as a
+ * Footer line under the card. A real Harness Progress report always wins; otherwise
+ * only a claim fact the Task badge does not already imply earns a line, such as a
  * cancellation answer. `dispatched` and `finished` repeat the Task state.
  */
 function claimFooter(
   task: SnapshotTaskSummary,
 ): { text: string; live: boolean; ageMs: number | null } | null {
-  if (task.progress) {
-    return { text: task.progress.text, live: true, ageMs: task.progress.receivedAtMs };
+  const progress = task.progressSummary;
+  if (progress) {
+    const percent = progress.percentage === null ? "" : ` · ${progress.percentage}%`;
+    const estimate =
+      progress.estimatedRemainingMs == null
+        ? ""
+        : ` · ${formatEstimate(progress.estimatedRemainingMs)} left`;
+    return {
+      text: `${formatProgressCounts(progress)}${percent}${estimate}`,
+      live: true,
+      ageMs: task.updatedAtMs,
+    };
   }
   const text = task.cancelState ? CANCEL_STATE_LABELS[task.cancelState] : null;
   return text === null ? null : { text, live: false, ageMs: task.updatedAtMs };

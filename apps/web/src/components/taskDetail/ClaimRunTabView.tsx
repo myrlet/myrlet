@@ -1,25 +1,35 @@
 /**
  * Claim & Run tab: the claim committed by one Worker, the run record, and the latest
- * Harness Progress.
+ * Harness Progress steps.
  *
  * A missing claim, run record, or Progress is stated explicitly. Cancellation is
  * relayed as the Worker reported it — `uncertain` and `unsupported` stay visible.
  * The run record's duration comes only from the Harness process's own timestamps;
- * an unfinished run states `—`, never an estimate.
+ * an unfinished run states `—`, never an estimate. Step times are the Harness's
+ * own values, and an unknown one states `—`.
  */
 
-import type { TaskRecord } from "../../api/types";
+import type { ProgressStep, ProgressSummary, TaskRecord } from "../../api/types";
 import {
   CANCEL_STATE_LABELS,
   EXECUTOR_KIND_LABELS,
+  STEP_STATUS_LABELS,
+  formatCount,
   formatDuration,
+  formatEstimate,
   formatRelativeTime,
   formatTimestamp,
 } from "../../format";
+import { stepCounts } from "../../model/progress";
 import { IdValue } from "./fields";
 
 export interface ClaimRunViewProps {
   readonly task: TaskRecord;
+  /**
+   * The Hub's derived summary from the same latest report. Full Task detail
+   * carries only the steps, so this is where the report-level estimate lives.
+   */
+  readonly progressSummary?: ProgressSummary | null;
 }
 
 function TokenUsage({ task }: { readonly task: TaskRecord }) {
@@ -45,10 +55,28 @@ function TokenUsage({ task }: { readonly task: TaskRecord }) {
   );
 }
 
-export function ClaimRunTabView({ task }: ClaimRunViewProps) {
+function ProgressTimes({ step }: { readonly step: ProgressStep }) {
+  const cell = (ms: number | null | undefined): string =>
+    ms == null ? "—" : formatTimestamp(ms);
+  return (
+    <span className="progress-block-meta">
+      <span>Start {cell(step.startedAtMs)}</span>
+      <span>End {cell(step.endedAtMs)}</span>
+      <span title="Harness estimate of this step's end">
+        Est. end {cell(step.estimatedEndAtMs)}
+      </span>
+    </span>
+  );
+}
+
+export function ClaimRunTabView({ task, progressSummary = null }: ClaimRunViewProps) {
   const progress = task.progress;
   const claimed = task.claimedWorkerId !== null;
   const run = task.run;
+  const counts = progress === null ? null : stepCounts(progress);
+  // The estimate is the Harness's own value from the same latest report; missing
+  // summary or estimate stays `—` and is never predicted from the steps.
+  const estimate = progressSummary?.estimatedRemainingMs ?? null;
 
   return (
     <>
@@ -161,15 +189,37 @@ export function ClaimRunTabView({ task }: ClaimRunViewProps) {
           <p className="detail-empty">No Harness Progress reported yet.</p>
         ) : (
           <div className="progress-block">
-            <p className="progress-block-text">{progress.text}</p>
             <div className="progress-block-meta">
-              <span title={formatTimestamp(progress.firstReceivedAtMs)}>
-                Execution started: {formatRelativeTime(progress.firstReceivedAtMs)}
+              <span>
+                {formatCount(counts?.resolvedSteps ?? 0)} of{" "}
+                {formatCount(counts?.totalSteps ?? 0)} steps resolved
+                {counts?.percentage == null ? null : ` · ${counts.percentage}%`}
               </span>
-              <span title={formatTimestamp(progress.receivedAtMs)}>
-                Last updated: {formatRelativeTime(progress.receivedAtMs)}
+              <span title="Harness estimate of remaining Task time, as reported">
+                Estimated remaining: {formatEstimate(estimate)}
               </span>
             </div>
+            {progress.length === 0 ? (
+              <p className="progress-block-text">The Harness reported an empty plan.</p>
+            ) : (
+              <ol className="progress-steps" aria-label="Harness progress steps">
+                {progress.map((step) => (
+                  <li key={step.index} data-status={step.status}>
+                    <div className="progress-step-head">
+                      <span className="progress-step-index tabular">{step.index}</span>
+                      <span className="progress-step-title">{step.title}</span>
+                      <span className="progress-step-status">
+                        {STEP_STATUS_LABELS[step.status]}
+                      </span>
+                    </div>
+                    {step.detail == null || step.detail === "" ? null : (
+                      <p className="progress-step-detail">{step.detail}</p>
+                    )}
+                    <ProgressTimes step={step} />
+                  </li>
+                ))}
+              </ol>
+            )}
           </div>
         )}
       </section>

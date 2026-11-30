@@ -90,7 +90,7 @@ cargo run -p myrlet-cli -- events watch
 
 Submission authorizes the Task; readiness and `blockedBy` behavior are owned by [Task model — Submission and readiness](../architecture/task-model.md#submission-and-readiness): with no earlier prerequisites the Task becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot.
 
-A Harness may optionally write the final Markdown result to `$MYRLET_HOME/worker/tasks/<task-id>/result.md`. The Worker reconciles the latest content to the Hub (see [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files)); `tasks show <task-id>` and the Web Task Detail display it even if the Worker later goes offline. The Harness asks the Worker to sync and finish by running `myrlet done <task-id>` before exit.
+A Harness may optionally write its execution steps to `$MYRLET_HOME/worker/tasks/<task-id>/progress.json` and run `myrlet progress sync <task-id>` after each complete write (see [Harness integration — Progress steps](../architecture/harness-integration.md#progress-steps) and [Worker protocol — Progress sync](../architecture/worker-protocol.md#progress-sync)). It may also write the final Markdown result to `$MYRLET_HOME/worker/tasks/<task-id>/result.md`. The Worker reconciles the latest values to the Hub (see [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files)); `tasks show <task-id>` lists the ordered steps, and the Web Task Detail shows them with the Harness's own times, even if the Worker later goes offline. The Harness asks the Worker to sync and finish by running `myrlet done <task-id>` before exit.
 
 ## Next Steps
 

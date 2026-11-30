@@ -79,7 +79,7 @@ function summary(): SnapshotTaskSummary {
     slotId: null,
     executorKind: null,
     cancelState: null,
-    progress: null,
+    progressSummary: null,
     activityCount: 0,
     subtree: { total: 1, held: 0, queued: 0, dispatched: 0, finished: 1, cancelled: 0 },
   };

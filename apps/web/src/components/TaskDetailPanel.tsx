@@ -238,7 +238,9 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           <OverviewView task={task} onCopyText={onCopyText} onOpenReader={openReader} readerTriggerRef={readerTriggerRef} />
         )}
         {tab === "tree" && <TreeView task={task} tree={tree} onSelectTask={onSelectTask} />}
-        {tab === "delivery" && <ClaimRunTabView task={task} />}
+        {tab === "delivery" && (
+          <ClaimRunTabView task={task} progressSummary={summary?.progressSummary ?? null} />
+        )}
         {tab === "activity" && <ActivityTabView task={task} activity={activity} />}
         {tab === "json" && <JsonTabView task={task} onCopyText={onCopyText} />}
       </div>

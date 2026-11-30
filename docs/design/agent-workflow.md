@@ -18,6 +18,7 @@ Exercise the [reporting contract](../architecture/hub-api.md#worker-progress-res
 | --- | --- |
 | Worker A stays silent. The Hub wakes B, then both claim. | Before either claim the Task is `queued` with no claim. After the race exactly one claim exists. A lost claim acknowledgment recovers the winning assignment. |
 | Sync A times out, local content changes to B, and the Worker reconnects. | After the monotonic `observedAtMs` stamp advances and B is confirmed, delayed A cannot overwrite B. If A committed but its acknowledgment was lost, restart also converges to B. Exercise both cases independently for Progress and Result. |
+| A Harness rewrites `progress.json` and runs `myrlet progress sync <task-id>` while the Worker socket is down, then the Worker restarts. | The command failed with no local receipt; the durable pending intent and the observation stamp persisted before sending are replayed with the same stamp after reconnect, so the lost acknowledgement recovers without a newer value. A newer valid file is sent with a newer stamp, and an invalid or missing file preserves the last accepted Hub value. |
 | A stored Hub Result exists when the Worker restarts. | Incomplete recovery and read errors preserve it. After recovery, test an empty file and a confirmed deletion separately. Each clears the Hub Result, and repeating the sync leaves it absent. |
 
 ## Boundaries these scenarios pin down
