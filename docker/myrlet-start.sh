@@ -215,35 +215,22 @@ executors:
     args:
       - "-c"
       - |
-        # Demo Harness: read the startup prompt, publish one complete Progress sample
-        # (private progress.json, then `myrlet progress sync`), write a Result, and
-        # report done. Paths and the Task ID come from the prompt the Worker passed.
+        # Demo Harness: take the Task ID and Progress path from the anchors the Worker
+        # puts in the startup prompt, write one complete report with an honest `done`
+        # step, ask the Worker to relay it, and exit. The process ending is what completes
+        # handling, so this fixture writes no Result and never calls done.
         umask 077
-        prompt="$(cat)"
-        line() { printf '%s\n' "$prompt" | sed -n "s/^$1: //p" | head -n 1; }
-        task="$(line 'Myrlet Task ID')"
-        progress="$(line 'Progress file')"
-        result="$(line 'Result file')"
-        # Older prompts name the file only inside prose; keep the fixture honest then.
-        if [ -z "$progress" ]; then
-          progress="$(printf '%s\n' "$prompt" | sed -n 's/.*to \(\/[^ ]*progress\.json\).*/\1/p' | head -n 1)"
-        fi
-        if [ -z "$result" ]; then
-          result="$(printf '%s\n' "$prompt" | sed -n 's/.*to \(\/[^ ]*result\.md\).*/\1/p' | head -n 1)"
-        fi
-        cli="${MYRLET_CLI_BIN:-myrlet}"
-        now="$(($(date +%s) * 1000))"
-        if [ -n "$progress" ]; then
-          printf '{"progress":[{"index":1,"title":"Start the local shell","status":"done","startedAtMs":%s,"endedAtMs":%s},{"index":2,"title":"Report progress","status":"running","startedAtMs":%s},{"index":3,"title":"Exit","status":"pending"}],"estimatedRemainingMs":1000}\n' "$now" "$now" "$now" >"$progress"
-          if [ -n "$task" ]; then
-            "$cli" progress sync "$task" >&2 || echo "myrlet-start: progress sync was not confirmed" >&2
-          fi
-        fi
-        if [ -n "$result" ]; then
-          printf '# Handled by the local shell executor\n\nProgress was reported from the demo Harness.\n' >"$result"
-        fi
-        if [ -n "$task" ]; then
-          "$cli" done "$task" >&2 || true
+        task=""
+        progress=""
+        while IFS= read -r line; do
+          case "$line" in
+            'Myrlet Task ID: '*) task="${line#Myrlet Task ID: }" ;;
+            'Progress file: '*) progress="${line#Progress file: }" ;;
+          esac
+        done
+        if [ -n "$task" ] && [ -n "$progress" ]; then
+          printf '{"progress":[{"index":1,"title":"Handled by the local shell executor","status":"done"}]}\n' >"$progress"
+          "${MYRLET_CLI_BIN:-myrlet}" progress sync "$task" >&2 || echo "demo harness: progress sync was not confirmed" >&2
         fi
 WORKER_YAML
     } >"$worker_config"
