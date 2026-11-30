@@ -6,6 +6,7 @@ use std::sync::{Arc, PoisonError};
 
 use myrlet_protocol::activity::{ActivityUploadRequest, RunRecord, Usage};
 use myrlet_protocol::inventory::ExecutorKind;
+use myrlet_worker::activity::tail::ActivityCheckpoint;
 
 use myrlet_protocol::{result_sha256, CancelState, ProgressReportRequest, TaskId};
 use myrlet_worker::activity::RunFacts;
@@ -107,7 +108,7 @@ impl RuntimeCore {
                 if super::recovery::probe(execution_ref.as_str()) != Probe::Gone {
                     continue;
                 }
-                self.store.update(&record.task_id, |record| {
+                let settled = self.store.update(&record.task_id, |record| {
                     record.group_observed_gone = true;
                     if matches!(record.cancel_report, Some((state, _)) if state != CancelState::Confirmed)
                     {
@@ -115,6 +116,14 @@ impl RuntimeCore {
                         record.cancel_report = Some((CancelState::Confirmed, reason));
                     }
                 });
+                self.store.update(&record.task_id, |record| {
+                    // Handling has ended whether or not anyone asked for it: an operator
+                    // killed the group by hand and no exit handler will ever report it.
+                    record.finish_pending = true;
+                });
+                if settled.is_some() {
+                    self.mark_ended(&record.task_id);
+                }
             }
         }
     }
@@ -159,7 +168,12 @@ impl RuntimeCore {
                 self.release_finished_adapter(task_id);
             }
             Ok(None) => {}
-            Err(error) => self.on_write_error(task_id, connection_id, &error, "finish"),
+            Err(ReportError::StaleWrite(_)) => self.stale_write(connection_id),
+            Err(error) => {
+                // Finish is idempotent. Keep it pending for the next poll without tearing
+                // down a live control socket (it may be carrying the cancellation ACK).
+                tracing::debug!(%task_id, %error, "finish deferred until the next poll");
+            }
         }
     }
 
@@ -201,14 +215,14 @@ impl RuntimeCore {
                 return;
             };
             tracker.refresh(record.finish_pending);
-            let (items, summary, offset) = tracker.take();
+            let (items, summary, checkpoint) = tracker.take();
             Prepared {
                 request: ActivityUploadRequest {
                     run: self.run_record(record, tracker.facts()),
                     items,
                     harness_summary: summary,
                 },
-                offset,
+                checkpoint,
             }
         };
         if prepared.request.items.is_empty()
@@ -229,14 +243,7 @@ impl RuntimeCore {
                     .get_mut(&record.task_id)
                     .map(ActivityTracker::acknowledged);
                 self.store.update(&record.task_id, |record| {
-                    record.activity_offset = prepared.offset;
-                    record.last_activity_seq = prepared
-                        .request
-                        .items
-                        .iter()
-                        .map(|item| item.seq)
-                        .max()
-                        .or(record.last_activity_seq);
+                    record.activity = prepared.checkpoint;
                 });
             }
             Err(error) => self.on_write_error(&record.task_id, connection_id, &error, "activity"),
@@ -296,7 +303,7 @@ impl RuntimeCore {
 /// One prepared Activity upload and the offset it will acknowledge.
 struct Prepared {
     request: ActivityUploadRequest,
-    offset: u64,
+    checkpoint: ActivityCheckpoint,
 }
 
 /// Parse a stored lowercase hex digest back into the byte array the watcher tracks.

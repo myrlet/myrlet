@@ -42,6 +42,48 @@ impl ActivityBatch {
     }
 }
 
+/// Durable Activity checkpoint for one Task, persisted in `task.json` after every accepted
+/// upload.
+///
+/// The byte offset alone is not enough to resume: sequence numbers must never be reused (the
+/// Hub upserts by `(taskId, seq)`), a tool call whose start was acknowledged still needs its
+/// later completion paired to the same seq, and the run facts already uploaded must not be
+/// lost when the file prefix is never re-read. All three are therefore checkpointed here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActivityCheckpoint {
+    /// Bytes of `events.jsonl` the Hub has accepted.
+    pub offset: u64,
+    /// The next free sequence number (monotonic; never reused).
+    pub next_seq: u64,
+    /// Tool calls started but not yet completed: `key`, `seq`, `name`, `input`.
+    pub pending: Vec<PendingToolCall>,
+    /// Run facts observed so far (model, session, usage).
+    pub facts: RunFacts,
+}
+
+/// One started-but-unpaired tool call, so a completion after a restart lands on its seq.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingToolCall {
+    pub key: String,
+    pub seq: u64,
+    pub name: String,
+    pub input: Option<String>,
+}
+
+impl ActivityCheckpoint {
+    /// The checkpoint of a Task that has not uploaded anything yet.
+    pub fn fresh() -> Self {
+        Self {
+            offset: 0,
+            next_seq: 1,
+            pending: Vec::new(),
+            facts: RunFacts::default(),
+        }
+    }
+}
+
 /// Stateful tailer for one Task's `events.jsonl`, seeded from `task.json` so a restarted
 /// Worker resumes exactly where the Hub left off.
 pub struct ActivityTailer {
@@ -54,13 +96,80 @@ pub struct ActivityTailer {
 }
 
 impl ActivityTailer {
-    pub fn new(kind: HarnessKind, offset: u64, next_seq: u64) -> Self {
+    pub fn new(kind: HarnessKind, checkpoint: ActivityCheckpoint) -> Self {
         Self {
-            parser: ActivityParser::new(kind),
-            pending: HashMap::new(),
-            offset,
-            next_seq: next_seq.max(1),
+            parser: ActivityParser::with_facts(kind, checkpoint.facts),
+            pending: checkpoint
+                .pending
+                .into_iter()
+                .map(|call| (call.key, (call.seq, call.name, call.input)))
+                .collect(),
+            offset: checkpoint.offset,
+            next_seq: checkpoint.next_seq.max(1),
             finalized: false,
+        }
+    }
+
+    /// The durable checkpoint of everything the Hub has accepted so far.
+    pub fn checkpoint(&self) -> ActivityCheckpoint {
+        ActivityCheckpoint {
+            offset: self.offset,
+            next_seq: self.next_seq,
+            pending: self
+                .pending
+                .iter()
+                .map(|(key, (seq, name, input))| PendingToolCall {
+                    key: key.clone(),
+                    seq: *seq,
+                    name: name.clone(),
+                    input: input.clone(),
+                })
+                .collect(),
+            facts: self.parser.facts().clone(),
+        }
+    }
+
+    /// Fold lines the Hub already accepted into the parser without emitting them, so the
+    /// checkpoint works for a stream that was partially uploaded before this process started.
+    /// Re-reading them rebuilds the parser's incremental state (e.g. Claude usage totals)
+    /// without ever re-uploading: the checkpoint keeps their sequence numbers.
+    pub fn absorb_accepted(&mut self, events_path: &Path) {
+        if self.offset == 0 {
+            return;
+        }
+        // Only the acknowledged prefix is read, never the whole file: `events.jsonl` grows
+        // for the Harness's entire run and recovery runs at startup.
+        let mut bytes = Vec::new();
+        match std::fs::File::open(events_path)
+            .and_then(|file| file.take(self.offset).read_to_end(&mut bytes))
+        {
+            Ok(read) => {
+                if (read as u64) < self.offset {
+                    tracing::warn!(
+                        path = %events_path.display(),
+                        accepted = self.offset,
+                        read,
+                        "events.jsonl is shorter than the accepted offset; parser state is partial"
+                    );
+                }
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    path = %events_path.display(),
+                    accepted = self.offset,
+                    "accepted prefix could not be re-read; continuing without the parser state \
+                     it would rebuild (cumulative usage and earlier tool pairing may be lost)"
+                );
+                return;
+            }
+        }
+        let complete = bytes
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |i| i + 1);
+        for line in String::from_utf8_lossy(&bytes[..complete]).lines() {
+            let _ = self.parser.push_line(line);
         }
     }
 
@@ -235,7 +344,7 @@ mod tests {
     fn tool_calls_upsert_by_seq_and_unpaired_become_unknown() {
         let temp = tempfile::tempdir().unwrap();
         let events = temp.path().join("events.jsonl");
-        let mut tailer = ActivityTailer::new(HarnessKind::Claude, 0, 1);
+        let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
         append(
             &events,
             &json!({"type":"assistant","message":{"content":[
@@ -271,7 +380,7 @@ mod tests {
     fn an_unpaired_call_is_uploaded_once_as_unknown_when_handling_ends() {
         let temp = tempfile::tempdir().unwrap();
         let events = temp.path().join("events.jsonl");
-        let mut tailer = ActivityTailer::new(HarnessKind::Claude, 0, 1);
+        let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
         append(
             &events,
             &json!({"type":"assistant","message":{"content":[
@@ -298,7 +407,7 @@ mod tests {
             "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"one\"}]},\"parent_tool_use_id\":null}\n{\"type\":\"assis",
         )
         .unwrap();
-        let mut tailer = ActivityTailer::new(HarnessKind::Claude, 0, 1);
+        let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
         let batch = tailer.poll(&events);
         assert_eq!(batch.items.len(), 1);
         assert_eq!(batch.items[0].text.as_deref(), Some("one"));
@@ -309,7 +418,13 @@ mod tests {
             "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"one\"}]},\"parent_tool_use_id\":null}\n{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"two\"}]},\"parent_tool_use_id\":null}\n",
         )
         .unwrap();
-        let mut resumed = ActivityTailer::new(HarnessKind::Claude, offset, 2);
+        // The durable checkpoint after the first accepted upload: offset and next seq.
+        let checkpoint = ActivityCheckpoint {
+            offset,
+            next_seq: 2,
+            ..ActivityCheckpoint::fresh()
+        };
+        let mut resumed = ActivityTailer::new(HarnessKind::Claude, checkpoint);
         let next = resumed.poll(&events);
         assert_eq!(next.items.len(), 1);
         assert_eq!(next.items[0].seq, 2);
@@ -321,5 +436,75 @@ mod tests {
             harness_summary: next.summary,
         };
         assert!(serde_json::to_value(upload).unwrap()["items"].is_array());
+    }
+}
+
+#[cfg(test)]
+mod absorb_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn line(text: &str) -> String {
+        format!(
+            "{}\n",
+            json!({
+                "type": "assistant",
+                "message": { "content": [{ "type": "text", "text": text }] },
+                "parent_tool_use_id": null,
+            })
+        )
+    }
+
+    #[test]
+    fn absorb_reads_only_the_accepted_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+        let events = temp.path().join("events.jsonl");
+        let accepted = line("accepted");
+        // The file already holds much more than what the Hub accepted.
+        std::fs::write(&events, format!("{accepted}{}", line("unaccepted"))).unwrap();
+        let checkpoint = ActivityCheckpoint {
+            offset: accepted.len() as u64,
+            ..ActivityCheckpoint::fresh()
+        };
+        let mut tailer = ActivityTailer::new(HarnessKind::Claude, checkpoint);
+        tailer.absorb_accepted(&events);
+        // The accepted line rebuilt parser state without being emitted; the unaccepted line
+        // past the offset is still the tailer's to parse.
+        assert_eq!(tailer.offset(), accepted.len() as u64);
+        assert_eq!(tailer.facts(), &RunFacts::default());
+        let next = tailer.poll(&events);
+        assert_eq!(next.items.len(), 1);
+        assert_eq!(next.items[0].text.as_deref(), Some("unaccepted"));
+        assert_eq!(next.items[0].seq, 1);
+    }
+
+    #[test]
+    fn absorb_survives_a_truncated_file_and_warns() {
+        let temp = tempfile::tempdir().unwrap();
+        let events = temp.path().join("events.jsonl");
+        // The accepted offset points past the file (e.g. truncated or replaced).
+        std::fs::write(&events, line("only")).unwrap();
+        let checkpoint = ActivityCheckpoint {
+            offset: 4096,
+            ..ActivityCheckpoint::fresh()
+        };
+        let mut tailer = ActivityTailer::new(HarnessKind::Claude, checkpoint);
+        tailer.absorb_accepted(&events);
+        // Recovery must not panic or invent state; the tailer is still usable.
+        assert_eq!(tailer.offset(), 4096);
+        let next = tailer.poll(&events);
+        assert!(next.items.is_empty(), "nothing new past a vanished prefix");
+    }
+
+    #[test]
+    fn absorb_is_a_no_op_for_a_fresh_checkpoint() {
+        let temp = tempfile::tempdir().unwrap();
+        let events = temp.path().join("events.jsonl");
+        std::fs::write(&events, line("one")).unwrap();
+        let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+        tailer.absorb_accepted(&events);
+        let next = tailer.poll(&events);
+        assert_eq!(next.items.len(), 1);
+        assert_eq!(next.items[0].text.as_deref(), Some("one"));
     }
 }

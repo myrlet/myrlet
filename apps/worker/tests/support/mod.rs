@@ -451,6 +451,10 @@ async fn finish(
     if !connection_ok(&state, &headers) {
         return stale_write();
     }
+    let _ = state.reports.send(Report::Finish {
+        task_id: task_id.clone(),
+        connection_id: connection_of(&headers),
+    });
     if state.finish_fails {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -462,10 +466,6 @@ async fn finish(
         task_status: TaskStatus::Finished,
         changed: true,
     };
-    let _ = state.reports.send(Report::Finish {
-        task_id,
-        connection_id: connection_of(&headers),
-    });
     (
         StatusCode::OK,
         Json(serde_json::to_value(receipt).expect("finish receipt json")),

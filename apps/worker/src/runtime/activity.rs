@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use myrlet_protocol::activity::{ActivityItem, ActivityKind};
 use myrlet_protocol::id::TaskId;
+use myrlet_worker::activity::tail::ActivityCheckpoint;
 use myrlet_worker::activity::RunFacts;
 use myrlet_worker::ActivityTailer;
 
@@ -70,13 +71,13 @@ impl ActivityTracker {
         }
     }
 
-    /// Everything to upload now: the queued items, the latest Summary, and the offset that
-    /// becomes acknowledged once the Hub accepts them.
-    pub(crate) fn take(&self) -> (Vec<ActivityItem>, Option<String>, u64) {
+    /// Everything to upload now: the queued items, the latest Summary, and the checkpoint
+    /// that becomes durable once the Hub accepts them.
+    pub(crate) fn take(&self) -> (Vec<ActivityItem>, Option<String>, ActivityCheckpoint) {
         (
             self.queue.clone(),
             self.summary.clone(),
-            self.tailer.offset(),
+            self.tailer.checkpoint(),
         )
     }
 
