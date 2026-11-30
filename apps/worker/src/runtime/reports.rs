@@ -168,7 +168,12 @@ impl RuntimeCore {
                 self.release_finished_adapter(task_id);
             }
             Ok(None) => {}
-            Err(error) => self.on_write_error(task_id, connection_id, &error, "finish"),
+            Err(ReportError::StaleWrite(_)) => self.stale_write(connection_id),
+            Err(error) => {
+                // Finish is idempotent. Keep it pending for the next poll without tearing
+                // down a live control socket (it may be carrying the cancellation ACK).
+                tracing::debug!(%task_id, %error, "finish deferred until the next poll");
+            }
         }
     }
 

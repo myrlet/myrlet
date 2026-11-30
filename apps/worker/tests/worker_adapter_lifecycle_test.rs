@@ -259,15 +259,20 @@ async fn a_cancellation_ack_releases_the_pinned_adapter_on_its_own() {
         "an unacknowledged cancellation keeps the adapter",
     );
 
+    // Keep the ACK back until the Worker has actually processed a failed Finish and
+    // retried. A temporary HTTP failure does not supersede the live control socket.
+    for attempt in 1..=2 {
+        let posted = wait_for_report(&mut hub, Duration::from_secs(4), |report| {
+            matches!(report, Report::Finish { task_id, connection_id } if task_id == "task_cancel" && connection_id.as_deref() == Some(support::CONNECTION_ID))
+        }).await;
+        assert!(
+            posted.is_some(),
+            "missing Finish attempt {attempt} on the live connection"
+        );
+    }
     hub.send_frame(support::cancelled_ack("task_cancel", true));
-    // The ack is processed on the session loop, which shares the CPU with the rest of the
-    // test suite; a loaded host has delayed it past a short bound before.
     assert!(
-        eventually(
-            || probe.pinned_adapter_count() == 0,
-            Duration::from_secs(20)
-        )
-        .await,
+        eventually(|| probe.pinned_adapter_count() == 0, Duration::from_secs(5)).await,
         "an acknowledged cancellation releases the pinned adapter",
     );
 
