@@ -1,6 +1,6 @@
 /**
- * Board stage: the transformed world layer, its relationship edges, group
- * labels, and Task cards, plus whatever overlays the board places on top.
+ * Board stage: the transformed world layer, its relationship edges, and Task
+ * cards, plus whatever overlays the board places on top.
  *
  * Pure rendering around one pan/zoom transform plus the pointer handlers that
  * turn presses into canvas pan and card drags. All data arrives derived, grouped
@@ -10,10 +10,10 @@
 import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 
 import { AtlasCardLayer } from "./AtlasCardLayer";
-import { AtlasEdgeLayer, AtlasGroupLabels } from "./AtlasEdges";
+import { AtlasEdgeLayer } from "./AtlasEdges";
 import type { AtlasDensity } from "./atlasViewport";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
-import type { WorkerRecord } from "../../api/types";
+import type { TaskRecord, WorkerRecord } from "../../api/types";
 
 /** What the camera currently shows. */
 interface AtlasFrame {
@@ -33,6 +33,7 @@ interface AtlasModelView {
 /** Hover, selection, and the highlighted relationship path. */
 interface AtlasFocusView {
   readonly selectedTaskId: string | null;
+  readonly selectedDetail: TaskRecord | null;
   readonly hoveredTaskId: string | null;
   readonly subgraph: AtlasSubgraph | null;
   readonly onHover: (taskId: string | null) => void;
@@ -86,11 +87,11 @@ export function AtlasCanvas({
           }}
         >
           <AtlasEdgeLayer width={layout.width} height={layout.height} edges={edges} subgraph={focus.subgraph} />
-          <AtlasGroupLabels groups={layout.groups} />
           <AtlasCardLayer
             nodes={layout.nodes}
             positions={positions}
             selectedTaskId={focus.selectedTaskId}
+            selectedDetail={focus.selectedDetail}
             hoveredTaskId={focus.hoveredTaskId}
             draggingTaskId={interaction.draggingTaskId}
             dimmedIds={focus.subgraph?.nodeIds ?? null}

@@ -69,7 +69,7 @@ describe("Capabilities settings page", () => {
         return jsonResponse({ requireWorkerApproval: true });
       }
       if (path === "/v1/capabilities" && method === "GET") {
-        return jsonResponse(list);
+        return jsonResponse({ capabilities: list });
       }
       if (path === "/v1/capabilities" && method === "POST") {
         if (list.some((entry) => entry.name === body.name)) {
@@ -80,7 +80,7 @@ describe("Capabilities settings page", () => {
         }
         const created: Capability = { ...body, createdAtMs: 3 };
         list = [...list, created];
-        return jsonResponse(created);
+        return jsonResponse({ capability: created });
       }
       const deleteMatch = /^\/v1\/capabilities\/([^/]+)$/.exec(path);
       if (deleteMatch !== null && method === "DELETE") {
@@ -92,7 +92,7 @@ describe("Capabilities settings page", () => {
           );
         }
         list = list.filter((entry) => entry.name !== name);
-        return new Response(null, { status: 204 });
+        return jsonResponse({ name, removed: true });
       }
       return jsonResponse({ error: "NotFound", message: "Not found." }, 404);
     });
@@ -110,6 +110,11 @@ describe("Capabilities settings page", () => {
     const dialog = await openCapabilities();
     await waitFor(() => expect(within(dialog).getByText("gpu")).toBeInTheDocument());
     expect(within(dialog).getByText("Docker is available")).toBeInTheDocument();
+    const gpuRow = within(dialog).getByText("gpu").closest("li");
+    expect(gpuRow).not.toBeNull();
+    expect(
+      within(gpuRow as HTMLElement).getByText(/^Added /).getAttribute("title"),
+    ).toMatch(/^Added \d{4}-\d{2}-\d{2}/);
     expect(calls.some((call) => call.method === "GET" && call.path === "/v1/capabilities")).toBe(
       true,
     );

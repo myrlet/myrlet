@@ -15,8 +15,8 @@ import type {
   CreateEnrollmentCodeResponse,
   RotateWorkerResponse,
   WorkerDetail,
-  WorkerRecord,
   WorkerUpdateRequest,
+  WorkerUpdateResponse,
 } from "../api/types";
 
 export interface WorkerCommands {
@@ -31,7 +31,7 @@ export interface WorkerCommands {
   readonly updateWorker: (
     workerId: string,
     request: WorkerUpdateRequest,
-  ) => Promise<WorkerRecord>;
+  ) => Promise<WorkerUpdateResponse>;
   /** One Worker's detail: its stored attributes, inventory, and claimable Tasks. */
   readonly fetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
   /** The current one-time enrollment code, or `null` once it is spent or expired. */

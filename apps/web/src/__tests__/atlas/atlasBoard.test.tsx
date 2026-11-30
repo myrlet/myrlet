@@ -65,12 +65,9 @@ const OTHER = task({ id: "other", title: "Other task", createdAtMs: CREATED_MS +
 const TASKS = [ROOT, CHILD] as const;
 const WORKERS: readonly WorkerRecord[] = [];
 
-/**
- * The deterministic layout for ROOT → CHILD:
- * the parent sits at x 0, the child at x 296, both 34px below the group label.
- */
-const ROOT_BASE = { x: 0, y: 34 };
-const CHILD_BASE = { x: 296, y: 34 };
+/** The deterministic layout for ROOT → CHILD: parent at x 0, child at x 296. */
+const ROOT_BASE = { x: 0, y: 0 };
+const CHILD_BASE = { x: 296, y: 0 };
 const VIEWPORT_WIDTH = 800;
 const VIEWPORT_HEIGHT = 600;
 /** Stubbed stage size. A test shrinks it to mimic the docked Workers rail. */
@@ -98,10 +95,13 @@ function mountBoard(options: {
     <TaskGraphView
       tasks={options.tasks ?? TASKS}
       workers={WORKERS}
+      categories={[{ name: "general", taskCount: (options.tasks ?? TASKS).length }]}
+      currentCategory="general"
       selectedTaskId={options.selectedTaskId ?? null}
       inspectorOpen={false}
       activeStatusLabel={null}
       onToggleInspector={() => undefined}
+      onSelectCategory={() => undefined}
       onClearFilter={() => undefined}
       onSelectTask={(taskId) => {
         selected.push(taskId);
@@ -211,7 +211,7 @@ afterEach(() => {
 /* --------------------------------------------------------------------- */
 
 describe("Board canvas rendering", () => {
-  it("renders one card per Task plus the real Parent edge and group label", () => {
+  it("renders one card per Task plus the real Parent edge and no Group chrome", () => {
     mountBoard();
 
     expect(document.querySelectorAll(".atlas-node")).toHaveLength(2);
@@ -225,9 +225,8 @@ describe("Board canvas rendering", () => {
     expect(edges).toHaveLength(1);
     expect(edges[0]).toHaveAttribute("data-kind", "parent");
 
-    const labels = document.querySelectorAll(".atlas-group-header");
-    expect(labels).toHaveLength(1);
-    expect(labels[0]?.textContent).toContain("Root task");
+    expect(document.querySelector(".atlas-group-header")).toBeNull();
+    expect(document.body).not.toHaveTextContent("TASK GROUP");
   });
 
   it("selects a card by click and by keyboard, and clears the selection on an empty canvas click", () => {
@@ -261,10 +260,13 @@ describe("Board canvas rendering", () => {
       <TaskGraphView
         tasks={[]}
         workers={[]}
+        categories={[{ name: "general", taskCount: 0 }]}
+        currentCategory="general"
         selectedTaskId={null}
         inspectorOpen={false}
         activeStatusLabel="Queued"
         onToggleInspector={() => undefined}
+        onSelectCategory={() => undefined}
         onClearFilter={clearFilter}
         onSelectTask={() => undefined}
         onClearSelection={() => undefined}
@@ -273,7 +275,9 @@ describe("Board canvas rendering", () => {
       />,
     );
 
-    expect(screen.getByText("No Tasks match this status")).toBeInTheDocument();
+    expect(
+      screen.getByText("No Tasks match this status in this category"),
+    ).toBeInTheDocument();
     expect(document.querySelectorAll(".atlas-node")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: /clear filter/i }));
     expect(clearFilter).toHaveBeenCalledTimes(1);
@@ -316,10 +320,10 @@ describe("Board gestures and stored offsets", () => {
 
     press(card("root"), pointer("pointerup", 160, 140));
     expect(card("root")).toHaveAttribute("data-dragging", "false");
-    // Settled to the 12px grid measured from the layout position: (60, 74) → (60, 72).
-    expect(storedOffsets()).toEqual({ root: { x: 60, y: 38 } });
+    // Settled to the 12px grid measured from the layout position: (60, 40) → (60, 36).
+    expect(storedOffsets()).toEqual({ root: { x: 60, y: 36 } });
     expect(card("root").style.left).toBe("60px");
-    expect(card("root").style.top).toBe("72px");
+    expect(card("root").style.top).toBe("36px");
   });
 
   it("scales a drag by the current zoom so the card tracks the pointer", () => {
@@ -387,10 +391,13 @@ describe("Board gestures and stored offsets", () => {
       <TaskGraphView
         tasks={TASKS}
         workers={[]}
+        categories={[{ name: "general", taskCount: TASKS.length }]}
+        currentCategory="general"
         selectedTaskId={null}
         inspectorOpen={false}
         activeStatusLabel={null}
         onToggleInspector={() => undefined}
+        onSelectCategory={() => undefined}
         onClearFilter={() => undefined}
         onSelectTask={() => undefined}
         onClearSelection={() => undefined}

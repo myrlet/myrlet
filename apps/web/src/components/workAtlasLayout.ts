@@ -2,10 +2,10 @@
  * Work Atlas — deterministic spatial layout and edge routing.
  *
  * Pure functions: the same Task list always produces the same positions.
- * Groups derive from `rootTaskId`; inside a group the tree spine runs left → right
- * by depth, and every subtree owns a contiguous band of leaf slots so parents
- * center on their children without overlap. Edges are limited to the three
- * relationships Hub records — parent, dependencies, and source.
+ * Tree blocks derive from `rootTaskId`; inside a block the tree spine runs left
+ * to right by depth, and every subtree owns a contiguous band of leaf slots so
+ * parents center on their children without overlap. Edges are limited to the
+ * three relationships Hub records: parent, dependencies, and source.
  */
 
 import type { SnapshotTaskSummary } from "../api/types";
@@ -17,10 +17,8 @@ export const COL_GAP = 64;
 export const COL_STEP = NODE_WIDTH + COL_GAP;
 export const ROW_GAP = 26;
 export const ROW_STEP = NODE_HEIGHT + ROW_GAP;
-export const GROUP_GAP_X = 96;
-export const GROUP_GAP_Y = 76;
-/** Distance from a group's topmost card to its floating header label. */
-export const GROUP_HEADER_OFFSET = 34;
+export const TREE_GAP_X = 96;
+export const TREE_GAP_Y = 76;
 
 export type AtlasEdgeKind = "parent" | "dependency" | "source";
 
@@ -28,12 +26,16 @@ export interface AtlasPosition { x: number; y: number; }
 
 export interface AtlasNode { task: SnapshotTaskSummary; x: number; y: number; }
 
-/** Floating uppercase label above a group; never a drawn container box. */
-export interface AtlasGroupHeader { rootId: string; title: string; x: number; y: number; width: number; count: number; }
+/** One Root Task and the world-space block its tree occupies. */
+export interface AtlasTreeAnchor {
+  rootId: string;
+  x: number;
+  y: number;
+}
 
 export interface AtlasLayout {
   nodes: AtlasNode[];
-  groups: AtlasGroupHeader[];
+  anchors: AtlasTreeAnchor[];
   /** Deterministic base positions, used for drag snapping. */
   positions: Map<string, AtlasPosition>;
   width: number;
@@ -55,9 +57,8 @@ export interface AtlasEdge {
   targetY: number;
 }
 
-interface GroupDraft {
+interface TreeBlockDraft {
   rootId: string;
-  title: string;
   createdAtMs: number;
   count: number;
   width: number;
@@ -71,11 +72,14 @@ interface GroupDraft {
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * Lay out one group's local tree. A leaf consumes one vertical slot; a parent
+ * Lay out one tree block's local hierarchy. A leaf consumes one vertical slot; a parent
  * centers on the slots its children span. Tasks whose parent is missing become
  * detached sub-roots with a small gap, so no Task is ever dropped.
  */
-function layoutGroup(rootId: string, members: readonly SnapshotTaskSummary[]): GroupDraft {
+function layoutTreeBlock(
+  rootId: string,
+  members: readonly SnapshotTaskSummary[],
+): TreeBlockDraft {
   const ordered = [...members].sort(compareTasks);
   const { byId, childrenByParent } = indexTasks(ordered);
   const root = byId.get(rootId) ?? ordered[0];
@@ -114,7 +118,7 @@ function layoutGroup(rootId: string, members: readonly SnapshotTaskSummary[]): G
   }
 
   return {
-    rootId, title: root.title || root.id, createdAtMs: root.createdAtMs, count: nodes.length,
+    rootId, createdAtMs: root.createdAtMs, count: nodes.length,
     width: maxDepth * COL_STEP + NODE_WIDTH,
     contentHeight: Math.max(NODE_HEIGHT, (slotCursor - 1) * ROW_STEP + NODE_HEIGHT),
     nodes, blockX: 0, blockY: 0,
@@ -135,9 +139,14 @@ export function buildAtlasLayout(tasks: readonly SnapshotTaskSummary[]): AtlasLa
   }
 
   const drafts = [...byRoot.entries()]
-    .map(([rootId, members]) => layoutGroup(rootId, members))
+    .map(([rootId, members]) => layoutTreeBlock(rootId, members))
     .filter((draft) => draft.count > 0)
-    .sort((a, b) => b.count - a.count || a.createdAtMs - b.createdAtMs || compareText(a.rootId, b.rootId));
+    .sort(
+      (a, b) =>
+        b.count - a.count ||
+        a.createdAtMs - b.createdAtMs ||
+        compareText(a.rootId, b.rootId),
+    );
 
   const multi = drafts.filter((draft) => draft.count > 1);
   const singles = drafts.filter((draft) => draft.count === 1);
@@ -147,19 +156,19 @@ export function buildAtlasLayout(tasks: readonly SnapshotTaskSummary[]): AtlasLa
   for (const draft of multi) {
     draft.blockX = 0;
     draft.blockY = leftHeight;
-    leftHeight += GROUP_HEADER_OFFSET + draft.contentHeight + GROUP_GAP_Y;
+    leftHeight += draft.contentHeight + TREE_GAP_Y;
     leftWidth = Math.max(leftWidth, draft.width);
   }
-  leftHeight = Math.max(0, leftHeight - GROUP_GAP_Y);
+  leftHeight = Math.max(0, leftHeight - TREE_GAP_Y);
 
-  const cellWidth = NODE_WIDTH + GROUP_GAP_X;
-  const cellHeight = GROUP_HEADER_OFFSET + NODE_HEIGHT + GROUP_GAP_Y;
-  const rightX = multi.length > 0 ? leftWidth + GROUP_GAP_X : 0;
+  const cellWidth = NODE_WIDTH + TREE_GAP_X;
+  const cellHeight = NODE_HEIGHT + TREE_GAP_Y;
+  const rightX = multi.length > 0 ? leftWidth + TREE_GAP_X : 0;
   let columns = 0;
   let rightWidth = 0;
   let rightHeight = 0;
   if (singles.length > 0) {
-    const rowsThatFit = Math.max(1, Math.floor((leftHeight + GROUP_GAP_Y) / cellHeight));
+    const rowsThatFit = Math.max(1, Math.floor((leftHeight + TREE_GAP_Y) / cellHeight));
     columns =
       multi.length === 0
         ? Math.max(1, Math.ceil(Math.sqrt(singles.length)))
@@ -171,28 +180,34 @@ export function buildAtlasLayout(tasks: readonly SnapshotTaskSummary[]): AtlasLa
     });
     const rows = Math.ceil(singles.length / columns);
     rightWidth = rightX + (columns - 1) * cellWidth + NODE_WIDTH;
-    rightHeight = (rows - 1) * cellHeight + GROUP_HEADER_OFFSET + NODE_HEIGHT;
+    rightHeight = (rows - 1) * cellHeight + NODE_HEIGHT;
   }
 
   const nodes: AtlasNode[] = [];
-  const groups: AtlasGroupHeader[] = [];
+  const anchors: AtlasTreeAnchor[] = [];
   const positions = new Map<string, AtlasPosition>();
   for (const draft of drafts) {
-    let top = Number.POSITIVE_INFINITY;
     for (const node of draft.nodes) {
       const x = draft.blockX + node.x;
-      const y = draft.blockY + GROUP_HEADER_OFFSET + node.y;
-      top = Math.min(top, y);
+      const y = draft.blockY + node.y;
       nodes.push({ task: node.task, x, y });
       positions.set(node.task.id, { x, y });
     }
-    groups.push({
-      rootId: draft.rootId, title: draft.title, x: draft.blockX,
-      y: top - GROUP_HEADER_OFFSET, width: draft.width, count: draft.count,
+    const rootPosition = positions.get(draft.rootId);
+    anchors.push({
+      rootId: draft.rootId,
+      x: rootPosition?.x ?? draft.blockX,
+      y: rootPosition?.y ?? draft.blockY,
     });
   }
 
-  return { nodes, groups, positions, width: Math.max(leftWidth, rightWidth), height: Math.max(leftHeight, rightHeight) };
+  return {
+    nodes,
+    anchors,
+    positions,
+    width: Math.max(leftWidth, rightWidth),
+    height: Math.max(leftHeight, rightHeight),
+  };
 }
 
 const round = (value: number): number => Math.round(value * 100) / 100;
@@ -245,7 +260,7 @@ export function fitAtlasFrame(
 /**
  * Readable first frame: anchor the atlas origin — never the atlas center — at a
  * comfortable inset, so cards stay crisp and keep their Delivery/Progress
- * footer. Off-screen groups remain reachable via the overview and `Fit`.
+ * footer. Off-screen tree blocks remain reachable via the overview and `Fit`.
  */
 export function comfortableAtlasFrame(
   bounds: AtlasFramingBounds,

@@ -80,9 +80,12 @@ describe("Result in Task Detail", () => {
     });
 
     await connectWorkspace();
-    fireEvent.click(document.querySelector('.atlas-node[data-task-id="t3"]') as HTMLElement);
+    const card = document.querySelector('.atlas-node[data-task-id="t1"]') as HTMLElement;
+    expect(within(card).queryByText(/result available/i)).toBeNull();
+    fireEvent.click(card);
     await waitFor(() => {
       expect(document.querySelector(".detail-pane .result-markdown")).not.toBeNull();
+      expect(within(card).getByText(/result available/i)).toBeVisible();
     });
 
     const pane = document.querySelector(".detail-pane") as HTMLElement;

@@ -16,6 +16,7 @@ import type {
   TaskTreeResponse,
   WorkerRecord,
 } from "../api/types";
+import type { ActivityHint } from "../state/useTaskActivity";
 import {
   INSPECTOR_MAX_WIDTH,
   INSPECTOR_MIN_WIDTH,
@@ -42,6 +43,8 @@ export interface InspectorSlotProps {
   readonly onOpenWorkers: () => void;
   /** The live Hub session client, so Task Detail can page Activity. */
   readonly clientRef: RefObject<HubClient | null>;
+  /** Latest `task.activity` hint, so the open Activity tab can re-read itself. */
+  readonly activityHint?: ActivityHint | null;
 }
 
 export function InspectorSlot({
@@ -61,6 +64,7 @@ export function InspectorSlot({
   onDismissError,
   onOpenWorkers,
   clientRef,
+  activityHint = null,
 }: InspectorSlotProps) {
   if (!inspector.open) {
     return null;
@@ -109,6 +113,7 @@ export function InspectorSlot({
             onRetry={onRetrySelected}
             onDismissError={onDismissError}
             clientRef={clientRef}
+            activityHint={activityHint}
           />
         ) : (
           <WorkspaceInspector

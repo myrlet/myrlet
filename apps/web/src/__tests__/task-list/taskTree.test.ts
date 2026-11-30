@@ -1,12 +1,11 @@
 /**
- * Pure Task Tree projection and List grouping, moved out of `format.ts` and the
- * table component so both are testable without rendering.
+ * Pure Task Tree projection, moved out of `format.ts` and the table component
+ * so hierarchy and filtering are testable without rendering.
  */
 
 import { describe, expect, it } from "vitest";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { groupRowsForOutline } from "../../components/taskOutlineGroups";
 import { buildTaskTreeRows, taskTitle } from "../../model/taskTree";
 
 function summary(
@@ -127,45 +126,5 @@ describe("buildTaskTreeRows", () => {
     };
     expect(taskTitle(record)).toBe("Record title");
     expect(taskTitle(summary({ id: "s", title: "Summary title" }))).toBe("Summary title");
-  });
-});
-
-describe("groupRowsForOutline", () => {
-  it("buckets tree rows under one divider with a subtree summary and standalone roots without one", () => {
-    const rows = buildTaskTreeRows(
-      [
-        summary({
-          id: "root",
-          subtree: { total: 3, held: 0, queued: 1, dispatched: 1, finished: 1, cancelled: 0 },
-        }),
-        summary({ id: "child", parentTaskId: "root", depth: 2 }),
-        summary({ id: "alone" }),
-      ],
-      new Set(["root"]),
-    );
-
-    const groups = groupRowsForOutline(rows);
-    expect(groups.map((group) => group.kind)).toEqual(["tree", "standalone"]);
-    expect(groups[0]?.key).toBe("root");
-    expect(groups[0]?.summary).toBe("2 subtasks · 1 queued · 1 dispatched · 1 ended");
-    expect(groups[0]?.rows.map((row) => row.id)).toEqual(["root", "child"]);
-    expect(groups[1]?.summary).toBe("");
-    expect(groups[1]?.rows.map((row) => row.id)).toEqual(["alone"]);
-  });
-
-  it("does not repeat a finished root as an ended descendant", () => {
-    const rows = buildTaskTreeRows(
-      [
-        summary({
-          id: "done",
-          status: "finished",
-          subtree: { total: 2, held: 0, queued: 0, dispatched: 0, finished: 2, cancelled: 0 },
-        }),
-        summary({ id: "kid", parentTaskId: "done", depth: 2, status: "finished" }),
-      ],
-      new Set(["done"]),
-    );
-
-    expect(groupRowsForOutline(rows)[0]?.summary).toBe("1 subtask · 1 ended");
   });
 });

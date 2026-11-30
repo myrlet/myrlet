@@ -1,0 +1,22 @@
+/* Supplemental Progress meter. The track is always drawn, so an empty plan
+   reads as an empty track rather than a missing element. Colours come from the
+   semantic tokens, which keeps the bar visible in both themes. */
+.progress-meter {
+  display: block;
+  flex: none;
+  width: 100%;
+  height: 4px;
+  min-height: 4px;
+  border-radius: 2px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+
+.progress-meter-fill {
+  display: block;
+  width: var(--progress-value, 0%);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 160ms var(--ease-out);
+}

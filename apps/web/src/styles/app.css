@@ -24,6 +24,7 @@
 @import "./workspace.css";
 @import "./task-list.css";
 @import "./task-outline.css";
+@import "./category-picker.css";
 @import "./inspector.css";
 @import "./task-detail.css";
 @import "./task-detail-relations.css";

@@ -12,6 +12,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { HubApiError } from "../api/client";
 import type { Capability } from "../api/types";
+import { formatRelativeTime, formatTimestamp } from "../format";
 import type { CapabilitiesState } from "../state/useCapabilities";
 import { useModalFocus } from "../state/useModalFocus";
 
@@ -261,6 +262,12 @@ function CapabilityRow({
       <div className="capability-row-body">
         <span className="capability-row-name mono">{capability.name}</span>
         <span className="capability-row-description">{capability.description}</span>
+        <span
+          className="capability-row-created"
+          title={`Added ${formatTimestamp(capability.createdAtMs)}`}
+        >
+          Added {formatRelativeTime(capability.createdAtMs)}
+        </span>
       </div>
       <button
         type="button"

@@ -15,6 +15,7 @@ import { isWorkerOnline } from "../model/workerPresence";
 import type { Theme } from "../state/useAppearance";
 import { useInspectorPanel } from "../state/useInspectorPanel";
 import type { useHub } from "../state/useHub";
+import { useTaskCategories } from "../state/useTaskCategories";
 import { useWorkspaceOutline } from "../state/useWorkspaceOutline";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { CommandPalette } from "./CommandPalette";
@@ -42,8 +43,8 @@ type WorkspaceHub = Pick<ReturnType<typeof useHub>,
   | "selectedTaskId" | "selectedTask" | "selectedTree" | "detailLoading" | "detailError"
   | "selectTask" | "retrySelected" | "clearDetailError" | "refresh" | "disconnect"
   | "enrollmentCode" | "issuingCode" | "createEnrollmentCode" | "rotateWorker" | "revokeWorker"
-  | "approveWorker" | "updateWorker" | "capabilities"
-  | "settings" | "updateSecurityTrust" | "clientRef"
+  | "approveWorker" | "updateWorker" | "fetchWorkerDetail" | "capabilities"
+  | "settings" | "updateSecurityTrust" | "clientRef" | "activityHint"
 >;
 
 interface AuthenticatedWorkspaceProps {
@@ -56,8 +57,15 @@ interface AuthenticatedWorkspaceProps {
 
 export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, notify }: AuthenticatedWorkspaceProps) {
   const { tasks, workers } = hub;
-  const totalTasks = hub.snapshot?.totalTasks ?? tasks.length;
   const tasksTruncated = hub.snapshot?.tasksTruncated ?? false;
+  const {
+    categories,
+    effectiveCategoryByTaskId,
+    currentCategory,
+    setCategory,
+    scopedTasks,
+  } = useTaskCategories(tasks);
+  const totalTasks = scopedTasks.length;
 
   /* The Board opens first; List provides a compact task outline. */
   const [mode, setMode] = useState<WorkspaceMode>("board");
@@ -89,7 +97,12 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     visibleTasks,
     toggleExpand,
     toggleExpandAll,
-  } = useWorkspaceOutline(tasks);
+  } = useWorkspaceOutline(scopedTasks, currentCategory);
+
+  const scopedTaskIds = useMemo(
+    () => new Set(scopedTasks.map((task) => task.id)),
+    [scopedTasks],
+  );
 
   /** Snapshot facts for the selected Task, used while its detail read is pending. */
   const selectedSummary = useMemo(
@@ -102,11 +115,23 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   /** Selecting a Task always reveals its detail in the Inspector. */
   const selectTaskAndReveal = useCallback(
     (taskId: string) => {
+      const category = effectiveCategoryByTaskId.get(taskId);
+      if (category !== undefined && category !== currentCategory) {
+        setCategory(category);
+      }
       if (dockWorkers) setWorkersOpen(false);
       inspector.reveal();
       void hub.selectTask(taskId);
     },
-    [dockWorkers, inspector.reveal, hub.selectTask],
+    [currentCategory, dockWorkers, effectiveCategoryByTaskId, hub.selectTask, inspector.reveal, setCategory],
+  );
+
+  const selectWorkerTask = useCallback(
+    (taskId: string) => {
+      setWorkersOpen(false);
+      selectTaskAndReveal(taskId);
+    },
+    [selectTaskAndReveal],
   );
 
   /** Clearing the selection retracts the Inspector, restoring full-bleed canvas. */
@@ -114,6 +139,15 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     inspector.close();
     void hub.selectTask(null);
   }, [inspector.close, hub.selectTask]);
+
+  /** A category switch never leaves an Inspector open for a hidden Task. */
+  useEffect(() => {
+    if (hub.selectedTaskId === null || scopedTaskIds.has(hub.selectedTaskId)) {
+      return;
+    }
+    inspector.close();
+    void hub.selectTask(null);
+  }, [hub.selectedTaskId, hub.selectTask, inspector.close, scopedTaskIds]);
 
   /* ------------------------------ Notices ------------------------------ */
 
@@ -269,6 +303,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       onRotateWorker={rotateWorker}
       onRevokeWorker={revokeWorker}
       onUpdateWorker={updateWorker}
+      onFetchWorkerDetail={hub.fetchWorkerDetail}
+      onSelectTask={selectWorkerTask}
       onOpenPairing={openWorkers}
       onCopyText={copyText}
     />
@@ -305,10 +341,14 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             <TaskGraphView
               tasks={visibleTasks}
               workers={workers}
+              categories={categories}
+              currentCategory={currentCategory}
               selectedTaskId={hub.selectedTaskId}
+              selectedDetail={hub.selectedTask}
               inspectorOpen={inspector.open && !(dockWorkers && workersOpen)}
               activeStatusLabel={activeStatusLabel}
               onToggleInspector={toggleInspector}
+              onSelectCategory={setCategory}
               onClearFilter={clearFilter}
               onSelectTask={selectTaskAndReveal}
               onClearSelection={clearSelection}
@@ -319,8 +359,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             <TaskTreeTable
               rows={rows}
               workers={workers}
-              totalTasks={totalTasks}
-              loadedCount={tasks.length}
+              categories={categories}
+              currentCategory={currentCategory}
+              onSelectCategory={setCategory}
               tasksTruncated={tasksTruncated}
               selectedTaskId={hub.selectedTaskId}
               allExpanded={allExpanded}
@@ -346,7 +387,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           selectedTree={hub.selectedTree}
           loading={hub.detailLoading}
           error={hub.detailError}
-          tasks={tasks}
+          tasks={scopedTasks}
           workers={workers}
           onSelectTask={selectTaskAndReveal}
           onClearSelection={clearSelection}
@@ -357,6 +398,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           onDismissError={hub.clearDetailError}
           onOpenWorkers={openWorkers}
           clientRef={hub.clientRef}
+          activityHint={hub.activityHint}
         />}
       </div>
 
@@ -384,7 +426,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       <CommandPalette
         open={paletteOpen}
         mode={mode}
-        tasks={tasks}
+        tasks={scopedTasks}
+        effectiveCategoryByTaskId={effectiveCategoryByTaskId}
         selectedTask={hub.selectedTask}
         theme={theme}
         onClose={() => setPaletteOpen(false)}

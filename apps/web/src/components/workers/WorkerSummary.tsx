@@ -1,10 +1,9 @@
 /**
  * The Worker identity, its Harnesses, and its Slot occupancy.
  *
- * Capacity is the reported `slots` count; Slot IDs are derived as `slot-1`…`slot-N`
- * and each assignment comes from a Task summary's claim (`slotId`, `executorKind`).
- * Nothing here reserves a Slot: the Hub does not know which Slots a Worker is
- * running, so the occupancy line only shows the claims the Hub itself recorded.
+ * Capacity is the reported `slots` count. Occupancy uses the Hub-authoritative
+ * `worker.activeTasks`, while Snapshot Task summaries only supply the Slot
+ * assignments that happen to be loaded into the bounded read model.
  */
 
 import { ChevronDown, Laptop } from "lucide-react";
@@ -27,6 +26,7 @@ export interface WorkerSummaryProps {
   readonly assignments: readonly SnapshotTaskSummary[];
   readonly expanded: boolean;
   readonly onToggleDetails: (pointer: boolean) => void;
+  readonly onSelectTask: (taskId: string) => void;
 }
 
 function ordinal(index: number): string {
@@ -41,6 +41,7 @@ export function WorkerSummary({
   recentFinishes,
   expanded,
   onToggleDetails,
+  onSelectTask,
 }: WorkerSummaryProps) {
   const online = isWorkerOnline(worker);
   const capacity = workerSlots(worker);
@@ -51,27 +52,33 @@ export function WorkerSummary({
       task.slotId !== null ? ([[task.slotId, task] as const]) : [],
     ),
   );
-  const occupied = Math.min(capacity, bySlot.size);
-  const available = Math.max(0, capacity - occupied);
-  const ratio = capacity > 0 && !worker.revoked ? occupied / capacity : null;
+  const activeTasks = worker.activeTasks;
+  const available = Math.max(0, capacity - activeTasks);
+  const ratio = capacity > 0 && !worker.revoked ? Math.min(1, activeTasks / capacity) : null;
   const rows = slotIds.filter((slotId) => bySlot.has(slotId));
   const unmapped = assignments.filter(
     (task) => task.slotId === null || !slotIds.includes(task.slotId),
   );
+  const unloadedActive = Math.max(0, activeTasks - assignments.length);
   const [showAllLabels, setShowAllLabels] = useState(false);
   const capabilityListId = `${detailsId}-capabilities`;
   // A reported name is shown once; the subset the Hub does not list carries the flag.
   const labels = [...new Set([...workerCapabilities(worker), ...worker.unknownCapabilities])].sort();
   const isUnknown = (name: string): boolean => worker.unknownCapabilities.includes(name);
+  /* A first accepted Progress report is execution-start evidence, so a claim
+     whose Task carries a summary counts as running; the report's own counts
+     never speak for a Task that never reported. */
   const running = online
-    ? assignments.filter((task) => task.progressSummary != null).length
+    ? assignments.filter((task) => task.progressSummary !== null).length
     : 0;
-  const assigned = online ? assignments.length - running : 0;
+  const loadedAssigned = online ? assignments.length - running : 0;
   const canClaim = online && !worker.revoked;
   const workloadSummary = online
     ? [
         running && `${running} running`,
-        assigned && `${assigned} assigned`,
+        loadedAssigned && `${loadedAssigned} loaded assigned`,
+        unloadedActive &&
+          `${unloadedActive} active ${unloadedActive === 1 ? "claim" : "claims"} not loaded`,
         canClaim && `${available} available`,
       ]
         .filter(Boolean)
@@ -159,7 +166,7 @@ export function WorkerSummary({
         type="button"
         ref={header}
         className="worker-summary-button"
-        aria-label={`${workerLabel(worker)} — ${occupied}/${capacity} Slots occupied`}
+        aria-label={`${workerLabel(worker)} — ${activeTasks}/${capacity} Slots occupied`}
         aria-expanded={expanded}
         aria-controls={detailsId}
         data-worker-id={worker.workerId}
@@ -198,7 +205,7 @@ export function WorkerSummary({
               {!worker.online && <span className="occupancy-note">Last reported</span>}
               <span className="occupancy-heading">
                 <span className="occupancy-value">
-                  {occupied}
+                  {activeTasks}
                   <span>/{capacity}</span>
                 </span>
                 <span className="occupancy-label">Slots occupied</span>
@@ -237,7 +244,7 @@ export function WorkerSummary({
         aria-hidden={!expanded}
       >
         <div className="worker-runtime-clip">
-          {!worker.revoked && (occupied > 0 || (canClaim && available > 0)) && (
+          {!worker.revoked && (activeTasks > 0 || (canClaim && available > 0)) && (
             <section className="worker-workload" aria-label="Slot assignments">
               <header className="worker-workload-top">
                 <span className="worker-workload-caption">
@@ -250,9 +257,11 @@ export function WorkerSummary({
               <ol className="worker-task-list">
                 {rows.map((slotId) => {
                   const task = bySlot.get(slotId)!;
+                  const summary = task.progressSummary;
+                  const progressText = summary === null ? null : formatProgressCounts(summary);
                   const activity = !online
                     ? "last-reported"
-                    : task.progressSummary != null
+                    : summary !== null
                       ? "running"
                       : "assigned";
                   const activityText =
@@ -266,7 +275,13 @@ export function WorkerSummary({
                       <span className="slot-ordinal">{ordinal(slotIds.indexOf(slotId))}</span>
                       <div className="slot-task-content">
                         <span className="slot-task-heading">
-                          <span className="slot-task-title">{task.title}</span>
+                          <button
+                            type="button"
+                            className="slot-task-title slot-task-link"
+                            onClick={() => onSelectTask(task.id)}
+                          >
+                            {task.title}
+                          </button>
                           <span className="slot-activity" data-state={activity}>
                             <i aria-hidden="true" />
                             {activityText}
@@ -288,17 +303,25 @@ export function WorkerSummary({
                               <span aria-hidden="true">·</span>
                             </>
                           )}
-                          <span>
-                            {task.progressSummary
-                              ? formatProgressCounts(task.progressSummary)
-                              : task.category}
+                          <span
+                            className="slot-task-note tabular"
+                            title={
+                              progressText === null
+                                ? "No Progress reported for this claim"
+                                : `Harness Progress: ${progressText} steps resolved`
+                            }
+                          >
+                            {progressText ?? "No Progress"}
                           </span>
                         </span>
                       </div>
                     </li>
                   );
                 })}
-                {firstFree !== undefined && canClaim && rows.length < capacity && (
+                {firstFree !== undefined &&
+                  canClaim &&
+                  rows.length < capacity &&
+                  unloadedActive === 0 && (
                   <li className="slot-empty-row">
                     <span className="slot-ordinal">
                       {available === 1 ? ordinal(capacity - available) : ""}
@@ -320,7 +343,13 @@ export function WorkerSummary({
                   <li key={task.id}>
                     <span className="slot-ordinal">Unmapped</span>
                     <div className="slot-task-content">
-                      <span className="slot-task-title">{task.title}</span>
+                      <button
+                        type="button"
+                        className="slot-task-title slot-task-link"
+                        onClick={() => onSelectTask(task.id)}
+                      >
+                        {task.title}
+                      </button>
                     </div>
                   </li>
                 ))}

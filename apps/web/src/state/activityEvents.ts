@@ -1,0 +1,30 @@
+/**
+ * Activity event routing for the Task Inspector.
+ *
+ * Hub SSE frames are invalidation hints, never state. `useHub` keeps its
+ * debounced Snapshot refresh for every surface that needs it; Activity has a
+ * narrower path so a timeline reacts to its own Task without polling and
+ * without re-reading on unrelated news.
+ *
+ * The routing rule lives here as a pure function so it is testable in
+ * isolation, and so no React state leaks into the wire-shape handling.
+ */
+
+import type { HubEventEnvelope } from "../api/types";
+
+/**
+ * The Task ID an event envelope names for Activity, or `null` when the frame is
+ * unrelated. Only `task.activity` carries an Activity invalidation today, and
+ * its payload is read for `taskId` alone rather than trusted as state.
+ */
+export function activityTaskId(envelope: HubEventEnvelope): string | null {
+  if (envelope.kind !== "task.activity") {
+    return null;
+  }
+  const payload = envelope.payload;
+  if (typeof payload !== "object" || payload === null) {
+    return null;
+  }
+  const taskId = (payload as { taskId?: unknown }).taskId;
+  return typeof taskId === "string" && taskId !== "" ? taskId : null;
+}

@@ -152,6 +152,8 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
 
   return {
     selectedTaskId,
+    /** The render-current selection, readable by frame handlers without a re-render. */
+    selectedIdRef,
     selectedTask,
     selectedTree,
     detailLoading,

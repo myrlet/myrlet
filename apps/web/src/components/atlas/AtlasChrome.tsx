@@ -17,6 +17,9 @@ import {
   X,
 } from "lucide-react";
 
+import type { TaskCategorySummary } from "../../model/taskCategories";
+import { CategoryPicker } from "../CategoryPicker";
+
 interface AtlasEmptyBoardProps {
   readonly activeStatusLabel: string | null;
   readonly onClearFilter: () => void;
@@ -29,17 +32,19 @@ export function AtlasEmptyBoard({ activeStatusLabel, onClearFilter }: AtlasEmpty
       <Waypoints size={20} aria-hidden="true" />
       {activeStatusLabel !== null ? (
         <>
-          <span className="pane-empty-title">No Tasks match this status</span>
+          <span className="pane-empty-title">
+            No Tasks match this status in this category
+          </span>
           <button type="button" className="button button-sm" onClick={onClearFilter}>
             Clear filter
           </button>
         </>
       ) : (
         <>
-          <span className="pane-empty-title">No Tasks in this Hub yet</span>
+          <span className="pane-empty-title">No Tasks in this category</span>
           <span>
-            Submit Tasks from the Myrlet CLI or an enrolled agent to see them arranged
-            here.
+            Choose another category, or submit Tasks from the Myrlet CLI or an
+            enrolled agent.
           </span>
         </>
       )}
@@ -48,6 +53,8 @@ export function AtlasEmptyBoard({ activeStatusLabel, onClearFilter }: AtlasEmpty
 }
 
 interface AtlasDockProps {
+  readonly categories: readonly TaskCategorySummary[];
+  readonly currentCategory: string | null;
   readonly activeStatusLabel: string | null;
   readonly inspectorOpen: boolean;
   readonly selectionActive: boolean;
@@ -58,9 +65,12 @@ interface AtlasDockProps {
   readonly onRestore: () => void;
   readonly onArrange: () => void;
   readonly onToggleInspector: () => void;
+  readonly onSelectCategory: (category: string) => void;
 }
 
 export function AtlasDock({
+  categories,
+  currentCategory,
   activeStatusLabel,
   inspectorOpen,
   selectionActive,
@@ -71,9 +81,16 @@ export function AtlasDock({
   onRestore,
   onArrange,
   onToggleInspector,
+  onSelectCategory,
 }: AtlasDockProps) {
   return (
     <div className="atlas-dock" role="toolbar" aria-label="Board controls">
+      <CategoryPicker
+        categories={categories}
+        currentCategory={currentCategory}
+        onSelectCategory={onSelectCategory}
+      />
+      <span className="atlas-dock-divider" aria-hidden="true" />
       <span className="atlas-dock-label">Relationships</span>
       {activeStatusLabel === null ? null : (
         <span className="active-filter-pill">
@@ -90,7 +107,12 @@ export function AtlasDock({
       )}
       <span className="atlas-dock-spacer" />
       <div className="atlas-dock-actions">
-        <button type="button" className="atlas-floating-btn" title="Fit all groups (F)" onClick={onFit}>
+        <button
+          type="button"
+          className="atlas-floating-btn"
+          title="Fit current category (F)"
+          onClick={onFit}
+        >
           <Maximize2 size={12} aria-hidden="true" />
           <span>Fit</span>
         </button>

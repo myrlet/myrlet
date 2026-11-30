@@ -12,7 +12,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { HubApiError } from "../api/client";
 import type { HubClient } from "../api/client";
-import type { Capability, CreateCapabilityRequest } from "../api/types";
+import type {
+  Capability,
+  CreateCapabilityRequest,
+  RemoveCapabilityResponse,
+} from "../api/types";
 
 export interface CapabilitiesState {
   /** The current list, or `null` before the first successful read. */
@@ -24,7 +28,7 @@ export interface CapabilitiesState {
   /** Add one capability; a duplicate name is reported to the caller. */
   readonly create: (request: CreateCapabilityRequest) => Promise<Capability>;
   /** Remove one capability; a `409` says an unfinished Task still requires it. */
-  readonly remove: (name: string) => Promise<void>;
+  readonly remove: (name: string) => Promise<RemoveCapabilityResponse>;
 }
 
 interface UseCapabilitiesOptions {
@@ -57,9 +61,9 @@ export function useCapabilities({
     const token = ++readTokenRef.current;
     setLoading(true);
     try {
-      const list = await client.listCapabilities();
+      const response = await client.listCapabilities();
       if (clientRef.current === client && readTokenRef.current === token) {
-        setCapabilities(list);
+        setCapabilities(response.capabilities);
         setError(null);
       }
     } catch (readError) {
@@ -106,9 +110,9 @@ export function useCapabilities({
         throw new Error("Not connected to a Myrlet Hub.");
       }
       try {
-        const created = await client.createCapability(request);
+        const response = await client.createCapability(request);
         await reload();
-        return created;
+        return response.capability;
       } catch (createError) {
         if (createError instanceof HubApiError && createError.status === 401) {
           failSession(client);
@@ -120,14 +124,15 @@ export function useCapabilities({
   );
 
   const remove = useCallback(
-    async (name: string): Promise<void> => {
+    async (name: string): Promise<RemoveCapabilityResponse> => {
       const client = clientRef.current;
       if (!client) {
         throw new Error("Not connected to a Myrlet Hub.");
       }
       try {
-        await client.deleteCapability(name);
+        const response = await client.deleteCapability(name);
         await reload();
+        return response;
       } catch (removeError) {
         if (removeError instanceof HubApiError && removeError.status === 401) {
           failSession(client);

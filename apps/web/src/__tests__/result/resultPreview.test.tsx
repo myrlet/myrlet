@@ -1,7 +1,7 @@
 /**
- * Result preview in the Task Detail Overview: placement after the metadata, a
- * short Result shown in full, and a long one measured to about six lines with
- * the clipped remainder inert.
+ * Result preview in the Task Detail Overview: a finished Task leads with its
+ * Result ahead of the metadata, a short Result shown in full, and a long one
+ * measured to about six lines with the clipped remainder inert.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -28,7 +28,7 @@ afterEach(() => {
 describe("Task Result preview", () => {
   beforeEach(stubPreviewLayout);
 
-  it("places Result after the Overview metadata and shows a short result in full", async () => {
+  it("leads a finished Task with its Result before the Overview metadata and shows it in full", async () => {
     stubHub(SHORT_RESULT);
     await connectAndSelectTask();
 
@@ -38,7 +38,8 @@ describe("Task Result preview", () => {
     });
     const meta = pane.querySelector(".meta-grid-2x2") as HTMLElement;
     const result = pane.querySelector(".result-section") as HTMLElement;
-    expect(meta.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The finished Task's Result is the leading fact, ahead of the text facts.
+    expect(result.compareDocumentPosition(meta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     expect(within(result).getByRole("heading", { name: "Result" })).toBeInTheDocument();
     expect(result.textContent ?? "").toContain("Synced");

@@ -1,12 +1,11 @@
 /**
- * Board relationship rendering: the three real Hub edges plus group labels.
+ * Board relationship rendering for the three real Hub edges.
  *
  * Edges come from `computeAtlasEdges`. Selection or hover highlights the
  * connected path and dims everything else; no edge is invented.
  */
 
-import { formatCount } from "../../format";
-import type { AtlasEdge, AtlasEdgeKind, AtlasGroupHeader, AtlasSubgraph } from "../workAtlasLayout";
+import type { AtlasEdge, AtlasEdgeKind, AtlasSubgraph } from "../workAtlasLayout";
 
 const markerId = (kind: AtlasEdgeKind, highlighted: boolean): string => {
   if (kind === "parent") {
@@ -37,7 +36,6 @@ function AtlasEdgeMarkers() {
     </defs>
   );
 }
-
 interface AtlasEdgeLayerProps {
   readonly width: number;
   readonly height: number;
@@ -92,24 +90,5 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph }: AtlasEdgeLaye
         );
       })}
     </svg>
-  );
-}
-
-/** Floating Task Group labels; never a drawn container box. */
-export function AtlasGroupLabels({ groups }: { readonly groups: readonly AtlasGroupHeader[] }) {
-  return (
-    <>
-      {groups.map((group) => (
-        <div
-          key={group.rootId} className="atlas-group-header" aria-hidden="true"
-          title={`${group.title} — ${formatCount(group.count)} ${group.count === 1 ? "Task" : "Tasks"}`}
-          style={{ left: group.x, top: group.y, width: group.width }}
-        >
-          <span className="atlas-group-kicker">TASK GROUP</span>
-          <span className="atlas-group-name truncate">{group.title}</span>
-          <span className="atlas-group-rule" />
-        </div>
-      ))}
-    </>
   );
 }

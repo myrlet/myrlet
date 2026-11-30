@@ -1,7 +1,7 @@
 /*
- * Dense desktop outline: one scroll container, a sticky column header, and
- * slim Task Group dividers instead of repeated cards. Title leads; status,
- * latest Progress, and Worker share one aligned line per row.
+ * Dense desktop outline: one scroll container, a sticky column header, and a
+ * direct Task tree instead of repeated cards. Title leads; status, latest
+ * Progress, and Worker share one aligned line per row.
  */
 .list-outline {
   display: flex;
@@ -11,7 +11,6 @@
 }
 
 .list-columns,
-.list-group-head,
 .list-row {
   display: grid;
   grid-template-columns:
@@ -50,44 +49,7 @@
   text-align: right;
 }
 
-.list-group {
-  display: flex;
-  flex-direction: column;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.list-group:last-child {
-  border-bottom: 0;
-}
-
-.list-group-head {
-  height: 26px;
-  background: transparent;
-}
-
-.list-group-head-main {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
-.list-group-icon {
-  flex: none;
-  color: var(--text-muted);
-  opacity: 0.7;
-}
-
-.list-group-summary {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 10px;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-}
-
-.list-group-rows {
+.list-tree-rows {
   display: flex;
   flex-direction: column;
 }

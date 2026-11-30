@@ -10,7 +10,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
 import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
-import type { AtlasFramingBounds, AtlasGroupHeader, AtlasPosition, AtlasView } from "../workAtlasLayout";
+import type {
+  AtlasFramingBounds,
+  AtlasPosition,
+  AtlasTreeAnchor,
+  AtlasView,
+} from "../workAtlasLayout";
 import {
   INITIAL_ATLAS_VIEW,
   WHEEL_ZOOM_FACTOR,
@@ -25,9 +30,10 @@ import type { AtlasViewportSize } from "./atlasViewport";
 interface UseAtlasViewportArgs {
   readonly stageRef: RefObject<HTMLElement | null>;
   readonly bounds: AtlasFramingBounds | null;
-  readonly groups: readonly AtlasGroupHeader[];
+  readonly anchors: readonly AtlasTreeAnchor[];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly selectedTaskId: string | null;
+  readonly scopeKey: string;
 }
 
 interface AtlasViewport {
@@ -44,9 +50,10 @@ interface AtlasViewport {
 export function useAtlasViewport({
   stageRef,
   bounds,
-  groups,
+  anchors,
   positions,
   selectedTaskId,
+  scopeKey,
 }: UseAtlasViewportArgs): AtlasViewport {
   const [view, setViewState] = useState<AtlasView>(INITIAL_ATLAS_VIEW);
   const [viewport, setViewport] = useState<AtlasViewportSize>({ width: 0, height: 0 });
@@ -54,6 +61,7 @@ export function useAtlasViewport({
   const framedSizeRef = useRef<AtlasViewportSize | null>(null);
   /** Set once a gesture owns the camera, so a resize cannot take it back. */
   const gestureCameraRef = useRef(false);
+  const scopeKeyRef = useRef(scopeKey);
 
   /**
    * The public setter: every call from outside this hook is a pan, a zoom, or
@@ -109,6 +117,15 @@ export function useAtlasViewport({
   );
 
   const resetZoom = useCallback(() => zoomTo(() => 1), [zoomTo]);
+
+  useEffect(() => {
+    if (scopeKeyRef.current === scopeKey) {
+      return;
+    }
+    scopeKeyRef.current = scopeKey;
+    gestureCameraRef.current = false;
+    framedSizeRef.current = null;
+  }, [scopeKey]);
 
   useEffect(() => {
     const element = stageRef.current;
@@ -169,8 +186,8 @@ export function useAtlasViewport({
     if (framed !== null && !resized) return;
     framedSizeRef.current = { width: viewport.width, height: viewport.height };
     if (framed !== null && gestureCameraRef.current) return;
-    setViewState(initialAtlasView(viewport.width, viewport.height, bounds, groups, positions));
-  }, [bounds, groups, positions, viewport.height, viewport.width]);
+    setViewState(initialAtlasView(viewport.width, viewport.height, bounds, anchors, positions));
+  }, [anchors, bounds, positions, viewport.height, viewport.width]);
 
   const zoomPercent = Math.round(view.scale * 100);
 

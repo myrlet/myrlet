@@ -84,6 +84,7 @@ function workerRecord(): WorkerRecord {
     revoked: false,
     approval: "approved",
     permissionTier: "worker",
+    activeTasks: 0,
     name: null,
     roles: [],
     inventory: { slots: 2, capabilities: ["docker"], executorKinds: ["claude"] },
@@ -119,7 +120,7 @@ function taskRecord(summary: SnapshotTaskSummary): TaskRecord {
     slotId: summary.slotId,
     executorKind: summary.executorKind,
     claimedAtMs: null,
-    cancelState: summary.cancelState,
+    cancelState: null,
     cancelReason: null,
     progress: null,
     blockedBy: summary.blockedBy,
@@ -203,7 +204,7 @@ beforeEach(() => {
       return jsonResponse({ requireWorkerApproval: true });
     }
     if (path.startsWith("/v1/capabilities")) {
-      return jsonResponse([]);
+      return jsonResponse({ capabilities: [] });
     }
     if (path.startsWith("/v1/workers")) {
       return jsonResponse({ workers: [workerRecord()] });

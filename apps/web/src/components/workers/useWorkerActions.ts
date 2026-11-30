@@ -10,7 +10,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { RotateWorkerResponse, WorkerRecord, WorkerUpdateRequest } from "../../api/types";
+import type {
+  RotateWorkerResponse,
+  WorkerUpdateRequest,
+  WorkerUpdateResponse,
+} from "../../api/types";
 import { describeError } from "./workerErrors";
 
 export type PendingAction = "rotate" | "revoke" | null;
@@ -23,7 +27,7 @@ interface UseWorkerActionsOptions {
   readonly onUpdateWorker: (
     workerId: string,
     request: WorkerUpdateRequest,
-  ) => Promise<WorkerRecord>;
+  ) => Promise<WorkerUpdateResponse>;
 }
 
 export function useWorkerActions({
@@ -122,7 +126,7 @@ export function useWorkerActions({
     await run(() => onApproveWorker(workerId));
   }, [onApproveWorker, run, workerId]);
 
-  /** Persist Worker attributes; the Hub echoes the stored record. */
+  /** Persist Worker attributes; the Hub echoes only the stored fields. */
   const update = useCallback(
     async (request_: WorkerUpdateRequest): Promise<boolean> =>
       run(async () => {

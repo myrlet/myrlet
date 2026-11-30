@@ -1,10 +1,11 @@
 /**
  * Board/List outline state for the authenticated workspace.
  *
- * Owns tree expansion (initialized once from the first Snapshot, then left to
- * the operator), the shared status filter projection, and the derived rows,
- * parent set, and per-status counts both views render. It mounts with the
- * workspace, so a new session starts from a fresh expansion and filter.
+ * Owns tree expansion (initialized from the first Snapshot and reinitialized
+ * when the category scope changes), the shared status filter projection, and
+ * the derived rows, parent set, and per-status counts both views render. It
+ * mounts with the workspace, so a new session starts from a fresh expansion and
+ * filter.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -13,10 +14,14 @@ import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
 import { buildTaskTreeRows } from "../model/taskTree";
 import type { TaskFilter } from "../model/taskTree";
 
-export function useWorkspaceOutline(tasks: readonly SnapshotTaskSummary[]) {
+export function useWorkspaceOutline(
+  tasks: readonly SnapshotTaskSummary[],
+  scopeKey: string | null,
+) {
   const [statusFilter, setStatusFilter] = useState<TaskStatus | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
   const expandInitialized = useRef(false);
+  const previousScopeKey = useRef(scopeKey);
 
   const parentIds = useMemo(() => {
     const parents = new Set<string>();
@@ -28,9 +33,15 @@ export function useWorkspaceOutline(tasks: readonly SnapshotTaskSummary[]) {
     return parents;
   }, [tasks]);
 
-  // First load: open every root Task that has children so the List is readable
-  // without clicking. Later snapshots never override the operator's choices.
+  // First load and category changes: open every root Task that has children so
+  // the new List is readable without clicking. Later snapshots within one scope
+  // never override the operator's choices.
   useEffect(() => {
+    if (previousScopeKey.current !== scopeKey) {
+      previousScopeKey.current = scopeKey;
+      expandInitialized.current = false;
+      setExpanded(new Set());
+    }
     if (expandInitialized.current || tasks.length === 0) {
       return;
     }
@@ -44,7 +55,7 @@ export function useWorkspaceOutline(tasks: readonly SnapshotTaskSummary[]) {
     if (next.size > 0) {
       setExpanded(next);
     }
-  }, [parentIds, tasks]);
+  }, [parentIds, scopeKey, tasks]);
 
   const filter = useMemo<TaskFilter>(
     () => (statusFilter === null ? {} : { status: statusFilter }),

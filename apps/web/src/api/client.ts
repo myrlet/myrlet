@@ -10,8 +10,9 @@
  */
 
 import type {
-  Capability,
+  CapabilityListResponse,
   CreateCapabilityRequest,
+  CreateCapabilityResponse,
   CreateEnrollmentCodeRequest,
   CreateEnrollmentCodeResponse,
   ErrorResponse,
@@ -19,6 +20,7 @@ import type {
   HealthResponse,
   HubEventEnvelope,
   ListWorkersResponse,
+  RemoveCapabilityResponse,
   RotateWorkerResponse,
   SecurityTrustSettings,
   TaskActivityResponse,
@@ -27,8 +29,8 @@ import type {
   TaskTreeResponse,
   UpdateSecurityTrustRequest,
   WorkerDetail,
-  WorkerRecord,
   WorkerUpdateRequest,
+  WorkerUpdateResponse,
 } from "./types";
 
 export interface HubClientOptions {
@@ -335,8 +337,8 @@ export class HubClient {
   async updateWorker(
     workerId: string,
     request: WorkerUpdateRequest,
-  ): Promise<WorkerRecord> {
-    return this.request<WorkerRecord>(
+  ): Promise<WorkerUpdateResponse> {
+    return this.request<WorkerUpdateResponse>(
       "PATCH",
       `/v1/workers/${encodeURIComponent(workerId)}`,
       { body: request },
@@ -373,18 +375,25 @@ export class HubClient {
   /* ----------------------------- Capabilities -------------------------- */
 
   /** The Admin-managed capability list, available to any authenticated tier. */
-  async listCapabilities(): Promise<Capability[]> {
-    return this.request<Capability[]>("GET", "/v1/capabilities");
+  async listCapabilities(): Promise<CapabilityListResponse> {
+    return this.request<CapabilityListResponse>("GET", "/v1/capabilities");
   }
 
   /** Add one capability; a duplicate name returns `409`. */
-  async createCapability(request: CreateCapabilityRequest): Promise<Capability> {
-    return this.request<Capability>("POST", "/v1/capabilities", { body: request });
+  async createCapability(
+    request: CreateCapabilityRequest,
+  ): Promise<CreateCapabilityResponse> {
+    return this.request<CreateCapabilityResponse>("POST", "/v1/capabilities", {
+      body: request,
+    });
   }
 
   /** Remove one capability; `409` while an unfinished Task still requires it. */
-  async deleteCapability(name: string): Promise<void> {
-    await this.request<void>("DELETE", `/v1/capabilities/${encodeURIComponent(name)}`);
+  async deleteCapability(name: string): Promise<RemoveCapabilityResponse> {
+    return this.request<RemoveCapabilityResponse>(
+      "DELETE",
+      `/v1/capabilities/${encodeURIComponent(name)}`,
+    );
   }
 
   /** Read the two Hub-wide Security & Trust policies. */

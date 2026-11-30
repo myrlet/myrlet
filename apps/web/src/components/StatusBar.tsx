@@ -157,7 +157,7 @@ export function StatusBar(props: StatusBarProps) {
         )}
       </div>
       <div className="status-bar-right">
-        <span className="mono" title="Tasks and relationships in the current Snapshot">
+        <span className="mono" title="Tasks and relationships in the current category">
           {totalTasks} tasks · {relationCount} relations
         </span>
         {zoomPercent !== null ? (
