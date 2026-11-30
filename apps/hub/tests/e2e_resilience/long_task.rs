@@ -59,7 +59,7 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
         .find(|candidate| candidate["id"] == task.as_str())
         .expect("the finished task summary");
     assert!(
-        listed["progress"].is_null(),
+        listed["progressSummary"].is_null(),
         "no Progress was ever written: {listed}"
     );
     assert_eq!(

@@ -8,6 +8,7 @@
 //! never writes them. There is no separate state, progress, results, or inventory directory.
 
 use crate::activity::tail::ActivityCheckpoint;
+use crate::progress_watch::ProgressSnapshot;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{PoisonError, RwLock};
@@ -17,11 +18,48 @@ use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_protocol::paths::{
     ensure_private_dir, verify_private_file, write_private_file_atomic, PathError,
 };
+use myrlet_protocol::progress::{ProgressFileDocument, ProgressReportRequest};
 use myrlet_protocol::task::CancelState;
 use serde::{Deserialize, Serialize};
 
 /// Name of the Worker-private record inside each Task directory.
 const TASK_RECORD: &str = "task.json";
+
+/// One Progress write the Worker has decided to send and not yet had acknowledged.
+///
+/// The intent stores the whole normalized report as its canonical wire bytes, so a replay
+/// after a lost acknowledgement or a Worker restart sends exactly the same body under the
+/// same `observedAtMs` without depending on the current `progress.json`. A newer valid
+/// snapshot from the file supersedes it with a newer stamp.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingProgress {
+    pub observed_at_ms: i64,
+    /// Lowercase hex SHA-256 of `canonical`.
+    pub sha256: String,
+    /// Canonical known-field JSON encoding of the normalized report.
+    pub canonical: Vec<u8>,
+}
+
+impl PendingProgress {
+    /// Build the durable intent for one validated snapshot at a fixed stamp.
+    pub fn new(observed_at_ms: i64, snapshot: &ProgressSnapshot) -> Self {
+        Self {
+            observed_at_ms,
+            sha256: snapshot.sha256.clone(),
+            canonical: snapshot.canonical.clone(),
+        }
+    }
+
+    /// The HTTP report this intent sends: the exact stored body under its stored stamp.
+    pub fn report(&self) -> Option<ProgressReportRequest> {
+        let report: ProgressFileDocument = serde_json::from_slice(&self.canonical).ok()?;
+        Some(ProgressReportRequest {
+            observed_at_ms: self.observed_at_ms,
+            report,
+        })
+    }
+}
 
 /// One locally retained Task: durable correlation, pending report intent, and the last
 /// content hashes and Activity offset reconciled with the Hub.
@@ -53,12 +91,16 @@ pub struct LocalTaskRecord {
     /// An unconfirmed Result write invalidated the cached Hub hash.
     #[serde(default)]
     pub result_recovery_incomplete: bool,
-    /// Highest `observedAtMs` already used for a Progress report.
-    #[serde(default)]
-    pub last_progress_observed_ms: Option<i64>,
-    /// SHA-256 of the Progress text the Hub confirmed.
+    /// SHA-256 of the Progress snapshot the Hub confirmed.
     #[serde(default)]
     pub progress_acked_sha256: Option<String>,
+    /// The observation stamp and digest persisted **before** sending, so a lost
+    /// acknowledgement replays byte-identically. Advanced only on a newer snapshot.
+    #[serde(default)]
+    pub progress_pending: Option<PendingProgress>,
+    /// Highest `observedAtMs` already persisted for a Progress write.
+    #[serde(default)]
+    pub last_progress_observed_ms: Option<i64>,
     /// Highest `observedAtMs` already used for a Result report; the Hub rejects regressions.
     #[serde(default)]
     pub last_result_observed_ms: Option<i64>,
@@ -96,8 +138,9 @@ impl LocalTaskRecord {
             group_observed_gone: false,
             result_acked_sha256: None,
             result_recovery_incomplete: false,
-            last_progress_observed_ms: None,
             progress_acked_sha256: None,
+            progress_pending: None,
+            last_progress_observed_ms: None,
             last_result_observed_ms: None,
             cancel_report: None,
             cancel_acked: false,
@@ -204,21 +247,31 @@ impl TaskStore {
         Ok(true)
     }
 
-    /// Read-modify-write one record with write-through. Returns the new value, or `None`
-    /// when the Task is not registered.
+    /// Read-modify-write one record **disk-first**: the mutated copy is persisted before it
+    /// replaces the in-memory value, so memory never claims durable state that was not
+    /// written. Returns `Ok(None)` when the Task is not registered, and an error (with the
+    /// previous in-memory value intact) when the write fails.
+    ///
+    /// Callers that coordinate a Hub write with local state must treat `Err` as "nothing
+    /// changed" and never send on the strength of an unpersisted intent.
     pub fn update(
         &self,
         task_id: &TaskId,
         mutate: impl FnOnce(&mut LocalTaskRecord),
-    ) -> Option<LocalTaskRecord> {
+    ) -> Result<Option<LocalTaskRecord>, StoreError> {
         let mut index = self.write_guard();
-        let record = index.get_mut(task_id)?;
-        mutate(record);
-        let next = record.clone();
-        if let Err(error) = self.write(&next) {
-            tracing::warn!(task = %task_id, %error, "local Task record was not saved");
+        let Some(record) = index.get(task_id) else {
+            return Ok(None);
+        };
+        let mut next = record.clone();
+        mutate(&mut next);
+        if &next == record {
+            // A no-op poll never rewrites `task.json`.
+            return Ok(Some(next));
         }
-        Some(next)
+        self.write(&next)?;
+        index.insert(task_id.clone(), next.clone());
+        Ok(Some(next))
     }
 
     /// Slots still occupied by local handling.

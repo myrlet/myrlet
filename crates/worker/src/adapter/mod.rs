@@ -100,18 +100,51 @@ pub trait ExecutorAdapter: Send + Sync {
     async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState;
 }
 
-/// Minimal startup prompt: Task identification, the Task directory, the concrete
-/// `myrlet done` command, and the prompt. Everything else the Harness fetches itself
+/// The exact startup prompt: Task identification, the Task directory, the Progress
+/// instructions from [`harness-integration.md`], the optional Result path, the concrete
+/// `myrlet done` command, and the Task prompt. Everything else the Harness fetches itself
 /// through the `myrlet` CLI.
+///
+/// The block is self-contained and byte-stable so Activity `seq 0` records exactly what
+/// the Harness received.
 pub fn build_startup_prompt(req: &SubmitRequest) -> String {
+    let task = &req.task_id;
+    let dir = req.task_dir.display();
+    let progress = req.progress_path().display().to_string();
+    let result_path = req.result_path();
+    let result = result_path.display();
     format!(
-        "Myrlet Task ID: {task}\nTask directory: {dir}\nWrite optional JSON progress \
-         {{\"text\":\"...\"}} to {progress}\nOptionally write the final Markdown result (private \
-         mode 0600, up to 64 KiB) to {result}\nBefore exiting, run: myrlet done {task}\n\n{prompt}",
-        task = req.task_id,
-        dir = req.task_dir.display(),
-        progress = req.progress_path().display(),
-        result = req.result_path().display(),
+        "Myrlet Task ID: {task}\n\
+Task directory: {dir}\n\
+Progress file: {progress}\n\
+\n\
+You may report Progress. Write UTF-8 JSON to {progress}. After each complete\n\
+write, including an estimate-only update or an empty plan, close the file and run:\n\
+  myrlet progress sync {task}\n\
+\n\
+Write one object with a required progress array and optional estimatedRemainingMs.\n\
+Each write replaces the whole report. Include the other steps when one changes.\n\
+Use {{\"progress\":[]}} to report an explicitly empty plan. Example:\n\
+{{\"progress\":[{{\"index\":1,\"title\":\"Build\",\"status\":\"done\",\"startedAtMs\":1000,\"endedAtMs\":4000}},{{\"index\":2,\"title\":\"Test\",\"status\":\"running\"}}],\"estimatedRemainingMs\":8000}}\n\
+\n\
+Each step requires index (unique positive integer, stable across reports), title\n\
+(nonblank string), and status: pending (planned), running (in progress), blocked\n\
+(waiting), done (completed), or skipped (will not be performed). Multiple steps\n\
+may be running. Optional detail is a string. Optional startedAtMs, estimatedEndAtMs,\n\
+and endedAtMs are nonnegative integer Unix milliseconds: actual start, estimated\n\
+end, and actual end of that step. Preserve the actual start; actual end must be\n\
+at or after start when both are known. Omit unknown step times.\n\
+\n\
+Supply your own estimate of remaining time for the whole Task, in nonnegative\n\
+integer milliseconds. Revise estimatedRemainingMs when your estimate changes;\n\
+omit it or use null when unknown. Zero is valid. A local sync receipt alone does\n\
+not confirm Hub storage. Send Progress only through the local Worker. Keep the\n\
+file at or below 64 KiB and the compact report at or below 16 KiB.\n\
+\n\
+Optionally write the final Markdown result (private mode 0600, up to 64 KiB) to {result}\n\
+Before exiting, run: myrlet done {task}\n\
+\n\
+{prompt}",
         prompt = req.task.prompt,
     )
 }

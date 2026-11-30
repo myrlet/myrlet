@@ -165,9 +165,11 @@ impl RuntimeCore {
             startup_prompt: startup_prompt.clone(),
             ..request
         };
-        self.store.update(&task.id, |record| {
+        if let Err(error) = self.store.update(&task.id, |record| {
             record.startup_prompt = startup_prompt.clone();
-        });
+        }) {
+            tracing::warn!(task = %task.id, %error, "startup prompt was not saved");
+        }
         if let Some(harness) = HarnessKind::for_kind(kind) {
             self.activity
                 .lock()
@@ -187,9 +189,11 @@ impl RuntimeCore {
             .insert(task.id.clone(), crate::now_ms());
         match adapter.submit(request, self.on_exit.clone()).await {
             Ok(execution_ref) => {
-                self.store.update(&task.id, |record| {
+                if let Err(error) = self.store.update(&task.id, |record| {
                     record.execution_ref = Some(execution_ref);
-                });
+                }) {
+                    tracing::warn!(task = %task.id, %error, "execution reference was not saved");
+                }
             }
             Err(error) => tracing::warn!(
                 task = %task.id,

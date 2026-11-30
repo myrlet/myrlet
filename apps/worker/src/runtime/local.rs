@@ -14,6 +14,7 @@ use myrlet_worker::{read_result, LocalResult, LocalTaskRecord};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
+use super::progress::ProgressOutcome;
 use super::RuntimeCore;
 use crate::reporting::ReportError;
 
@@ -76,6 +77,7 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
         );
     };
     match command {
+        LocalCommand::ProgressSync { .. } => progress_sync(core, &command, &task_id).await,
         LocalCommand::Done { .. } => {
             if core.connection_id().is_none() {
                 return LocalReply::rejected(&command, "no live Hub connection; sync will resume");
@@ -136,6 +138,83 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             }
         }
         LocalCommand::ResultStatus { .. } => status(core, &command, &record).await,
+    }
+}
+
+/// Reconcile one `progress sync` request and answer honestly about local handling versus
+/// Hub confirmation.
+///
+/// The request itself is the durable notification: a missing Socket, no live connection, a
+/// pending delivery, or a newer file all recover from the next read, so no separate
+/// "requested" flag is stored. A missing or invalid file is deferred, leaving any pending
+/// intent and the last accepted Hub value untouched.
+async fn progress_sync(
+    core: &Arc<RuntimeCore>,
+    command: &LocalCommand,
+    task_id: &TaskId,
+) -> LocalReply {
+    match core.reconcile_progress(task_id).await {
+        ProgressOutcome::Confirmed => LocalReply {
+            hub_confirmed: Some(true),
+            outcome: "the Hub holds the current progress".into(),
+            ..LocalReply::accepted(command, "")
+        },
+        ProgressOutcome::Unchanged => LocalReply {
+            hub_confirmed: Some(true),
+            outcome: "the Hub already held this progress".into(),
+            ..LocalReply::accepted(command, "")
+        },
+        ProgressOutcome::Missing => LocalReply {
+            hub_confirmed: Some(false),
+            outcome: "no progress file to sync; nothing was sent".into(),
+            ..LocalReply::accepted(command, "")
+        },
+        ProgressOutcome::Invalid(reason) => LocalReply {
+            hub_confirmed: Some(false),
+            outcome: format!("progress file is not valid; nothing was sent: {reason}"),
+            ..LocalReply::accepted(command, "")
+        },
+        ProgressOutcome::Pending => LocalReply {
+            hub_confirmed: Some(false),
+            outcome: "progress is valid but delivery is pending".into(),
+            ..LocalReply::accepted(command, "")
+        },
+        ProgressOutcome::Disconnected => LocalReply {
+            hub_confirmed: Some(false),
+            outcome:
+                "progress validated and recorded locally; no live Hub connection, sync will resume"
+                    .into(),
+            ..LocalReply::accepted(command, "")
+        },
+        ProgressOutcome::Storage(error) => {
+            tracing::warn!(task = %task_id, %error, "progress intent could not be persisted");
+            LocalReply {
+                hub_confirmed: Some(false),
+                outcome: format!(
+                    "the local Task record could not be saved; nothing was sent: {error}"
+                ),
+                ..LocalReply::rejected(command, "")
+            }
+        }
+        ProgressOutcome::ConfirmedUnsaved(error) => {
+            // The Hub accepted this write, but the Worker could not save the acknowledgement.
+            // It cannot claim a durable confirmation it did not record; the intent stays and
+            // an identical replay later settles the state.
+            tracing::warn!(task = %task_id, %error, "confirmed progress ack was not saved");
+            LocalReply {
+                hub_confirmed: Some(false),
+                outcome: format!(
+                    "the Hub accepted this progress, but the local acknowledgement could not \
+                     be saved and will replay: {error}"
+                ),
+                ..LocalReply::accepted(command, "")
+            }
+        }
+        ProgressOutcome::StampExhausted => LocalReply {
+            hub_confirmed: Some(false),
+            outcome: "the persisted observation stamp cannot advance; nothing was sent".into(),
+            ..LocalReply::accepted(command, "")
+        },
     }
 }
 

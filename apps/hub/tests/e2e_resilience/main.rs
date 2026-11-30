@@ -8,4 +8,5 @@ mod fixtures;
 mod harness;
 mod idempotency;
 mod long_task;
+mod progress;
 mod result_boundary;

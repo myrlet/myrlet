@@ -21,6 +21,7 @@ Executable: `myrlet`.
 | `myrlet [--json] tasks cancel <id> [--reason <t>] [--idempotency-key <key>]` | Owner or Admin | Cancel a non-terminal Task |
 | `myrlet [--json] tasks finish <id> [--idempotency-key <key>]` | Owner or Admin | Finish a coordination-only Task that was never claimed |
 | `myrlet [--json] tasks take <id> [--idempotency-key <key>]` | Owner or Admin | Take ownership of a Task; emits `task.owner_changed` |
+| `myrlet progress sync <task-id>` | local socket | Ask the Worker to reconcile the Harness-written `progress.json`; the CLI supplies no path or body |
 | `myrlet done <task-id>` | local socket | Harness finished its work; requests Result sync and Finish |
 | `myrlet result check <task-id>` | local socket | Advisory Markdown feedback; never blocks |
 | `myrlet result sync <task-id>` | local socket | Reconcile the Hub Result copy now |
@@ -62,7 +63,9 @@ Task `requiredCapabilities` and a Worker's `worker.yaml` `capabilities` must nam
 
 ## Execution-local Commands
 
-`done`, `result check`, `result sync`, and `result status` take **no Hub credential**. They write one JSON request to `$MYRLET_HOME/worker/control.sock` and print a `LocalReply` that separates `localReceipt` from `hubConfirmed`. A Task ID this Worker never registered is rejected locally. The control-socket rule is owned by [Worker protocol — Worker local state, control socket, and shutdown](../../../docs/architecture/worker-protocol.md#worker-local-state-control-socket-and-shutdown).
+`progress sync`, `done`, `result check`, `result sync`, and `result status` take **no Hub credential**. They write one JSON request to `$MYRLET_HOME/worker/control.sock` and print a `LocalReply` that separates `localReceipt` from `hubConfirmed`. A Task ID this Worker never registered is rejected locally. The control-socket rule is owned by [Worker protocol — Worker local state, control socket, and shutdown](../../../docs/architecture/worker-protocol.md#worker-local-state-control-socket-and-shutdown).
+
+`progress sync <task-id>` asks the Worker to reread its recorded `progress.json`, validate and normalize the whole report, and send it only if it changed. It never requests Finish. A local receipt alone does not confirm Hub storage: `hubConfirmed` is true only for the current normalized value with a known Hub acknowledgement, and a valid report awaiting delivery is pending and unconfirmed. On invalid input the `outcome` names the validation failure and the Worker makes no Hub write; if the socket is unavailable there is no local receipt at all. See [Worker protocol — Progress sync](../../../docs/architecture/worker-protocol.md#progress-sync).
 
 ## Environment & Exit Codes
 

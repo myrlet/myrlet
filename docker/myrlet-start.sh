@@ -214,7 +214,24 @@ executors:
     path: /bin/sh
     args:
       - "-c"
-      - 'p=$(sed -n "s/.*to \(\/.*\.json\).*/\1/p" | head -n1); if [ -n "$p" ]; then printf "{\"text\":\"Handled by local shell executor\"}" > "$p"; fi'
+      - |
+        # Demo Harness: take the Task ID and Progress path from the anchors the Worker
+        # puts in the startup prompt, write one complete report with an honest `done`
+        # step, ask the Worker to relay it, and exit. The process ending is what completes
+        # handling, so this fixture writes no Result and never calls done.
+        umask 077
+        task=""
+        progress=""
+        while IFS= read -r line; do
+          case "$line" in
+            'Myrlet Task ID: '*) task="${line#Myrlet Task ID: }" ;;
+            'Progress file: '*) progress="${line#Progress file: }" ;;
+          esac
+        done
+        if [ -n "$task" ] && [ -n "$progress" ]; then
+          printf '{"progress":[{"index":1,"title":"Handled by the local shell executor","status":"done"}]}\n' >"$progress"
+          "${MYRLET_CLI_BIN:-myrlet}" progress sync "$task" >&2 || echo "demo harness: progress sync was not confirmed" >&2
+        fi
 WORKER_YAML
     } >"$worker_config"
   )

@@ -14,8 +14,9 @@ import type { CSSProperties, KeyboardEvent } from "react";
 import { ChevronRight, Copy, GitBranch, RotateCcw } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
-import { EXECUTOR_KIND_LABELS, formatCount, formatRelativeTime } from "../../format";
+import { EXECUTOR_KIND_LABELS, formatCount, formatEstimate, formatProgressCounts } from "../../format";
 import { shortId } from "../../model/shortId";
+import { taskProgressSummary } from "../../model/taskIndex";
 import type { TreeRow } from "../../model/taskTree";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import { TaskStatusBadge } from "../StatusBadge";
@@ -36,7 +37,7 @@ export function OutlineRow(props: OutlineRowProps) {
   const { row, selected, workerById, onSelectTask, onToggleExpand, onCopyId, compact } = props;
 
   const claimedWorkerId = row.task.claimedWorkerId;
-  const progress = row.task.progress;
+  const progress = taskProgressSummary(row.task);
   const workerRecord = claimedWorkerId ? workerById.get(claimedWorkerId) : undefined;
   const online = isWorkerOnline(workerRecord);
   const executorOrSlot =
@@ -150,8 +151,8 @@ export function OutlineRow(props: OutlineRowProps) {
         <TaskStatusBadge status={row.status} />
       </div>
 
-      {/* 3. Latest Progress only; no dash placeholder when absent. On phones a
-          row drops this line unless the Harness actually reported Progress. */}
+      {/* 3. Latest Progress summary only; no dash placeholder when absent. On
+          phones a row drops this line unless the Harness actually reported. */}
       <div
         role="cell"
         className="list-cell list-cell-progress"
@@ -160,11 +161,17 @@ export function OutlineRow(props: OutlineRowProps) {
       >
         {progress ? (
           <span className="list-progress-line">
-            <span className="list-progress-text" title={progress.text}>
-              {progress.text}
+            <span className="list-progress-text tabular">
+              {formatProgressCounts(progress)}
+              {progress.percentage === null ? null : (
+                <span className="list-progress-percent"> · {progress.percentage}%</span>
+              )}
             </span>
-            <span className="list-progress-age mono">
-              {formatRelativeTime(progress.receivedAtMs)}
+            <span
+              className="list-progress-age mono"
+              title="Harness estimate of remaining Task time, as reported"
+            >
+              {formatEstimate(progress.estimatedRemainingMs)}
             </span>
           </span>
         ) : claimedWorkerId ? (

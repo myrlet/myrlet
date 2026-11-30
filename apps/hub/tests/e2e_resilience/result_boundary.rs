@@ -21,8 +21,7 @@ result=""
 while IFS= read -r line; do
   case "$line" in
     'Myrlet Task ID: '*) task="${line#Myrlet Task ID: }" ;;
-    'Write optional JSON progress '*) ;;
-    'Optionally write the final Markdown result '*) result="${line##* to }" ;;
+    'Optionally write the final Markdown result '*) result="${line##* to }"; result="${result%%,*}" ;;
   esac
 done
 printf '# First result\n' > "$result"

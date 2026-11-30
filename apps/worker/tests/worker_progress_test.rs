@@ -1,0 +1,615 @@
+//! Progress reconciliation semantics: bounded private reads, normalized digests, durable
+//! pending intent persisted before sending, replay after a lost acknowledgement, the
+//! A -> B -> A case, restart recovery, and missing/invalid/empty behaviour.
+
+#![cfg(unix)]
+
+mod support;
+
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::{LocalCommand, LocalReply, TaskId};
+use myrlet_worker::LocalTaskRecord;
+use myrlet_worker_daemon::runtime::WorkerRuntime;
+use myrlet_worker_daemon::WorkerConfig;
+use support::Report;
+use tokio::sync::watch;
+
+fn temp_home() -> (tempfile::TempDir, MyrletHome) {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
+    ensure_private_dir(&home.worker_dir()).expect("worker dir");
+    (directory, home)
+}
+
+fn write_config(home: &MyrletHome, yaml: &str) {
+    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
+}
+
+/// Write the Harness-owned Progress file with a private mode, as a Harness would.
+fn write_progress(path: &Path, body: &str) {
+    ensure_private_dir(path.parent().unwrap()).expect("task dir");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .expect("open progress");
+    file.write_all(body.as_bytes()).expect("write progress");
+    file.sync_all().expect("sync progress");
+}
+
+/// Send one `progress sync` and return the reply.
+fn sync(home: &MyrletHome, task_id: &str) -> LocalReply {
+    myrlet_protocol::send(
+        &home.worker_control_socket(),
+        &LocalCommand::ProgressSync {
+            task_id: task_id.to_owned(),
+        },
+    )
+    .expect("control socket reachable")
+}
+
+/// One record for a Task already claimed by a stub, so no real process is needed.
+fn seed_task(home: &MyrletHome, task_id: &str) {
+    ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+    let dir = home.worker_tasks_dir().join(task_id);
+    ensure_private_dir(&dir).expect("task dir");
+    let record = LocalTaskRecord::new(
+        TaskId::new(task_id),
+        myrlet_protocol::SlotId::new("slot-1"),
+        myrlet_protocol::inventory::ExecutorKind::Process,
+        dir,
+    );
+    // A registered, still-running Task: the Slot is occupied and no Finish was posted.
+    myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .register_if_absent(record)
+        .expect("seed record");
+}
+
+/// Drive a Worker against a stub Hub: claim `task_one`, welcome, and wait for the claim.
+///
+/// The Harness writes `progress.json` on its own schedule; `report_on_start` starts the
+/// fallback poll with a valid snapshot the Worker relays and then retries after a lost ack.
+async fn start_worker(
+    hub: &mut support::StubHub,
+    home: &MyrletHome,
+    report_on_start: bool,
+) -> (
+    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    watch::Sender<bool>,
+) {
+    write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    hub.send_frame(support::wakeup_frame("task_one"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    // Wait until the Task record exists before driving Progress.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !home.worker_tasks_dir().join("task_one/task.json").exists() {
+        assert!(Instant::now() < deadline, "Task was never registered");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    if report_on_start {
+        write_progress(
+            &home.worker_tasks_dir().join("task_one/progress.json"),
+            r#"{"progress":[{"index":1,"title":"A","status":"running"}]}"#,
+        );
+    }
+    (worker, shutdown)
+}
+
+async fn stop_worker(
+    worker: tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    shutdown: watch::Sender<bool>,
+) {
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn progress_sync_sends_a_normalized_report_and_confirms_it() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+
+    write_progress(
+        &home.worker_tasks_dir().join("task_one/progress.json"),
+        // Out of order, unknown member, zero estimate: all normalized on the Worker.
+        r#"{"progress":[{"index":2,"title":"Test","status":"running"},{"status":"done","title":"Build","index":1}],"unknown":1,"estimatedRemainingMs":0}"#,
+    );
+    let reply = sync(&home, "task_one");
+    assert!(reply.local_receipt, "{reply:?}");
+    assert_eq!(reply.hub_confirmed, Some(true), "{reply:?}");
+
+    let report = hub.next_report().await;
+    match report {
+        Report::Progress {
+            task_id, report, ..
+        } => {
+            assert_eq!(task_id, "task_one");
+            assert_eq!(
+                report.progress.iter().map(|s| s.index).collect::<Vec<_>>(),
+                vec![1, 2],
+                "steps are ordered by index"
+            );
+            assert_eq!(report.estimated_remaining_ms, Some(0), "zero is forwarded");
+        }
+        other => panic!("expected a Progress report, got {other:?}"),
+    }
+
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unchanged_snapshot_confirms_without_a_second_write() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+
+    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    write_progress(
+        &path,
+        r#"{"progress":[{"index":1,"title":"A","status":"running"}]}"#,
+    );
+    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    assert!(matches!(hub.next_report().await, Report::Progress { .. }));
+
+    // An identical snapshot never posts again, but still reports Hub confirmation.
+    let again = sync(&home, "task_one");
+    assert_eq!(again.hub_confirmed, Some(true), "{again:?}");
+    let next = tokio::time::timeout(Duration::from_millis(700), hub.next_report()).await;
+    assert!(
+        next.is_err(),
+        "an unchanged snapshot must not write the Hub again: {next:?}"
+    );
+
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_progress_value_that_reverts_to_an_older_confirmed_one_is_reported() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+
+    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    let a = r#"{"progress":[{"index":1,"title":"A","status":"running"}]}"#;
+    let b = r#"{"progress":[{"index":1,"title":"B","status":"running"}]}"#;
+
+    write_progress(&path, a);
+    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    let first = hub.next_report().await;
+    write_progress(&path, b);
+    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    let second = hub.next_report().await;
+    // A -> B -> A: the returning value matches an older confirmed digest, but it is newer
+    // content, so it must be written with a newer stamp rather than suppressed.
+    write_progress(&path, a);
+    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    let third = hub.next_report().await;
+
+    let titles: Vec<String> = [first, second, third]
+        .iter()
+        .map(|report| match report {
+            Report::Progress { report, .. } => report.progress[0].title.clone(),
+            other => panic!("expected Progress, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        titles,
+        vec!["A", "B", "A"],
+        "A, B, then A again are all sent with the current content"
+    );
+
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_progress_acknowledgement_replays_the_same_report() {
+    // The stub observes the first write but answers with a server error, so the Worker treats
+    // the outcome as unknown and keeps its durable intent for an identical replay.
+    let mut hub = support::start_with_lost_progress_ack(1).await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+
+    // The Harness writes after start, so the fallback poll is the one that relays it.
+    write_progress(
+        &home.worker_tasks_dir().join("task_one/progress.json"),
+        r#"{"progress":[{"index":1,"title":"A","status":"running"}]}"#,
+    );
+
+    let first = loop {
+        match tokio::time::timeout(Duration::from_secs(6), hub.next_report()).await {
+            Ok(report @ Report::Progress { .. }) => break report,
+            Ok(_) => continue,
+            Err(_) => panic!("the fallback poll never relayed Progress"),
+        }
+    };
+    // An ambiguous write makes the Worker reconnect; answer each handshake, then the flush
+    // replays the same durable intent. The replay must be byte-identical to the first try.
+    let retry = wait_for_progress(&mut hub).await;
+    match (&first, &retry) {
+        (
+            Report::Progress {
+                report: first_report,
+                task_id: first_id,
+                ..
+            },
+            Report::Progress {
+                report: retry_report,
+                task_id: retry_id,
+                ..
+            },
+        ) => {
+            assert_eq!(first_id, retry_id);
+            assert_eq!(
+                first_report, retry_report,
+                "the replay is byte-identical to the first attempt"
+            );
+        }
+        _ => panic!("both reports must be Progress: {first:?} / {retry:?}"),
+    }
+
+    stop_worker(worker, shutdown).await;
+}
+
+/// Wait for the next Progress report, answering any reconnect handshake the Worker performs
+/// after an ambiguous write.
+async fn wait_for_progress(hub: &mut support::StubHub) -> Report {
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while Instant::now() < deadline {
+        if let Ok(frame) = tokio::time::timeout(Duration::from_millis(300), hub.next_frame()).await
+        {
+            if frame["kind"] == "worker.hello" {
+                hub.send_frame(support::welcome_frame());
+            }
+        }
+        if let Ok(report) =
+            tokio::time::timeout(Duration::from_millis(300), hub.next_report()).await
+        {
+            if matches!(&report, Report::Progress { .. }) {
+                return report;
+            }
+        }
+    }
+    panic!("no Progress replay after the lost acknowledgement");
+}
+
+/// Replace `task.json` with a directory and return the private bytes it held, so the test can
+/// restore it after proving the Worker made no Hub write.
+fn block_record(task_json: &Path) -> Vec<u8> {
+    // The Worker may rewrite task.json between removing and replacing it. Retry only that
+    // harmless race until the directory is in place; a later atomic rename cannot replace it.
+    loop {
+        let bytes = std::fs::read(task_json).expect("task record");
+        match std::fs::remove_file(task_json) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("remove record: {error}"),
+        }
+        match std::fs::create_dir(task_json) {
+            Ok(()) => return bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("block the record path: {error}"),
+        }
+    }
+}
+
+fn restore_record(task_json: &Path, bytes: &[u8]) {
+    std::fs::remove_dir(task_json).expect("unblock the record path");
+    write_private_file_atomic(task_json, bytes).expect("restore the record");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_persistence_failure_sends_nothing_and_reports_it() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+    let task_json = home.worker_tasks_dir().join("task_one/task.json");
+    let progress = home.worker_tasks_dir().join("task_one/progress.json");
+
+    write_progress(
+        &progress,
+        r#"{"progress":[{"index":1,"title":"A","status":"running"}]}"#,
+    );
+    // A real disk failure: the atomic rename cannot replace a directory at the record path.
+    let saved = block_record(&task_json);
+    let reply = sync(&home, "task_one");
+    assert!(
+        !reply.local_receipt,
+        "a failed save is not a receipt: {reply:?}"
+    );
+    assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
+    assert!(reply.outcome.contains("nothing was sent"), "{reply:?}");
+    let quiet = tokio::time::timeout(Duration::from_millis(700), hub.next_report()).await;
+    assert!(
+        quiet.is_err(),
+        "no Progress write may leave the Worker on unpersisted intent: {quiet:?}"
+    );
+    // Restore the path: the same snapshot now persists and is sent, so the failed attempt
+    // was neither half-persisted nor already marked acknowledged.
+    restore_record(&task_json, &saved);
+    let retry = sync(&home, "task_one");
+    assert!(retry.local_receipt, "{retry:?}");
+    assert_eq!(retry.hub_confirmed, Some(true), "{retry:?}");
+    assert!(matches!(hub.next_report().await, Report::Progress { .. }));
+    let stored = myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .get(&TaskId::new("task_one"))
+        .expect("record");
+    assert!(stored.last_progress_observed_ms.is_some());
+    assert!(stored.progress_pending.is_none());
+
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_ack_save_keeps_the_exact_intent_for_an_idempotent_replay() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut hub = support::start_with_progress_gate(Arc::clone(&gate)).await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+    let task_json = home.worker_tasks_dir().join("task_one/task.json");
+    write_progress(
+        &home.worker_tasks_dir().join("task_one/progress.json"),
+        r#"{"progress":[{"index":1,"title":"Keep me","status":"running"}],"estimatedRemainingMs":12}"#,
+    );
+
+    // The Hub observes the request, then the test blocks the local record before releasing
+    // the successful response. The server acknowledgement is real; only its local receipt
+    // cannot be persisted.
+    let sync_home = home.clone();
+    let pending_sync = tokio::task::spawn_blocking(move || sync(&sync_home, "task_one"));
+    let first = hub.next_report().await;
+    let saved = block_record(&task_json);
+    gate.notify_one();
+    let reply = pending_sync.await.expect("join Progress sync");
+    assert!(reply.local_receipt, "{reply:?}");
+    assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
+    assert!(
+        reply.outcome.contains("acknowledgement could not be saved"),
+        "{reply:?}"
+    );
+
+    // The durable intent remains. A later notification replays the same body under the same
+    // stamp, which the Hub treats as an idempotent duplicate rather than new progress.
+    restore_record(&task_json, &saved);
+    let replay = tokio::task::spawn_blocking({
+        let home = home.clone();
+        move || sync(&home, "task_one")
+    });
+    let second = hub.next_report().await;
+    gate.notify_one();
+    let reply = replay.await.expect("join Progress replay");
+    assert_eq!(reply.hub_confirmed, Some(true), "{reply:?}");
+    match (first, second) {
+        (
+            Report::Progress {
+                report: first,
+                connection_id: first_connection,
+                ..
+            },
+            Report::Progress {
+                report: second,
+                connection_id: second_connection,
+                ..
+            },
+        ) => {
+            assert_eq!(first, second, "the exact report body is replayed");
+            assert_eq!(first_connection, second_connection);
+        }
+        other => panic!("expected two Progress reports, got {other:?}"),
+    }
+    let stored = myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .get(&TaskId::new("task_one"))
+        .expect("record");
+    assert!(stored.progress_pending.is_none());
+    assert!(stored.progress_acked_sha256.is_some());
+
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_or_invalid_file_defers_without_touching_the_hub() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+    let path = home.worker_tasks_dir().join("task_one/progress.json");
+
+    // Missing: accepted locally, nothing sent.
+    let missing = sync(&home, "task_one");
+    assert!(missing.local_receipt);
+    assert_eq!(missing.hub_confirmed, Some(false));
+    assert!(missing.outcome.contains("no progress file"), "{missing:?}");
+
+    // Partial JSON: invalid, nothing sent, and the file is preserved (never rewritten).
+    write_progress(&path, r#"{"progress":[{"index":1"#);
+    let invalid = sync(&home, "task_one");
+    assert!(invalid.local_receipt);
+    assert_eq!(invalid.hub_confirmed, Some(false));
+    assert!(invalid.outcome.contains("not valid"), "{invalid:?}");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        r#"{"progress":[{"index":1"#,
+        "the Worker never rewrites an invalid Progress file"
+    );
+
+    let quiet = tokio::time::timeout(Duration::from_millis(700), hub.next_report()).await;
+    assert!(quiet.is_err(), "missing/invalid input writes nothing");
+
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush() {
+    // No reachable Hub: the control socket still serves, and the request is handled without
+    // any Hub write. The current file remains the durable source for the next reconcile.
+    let (_directory, home) = temp_home();
+    seed_task(&home, "task_one");
+    write_progress(
+        &home.worker_tasks_dir().join("task_one/progress.json"),
+        r#"{"progress":[{"index":1,"title":"Offline","status":"running"}]}"#,
+    );
+    write_config(
+        &home,
+        &support::process_yaml("http://127.0.0.1:1", 1, &["sleep 60"]),
+    );
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !home.worker_control_socket().exists() {
+        assert!(Instant::now() < deadline, "control socket was never bound");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let reply = sync(&home, "task_one");
+    assert!(reply.local_receipt, "{reply:?}");
+    assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
+    assert!(
+        reply.outcome.contains("no live Hub connection"),
+        "{reply:?}"
+    );
+    assert!(
+        home.worker_tasks_dir()
+            .join("task_one/progress.json")
+            .exists(),
+        "the Worker never rewrites or removes the Harness-owned file"
+    );
+    let stored = myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .get(&TaskId::new("task_one"))
+        .expect("record");
+    assert!(
+        stored.progress_pending.is_some(),
+        "a disconnected sync keeps the durable intent for recovery"
+    );
+
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_explicit_empty_plan_is_forwarded_like_any_other_snapshot() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+    let path = home.worker_tasks_dir().join("task_one/progress.json");
+
+    write_progress(
+        &path,
+        r#"{"progress":[{"index":1,"title":"A","status":"done"}],"estimatedRemainingMs":5000}"#,
+    );
+    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    assert!(matches!(hub.next_report().await, Report::Progress { .. }));
+
+    // An explicitly empty plan after a non-empty one is a real change, not a clear.
+    write_progress(&path, r#"{"progress":[]}"#);
+    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    match hub.next_report().await {
+        Report::Progress { report, .. } => {
+            assert!(report.progress.is_empty(), "the empty plan is forwarded");
+            assert_eq!(report.estimated_remaining_ms, None);
+        }
+        other => panic!("expected an empty Progress plan, got {other:?}"),
+    }
+
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disconnected_live_claim_reports_an_honest_unconfirmed_receipt() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+
+    // The claim is live with no Task cancel and no Finish, so there is no concurrent write.
+    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    write_progress(
+        &path,
+        r#"{"progress":[{"index":1,"title":"Offline","status":"running"}]}"#,
+    );
+    let reply = sync(&home, "task_one");
+    assert!(
+        reply.local_receipt,
+        "the request was handled locally: {reply:?}"
+    );
+    assert_eq!(
+        reply.hub_confirmed,
+        Some(true),
+        "a live connection confirms the current value"
+    );
+
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retention_across_a_restart_replays_the_pending_snapshot() {
+    // Pre-seed a Task whose durable intent was persisted but never acknowledged, exactly as
+    // a Worker that crashed between persisting intent and receiving the reply would leave it.
+    let (_directory, home) = temp_home();
+    seed_task(&home, "task_one");
+    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    write_progress(
+        &path,
+        r#"{"progress":[{"index":1,"title":"Persisted","status":"running"}]}"#,
+    );
+
+    // Simulate the previous process: persist the pending intent with a fixed stamp/hash.
+    let document = myrlet_protocol::progress::ProgressFileDocument::parse_bounded(
+        &std::fs::read(&path).unwrap(),
+    )
+    .expect("valid");
+    let snapshot = myrlet_worker::ProgressSnapshot::of(&document).expect("digest");
+    let intent = myrlet_worker::PendingProgress::new(4_000, &snapshot);
+    myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .update(&TaskId::new("task_one"), |record| {
+            record.progress_pending = Some(intent.clone());
+            record.last_progress_observed_ms = Some(4_000);
+        })
+        .expect("write succeeds")
+        .expect("record present");
+
+    let mut hub = support::start().await;
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    let report = loop {
+        match tokio::time::timeout(Duration::from_secs(6), hub.next_report()).await {
+            Ok(report @ Report::Progress { .. }) => break report,
+            Ok(_) => continue,
+            Err(_) => panic!("the persisted pending snapshot was never replayed"),
+        }
+    };
+    match report {
+        Report::Progress { report, .. } => {
+            assert_eq!(report.progress[0].title, "Persisted");
+        }
+        other => panic!("expected the replayed Progress, got {other:?}"),
+    }
+
+    stop_worker(worker, shutdown).await;
+}

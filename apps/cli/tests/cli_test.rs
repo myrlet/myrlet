@@ -259,6 +259,12 @@ fn task(status: &str, claim: Value) -> Value {
         "resultMarkdown":"# Findings\n\n- one","resultRecordedAtMs":45,
         "resultSha256":"abc123",
         "harnessSummary":"wrapped up",
+        "progress":[
+            {"index":1,"title":"Build Worker","status":"done","startedAtMs":1000,"endedAtMs":4000},
+            {"index":2,"title":"Run tests","status":"running","detail":"Checking reconnect",
+             "startedAtMs":4000,"estimatedEndAtMs":12000},
+            {"index":3,"title":"Review results","status":"pending"}
+        ],
         "activityCount":3,
         "run":{
             "executorKind":"claude","model":"claude-sonnet","sessionId":"sess_1",
@@ -310,7 +316,8 @@ fn task_list() -> Value {
             "title":"Verify the build","status":"held","createdAtMs":10,
             "updatedAtMs":20,"finishedAtMs":null,
             "claimedWorkerId":null,"slotId":null,"executorKind":null,
-            "progress":null,"activityCount":2,
+            "progressSummary":{"resolvedSteps":1,"totalSteps":3,"percentage":33,
+                               "estimatedRemainingMs":15000},"activityCount":2,
             "subtree":{"total":1,"held":1,"queued":0,"dispatched":0,"finished":0,"cancelled":0}
         }],
         "totalTasks":1,"truncated":false,"eventCursor":41
@@ -449,6 +456,16 @@ async fn submit_show_and_update() {
     assert!(human.contains("Result:"), "{human}");
     assert!(human.contains("  # Findings"), "{human}");
     assert!(human.contains("HarnessSummary: wrapped up"), "{human}");
+    assert!(human.contains("Progress:"), "{human}");
+    // Steps keep their own status, index order, and reported times.
+    assert!(human.contains("  1 Build Worker [done]"), "{human}");
+    assert!(human.contains("  2 Run tests [running]"), "{human}");
+    assert!(human.contains("  3 Review results [pending]"), "{human}");
+    assert!(human.contains("detail: Checking reconnect"), "{human}");
+    assert!(
+        human.contains("StartedAtMs: 4000  EndedAtMs: none  EstimatedEndAtMs: 12000"),
+        "{human}"
+    );
     assert!(human.contains("ActivityCount: 3"), "{human}");
     assert!(human.contains("Run:"), "{human}");
     assert!(human.contains("  Model: claude-sonnet"), "{human}");
@@ -459,6 +476,8 @@ async fn submit_show_and_update() {
     assert_eq!(show["task"]["slotId"], "slot-1");
     assert_eq!(show["task"]["executorKind"], "claude");
     assert_eq!(show["task"]["harnessSummary"], "wrapped up");
+    assert_eq!(show["task"]["progress"][1]["status"], "running");
+    assert_eq!(show["task"]["progress"][1]["estimatedEndAtMs"], 12000);
     assert_eq!(show["task"]["activityCount"], 3);
     assert_eq!(show["task"]["run"]["executorKind"], "claude");
     assert_eq!(show["task"]["resultSha256"], "abc123");
@@ -840,6 +859,10 @@ async fn list_import_workers_show_and_events_watch() {
     let (list, _) = ok(&["tasks", "list", "--json"], &url).await;
     let list: Value = serde_json::from_str(&list).unwrap();
     assert_eq!(list["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(list["tasks"][0]["progressSummary"]["resolvedSteps"], 1);
+    // The human list states the reported counts and estimate, never a prediction.
+    let (list, _) = ok(&["tasks", "list"], &url).await;
+    assert!(list.contains("steps 1/3 33% eta 15000ms"), "{list}");
 
     let file = temp_json("bundle", r#"{"tasks":[{"title":"A","prompt":"P"}]}"#);
     let (bundle_out, _) = ok(
@@ -1033,6 +1056,7 @@ async fn capabilities_list_add_and_remove() {
 async fn execution_local_commands_require_a_worker_socket() {
     let url = "http://127.0.0.1:1";
     for args in [
+        vec!["progress", "sync", "task_01"],
         vec!["result", "check", "task_01"],
         vec!["result", "sync", "task_01"],
         vec!["result", "status", "task_01"],
@@ -1087,6 +1111,136 @@ fn worker_home(credential: &str) -> String {
     std::fs::write(&path, document).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     home.to_string_lossy().into_owned()
+}
+
+/// Serve exactly one control-socket request and answer with `reply`.
+///
+/// Returns the request line the CLI wrote, read without a Hub call, so a test can
+/// assert the local wire shape the Worker decodes.
+fn serve_one_local_request(
+    home: &str,
+    reply: Value,
+) -> (std::thread::JoinHandle<String>, std::path::PathBuf) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    let path = std::path::Path::new(home).join("worker/control.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let request_path = path.clone();
+    let handle = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let mut writer = stream;
+        writer.write_all(format!("{reply}\n").as_bytes()).unwrap();
+        line.trim().to_string()
+    });
+    (handle, request_path)
+}
+
+/// Write a minimal paired Worker home under a short private temp path.
+///
+/// A Unix socket path must stay under `SUN_LEN` (~104 bytes), so this home is
+/// deliberately short rather than reusing `worker_home`.
+fn short_worker_home() -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let home = std::path::Path::new("/tmp").join(format!("mrl-{}", uuid::Uuid::new_v4().simple()));
+    let worker_dir = home.join("worker");
+    std::fs::create_dir_all(&worker_dir).unwrap();
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&worker_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = worker_dir.join("credentials.json");
+    std::fs::write(
+        &path,
+        json!({
+            "hubId": "hub_test",
+            "workerId": "wkr_000000000000",
+            "credential": "worker-bearer",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    home.to_string_lossy().into_owned()
+}
+
+#[tokio::test]
+async fn progress_sync_uses_only_the_local_control_socket() {
+    let home = short_worker_home();
+    let (server, _socket) = serve_one_local_request(
+        &home,
+        json!({
+            "operation": "progress.sync",
+            "taskId": "task_01",
+            "localReceipt": true,
+            "hubConfirmed": true,
+            "outcome": "the Hub holds the current progress",
+        }),
+    );
+
+    // A Hub URL that cannot answer proves the command never reaches the Hub.
+    let (code, out, err) = run_with_home(
+        &["--json", "progress", "sync", "task_01"],
+        "http://127.0.0.1:1",
+        Some("admin-token"),
+        &home,
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let request = server.join().unwrap();
+    let request: Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(request["operation"], "progress_sync");
+    assert_eq!(request["taskId"], "task_01");
+    // The CLI supplies neither a path nor a report body.
+    assert_eq!(request.as_object().map(serde_json::Map::len), Some(2));
+
+    let reply: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(reply["operation"], "progress.sync");
+    assert_eq!(reply["localReceipt"], true);
+    assert_eq!(reply["hubConfirmed"], true);
+
+    // The human rendering names the operation, the Task, and both observations.
+    let home = short_worker_home();
+    let (server, _socket) = serve_one_local_request(
+        &home,
+        json!({
+            "operation": "progress.sync",
+            "taskId": "task_01",
+            "localReceipt": true,
+            "hubConfirmed": false,
+            "outcome": "valid report; delivery pending",
+        }),
+    );
+    let (code, out, err) = run_with_home(
+        &["progress", "sync", "task_01"],
+        "http://127.0.0.1:1",
+        None,
+        &home,
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    server.join().unwrap();
+    assert!(out.contains("Operation: progress.sync"), "{out}");
+    assert!(out.contains("HubConfirmed: false"), "{out}");
+    assert!(
+        out.contains("Outcome: valid report; delivery pending"),
+        "{out}"
+    );
+}
+
+#[tokio::test]
+async fn progress_sync_rejects_an_unknown_shape_without_a_worker() {
+    let url = "http://127.0.0.1:1";
+    // A missing Task ID, an unknown operation, and extra arguments are usage errors.
+    for args in [
+        vec!["progress", "sync"],
+        vec!["progress", "pull", "task_01"],
+        vec!["progress", "sync", "task_01", "extra"],
+    ] {
+        let (code, _, err) = run(&args, Some(url), Some("admin-token")).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+    }
 }
 
 #[tokio::test]

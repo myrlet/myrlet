@@ -1,13 +1,17 @@
-//! Progress and Finish reporting: latest-value Progress and outcome-free finish.
+//! Progress and Finish reporting: latest-value step snapshots and outcome-free finish.
 //!
 //! Every report is bound to the Task's claim: only the Worker that claimed the Task may
-//! write it, and a stale report never moves a stored value backwards.
+//! write it, and a stale report never moves a stored value backwards. The Hub stores one
+//! latest report per Task as the canonical `ProgressFileDocument` JSON — steps plus the
+//! nullable Harness estimate from the same write — and derives every read projection from
+//! it. Storing the canonical document keeps the protocol's `u64` estimate exact instead of
+//! narrowing it through a signed SQLite integer. There is no Progress history.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use myrlet_protocol::{
-    FinishReceipt, FinishReportRequest, HubEventEnvelope, ProgressReceipt, ProgressReportRequest,
-    ProgressView, TaskId, TaskStatus, WorkerId,
+    FinishReceipt, FinishReportRequest, HubEventEnvelope, ProgressFileDocument, ProgressReceipt,
+    ProgressReportRequest, ProgressStep, ProgressSummary, TaskId, TaskStatus, WorkerId,
 };
 
 use crate::error::StoreError;
@@ -17,36 +21,66 @@ use crate::tasks::{self, status_str, EVENT_TASK_FINISHED};
 
 const EVENT_PROGRESS: &str = "task.progress";
 
-/// The Task's latest accepted Progress, when one exists.
-pub fn progress_view(
+/// The write-side columns of the latest Progress row: stamps only, no report body.
+struct ProgressMeta {
+    observed_at_ms: i64,
+    first_accepted_at_ms: i64,
+    received_at_ms: i64,
+}
+
+/// The Task's latest accepted steps in index order, when a report was accepted.
+///
+/// `None` means no report was ever accepted; `Some([])` is an explicitly empty plan.
+pub fn progress_steps(
     conn: &Connection,
     task_id: &TaskId,
-) -> Result<Option<ProgressView>, StoreError> {
-    let row = conn
+) -> Result<Option<Vec<ProgressStep>>, StoreError> {
+    Ok(load_document(conn, task_id)?.map(|document| document.progress))
+}
+
+/// Derived counts and the reported estimate for Task lists and the Snapshot.
+pub fn progress_summary(
+    conn: &Connection,
+    task_id: &TaskId,
+) -> Result<Option<ProgressSummary>, StoreError> {
+    Ok(load_document(conn, task_id)?.map(|document| document.summary()))
+}
+
+/// The stored canonical document, already normalized and ordered at write time.
+fn load_document(
+    conn: &Connection,
+    task_id: &TaskId,
+) -> Result<Option<ProgressFileDocument>, StoreError> {
+    let raw = conn
         .query_row(
-            "SELECT text, observed_at_ms, received_at_ms, first_accepted_at_ms \
+            "SELECT document_json FROM task_progress WHERE task_id = ?1",
+            params![task_id.as_str()],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    match raw {
+        Some(document_json) => Ok(Some(serde_json::from_str(&document_json)?)),
+        None => Ok(None),
+    }
+}
+
+/// The stored stamps needed to order one write against the latest accepted report.
+fn load_meta(conn: &Connection, task_id: &TaskId) -> Result<Option<ProgressMeta>, StoreError> {
+    let raw = conn
+        .query_row(
+            "SELECT observed_at_ms, first_accepted_at_ms, received_at_ms \
              FROM task_progress WHERE task_id = ?1",
             params![task_id.as_str()],
             |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                ))
+                Ok(ProgressMeta {
+                    observed_at_ms: row.get(0)?,
+                    first_accepted_at_ms: row.get(1)?,
+                    received_at_ms: row.get(2)?,
+                })
             },
         )
         .optional()?;
-    let Some((text, observed_at_ms, received_at_ms, first_received_at_ms)) = row else {
-        return Ok(None);
-    };
-    Ok(Some(ProgressView {
-        task_id: task_id.clone(),
-        text,
-        observed_at_ms,
-        received_at_ms,
-        first_received_at_ms,
-    }))
+    Ok(raw)
 }
 
 /// Store one bounded latest-value Progress; never changes Task status, even after cancel.
@@ -60,31 +94,29 @@ pub fn record_progress(
     request
         .validate()
         .map_err(|source| StoreError::invalid(source.to_string()))?;
+    // One canonical encoding of the whole document (steps plus estimate) is stored
+    // verbatim, so no field is re-serialized for comparison and the `u64` estimate stays
+    // exact. It is also the value the canonical-size bound was checked against.
+    let document_json = String::from_utf8(
+        request
+            .report
+            .canonical_bytes()
+            .map_err(|source| StoreError::invalid(source.to_string()))?,
+    )
+    .map_err(|_| StoreError::invalid("progress report is not valid UTF-8"))?;
     let tx = conn.transaction()?;
     claimed_task(&tx, worker_id, task_id)?;
-    let existing = tx
-        .query_row(
-            "SELECT observed_at_ms, first_accepted_at_ms, received_at_ms \
-             FROM task_progress WHERE task_id = ?1",
-            params![task_id.as_str()],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            },
-        )
-        .optional()?;
+    // Ordering needs only the stamps; the stored document is never re-read or re-encoded.
+    let existing = load_meta(&tx, task_id)?;
 
     let receipt = match existing {
         None => {
             tx.execute(
-                "INSERT INTO task_progress (task_id, text, observed_at_ms, \
+                "INSERT INTO task_progress (task_id, document_json, observed_at_ms, \
                  first_accepted_at_ms, received_at_ms) VALUES (?1, ?2, ?3, ?4, ?4)",
                 params![
                     task_id.as_str(),
-                    request.text,
+                    document_json,
                     request.observed_at_ms,
                     now_ms
                 ],
@@ -97,26 +129,30 @@ pub fn record_progress(
                 duplicate: false,
             }
         }
-        Some((observed_at_ms, first_accepted_at_ms, received_at_ms)) => {
-            if request.observed_at_ms < observed_at_ms {
+        Some(row) => {
+            // Only the stamp decides convergence: equal is an idempotent duplicate and an
+            // older one is fenced out. A newer stamp is persisted even when its content
+            // matches, advancing the watermark so a delayed lower stamp cannot slip in.
+            // The Worker, not the Hub, suppresses unchanged content.
+            if request.observed_at_ms < row.observed_at_ms {
                 return Err(StoreError::StaleWrite);
             }
-            if request.observed_at_ms == observed_at_ms {
+            if request.observed_at_ms == row.observed_at_ms {
                 return Ok((
                     ProgressReceipt {
                         task_id: task_id.clone(),
-                        accepted_at_ms: received_at_ms,
-                        first_accepted_at_ms,
+                        accepted_at_ms: row.received_at_ms,
+                        first_accepted_at_ms: row.first_accepted_at_ms,
                         duplicate: true,
                     },
                     None,
                 ));
             }
             tx.execute(
-                "UPDATE task_progress SET text = ?1, observed_at_ms = ?2, received_at_ms = ?3 \
-                 WHERE task_id = ?4",
+                "UPDATE task_progress SET document_json = ?1, observed_at_ms = ?2, \
+                 received_at_ms = ?3 WHERE task_id = ?4",
                 params![
-                    request.text,
+                    document_json,
                     request.observed_at_ms,
                     now_ms,
                     task_id.as_str()
@@ -126,7 +162,7 @@ pub fn record_progress(
             ProgressReceipt {
                 task_id: task_id.clone(),
                 accepted_at_ms: now_ms,
-                first_accepted_at_ms,
+                first_accepted_at_ms: row.first_accepted_at_ms,
                 duplicate: false,
             }
         }

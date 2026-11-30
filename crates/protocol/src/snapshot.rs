@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::id::{SlotId, TaskId, WorkerId};
 use crate::inventory::ExecutorKind;
 use crate::inventory::WorkerInventory;
-use crate::progress::ProgressView;
+use crate::progress::ProgressSummary;
 use crate::task::{BlockingDependency, SubtreeCounts, TaskStatus};
 use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
@@ -75,8 +75,8 @@ pub struct SnapshotTaskSummary {
     pub claimed_worker_id: Option<WorkerId>,
     pub slot_id: Option<SlotId>,
     pub executor_kind: Option<ExecutorKind>,
-    /// Latest accepted Progress, when one exists.
-    pub progress: Option<ProgressView>,
+    /// Derived Progress counts from the latest accepted report; `null` before any report.
+    pub progress_summary: Option<ProgressSummary>,
     /// Number of stored Activity items; the Snapshot never carries item bodies or Summary.
     #[serde(default)]
     pub activity_count: u64,
@@ -188,7 +188,7 @@ mod tests {
             claimed_worker_id: Some(WorkerId::new("wkr_000000000000")),
             slot_id: Some(SlotId::new("slot-1")),
             executor_kind: Some(ExecutorKind::Claude),
-            progress: None,
+            progress_summary: None,
             activity_count: 3,
             subtree: SubtreeCounts::default(),
         };

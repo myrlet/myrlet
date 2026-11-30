@@ -13,7 +13,8 @@ use crate::CliError;
 /// Whether a command is execution-local (Worker control socket only, no Hub credential).
 pub(super) fn local_only(command: &Command) -> Option<&str> {
     match command {
-        Command::Done { task_id }
+        Command::ProgressSync { task_id }
+        | Command::Done { task_id }
         | Command::ResultCheck { task_id }
         | Command::ResultSync { task_id }
         | Command::ResultStatus { task_id } => Some(task_id),
@@ -52,6 +53,7 @@ fn to_local(command: Command) -> LocalCommand {
         .expect("only local commands reach the control socket")
         .to_string();
     match command {
+        Command::ProgressSync { .. } => LocalCommand::ProgressSync { task_id },
         Command::Done { .. } => LocalCommand::Done { task_id },
         Command::ResultCheck { .. } => LocalCommand::ResultCheck { task_id },
         Command::ResultSync { .. } => LocalCommand::ResultSync { task_id },

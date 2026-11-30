@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
     rename_all_fields = "camelCase"
 )]
 pub enum LocalCommand {
+    /// The Harness globally rewrote its Progress file: request one reconciliation.
+    ProgressSync { task_id: String },
     /// The Harness finished its own work: request Result reconciliation, never termination.
     Done { task_id: String },
     /// Advisory Markdown/format feedback; never blocks sync or Finish.
@@ -33,7 +35,8 @@ impl LocalCommand {
     /// The Task this operation is scoped to.
     pub fn task_id(&self) -> &str {
         match self {
-            Self::Done { task_id }
+            Self::ProgressSync { task_id }
+            | Self::Done { task_id }
             | Self::ResultCheck { task_id }
             | Self::ResultSync { task_id }
             | Self::ResultStatus { task_id } => task_id,
@@ -43,6 +46,7 @@ impl LocalCommand {
     /// Stable operation label used in replies and `--json` output.
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::ProgressSync { .. } => "progress.sync",
             Self::Done { .. } => "done",
             Self::ResultCheck { .. } => "result.check",
             Self::ResultSync { .. } => "result.sync",
@@ -176,10 +180,22 @@ mod tests {
             .expect("task-scoped request");
         assert_eq!(command.task_id(), "task_1");
         assert_eq!(command.kind(), "done");
-        for operation in ["result_check", "result_sync", "result_status"] {
+        for operation in [
+            "progress_sync",
+            "result_check",
+            "result_sync",
+            "result_status",
+        ] {
             let raw = format!(r#"{{"operation":"{operation}","taskId":"task_1"}}"#);
-            assert_eq!(parse_request(&raw).unwrap().task_id(), "task_1");
+            let command = parse_request(&raw).unwrap();
+            assert_eq!(command.task_id(), "task_1");
         }
+        assert_eq!(
+            parse_request(r#"{"operation":"progress_sync","taskId":"task_1"}"#)
+                .unwrap()
+                .kind(),
+            "progress.sync"
+        );
         assert_eq!(
             serde_json::to_value(LocalCommand::Done {
                 task_id: "task_1".into()

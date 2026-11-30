@@ -5,7 +5,7 @@
 
 #![allow(dead_code)]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,9 +21,10 @@ use myrlet_protocol::activity::{
     ActivityItem, ActivityUploadReceipt, ActivityUploadRequest, RunRecord,
 };
 use myrlet_protocol::{
-    ClaimTaskRequest, ClaimTaskResponse, FinishReceipt, FinishReportRequest, ProgressReceipt,
-    ProgressReportRequest, ResultReceipt, ResultReportRequest, SlotId, TaskId, TaskRecord,
-    TaskStatus, WorkerId, WorkerResultView, CONNECTION_ID_HEADER, WORKER_PROTOCOL_VERSION,
+    ClaimTaskRequest, ClaimTaskResponse, FinishReceipt, FinishReportRequest, ProgressFileDocument,
+    ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, SlotId, TaskId,
+    TaskRecord, TaskStatus, WorkerId, WorkerResultView, CONNECTION_ID_HEADER,
+    WORKER_PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -44,7 +45,7 @@ pub enum Report {
     Progress {
         task_id: String,
         connection_id: Option<String>,
-        text: String,
+        report: ProgressFileDocument,
     },
     Finish {
         task_id: String,
@@ -83,6 +84,8 @@ struct HubState {
     result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
     /// The first gated Result write has already consumed the gate.
     result_gate_used: Arc<AtomicBool>,
+    /// Hold a successful Progress response after its report has been observed.
+    progress_gate: Option<Arc<tokio::sync::Notify>>,
     /// Truncate the first claim acknowledgement after committing the Task.
     lose_first_claim_reply: Arc<Mutex<bool>>,
     /// The committed Task, replayed to the owning Worker on a repeated claim.
@@ -96,6 +99,8 @@ struct HubState {
     finish_fails: bool,
     /// The Executor kind the Hub resolves for a claim.
     executor_kind: myrlet_protocol::inventory::ExecutorKind,
+    /// Return a server error for the first N Progress writes (a lost acknowledgement).
+    progress_failures: Arc<AtomicUsize>,
 }
 
 /// A running stub Hub with channels for observing and driving one Worker.
@@ -269,15 +274,36 @@ pub async fn start_with_claude_executor() -> StubHub {
     .await
 }
 
+/// Start a stub Hub whose first `count` Progress writes answer with a server error while
+/// still observing the request, as if the acknowledgement were lost after storage.
+pub async fn start_with_lost_progress_ack(count: usize) -> StubHub {
+    launch(Options {
+        progress_failures: count,
+        ..Options::default()
+    })
+    .await
+}
+
+/// Observe the Progress report, then hold its successful response until released.
+pub async fn start_with_progress_gate(gate: Arc<tokio::sync::Notify>) -> StubHub {
+    launch(Options {
+        progress_gate: Some(gate),
+        ..Options::default()
+    })
+    .await
+}
+
 #[derive(Default)]
 struct Options {
     stale_first_connection: bool,
     result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
+    progress_gate: Option<Arc<tokio::sync::Notify>>,
     lose_first_claim_reply: bool,
     claim_gate: Option<Arc<tokio::sync::Notify>>,
     claim_refused: bool,
     finish_fails: bool,
     executor_kind: Option<myrlet_protocol::inventory::ExecutorKind>,
+    progress_failures: usize,
 }
 
 async fn launch(options: Options) -> StubHub {
@@ -295,6 +321,7 @@ async fn launch(options: Options) -> StubHub {
         current_connection: Arc::clone(&current_connection),
         result_gate: options.result_gate,
         result_gate_used: Arc::new(AtomicBool::new(false)),
+        progress_gate: options.progress_gate,
         lose_first_claim_reply: Arc::new(Mutex::new(options.lose_first_claim_reply)),
         committed: Arc::default(),
         claim_gate: options.claim_gate.clone(),
@@ -304,6 +331,7 @@ async fn launch(options: Options) -> StubHub {
         executor_kind: options
             .executor_kind
             .unwrap_or(myrlet_protocol::inventory::ExecutorKind::Process),
+        progress_failures: Arc::new(AtomicUsize::new(options.progress_failures)),
     };
     let router = Router::new()
         .route("/v1/workers/connect", get(ws_handler))
@@ -431,8 +459,24 @@ async fn progress(
     let _ = state.reports.send(Report::Progress {
         task_id,
         connection_id: connection_of(&headers),
-        text: body.text,
+        report: body.report,
     });
+    if let Some(gate) = &state.progress_gate {
+        gate.notified().await;
+    }
+    // Observe before failing, so the test sees the attempt and a replay can recover it.
+    if state
+        .progress_failures
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
+            remaining.checked_sub(1)
+        })
+        .is_ok()
+    {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "Unavailable", "message": "progress ack lost" })),
+        );
+    }
     (
         StatusCode::OK,
         Json(serde_json::to_value(receipt).expect("progress receipt json")),
@@ -659,9 +703,34 @@ fn stub_task(
         result_sha256: None,
         result_recorded_at_ms: None,
         harness_summary: None,
+        progress: None,
         activity_count: 0,
         run: None,
         subtree: Default::default(),
+    }
+}
+
+/// A one-step Progress report at a fixed stamp, for direct reporter assertions.
+pub fn progress_report(
+    observed_at_ms: i64,
+    index: u32,
+    title: &str,
+    estimated_remaining_ms: Option<u64>,
+) -> ProgressReportRequest {
+    ProgressReportRequest {
+        observed_at_ms,
+        report: ProgressFileDocument {
+            progress: vec![myrlet_protocol::ProgressStep {
+                index,
+                title: title.to_owned(),
+                status: myrlet_protocol::progress::StepStatus::Running,
+                detail: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                estimated_end_at_ms: None,
+            }],
+            estimated_remaining_ms,
+        },
     }
 }
 

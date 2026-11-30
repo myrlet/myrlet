@@ -78,7 +78,7 @@ function summary(task: TaskRecord): SnapshotTaskSummary {
     slotId: task.slotId,
     executorKind: task.executorKind,
     cancelState: task.cancelState,
-    progress: task.progress,
+    progressSummary: null,
     activityCount: task.activityCount,
     subtree: task.subtree,
   };

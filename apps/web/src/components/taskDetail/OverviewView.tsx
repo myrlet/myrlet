@@ -1,8 +1,8 @@
 /**
  * Overview tab: the current facts about the Task that do not need the tree
  * read — state, owner, claim, category, the latest Result (or, when there is
- * none, the Harness Summary), the latest Harness Progress, prompt, routing
- * constraints, tags, and timestamps.
+ * none, the Harness Summary), the latest Harness Progress steps, prompt,
+ * routing constraints, tags, and timestamps.
  *
  * A Result always wins over the Summary; the Summary is never presented as a
  * Result or a verdict.
@@ -14,9 +14,10 @@ import { Copy } from "lucide-react";
 import type { TaskRecord } from "../../api/types";
 import {
   EXECUTOR_KIND_LABELS,
-  formatRelativeTime,
-  formatTimestamp,
+  STEP_STATUS_LABELS,
+  formatCount,
 } from "../../format";
+import { stepCounts } from "../../model/progress";
 import { ResultPreview } from "../ResultPreview";
 import { TaskStatusBadge } from "../StatusBadge";
 import { IdValue, MetaCell, TimestampValue } from "./fields";
@@ -40,6 +41,7 @@ export function OverviewView({
   const routing = definition.routing;
   const requiredCapabilities = routing.requiredCapabilities ?? [];
   const progress = task.progress;
+  const counts = progress === null ? null : stepCounts(progress);
   const hasResult = task.resultMarkdown !== null;
 
   const routingChips: readonly { key: string; label: string; value: string }[] = [
@@ -119,14 +121,28 @@ export function OverviewView({
             <span className="overview-progress-kicker">LATEST PROGRESS</span>
             <span className="overview-progress-provider">Harness report</span>
             <span className="header-spacer" />
-            <span
-              className="overview-progress-age tabular"
-              title={`Received ${formatTimestamp(progress.receivedAtMs)}`}
-            >
-              {formatRelativeTime(progress.receivedAtMs)}
+            <span className="overview-progress-age tabular">
+              {counts === null
+                ? null
+                : `${formatCount(counts.resolvedSteps)}/${formatCount(counts.totalSteps)}`}
+              {counts?.percentage == null ? null : ` · ${counts.percentage}%`}
             </span>
           </div>
-          <p className="overview-progress-text">{progress.text}</p>
+          {progress.length === 0 ? (
+            <p className="overview-progress-text">The Harness reported an empty plan.</p>
+          ) : (
+            <ul className="overview-progress-steps">
+              {progress.map((step) => (
+                <li key={step.index} data-status={step.status}>
+                  <span className="overview-progress-step-index tabular">{step.index}</span>
+                  <span className="overview-progress-step-title">{step.title}</span>
+                  <span className="overview-progress-step-status">
+                    {STEP_STATUS_LABELS[step.status]}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 

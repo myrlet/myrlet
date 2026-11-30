@@ -11,6 +11,7 @@ import { ChevronDown, Laptop } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
+import { formatProgressCounts } from "../../format";
 import { WorkerStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, HarnessLabel, harnessName } from "./WorkerInventory";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
@@ -63,7 +64,7 @@ export function WorkerSummary({
   const labels = [...new Set([...workerCapabilities(worker), ...worker.unknownCapabilities])].sort();
   const isUnknown = (name: string): boolean => worker.unknownCapabilities.includes(name);
   const running = online
-    ? assignments.filter((task) => task.progress?.firstReceivedAtMs != null).length
+    ? assignments.filter((task) => task.progressSummary != null).length
     : 0;
   const assigned = online ? assignments.length - running : 0;
   const canClaim = online && !worker.revoked;
@@ -115,7 +116,7 @@ export function WorkerSummary({
     const events = new Map(
       assignments.flatMap((task) =>
         task.slotId !== null
-          ? ([[task.slotId, `${task.id}:${task.executorKind}:${Boolean(task.progress)}`] as const])
+          ? ([[task.slotId, `${task.id}:${task.executorKind}:${Boolean(task.progressSummary)}`] as const])
           : [],
       ),
     );
@@ -251,7 +252,7 @@ export function WorkerSummary({
                   const task = bySlot.get(slotId)!;
                   const activity = !online
                     ? "last-reported"
-                    : task.progress?.firstReceivedAtMs != null
+                    : task.progressSummary != null
                       ? "running"
                       : "assigned";
                   const activityText =
@@ -287,7 +288,11 @@ export function WorkerSummary({
                               <span aria-hidden="true">·</span>
                             </>
                           )}
-                          <span>{task.progress?.text ?? task.category}</span>
+                          <span>
+                            {task.progressSummary
+                              ? formatProgressCounts(task.progressSummary)
+                              : task.category}
+                          </span>
                         </span>
                       </div>
                     </li>

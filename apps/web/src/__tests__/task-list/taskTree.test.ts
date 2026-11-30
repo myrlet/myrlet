@@ -30,7 +30,7 @@ function summary(
     slotId: null,
     executorKind: null,
     cancelState: null,
-    progress: null,
+    progressSummary: null,
     activityCount: 0,
     subtree: { total: 1, held: 1, queued: 0, dispatched: 0, finished: 0, cancelled: 0 },
     ...overrides,

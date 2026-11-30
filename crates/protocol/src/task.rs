@@ -7,6 +7,7 @@
 use crate::activity::RunRecord;
 use crate::id::{SlotId, TaskId, WorkerId};
 use crate::inventory::ExecutorKind;
+use crate::progress::ProgressStep;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use thiserror::Error;
@@ -271,6 +272,9 @@ pub struct TaskRecord {
     pub result_recorded_at_ms: Option<i64>,
     /// Last assistant text captured from Harness output; never a Result or verdict.
     pub harness_summary: Option<String>,
+    /// Latest accepted Progress steps in index order; `null` before the first report,
+    /// `[]` for an explicitly empty plan. Never derived from the estimate alone.
+    pub progress: Option<Vec<ProgressStep>>,
     /// Number of stored Activity items; the Snapshot carries only this count.
     #[serde(default)]
     pub activity_count: u64,

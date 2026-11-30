@@ -120,7 +120,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
         .join("task_stale")
         .join("progress.json");
     let script = format!(
-        "mkdir -p {}; umask 077; printf '{{\"text\":\"first\"}}' > {}; sleep 30",
+        "mkdir -p {}; umask 077; printf '{{\"progress\":[{{\"index\":1,\"title\":\"first\",\"status\":\"running\"}}]}}' > {}; sleep 30",
         progress.parent().unwrap().display(),
         progress.display()
     );
@@ -169,8 +169,9 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
     assert!(
         matches!(
             &progress_report,
-            Report::Progress { connection_id, text, .. }
-                if connection_id.as_deref() == Some("conn_fresh") && text == "first"
+            Report::Progress { connection_id, report, .. }
+                if connection_id.as_deref() == Some("conn_fresh")
+                    && report.progress[0].title == "first"
         ),
         "the Progress retried under the fresh token: {progress_report:?}"
     );

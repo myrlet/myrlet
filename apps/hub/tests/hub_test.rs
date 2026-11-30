@@ -307,7 +307,11 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
         .claim_one(&mut socket, &credential, &connection, "flow")
         .await;
 
-    let progress = json!({ "observedAtMs": 1_000, "text": "started" });
+    let progress = json!({
+        "observedAtMs": 1_000,
+        "progress": [{ "index": 1, "title": "Run the build", "status": "running" }],
+        "estimatedRemainingMs": 30_000
+    });
     let path = format!("/v1/worker/tasks/{task_id}/progress");
     let reported = hub
         .post_worker(&path, &credential, &connection, &progress.to_string())
@@ -318,6 +322,8 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
     let task_path = format!("/v1/tasks/{task_id}");
     let detail = hub.get_admin(&task_path).await;
     assert_eq!(detail.1["task"]["status"], "dispatched");
+    assert_eq!(detail.1["task"]["progress"][0]["title"], "Run the build");
+    assert_eq!(detail.1["task"]["progress"][0]["status"], "running");
     let summary = hub.get_admin("/v1/tasks").await;
     let listed = summary.1["tasks"]
         .as_array()
@@ -325,7 +331,14 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
         .iter()
         .find(|task| task["id"] == task_id.as_str())
         .expect("the task summary");
-    assert_eq!(listed["progress"]["text"], "started");
+    assert_eq!(listed["progressSummary"]["resolvedSteps"], 0);
+    assert_eq!(listed["progressSummary"]["totalSteps"], 1);
+    assert_eq!(listed["progressSummary"]["percentage"], 0);
+    assert_eq!(listed["progressSummary"]["estimatedRemainingMs"], 30_000);
+    assert!(
+        listed.get("progress").is_none(),
+        "a list summary carries only progressSummary"
+    );
 
     let finished = hub
         .post_worker(
@@ -338,6 +351,52 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
     assert_eq!(finished.0, 200, "{}", finished.1);
     assert_eq!(finished.1["taskStatus"], "finished");
     assert_eq!(finished.1["changed"], true);
+}
+
+#[tokio::test]
+async fn a_newer_progress_stamp_is_stored_even_when_the_report_is_unchanged() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "watermark")
+        .await;
+    let path = format!("/v1/worker/tasks/{task_id}/progress");
+
+    // The same report at 10 and then at 30. The Hub check is the stamp alone: equal is a
+    // duplicate, older is stale, newer is accepted — the Worker filters unchanged content.
+    let report = |observed: i64| {
+        json!({
+            "observedAtMs": observed,
+            "progress": [{ "index": 1, "title": "Same", "status": "running" }],
+            "estimatedRemainingMs": 1000
+        })
+        .to_string()
+    };
+    let first = hub
+        .post_worker(&path, &credential, &connection, &report(10))
+        .await;
+    assert_eq!(first.0, 200, "{}", first.1);
+    assert_eq!(first.1["duplicate"], false);
+    let newer = hub
+        .post_worker(&path, &credential, &connection, &report(30))
+        .await;
+    assert_eq!(newer.0, 200, "{}", newer.1);
+    assert_eq!(newer.1["duplicate"], false);
+    assert_eq!(newer.1["firstAcceptedAtMs"], first.1["firstAcceptedAtMs"]);
+
+    // A delayed B@20 is behind the stored watermark of 30 and is fenced out.
+    let stale = hub
+        .post_worker(&path, &credential, &connection, &report(20))
+        .await;
+    assert_eq!(stale.0, 409, "{}", stale.1);
+    assert_eq!(stale.1["error"], "StaleWrite");
+
+    // Replaying the newest stamp is an idempotent duplicate.
+    let replay = hub
+        .post_worker(&path, &credential, &connection, &report(30))
+        .await;
+    assert_eq!(replay.0, 200, "{}", replay.1);
+    assert_eq!(replay.1["duplicate"], true);
 }
 
 #[tokio::test]

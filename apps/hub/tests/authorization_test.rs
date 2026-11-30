@@ -234,6 +234,8 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
     assert!(related_task["resultMarkdown"].is_null());
     assert!(related_task["harnessSummary"].is_null());
     assert!(related_task["prompt"].is_null());
+    assert!(related_task["progress"].is_null());
+    assert!(related_task["progressSummary"].is_null());
 
     // A directly related Task is a limited summary, never a full record.
     let related = hub
@@ -248,6 +250,8 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
     assert_eq!(related.0, 200, "{}", related.1);
     assert!(related.1["task"].is_null());
     assert_eq!(related.1["summary"]["id"], assigned);
+    assert!(related.1["summary"]["progress"].is_null());
+    assert!(related.1["summary"]["progressSummary"].is_null());
 
     // Unrelated Tasks and the global listing stay invisible.
     for path in [

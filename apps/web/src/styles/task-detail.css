@@ -139,6 +139,109 @@
   overflow-wrap: anywhere;
 }
 
+/* Ordered Harness step list on the Overview card. */
+.overview-progress-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overview-progress-steps li {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.overview-progress-step-index {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.overview-progress-step-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.overview-progress-step-status {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.overview-progress-steps li[data-status="running"] .overview-progress-step-status {
+  color: var(--status-dispatched-fg);
+}
+
+.overview-progress-steps li[data-status="blocked"] .overview-progress-step-status {
+  color: var(--status-held-fg);
+}
+
+/* List column: resolved counts, optional percentage, and reported estimate. */
+.list-progress-percent {
+  color: var(--text-muted);
+}
+
+/* Claim & Run step list with Harness-reported times. */
+.progress-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.progress-step-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.progress-step-index {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.progress-step-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
+.progress-step-status {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.progress-steps li[data-status="running"] .progress-step-status {
+  color: var(--status-dispatched-fg);
+}
+
+.progress-steps li[data-status="blocked"] .progress-step-status {
+  color: var(--status-held-fg);
+}
+
+.progress-step-detail {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .detail-tabs {
   display: flex;
   align-items: stretch;

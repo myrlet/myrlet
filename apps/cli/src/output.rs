@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 
 use myrlet_protocol::{
-    ActivityItem, ActivityPage, GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressView,
+    ActivityItem, ActivityPage, GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressSummary,
     RelatedTaskSummary, TaskBundleImportResponse, TaskListResponse, TaskReadResponse, TaskRecord,
     TaskTreeResponse,
 };
@@ -52,9 +52,21 @@ fn truncate(text: &str, width: usize) -> String {
     truncated
 }
 
-fn progress_summary(progress: &ProgressView) -> String {
-    let text = truncate(&progress.text, 24);
-    format!("progress:{text}")
+/// `resolved/total` and the reported estimate for one Progress summary.
+///
+/// The estimate is the Harness's own value and is never predicted or counted
+/// down; `none` marks an unknown estimate and an empty plan has no percentage.
+fn progress_summary(summary: &ProgressSummary) -> String {
+    let percentage = summary
+        .percentage
+        .map_or_else(String::new, |value| format!(" {value}%"));
+    let estimate = summary
+        .estimated_remaining_ms
+        .map_or_else(|| "eta none".to_string(), |ms| format!("eta {ms}ms"));
+    format!(
+        "steps {}/{}{percentage} {estimate}",
+        summary.resolved_steps, summary.total_steps
+    )
 }
 
 /// Print one Task read within the credential's visibility.
@@ -121,6 +133,7 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord, as_json: bool) ->
         }
     }
     write_claim(out, record)?;
+    write_progress(out, record)?;
     if let Some(result) = &record.result_markdown {
         writeln!(out, "Result:")?;
         if let Some(recorded_at_ms) = record.result_recorded_at_ms {
@@ -157,6 +170,49 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord, as_json: bool) ->
                 optional(usage.cache_read_tokens.as_ref()),
                 optional(usage.cache_write_tokens.as_ref()),
                 optional(usage.reasoning_tokens.as_ref()),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Print the latest accepted Progress steps in index order.
+///
+/// `none` states that no report was accepted yet; `(empty plan)` states an
+/// explicit `[]`. A step keeps its own status and only its reported times.
+fn write_progress<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
+    let Some(steps) = &record.progress else {
+        writeln!(out, "Progress: none")?;
+        return Ok(());
+    };
+    if steps.is_empty() {
+        writeln!(out, "Progress: (empty plan)")?;
+        return Ok(());
+    }
+    writeln!(out, "Progress:")?;
+    for step in steps {
+        let detail = step
+            .detail
+            .as_deref()
+            .filter(|detail| !detail.is_empty())
+            .map_or_else(String::new, |detail| format!("  detail: {detail}"));
+        writeln!(
+            out,
+            "  {} {} [{}]{detail}",
+            step.index,
+            step.title,
+            label(&step.status)
+        )?;
+        if step.started_at_ms.is_some()
+            || step.ended_at_ms.is_some()
+            || step.estimated_end_at_ms.is_some()
+        {
+            writeln!(
+                out,
+                "    StartedAtMs: {}  EndedAtMs: {}  EstimatedEndAtMs: {}",
+                optional(step.started_at_ms.as_ref()),
+                optional(step.ended_at_ms.as_ref()),
+                optional(step.estimated_end_at_ms.as_ref())
             )?;
         }
     }
@@ -205,9 +261,12 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse, as_json: bool) 
         } else {
             format!(" blocked:{}", task.blocked_by.len())
         };
-        let progress = task.progress.as_ref().map_or_else(String::new, |progress| {
-            format!(" +{}", progress_summary(progress))
-        });
+        let progress = task
+            .progress_summary
+            .as_ref()
+            .map_or_else(String::new, |summary| {
+                format!(" {}", progress_summary(summary))
+            });
         writeln!(
             out,
             "{:<36} {:<10} {:<20} {:>8}  {:<24}{}{}",

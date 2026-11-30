@@ -6,7 +6,7 @@
 //! (transport failure or a 5xx) drops the cached hash so the next attempt rewrites it.
 
 use myrlet_protocol::{result_sha256, ResultReceipt, ResultReportRequest, TaskId};
-use myrlet_worker::{read_result, LocalResultError, LocalTaskRecord};
+use myrlet_worker::{read_result, LocalResultError, LocalTaskRecord, StoreError};
 
 use super::RuntimeCore;
 use crate::reporting::ReportError;
@@ -24,8 +24,12 @@ impl RuntimeCore {
         {
             return;
         }
+        let Some(observed_at_ms) = monotonic_result_stamp(record) else {
+            tracing::warn!(task = %record.task_id, "result stamp cannot advance; nothing sent");
+            return;
+        };
         let request = ResultReportRequest {
-            observed_at_ms: monotonic_result_stamp(record),
+            observed_at_ms,
             text: wanted,
         };
         if let Err(error) = self
@@ -37,25 +41,33 @@ impl RuntimeCore {
     }
 
     /// Both Result writers use the Task lock before reaching this write boundary.
+    ///
+    /// The stamp is persisted before the Hub write, so a restart never reuses it; a failed
+    /// local write sends nothing.
     pub(super) async fn write_result(
         &self,
         task_id: &TaskId,
         connection_id: &str,
         request: &ResultReportRequest,
     ) -> Result<ResultReceipt, ReportError> {
-        self.store.update(task_id, |record| {
-            record.last_result_observed_ms = Some(request.observed_at_ms);
-        });
+        self.store
+            .update(task_id, |record| {
+                record.last_result_observed_ms = Some(request.observed_at_ms);
+            })
+            .map_err(result_store_error)?
+            .ok_or_else(|| ReportError::Transport("no locally recorded Task".into()))?;
         match self
             .reporter
             .post_result(connection_id, task_id, request)
             .await
         {
             Ok(receipt) => {
-                self.store.update(task_id, |record| {
+                if let Err(error) = self.store.update(task_id, |record| {
                     record.result_acked_sha256 = receipt.result_sha256.clone();
                     record.result_recovery_incomplete = false;
-                });
+                }) {
+                    tracing::warn!(%task_id, %error, "confirmed Result hash was not saved");
+                }
                 Ok(receipt)
             }
             Err(error) => {
@@ -64,8 +76,12 @@ impl RuntimeCore {
                 {
                     // The write may have committed. The previously acknowledged hash no
                     // longer establishes what the Hub holds, even if the file reverts.
-                    self.store
-                        .update(task_id, |record| record.result_recovery_incomplete = true);
+                    if let Err(save) = self
+                        .store
+                        .update(task_id, |record| record.result_recovery_incomplete = true)
+                    {
+                        tracing::warn!(%task_id, %save, "Result recovery debt was not saved");
+                    }
                     tracing::warn!(%task_id, "result write outcome unknown; retrying with a new stamp");
                 }
                 if matches!(error, ReportError::StaleWrite(_)) || error.is_retryable() {
@@ -103,8 +119,11 @@ impl RuntimeCore {
             .content()
             .map_err(|_| ReportError::Transport("incomplete local read".into()))?
             .map(str::to_owned);
+        let observed_at_ms = monotonic_result_stamp(&record).ok_or_else(|| {
+            ReportError::Transport("Result observation stamp is exhausted".into())
+        })?;
         let request = ResultReportRequest {
-            observed_at_ms: monotonic_result_stamp(&record),
+            observed_at_ms,
             text: wanted,
         };
         let receipt = self.write_result(task_id, &connection_id, &request).await?;
@@ -112,12 +131,14 @@ impl RuntimeCore {
     }
 }
 
-/// A fresh, strictly increasing Result stamp so the Hub never sees a regression.
-fn monotonic_result_stamp(record: &LocalTaskRecord) -> i64 {
-    crate::now_ms().max(
-        record
-            .last_result_observed_ms
-            .unwrap_or(0)
-            .saturating_add(1),
-    )
+/// A local store failure before a Result write never reaches the Hub.
+fn result_store_error(error: StoreError) -> ReportError {
+    ReportError::Local(error.to_string())
+}
+
+/// A fresh, strictly increasing Result stamp so the Hub never sees a regression; `None` only
+/// at the `i64::MAX` ceiling, where no newer stamp exists.
+fn monotonic_result_stamp(record: &LocalTaskRecord) -> Option<i64> {
+    let next = record.last_result_observed_ms.unwrap_or(0).checked_add(1)?;
+    Some(crate::now_ms().max(next))
 }

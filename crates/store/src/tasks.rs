@@ -162,6 +162,7 @@ pub fn build_record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, Stor
         result_sha256: row.result_sha256.clone(),
         result_recorded_at_ms: row.result_recorded_at_ms,
         harness_summary: row.harness_summary.clone(),
+        progress: crate::progress::progress_steps(conn, &row.id)?,
         activity_count: crate::activity::activity_count(conn, &row.id)?,
         run: row.run.run_record(),
         subtree: reads::subtree_counts(conn, &row.id)?,

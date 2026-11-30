@@ -128,6 +128,10 @@ pub enum Command {
         cursor: Option<u64>,
         limit: Option<usize>,
     },
+    /// The Harness rewrote its Progress file: request one reconciliation.
+    ProgressSync {
+        task_id: String,
+    },
     Done {
         task_id: String,
     },
@@ -297,6 +301,7 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
         Some("capabilities") => parse_capabilities(scanner),
         Some("policy") => parse_policy(scanner),
         Some("events") => parse_events(scanner),
+        Some("progress") => parse_progress(scanner),
         Some("done") => {
             let mut raw = RawArgs::parse(scanner)?;
             let task_id = raw.positional("done <task-id>")?;
@@ -444,6 +449,20 @@ fn parse_events(scanner: &mut Scanner) -> Result<Command, CliError> {
         }
         Some(other) => Err(CliError::Usage(format!("unknown events command {other:?}"))),
         None => Err(CliError::Usage("events requires a command".to_string())),
+    }
+}
+
+/// `progress sync <task-id>`; the CLI supplies neither a path nor a report body.
+fn parse_progress(scanner: &mut Scanner) -> Result<Command, CliError> {
+    match scanner.take_token().as_deref() {
+        Some("sync") => {
+            let mut raw = RawArgs::parse(scanner)?;
+            let task_id = raw.positional("progress sync <task-id>")?;
+            raw.finish("progress sync")?;
+            Ok(Command::ProgressSync { task_id })
+        }
+        Some(other) => Err(usage(format!("unknown progress command {other:?}"))),
+        None => Err(usage("progress requires a command")),
     }
 }
 

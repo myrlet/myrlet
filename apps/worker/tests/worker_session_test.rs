@@ -35,7 +35,7 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     let progress = task_dir.join("progress.json");
     let result = task_dir.join("result.md");
     let script = format!(
-        "mkdir -p {}; umask 077; printf '{{\"text\":\"step one\"}}' > {}; \
+        "mkdir -p {}; umask 077; printf '{{\"progress\":[{{\"index\":1,\"title\":\"step one\",\"status\":\"running\"}}]}}' > {}; \
          printf '{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"working\"}}]}},\"parent_tool_use_id\":null}}\\n' >> {}; \
          printf '# Result\\n\\nFindings.' > {}; sleep 1.5",
         task_dir.display(),
@@ -78,8 +78,8 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     let relayed = reports.iter().any(|report| {
         matches!(
             report,
-            Report::Progress { task_id, text, connection_id }
-                if task_id == "task_one" && text == "step one" && connection_id.as_deref() == Some(support::CONNECTION_ID)
+            Report::Progress { task_id, report, connection_id }
+                if task_id == "task_one" && report.progress[0].title == "step one" && connection_id.as_deref() == Some(support::CONNECTION_ID)
         )
     });
     assert!(relayed, "relayed progress carried the token: {reports:?}");

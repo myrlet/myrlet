@@ -1,0 +1,320 @@
+//! Cross-process Progress, end to end: a controlled Harness writes complete step reports,
+//! `myrlet progress sync` answers through the Worker's private control socket, and the Hub's
+//! full Task detail, Task list, and Global Snapshot expose the latest accepted snapshot.
+//!
+//! The Harness is a local script that pauses between stages, so every assertion reads the Hub
+//! while handling is still in progress. Progress never finishes a Task by itself: the Task
+//! stays `dispatched` until the Harness process exits.
+//!
+//! Each stage is triggered by `myrlet progress sync`, not waited for through the Worker's
+//! low-frequency fallback poll, and the local receipt keeps "the Worker received this"
+//! separate from "the Hub stored this" ([`worker-protocol.md`](../../../../docs/architecture/worker-protocol.md)).
+
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use crate::fixtures::{clear_trust_gates, create_task, show, status, summary_of};
+use crate::harness::{
+    binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_worker,
+    shutdown, spawn_daemon, start_hub, write_script, Cli, ADMIN_TOKEN,
+};
+
+/// One done step, one still running step, and one deliberately skipped step.
+const MIXED_STEPS: &str = r#"[{"index":1,"title":"Build","status":"done","detail":"compiled","startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","startedAtMs":4000},{"index":3,"title":"Review","status":"skipped"}]"#;
+
+/// The controlled simulated Harness: reads the real startup prompt, publishes one complete
+/// report per stage, runs the documented `myrlet progress sync`, then waits for the test.
+const HARNESS: &str = r#"#!/bin/sh
+umask 077
+dir="SIGNAL_DIR"
+task=""
+progress=""
+result=""
+while IFS= read -r line; do
+  case "$line" in
+    'Myrlet Task ID: '*) task="${line#Myrlet Task ID: }" ;;
+    'Progress file: '*) progress="${line#Progress file: }" ;;
+    'Optionally write the final Markdown result '*) result="${line##* to }" ;;
+  esac
+done
+[ -n "$task" ] && [ -n "$progress" ] && [ -n "$result" ] || {
+  echo "the startup prompt did not name the Task, Progress file, and Result file" >&2
+  exit 1
+}
+sync() {
+  "$MYRLET_CLI" --json progress sync "$task" >"$dir/$1" 2>"$dir/$1.err"
+}
+wait_for() {
+  deadline=$(( $(date +%s) + 30 ))
+  while [ ! -f "$dir/$1" ]; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "timed out waiting for $1" >&2; exit 1; }
+    sleep 0.05
+  done
+}
+
+# Stage A: no Progress file yet. The sync is a local receipt with nothing to send.
+sync sync-absent.json
+touch "$dir/absent-done"
+wait_for absent-continue
+
+# Stage B: one complete report with mixed statuses and an estimate.
+printf '%s\n' '{"progress":MIXED_STEPS,"estimatedRemainingMs":15000}' >"$progress"
+sleep 0.1
+sync sync-mixed.json
+touch "$dir/mixed-done"
+wait_for mixed-continue
+
+# Stage C: the same steps with a revised estimate of zero, which is a valid value.
+printf '%s\n' '{"progress":MIXED_STEPS,"estimatedRemainingMs":0}' >"$progress"
+sleep 0.1
+sync sync-zero.json
+touch "$dir/zero-done"
+wait_for zero-continue
+
+# Stage D: an explicitly empty plan, valid after a non-empty report.
+printf '{"progress":[]}\n' >"$progress"
+sleep 0.1
+sync sync-empty.json
+touch "$dir/empty-done"
+wait_for empty-continue
+
+printf '# Progress e2e result\n' >"$result"
+"$MYRLET_CLI" done "$task" >"$dir/done.json" 2>&1 || true
+"#;
+
+fn progress_yaml(hub_url: &str, script: &Path) -> String {
+    format!(
+        "hub: '{hub_url}'\n\
+slots: 1\n\
+capabilities: [shell]\n\
+executors:\n  - kind: process\n    path: {script}\n",
+        script = script.display()
+    )
+}
+
+/// One `progress sync` reply the Harness captured, parsed with its stderr for diagnostics.
+fn sync_reply(signals: &Path, name: &str) -> Value {
+    let stdout = std::fs::read_to_string(signals.join(name)).unwrap_or_default();
+    let stderr = std::fs::read_to_string(signals.join(format!("{name}.err"))).unwrap_or_default();
+    serde_json::from_str(&stdout).unwrap_or_else(|error| {
+        panic!("{name} is not a local reply ({error})\nstdout: {stdout}\nstderr: {stderr}")
+    })
+}
+
+/// Wait for one stage the Harness announces, then release it.
+fn pass_stage(signals: &Path, done: &str, next: &str) {
+    poll(
+        &format!("the Harness stage {done}"),
+        Duration::from_secs(30),
+        || signals.join(done).exists().then_some(()),
+    );
+    std::fs::write(signals.join(next), b"continue\n").expect("release the Harness stage");
+}
+
+fn assert_receipt(reply: &Value, task: &str, hub_confirmed: bool) {
+    assert_eq!(reply["operation"], "progress.sync", "{reply}");
+    assert_eq!(reply["taskId"], task, "{reply}");
+    assert_eq!(
+        reply["localReceipt"], true,
+        "the Worker must acknowledge the local receipt: {reply}"
+    );
+    assert_eq!(
+        reply["hubConfirmed"], hub_confirmed,
+        "Hub confirmation must be reported honestly: {reply}"
+    );
+}
+
+fn expected_summary(
+    resolved: u32,
+    total: u32,
+    percentage: Option<u32>,
+    estimate: Option<u64>,
+) -> Value {
+    json!({
+        "resolvedSteps": resolved,
+        "totalSteps": total,
+        "percentage": percentage,
+        "estimatedRemainingMs": estimate,
+    })
+}
+
+/// The stored `progressSummary` from the Hub's Global Snapshot for one Task.
+async fn snapshot_progress(hub_url: &str, task: &str) -> Option<Value> {
+    let response = reqwest::Client::new()
+        .get(format!("{hub_url}/v1/snapshot"))
+        .bearer_auth(ADMIN_TOKEN)
+        .send()
+        .await
+        .expect("read the Global Snapshot");
+    assert!(response.status().is_success(), "snapshot status");
+    let snapshot: Value = response.json().await.expect("snapshot json");
+    snapshot["tasks"]
+        .as_array()?
+        .iter()
+        .find(|candidate| candidate["id"] == task)
+        .and_then(|candidate| candidate.get("progressSummary"))
+        .cloned()
+}
+
+/// The full `progress` step array from `tasks show`.
+fn detail_steps(cli: &Cli<'_>, task: &str) -> Option<Value> {
+    record(&show(cli, task))?.get("progress").cloned()
+}
+
+#[tokio::test]
+async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let directory = tempfile::tempdir().expect("temp dir");
+    let home = directory.path().join("home");
+    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    let signals = directory.path().join("signals");
+    std::fs::create_dir_all(&signals).expect("create signal dir");
+    let script = write_script(
+        &directory.path().join("bin"),
+        "progress_harness.sh",
+        &HARNESS
+            .replace("SIGNAL_DIR", &signals.display().to_string())
+            .replace("MIXED_STEPS", MIXED_STEPS),
+    );
+    let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
+    let client = cli(&cli_bin, &home, &hub_url);
+    let env_home = home.to_str().expect("utf-8 home").to_owned();
+    register_capability(&client, "shell");
+
+    enroll_and_pair(&client, &worker_bin, &home, &hub_url);
+    myrlet_protocol::paths::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        progress_yaml(&hub_url, &script).as_bytes(),
+    )
+    .expect("write worker.yaml");
+    run_worker(&worker_bin, &home, &["check-config"]);
+    let cli_path = cli_bin.to_str().expect("cli path").to_owned();
+    let mut worker_guard = spawn_daemon(
+        &worker_bin,
+        &[
+            ("MYRLET_HOME", env_home.as_str()),
+            ("MYRLET_CLI", cli_path.as_str()),
+        ],
+    );
+    poll("worker online", Duration::from_secs(10), || online(&client));
+    clear_trust_gates(&client);
+
+    let task = create_task(&client, "progress-e2e", "Report steps", "shell");
+
+    // Stage A: before the first report both projections are `null`, not an empty plan, and
+    // the sync is honest that it sent nothing.
+    pass_stage(&signals, "absent-done", "absent-continue");
+    assert_receipt(&sync_reply(&signals, "sync-absent.json"), &task, false);
+    let shown = show(&client, &task);
+    assert_eq!(status(&shown), "dispatched", "{shown}");
+    assert_eq!(
+        detail_steps(&client, &task),
+        Some(Value::Null),
+        "no accepted report means `null`, not `[]`: {shown}"
+    );
+    assert_eq!(
+        summary_of(&client, &task)
+            .expect("the Task summary")
+            .get("progressSummary"),
+        Some(&Value::Null),
+        "an unreported Task has no summary"
+    );
+    assert_eq!(
+        snapshot_progress(&hub_url, &task).await,
+        Some(Value::Null),
+        "the Snapshot derives the same absence"
+    );
+
+    // Stage B: a complete mixed report. The CLI confirms Hub storage, and all three read
+    // projections expose the same ordered steps and derived summary.
+    pass_stage(&signals, "mixed-done", "mixed-continue");
+    assert_receipt(&sync_reply(&signals, "sync-mixed.json"), &task, true);
+    let steps = detail_steps(&client, &task);
+    assert_eq!(
+        steps,
+        Some(json!([
+            {"index": 1, "title": "Build", "status": "done", "detail": "compiled",
+             "startedAtMs": 1000, "endedAtMs": 4000},
+            {"index": 2, "title": "Test", "status": "running", "startedAtMs": 4000},
+            {"index": 3, "title": "Review", "status": "skipped"},
+        ])),
+        "the full detail carries every step in index order with its own status"
+    );
+    let listed = summary_of(&client, &task).expect("the Task summary");
+    assert!(
+        listed.get("progress").is_none(),
+        "a list summary carries only progressSummary: {listed}"
+    );
+    assert_eq!(
+        listed["progressSummary"],
+        expected_summary(2, 3, Some(66), Some(15_000)),
+        "done and skipped both resolve; the estimate is passed through: {listed}"
+    );
+    assert_eq!(
+        snapshot_progress(&hub_url, &task).await,
+        Some(expected_summary(2, 3, Some(66), Some(15_000))),
+        "the Global Snapshot derives the same summary"
+    );
+    // Progress is an observation: a live Harness has not finished anything yet.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(
+        status(&show(&client, &task)),
+        "dispatched",
+        "Progress never infers a Finish while the Harness is alive"
+    );
+
+    // Stage C: only the estimate changes; zero is a valid value and must not be dropped.
+    pass_stage(&signals, "zero-done", "zero-continue");
+    assert_receipt(&sync_reply(&signals, "sync-zero.json"), &task, true);
+    assert_eq!(
+        detail_steps(&client, &task),
+        steps,
+        "an estimate-only revision keeps the same steps"
+    );
+    assert_eq!(
+        summary_of(&client, &task).expect("the Task summary")["progressSummary"],
+        expected_summary(2, 3, Some(66), Some(0)),
+        "zero remains a reported estimate"
+    );
+    assert_eq!(
+        snapshot_progress(&hub_url, &task).await,
+        Some(expected_summary(2, 3, Some(66), Some(0))),
+        "the Snapshot exposes the revised estimate"
+    );
+    assert_eq!(status(&show(&client, &task)), "dispatched");
+
+    // Stage D: an explicitly empty plan is valid after a non-empty report. The full detail
+    // becomes `[]` and the summary counts zero steps, with no percentage and no estimate.
+    pass_stage(&signals, "empty-done", "empty-continue");
+    assert_receipt(&sync_reply(&signals, "sync-empty.json"), &task, true);
+    assert_eq!(
+        detail_steps(&client, &task),
+        Some(json!([])),
+        "an explicit empty plan is `[]`, never `null`"
+    );
+    assert_eq!(
+        summary_of(&client, &task).expect("the Task summary")["progressSummary"],
+        expected_summary(0, 0, None, None),
+        "an empty plan has zero counts and no percentage"
+    );
+    assert_eq!(
+        snapshot_progress(&hub_url, &task).await,
+        Some(expected_summary(0, 0, None, None)),
+        "the Snapshot derives the empty plan"
+    );
+
+    // The Harness exits; only then does the Worker observe end of handling and finish.
+    poll("the Task to finish", Duration::from_secs(20), || {
+        (status(&show(&client, &task)) == "finished").then_some(())
+    });
+    assert_eq!(
+        detail_steps(&client, &task),
+        Some(json!([])),
+        "Finish leaves the latest accepted snapshot intact"
+    );
+
+    shutdown(&mut worker_guard.0, "worker");
+    shutdown(&mut hub_guard.0, "hub");
+}
