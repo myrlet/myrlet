@@ -41,10 +41,64 @@
   text-overflow: ellipsis;
 }
 
+/* Task status shape, drawn in CSS so no host font decides whether the marker
+   renders (a missing glyph would show as a tofu box). Purely decorative: the
+   label beside it, or `aria-label` in compact mode, carries the meaning. */
 .status-glyph {
   flex: none;
-  font-size: 9.5px;
+  position: relative;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  font-size: 0;
   line-height: 1;
+  color: inherit;
+}
+
+.status-glyph[data-shape="circle"] {
+  border: 1.4px solid currentColor;
+  border-radius: 50%;
+}
+
+.status-glyph[data-shape="queue"] {
+  height: 7px;
+  background: repeating-linear-gradient(
+    to bottom,
+    currentColor 0 1.4px,
+    transparent 1.4px 3.6px
+  );
+}
+
+.status-glyph[data-shape="arrow"] {
+  width: 0;
+  height: 0;
+  border-block: 4px solid transparent;
+  border-left: 6px solid currentColor;
+}
+
+.status-glyph[data-shape="square"] {
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+}
+
+.status-glyph[data-shape="cross"]::before,
+.status-glyph[data-shape="cross"]::after {
+  content: "";
+  position: absolute;
+  inset: 50% 0 auto 0;
+  height: 1.5px;
+  margin-top: -0.75px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.status-glyph[data-shape="cross"]::before {
+  transform: rotate(45deg);
+}
+
+.status-glyph[data-shape="cross"]::after {
+  transform: rotate(-45deg);
 }
 
 .status-badge[data-tone="held"] {

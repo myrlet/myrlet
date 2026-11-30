@@ -55,6 +55,8 @@ export function AtlasEmptyBoard({ activeStatusLabel, onClearFilter }: AtlasEmpty
 interface AtlasDockProps {
   readonly categories: readonly TaskCategorySummary[];
   readonly currentCategory: string | null;
+  /** Every loaded Task, the honest count for the `All Tasks` scope. */
+  readonly totalTaskCount: number;
   readonly activeStatusLabel: string | null;
   readonly inspectorOpen: boolean;
   readonly selectionActive: boolean;
@@ -71,6 +73,7 @@ interface AtlasDockProps {
 export function AtlasDock({
   categories,
   currentCategory,
+  totalTaskCount,
   activeStatusLabel,
   inspectorOpen,
   selectionActive,
@@ -88,10 +91,27 @@ export function AtlasDock({
       <CategoryPicker
         categories={categories}
         currentCategory={currentCategory}
+        totalTaskCount={totalTaskCount}
         onSelectCategory={onSelectCategory}
       />
       <span className="atlas-dock-divider" aria-hidden="true" />
-      <span className="atlas-dock-label">Relationships</span>
+      {/* The line styles are the canvas legend: solid parent, dashed sibling
+          dependency, dotted retry source. Read-only, like the board itself. */}
+      <ul className="atlas-legend" aria-label="Relationship line styles">
+        <li className="atlas-legend-item">
+          <span className="atlas-legend-line" data-kind="parent" aria-hidden="true" />
+          <span>Parent</span>
+        </li>
+        <li className="atlas-legend-item">
+          <span className="atlas-legend-line" data-kind="dependency" aria-hidden="true" />
+          <span>Dependency</span>
+        </li>
+        <li className="atlas-legend-item">
+          <span className="atlas-legend-line" data-kind="source" aria-hidden="true" />
+          <span>Retry</span>
+        </li>
+      </ul>
+      <span className="atlas-dock-spacer" />
       {activeStatusLabel === null ? null : (
         <span className="active-filter-pill">
           <span>Filtered: {activeStatusLabel}</span>
@@ -105,7 +125,6 @@ export function AtlasDock({
           </button>
         </span>
       )}
-      <span className="atlas-dock-spacer" />
       <div className="atlas-dock-actions">
         <button
           type="button"

@@ -1,19 +1,28 @@
 /**
  * Status badges for Task state and Worker connectivity.
  *
- * Every badge is a borderless geometric glyph paired with an explicit text
+ * Every badge is a borderless geometric shape paired with an explicit text
  * label, so state never depends on colour alone. `finished` renders the neutral
  * square + "Handling ended" wording from `TASK_STATUS_META` — never a green
- * checkmark or a success verdict. `compact` renders only the glyph, with the
+ * checkmark or a success verdict. `compact` renders only the shape, with the
  * honest label exposed to assistive technology.
+ *
+ * Shapes are drawn from CSS on an empty span rather than a Unicode glyph: a
+ * character such as `✕` falls back to a missing-code-point box on hosts whose
+ * font lacks it, which would silently change what the badge says.
  */
 
 import type { TaskStatus, WorkerApprovalStatus } from "../api/types";
+import type { StatusShape } from "../format";
 import { TASK_STATUS_META } from "../format";
+
+function StatusGlyph({ shape }: { readonly shape: StatusShape }) {
+  return <span className="status-glyph" data-shape={shape} aria-hidden="true" />;
+}
 
 export interface TaskStatusBadgeProps {
   status: TaskStatus;
-  /** Render the geometric glyph only; the label stays available via `aria-label`. */
+  /** Render the geometric shape only; the label stays available via `aria-label`. */
   compact?: boolean;
 }
 
@@ -32,9 +41,7 @@ export function TaskStatusBadge({ status, compact = false }: TaskStatusBadgeProp
         aria-label={meta.label}
         title={`${meta.label} — ${meta.description}`}
       >
-        <span className="status-glyph" aria-hidden="true">
-          {meta.glyph}
-        </span>
+        <StatusGlyph shape={meta.shape} />
       </span>
     );
   }
@@ -47,9 +54,7 @@ export function TaskStatusBadge({ status, compact = false }: TaskStatusBadgeProp
       data-terminal={meta.terminal}
       title={meta.description}
     >
-      <span className="status-glyph" aria-hidden="true">
-        {meta.glyph}
-      </span>
+      <StatusGlyph shape={meta.shape} />
       <span className="status-label">{meta.label}</span>
     </span>
   );

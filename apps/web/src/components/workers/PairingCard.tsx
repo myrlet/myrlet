@@ -70,7 +70,7 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
         <span className="field-hint" title={formatTimestamp(issued.expiresAtMs)}>Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span></div>
         <span className="field-label">Enrollment command</span><div className="terminal-bar"><code className="terminal-command">{command}</code>
           <button ref={copyRef} type="button" className="button button-sm" onClick={() => onCopyText("enrollment command", command)}>Copy command</button></div>
-      </div> : <form className="pairing-controls" onSubmit={async e => {
+      </div> : <form className="pairing-controls" noValidate onSubmit={async e => {
         e.preventDefault(); if (busy) return;
         const ttlSeconds = Number(lifetime);
         if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1) { setError("Enter a positive whole number of seconds."); return; }
@@ -79,7 +79,7 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
         catch (reason) { setError(describeIssueError(reason)); }
       }}>
         <p className="pairing-description">{seenCode.current ? "The previous code expired. Generate another to pair this host." : "Generate a single-use pairing code for a new host."}</p>
-        <label className="field"><span className="field-label">Code lifetime (seconds)</span><input ref={lifetimeRef} type="number" required min="1" step="1" className="input input-mono" value={lifetime} onChange={e=>setLifetime(e.target.value)} disabled={busy}/></label>
+        <label className="field"><span className="field-label">Code lifetime (seconds)</span><input ref={lifetimeRef} type="number" step="1" className="input input-mono" value={lifetime} onChange={e=>setLifetime(e.target.value)} disabled={busy}/></label>
         <label className="field"><span className="field-label">Suggested Worker ID (optional)</span><input placeholder="wkr_…" className="input input-mono" value={suggestedId} onChange={e=>setSuggestedId(e.target.value)} disabled={busy}/></label>
         {error && <p role="alert" className="alert alert-error">{error}</p>}
         <div className="pairing-action"><button type="submit" className="button button-primary" disabled={busy}>{busy ? "Generating…" : "Generate Pairing Code"}</button></div>

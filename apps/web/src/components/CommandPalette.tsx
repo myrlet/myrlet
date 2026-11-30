@@ -58,6 +58,8 @@ export interface CommandPaletteProps {
   readonly onClose: () => void;
   readonly onSelectTask: (taskId: string) => void;
   readonly onSelectMode: (mode: WorkspaceMode) => void;
+  /** A category command scopes the workspace before selecting its Task. */
+  readonly onSelectCategory: (category: string) => void;
   readonly onOpenWorkers: () => void;
   readonly onToggleInspector: () => void;
   readonly onFitBoard: () => void;
@@ -76,6 +78,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     onClose,
     onSelectTask,
     onSelectMode,
+    onSelectCategory,
     onOpenWorkers,
     onToggleInspector,
     onFitBoard,
@@ -101,15 +104,23 @@ export function CommandPalette(props: CommandPaletteProps) {
   }, [open]);
 
   const commands = useMemo<Command[]>(() => {
-    const taskCommands: Command[] = tasks.slice(0, 30).map((task) => ({
-      id: `task:${task.id}`,
-      group: "Tasks",
-      label: taskTitle(task),
-      hint: `${TASK_STATUS_META[task.status].label} · ${task.id}`,
-      keywords:
-        `${task.id} ${taskTitle(task)} ${effectiveCategoryByTaskId?.get(task.id) ?? task.category}`.toLowerCase(),
-      run: () => onSelectTask(task.id),
-    }));
+    /* A Task command also switches to that Task's category, so selecting a Task
+       from outside the current scope lands on a visible Board/List instead of
+       an Inspector for a Task the workspace hides. */
+    const taskCommands: Command[] = tasks.slice(0, 30).map((task) => {
+      const category = effectiveCategoryByTaskId?.get(task.id) ?? task.category;
+      return {
+        id: `task:${task.id}`,
+        group: "Tasks",
+        label: taskTitle(task),
+        hint: `${TASK_STATUS_META[task.status].label} · ${category} · ${task.id}`,
+        keywords: `${task.id} ${taskTitle(task)} ${category}`.toLowerCase(),
+        run: () => {
+          onSelectCategory(category);
+          onSelectTask(task.id);
+        },
+      };
+    });
 
     const viewCommands: Command[] = VIEW_OPTIONS.map((option) => ({
       id: `view:${option.mode}`,
@@ -178,6 +189,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     selectedTask,
     onSelectTask,
     onSelectMode,
+    onSelectCategory,
     onOpenWorkers,
     onToggleInspector,
     onFitBoard,

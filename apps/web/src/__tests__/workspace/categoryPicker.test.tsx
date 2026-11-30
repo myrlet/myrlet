@@ -32,6 +32,7 @@ describe("CategoryPicker", () => {
       <CategoryPicker
         categories={CATEGORIES}
         currentCategory="general"
+        totalTaskCount={6}
         onSelectCategory={() => undefined}
       />,
     );
@@ -46,6 +47,7 @@ describe("CategoryPicker", () => {
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
     const menu = await screen.findByRole("menu", { name: "Task category" });
     expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const allTasks = within(menu).getByRole("menuitemradio", { name: /all tasks, 6 tasks/i });
     const general = within(menu).getByRole("menuitemradio", { name: /general, 4 tasks/i });
     const release = within(menu).getByRole("menuitemradio", { name: /release, 2 tasks/i });
     expect(general).toHaveAttribute("aria-checked", "true");
@@ -54,7 +56,7 @@ describe("CategoryPicker", () => {
     fireEvent.keyDown(general, { key: "ArrowDown" });
     expect(document.activeElement).toBe(release);
     fireEvent.keyDown(release, { key: "Home" });
-    expect(document.activeElement).toBe(general);
+    expect(document.activeElement).toBe(allTasks);
     fireEvent.keyDown(general, { key: "Escape" });
     await waitFor(() => {
       expect(screen.queryByRole("menu", { name: "Task category" })).toBeNull();
@@ -68,6 +70,7 @@ describe("CategoryPicker", () => {
       <CategoryPicker
         categories={CATEGORIES}
         currentCategory="general"
+        totalTaskCount={6}
         onSelectCategory={selected}
       />,
     );
@@ -96,6 +99,7 @@ describe("CategoryPicker", () => {
       <CategoryPicker
         categories={CATEGORIES}
         currentCategory="general"
+        totalTaskCount={6}
         onSelectCategory={() => undefined}
       />,
     );
@@ -116,6 +120,7 @@ describe("CategoryPicker", () => {
       <CategoryPicker
         categories={CATEGORIES}
         currentCategory="general"
+        totalTaskCount={6}
         onSelectCategory={() => undefined}
       />,
     );

@@ -208,7 +208,53 @@ describe("Category workspace scope", () => {
     expect(document.body).not.toHaveTextContent("TASK GROUP");
   });
 
-  it("keeps the category across Board and List and scopes the Command Palette", async () => {
+  it("reports one relationship count on Board and List alike, and narrows it under a filter", async () => {
+    stubCategorySnapshot([G1, GC1, R1, RC1]);
+    await connectWorkspace();
+    await chooseCategory("release");
+
+    // release: r1 → rc1 is the only edge in scope.
+    const statusBar = document.querySelector(".status-bar") as HTMLElement;
+    expect(statusBar).toHaveTextContent("2 tasks · 1 relations");
+
+    openList();
+    // Leaving the Board must not freeze the number on the last Board frame.
+    expect(statusBar).toHaveTextContent("2 tasks · 1 relations");
+    expect(statusBar).toHaveTextContent("relations");
+
+    await openBoard();
+    await chooseCategory("general");
+    // general: g1 → gc1.
+    expect(statusBar).toHaveTextContent("2 tasks · 1 relations");
+
+    // A filter narrows both the Task total and the relations to the visible set.
+    fireEvent.click(within(statusBar).getByRole("button", { name: /^held\b/i }));
+    await waitFor(() => {
+      expect(statusBar).toHaveTextContent("1 / 2 tasks · 0 relations");
+    });
+  });
+
+  it("adds an All Tasks scope that spans every category", async () => {
+    stubCategorySnapshot([G1, GC1, R1, RC1]);
+    await connectWorkspace();
+    await chooseCategory("release");
+    expect(document.querySelector(".atlas-node[data-task-id=\"g1\"]")).toBeNull();
+
+    fireEvent.click(categoryTrigger());
+    const menu = await screen.findByRole("menu", { name: "Task category" });
+    fireEvent.click(within(menu).getByRole("menuitemradio", { name: /^All Tasks, 4 tasks?/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("menu", { name: "Task category" })).toBeNull();
+    });
+
+    // Both trees are on the Board and both parent edges are drawn.
+    expect(document.querySelector('.atlas-node[data-task-id="g1"]')).not.toBeNull();
+    expect(document.querySelector('.atlas-node[data-task-id="r1"]')).not.toBeNull();
+    expect(document.querySelectorAll('.atlas-edge[data-kind="parent"]')).toHaveLength(2);
+    expect(document.querySelector(".status-bar")).toHaveTextContent("4 tasks · 2 relations");
+  });
+
+  it("keeps the category across Board and List, and lets ⌘K jump across scopes", async () => {
     stubCategorySnapshot([G1, GC1, R1, RC1]);
     await connectWorkspace();
     await chooseCategory("release");
@@ -218,14 +264,18 @@ describe("Category workspace scope", () => {
     expect(document.querySelector('.atlas-node[data-task-id="r1"]')).not.toBeNull();
     expect(document.querySelector(".status-bar")).toHaveTextContent("2 tasks");
 
+    /* ⌘K searches every loaded Task; picking one outside the scope switches to
+       its category so the selection is never hidden behind the scope. */
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
     const palette = await screen.findByRole("dialog", { name: /command palette/i });
     expect(within(palette).getByRole("option", { name: /release root/i })).toBeInTheDocument();
-    expect(within(palette).queryByRole("option", { name: /general root/i })).toBeNull();
-    fireEvent.keyDown(document, { key: "Escape" });
+    const generalRoot = within(palette).getByRole("option", { name: /general root/i });
+    fireEvent.click(generalRoot);
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: /command palette/i })).toBeNull();
+      expect(categoryTrigger()).toHaveTextContent("general");
     });
+    await chooseCategory("release");
 
     openList();
     expect(categoryTrigger()).toHaveTextContent("release");

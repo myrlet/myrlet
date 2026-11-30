@@ -250,6 +250,28 @@ describe("Workers drawer focus", () => {
       .toBeNull();
   });
 
+  it("counts the status filter pills and lists online Workers before offline ones", async () => {
+    // The offline Worker's ID sorts first alphabetically, so ordering proves the
+    // status rank is doing the work rather than the raw array order.
+    const online = worker({ workerId: "wkr_00000000000z" });
+    const offline = worker({ workerId: "wkr_00000000000a", online: false });
+    render(<Harness workers={[offline, online]} />);
+    openDrawer();
+    const panel = drawer();
+
+    const filters = within(panel).getByRole("group", { name: "Filter Workers by status" });
+    expect(within(filters).getByRole("button", { name: /^Online 1$/ })).toBeInTheDocument();
+    expect(within(filters).getByRole("button", { name: /^Offline 1$/ })).toBeInTheDocument();
+    expect(within(filters).getByRole("button", { name: /^Pending 0$/ })).toBeInTheDocument();
+    expect(within(filters).getByRole("button", { name: /^Revoked 0$/ })).toBeInTheDocument();
+    expect(within(filters).getByRole("button", { name: /^All 2$/ })).toBeInTheDocument();
+
+    const order = Array.from(
+      panel.querySelectorAll<HTMLElement>(".worker-summary-button"),
+    ).map((button) => button.dataset.workerId);
+    expect(order).toEqual([online.workerId, offline.workerId]);
+  });
+
   it("shows feedback while a manual refresh is pending", async () => {
     let finish!: () => void;
     const refresh = () => new Promise<void>((resolve) => { finish = resolve; });

@@ -10,7 +10,7 @@ import { ChevronDown, Laptop } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { formatProgressCounts } from "../../format";
+import { formatProgressCounts, isUnknownCapability } from "../../format";
 import { WorkerStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, HarnessLabel, harnessName } from "./WorkerInventory";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
@@ -64,7 +64,8 @@ export function WorkerSummary({
   const capabilityListId = `${detailsId}-capabilities`;
   // A reported name is shown once; the subset the Hub does not list carries the flag.
   const labels = [...new Set([...workerCapabilities(worker), ...worker.unknownCapabilities])].sort();
-  const isUnknown = (name: string): boolean => worker.unknownCapabilities.includes(name);
+  const isUnknown = (name: string): boolean =>
+    isUnknownCapability(name, worker.unknownCapabilities);
   /* A first accepted Progress report is execution-start evidence, so a claim
      whose Task carries a summary counts as running; the report's own counts
      never speak for a Task that never reported. */

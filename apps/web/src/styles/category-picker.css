@@ -136,6 +136,14 @@
   color: var(--text-primary);
 }
 
+/* The widest scope sits apart from the category list it resets. The divider sits
+   above the first real category rather than under a tinted row, so the selected
+   background never swallows it. */
+.category-picker-option[data-all="true"] + .category-picker-option {
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .category-picker-check {
   display: inline-flex;
   align-items: center;

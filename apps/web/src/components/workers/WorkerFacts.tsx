@@ -8,10 +8,21 @@
 
 import { Copy } from "lucide-react";
 
-import type { WorkerDetail, WorkerRecord } from "../../api/types";
+import type { PermissionTier, WorkerApprovalStatus, WorkerDetail, WorkerRecord } from "../../api/types";
 import { formatRelativeTime, formatTimestamp } from "../../format";
 import { workerLabel } from "../../model/workerPresence";
 import type { WorkerDetailStatus } from "./useWorkerDetail";
+
+const APPROVAL_LABELS: Record<WorkerApprovalStatus, string> = {
+  approved: "Approved",
+  pending: "Awaiting approval",
+  revoked: "Revoked",
+};
+
+const TIER_LABELS: Record<PermissionTier, string> = {
+  owner: "Owner",
+  worker: "Worker",
+};
 
 export interface WorkerFactsProps {
   readonly worker: WorkerRecord;
@@ -83,13 +94,13 @@ export function WorkerFacts({
         <dt>Roles</dt>
         <dd>{worker.roles.length === 0 ? "—" : worker.roles.join(", ")}</dd>
         <dt>Permission tier</dt>
-        <dd className="worker-tier-value">{worker.permissionTier}</dd>
+        <dd>{TIER_LABELS[worker.permissionTier]}</dd>
         <dt>Last Hub contact</dt>
         <dd>
           {worker.lastSeenAtMs == null ? "Unknown" : formatRelativeTime(worker.lastSeenAtMs)}
         </dd>
         <dt>Approval</dt>
-        <dd>{worker.approval}</dd>
+        <dd>{APPROVAL_LABELS[worker.approval]}</dd>
         <dt>Enrolled</dt>
         <dd data-worker-detail="enrolled">
           {timeValue(detailStatus, detail?.createdAtMs, "Unavailable", "Enrolled")}

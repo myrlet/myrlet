@@ -33,6 +33,11 @@ interface UseAtlasViewportArgs {
   readonly anchors: readonly AtlasTreeAnchor[];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly selectedTaskId: string | null;
+  /**
+   * Anything that should re-frame the automatic camera: the category scope and
+   * the status filter. A change means "show me this new set", so the frame is
+   * recomputed even though the stage itself did not resize.
+   */
   readonly scopeKey: string;
 }
 
@@ -118,14 +123,28 @@ export function useAtlasViewport({
 
   const resetZoom = useCallback(() => zoomTo(() => 1), [zoomTo]);
 
+  /**
+   * A scope or filter change re-frames immediately. It is not a resize, so
+   * `framedSizeRef` would otherwise short-circuit the frame effect and strand
+   * the camera on the previous set of cards; and it is not a gesture, so the
+   * user's pan is over the moment the set changes.
+   */
   useEffect(() => {
     if (scopeKeyRef.current === scopeKey) {
       return;
     }
     scopeKeyRef.current = scopeKey;
     gestureCameraRef.current = false;
-    framedSizeRef.current = null;
-  }, [scopeKey]);
+    const element = stageRef.current;
+    const width = element?.clientWidth ?? 0;
+    const height = element?.clientHeight ?? 0;
+    if (bounds === null || width <= 0 || height <= 0) {
+      framedSizeRef.current = null;
+      return;
+    }
+    framedSizeRef.current = { width, height };
+    setViewState(initialAtlasView(width, height, bounds, anchors, positions));
+  }, [anchors, bounds, positions, scopeKey, stageRef]);
 
   useEffect(() => {
     const element = stageRef.current;

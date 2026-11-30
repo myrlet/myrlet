@@ -46,7 +46,10 @@ export function buildTaskCategoryModel(
   return { categories, effectiveCategoryByTaskId };
 }
 
-/** `general` is the stable home category, otherwise the first name wins. */
+/**
+ * `general` is the stable home category, otherwise the first name wins. `null`
+ * there means the Snapshot holds no Task at all; it never means "All Tasks".
+ */
 export function defaultTaskCategory(
   categories: readonly TaskCategorySummary[],
 ): string | null {
@@ -57,11 +60,21 @@ export function defaultTaskCategory(
   );
 }
 
+/**
+ * Scope value for every loaded Task. Category names are non-empty on the wire,
+ * so the empty string is reserved for "All Tasks" and can never collide with a
+ * real category.
+ */
+export const ALL_TASKS = "";
+
 export function scopeTasksToCategory(
   tasks: readonly SnapshotTaskSummary[],
   effectiveCategoryByTaskId: ReadonlyMap<string, string>,
   category: string | null,
 ): SnapshotTaskSummary[] {
+  if (category === ALL_TASKS) {
+    return [...tasks];
+  }
   if (category === null) {
     return [];
   }

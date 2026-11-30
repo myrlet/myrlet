@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useId, useRef, useState } from "react";
+import { X } from "lucide-react";
 
 import { HubApiError } from "../api/client";
 import type { Capability } from "../api/types";
@@ -142,7 +143,7 @@ export function CapabilitiesPanel({ open, onClose, capabilities }: CapabilitiesP
             aria-label="Close capabilities"
             onClick={onClose}
           >
-            <span aria-hidden="true">✕</span>
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 

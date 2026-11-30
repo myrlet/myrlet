@@ -139,11 +139,41 @@
   flex-direction: column;
   gap: 4px;
   padding: 16px 20px;
+  border: 0;
   border-right: 1px solid var(--border-subtle);
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease;
 }
 
 .kpi-cell:last-child {
   border-right: 0;
+}
+
+/* Only a KPI that filters is a control; the Slots fact is a plain div and gets
+   no hover, press, or cursor affordance. */
+button.kpi-cell {
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button.kpi-cell:hover {
+    background: var(--bg-hover);
+  }
+}
+
+button.kpi-cell:active {
+  background: var(--bg-active);
+}
+
+button.kpi-cell[data-active="true"] {
+  background: var(--bg-active);
+}
+
+button.kpi-cell[data-active="true"] .kpi-label {
+  color: var(--text-secondary);
 }
 
 .kpi-value {

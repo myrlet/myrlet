@@ -430,7 +430,30 @@
 }
 
 .status-hints {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   color: var(--text-muted);
   font-size: 10.5px;
-  opacity: 0.85;
+  opacity: 0.9;
+}
+
+/* The hint doubles as the way in: a real button per shortcut, quiet until it is
+   hovered or focused. */
+.status-hint {
+  padding: 0 3px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.status-hint:hover,
+.status-hint:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }

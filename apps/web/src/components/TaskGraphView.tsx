@@ -40,9 +40,9 @@ export interface TaskGraphControls {
   restore: () => void;
 }
 
+/** Board-owned camera state only; Task counts belong to the workspace. */
 export interface AtlasBoardMeta {
   zoomPercent: number;
-  relationCount: number;
   canRestore: boolean;
 }
 
@@ -51,6 +51,8 @@ export interface TaskGraphViewProps {
   readonly workers: readonly WorkerRecord[];
   readonly categories: readonly TaskCategorySummary[];
   readonly currentCategory: string | null;
+  /** Every loaded Task, the honest count for the `All Tasks` scope. */
+  readonly totalTaskCount: number;
   readonly selectedTaskId: string | null;
   readonly selectedDetail?: TaskRecord | null;
   readonly inspectorOpen: boolean;
@@ -71,6 +73,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     workers,
     categories,
     currentCategory,
+    totalTaskCount,
     selectedTaskId,
     selectedDetail = null,
     inspectorOpen,
@@ -105,7 +108,9 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     anchors: layout.anchors,
     positions,
     selectedTaskId,
-    scopeKey: currentCategory ?? "none",
+    /* A scope or status-filter change reframes the visible set: no card may
+       start cropped, and a filtered board must not keep the unfiltered frame. */
+    scopeKey: `${currentCategory ?? "none"}::${activeStatusLabel ?? "all"}`,
   });
   const pointer = useAtlasPointer({
     stageRef,
@@ -128,10 +133,9 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   useEffect(() => {
     onBoardMetaChange({
       zoomPercent,
-      relationCount: edges.length,
       canRestore: restoreSnapshot !== null,
     });
-  }, [edges.length, onBoardMetaChange, restoreSnapshot, zoomPercent]);
+  }, [onBoardMetaChange, restoreSnapshot, zoomPercent]);
 
   const panToWorldPoint = useCallback(
     (point: { x: number; y: number }) => {
@@ -150,6 +154,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       <AtlasDock
         categories={categories}
         currentCategory={currentCategory}
+        totalTaskCount={totalTaskCount}
         activeStatusLabel={activeStatusLabel}
         inspectorOpen={inspectorOpen}
         selectionActive={selectedTaskId !== null}

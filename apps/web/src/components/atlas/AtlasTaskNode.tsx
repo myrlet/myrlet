@@ -70,6 +70,20 @@ interface FooterFact {
  * estimate only when it reported one (zero stays `0s`). It never names a
  * current step, a step title, or an estimate the Harness did not send.
  */
+/**
+ * Whether the card draws the supplemental Progress meter.
+ *
+ * The meter restates a labelled report. A card whose footer does not state
+ * Progress (a cancelled Task speaking only about its cancellation) therefore
+ * gets no meter, rather than an unattributed bar the reader has to guess at.
+ */
+function meterFor(
+  task: SnapshotTaskSummary,
+  footer: FooterFact | null,
+): SnapshotTaskSummary["progressSummary"] {
+  return footer?.tone === "progress" ? task.progressSummary : null;
+}
+
 function progressFooter(task: SnapshotTaskSummary): FooterFact | null {
   const summary = task.progressSummary;
   if (summary === null) {
@@ -189,6 +203,7 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
   );
   const detailForTask = taskDetail && taskDetail.id === task.id ? taskDetail : null;
   const footer = footerFact(task, detailForTask);
+  const meterSummary = meterFor(task, footer);
   /* The claim's configured Harness kind is the actual one; a selected Task's run
      record may confirm it. A Slot is an execution unit, never a Harness, so it
      is never substituted when the kind is unknown. */
@@ -315,11 +330,11 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
           <span className="atlas-node-progress-text">{footer.text}</span>
         </div>
       )}
-      {/* Any accepted report earns the supplemental meter, directly under the
+      {/* A labelled report earns the supplemental meter, directly under the
           report text it visualises. The counts and estimate above stay the
           authoritative statement; the meter never names a step. */}
-      {task.progressSummary === null ? null : (
-        <ProgressMeter summary={task.progressSummary} className="atlas-node-meter" />
+      {meterSummary === null ? null : (
+        <ProgressMeter summary={meterSummary} className="atlas-node-meter" />
       )}
       <div className="atlas-node-status">
         <TaskStatusBadge status={task.status} />

@@ -136,7 +136,10 @@ describe("Worker trust and attributes", () => {
     const drawer = within(await openWorkers());
 
     fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
-    expect(await drawer.findByText("revoked")).toBeInTheDocument();
+    const facts = document.querySelector<HTMLElement>(".worker-facts");
+    expect(facts).not.toBeNull();
+    // The raw `revoked` enum is shown as its mapped fact label.
+    expect(within(facts as HTMLElement).getByText("Revoked")).toBeInTheDocument();
     // A revoked Worker can be paired again, but its attributes are no longer editable.
     expect(drawer.getByRole("button", { name: /^pair again$/i })).toBeInTheDocument();
     expect(drawer.queryByRole("button", { name: /edit attributes/i })).toBeNull();
@@ -183,12 +186,17 @@ describe("Worker trust and attributes", () => {
     expect(card?.querySelector('[data-inventory="slots"]')?.textContent).toMatch(
       /2 · slot-1…slot-2/,
     );
-    // `docker` is listed; `gpu` is reported but not listed, so it is flagged.
-    const gpu = card?.querySelector('.capability-chip[data-unknown="true"]');
-    expect(gpu?.textContent ?? "").toMatch(/gpu/);
+    // Capabilities appear once, on the summary chip list; the duplicate inventory
+    // column is gone and `gpu`, being unlisted, is flagged.
+    expect(card?.querySelector('[data-inventory="capabilities"]')).toBeNull();
+    const chips = within(card as HTMLElement).getByRole("list", {
+      name: "Reported capabilities",
+    });
+    const gpu = Array.from(chips.querySelectorAll("li")).find((li) =>
+      li.textContent?.includes("gpu"),
+    );
+    expect(gpu).toHaveAttribute("data-unknown", "true");
     expect(gpu?.textContent ?? "").toMatch(/unknown/i);
-    expect(card?.querySelector(".capability-chip[data-unknown='true']")?.getAttribute("title"))
-      .toMatch(/not in the Hub capability list/i);
     // Executor kinds are shown with the first marked as the default.
     expect(card?.textContent ?? "").toMatch(/Claude Code/);
     expect(card?.textContent ?? "").toMatch(/default/);
@@ -290,6 +298,12 @@ describe("Worker trust and attributes", () => {
       /^Credential rotated /,
     );
     expect(claimable).toHaveTextContent("2");
+
+    // Approval and permission tier render mapped labels, not raw enums.
+    const facts = document.querySelector<HTMLElement>(".worker-facts");
+    expect(facts).not.toBeNull();
+    expect(within(facts as HTMLElement).getByText("Approved")).toBeInTheDocument();
+    expect(within(facts as HTMLElement).getByText("Worker", { exact: true })).toBeInTheDocument();
 
     const detailReads = calls.filter(
       (call) =>

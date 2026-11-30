@@ -666,9 +666,30 @@ describe("ClaimRunTabView", () => {
   it("states that no claim or run record exists", () => {
     render(<ClaimRunTabView task={record("leaf")} />);
     expect(screen.getByText(/No run record/)).toBeInTheDocument();
-    // The Claim and Latest Progress sections each state the same absence.
-    expect(screen.getAllByText("No Worker has claimed this Task.")).toHaveLength(2);
+    // The Claim section states the missing claim; Latest Progress states the
+    // missing report on its own, never repeating the claim absence.
+    expect(screen.getAllByText("No Worker has claimed this Task.")).toHaveLength(1);
+    expect(screen.getByText("No Harness Progress reported yet.")).toBeInTheDocument();
+  });
+
+  it("shows the latest Harness Progress for an unclaimed Task", () => {
+    // A coordination parent finished via `tasks finish` keeps its latest report
+    // on the Hub even though no Worker claimed it.
+    render(
+      <ClaimRunTabView
+        task={record("leaf", { progress: progressSteps() })}
+        progressSummary={progressSummary()}
+      />,
+    );
+
+    // The Claim section still states that no Worker claimed this Task.
+    expect(screen.getByText("No Worker has claimed this Task.")).toBeInTheDocument();
     expect(screen.queryByText("No Harness Progress reported yet.")).toBeNull();
+    // The actual report renders under Latest Progress.
+    const list = screen.getByRole("list", { name: /harness progress steps/i });
+    expect(within(list).getByText("Build Worker")).toBeInTheDocument();
+    expect(screen.getByText(/1 of 3 steps resolved/)).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
   });
 
   it("states a claim without a run record", () => {

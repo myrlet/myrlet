@@ -2,21 +2,21 @@
  * Worker inventory presentation: Harness marks, the KPI strip, and the flat
  * inventory summary.
  *
- * The reported inventory is exactly `{ slots, capabilities, executorKinds }`;
- * a capability the Hub does not list is shown in `unknownCapabilities` and is
- * flagged, because it can never match a Task requirement. The first configured
- * executor kind is the default one.
+ * The reported inventory is `{ slots, capabilities, executorKinds }`; the
+ * capability chips live on the summary, so this inventory table keeps only the
+ * Slot count and executor kinds. The first configured executor kind is the
+ * default one.
  */
 
 import { Terminal } from "lucide-react";
 
 import type { ExecutorKind, WorkerRecord } from "../../api/types";
-import { EXECUTOR_KIND_LABELS, formatCount, isUnknownCapability } from "../../format";
-import { workerCapabilities, workerExecutorKinds, workerSlots } from "../../model/workerInventory";
+import { EXECUTOR_KIND_LABELS, formatCount } from "../../format";
+import { workerExecutorKinds, workerSlots } from "../../model/workerInventory";
 import claude from "../../assets/harness-icons/claude-code-color.svg";
 import codex from "../../assets/harness-icons/codex-color.svg";
 import pi from "../../assets/harness-icons/pi.svg";
-import type { WorkerCounts } from "./workerFilters";
+import type { WorkerCounts, WorkerFilter } from "./workerFilters";
 
 const HARNESS_MARKS: Partial<Record<ExecutorKind, string>> = { claude, codex, pi };
 
@@ -56,61 +56,48 @@ export function HarnessLabel({ kind }: { readonly kind: ExecutorKind }) {
   );
 }
 
-export function KpiStrip({ registered, online, offline, pending, slots }: WorkerCounts) {
-  const cells: readonly { readonly label: string; readonly value: number }[] = [
-    { label: "Registered", value: registered },
-    { label: "Online", value: online },
-    { label: "Awaiting approval", value: pending },
-    { label: "Offline", value: offline },
-    { label: "Slots", value: slots },
+export interface KpiStripProps extends WorkerCounts {
+  readonly active: WorkerFilter;
+  readonly onSelect: (filter: WorkerFilter) => void;
+}
+
+export function KpiStrip({ registered, online, offline, pending, slots, active, onSelect }: KpiStripProps) {
+  /* Slots is a capacity fact, not a Worker state: it maps to no filter, so its
+     cell stays a plain fact instead of pretending to select something. */
+  const cells: readonly {
+    readonly label: string;
+    readonly value: number;
+    readonly filter: WorkerFilter | null;
+  }[] = [
+    { label: "Registered", value: registered, filter: "all" },
+    { label: "Online", value: online, filter: "approved" },
+    { label: "Pending", value: pending, filter: "pending" },
+    { label: "Offline", value: offline, filter: "offline" },
+    { label: "Slots", value: slots, filter: null },
   ];
   return (
     <div className="kpi-strip" aria-label="Worker hardware summary">
-      {cells.map((cell) => (
-        <div className="kpi-cell" key={cell.label}>
-          <span className="kpi-value tabular">{formatCount(cell.value)}</span>
-          <span className="kpi-label">{cell.label}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** Capability chips, flagging names the Worker reports that the Hub does not list. */
-export function CapabilityChips({
-  capabilities,
-  unknownCapabilities,
-}: {
-  readonly capabilities: readonly string[];
-  readonly unknownCapabilities: readonly string[];
-}) {
-  if (capabilities.length === 0) {
-    return <span className="cell-empty">—</span>;
-  }
-  return (
-    <span className="capability-list">
-      {capabilities.map((name) => {
-        const unknown = isUnknownCapability(name, unknownCapabilities);
-        return (
-          <span
-            className="capability-chip"
-            key={name}
-            data-unknown={unknown ? "true" : undefined}
-            title={
-              unknown
-                ? `${name} is not in the Hub capability list, so no Task can require it`
-                : name
-            }
+      {cells.map((cell) =>
+        cell.filter === null ? (
+          <div className="kpi-cell" key={cell.label}>
+            <span className="kpi-value tabular">{formatCount(cell.value)}</span>
+            <span className="kpi-label">{cell.label}</span>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="kpi-cell"
+            key={cell.label}
+            data-active={active === cell.filter}
+            aria-pressed={active === cell.filter}
+            onClick={() => onSelect(cell.filter!)}
           >
-            {unknown ? (
-              <span className="state-dot" data-state="unavailable" aria-hidden="true" />
-            ) : null}
-            {name}
-            {unknown ? <span className="capability-flag">unknown</span> : null}
-          </span>
-        );
-      })}
-    </span>
+            <span className="kpi-value tabular">{formatCount(cell.value)}</span>
+            <span className="kpi-label">{cell.label}</span>
+          </button>
+        ),
+      )}
+    </div>
   );
 }
 
@@ -141,12 +128,11 @@ export function InventorySummary({ worker }: { readonly worker: WorkerRecord }) 
   return (
     <table className="slot-table">
       <caption className="visually-hidden">
-        Reported inventory for {worker.workerId}: Slots, capabilities, and executor kinds
+        Reported inventory for {worker.workerId}: Slots and executor kinds
       </caption>
       <thead>
         <tr>
           <th scope="col">Slots</th>
-          <th scope="col">Capabilities</th>
           <th scope="col">Executors</th>
         </tr>
       </thead>
@@ -164,12 +150,6 @@ export function InventorySummary({ worker }: { readonly worker: WorkerRecord }) 
             ) : (
               `${slots} · slot-1…slot-${slots}`
             )}
-          </td>
-          <td>
-            <CapabilityChips
-              capabilities={workerCapabilities(worker)}
-              unknownCapabilities={worker.unknownCapabilities}
-            />
           </td>
           <td>
             <ExecutorKindList kinds={workerExecutorKinds(worker)} />

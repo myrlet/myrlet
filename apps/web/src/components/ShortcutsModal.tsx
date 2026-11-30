@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useId, useRef } from "react";
+import { X } from "lucide-react";
 
 const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = [
   { keys: "⌘K", label: "Open or close the Command Palette" },
@@ -67,7 +68,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
             aria-label="Close keyboard shortcuts"
             onClick={onClose}
           >
-            <span aria-hidden="true">✕</span>
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
