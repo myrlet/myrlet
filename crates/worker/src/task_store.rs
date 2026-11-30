@@ -27,9 +27,10 @@ const TASK_RECORD: &str = "task.json";
 
 /// One Progress write the Worker has decided to send and not yet had acknowledged.
 ///
-/// The snapshot is stored as its canonical wire bytes, so a replay after a lost
-/// acknowledgement or a Worker restart sends exactly the same report under the same
-/// `observedAtMs`. A newer valid snapshot replaces it with a newer stamp.
+/// The intent stores the whole normalized report as its canonical wire bytes, so a replay
+/// after a lost acknowledgement or a Worker restart sends exactly the same body under the
+/// same `observedAtMs` without depending on the current `progress.json`. A newer valid
+/// snapshot from the file supersedes it with a newer stamp.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PendingProgress {
@@ -50,7 +51,7 @@ impl PendingProgress {
         }
     }
 
-    /// The flattened HTTP report this intent sends.
+    /// The HTTP report this intent sends: the exact stored body under its stored stamp.
     pub fn report(&self) -> Option<ProgressReportRequest> {
         let report: ProgressFileDocument = serde_json::from_slice(&self.canonical).ok()?;
         Some(ProgressReportRequest {
@@ -93,12 +94,8 @@ pub struct LocalTaskRecord {
     /// SHA-256 of the Progress snapshot the Hub confirmed.
     #[serde(default)]
     pub progress_acked_sha256: Option<String>,
-    /// Durable intent for one unconsumed Progress notification: a local `progress sync`
-    /// request (or fallback tick) that still needs a reconciliation attempt.
-    #[serde(default)]
-    pub progress_sync_requested: bool,
-    /// The exact normalized snapshot and observation stamp persisted **before** sending, so
-    /// a lost acknowledgement replays byte-identically. Advanced only on a newer snapshot.
+    /// The observation stamp and digest persisted **before** sending, so a lost
+    /// acknowledgement replays byte-identically. Advanced only on a newer snapshot.
     #[serde(default)]
     pub progress_pending: Option<PendingProgress>,
     /// Highest `observedAtMs` already persisted for a Progress write.
@@ -142,7 +139,6 @@ impl LocalTaskRecord {
             result_acked_sha256: None,
             result_recovery_incomplete: false,
             progress_acked_sha256: None,
-            progress_sync_requested: false,
             progress_pending: None,
             last_progress_observed_ms: None,
             last_result_observed_ms: None,
@@ -251,21 +247,31 @@ impl TaskStore {
         Ok(true)
     }
 
-    /// Read-modify-write one record with write-through. Returns the new value, or `None`
-    /// when the Task is not registered.
+    /// Read-modify-write one record **disk-first**: the mutated copy is persisted before it
+    /// replaces the in-memory value, so memory never claims durable state that was not
+    /// written. Returns `Ok(None)` when the Task is not registered, and an error (with the
+    /// previous in-memory value intact) when the write fails.
+    ///
+    /// Callers that coordinate a Hub write with local state must treat `Err` as "nothing
+    /// changed" and never send on the strength of an unpersisted intent.
     pub fn update(
         &self,
         task_id: &TaskId,
         mutate: impl FnOnce(&mut LocalTaskRecord),
-    ) -> Option<LocalTaskRecord> {
+    ) -> Result<Option<LocalTaskRecord>, StoreError> {
         let mut index = self.write_guard();
-        let record = index.get_mut(task_id)?;
-        mutate(record);
-        let next = record.clone();
-        if let Err(error) = self.write(&next) {
-            tracing::warn!(task = %task_id, %error, "local Task record was not saved");
+        let Some(record) = index.get(task_id) else {
+            return Ok(None);
+        };
+        let mut next = record.clone();
+        mutate(&mut next);
+        if &next == record {
+            // A no-op poll never rewrites `task.json`.
+            return Ok(Some(next));
         }
-        Some(next)
+        self.write(&next)?;
+        index.insert(task_id.clone(), next.clone());
+        Ok(Some(next))
     }
 
     /// Slots still occupied by local handling.

@@ -56,9 +56,11 @@ impl RuntimeCore {
             },
         };
         let reason = cancel.reason;
-        self.store.update(&record.task_id, |record| {
+        if let Err(error) = self.store.update(&record.task_id, |record| {
             record.cancel_report = Some((state, reason.clone()));
-        });
+        }) {
+            tracing::warn!(task = %record.task_id, %error, "cancel answer was not saved");
+        }
         self.send_cancelled(sink, &record.task_id, state, reason)
             .await
     }
@@ -105,12 +107,15 @@ impl RuntimeCore {
         if !recorded {
             return;
         }
-        if self
+        match self
             .store
             .update(task_id, |record| record.cancel_acked = true)
-            .is_some()
         {
-            self.release_adapter(task_id);
+            Ok(Some(_)) => self.release_adapter(task_id),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(task = %task_id, %error, "acknowledged cancel was not saved")
+            }
         }
     }
 

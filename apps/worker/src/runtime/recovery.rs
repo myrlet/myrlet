@@ -76,9 +76,11 @@ impl RuntimeCore {
     /// Handling ended: a recorded cancel is confirmed, else a Finish is pending.
     fn observed_gone(&self, record: &LocalTaskRecord) {
         if record.cancel_report.is_some() {
-            self.store.update(&record.task_id, |record| {
+            if let Err(error) = self.store.update(&record.task_id, |record| {
                 record.cancel_report = Some((CancelState::Confirmed, None));
-            });
+            }) {
+                tracing::warn!(task = %record.task_id, %error, "confirmed cancel was not saved");
+            }
         } else {
             self.mark_ended(&record.task_id);
         }
@@ -111,12 +113,16 @@ impl RuntimeCore {
 
     /// Record local end of handling and wake the exit handler.
     pub(super) fn mark_ended(&self, task_id: &myrlet_protocol::TaskId) {
-        if self
+        match self
             .store
             .update(task_id, |record| record.finish_pending = true)
-            .is_none()
         {
-            return;
+            Ok(Some(_)) => {}
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(task = %task_id, %error, "end of handling was not saved");
+                return;
+            }
         }
         let Some(execution_ref) = self
             .store

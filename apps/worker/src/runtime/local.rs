@@ -144,18 +144,16 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
 /// Reconcile one `progress sync` request and answer honestly about local handling versus
 /// Hub confirmation.
 ///
-/// The notification is durable: with no live connection the request is recorded so the next
-/// flush reconciles the current file. A missing or invalid file is deferred, leaving any
-/// pending intent and the last accepted Hub value untouched.
+/// The request itself is the durable notification: a missing Socket, no live connection, a
+/// pending delivery, or a newer file all recover from the next read, so no separate
+/// "requested" flag is stored. A missing or invalid file is deferred, leaving any pending
+/// intent and the last accepted Hub value untouched.
 async fn progress_sync(
     core: &Arc<RuntimeCore>,
     command: &LocalCommand,
     task_id: &TaskId,
 ) -> LocalReply {
     if core.connection_id().is_none() {
-        core.store.update(task_id, |record| {
-            record.progress_sync_requested = true;
-        });
         return LocalReply {
             hub_confirmed: Some(false),
             outcome: "recorded locally; no live Hub connection, sync will resume".into(),
@@ -188,16 +186,40 @@ async fn progress_sync(
             outcome: "progress is valid but delivery is pending".into(),
             ..LocalReply::accepted(command, "")
         },
-        ProgressOutcome::Disconnected => {
-            core.store.update(task_id, |record| {
-                record.progress_sync_requested = true;
-            });
+        ProgressOutcome::Disconnected => LocalReply {
+            hub_confirmed: Some(false),
+            outcome: "recorded locally; the Hub did not confirm yet, sync will resume".into(),
+            ..LocalReply::accepted(command, "")
+        },
+        ProgressOutcome::Storage(error) => {
+            tracing::warn!(task = %task_id, %error, "progress intent could not be persisted");
             LocalReply {
                 hub_confirmed: Some(false),
-                outcome: "recorded locally; the Hub did not confirm yet, sync will resume".into(),
+                outcome: format!(
+                    "the local Task record could not be saved; nothing was sent: {error}"
+                ),
+                ..LocalReply::rejected(command, "")
+            }
+        }
+        ProgressOutcome::ConfirmedUnsaved(error) => {
+            // The Hub accepted this write, but the Worker could not save the acknowledgement.
+            // It cannot claim a durable confirmation it did not record; the intent stays and
+            // an identical replay later settles the state.
+            tracing::warn!(task = %task_id, %error, "confirmed progress ack was not saved");
+            LocalReply {
+                hub_confirmed: Some(false),
+                outcome: format!(
+                    "the Hub accepted this progress, but the local acknowledgement could not \
+                     be saved and will replay: {error}"
+                ),
                 ..LocalReply::accepted(command, "")
             }
         }
+        ProgressOutcome::StampExhausted => LocalReply {
+            hub_confirmed: Some(false),
+            outcome: "the persisted observation stamp cannot advance; nothing was sent".into(),
+            ..LocalReply::accepted(command, "")
+        },
     }
 }
 

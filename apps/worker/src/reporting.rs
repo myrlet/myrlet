@@ -245,6 +245,9 @@ pub enum ReportError {
     Unauthorized,
     #[error("task id {0:?} is not a safe path segment")]
     InvalidTaskId(String),
+    /// The local Task record could not be saved, so nothing was sent. Not a Hub failure.
+    #[error("local Task record could not be saved: {0}")]
+    Local(String),
     #[error("Hub request failed: {0}")]
     Transport(String),
     #[error("Hub responded with status {status}: {message}")]

@@ -84,6 +84,8 @@ struct HubState {
     result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
     /// The first gated Result write has already consumed the gate.
     result_gate_used: Arc<AtomicBool>,
+    /// Hold a successful Progress response after its report has been observed.
+    progress_gate: Option<Arc<tokio::sync::Notify>>,
     /// Truncate the first claim acknowledgement after committing the Task.
     lose_first_claim_reply: Arc<Mutex<bool>>,
     /// The committed Task, replayed to the owning Worker on a repeated claim.
@@ -282,10 +284,20 @@ pub async fn start_with_lost_progress_ack(count: usize) -> StubHub {
     .await
 }
 
+/// Observe the Progress report, then hold its successful response until released.
+pub async fn start_with_progress_gate(gate: Arc<tokio::sync::Notify>) -> StubHub {
+    launch(Options {
+        progress_gate: Some(gate),
+        ..Options::default()
+    })
+    .await
+}
+
 #[derive(Default)]
 struct Options {
     stale_first_connection: bool,
     result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
+    progress_gate: Option<Arc<tokio::sync::Notify>>,
     lose_first_claim_reply: bool,
     claim_gate: Option<Arc<tokio::sync::Notify>>,
     claim_refused: bool,
@@ -309,6 +321,7 @@ async fn launch(options: Options) -> StubHub {
         current_connection: Arc::clone(&current_connection),
         result_gate: options.result_gate,
         result_gate_used: Arc::new(AtomicBool::new(false)),
+        progress_gate: options.progress_gate,
         lose_first_claim_reply: Arc::new(Mutex::new(options.lose_first_claim_reply)),
         committed: Arc::default(),
         claim_gate: options.claim_gate.clone(),
@@ -448,6 +461,9 @@ async fn progress(
         connection_id: connection_of(&headers),
         report: body.report,
     });
+    if let Some(gate) = &state.progress_gate {
+        gate.notified().await;
+    }
     // Observe before failing, so the test sees the attempt and a replay can recover it.
     if state
         .progress_failures

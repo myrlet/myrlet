@@ -100,6 +100,86 @@ fn task_store_registration_is_idempotent_durable_and_write_through() {
 }
 
 #[test]
+fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("worker/tasks").to_path_buf();
+    let store = TaskStore::open(tasks_dir(temp.path())).unwrap();
+    store
+        .register_if_absent(record(&root, "task_01", "slot-1"))
+        .unwrap();
+    let record_path = root.join("task_01/task.json");
+    let before = std::fs::read(&record_path).unwrap();
+
+    // A non-empty directory at the destination makes the atomic `rename` fail for real.
+    std::fs::remove_file(&record_path).unwrap();
+    std::fs::create_dir(&record_path).unwrap();
+    let result = store.update(&TaskId::new("task_01"), |record| {
+        record.finish_pending = true;
+        record.progress_acked_sha256 = Some("deadbeef".to_owned());
+    });
+    assert!(result.is_err(), "a failed write is reported, not ignored");
+    let unchanged = store.get(&TaskId::new("task_01")).unwrap();
+    assert!(
+        !unchanged.finish_pending,
+        "memory never claims state that was not durably written"
+    );
+    assert_eq!(unchanged.progress_acked_sha256, None);
+
+    // Restoring the path (private mode included) lets the same update succeed.
+    std::fs::remove_dir(&record_path).unwrap();
+    myrlet_protocol::paths::write_private_file_atomic(&record_path, &before).unwrap();
+    store
+        .update(&TaskId::new("task_01"), |record| {
+            record.progress_acked_sha256 = Some("cafebabe".to_owned())
+        })
+        .unwrap()
+        .expect("registered Task");
+    assert_eq!(
+        store
+            .get(&TaskId::new("task_01"))
+            .unwrap()
+            .progress_acked_sha256
+            .as_deref(),
+        Some("cafebabe")
+    );
+}
+
+#[test]
+fn a_no_op_update_does_not_rewrite_task_json() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("worker/tasks").to_path_buf();
+    let store = TaskStore::open(tasks_dir(temp.path())).unwrap();
+    store
+        .register_if_absent(record(&root, "task_01", "slot-1"))
+        .unwrap();
+    let record_path = root.join("task_01/task.json");
+    let before = std::fs::read(&record_path).unwrap();
+    // An atomic write replaces the file, so even a rewrite with identical bytes gets a new
+    // inode on Unix. It is the strongest cheap signal that no write happened at all.
+    #[cfg(unix)]
+    let before_ino = {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(&record_path).unwrap().ino()
+    };
+
+    let unchanged = store
+        .update(&TaskId::new("task_01"), |_record| {})
+        .unwrap()
+        .expect("registered Task");
+    assert!(!unchanged.finish_pending);
+    assert_eq!(std::fs::read(&record_path).unwrap(), before);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            std::fs::metadata(&record_path).unwrap().ino(),
+            before_ino,
+            "a no-op poll never rewrites task.json"
+        );
+    }
+}
+
+#[test]
 fn a_slot_stays_occupied_until_finish_is_acked_or_the_group_is_gone() {
     let temp = tempfile::tempdir().unwrap();
     let store = TaskStore::open(tasks_dir(temp.path())).unwrap();

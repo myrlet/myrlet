@@ -7,7 +7,6 @@ use std::sync::{Arc, PoisonError};
 use myrlet_protocol::activity::{ActivityUploadRequest, RunRecord, Usage};
 use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_worker::activity::tail::ActivityCheckpoint;
-use myrlet_worker::read_local_progress;
 
 use myrlet_protocol::{CancelState, TaskId};
 use myrlet_worker::activity::RunFacts;
@@ -16,6 +15,7 @@ use myrlet_worker::LocalTaskRecord;
 use tokio::task::JoinHandle;
 
 use super::activity::ActivityTracker;
+use super::progress::ProgressOutcome;
 use super::{RuntimeCore, RuntimeError, PROGRESS_FALLBACK_POLL, REPORT_POLL};
 use crate::reporting::ReportError;
 use crate::wss::HubSink;
@@ -68,11 +68,13 @@ impl RuntimeCore {
             return;
         };
         while let Some(ended) = receiver.recv().await {
-            self.store.update(&ended.task_id, |record| {
+            if let Err(error) = self.store.update(&ended.task_id, |record| {
                 record.execution_ref = Some(ended.execution_ref.clone());
                 record.finish_pending = true;
                 record.group_observed_gone = true;
-            });
+            }) {
+                tracing::warn!(task = %ended.task_id, %error, "end of handling was not saved");
+            }
             self.reconcile(&ended.task_id).await;
         }
     }
@@ -100,14 +102,25 @@ impl RuntimeCore {
                     if self.connection_id().is_none() {
                         continue;
                     }
+                    // One read per Task per tick inside reconciliation: a durable intent
+                    // replays, a changed file sends, and an unchanged one writes nothing.
                     for record in self.store.load_all() {
-                        // Reconcile when a notification or durable intent is outstanding, or
-                        // when a valid snapshot exists to compare (a missed command).
-                        let wanted = record.progress_pending.is_some()
-                            || record.progress_sync_requested
-                            || read_local_progress(&record.progress_path()).has_report();
-                        if wanted {
-                            self.reconcile_progress(&record.task_id).await;
+                        match self.reconcile_progress(&record.task_id).await {
+                            ProgressOutcome::Storage(error) => tracing::warn!(
+                                task = %record.task_id,
+                                %error,
+                                "progress was not sent because its intent could not be saved"
+                            ),
+                            ProgressOutcome::ConfirmedUnsaved(error) => tracing::warn!(
+                                task = %record.task_id,
+                                %error,
+                                "confirmed progress ack was not saved; it will replay"
+                            ),
+                            ProgressOutcome::StampExhausted => tracing::warn!(
+                                task = %record.task_id,
+                                "progress was not sent because its stamp cannot advance"
+                            ),
+                            _ => {}
                         }
                     }
                 }
@@ -132,19 +145,23 @@ impl RuntimeCore {
                 if super::recovery::probe(execution_ref.as_str()) != Probe::Gone {
                     continue;
                 }
-                let settled = self.store.update(&record.task_id, |record| {
-                    record.group_observed_gone = true;
-                    if matches!(record.cancel_report, Some((state, _)) if state != CancelState::Confirmed)
-                    {
-                        let reason = record.cancel_report.as_ref().and_then(|(_, r)| r.clone());
-                        record.cancel_report = Some((CancelState::Confirmed, reason));
-                    }
-                });
-                self.store.update(&record.task_id, |record| {
-                    // Handling has ended whether or not anyone asked for it: an operator
-                    // killed the group by hand and no exit handler will ever report it.
-                    record.finish_pending = true;
-                });
+                let settled = self
+                    .store
+                    .update(&record.task_id, |record| {
+                        record.group_observed_gone = true;
+                        // Handling has ended whether or not anyone asked for it: an operator
+                        // killed the group by hand and no exit handler will ever report it.
+                        record.finish_pending = true;
+                        if matches!(record.cancel_report, Some((state, _)) if state != CancelState::Confirmed)
+                        {
+                            let reason = record.cancel_report.as_ref().and_then(|(_, r)| r.clone());
+                            record.cancel_report = Some((CancelState::Confirmed, reason));
+                        }
+                    })
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(task = %record.task_id, %error, "observed-gone state was not saved");
+                        None
+                    });
                 if settled.is_some() {
                     self.mark_ended(&record.task_id);
                 }
@@ -172,7 +189,18 @@ impl RuntimeCore {
             self.post_finish_if_pending(task_id, &connection_id).await;
         }
         self.sync_result(&record, &connection_id).await;
-        self.reconcile_progress_locked(task_id).await;
+        match self.reconcile_progress_locked(task_id).await {
+            ProgressOutcome::Storage(error) => {
+                tracing::warn!(task = %task_id, %error, "progress intent was not saved; nothing sent")
+            }
+            ProgressOutcome::ConfirmedUnsaved(error) => {
+                tracing::warn!(task = %task_id, %error, "confirmed progress ack was not saved")
+            }
+            ProgressOutcome::StampExhausted => {
+                tracing::warn!(task = %task_id, "progress stamp cannot advance; nothing sent")
+            }
+            _ => {}
+        }
     }
 
     /// Reconcile Result and Activity only; Progress has its own low-frequency fallback.
@@ -207,8 +235,12 @@ impl RuntimeCore {
     async fn post_finish_if_pending(&self, task_id: &TaskId, connection_id: &str) {
         match self.reporter.post_finish(connection_id, task_id).await {
             Ok(Some(_)) => {
-                self.store
-                    .update(task_id, |record| record.finish_acked = true);
+                if let Err(error) = self
+                    .store
+                    .update(task_id, |record| record.finish_acked = true)
+                {
+                    tracing::warn!(task = %task_id, %error, "acknowledged Finish was not saved");
+                }
                 self.release_finished_adapter(task_id);
             }
             Ok(None) => {}
@@ -256,9 +288,11 @@ impl RuntimeCore {
                     .unwrap_or_else(PoisonError::into_inner)
                     .get_mut(&record.task_id)
                     .map(ActivityTracker::acknowledged);
-                self.store.update(&record.task_id, |record| {
+                if let Err(error) = self.store.update(&record.task_id, |record| {
                     record.activity = prepared.checkpoint;
-                });
+                }) {
+                    tracing::warn!(task = %record.task_id, %error, "accepted Activity checkpoint was not saved");
+                }
             }
             Err(error) => self.on_write_error(&record.task_id, connection_id, &error, "activity"),
         }

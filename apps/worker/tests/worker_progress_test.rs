@@ -9,6 +9,7 @@ mod support;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
@@ -288,6 +289,141 @@ async fn wait_for_progress(hub: &mut support::StubHub) -> Report {
     panic!("no Progress replay after the lost acknowledgement");
 }
 
+/// Replace `task.json` with a directory and return the private bytes it held, so the test can
+/// restore it after proving the Worker made no Hub write.
+fn block_record(task_json: &Path) -> Vec<u8> {
+    // The Worker may rewrite task.json between removing and replacing it. Retry only that
+    // harmless race until the directory is in place; a later atomic rename cannot replace it.
+    loop {
+        let bytes = std::fs::read(task_json).expect("task record");
+        match std::fs::remove_file(task_json) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("remove record: {error}"),
+        }
+        match std::fs::create_dir(task_json) {
+            Ok(()) => return bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("block the record path: {error}"),
+        }
+    }
+}
+
+fn restore_record(task_json: &Path, bytes: &[u8]) {
+    std::fs::remove_dir(task_json).expect("unblock the record path");
+    write_private_file_atomic(task_json, bytes).expect("restore the record");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_persistence_failure_sends_nothing_and_reports_it() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+    let task_json = home.worker_tasks_dir().join("task_one/task.json");
+    let progress = home.worker_tasks_dir().join("task_one/progress.json");
+
+    write_progress(
+        &progress,
+        r#"{"progress":[{"index":1,"title":"A","status":"running"}]}"#,
+    );
+    // A real disk failure: the atomic rename cannot replace a directory at the record path.
+    let saved = block_record(&task_json);
+    let reply = sync(&home, "task_one");
+    assert!(
+        !reply.local_receipt,
+        "a failed save is not a receipt: {reply:?}"
+    );
+    assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
+    assert!(reply.outcome.contains("nothing was sent"), "{reply:?}");
+    let quiet = tokio::time::timeout(Duration::from_millis(700), hub.next_report()).await;
+    assert!(
+        quiet.is_err(),
+        "no Progress write may leave the Worker on unpersisted intent: {quiet:?}"
+    );
+    // Restore the path: the same snapshot now persists and is sent, so the failed attempt
+    // was neither half-persisted nor already marked acknowledged.
+    restore_record(&task_json, &saved);
+    let retry = sync(&home, "task_one");
+    assert!(retry.local_receipt, "{retry:?}");
+    assert_eq!(retry.hub_confirmed, Some(true), "{retry:?}");
+    assert!(matches!(hub.next_report().await, Report::Progress { .. }));
+    let stored = myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .get(&TaskId::new("task_one"))
+        .expect("record");
+    assert!(stored.last_progress_observed_ms.is_some());
+    assert!(stored.progress_pending.is_none());
+
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_ack_save_keeps_the_exact_intent_for_an_idempotent_replay() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut hub = support::start_with_progress_gate(Arc::clone(&gate)).await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+    let task_json = home.worker_tasks_dir().join("task_one/task.json");
+    write_progress(
+        &home.worker_tasks_dir().join("task_one/progress.json"),
+        r#"{"progress":[{"index":1,"title":"Keep me","status":"running"}],"estimatedRemainingMs":12}"#,
+    );
+
+    // The Hub observes the request, then the test blocks the local record before releasing
+    // the successful response. The server acknowledgement is real; only its local receipt
+    // cannot be persisted.
+    let sync_home = home.clone();
+    let pending_sync = tokio::task::spawn_blocking(move || sync(&sync_home, "task_one"));
+    let first = hub.next_report().await;
+    let saved = block_record(&task_json);
+    gate.notify_one();
+    let reply = pending_sync.await.expect("join Progress sync");
+    assert!(reply.local_receipt, "{reply:?}");
+    assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
+    assert!(
+        reply.outcome.contains("acknowledgement could not be saved"),
+        "{reply:?}"
+    );
+
+    // The durable intent remains. A later notification replays the same body under the same
+    // stamp, which the Hub treats as an idempotent duplicate rather than new progress.
+    restore_record(&task_json, &saved);
+    let replay = tokio::task::spawn_blocking({
+        let home = home.clone();
+        move || sync(&home, "task_one")
+    });
+    let second = hub.next_report().await;
+    gate.notify_one();
+    let reply = replay.await.expect("join Progress replay");
+    assert_eq!(reply.hub_confirmed, Some(true), "{reply:?}");
+    match (first, second) {
+        (
+            Report::Progress {
+                report: first,
+                connection_id: first_connection,
+                ..
+            },
+            Report::Progress {
+                report: second,
+                connection_id: second_connection,
+                ..
+            },
+        ) => {
+            assert_eq!(first, second, "the exact report body is replayed");
+            assert_eq!(first_connection, second_connection);
+        }
+        other => panic!("expected two Progress reports, got {other:?}"),
+    }
+    let stored = myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .get(&TaskId::new("task_one"))
+        .expect("record");
+    assert!(stored.progress_pending.is_none());
+    assert!(stored.progress_acked_sha256.is_some());
+
+    stop_worker(worker, shutdown).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_missing_or_invalid_file_defers_without_touching_the_hub() {
     let mut hub = support::start().await;
@@ -315,6 +451,47 @@ async fn a_missing_or_invalid_file_defers_without_touching_the_hub() {
 
     let quiet = tokio::time::timeout(Duration::from_millis(700), hub.next_report()).await;
     assert!(quiet.is_err(), "missing/invalid input writes nothing");
+
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush() {
+    // No reachable Hub: the control socket still serves, and the request is handled without
+    // any Hub write. The current file remains the durable source for the next reconcile.
+    let (_directory, home) = temp_home();
+    seed_task(&home, "task_one");
+    write_progress(
+        &home.worker_tasks_dir().join("task_one/progress.json"),
+        r#"{"progress":[{"index":1,"title":"Offline","status":"running"}]}"#,
+    );
+    write_config(
+        &home,
+        &support::process_yaml("http://127.0.0.1:1", 1, &["sleep 60"]),
+    );
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !home.worker_control_socket().exists() {
+        assert!(Instant::now() < deadline, "control socket was never bound");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let reply = sync(&home, "task_one");
+    assert!(reply.local_receipt, "{reply:?}");
+    assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
+    assert!(
+        reply.outcome.contains("no live Hub connection"),
+        "{reply:?}"
+    );
+    assert!(
+        home.worker_tasks_dir()
+            .join("task_one/progress.json")
+            .exists(),
+        "the Worker never rewrites or removes the Harness-owned file"
+    );
 
     stop_worker(worker, shutdown).await;
 }
@@ -398,6 +575,7 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
             record.progress_pending = Some(intent.clone());
             record.last_progress_observed_ms = Some(4_000);
         })
+        .expect("write succeeds")
         .expect("record present");
 
     let mut hub = support::start().await;
