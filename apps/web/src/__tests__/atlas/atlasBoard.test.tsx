@@ -15,7 +15,7 @@ import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { TaskGraphView } from "../../components/TaskGraphView";
 import type { AtlasBoardMeta, TaskGraphControls } from "../../components/TaskGraphView";
 import { DEFAULT_ATLAS_STORAGE_KEY } from "../../components/atlas/atlasOffsets";
-import { NODE_HEIGHT, NODE_WIDTH } from "../../components/workAtlasLayout";
+import { COL_GAP, NODE_HEIGHT, NODE_WIDTH } from "../../components/workAtlasLayout";
 
 /* --------------------------------------------------------------------- */
 /* Fixtures                                                               */
@@ -65,9 +65,9 @@ const OTHER = task({ id: "other", title: "Other task", createdAtMs: CREATED_MS +
 const TASKS = [ROOT, CHILD] as const;
 const WORKERS: readonly WorkerRecord[] = [];
 
-/** The deterministic layout for ROOT → CHILD: parent at x 0, child at x 296. */
+/** The deterministic layout for ROOT → CHILD: the child starts one column right. */
 const ROOT_BASE = { x: 0, y: 0 };
-const CHILD_BASE = { x: 296, y: 0 };
+const CHILD_BASE = { x: NODE_WIDTH + COL_GAP, y: 0 };
 /* Wide enough that a two-card board fits at natural size (scale 1): Fit never
    magnifies past 100%, so a narrower stage frames it slightly smaller. */
 const VIEWPORT_WIDTH = 900;
@@ -84,6 +84,10 @@ interface Mounted {
 
 function mountBoard(options: {
   tasks?: readonly SnapshotTaskSummary[];
+  /** Every Task in scope; defaults to `tasks` (dim and hide coincide unfiltered). */
+  allTasks?: readonly SnapshotTaskSummary[];
+  filterMode?: "dim" | "hide";
+  filterActive?: boolean;
   selectedTaskId?: string | null;
   storageKey?: string;
   onSelectTask?: (taskId: string) => void;
@@ -93,19 +97,23 @@ function mountBoard(options: {
   const meta: AtlasBoardMeta[] = [];
   const selected: string[] = [];
   let cleared = 0;
+  const tasks = options.tasks ?? TASKS;
   render(
     <TaskGraphView
-      tasks={options.tasks ?? TASKS}
+      tasks={tasks}
+      allTasks={options.allTasks ?? tasks}
+      filterMode={options.filterMode ?? "hide"}
+      filterActive={options.filterActive ?? false}
       workers={WORKERS}
-      categories={[{ name: "general", taskCount: (options.tasks ?? TASKS).length }]}
-      currentCategory="general"
-      totalTaskCount={(options.tasks ?? TASKS).length}
       selectedTaskId={options.selectedTaskId ?? null}
       inspectorOpen={false}
       activeStatusLabel={null}
+      scopeKey="test-scope"
       onToggleInspector={() => undefined}
-      onSelectCategory={() => undefined}
       onClearFilter={() => undefined}
+      onFit={() => controls.current?.fit()}
+      onArrange={() => controls.current?.arrange()}
+      onRestore={() => controls.current?.restore()}
       onSelectTask={(taskId) => {
         selected.push(taskId);
         options.onSelectTask?.(taskId);
@@ -262,16 +270,19 @@ describe("Board canvas rendering", () => {
     render(
       <TaskGraphView
         tasks={[]}
+        allTasks={[]}
+        filterMode="hide"
+        filterActive
         workers={[]}
-        categories={[{ name: "general", taskCount: 0 }]}
-        currentCategory="general"
-        totalTaskCount={0}
         selectedTaskId={null}
         inspectorOpen={false}
         activeStatusLabel="Queued"
+        scopeKey="test-scope"
         onToggleInspector={() => undefined}
-        onSelectCategory={() => undefined}
         onClearFilter={clearFilter}
+        onFit={() => undefined}
+        onArrange={() => undefined}
+        onRestore={() => undefined}
         onSelectTask={() => undefined}
         onClearSelection={() => undefined}
         onBoardMetaChange={() => undefined}
@@ -280,11 +291,64 @@ describe("Board canvas rendering", () => {
     );
 
     expect(
-      screen.getByText("No Tasks match this status in this category"),
+      screen.getByText("No Tasks match the current filter in this category"),
     ).toBeInTheDocument();
     expect(document.querySelectorAll(".atlas-node")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: /clear filter/i }));
     expect(clearFilter).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* --------------------------------------------------------------------- */
+/* Dim | Hide filter mode                                                 */
+/* --------------------------------------------------------------------- */
+
+describe("Board filter mode", () => {
+  /** Only ROOT matches the status filter; CHILD and OTHER do not. */
+  const MATCHING = [ROOT] as const;
+  const ALL = [ROOT, CHILD, OTHER] as const;
+
+  it("keeps every card in place and mutes the non-matching ones in dim mode", () => {
+    mountBoard({ allTasks: ALL, tasks: MATCHING, filterMode: "dim", filterActive: true });
+
+    // Every card still renders, at its own layout position.
+    expect(document.querySelectorAll(".atlas-node")).toHaveLength(3);
+    expect(card("root")).not.toHaveAttribute("data-filtered");
+    expect(card("child")).toHaveAttribute("data-filtered", "out");
+    expect(card("other")).toHaveAttribute("data-filtered", "out");
+    // A filtered-out card stays readable but leaves the pointer/tab reach.
+    expect(card("child").querySelector(".atlas-node-title")?.textContent).toBe("Child task");
+    expect(card("child")).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("renders only matching cards and re-frames in hide mode", () => {
+    mountBoard({ allTasks: ALL, tasks: MATCHING, filterMode: "hide", filterActive: true });
+
+    expect(document.querySelectorAll(".atlas-node")).toHaveLength(1);
+    expect(card("root")).not.toBeNull();
+    expect(card("child")).toBeNull();
+    expect(card("other")).toBeNull();
+    // Hide re-frames the visible set; dim never changes the layout.
+    expect(world().style.transform).toContain("scale(1)");
+  });
+
+  it("keeps dim layout identical to the unfiltered board while muting non-matches", () => {
+    mountBoard({ allTasks: ALL, tasks: ALL, filterMode: "dim", filterActive: false });
+    const unfiltered = world().style.transform;
+    const positions = ["root", "child", "other"].map((id) => card(id).style.left);
+    cleanup();
+
+    mountBoard({ allTasks: ALL, tasks: MATCHING, filterMode: "dim", filterActive: true });
+    // Positions are untouched by dim mode; only the filter attribute changes.
+    expect(["root", "child", "other"].map((id) => card(id).style.left)).toEqual(positions);
+    expect(card("child")).toHaveAttribute("data-filtered", "out");
+    // The frame is the same layout frame, not a new hide-mode crop.
+    expect(world().style.transform).toBe(unfiltered);
+  });
+
+  it("never marks a card filtered-out while no filter is active", () => {
+    mountBoard({ allTasks: ALL, tasks: ALL, filterMode: "dim", filterActive: false });
+    expect(document.querySelectorAll('.atlas-node[data-filtered="out"]')).toHaveLength(0);
   });
 });
 
@@ -331,10 +395,10 @@ describe("Board gestures and stored offsets", () => {
   });
 
   it("scales a drag by the current zoom so the card tracks the pointer", () => {
-    mountBoard();
-    act(() => {
-      (screen.getByRole("button", { name: /zoom in/i }) as HTMLElement).click();
-    });
+    /* Zoom lives in the status bar now; these isolated mounts drive it through
+       the Board's own controls instead. */
+    const board = mountBoard();
+    act(() => board.controls.current?.zoomIn());
     const scale = Number(/scale\(([\d.]+)\)/.exec(world().style.transform)?.[1]);
     expect(scale).toBeGreaterThan(1);
 
@@ -394,16 +458,19 @@ describe("Board gestures and stored offsets", () => {
     const view = (storageKey: string) => (
       <TaskGraphView
         tasks={TASKS}
+        allTasks={TASKS}
+        filterMode="hide"
+        filterActive={false}
         workers={[]}
-        categories={[{ name: "general", taskCount: TASKS.length }]}
-        currentCategory="general"
-        totalTaskCount={TASKS.length}
         selectedTaskId={null}
         inspectorOpen={false}
         activeStatusLabel={null}
+      scopeKey="test-scope"
         onToggleInspector={() => undefined}
-        onSelectCategory={() => undefined}
         onClearFilter={() => undefined}
+        onFit={() => undefined}
+        onArrange={() => undefined}
+        onRestore={() => undefined}
         onSelectTask={() => undefined}
         onClearSelection={() => undefined}
         onBoardMetaChange={() => undefined}
@@ -477,22 +544,26 @@ describe("Board framing controls", () => {
     const board = mountBoard({ selectedTaskId: "child" });
     const controls = board.controls.current;
     expect(controls).not.toBeNull();
-    for (const name of ["fit", "focusSelected", "resetZoom", "arrange", "restore"] as const) {
+    for (const name of [
+      "fit",
+      "focusSelected",
+      "resetZoom",
+      "zoomIn",
+      "zoomOut",
+      "arrange",
+      "restore",
+    ] as const) {
       expect(typeof controls?.[name]).toBe("function");
     }
 
     const fitted = world().style.transform;
-    act(() => {
-      screen.getByRole("button", { name: /zoom in/i }).click();
-    });
+    act(() => board.controls.current?.zoomIn());
     expect(world().style.transform).not.toBe(fitted);
 
     act(() => board.controls.current?.fit());
     expect(world().style.transform).toBe(fitted);
 
-    act(() => {
-      screen.getByRole("button", { name: /zoom in/i }).click();
-    });
+    act(() => board.controls.current?.zoomIn());
     act(() => board.controls.current?.resetZoom());
     expect(world().style.transform).toContain("scale(1)");
 
@@ -526,14 +597,14 @@ describe("Board framing controls", () => {
   });
 
   it("zooms toward a readable first frame and frames the atlas on Fit", () => {
-    mountBoard();
+    const board = mountBoard();
     // A wide stage lands on the whole atlas at natural size.
     expect(world().style.transform).toContain("scale(1)");
 
-    fireEvent.click(screen.getByRole("button", { name: /zoom out/i }));
+    act(() => board.controls.current?.zoomOut());
     expect(Number(/scale\(([\d.]+)\)/.exec(world().style.transform)?.[1])).toBeLessThan(1);
-    fireEvent.click(screen.getByRole("button", { name: /zoom in/i }));
-    fireEvent.click(screen.getByRole("button", { name: /reset to 100%/i }));
+    act(() => board.controls.current?.zoomIn());
+    act(() => board.controls.current?.resetZoom());
     expect(world().style.transform).toContain("scale(1)");
   });
 

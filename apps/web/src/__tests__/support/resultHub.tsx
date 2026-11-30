@@ -293,6 +293,9 @@ export async function connectAndSelectTask(): Promise<HTMLElement> {
       name: /^list$/i,
     }),
   );
+  /* These fixtures are terminal Tasks, and the workspace opens on the Active
+     perspective, so widen the scope to every loaded Task first. */
+  fireEvent.click(screen.getByRole("button", { name: /^all\b/i }));
 
   const pane = await screen.findByRole("region", { name: /task tree/i });
   const rows = await within(pane).findAllByRole("row");

@@ -1,15 +1,16 @@
 /**
  * Overview tab: the one fact that best explains where the Task currently
- * stands, followed by the Task facts that do not need the tree read — state,
- * owner, claim, category, the Result (or the Harness Summary), Progress steps,
- * prompt, routing constraints, tags, and timestamps.
+ * stands, then the Harness summary (Markdown, only without a Result) and the
+ * Task facts that do not need the tree read — state, owner, claim, category,
+ * Progress steps, prompt, routing constraints, tags, and timestamps.
  *
  * The leading fact follows the Task state without inventing anything:
  * `dispatched` leads with the latest Harness Progress (and states its absence
  * in one sentence), `held` leads with the actual unresolved prerequisites from
  * `blockedBy` and links each one, and `finished` with a Result leads with that
- * Result. The Result still always wins over the Summary, and the Summary is
- * never presented as a Result or a verdict. Every fact is rendered exactly
+ * Result. The Harness summary leads the metadata grid when there is no Result.
+ * The Result still always wins over the Summary, and the Summary is never
+ * presented as a Result or a verdict. Every fact is rendered exactly
  * once, so no progress or result section is duplicated.
  *
  * Progress counts, percentage, and the estimate are the Hub's `progressSummary`
@@ -114,6 +115,36 @@ export function OverviewView({
     />
   ) : null;
 
+  /*
+   * The Harness summary is Markdown context that explains where the Task stands,
+   * so it leads the metadata rather than trailing it. It is shown only when the
+   * Task has no Result, and it is never presented as a Result or a verdict.
+   */
+  const harnessSummary =
+    !hasResult && task.harnessSummary !== null ? (
+      <section className="detail-section" aria-label="Harness summary">
+        <div className="prompt-box-head">
+          <h3 className="detail-section-title">Harness summary</h3>
+          <span className="header-spacer" />
+          <span className="cell-muted" title="Last assistant text captured from Harness output">
+            no Result
+          </span>
+          <button
+            type="button"
+            className="button button-sm button-ghost"
+            onClick={() => onCopyText("Harness summary", task.harnessSummary ?? "")}
+            title="Copy the Harness summary"
+          >
+            <Copy size={12} aria-hidden="true" />
+            <span>Copy</span>
+          </button>
+        </div>
+        <div className="summary-box">
+          <ResultMarkdown markdown={task.harnessSummary} />
+        </div>
+      </section>
+    ) : null;
+
   return (
     <>
       {task.status === "dispatched" ? (
@@ -123,6 +154,8 @@ export function OverviewView({
       ) : resultLeads ? (
         resultPreview
       ) : null}
+
+      {harnessSummary}
 
       <div
         className="meta-grid-2x2"
@@ -156,30 +189,6 @@ export function OverviewView({
       {task.status === "dispatched" ? null : (
         <ProgressSection task={task} progressSummary={progressSummary} lead={false} />
       )}
-
-      {!hasResult && task.harnessSummary !== null ? (
-        <section className="detail-section" aria-label="Harness summary">
-          <div className="prompt-box-head">
-            <h3 className="detail-section-title">Harness summary</h3>
-            <span className="header-spacer" />
-            <span className="cell-muted" title="Last assistant text captured from Harness output">
-              no Result
-            </span>
-            <button
-              type="button"
-              className="button button-sm button-ghost"
-              onClick={() => onCopyText("Harness summary", task.harnessSummary ?? "")}
-              title="Copy the Harness summary"
-            >
-              <Copy size={12} aria-hidden="true" />
-              <span>Copy</span>
-            </button>
-          </div>
-          <div className="summary-box">
-            <ResultMarkdown markdown={task.harnessSummary} />
-          </div>
-        </section>
-      ) : null}
 
       <section className="detail-section">
         <div className="prompt-box-head">

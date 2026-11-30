@@ -202,6 +202,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
         tree={tree}
         loading={loading}
         copyId={() => onCopyText("Task ID", task.id)}
+        onCopyText={onCopyText}
         onSelectTask={onSelectTask}
         onClose={onClose}
       />
@@ -255,9 +256,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           </>
         )}
         {tab === "tree" && <TreeView task={task} tree={tree} onSelectTask={onSelectTask} />}
-        {tab === "delivery" && (
-          <ClaimRunTabView task={task} progressSummary={progressSummary} />
-        )}
+        {tab === "delivery" && <ClaimRunTabView task={task} />}
         {tab === "activity" && (
           <ActivityTabView task={task} activity={activity} onCopyText={onCopyText} />
         )}

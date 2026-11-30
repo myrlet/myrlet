@@ -47,6 +47,9 @@ export interface WorkersViewProps {
   ) => Promise<WorkerUpdateResponse>;
   readonly onFetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
   readonly onSelectTask: (taskId: string) => void;
+  /** Narrow the workspace to one Worker's Tasks and close the drawer. */
+  readonly onFocusWorker?: (workerId: string) => void;
+  readonly focusWorkerId?: string | null;
   readonly onOpenPairing: () => void;
   readonly onCopyText: (label: string, text: string) => void;
 }
@@ -61,6 +64,8 @@ export function WorkersView(props: WorkersViewProps) {
     onRevokeWorker,
     onUpdateWorker,
     onFetchWorkerDetail,
+    onFocusWorker,
+    focusWorkerId = null,
     onSelectTask,
     onOpenPairing,
     onCopyText,
@@ -178,6 +183,8 @@ export function WorkersView(props: WorkersViewProps) {
                   onUpdateWorker={onUpdateWorker}
                   onFetchWorkerDetail={onFetchWorkerDetail}
                   onSelectTask={onSelectTask}
+                  onFocusWorker={onFocusWorker}
+                  focused={focusWorkerId === worker.workerId}
                   onOpenPairing={onOpenPairing}
                   onCopyText={onCopyText}
                 />

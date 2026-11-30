@@ -32,7 +32,14 @@ describe("Workspace session reset", () => {
       ...snapshot, totalTasks: snapshot.tasks.length,
     });
     await connectWorkspace();
+    /* The finished parent and its child only appear once the workspace widens
+       past the Active default to every loaded Task. */
+    fireEvent.click(screen.getByRole("button", { name: /^all\b/i }));
     openList();
+    /* Terminal roots were not part of the first (Active) expansion, so the
+       finished parent starts collapsed until the operator opens it. */
+    fireEvent.click(screen.getByRole("button", { name: /expand ship release/i }));
+    expect(document.querySelector('.list-row[data-task-id="child"]')).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /collapse ship release/i }));
     expect(document.querySelector('.list-row[data-task-id="child"]')).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^queued\b/i }));

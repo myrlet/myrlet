@@ -9,7 +9,7 @@
  * Inventory is shown verbatim: a capability the Hub does not list is flagged.
  */
 
-import { ChevronDown, Ellipsis, Pencil } from "lucide-react";
+import { ChevronDown, Ellipsis, ListFilter, Pencil } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import type {
@@ -42,6 +42,10 @@ export interface WorkerCardProps {
   ) => Promise<WorkerUpdateResponse>;
   readonly onFetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
   readonly onSelectTask: (taskId: string) => void;
+  /** Focus the workspace on this Worker's Tasks. */
+  readonly onFocusWorker?: (workerId: string) => void;
+  /** This Worker is the current workspace focus. */
+  readonly focused?: boolean;
   readonly onOpenPairing: () => void;
   readonly onCopyText: (label: string, text: string) => void;
 }
@@ -63,6 +67,8 @@ export function WorkerCard({
   onUpdateWorker,
   onFetchWorkerDetail,
   onSelectTask,
+  onFocusWorker,
+  focused = false,
   onOpenPairing,
   onCopyText,
 }: WorkerCardProps) {
@@ -160,16 +166,31 @@ export function WorkerCard({
               </button>
             ) : (
               canManage && (
-                <button
-                  type="button"
-                  className="button button-sm"
-                  aria-expanded={openPanel === "edit"}
-                  disabled={busy}
-                  onClick={openEdit}
-                >
-                  <Pencil size={12} aria-hidden="true" />
-                  <span>{openPanel === "edit" ? "Close edit" : "Edit attributes"}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="button button-sm"
+                    aria-expanded={openPanel === "edit"}
+                    disabled={busy}
+                    onClick={openEdit}
+                  >
+                    <Pencil size={12} aria-hidden="true" />
+                    <span>{openPanel === "edit" ? "Close edit" : "Edit attributes"}</span>
+                  </button>
+                  {onFocusWorker === undefined ? null : (
+                    <button
+                      type="button"
+                      className="button button-sm"
+                      data-active={focused}
+                      aria-pressed={focused}
+                      title="Show this Worker's Tasks in the workspace"
+                      onClick={() => onFocusWorker(worker.workerId)}
+                    >
+                      <ListFilter size={12} aria-hidden="true" />
+                      <span>View tasks</span>
+                    </button>
+                  )}
+                </>
               )
             )}
             {canManage && !worker.revoked && (

@@ -1,0 +1,422 @@
+/* Unified filter and view bar: the single row above the canvas/list that owns
+   every narrowing action. Two groups — filters on the left, view actions on the
+   right — on the shared 4/8/12 spacing scale. */
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+}
+
+.filter-bar-left,
+.filter-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.filter-bar-left {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.filter-bar-right {
+  flex: none;
+  margin-left: auto;
+}
+
+/* Active | All perspective switch: the primary way to skip terminal history. */
+.perspective-switch,
+.filter-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+}
+
+.perspective-btn,
+.filter-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.perspective-btn .tabular {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.perspective-btn[data-active="true"],
+.filter-mode-btn[data-active="true"] {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-card);
+}
+
+.perspective-btn[data-active="true"] .tabular {
+  color: var(--accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .perspective-btn:hover:not([data-active="true"]),
+  .filter-mode-btn:hover:not([data-active="true"]) {
+    color: var(--text-primary);
+  }
+}
+
+.filter-mode-switch[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+/* Status and sort menus share one quiet chip look. */
+.filter-status,
+.filter-sort {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: var(--transition-control);
+}
+
+.filter-chip[data-active="true"] {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: var(--bg-selected);
+  color: var(--text-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .filter-chip:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+}
+
+.filter-status-menu {
+  position: fixed;
+  z-index: var(--z-overlay);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 208px;
+  padding: 5px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-popover);
+  animation: popover-enter 140ms var(--ease-out);
+}
+
+.filter-status-option {
+  display: grid;
+  grid-template-columns: 16px 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.filter-status-option[data-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.filter-status-option:disabled {
+  cursor: default;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .filter-status-option:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+}
+
+.filter-status-check {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+}
+
+.filter-status-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-status-clear {
+  margin-top: 4px;
+  padding: 6px;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.filter-status-clear:hover {
+  color: var(--text-primary);
+}
+
+/* Inline search: the keyboard-first way to narrow, with ⌘K still opening the
+   full command palette. */
+.filter-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 220px;
+  min-width: 120px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+}
+
+.filter-search:focus-within {
+  border-color: var(--accent);
+}
+
+.filter-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.filter-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+.filter-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.filter-search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Selected statuses as removable pills, and the Worker focus token. */
+.filter-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.filter-pill-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 24px;
+  padding: 0 4px 0 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--bg-selected);
+  color: var(--text-primary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.filter-pill-token[data-external="true"] {
+  border-color: var(--border-default);
+  background: var(--bg-well);
+}
+
+.filter-pill-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.filter-pill-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Board toolbar lives under the filter bar: legend on the left, actions right. */
+.atlas-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  min-width: 0;
+  height: 38px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+
+/* A Worker focus is stated beside the totals, not folded into them. */
+.status-focus {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+/* Footer zoom control. */
+.status-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.status-zoom-btn,
+.status-zoom-value {
+  height: 18px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.status-zoom-value {
+  min-width: 30px;
+  color: var(--text-primary);
+  text-align: center;
+}
+
+.status-zoom-btn:hover,
+.status-zoom-value:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+@media (max-width: 1024px) {
+  .filter-search {
+    flex-basis: 160px;
+  }
+}
+
+@media (max-width: 820px) {
+  .filter-bar {
+    height: auto;
+    min-height: 44px;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .filter-bar-left {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+
+  .filter-bar-right {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
+
+  .filter-search {
+    flex: 1 1 160px;
+  }
+
+  .atlas-toolbar {
+    height: 34px;
+    padding: 0 8px;
+  }
+
+  .atlas-toolbar .atlas-legend {
+    display: none;
+  }
+
+  /* With the legend gone the actions slide left; keep them right-aligned. */
+  .atlas-toolbar .atlas-dock-spacer {
+    flex: 1 1 auto;
+  }
+}
+
+/* Very narrow phones: icon-only dock buttons so every action fits one row. */
+@media (max-width: 480px) {
+  .atlas-toolbar .atlas-floating-btn {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .atlas-toolbar .atlas-floating-btn > span {
+    display: none;
+  }
+}

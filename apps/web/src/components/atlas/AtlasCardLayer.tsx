@@ -2,7 +2,9 @@
  * Board cards layer: places one `AtlasTaskNode` per laid-out Task.
  *
  * Iteration follows `layout.nodes`, so document order tracks the deterministic
- * layout rather than the Snapshot order.
+ * layout rather than the Snapshot order. A non-null `filteredOutIds` is dim
+ * mode: every card keeps its layout position and the non-matching ones render
+ * muted (`data-filtered="out"`) rather than disappearing.
  */
 
 import type { TaskRecord, WorkerRecord } from "../../api/types";
@@ -18,6 +20,8 @@ interface AtlasCardLayerProps {
   readonly hoveredTaskId: string | null;
   readonly draggingTaskId: string | null;
   readonly dimmedIds: ReadonlySet<string> | null;
+  /** Dim-mode filter: cards outside it stay in place, muted. Null in hide mode. */
+  readonly filteredOutIds: ReadonlySet<string> | null;
   readonly workerByWorkerId: ReadonlyMap<string, WorkerRecord>;
   readonly density: AtlasDensity;
   readonly onHover: (taskId: string | null) => void;
@@ -32,6 +36,7 @@ export function AtlasCardLayer({
   hoveredTaskId,
   draggingTaskId,
   dimmedIds,
+  filteredOutIds,
   workerByWorkerId,
   density,
   onHover,
@@ -48,7 +53,14 @@ export function AtlasCardLayer({
             taskDetail={task.id === selectedTaskId ? selectedDetail : null}
             selected={task.id === selectedTaskId} hovered={task.id === hoveredTaskId}
             dragging={task.id === draggingTaskId} density={density}
-            dimmed={dimmedIds !== null && !dimmedIds.has(task.id)}
+            /* A filtered-out card is muted by the filter, not doubled up with
+               the selection-focus dimming. */
+            dimmed={
+              filteredOutIds === null &&
+              dimmedIds !== null &&
+              !dimmedIds.has(task.id)
+            }
+            filteredOut={filteredOutIds !== null && filteredOutIds.has(task.id)}
             worker={task.claimedWorkerId ? workerByWorkerId.get(task.claimedWorkerId) : undefined}
             onHover={onHover} onSelect={onSelectTask}
           />

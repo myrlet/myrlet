@@ -11,7 +11,7 @@
 import type { SnapshotTaskSummary } from "../api/types";
 import { compareTasks, indexTasks } from "../model/taskIndex";
 
-export const NODE_WIDTH = 232;
+export const NODE_WIDTH = 264;
 export const NODE_HEIGHT = 140;
 export const COL_GAP = 64;
 export const COL_STEP = NODE_WIDTH + COL_GAP;

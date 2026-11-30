@@ -1,20 +1,22 @@
 /**
  * One visible outline row: hierarchy + title + relationship pills, the honest
- * status badge, the latest Progress summary, the claiming Worker line, and the
- * desktop-only Copy ID action.
+ * status badge, the latest Progress summary, the claiming Worker line, the
+ * scope's category and last-write age, and the desktop-only Copy ID action.
  *
  * Presentation only: the row reads a projected `TreeRow` and the live Worker
  * map, and reports selection, expansion, and copy through callbacks. Fact
  * honesty: five Hub states only (`Handling ended`, never a verdict), worker
  * online/offline indicators read strictly from live Worker records, and empty
  * progress/worker cells render nothing rather than an em-dash placeholder.
+ * The Worker cell is a dot plus its name; the executor kind and slot stay in
+ * the hover title so the cell never states a derived kind as a second fact.
  */
 
 import type { CSSProperties, KeyboardEvent } from "react";
 import { ChevronRight, Copy, GitBranch, RotateCcw } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
-import { EXECUTOR_KIND_LABELS, formatCount, formatEstimate, formatProgressCounts } from "../../format";
+import { EXECUTOR_KIND_LABELS, formatCount, formatEstimate, formatProgressCounts, formatRelativeTime } from "../../format";
 import { shortId } from "../../model/shortId";
 import { taskProgressSummary } from "../../model/taskIndex";
 import type { TreeRow } from "../../model/taskTree";
@@ -31,19 +33,36 @@ export interface OutlineRowProps {
   readonly onCopyId: (taskId: string) => void;
   /** Phone layout: the row has no copy action at all. */
   readonly compact: boolean;
+  /** All Tasks scope: render the Task's category. */
+  readonly showCategory?: boolean;
+  /** Drop the UPDATED cell when the Inspector narrows the List. */
+  readonly showUpdated?: boolean;
+}
+
+/** Category regardless of whether the source is a summary or full record. */
+function rowCategory(row: TreeRow): string {
+  return "task" in row.task ? row.task.task.category : row.task.category;
 }
 
 export function OutlineRow(props: OutlineRowProps) {
-  const { row, selected, workerById, onSelectTask, onToggleExpand, onCopyId, compact } = props;
+  const {
+    row,
+    selected,
+    workerById,
+    onSelectTask,
+    onToggleExpand,
+    onCopyId,
+    compact,
+    showCategory = false,
+    showUpdated = true,
+  } = props;
 
   const claimedWorkerId = row.task.claimedWorkerId;
   const progress = taskProgressSummary(row.task);
   const workerRecord = claimedWorkerId ? workerById.get(claimedWorkerId) : undefined;
   const online = isWorkerOnline(workerRecord);
-  const executorOrSlot =
-    row.task.executorKind !== null
-      ? EXECUTOR_KIND_LABELS[row.task.executorKind]
-      : row.task.slotId;
+  const executorKindLabel =
+    row.task.executorKind !== null ? EXECUTOR_KIND_LABELS[row.task.executorKind] : null;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.target !== event.currentTarget) {
@@ -55,6 +74,8 @@ export function OutlineRow(props: OutlineRowProps) {
         event.preventDefault();
         onSelectTask(row.id);
         break;
+      /* Left / Right expand or collapse this row's own branch. Only a row that
+         owns children has one; vertical movement belongs to the workspace. */
       case "ArrowRight":
         if (row.hasChildren && !row.expanded) {
           event.preventDefault();
@@ -183,7 +204,7 @@ export function OutlineRow(props: OutlineRowProps) {
         ) : null}
       </div>
 
-      {/* 4. Worker + online indicator + executor/slot on one aligned line. */}
+      {/* 4. Worker dot + name only; executor kind and slot stay in the title. */}
       <div
         role="cell"
         className="list-cell list-cell-worker"
@@ -195,7 +216,7 @@ export function OutlineRow(props: OutlineRowProps) {
             title={`${
               workerRecord ? workerLabel(workerRecord) : claimedWorkerId
             } (${online ? "online" : "offline"}) · slot ${row.task.slotId ?? "—"}${
-              row.task.executorKind ? ` · ${EXECUTOR_KIND_LABELS[row.task.executorKind]}` : ""
+              executorKindLabel ? ` · ${executorKindLabel}` : ""
             }`}
           >
             <span
@@ -206,14 +227,30 @@ export function OutlineRow(props: OutlineRowProps) {
             <span className="list-worker-id mono truncate">
               {workerRecord ? workerLabel(workerRecord) : shortId(claimedWorkerId)}
             </span>
-            {executorOrSlot ? (
-              <span className="list-worker-slot mono truncate">{executorOrSlot}</span>
-            ) : null}
           </span>
         ) : null}
       </div>
 
-      {/* 5. Desktop-only copy ID; mobile keeps copying in Task Detail. */}
+      {/* 5. Category, only in the All Tasks scope: the one fact that changes
+          between roots there. Empty never renders a placeholder. */}
+      {showCategory ? (
+        <div role="cell" className="list-cell list-cell-category">
+          <span className="list-category-text truncate" title={rowCategory(row)}>
+            {rowCategory(row)}
+          </span>
+        </div>
+      ) : null}
+
+      {/* 6. Last Hub write, the same relative wording the Inspector uses. */}
+      {showUpdated ? (
+        <div role="cell" className="list-cell list-cell-updated">
+          <span className="list-updated-text mono" title="Last Hub write">
+            {formatRelativeTime(row.task.updatedAtMs)}
+          </span>
+        </div>
+      ) : null}
+
+      {/* 7. Desktop-only copy ID; mobile keeps copying in Task Detail. */}
       {compact ? null : (
         <div role="cell" className="list-cell list-cell-actions">
           <div className="list-row-actions">

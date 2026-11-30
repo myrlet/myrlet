@@ -63,16 +63,20 @@ describe("Workspace chrome", () => {
 
     openList();
     // Desktop rows: a sticky column header, title-first cells, status, progress,
-    // and Worker aligned on one line, plus a copy-ID row action.
+    // Worker, category, and last-write age, plus a copy-ID row action. The
+    // default scope is one concrete category, so CATEGORY stays hidden.
     const outline = document.querySelector(".list-outline") as HTMLElement;
     expect(outline).not.toBeNull();
     const labels = Array.from(outline.querySelectorAll(".list-columns .list-col-label")).map(
       (node) => (node.textContent ?? "").trim(),
     );
-    expect(labels).toEqual(["Task", "Status", "Progress", "Worker", "Actions"]);
-    expect(document.querySelectorAll(".list-row").length).toBe(5);
+    expect(labels).toEqual(["Task", "Status", "Progress", "Worker", "Updated", "Actions"]);
+    expect(labels).not.toContain("Category");
+    // The default perspective is Active (held/queued/dispatched), so the
+    // finished and cancelled snapshot rows stay out of the fresh List.
+    expect(document.querySelectorAll(".list-row").length).toBe(3);
     expect(
-      document.querySelector('.list-row[data-task-id="t1"] .list-action-btn'),
+      document.querySelector('.list-row[data-task-id="t3"] .list-action-btn'),
     ).not.toBeNull();
     expect(document.querySelector(".list-group-card")).toBeNull();
 

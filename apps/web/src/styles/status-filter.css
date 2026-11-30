@@ -62,7 +62,8 @@
 
 .status-filter-option {
   display: grid;
-  grid-template-columns: 16px 10px minmax(0, 1fr) auto;
+  /* The footer menu has no check gutter: dot, label, count. */
+  grid-template-columns: 10px minmax(0, 1fr) auto;
   align-items: center;
   gap: 7px;
   height: 30px;

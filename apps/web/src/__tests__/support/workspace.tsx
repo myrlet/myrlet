@@ -167,6 +167,11 @@ export function boardFloatingBar(): HTMLElement {
   return screen.getByRole("toolbar", { name: /board controls/i });
 }
 
+/** Show every loaded Task: the workspace defaults to the active states only. */
+export function showAllTasks(): void {
+  fireEvent.click(screen.getByRole("button", { name: /^all\b/i }));
+}
+
 export function openList(): void {
   fireEvent.click(within(modeSwitch()).getByRole("button", { name: /^list$/i }));
 }

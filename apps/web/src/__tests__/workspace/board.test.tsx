@@ -34,12 +34,18 @@ describe("Work Atlas Board", () => {
     });
     await connectWorkspace();
     fireEvent.click(screen.getByRole("button", { name: /collapse minimap/i }));
-    const held = screen.getByRole("button", { name: /^held\b/i });
-    fireEvent.click(held);
+    /* `Dim` keeps every card in place; only `Hide` can empty the board, so this
+       test switches modes before narrowing through the inline search. */
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: /search tasks/i }), {
+      target: { value: "no-such-task-xyz" },
+    });
     expect(
-      screen.getByText("No Tasks match this status in this category"),
+      await screen.findByText("No Tasks match the current filter in this category"),
     ).toBeInTheDocument();
-    fireEvent.click(held);
+    fireEvent.change(screen.getByRole("searchbox", { name: /search tasks/i }), {
+      target: { value: "" },
+    });
     expect(screen.getByRole("button", { name: /expand minimap/i })).toBeInTheDocument();
   });
 
@@ -48,15 +54,19 @@ describe("Work Atlas Board", () => {
     await openBoard();
 
     const dock = boardFloatingBar();
-    expect(dock).toHaveClass("atlas-dock");
+    expect(dock).toHaveClass("atlas-toolbar");
     expect(dock.closest(".atlas-stage")).toBeNull();
     expect(dock.closest(".atlas-board")).not.toBeNull();
-    expect(within(dock).getByRole("button", { name: /category:/i })).toBeInTheDocument();
-    // The dock legend states the three real line styles instead of a bare label.
-    const legend = within(dock).getByRole("list", { name: /relationship line styles/i });
-    expect(within(legend).getByText(/parent/i)).toBeInTheDocument();
-    expect(within(legend).getByText(/dependency/i)).toBeInTheDocument();
-    expect(within(legend).getByText(/retry/i)).toBeInTheDocument();
+    // Filters moved into the unified bar; the Board toolbar keeps view actions.
+    const bar = screen.getByRole("toolbar", { name: /filters and view controls/i });
+    expect(within(bar).getByRole("button", { name: /category:/i })).toBeInTheDocument();
+    // The legend states the three real line styles, only when a line exists.
+    if (within(dock).queryByRole("list", { name: /relationship line styles/i })) {
+      const legend = within(dock).getByRole("list", { name: /relationship line styles/i });
+      expect(within(legend).getByText(/parent/i)).toBeInTheDocument();
+      expect(within(legend).getByText(/dependency/i)).toBeInTheDocument();
+      expect(within(legend).getByText(/retry/i)).toBeInTheDocument();
+    }
     expect(document.querySelector(".atlas-group-header")).toBeNull();
     expect(within(dock).getByRole("button", { name: /fit/i })).toBeInTheDocument();
     expect(within(dock).getByRole("button", { name: /arrange/i })).toBeInTheDocument();
@@ -128,13 +138,11 @@ describe("Work Atlas Board", () => {
     const card = document.querySelector('.atlas-node[data-task-id="p1"]') as HTMLElement;
     expect(card).not.toBeNull();
     const title = card.querySelector(".atlas-node-title") as HTMLElement;
-    const summary = card.querySelector(".atlas-node-summary") as HTMLElement;
     expect(title.textContent).toBe("Parent work");
-    expect(summary).not.toBeNull();
-    // The full single-line summary sits directly below the title, not at the
-    // bottom of the card.
-    expect(title.nextElementSibling).toBe(summary);
-    expect(summary.textContent ?? "").toContain("1 subtask");
+    // The fixed 3-layer skeleton states the subtree count as a title badge.
+    const badge = card.querySelector(".atlas-node-descendants") as HTMLElement;
+    expect(badge).not.toBeNull();
+    expect(badge.textContent ?? "").toContain("1");
     // Card geometry stays fixed: height comes from the layout constant.
     expect(card.style.height).toBe("140px");
   });

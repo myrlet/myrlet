@@ -34,6 +34,8 @@ type WorkersSurfaceProps = Pick<
   | "onUpdateWorker"
   | "onFetchWorkerDetail"
   | "onSelectTask"
+  | "onFocusWorker"
+  | "focusWorkerId"
   | "onOpenPairing"
   | "onCopyText"
 >;
@@ -70,6 +72,8 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
     onUpdateWorker,
     onFetchWorkerDetail,
     onSelectTask,
+    onFocusWorker,
+    focusWorkerId,
     onCopyText,
     returnFocusRef,
   } = props;
@@ -168,6 +172,8 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
           onUpdateWorker={onUpdateWorker}
           onFetchWorkerDetail={onFetchWorkerDetail}
           onSelectTask={onSelectTask}
+          onFocusWorker={onFocusWorker}
+          focusWorkerId={focusWorkerId}
           onOpenPairing={openPairing}
           onCopyText={onCopyText}
         />

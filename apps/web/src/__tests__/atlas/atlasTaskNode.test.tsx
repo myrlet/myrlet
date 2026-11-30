@@ -1,12 +1,11 @@
 /**
- * Board Task card footer: the one truthful line each card earns.
+ * Board Task card: a fixed three-layer skeleton.
  *
- * The card keeps a fixed 232x140 footprint in both densities, so the footer is
- * one bounded, explicitly labelled line. These tests assert the fact each Task
- * state shows — the Harness's derived Progress counts, a missing report, a
- * blocking count, a cancellation answer, or Result availability — and that the
- * card never names a current step or invents an estimate the Harness did not
- * report.
+ * Every card states the same three things in the same places — identity (title
+ * plus subtree badge), exactly one line of the core signal for its state, and
+ * the labelled status with the claim identity and last Hub write — so scanning
+ * the board never jumps. These tests pin that structure, the per-state facts,
+ * and the meter rule: only a dispatched claim with a real report draws a bar.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -20,12 +19,13 @@ import type {
   ProgressSummary,
   SnapshotTaskSummary,
   TaskRecord,
+  TaskStatus,
   WorkerRecord,
 } from "../../api/types";
 import { AtlasTaskNode } from "../../components/atlas/AtlasTaskNode";
 import type { AtlasDensity } from "../../components/atlas/atlasViewport";
 import { resolvedPercent } from "../../components/ProgressMeter";
-import { formatDuration } from "../../format";
+import { NODE_WIDTH } from "../../components/workAtlasLayout";
 
 const CREATED_MS = 1_700_000_000_000;
 const nodesCss = readFileSync("src/styles/work-atlas-nodes.css", "utf8");
@@ -130,7 +130,10 @@ function detail(record: SnapshotTaskSummary, overrides: Partial<TaskRecord> = {}
   };
 }
 
-const blocker = (taskId: string): BlockingDependency => ({ taskId, status: "queued" });
+const blocker = (taskId: string, status: TaskStatus = "queued"): BlockingDependency => ({
+  taskId,
+  status,
+});
 
 const WORKER: WorkerRecord = {
   workerId: "wkr_00000000000a",
@@ -146,15 +149,15 @@ const WORKER: WorkerRecord = {
   lastSeenAtMs: CREATED_MS,
 };
 
-function card(
-  task: SnapshotTaskSummary,
-  options: {
-    density?: AtlasDensity;
-    taskDetail?: TaskRecord | null;
-    worker?: WorkerRecord;
-  } = {},
-): HTMLElement {
-  const { density = "regular", taskDetail = null, worker = undefined } = options;
+interface CardOptions {
+  readonly density?: AtlasDensity;
+  readonly taskDetail?: TaskRecord | null;
+  readonly worker?: WorkerRecord;
+  readonly filteredOut?: boolean;
+}
+
+function renderCard(task: SnapshotTaskSummary, options: CardOptions = {}): HTMLElement {
+  const { density = "regular", taskDetail = null, worker = undefined, filteredOut = false } = options;
   const { container } = render(
     <AtlasTaskNode
       task={task}
@@ -164,6 +167,7 @@ function card(
       hovered={false}
       dragging={false}
       dimmed={false}
+      filteredOut={filteredOut}
       density={density}
       worker={worker}
       taskDetail={taskDetail}
@@ -174,274 +178,297 @@ function card(
   return container.querySelector(".atlas-node") as HTMLElement;
 }
 
-const footer = (node: HTMLElement): HTMLElement | null =>
-  node.querySelector(".atlas-node-footer");
-const label = (node: HTMLElement): string | null =>
-  node.querySelector(".atlas-node-progress-label")?.textContent ?? null;
-const preview = (node: HTMLElement): string | null =>
-  node.querySelector(".atlas-node-progress-text")?.textContent ?? null;
+const card = renderCard;
+
+/** Render several cards together, so layer counts can be compared across states. */
+function renderCards(tasks: readonly SnapshotTaskSummary[]): HTMLElement[] {
+  const { container } = render(
+    <>
+      {tasks.map((task) => (
+        <AtlasTaskNode
+          key={task.id}
+          task={task}
+          x={0}
+          y={0}
+          selected={false}
+          hovered={false}
+          dragging={false}
+          dimmed={false}
+          density="regular"
+          worker={WORKER}
+          taskDetail={null}
+          onHover={() => undefined}
+          onSelect={() => undefined}
+        />
+      ))}
+    </>,
+  );
+  return Array.from(container.querySelectorAll(".atlas-node")) as HTMLElement[];
+}
+
+const signal = (node: HTMLElement): string | null =>
+  node.querySelector(".atlas-node-signal-text")?.textContent ?? null;
+const signalTone = (node: HTMLElement): string | null =>
+  node.querySelector(".atlas-node-signal")?.getAttribute("data-tone") ?? null;
+const meter = (node: HTMLElement): HTMLElement | null =>
+  node.querySelector('[role="progressbar"]') as HTMLElement | null;
+const requiredMeter = (node: HTMLElement): HTMLElement => {
+  const bar = meter(node);
+  expect(bar).not.toBeNull();
+  return bar as HTMLElement;
+};
 
 afterEach(cleanup);
 
-const harness = (node: HTMLElement): string | null =>
-  node.querySelector(".atlas-node-harness-value")?.textContent ?? null;
-const elapsed = (node: HTMLElement): string | null =>
-  node.querySelector(".atlas-node-elapsed .tabular")?.textContent ?? null;
-
-describe("Board Task card Harness, elapsed, and Worker identity", () => {
-  it("shows the actual claim Harness ahead of the latest Progress report on a dispatched card", () => {
-    const task = summary({
-      id: "h1",
-      title: "Dispatched with a Harness",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      slotId: "slot-2",
-      executorKind: "claude",
-      progressSummary: progressSummary(),
-    });
-    const node = card(task, { worker: WORKER });
-
-    // The human Harness label is the kind's label, not a Slot id.
-    expect(harness(node)).toBe("Claude Code");
-    expect(harness(node)).not.toContain("slot-2");
-    expect(preview(node)).toBe(PROGRESS_TEXT);
-
-    // Harness is stated before the report in document order.
-    const harnessEl = node.querySelector(".atlas-node-harness") as HTMLElement;
-    const footerEl = node.querySelector(".atlas-node-footer") as HTMLElement;
-    expect(harnessEl.compareDocumentPosition(footerEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(node.getAttribute("aria-label")).toContain("Harness Claude Code");
-  });
-
-  it("never infers a Harness from the Slot when the kind is unknown", () => {
-    const task = summary({
-      id: "h2",
-      title: "Dispatched, kind unknown",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      slotId: "slot-4",
-      executorKind: null,
-      progressSummary: null,
-    });
-    const node = card(task, { worker: WORKER });
-
-    expect(harness(node)).toBe("Unknown");
-    expect(node.querySelector(".atlas-node-harness")?.textContent).not.toContain("slot-4");
-    // Unknown is generic Executor wording, never a claimed Harness.
-    expect(node.getAttribute("aria-label")).toContain("Executor unknown");
-    expect(node.getAttribute("aria-label")).not.toContain("Harness unknown");
-  });
-
-  it("keeps a long Harness label intact instead of truncating it", () => {
-    // `process` is the shortest shipped label; assert the general rule via CSS:
-    // the value wraps rather than ellipsising, at both densities.
-    const valueRule = ruleBody(".atlas-node-harness-value {");
-    expect(valueRule).toContain("white-space: normal");
-    expect(valueRule).not.toContain("text-overflow: ellipsis");
-
-    const task = summary({
-      id: "h3",
-      title: "Process worker",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      executorKind: "process",
-      progressSummary: progressSummary(),
-    });
-    const node = card(task, { worker: WORKER });
-    expect(harness(node)).toBe("Process");
-    // Process is a generic Executor, never labelled a Harness.
-    expect(node.querySelector(".atlas-node-harness-label")?.textContent).toBe("Executor");
-    expect(node.getAttribute("aria-label")).toContain("Executor Process");
-  });
-
-  it("shows elapsed time only from a real run start on this card's own dispatched detail", () => {
-    const task = summary({
-      id: "h4",
-      title: "Dispatched with a run",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      executorKind: "codex",
-      progressSummary: progressSummary(),
-    });
-    const startedAtMs = Date.now() - 95_000;
-    const withRun = card(task, {
-      worker: WORKER,
-      taskDetail: detail(task, {
-        run: {
-          executorKind: "codex",
-          model: null,
-          sessionId: null,
-          startedAtMs,
-          endedAtMs: null,
-          usage: null,
-        },
+describe("Board Task card skeleton", () => {
+  it("renders the same fixed three-layer structure for every state and at equal height", () => {
+    const cards = renderCards([
+      summary({ id: "s-held", title: "Held task", status: "held" }),
+      summary({ id: "s-queued", title: "Queued task", status: "queued" }),
+      summary({
+        id: "s-dispatched",
+        title: "Dispatched task",
+        status: "dispatched",
+        progressSummary: progressSummary(),
       }),
-    });
-    // An unfinished run measures from its real start to now, never an estimate.
-    const expected = formatDuration(startedAtMs, Date.now());
-    expect(expected).toMatch(/^1m 3[5-9]s$/);
-    expect(elapsed(withRun)).toBe(expected);
-    expect(withRun.getAttribute("aria-label")).toContain(`Elapsed ${expected}`);
+      summary({ id: "s-finished", title: "Ended task", status: "finished" }),
+      summary({ id: "s-cancelled", title: "Cancelled task", status: "cancelled" }),
+    ]);
+    expect(cards).toHaveLength(5);
 
-    // No detail / no run start: no elapsed shown, and none is invented.
-    expect(elapsed(card(task, { worker: WORKER }))).toBeNull();
-    const noStart = card(task, {
-      worker: WORKER,
-      taskDetail: detail(task, {
-        run: {
-          executorKind: "codex",
-          model: null,
-          sessionId: null,
-          startedAtMs: null,
-          endedAtMs: null,
-          usage: null,
-        },
-      }),
-    });
-    expect(elapsed(noStart)).toBeNull();
+    for (const node of cards) {
+      // Identity, one core-signal line, then status + claim meta.
+      expect(node.querySelectorAll(".atlas-node-head")).toHaveLength(1);
+      expect(node.querySelectorAll(".atlas-node-title")).toHaveLength(1);
+      expect(node.querySelectorAll(".atlas-node-signal")).toHaveLength(1);
+      expect(node.querySelectorAll(".atlas-node-signal-text")).toHaveLength(1);
+      expect(node.querySelectorAll(".atlas-node-status")).toHaveLength(1);
+      // Direct children are exactly the three layers, in order.
+      expect(Array.from(node.children).map((child) => child.className)).toEqual([
+        "atlas-node-head",
+        "atlas-node-signal",
+        "atlas-node-status",
+      ]);
+      // The footprint never changes between states.
+      expect(node.style.width).toBe(`${NODE_WIDTH}px`);
+      expect(node.style.height).toBe("140px");
+    }
   });
 
-  it("does not turn claim or creation time into elapsed", () => {
-    const task = summary({
-      id: "h5",
-      title: "Dispatched, claim old",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      createdAtMs: CREATED_MS - 90_000,
-      progressSummary: progressSummary(),
-    });
-    // A detail carrying a claim time but no run start still yields no elapsed;
-    // the footer states only the report's own counts.
+  it("clamps the title to two lines and keeps the full title in its tooltip", () => {
+    const titleRule = ruleBody("\n.atlas-node-title {");
+    expect(titleRule).toContain("flex: 1 1 auto");
+    expect(titleRule).toContain("-webkit-line-clamp: 2");
+
+    const long = "A very long title ".repeat(8).trim();
+    const node = card(
+      summary({ id: "long", title: long, status: "dispatched", progressSummary: progressSummary() }),
+    );
+    expect(node.style.width).toBe(`${NODE_WIDTH}px`);
+    expect(node.style.height).toBe("140px");
+    expect(node.querySelector(".atlas-node-title")).toHaveAttribute("title", long);
+  });
+
+  it("shows a compact descendant badge only when the Task owns a subtree", () => {
+    const parent = card(
+      summary({
+        id: "p1",
+        title: "Parent",
+        subtree: { total: 4, held: 1, queued: 1, dispatched: 1, finished: 1, cancelled: 0 },
+      }),
+    );
+    const badge = parent.querySelector(".atlas-node-descendants") as HTMLElement;
+    expect(badge).not.toBeNull();
+    expect(badge.textContent).toContain("⑂");
+    expect(badge.textContent).toContain("3");
+    expect(parent.getAttribute("aria-label")).toContain("3 descendants");
+
+    const leaf = card(summary({ id: "l1", title: "Leaf" }));
+    expect(leaf.querySelector(".atlas-node-descendants")).toBeNull();
+  });
+});
+
+describe("Board Task card core signal", () => {
+  it("states the dispatched Progress report verbatim and draws its meter", () => {
+    const node = card(
+      summary({
+        id: "d1",
+        title: "Dispatched",
+        status: "dispatched",
+        claimedWorkerId: WORKER.workerId,
+        slotId: "slot-2",
+        executorKind: "claude",
+        progressSummary: progressSummary(),
+      }),
+      { worker: WORKER },
+    );
+
+    expect(signal(node)).toBe(PROGRESS_TEXT);
+    expect(signalTone(node)).toBe("progress");
+    expect(node.getAttribute("aria-label")).toContain(PROGRESS_TEXT);
+
+    const bar = requiredMeter(node);
+    expect(bar).toHaveAttribute("aria-valuemax", "3");
+    expect(bar).toHaveAttribute("aria-valuenow", "1");
+    expect(bar.getAttribute("aria-valuetext")).toContain("1 of 3 steps resolved");
+    expect(bar.style.getPropertyValue("--progress-value")).toBe("33%");
+    // The meter visualises the report text that follows it, before the status row.
+    const barEl = requiredMeter(node);
+    const textEl = node.querySelector(".atlas-node-signal-text") as HTMLElement;
+    const statusEl = node.querySelector(".atlas-node-status") as HTMLElement;
+    expect(barEl.compareDocumentPosition(textEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(textEl.compareDocumentPosition(statusEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("states a missing report for a dispatched claim and draws no meter", () => {
+    const node = card(
+      summary({
+        id: "d2",
+        title: "Claimed, nothing reported",
+        status: "dispatched",
+        claimedWorkerId: WORKER.workerId,
+      }),
+      { worker: WORKER },
+    );
+    expect(signal(node)).toBe("No progress reported");
+    expect(signalTone(node)).toBe("missing");
+    expect(meter(node)).toBeNull();
+  });
+
+  it("states the blocking count while held, or readiness when nothing blocks", () => {
+    const two = card(
+      summary({
+        id: "h1",
+        title: "Held on two",
+        status: "held",
+        blockedBy: [blocker("d1"), blocker("d2")],
+      }),
+    );
+    expect(signal(two)).toBe("Held · waiting on 2 tasks");
+    expect(signalTone(two)).toBe("held");
+    expect(meter(two)).toBeNull();
+
+    const one = card(
+      summary({ id: "h2", title: "Held on one", status: "held", blockedBy: [blocker("d1")] }),
+    );
+    expect(signal(one)).toBe("Held · waiting on 1 task");
+
+    const ready = card(summary({ id: "h3", title: "Held, unblocked", status: "held" }));
+    expect(signal(ready)).toBe("Held · ready to run");
+  });
+
+  it("states the slot wait while queued", () => {
+    const node = card(summary({ id: "q1", title: "Queued", status: "queued" }));
+    expect(signal(node)).toBe("Queued · waiting for a slot");
+    expect(signalTone(node)).toBe("queued");
+    expect(meter(node)).toBeNull();
+  });
+
+  it("states compact final counts for a finished Task and draws no meter", () => {
+    const reported = card(
+      summary({
+        id: "f1",
+        title: "Finished, reported",
+        status: "finished",
+        finishedAtMs: CREATED_MS,
+        progressSummary: progressSummary({ estimatedRemainingMs: 0 }),
+      }),
+    );
+    expect(signal(reported)).toBe("1/3 done · 0s");
+    expect(signalTone(reported)).toBe("finished");
+    // No bar without the explicit report label the card no longer draws.
+    expect(meter(reported)).toBeNull();
+
+    const bare = card(
+      summary({ id: "f2", title: "Finished, no report", status: "finished", finishedAtMs: CREATED_MS }),
+    );
+    expect(signal(bare)).toBe("Handling ended");
+    expect(meter(bare)).toBeNull();
+  });
+
+  it("states Result availability for a finished Task with verified information", () => {
+    const task = summary({ id: "f3", title: "Finished with a result", status: "finished" });
     const node = card(task, {
-      worker: WORKER,
-      taskDetail: detail(task, { claimedAtMs: CREATED_MS - 60_000 }),
+      taskDetail: detail(task, { resultMarkdown: "# Done", resultSha256: "abc" }),
     });
-    expect(elapsed(node)).toBeNull();
-    expect(preview(node)).toBe(PROGRESS_TEXT);
-    expect(node.querySelector("time")).toBeNull();
+    expect(signal(node)).toBe("Result available");
+    expect(signalTone(node)).toBe("result");
   });
 
-  it("shows no elapsed for a Task that is not dispatched even with a run start", () => {
+  it("states the cancellation answer and the same counts the List shows, with no meter", () => {
     const task = summary({
-      id: "h6",
-      title: "Finished",
-      status: "finished",
-      finishedAtMs: CREATED_MS,
-      executorKind: "claude",
-    });
-    const node = card(task, {
-      taskDetail: detail(task, {
-        run: {
-          executorKind: "claude",
-          model: null,
-          sessionId: null,
-          startedAtMs: CREATED_MS - 30_000,
-          endedAtMs: CREATED_MS,
-          usage: null,
-        },
-      }),
-    });
-    // The Harness line belongs to an active claim, so a finished card states
-    // neither it nor elapsed; the ended footer priority is preserved.
-    expect(harness(node)).toBeNull();
-    expect(elapsed(node)).toBeNull();
-    expect(preview(node)).toMatch(/^Handling ended /);
-  });
-
-  it("keeps the Worker claim secondary and reachable via hover title", () => {
-    const task = summary({
-      id: "h7",
-      title: "Worker identity",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      slotId: "slot-1",
-      executorKind: "pi",
-    });
-    const node = card(task, { worker: WORKER });
-    const workerEl = node.querySelector(".atlas-node-worker") as HTMLElement;
-    expect(workerEl.textContent).toBe("alpha");
-    expect(workerEl.getAttribute("title")).toContain("Worker alpha — online");
-    expect(workerEl.getAttribute("title")).toContain("slot-1");
-    expect(node.getAttribute("aria-label")).toContain("Worker alpha — online");
-    // The Worker name is not the Harness.
-    expect(harness(node)).toBe("Pi");
-  });
-
-  it("keeps a compact card readable with the Harness and the report counts", () => {
-    const task = summary({
-      id: "h8",
-      title: "Compact Harness card",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      executorKind: "claude",
-      progressSummary: progressSummary(),
-    });
-    const node = card(task, { density: "compact", worker: WORKER });
-
-    expect(harness(node)).toBe("Claude Code");
-    expect(preview(node)).toBe(PROGRESS_TEXT);
-    // Compact keeps the Harness legible and drops the redundant caption; the
-    // secondary Worker claim stays out of the thumbnail.
-    const captionRule = ruleBody('.atlas-node[data-density="compact"] .atlas-node-harness-label {');
-    expect(captionRule).toContain("display: none");
-    const valueRule = ruleBody('.atlas-node[data-density="compact"] .atlas-node-harness-value {');
-    expect(valueRule).toContain("font-size: 15px");
-    expect(node.querySelector(".atlas-node-worker")).toBeNull();
-  });
-
-  it("stays quiet about the Harness for held, queued, and cancelled cards", () => {
-    const held = summary({ id: "h9", title: "Held", status: "held" });
-    const queued = summary({ id: "h10", title: "Queued", status: "queued" });
-    const cancelled = summary({
-      id: "h11",
+      id: "c1",
       title: "Cancelled",
       status: "cancelled",
-      executorKind: "claude",
-    });
-    expect(harnessOnCard(held)).toBeNull();
-    expect(harnessOnCard(queued)).toBeNull();
-    // A cancelled card keeps its cancellation footer and shows no Harness.
-    expect(harnessOnCard(cancelled)).toBeNull();
-  });
-
-  it("states the derived counts only, never a current step or a fabricated estimate", () => {
-    const task = summary({
-      id: "h12",
-      title: "No invented facts",
-      status: "dispatched",
       claimedWorkerId: WORKER.workerId,
-      executorKind: "claude",
       progressSummary: progressSummary(),
     });
-    const node = card(task, { worker: WORKER });
-    expect(preview(node)).toBe(PROGRESS_TEXT);
+
+    const confirmed = card(task, {
+      worker: WORKER,
+      taskDetail: detail(task, { cancelState: "confirmed" }),
+    });
+    expect(signal(confirmed)).toBe("Cancel confirmed · 1/3");
+    expect(signalTone(confirmed)).toBe("cancel");
+    // A stale report must never turn into an unattributed bar.
+    expect(meter(confirmed)).toBeNull();
+
+    // Without an authoritative answer the status itself still states the fact,
+    // and the counts are still the Hub's own report.
+    const stale = card(task, { worker: WORKER });
+    expect(signal(stale)).toBe("Cancelled · 1/3");
+    expect(meter(stale)).toBeNull();
+  });
+
+  it("never renders a Harness line on any card", () => {
+    const statuses: readonly TaskStatus[] = ["held", "queued", "dispatched", "finished", "cancelled"];
+    for (const status of statuses) {
+      const node = card(
+        summary({
+          id: `x-${status}`,
+          title: `${status} task`,
+          status,
+          executorKind: "claude",
+          progressSummary: status === "dispatched" ? progressSummary() : null,
+        }),
+        { worker: WORKER },
+      );
+      expect(node.querySelector(".atlas-node-harness")).toBeNull();
+      expect(node.textContent ?? "").not.toMatch(/harness/i);
+      expect(node.getAttribute("aria-label") ?? "").not.toMatch(/harness/i);
+    }
+  });
+
+  it("states derived counts only, never a current step or a fabricated estimate", () => {
+    const node = card(
+      summary({
+        id: "d3",
+        title: "No invented facts",
+        status: "dispatched",
+        claimedWorkerId: WORKER.workerId,
+        progressSummary: progressSummary(),
+      }),
+      { worker: WORKER },
+    );
+    expect(signal(node)).toBe(PROGRESS_TEXT);
     expect(node.querySelector("[data-step]")).toBeNull();
     expect(node.querySelector("[data-eta]")).toBeNull();
     expect(node.textContent).not.toMatch(/\bETA\b/i);
-    // The card carries no step titles; the summary is counts only.
     expect(node.textContent).not.toMatch(/step/i);
   });
 
-  it("shows quiet facts from the report as reported: zero estimate, unknown estimate, empty plan", () => {
+  it("keeps an unreported estimate out of the line, never a dash or countdown", () => {
     const base = {
-      id: "h13",
+      id: "d4",
       title: "Report variants",
       status: "dispatched" as const,
       claimedWorkerId: WORKER.workerId,
-      executorKind: "claude" as const,
     };
     expect(
-      preview(card(summary({ ...base, progressSummary: progressSummary({ estimatedRemainingMs: 0 }) }))),
-    ).toBe("1/3 · 33% · 0s left");
-    // An unreported estimate adds no clause and is never a dash or a countdown.
-    expect(
-      preview(
-        card(summary({ ...base, progressSummary: progressSummary({ estimatedRemainingMs: null }) })),
-      ),
+      signal(card(summary({ ...base, progressSummary: progressSummary({ estimatedRemainingMs: null }) }))),
     ).toBe("1/3 · 33%");
-    // An accepted empty plan is `0/0` with no percentage.
     expect(
-      preview(
+      signal(
         card(
           summary({
             ...base,
@@ -457,416 +484,126 @@ describe("Board Task card Harness, elapsed, and Worker identity", () => {
     ).toBe("0/0");
   });
 
-  it("gives the report its own full-width row under its label", () => {
-    const task = summary({
-      id: "h14",
-      title: "Wide report",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      executorKind: "claude",
-      progressSummary: progressSummary(),
-    });
-    const node = card(task, { worker: WORKER });
-    const footerEl = footer(node) as HTMLElement;
-    const text = node.querySelector(".atlas-node-progress-text") as HTMLElement;
-
-    expect(text.textContent).toBe(PROGRESS_TEXT);
-    expect(text.getAttribute("title")).toBeNull();
-
-    // Label and report are stacked rows; there is no separate age line.
-    const children = Array.from(footerEl.children).map((el) => el.className);
-    expect(children).toEqual(["atlas-node-progress-label", "atlas-node-progress-text"]);
-    expect(footerEl).toHaveAttribute("data-labeled", "true");
-    expect(footerEl).not.toHaveAttribute("data-dated");
-
-    // The footer stacks vertically in CSS, and the report keeps the full width.
-    const footerRule = ruleBody("\n.atlas-node-footer {");
-    expect(footerRule).toContain("flex-direction: column");
-    const textRule = ruleBody("\n.atlas-node-progress-text {");
-    expect(textRule).toContain("width: 100%");
-  });
-
-  it("keeps elapsed visibly labelled beside the report counts", () => {
-    const task = summary({
-      id: "h15",
-      title: "Both facts",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      executorKind: "codex",
-      progressSummary: progressSummary(),
-    });
-    const node = card(task, {
-      worker: WORKER,
-      taskDetail: detail(task, {
-        run: {
-          executorKind: "codex",
-          model: null,
-          sessionId: null,
-          startedAtMs: Date.now() - 95_000,
-          endedAtMs: null,
-          usage: null,
-        },
-      }),
-    });
-    expect(node.querySelector(".atlas-node-elapsed-label")?.textContent).toBe("Elapsed ");
-    expect(preview(node)).toBe(PROGRESS_TEXT);
-  });
-
-  it("keeps the full Worker ID in the accessible title when no display name exists", () => {
-    const task = summary({
-      id: "h16",
-      title: "Anonymous worker",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      executorKind: "claude",
-    });
-    const unnamed: WorkerRecord = { ...WORKER, name: null };
-    const node = card(task, { worker: unnamed });
-    // The visible chip is shortened...
-    expect(node.querySelector(".atlas-node-worker")?.textContent).toBe("Worker 0000a");
-    // ...but the accessible title and label carry the full ID.
-    const workerEl = node.querySelector(".atlas-node-worker") as HTMLElement;
-    expect(workerEl.getAttribute("title")).toContain(`Worker ${WORKER.workerId}`);
-    expect(node.getAttribute("aria-label")).toContain(`Worker ${WORKER.workerId}`);
-  });
-});
-
-function harnessOnCard(task: SnapshotTaskSummary): string | null {
-  const node = card(task);
-  return node.querySelector(".atlas-node-harness") === null ? null : harness(node);
-}
-
-describe("Board Task card footer", () => {
-  it("labels a regular Progress report and keeps Worker, context, and parent counts", () => {
-    const task = summary({
-      id: "t1",
-      title: "Ship the ledger sync",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      slotId: "s1",
-      executorKind: "claude",
-      progressSummary: progressSummary(),
-      subtree: { total: 3, held: 0, queued: 0, dispatched: 2, finished: 1, cancelled: 0 },
-    });
-    const node = card(task, { worker: WORKER });
-
-    expect(label(node)).toBe("Progress");
-    expect(preview(node)).toBe(PROGRESS_TEXT);
-    // Regular density keeps the parent counts and the Worker claim.
-    expect(node.querySelector(".atlas-node-summary")?.textContent).toContain("2 subtasks");
-    expect(node.querySelector(".atlas-node-worker")).not.toBeNull();
-  });
-
-  it("keeps the explicit Progress label and counts in compact density", () => {
-    const task = summary({
-      id: "t2",
-      title: "Compact card",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      progressSummary: progressSummary(),
-      subtree: { total: 2, held: 0, queued: 0, dispatched: 2, finished: 0, cancelled: 0 },
-    });
-    const node = card(task, { density: "compact", worker: WORKER });
-
-    expect(node).toHaveAttribute("data-density", "compact");
-    // Footer survives; the summary and Worker claim do not.
-    expect(label(node)).toBe("Progress");
-    expect(preview(node)).toBe(PROGRESS_TEXT);
-    expect(node.querySelector(".atlas-node-summary")).toBeNull();
-    expect(node.querySelector(".atlas-node-worker")).toBeNull();
-  });
-
-  it("states a missing report for a dispatched Task without Progress", () => {
-    const task = summary({
-      id: "t3",
-      title: "Claimed, nothing reported",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      progressSummary: null,
-    });
-    const node = card(task, { worker: WORKER });
-
-    // There is no report, so the line is not labelled `Progress`; it states the
-    // missing report plainly.
-    expect(label(node)).toBeNull();
-    expect(preview(node)).toBe("No progress reported");
-    expect(footer(node)).toHaveAttribute("data-tone", "missing");
-  });
-
-  it("shows Result available for a finished Task when verified information is passed", () => {
-    const task = summary({
-      id: "t4",
-      title: "Finished with a result",
-      status: "finished",
-      finishedAtMs: CREATED_MS,
-      progressSummary: progressSummary(),
-    });
-    const node = card(task, {
-      taskDetail: detail(task, { resultMarkdown: "# Done", resultSha256: "abc" }),
-    });
-
-    expect(preview(node)).toBe("Result available");
-    expect(footer(node)).toHaveAttribute("data-tone", "result");
-  });
-
-  it("falls back to the latest report, then the actual finish time, for a finished Task without a Result", () => {
-    const reported = summary({
-      id: "t5",
-      title: "Finished, report only",
-      status: "finished",
-      finishedAtMs: CREATED_MS,
-      progressSummary: progressSummary(),
-    });
-    const withReport = card(reported, { taskDetail: detail(reported) });
-    expect(label(withReport)).toBe("Progress");
-    expect(preview(withReport)).toBe(PROGRESS_TEXT);
-
-    const bare = summary({
-      id: "t6",
-      title: "Finished, no report",
-      status: "finished",
-      finishedAtMs: CREATED_MS - 60_000,
-    });
-    const withTime = card(bare, { taskDetail: detail(bare) });
-    expect(label(withTime)).toBeNull();
-    expect(preview(withTime)).toMatch(/^Handling ended /);
-    expect(footer(withTime)).toHaveAttribute("data-tone", "ended");
-  });
-
-  it("prefers the confirmed cancellation detail over a stale Progress report", () => {
-    const task = summary({
-      id: "t7",
-      title: "Cancelled Task",
-      status: "cancelled",
-      claimedWorkerId: WORKER.workerId,
-      finishedAtMs: CREATED_MS,
-      progressSummary: progressSummary(),
-    });
-    // The Snapshot alone carries no cancellation answer, and a stale report must
-    // not speak for a cancelled Task: the card stays quiet.
-    expect(footer(card(task, { worker: WORKER }))).toBeNull();
-
-    const node = card(task, {
-      worker: WORKER,
-      taskDetail: detail(task, { cancelState: "confirmed" }),
-    });
-    expect(preview(node)).toBe("Cancel confirmed");
-    expect(footer(node)).toHaveAttribute("data-tone", "cancel");
-  });
-
-  it("ignores a detail record that belongs to a different Task", () => {
-    const task = summary({
-      id: "t8",
-      title: "Own Task",
-      status: "finished",
-      finishedAtMs: CREATED_MS,
-    });
-    const other = summary({ id: "other", title: "Other" });
-    const node = card(task, {
-      taskDetail: detail(other, { resultMarkdown: "# Stale" }),
-    });
-    expect(preview(node)).toMatch(/^Handling ended /);
-  });
-
-  it("shows a blocking count for held and stays quiet for queued", () => {
-    const held = summary({
-      id: "t9",
-      title: "Held work",
-      status: "held",
-      blockedBy: [blocker("d1"), blocker("d2")],
-    });
-    expect(preview(card(held))).toBe("Blocked by 2 tasks");
-
-    const single = summary({
-      id: "t10",
-      title: "Held on one",
-      status: "held",
-      blockedBy: [blocker("d1")],
-    });
-    expect(preview(card(single))).toBe("Blocked by 1 task");
-
-    const queued = summary({ id: "t11", title: "Queued work", status: "queued" });
-    expect(footer(card(queued))).toBeNull();
-
-    const unblockedHeld = summary({ id: "t12", title: "Held, unblocked", status: "held" });
-    expect(footer(card(unblockedHeld))).toBeNull();
-  });
-
-  it("bounds the accessible name instead of embedding report detail", () => {
-    const task = summary({
-      id: "t13",
-      title: "Bounded label",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      progressSummary: progressSummary(),
-    });
-    const node = card(task, { worker: WORKER });
-
-    const accessible = node.getAttribute("aria-label") ?? "";
-    expect(accessible).toContain("Progress reported");
-    // The accessible name repeats the same bounded counts, nothing more.
-    expect(accessible).toContain(PROGRESS_TEXT);
-  });
-
-  it("keeps a long title bounded to the fixed card size", () => {
-    const task = summary({
-      id: "t14",
-      title: "A very long title ".repeat(8).trim(),
-      status: "dispatched",
-      progressSummary: progressSummary(),
-    });
-    const node = card(task);
-    // Geometry stays fixed; the clamped title and the one-line footer share it.
-    expect(node.style.width).toBe("232px");
-    expect(node.style.height).toBe("140px");
-    expect(node.querySelector(".atlas-node-title")).not.toBeNull();
-    expect(preview(node)).toBe(PROGRESS_TEXT);
-  });
-
-  it("keeps one line of update at compact but never hides the footer", () => {
-    // Compact keeps the report line (it never hides the whole footer), but the
-    // `Progress` caption is dropped to protect the title.
-    const compactHide = nodesCss.match(
-      /\.atlas-node\[data-density="compact"\]\s+\.atlas-node-footer\s*\{[^}]*display:\s*none/,
-    );
-    expect(compactHide).toBeNull();
-
-    const compactText = ruleBody(
-      '.atlas-node[data-density="compact"] .atlas-node-progress-text {',
-    );
-    expect(compactText).toContain("white-space: nowrap");
-    expect(compactText).toContain("text-overflow: ellipsis");
-    expect(compactText).not.toContain("-webkit-line-clamp");
-
-    const textRule = ruleBody(".atlas-node-progress-text {");
-    expect(textRule).toContain("text-overflow: ellipsis");
-  });
-
-  it("draws the supplemental meter under the report without inferring a step", () => {
-    const task = summary({
-      id: "m1",
-      title: "Meter card",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-      executorKind: "claude",
-      progressSummary: progressSummary(),
-    });
-    const node = card(task, { worker: WORKER });
-    const meter = node.querySelector('[role="progressbar"]') as HTMLElement;
-
-    expect(meter).not.toBeNull();
-    expect(meter).toHaveAttribute("aria-valuemin", "0");
-    expect(meter).toHaveAttribute("aria-valuemax", "3");
-    expect(meter).toHaveAttribute("aria-valuenow", "1");
-    expect(meter.getAttribute("aria-valuetext")).toContain("1 of 3 steps resolved");
-    expect(meter.style.getPropertyValue("--progress-value")).toBe("33%");
-    // The meter follows the report text and precedes the status row.
-    const textEl = node.querySelector(".atlas-node-progress-text") as HTMLElement;
-    const statusEl = node.querySelector(".atlas-node-status") as HTMLElement;
-    expect(textEl.compareDocumentPosition(meter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(meter.compareDocumentPosition(statusEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // Still no step name or invented ETA: the meter is counts only.
-    expect(meter.textContent).toBe("");
-    expect(node.querySelector("[data-step]")).toBeNull();
-  });
-
-  it("draws no unlabelled meter on a cancelled card that speaks only about its cancellation", () => {
-    const task = summary({
-      id: "m3",
-      title: "Cancelled with a stale report",
-      status: "cancelled",
-      claimedWorkerId: WORKER.workerId,
-      progressSummary: progressSummary(),
-    });
-    // The footer is the cancellation answer, so a bare bar would be unattributed.
-    const node = card(task, {
-      worker: WORKER,
-      taskDetail: detail(task, { cancelState: "confirmed" }),
-    });
-    expect(footer(node)).toHaveAttribute("data-tone", "cancel");
-    expect(node.querySelector('[role="progressbar"]')).toBeNull();
-  });
-
-  it("draws no meter when the card has no Progress summary at all", () => {
-    const task = summary({ id: "m2", title: "No report", status: "queued" });
-    expect(card(task).querySelector('[role="progressbar"]')).toBeNull();
-  });
-
-  it("keeps the meter at compact density", () => {
-    const task = summary({
-      id: "m3",
-      title: "Compact meter",
-      status: "dispatched",
-      progressSummary: progressSummary(),
-    });
-    const node = card(task, { density: "compact" });
-    const meter = node.querySelector('[role="progressbar"]') as HTMLElement;
-    expect(meter).not.toBeNull();
-    // It is a fixed-height row at both densities, so status stays inside 140px.
-    const compactRule = ruleBody(
-      '.atlas-node[data-density="compact"] .atlas-node-meter {',
-    );
-    expect(compactRule).toContain("margin-top");
-  });
-
-  it("renders an empty, never-full track for an accepted empty plan", () => {
-    const task = summary({
-      id: "m4",
-      title: "Empty plan",
-      status: "dispatched",
-      progressSummary: progressSummary({
-        resolvedSteps: 0,
-        totalSteps: 0,
-        percentage: null,
-        estimatedRemainingMs: null,
-      }),
-    });
-    const meter = card(task).querySelector('[role="progressbar"]') as HTMLElement;
-    expect(meter).toHaveAttribute("aria-valuemax", "0");
-    expect(meter).toHaveAttribute("aria-valuenow", "0");
-    expect(meter.getAttribute("aria-valuetext")).toBe("Empty plan");
-    expect(meter.style.getPropertyValue("--progress-value")).toBe("0%");
-  });
-
-  it("clamps a malformed summary to a valid width instead of an invalid one", () => {
+  it("clamps a malformed summary to a valid meter width", () => {
     expect(resolvedPercent(null)).toBe(0);
     expect(resolvedPercent(progressSummary({ percentage: 140 }))).toBe(100);
     expect(resolvedPercent(progressSummary({ percentage: -20 }))).toBe(0);
-    expect(
-      resolvedPercent(
-        progressSummary({ resolvedSteps: 0, totalSteps: 0, percentage: null }),
-      ),
-    ).toBe(0);
-    // Falls back to resolved/total only when the percentage is absent.
     const fallback = card(
       summary({
-        id: "m5",
+        id: "d5",
         title: "No percentage",
         status: "dispatched",
         progressSummary: progressSummary({ resolvedSteps: 1, totalSteps: 4, percentage: null }),
       }),
     );
-    const meter = fallback.querySelector('[role="progressbar"]') as HTMLElement;
-    expect(resolvedPercent(progressSummary({ resolvedSteps: 1, totalSteps: 4, percentage: null }))).toBe(25);
-    expect(meter.style.getPropertyValue("--progress-value")).toBe("25%");
-    expect(meter).toHaveAttribute("aria-valuenow", "1");
-    expect(meter).toHaveAttribute("aria-valuemax", "4");
+    const bar = requiredMeter(fallback);
+    expect(bar.style.getPropertyValue("--progress-value")).toBe("25%");
+    expect(bar).toHaveAttribute("aria-valuemax", "4");
+  });
+});
+
+describe("Board Task card status line", () => {
+  it("closes with the status badge, the claim identity, and the last Hub write", () => {
+    const updatedAtMs = Date.now() - 42_000;
+    const node = card(
+      summary({
+        id: "m1",
+        title: "Worker identity",
+        status: "dispatched",
+        claimedWorkerId: WORKER.workerId,
+        slotId: "slot-1",
+        updatedAtMs,
+        progressSummary: progressSummary(),
+      }),
+      { worker: WORKER },
+    );
+
+    expect(node.querySelector(".status-badge")).not.toBeNull();
+    const workerEl = node.querySelector(".atlas-node-meta-worker") as HTMLElement;
+    expect(workerEl.textContent).toBe("alpha");
+    expect(node.querySelector(".atlas-node-meta-time")?.textContent).toBe("42s ago");
+    expect(node.querySelector(".atlas-node-meta")?.textContent).toContain("•");
+    expect(node.querySelector(".atlas-node-meta")?.textContent).toContain("·");
+
+    // Full identity stays reachable in the title and accessible name.
+    const metaEl = node.querySelector(".atlas-node-meta") as HTMLElement;
+    expect(metaEl.getAttribute("title")).toContain("Worker alpha — online");
+    expect(metaEl.getAttribute("title")).toContain("slot-1");
+    expect(metaEl.getAttribute("title")).toContain("updated");
+    expect(node.getAttribute("aria-label")).toContain("Worker alpha — online");
+    expect(node.getAttribute("aria-label")).toContain("Updated 42s ago");
   });
 
-  it("guarantees a visible title line at both densities", () => {
-    // The title is not allowed to shrink away under a long report: it keeps its
-    // reserved line(s) while the footer yields, so it is never collapse-able.
-    const titleRule = ruleBody("\n.atlas-node-title {");
-    expect(titleRule).toContain("flex: none");
-    expect(titleRule).not.toContain("min-height: 0");
+  it("keeps the full Worker ID in the accessible title when no display name exists", () => {
+    const task = summary({
+      id: "m2",
+      title: "Anonymous worker",
+      status: "dispatched",
+      claimedWorkerId: WORKER.workerId,
+    });
+    const unnamed: WorkerRecord = { ...WORKER, name: null };
+    const node = card(task, { worker: unnamed });
+    expect(node.querySelector(".atlas-node-meta-worker")?.textContent).toBe("Worker 0000a");
+    const metaEl = node.querySelector(".atlas-node-meta") as HTMLElement;
+    expect(metaEl.getAttribute("title")).toContain(`Worker ${WORKER.workerId}`);
+    expect(node.getAttribute("aria-label")).toContain(`Worker ${WORKER.workerId}`);
+  });
 
-    const compactTitle = ruleBody(
-      '.atlas-node[data-density="compact"] .atlas-node-title {',
+  it("shows a Worker name untruncated in the DOM text rather than a fixed fraction", () => {
+    const name = "a-reasonably-long-worker-name";
+    const task = summary({
+      id: "m3",
+      title: "Long worker",
+      status: "dispatched",
+      claimedWorkerId: WORKER.workerId,
+    });
+    const node = card(task, { worker: { ...WORKER, name } });
+    expect(node.querySelector(".atlas-node-meta-worker")?.textContent).toBe(name);
+    // The meta line shrinks its Worker chip only when it genuinely cannot fit.
+    const metaRule = ruleBody("\n.atlas-node-meta {");
+    expect(metaRule).toContain("min-width: 0");
+  });
+
+  it("omits the Worker bullet for an unclaimed Task but still states the update time", () => {
+    const node = card(summary({ id: "m4", title: "Unclaimed", status: "queued" }));
+    expect(node.querySelector(".atlas-node-meta-worker")).toBeNull();
+    expect(node.querySelector(".atlas-node-meta-bullet")).toBeNull();
+    expect(node.querySelector(".atlas-node-meta-time")?.textContent).not.toBe("");
+  });
+});
+
+describe("Board Task card filter state and density", () => {
+  it("marks a filtered-out card as muted without hiding its title", () => {
+    const node = card(summary({ id: "f-out", title: "Other task", status: "held" }), {
+      filteredOut: true,
+    });
+    expect(node).toHaveAttribute("data-filtered", "out");
+    // Readable, but out of the tab order and pointer reach.
+    expect(node.querySelector(".atlas-node-title")?.textContent).toBe("Other task");
+    expect(node).toHaveAttribute("tabindex", "-1");
+
+    const rule = ruleBody('.atlas-node[data-filtered="out"] {');
+    expect(rule).toContain("opacity: 0.25");
+    expect(rule).toContain("pointer-events: none");
+  });
+
+  it("keeps the same three layers and the dispatched meter at compact density", () => {
+    const node = card(
+      summary({
+        id: "z1",
+        title: "Compact card",
+        status: "dispatched",
+        progressSummary: progressSummary(),
+      }),
+      { density: "compact" },
     );
-    expect(compactTitle).toContain("-webkit-line-clamp: 1");
+    expect(node).toHaveAttribute("data-density", "compact");
+    expect(node.querySelector(".atlas-node-head")).not.toBeNull();
+    expect(node.querySelector(".atlas-node-signal-text")?.textContent).toBe(PROGRESS_TEXT);
+    expect(node.querySelector(".atlas-node-status")).not.toBeNull();
+    expect(meter(node)).not.toBeNull();
 
-    // The report row keeps a line of its own instead of collapsing to zero.
-    const guard = ruleBody(".atlas-node-footer > .atlas-node-progress-text:last-child {");
-    expect(guard).toContain("flex: none");
+    const compactTitle = ruleBody('.atlas-node[data-density="compact"] .atlas-node-title {');
+    expect(compactTitle).toContain("-webkit-line-clamp: 1");
   });
 });

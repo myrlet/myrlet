@@ -235,8 +235,51 @@ describe("TaskDetailPanel", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Claim & Run" }));
     expect(screen.getByRole("heading", { name: "Run record" })).toBeInTheDocument();
-    // The full step list lives on Claim & Run too, with the reported estimate.
-    expect(screen.getByText(/Estimated remaining: 1m 30s/)).toBeInTheDocument();
+    // The full step list lives on Claim & Run too, with the Harness times; the
+    // report-level counts and estimate stay on the Overview card only.
+    expect(screen.getByText(/Start /)).toBeInTheDocument();
+    expect(screen.queryByText(/Estimated remaining:/)).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("copies the state-driven CLI command instead of writing", () => {
+    const dispatched = record("leaf", "Run tests");
+    dispatched.status = "dispatched";
+    const onCopyText = vi.fn();
+    const { rerender } = render(<TaskDetailPanel {...loaded(dispatched, { onCopyText })} />);
+
+    const bar = screen.getByRole("group", { name: "Task CLI commands" });
+    const cancel = within(bar).getByRole("button", { name: "Copy cancel command for leaf" });
+    fireEvent.click(cancel);
+    expect(onCopyText).toHaveBeenCalledWith("CLI command", "myrlet tasks cancel leaf");
+    // A dispatched Task has no retry verb on this row.
+    expect(within(bar).queryByRole("button", { name: /retry/i })).toBeNull();
+
+    const cancelled = record("leaf", "Run tests");
+    cancelled.status = "cancelled";
+    rerender(<TaskDetailPanel {...loaded(cancelled, { onCopyText })} />);
+    const retry = screen.getByRole("button", { name: "Copy retry command for leaf" });
+    fireEvent.click(retry);
+    expect(onCopyText).toHaveBeenCalledWith("CLI command", "myrlet tasks retry leaf");
+    expect(screen.queryByRole("button", { name: /cancel command/i })).toBeNull();
+  });
+
+  it("offers a held Task a cancel command and an Inspect-in-CLI hint", () => {
+    const held = record("leaf", "Run tests");
+    held.status = "held";
+    const onCopyText = vi.fn();
+    render(<TaskDetailPanel {...loaded(held, { onCopyText })} />);
+
+    const bar = screen.getByRole("group", { name: "Task CLI commands" });
+    fireEvent.click(within(bar).getByRole("button", { name: "Copy cancel command for leaf" }));
+    expect(onCopyText).toHaveBeenCalledWith("CLI command", "myrlet tasks cancel leaf");
+
+    // Dependency release is an edit; the row copies an inspect command instead.
+    const inspect = within(bar).getByRole("button", { name: "Copy inspect command for leaf" });
+    expect(within(inspect).getByText("Inspect in CLI")).toBeInTheDocument();
+    fireEvent.click(inspect);
+    expect(onCopyText).toHaveBeenCalledWith("CLI command", "myrlet tasks show leaf");
+    expect(screen.queryByRole("button", { name: /release/i })).toBeNull();
   });
 
   it("returns to Overview when a different Task is selected", () => {
