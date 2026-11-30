@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
 use myrlet_protocol::{ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId};
+use myrlet_worker::activity::tail::ActivityCheckpoint;
 use myrlet_worker::ActivityTailer;
 use myrlet_worker::{
     build_startup_prompt, ExecutorAdapter, HarnessKind, LocalTaskRecord, SubmitRequest,
@@ -174,7 +175,7 @@ impl RuntimeCore {
                 .insert(
                     task.id.clone(),
                     ActivityTracker::new(
-                        ActivityTailer::new(harness, 0, 1),
+                        ActivityTailer::new(harness, ActivityCheckpoint::fresh()),
                         task_dir.join("events.jsonl"),
                         startup_prompt,
                     ),

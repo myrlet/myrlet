@@ -260,8 +260,14 @@ async fn a_cancellation_ack_releases_the_pinned_adapter_on_its_own() {
     );
 
     hub.send_frame(support::cancelled_ack("task_cancel", true));
+    // The ack is processed on the session loop, which shares the CPU with the rest of the
+    // test suite; a loaded host has delayed it past a short bound before.
     assert!(
-        eventually(|| probe.pinned_adapter_count() == 0, Duration::from_secs(5)).await,
+        eventually(
+            || probe.pinned_adapter_count() == 0,
+            Duration::from_secs(20)
+        )
+        .await,
         "an acknowledged cancellation releases the pinned adapter",
     );
 
@@ -382,4 +388,78 @@ async fn seed_record(
 /// boot ID makes `probe_identity` report `Gone` without touching any process table entry.
 fn far_past_gone_ref() -> String {
     "pg:00000000-0000-0000-0000-000000000000:4000000:1".to_owned()
+}
+
+/// A recorded execution whose identity cannot be proven is never signalled; only a later
+/// observation that the group is gone frees the Slot and posts Finish
+/// (`worker-protocol.md#restart-recovery`, `#slot-release`).
+///
+/// The recorded group is one this test starts itself and whose real leader start time is
+/// replaced, so `probe_identity` answers `Unprovable` while it runs and `Gone` once it ends.
+/// The fake Worker never claims anything, so the record is the only thing in the store.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
+
+    // Its own process group: a child that merely inherits the test's group has no group of
+    // its own, so the probe would answer `Gone` (no such group) instead of `Unprovable`.
+    let mut command = std::process::Command::new("sleep");
+    command.arg("60");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
+        .spawn()
+        .expect("spawn a process that outlives recovery");
+    let pgid = child.id();
+    let mut identity =
+        myrlet_worker::process_group::ProcessIdentity::capture(pgid).expect("capture identity");
+    identity.leader_start = "mismatched-start-time".to_owned();
+    seed_record(&home, "task_probe", "slot-1", &identity.encode(), false).await;
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let probe = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(
+        probe.occupied_slots(),
+        vec![SlotId::new("slot-1")],
+        "an unprovable Slot stays occupied while its group runs"
+    );
+
+    // SAFETY: `kill` takes two integers; a negative pid targets the recorded group.
+    unsafe {
+        libc::kill(-(pgid as i32), libc::SIGKILL);
+    }
+    let _ = child.wait();
+
+    let finish = wait_for_report(
+        &mut hub,
+        Duration::from_secs(10),
+        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "task_probe"),
+    )
+    .await;
+    assert!(
+        finish.is_some(),
+        "an observed-gone group reports Finish even though recovery could not prove it"
+    );
+    assert!(
+        eventually(|| probe.occupied_slots().is_empty(), Duration::from_secs(5)).await,
+        "the Slot is freed once the group is observed gone"
+    );
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }

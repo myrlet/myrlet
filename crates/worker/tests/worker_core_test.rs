@@ -12,8 +12,9 @@ use myrlet_protocol::result::MAX_RESULT_BYTES;
 use myrlet_protocol::task::{CancelState, TaskDefinition};
 use myrlet_worker::adapter::ExecutorAdapter as _;
 use myrlet_worker::{
-    build_startup_prompt, read_progress_if_changed, read_result, ActivityTailer, HarnessCliAdapter,
-    HarnessKind, LocalResult, LocalTaskRecord, ProcessAdapter, SubmitRequest, TaskStore,
+    build_startup_prompt, read_progress_if_changed, read_result, ActivityCheckpoint,
+    ActivityTailer, HarnessCliAdapter, HarnessKind, LocalResult, LocalTaskRecord, ProcessAdapter,
+    SubmitRequest, TaskStore,
 };
 use tokio::sync::mpsc;
 
@@ -492,12 +493,17 @@ fn activity_tailer_resumes_from_a_persisted_offset() {
         "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"one\"}]},\"parent_tool_use_id\":null}\n",
     )
     .unwrap();
-    let mut tailer = ActivityTailer::new(HarnessKind::Claude, 0, 1);
+    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
     let first = tailer.poll(&events);
     assert_eq!(first.items.len(), 1);
     let offset = first.offset;
 
-    let mut resumed = ActivityTailer::new(HarnessKind::Claude, offset, 2);
+    let checkpoint = ActivityCheckpoint {
+        offset,
+        next_seq: 2,
+        ..ActivityCheckpoint::fresh()
+    };
+    let mut resumed = ActivityTailer::new(HarnessKind::Claude, checkpoint);
     assert!(
         resumed.poll(&events).items.is_empty(),
         "no re-upload after resume"

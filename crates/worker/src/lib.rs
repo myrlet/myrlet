@@ -8,7 +8,7 @@ pub mod progress_watch;
 pub mod result_watch;
 pub mod task_store;
 
-pub use activity::tail::{ActivityBatch, ActivityTailer};
+pub use activity::tail::{ActivityBatch, ActivityCheckpoint, ActivityTailer, PendingToolCall};
 pub use adapter::harness::{HarnessCliAdapter, HarnessKind};
 pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::ProcessRunner;

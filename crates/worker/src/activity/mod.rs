@@ -44,7 +44,8 @@ pub enum ToolStatus {
 
 /// Normalized token usage: non-cached input, output, cache read/write, and reasoning.
 /// Any value the Harness does not emit stays `None`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Usage {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
@@ -54,7 +55,8 @@ pub struct Usage {
 }
 
 /// Run facts read from the Harness output; observational only.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunFacts {
     pub model: Option<String>,
     pub session_id: Option<String>,
@@ -76,15 +78,17 @@ enum Inner {
 
 impl ActivityParser {
     pub fn new(kind: HarnessKind) -> Self {
+        Self::with_facts(kind, RunFacts::default())
+    }
+
+    /// A parser resuming from persisted run facts.
+    pub fn with_facts(kind: HarnessKind, facts: RunFacts) -> Self {
         let inner = match kind {
             HarnessKind::Claude => Inner::Claude(claude::ClaudeParser::default()),
             HarnessKind::Codex => Inner::Codex(codex::CodexParser::default()),
             HarnessKind::Pi => Inner::Pi(pi::PiParser::default()),
         };
-        Self {
-            facts: RunFacts::default(),
-            inner,
-        }
+        Self { facts, inner }
     }
 
     /// Parse one line. Unparsable or non-object lines produce nothing and never panic.

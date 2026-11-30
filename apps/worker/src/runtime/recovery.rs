@@ -39,12 +39,13 @@ impl RuntimeCore {
                 continue;
             }
             if let Some(harness) = HarnessKind::for_kind(record.executor_kind) {
+                // Resume from the durable checkpoint: accepted lines are folded in silently
+                // (to rebuild the parser's own state) and are never uploaded again, while
+                // `next_seq`, unresolved tool pairing, and run facts carry over.
+                let mut tailer = ActivityTailer::new(harness, record.activity.clone());
+                tailer.absorb_accepted(&record.events_path());
                 let tracker = ActivityTracker::new(
-                    ActivityTailer::new(
-                        harness,
-                        record.activity_offset,
-                        record.next_activity_seq.max(1),
-                    ),
+                    tailer,
                     record.events_path(),
                     record.startup_prompt.clone(),
                 );
@@ -61,6 +62,8 @@ impl RuntimeCore {
                 Probe::Gone => self.observed_gone(&record),
                 Probe::Alive => self.readopt(record, execution_ref),
                 Probe::Unprovable => {
+                    // Identity cannot be proven, so nothing is signalled; the Slot stays held
+                    // until a later probe observes the group gone (an operator may end it).
                     tracing::warn!(
                         task = %record.task_id,
                         "recorded execution identity is unprovable; leaving it uncertain"
@@ -107,7 +110,7 @@ impl RuntimeCore {
     }
 
     /// Record local end of handling and wake the exit handler.
-    fn mark_ended(&self, task_id: &myrlet_protocol::TaskId) {
+    pub(super) fn mark_ended(&self, task_id: &myrlet_protocol::TaskId) {
         if self
             .store
             .update(task_id, |record| record.finish_pending = true)

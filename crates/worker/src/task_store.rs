@@ -7,6 +7,7 @@
 //! uploaded Activity `seq`. The Harness owns `progress.json` and `result.md`; the Worker
 //! never writes them. There is no separate state, progress, results, or inventory directory.
 
+use crate::activity::tail::ActivityCheckpoint;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{PoisonError, RwLock};
@@ -65,15 +66,11 @@ pub struct LocalTaskRecord {
     #[serde(default)]
     pub cancel_report: Option<(CancelState, Option<String>)>,
     pub cancel_acked: bool,
-    /// Bytes of `events.jsonl` already accepted by the Hub as Activity.
-    #[serde(default)]
-    pub activity_offset: u64,
-    /// Highest Activity `seq` the Hub accepted.
-    #[serde(default)]
-    pub last_activity_seq: Option<u64>,
-    /// Next `seq` to assign to a newly parsed Activity item (`seq 0` is the startup prompt).
-    #[serde(default)]
-    pub next_activity_seq: u64,
+    /// Durable Activity progress: accepted byte offset, next free `seq`, unresolved tool
+    /// calls, and run facts. Persisted after every accepted upload so a restart resumes
+    /// without reusing a `seq` or losing a pending tool completion.
+    #[serde(default = "crate::activity::tail::ActivityCheckpoint::fresh")]
+    pub activity: ActivityCheckpoint,
     /// The exact startup prompt passed to the Harness, so Activity `seq 0` survives a
     /// restart and remains byte-identical.
     #[serde(default)]
@@ -104,9 +101,7 @@ impl LocalTaskRecord {
             last_result_observed_ms: None,
             cancel_report: None,
             cancel_acked: false,
-            activity_offset: 0,
-            last_activity_seq: None,
-            next_activity_seq: 1,
+            activity: ActivityCheckpoint::fresh(),
             startup_prompt: String::new(),
         }
     }

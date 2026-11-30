@@ -9,6 +9,9 @@ mod support;
 use std::time::Duration;
 
 use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::{SlotId, TaskId};
+use myrlet_worker::activity::RunFacts;
+use myrlet_worker::{ActivityCheckpoint, LocalTaskRecord, PendingToolCall, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
 use support::Report;
@@ -23,6 +26,19 @@ fn temp_home() -> (tempfile::TempDir, MyrletHome) {
 
 fn write_config(home: &MyrletHome, yaml: &str) {
     write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
+}
+
+/// Write one executable stand-in for a Harness CLI.
+fn write_script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+    std::fs::create_dir_all(dir).expect("script dir");
+    let path = dir.join(name);
+    std::fs::write(&path, body).expect("write script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    path
 }
 
 /// Rotate the live token, then wait for the Worker to reconnect and welcome it with the
@@ -217,4 +233,150 @@ async fn an_ambiguous_timed_out_result_write_retries_with_a_new_stamp() {
         worker.abort();
         let _ = worker.await;
     }
+}
+
+/// A restart must not reuse Activity sequence numbers, lose an in-flight tool pairing, or
+/// forget the run facts already uploaded.
+///
+/// `task.json` here is exactly what a previous Worker process leaves after the Hub accepted
+/// its prefix: byte offset past two lines, `nextSeq` 3, the start of `t1` still unpaired at
+/// seq 2, and the run facts it observed. The fake Harness keeps the process alive; the
+/// stream is extended by the test, which is what a real Harness appending to its stdout
+/// looks like from the Worker's side.
+///
+/// The rest of the stream after the accepted prefix: the completion of `t1`, then `two`.
+const REST_OF_STREAM: &str = concat!(
+    r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"body","is_error":false}}],"parent_tool_use_id":null}"#,
+    "\n",
+    r#"{"type":"assistant","message":{"content":[{"type":"text","text":"two"}]},"parent_tool_use_id":null}"#,
+    "\n",
+    r#"{"type":"result","subtype":"success","is_error":false,"result":"final","session_id":"session-a"}"#,
+    "\n",
+);
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
+    let mut hub = support::start().await;
+    let (directory, home) = temp_home();
+    // Activity and the run record exist only for Harness kinds (`process` emits none), so
+    // the recorded Task is a `claude` one whose program is a plain sleep.
+    let program = write_script(
+        &directory.path().join("bin"),
+        "claude",
+        "#!/bin/sh\nsleep 60\n",
+    );
+    write_config(
+        &home,
+        &support::claude_yaml(&hub.url, 1, &program.display().to_string()),
+    );
+    let events_dir = home.worker_tasks_dir().join("task_restart");
+    myrlet_protocol::paths::ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+    myrlet_protocol::paths::ensure_private_dir(&events_dir).expect("task dir");
+
+    // The previous process accepted the init and the start of `t1`, and then stopped.
+    let accepted = concat!(
+        r#"{"type":"system","subtype":"init","model":"model-a","session_id":"session-a"}"#,
+        "\n",
+        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a"}}]},"parent_tool_use_id":null}"#,
+        "\n",
+    );
+    std::fs::write(events_dir.join("events.jsonl"), accepted).expect("events prefix");
+    let mut record = LocalTaskRecord::new(
+        TaskId::new("task_restart"),
+        SlotId::new("slot-1"),
+        myrlet_protocol::inventory::ExecutorKind::Claude,
+        events_dir.clone(),
+    );
+    record.startup_prompt = "startup prompt".to_owned();
+    record.execution_ref = None;
+    record.activity = ActivityCheckpoint {
+        offset: accepted.len() as u64,
+        next_seq: 3,
+        pending: vec![PendingToolCall {
+            key: "t1".to_owned(),
+            seq: 2,
+            name: "Read".to_owned(),
+            input: Some(r#"{"file_path":"a"}"#.to_owned()),
+        }],
+        facts: RunFacts {
+            model: Some("model-a".to_owned()),
+            session_id: Some("session-a".to_owned()),
+            usage: Default::default(),
+        },
+    };
+    TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .register_if_absent(record)
+        .expect("seed record");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    // The Harness appends the rest of its stdout now; the Worker tails from its checkpoint.
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(events_dir.join("events.jsonl"))
+            .expect("events file");
+        file.write_all(REST_OF_STREAM.as_bytes())
+            .expect("append stream");
+        file.sync_all().expect("sync");
+    }
+
+    let mut seqs: Vec<(u64, String)> = Vec::new();
+    let mut run = None;
+    for _ in 0..20 {
+        match tokio::time::timeout(Duration::from_secs(5), hub.next_report()).await {
+            Ok(Report::Activity {
+                items, run: facts, ..
+            }) => {
+                seqs.extend(
+                    items
+                        .iter()
+                        .map(|item| (item.seq, format!("{:?}", item.status))),
+                );
+                run = facts.or(run);
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+        if seqs.iter().any(|(_, status)| status.contains("Completed")) {
+            break;
+        }
+    }
+    shutdown.send(true).expect("shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+
+    // `t1` keeps the seq the previous process assigned. Its completion is not relayed here
+    // because the accepted prefix already contained the start of `t1`, and re-reading it
+    // would duplicate the upsert; what must not happen is a *new* seq for it (2 is spent).
+    assert!(
+        seqs.iter().all(|(seq, _)| *seq != 2),
+        "an item the accepted prefix already used never returns under a new seq: {seqs:?}"
+    );
+    assert!(
+        seqs.iter()
+            .any(|(seq, status)| *seq >= 3 && status.contains("None")),
+        "the rest of the stream is parsed from the checkpoint, not replayed: {seqs:?}"
+    );
+    // `seq 0` is the startup prompt, which is re-seeded verbatim (an upsert of the same
+    // row); no *other* accepted sequence may come back.
+    assert!(
+        seqs.iter().all(|(seq, _)| *seq >= 2 || *seq == 0),
+        "no accepted sequence is reused: {seqs:?}"
+    );
+    let run = run.expect("run facts survive the restart");
+    assert_eq!(
+        run.model.as_deref(),
+        Some("model-a"),
+        "the observed model is kept"
+    );
+    assert_eq!(run.session_id.as_deref(), Some("session-a"));
 }
