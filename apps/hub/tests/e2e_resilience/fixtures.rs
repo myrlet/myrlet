@@ -191,6 +191,7 @@ executors:
     args:
       - -c
       - |
+        umask 077
         progress=""
         while IFS= read -r line; do
           case "$line" in
@@ -254,7 +255,7 @@ executors:
         result=""
         while IFS= read -r line; do
           case "$line" in
-            'Result file: '*) result="${line#Result file: }" ;;
+            'Optionally write the final Markdown result '*) result="${line##* to }"; result="${result%%,*}" ;;
           esac
         done
         sleep 2
