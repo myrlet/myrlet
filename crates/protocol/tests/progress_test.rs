@@ -23,6 +23,21 @@ fn digest(document: &ProgressFileDocument) -> [u8; 32] {
     Sha256::digest(document.canonical_bytes().expect("canonical")).into()
 }
 
+fn document_with_detail(detail: &str, estimate: Option<u64>) -> ProgressFileDocument {
+    ProgressFileDocument {
+        progress: vec![ProgressStep {
+            index: 1,
+            title: "t".into(),
+            status: StepStatus::Pending,
+            detail: Some(detail.into()),
+            started_at_ms: None,
+            ended_at_ms: None,
+            estimated_end_at_ms: None,
+        }],
+        estimated_remaining_ms: estimate,
+    }
+}
+
 #[test]
 fn parses_the_documented_example_and_orders_steps_by_index() {
     let document = ProgressFileDocument::parse_bounded(sample().as_bytes()).expect("valid");
@@ -268,6 +283,89 @@ fn report_request_is_flat_on_the_wire() {
 }
 
 #[test]
+fn report_envelope_rejects_unknown_top_level_fields() {
+    // The HTTP envelope stays wire-shape strict. Unknown members are tolerated only in the
+    // Harness-owned file, never beside `observedAtMs`/`progress` on the wire.
+    let cases = [
+        (
+            r#"{"observedAtMs":1,"progress":[],"epoch":7}"#,
+            "old epoch field",
+        ),
+        (
+            r#"{"epoch":7,"observedAtMs":1,"progress":[]}"#,
+            "leading epoch field",
+        ),
+        (
+            r#"{"observedAtMs":1,"progress":[],"text":"legacy"}"#,
+            "old text field",
+        ),
+        (
+            r#"{"observedAtMs":1,"text":"legacy"}"#,
+            "text instead of progress",
+        ),
+        (
+            r#"{"observedAtMs":1,"progress":[],"deliveryId":"d"}"#,
+            "delivery id",
+        ),
+        (
+            r#"{"observedAtMs":1,"progress":[],"detail":"t"}"#,
+            "step field hoisted onto the envelope",
+        ),
+    ];
+    for (raw, label) in cases {
+        assert!(
+            serde_json::from_str::<ProgressReportRequest>(raw).is_err(),
+            "{label} must be rejected on the HTTP envelope"
+        );
+    }
+}
+
+#[test]
+fn report_envelope_accepts_a_valid_flat_request_with_and_without_eta() {
+    let with_eta: ProgressReportRequest = serde_json::from_str(
+        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"Run tests","status":"running"}],"estimatedRemainingMs":20000}"#,
+    )
+    .expect("flat request with ETA");
+    assert_eq!(with_eta.observed_at_ms, 5);
+    assert_eq!(with_eta.report.progress.len(), 1);
+    assert_eq!(with_eta.report.estimated_remaining_ms, Some(20_000));
+    assert!(with_eta.validate().is_ok());
+
+    let without_eta: ProgressReportRequest = serde_json::from_str(
+        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"Run tests","status":"running"}]}"#,
+    )
+    .expect("flat request without ETA");
+    assert_eq!(without_eta.observed_at_ms, 5);
+    assert!(without_eta.report.estimated_remaining_ms.is_none());
+    assert!(without_eta.validate().is_ok());
+
+    // The Hub does not repeat full step validation: an envelope carrying an otherwise
+    // invalid step (here: a duplicate index) still deserializes, and `validate` only
+    // bounds the normalized known report.
+    let duplicated: ProgressReportRequest = serde_json::from_str(
+        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"a","status":"pending"},{"index":1,"title":"b","status":"done"}]}"#,
+    )
+    .expect("Hub envelope check does not run step validation");
+    assert!(duplicated.validate().is_ok());
+
+    // Unknown members *inside* a step belong to the Harness-owned file and stay
+    // tolerated; only the envelope itself is closed. Serialization drops them.
+    let noisy_step: ProgressReportRequest = serde_json::from_str(
+        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"t","status":"running","color":"red"}]}"#,
+    )
+    .expect("unknown step members stay tolerated at the file boundary");
+    assert_eq!(noisy_step.report.progress[0].title, "t");
+    assert_eq!(
+        serde_json::to_value(&noisy_step).unwrap(),
+        serde_json::json!({
+            "observedAtMs": 5,
+            "progress": [{"index": 1, "title": "t", "status": "running"}]
+        }),
+        "round-trip emits the flat, normalized shape without the unknown member"
+    );
+}
+
+#[test]
 fn report_validation_bounds_only_the_normalized_known_fields() {
     let mut request = ProgressReportRequest {
         observed_at_ms: 1,
@@ -284,6 +382,45 @@ fn report_validation_bounds_only_the_normalized_known_fields() {
     });
     assert!(matches!(
         request.validate(),
+        Err(ProgressValidationError::ReportTooLarge)
+    ));
+}
+
+#[test]
+fn normalized_limit_counts_a_nullable_task_estimate() {
+    // The bound is the compact encoding of the known fields, and the docs list the
+    // nullable Task estimate among them. A report sized to just under the limit without
+    // the estimate must fail once the estimate is added.
+    let empty_len = document_with_detail("", None)
+        .canonical_bytes()
+        .unwrap()
+        .len();
+
+    // A detail that fills the report to exactly the limit without the estimate.
+    let detail_without_eta = "d".repeat(MAX_PROGRESS_REPORT_BYTES - empty_len);
+    let without_eta = document_with_detail(&detail_without_eta, None);
+    assert_eq!(
+        without_eta.canonical_bytes().unwrap().len(),
+        MAX_PROGRESS_REPORT_BYTES
+    );
+    let request_without_eta = ProgressReportRequest {
+        observed_at_ms: 1,
+        report: without_eta,
+    };
+    assert!(request_without_eta.validate().is_ok());
+
+    // Adding the nullable estimate grows the normalized bytes past the limit, so the Hub
+    // bound alone rejects it: the estimate is part of the counted report.
+    let with_eta = ProgressReportRequest {
+        observed_at_ms: 1,
+        report: document_with_detail(&detail_without_eta, Some(u64::MAX)),
+    };
+    assert!(
+        with_eta.report.canonical_bytes().unwrap().len() > MAX_PROGRESS_REPORT_BYTES,
+        "the nullable estimate must be counted in the normalized bound"
+    );
+    assert!(matches!(
+        with_eta.validate(),
         Err(ProgressValidationError::ReportTooLarge)
     ));
 }
