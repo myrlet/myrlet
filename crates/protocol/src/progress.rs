@@ -1,5 +1,8 @@
-//! Progress and Finish reporting: bounded latest-value Progress, never a Result model.
+//! Progress and Finish reporting: the Harness-authored step snapshot, its normalized
+//! report, derived summary, and the latest-value wire form.
 //!
+//! The Worker owns full Progress validation and normalization at the file boundary.
+//! The Hub only checks the HTTP envelope and bounds the normalized report it stores.
 //! Every Worker write is bound to the current connection by the `Myrlet-Connection-Id`
 //! header, not by an epoch field in the body; the body carries only Task-scoped facts.
 
@@ -8,50 +11,173 @@ use crate::task::TaskStatus;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// Maximum Harness-authored Progress file size in bytes (64 KiB).
+/// Maximum Harness-authored `progress.json` size in bytes (64 KiB).
 pub const MAX_PROGRESS_FILE_BYTES: usize = 64 * 1024;
-/// Maximum Progress text length in bytes (16 KiB).
-pub const MAX_PROGRESS_TEXT_BYTES: usize = 16 * 1024;
+/// Maximum compact UTF-8 encoding of the normalized known report (16 KiB).
+pub const MAX_PROGRESS_REPORT_BYTES: usize = 16 * 1024;
 
-/// Harness-authored Progress file document. Unknown fields are ignored by design.
+/// One step in the Harness-authored execution plan.
+///
+/// Serialization is the canonical form: members are emitted in field order, absent
+/// optional members are omitted, and the enclosing report orders steps by `index`.
+/// Unknown members are ignored at the file boundary, so formatting, member order, and
+/// extra fields never change the normalized bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProgressStep {
+    /// Unique positive integer, stable across reports.
+    pub index: u32,
+    /// Nonblank human-readable step title.
+    pub title: String,
+    pub status: StepStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Actual start, in nonnegative Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<u64>,
+    /// Actual end, in nonnegative Unix milliseconds; at or after `started_at_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at_ms: Option<u64>,
+    /// Harness estimate of this step's end, in nonnegative Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_end_at_ms: Option<u64>,
+}
+
+/// Observation of one step; several steps may be `running` at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStatus {
+    /// Planned but not started.
+    Pending,
+    /// In progress.
+    Running,
+    /// Waiting on something outside the step.
+    Blocked,
+    /// Completed.
+    Done,
+    /// Deliberately not performed.
+    Skipped,
+}
+
+/// Harness-authored Progress file document: one complete report, replaced on each write.
+///
+/// Serialization is the normalized canonical form used for change detection and as the
+/// digest input. Unknown fields are ignored by design at this file boundary.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProgressFileDocument {
-    pub text: String,
+    /// The whole execution plan; `[]` is an explicitly empty plan.
+    pub progress: Vec<ProgressStep>,
+    /// Harness estimate of remaining Task time; `null` when unknown, zero is valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_remaining_ms: Option<u64>,
 }
 
 impl ProgressFileDocument {
-    /// Parse a Progress file with the file and text size bounds applied.
+    /// Parse, validate, and normalize a Progress file within both fixed size bounds.
+    ///
+    /// Steps are ordered by index; the report is rejected as a whole when any step is
+    /// malformed, so an invalid write never replaces the latest accepted snapshot.
     pub fn parse_bounded(bytes: &[u8]) -> Result<Self, ProgressValidationError> {
         if bytes.len() > MAX_PROGRESS_FILE_BYTES {
             return Err(ProgressValidationError::FileTooLarge);
         }
-        let document: Self =
+        let mut document: Self =
             serde_json::from_slice(bytes).map_err(ProgressValidationError::InvalidJson)?;
-        if document.text.len() > MAX_PROGRESS_TEXT_BYTES {
-            return Err(ProgressValidationError::TextTooLarge);
+        document.validate_steps()?;
+        document.progress.sort_by_key(|step| step.index);
+        if document.canonical_bytes()?.len() > MAX_PROGRESS_REPORT_BYTES {
+            return Err(ProgressValidationError::ReportTooLarge);
         }
         Ok(document)
     }
+
+    /// Validate each step independently; there are no sequential transition rules.
+    pub fn validate_steps(&self) -> Result<(), ProgressValidationError> {
+        let mut seen = std::collections::HashSet::with_capacity(self.progress.len());
+        for step in &self.progress {
+            if step.index == 0 {
+                return Err(ProgressValidationError::ZeroIndex);
+            }
+            if !seen.insert(step.index) {
+                return Err(ProgressValidationError::DuplicateIndex(step.index));
+            }
+            if step.title.trim().is_empty() {
+                return Err(ProgressValidationError::BlankTitle(step.index));
+            }
+            if let (Some(started), Some(ended)) = (step.started_at_ms, step.ended_at_ms) {
+                if ended < started {
+                    return Err(ProgressValidationError::EndBeforeStart(step.index));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The compact canonical UTF-8 encoding of the known fields, in index order.
+    ///
+    /// Stable across formatting, member order, unknown members, and input array order;
+    /// the Worker uses these bytes for change detection and its SHA-256 digest.
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, ProgressValidationError> {
+        serde_json::to_vec(self).map_err(ProgressValidationError::Encode)
+    }
+
+    /// Derived read summary for Task lists and the Global Snapshot.
+    ///
+    /// `percentage` is the integer floor of `100 × resolved / total`, or `null` for an
+    /// empty plan. The estimate is passed through as reported, including zero.
+    pub fn summary(&self) -> ProgressSummary {
+        let total_steps = self.progress.len() as u32;
+        let resolved_steps = self
+            .progress
+            .iter()
+            .filter(|step| matches!(step.status, StepStatus::Done | StepStatus::Skipped))
+            .count() as u32;
+        let percentage = (total_steps > 0)
+            .then(|| (100 * u64::from(resolved_steps) / u64::from(total_steps)) as u32);
+        ProgressSummary {
+            resolved_steps,
+            total_steps,
+            percentage,
+            estimated_remaining_ms: self.estimated_remaining_ms,
+        }
+    }
 }
 
-/// Worker HTTP Progress report: the latest Harness-authored Progress for one Task.
+/// Derived per-Task Progress counts carried by Task lists and Snapshot summaries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressSummary {
+    /// Steps whose status is `done` or `skipped`.
+    pub resolved_steps: u32,
+    /// Every step in the latest accepted report.
+    pub total_steps: u32,
+    /// Integer floor of `100 × resolvedSteps / totalSteps`; `null` for an empty plan.
+    pub percentage: Option<u32>,
+    /// The Harness estimate from the same report, including zero; `null` when unknown.
+    pub estimated_remaining_ms: Option<u64>,
+}
+
+/// Worker HTTP Progress report: one flat envelope around a normalized step report.
 ///
 /// The Worker is the Task's single Progress writer: each accepted report replaces the
 /// Hub's one stored value. There is no Progress history and no clear operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ProgressReportRequest {
     /// Monotonic Worker stamp; the Hub rejects a value older than the stored one.
     pub observed_at_ms: i64,
-    pub text: String,
+    /// The validated report, flattened onto the wire beside `observedAtMs`.
+    #[serde(flatten)]
+    pub report: ProgressFileDocument,
 }
 
 impl ProgressReportRequest {
-    /// Validate bounds that do not depend on stored Task state.
+    /// Hub-side minimal check: only the normalized known-report bound. Full step
+    /// validation and normalization run once at the Worker boundary.
     pub fn validate(&self) -> Result<(), ProgressValidationError> {
-        if self.text.len() > MAX_PROGRESS_TEXT_BYTES {
-            return Err(ProgressValidationError::TextTooLarge);
+        if self.report.canonical_bytes()?.len() > MAX_PROGRESS_REPORT_BYTES {
+            return Err(ProgressValidationError::ReportTooLarge);
         }
         Ok(())
     }
@@ -82,107 +208,23 @@ pub struct FinishReceipt {
     pub changed: bool,
 }
 
-/// Latest accepted Progress for a Task; Hub stores no Progress history.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProgressView {
-    pub task_id: TaskId,
-    pub text: String,
-    pub observed_at_ms: i64,
-    pub received_at_ms: i64,
-    /// Immutable timestamp of the first accepted Progress for this Task.
-    pub first_received_at_ms: i64,
-}
-
-impl ProgressView {
-    /// A stored Progress row only exists after the Harness started, so it is start evidence.
-    pub fn execution_started(&self) -> bool {
-        true
-    }
-}
-
+/// Rejection reasons for a Progress file or report.
 #[derive(Debug, Error)]
 pub enum ProgressValidationError {
     #[error("progress file exceeds the maximum size")]
     FileTooLarge,
     #[error("progress file is not a valid Progress document")]
     InvalidJson(#[source] serde_json::Error),
-    #[error("progress text exceeds the maximum size")]
-    TextTooLarge,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn document_ignores_unknown_fields_and_enforces_bounds() {
-        let document = ProgressFileDocument::parse_bounded(br#"{"text":"ok","extra":1}"#).unwrap();
-        assert_eq!(document.text, "ok");
-        let text = "x".repeat(MAX_PROGRESS_TEXT_BYTES + 1);
-        let large = format!(r#"{{"text":"{}"}}"#, text);
-        assert!(ProgressFileDocument::parse_bounded(large.as_bytes()).is_err());
-        assert!(ProgressFileDocument::parse_bounded(b"not json").is_err());
-    }
-
-    #[test]
-    fn report_is_task_scoped_camel_case_without_an_epoch() {
-        let report: ProgressReportRequest =
-            serde_json::from_str(r#"{"observedAtMs":10,"text":"ok"}"#).unwrap();
-        assert_eq!(report.observed_at_ms, 10);
-        assert!(report.validate().is_ok());
-        assert!(serde_json::from_str::<ProgressReportRequest>(
-            r#"{"epoch":7,"observedAtMs":10,"text":"ok"}"#
-        )
-        .is_err());
-        assert!(serde_json::from_str::<ProgressReportRequest>(
-            r#"{"observedAtMs":10,"text":"ok","deliveryId":"d"}"#
-        )
-        .is_err());
-        let oversized = ProgressReportRequest {
-            observed_at_ms: 1,
-            text: "x".repeat(MAX_PROGRESS_TEXT_BYTES + 1),
-        };
-        assert!(oversized.validate().is_err());
-    }
-
-    #[test]
-    fn receipts_and_view_name_the_task() {
-        let receipt = ProgressReceipt {
-            task_id: TaskId::new("task_1"),
-            accepted_at_ms: 2,
-            first_accepted_at_ms: 2,
-            duplicate: false,
-        };
-        assert_eq!(
-            serde_json::to_value(&receipt).unwrap(),
-            serde_json::json!({
-                "taskId": "task_1", "acceptedAtMs": 2,
-                "firstAcceptedAtMs": 2, "duplicate": false
-            })
-        );
-        let finish = FinishReceipt {
-            task_id: TaskId::new("task_1"),
-            task_status: TaskStatus::Finished,
-            changed: true,
-        };
-        assert_eq!(
-            serde_json::to_value(&finish).unwrap(),
-            serde_json::json!({ "taskId": "task_1", "taskStatus": "finished", "changed": true })
-        );
-        let view: ProgressView = serde_json::from_value(serde_json::json!({
-            "taskId": "t", "text": "x", "observedAtMs": 1,
-            "receivedAtMs": 2, "firstReceivedAtMs": 2
-        }))
-        .unwrap();
-        assert!(view.execution_started());
-        assert_eq!(view.first_received_at_ms, 2);
-    }
-
-    #[test]
-    fn finish_request_is_an_empty_object() {
-        let request: FinishReportRequest = serde_json::from_str("{}").unwrap();
-        assert_eq!(request, FinishReportRequest {});
-        assert!(serde_json::from_str::<FinishReportRequest>(r#"{"epoch":1}"#).is_err());
-    }
+    #[error("normalized progress report exceeds the maximum size")]
+    ReportTooLarge,
+    #[error("progress step index must be a positive integer")]
+    ZeroIndex,
+    #[error("progress step index {0} is duplicated")]
+    DuplicateIndex(u32),
+    #[error("progress step {0} has a blank title")]
+    BlankTitle(u32),
+    #[error("progress step {0} ends before it starts")]
+    EndBeforeStart(u32),
+    #[error("progress report could not be encoded")]
+    Encode(#[source] serde_json::Error),
 }

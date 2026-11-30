@@ -127,6 +127,7 @@ mod tests {
             result_sha256: None,
             result_recorded_at_ms: None,
             harness_summary: None,
+            progress: None,
             activity_count: 0,
             run: None,
             subtree: Default::default(),
