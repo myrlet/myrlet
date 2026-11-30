@@ -9,21 +9,23 @@
  * Inventory is shown verbatim: a capability the Hub does not list is flagged.
  */
 
-import { Copy, Ellipsis, Pencil } from "lucide-react";
+import { Ellipsis, Pencil } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import type {
   PermissionTier,
   RotateWorkerResponse,
   SnapshotTaskSummary,
+  WorkerDetail,
   WorkerRecord,
   WorkerUpdateRequest,
+  WorkerUpdateResponse,
 } from "../../api/types";
-import { formatRelativeTime } from "../../format";
-import { workerLabel } from "../../model/workerPresence";
+import { WorkerFacts } from "./WorkerFacts";
 import { InventorySummary } from "./WorkerInventory";
 import { WorkerSummary } from "./WorkerSummary";
 import { useWorkerActions } from "./useWorkerActions";
+import { useWorkerDetail } from "./useWorkerDetail";
 
 export interface WorkerCardProps {
   readonly worker: WorkerRecord;
@@ -37,7 +39,9 @@ export interface WorkerCardProps {
   readonly onUpdateWorker: (
     workerId: string,
     request: WorkerUpdateRequest,
-  ) => Promise<WorkerRecord>;
+  ) => Promise<WorkerUpdateResponse>;
+  readonly onFetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
+  readonly onSelectTask: (taskId: string) => void;
   readonly onOpenPairing: () => void;
   readonly onCopyText: (label: string, text: string) => void;
 }
@@ -57,6 +61,8 @@ export function WorkerCard({
   onRotateWorker,
   onRevokeWorker,
   onUpdateWorker,
+  onFetchWorkerDetail,
+  onSelectTask,
   onOpenPairing,
   onCopyText,
 }: WorkerCardProps) {
@@ -68,6 +74,7 @@ export function WorkerCard({
       onRevokeWorker,
       onUpdateWorker,
     });
+  const workerDetail = useWorkerDetail(worker.workerId, onFetchWorkerDetail);
 
   const headingId = useId();
   const detailsId = useId();
@@ -82,7 +89,6 @@ export function WorkerCard({
   const [draftTier, setDraftTier] = useState<PermissionTier>(worker.permissionTier);
 
   const canApprove = canManage && !worker.revoked && worker.approval === "pending";
-  const displayName = workerLabel(worker);
 
   const openEdit = (): void => {
     setDraftName(worker.name ?? "");
@@ -125,6 +131,7 @@ export function WorkerCard({
         assignments={assignments}
         recentFinishes={recentFinishes}
         expanded={expanded}
+        onSelectTask={onSelectTask}
         onToggleDetails={(pointer) => {
           setAnimateFold(pointer);
           cancel();
@@ -182,8 +189,12 @@ export function WorkerCard({
               aria-labelledby={`${detailsId}-label`}
               aria-describedby={`${detailsId}-description`}
               onClick={() => {
+                const opening = openPanel !== "details";
                 cancel();
-                setOpenPanel(openPanel === "details" ? null : "details");
+                setOpenPanel(opening ? "details" : null);
+                if (opening) {
+                  void workerDetail.loadOnce();
+                }
               }}
             >
               <span className="worker-details-title" id={`${detailsId}-label`}>
@@ -244,35 +255,16 @@ export function WorkerCard({
 
           {openPanel === "details" && (
             <section id={detailsId} className="worker-detail-content" aria-label="Worker details">
-              <dl className="worker-facts">
-                <dt>Worker ID</dt>
-                <dd className="worker-copy-id">
-                  <code>{worker.workerId}</code>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    title="Copy Worker ID"
-                    aria-label="Copy Worker ID"
-                    onClick={() => onCopyText("worker ID", worker.workerId)}
-                  >
-                    <Copy size={13} />
-                  </button>
-                </dd>
-                <dt>Display name</dt>
-                <dd>{displayName}</dd>
-                <dt>Roles</dt>
-                <dd>{worker.roles.length === 0 ? "—" : worker.roles.join(", ")}</dd>
-                <dt>Permission tier</dt>
-                <dd className="worker-tier-value">{worker.permissionTier}</dd>
-                <dt>Last Hub contact</dt>
-                <dd>
-                  {worker.lastSeenAtMs == null
-                    ? "Unknown"
-                    : formatRelativeTime(worker.lastSeenAtMs)}
-                </dd>
-                <dt>Approval</dt>
-                <dd>{worker.approval}</dd>
-              </dl>
+              <WorkerFacts
+                worker={worker}
+                detail={workerDetail.detail}
+                detailStatus={workerDetail.status}
+                detailError={workerDetail.error}
+                onCopyText={onCopyText}
+                onRetryDetail={() => {
+                  void workerDetail.retry();
+                }}
+              />
 
               {canManage && !worker.revoked && (pending === "rotate" || pending === "revoke") && (
                 <div className="worker-actions">

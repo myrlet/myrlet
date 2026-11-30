@@ -325,6 +325,8 @@ export interface WorkerRecord {
   revoked: boolean;
   approval: WorkerApprovalStatus;
   permissionTier: PermissionTier;
+  /** Active claims reported by the Hub; authoritative even when Snapshot tasks are truncated. */
+  activeTasks: number;
   /** Admin-set display name; readers show a short `workerId` when it is absent. */
   name: string | null;
   /** Admin-set roles; used only for soft `preferredRole` matching. */
@@ -355,6 +357,14 @@ export interface WorkerUpdateRequest {
   roles?: string[];
 }
 
+/** `PATCH /v1/workers/{id}` response: the stored values, not a full Worker record. */
+export interface WorkerUpdateResponse {
+  workerId: WorkerId;
+  permissionTier: PermissionTier;
+  name: string | null;
+  roles: string[];
+}
+
 /** One Admin-managed capability name that names an environment constraint. */
 export interface Capability {
   name: string;
@@ -362,10 +372,26 @@ export interface Capability {
   createdAtMs: number;
 }
 
+/** `GET /v1/capabilities` response: the whole list, name-ordered by the Hub. */
+export interface CapabilityListResponse {
+  capabilities: Capability[];
+}
+
 /** `POST /v1/capabilities` request. */
 export interface CreateCapabilityRequest {
   name: string;
   description: string;
+}
+
+/** `POST /v1/capabilities` response: the created capability. */
+export interface CreateCapabilityResponse {
+  capability: Capability;
+}
+
+/** `DELETE /v1/capabilities/{name}` response: the removed name and outcome. */
+export interface RemoveCapabilityResponse {
+  name: string;
+  removed: boolean;
 }
 
 /** The one Hub-wide Security & Trust policy. */
@@ -405,6 +431,8 @@ export type HubEventKind =
   | "task.dispatched"
   | "task.finished"
   | "task.cancelled"
+  | "task.cancel_reported"
+  | "task.progress"
   | "task.result"
   | "task.activity"
   | "task.owner_changed"

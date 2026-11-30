@@ -151,17 +151,6 @@
     left: 7px;
   }
 
-  .list-group-head {
-    grid-template-columns: minmax(0, 1fr);
-    height: auto;
-    min-height: 24px;
-    padding: 4px 8px;
-  }
-
-  .list-group-summary {
-    font-size: 9.5px;
-  }
-
   .list-progress-line {
     flex-wrap: wrap;
     gap: 4px 8px;

@@ -1,48 +1,90 @@
 /**
- * Overview tab: the current facts about the Task that do not need the tree
- * read — state, owner, claim, category, the latest Result (or, when there is
- * none, the Harness Summary), the latest Harness Progress steps, prompt,
- * routing constraints, tags, and timestamps.
+ * Overview tab: the one fact that best explains where the Task currently
+ * stands, followed by the Task facts that do not need the tree read — state,
+ * owner, claim, category, the Result (or the Harness Summary), Progress steps,
+ * prompt, routing constraints, tags, and timestamps.
  *
- * A Result always wins over the Summary; the Summary is never presented as a
- * Result or a verdict.
+ * The leading fact follows the Task state without inventing anything:
+ * `dispatched` leads with the latest Harness Progress (and states its absence
+ * in one sentence), `held` leads with the actual unresolved prerequisites from
+ * `blockedBy` and links each one, and `finished` with a Result leads with that
+ * Result. The Result still always wins over the Summary, and the Summary is
+ * never presented as a Result or a verdict. Every fact is rendered exactly
+ * once, so no progress or result section is duplicated.
+ *
+ * Progress counts, percentage, and the estimate are the Hub's `progressSummary`
+ * exactly as reported; the ordered steps come from the Task record. Nothing
+ * here predicts remaining time or infers a step time the Harness did not report.
  */
 
 import type { Ref } from "react";
 import { Copy } from "lucide-react";
 
-import type { TaskRecord } from "../../api/types";
+import type {
+  BlockingDependency,
+  ProgressSummary,
+  TaskRecord,
+  TaskStatus,
+} from "../../api/types";
 import {
   EXECUTOR_KIND_LABELS,
   STEP_STATUS_LABELS,
   formatCount,
+  formatEstimate,
 } from "../../format";
-import { stepCounts } from "../../model/progress";
+import { shortId } from "../../model/shortId";
+import { ProgressMeter } from "../ProgressMeter";
 import { ResultPreview } from "../ResultPreview";
 import { TaskStatusBadge } from "../StatusBadge";
 import { IdValue, MetaCell, TimestampValue } from "./fields";
 
 export interface OverviewViewProps {
   readonly task: TaskRecord;
+  /** Derived Progress counts and estimate from the Snapshot task summary. */
+  readonly progressSummary: ProgressSummary | null;
   readonly onCopyText: (label: string, text: string) => void;
   /** Opens the full-result reader. */
   readonly onOpenReader: () => void;
   /** The `Read full result` trigger; focus returns here after closing. */
   readonly readerTriggerRef?: Ref<HTMLButtonElement>;
+  /** Opens a related Task; used by the blocking-dependency list. */
+  readonly onSelectTask?: (taskId: string) => void;
+}
+
+/** Order unresolved prerequisites by the state that is closer to running. */
+const BLOCKING_STATUS_ORDER: Readonly<Record<TaskStatus, number>> = {
+  dispatched: 0,
+  queued: 1,
+  held: 2,
+  finished: 3,
+  cancelled: 4,
+};
+
+function sortedBlocking(blockedBy: readonly BlockingDependency[]): BlockingDependency[] {
+  return [...blockedBy].sort(
+    (left, right) =>
+      BLOCKING_STATUS_ORDER[left.status] - BLOCKING_STATUS_ORDER[right.status] ||
+      left.taskId.localeCompare(right.taskId),
+  );
 }
 
 export function OverviewView({
   task,
+  progressSummary,
   onCopyText,
   onOpenReader,
   readerTriggerRef,
+  onSelectTask,
 }: OverviewViewProps) {
   const definition = task.task;
   const routing = definition.routing;
   const requiredCapabilities = routing.requiredCapabilities ?? [];
-  const progress = task.progress;
-  const counts = progress === null ? null : stepCounts(progress);
   const hasResult = task.resultMarkdown !== null;
+
+  // A finished Task with a Result shows it before everything else; every other
+  // state shows it (when present) in the supporting area below the facts.
+  const resultLeads = task.status === "finished" && hasResult;
+  const showsEmptyResult = task.status === "finished" && !hasResult;
 
   const routingChips: readonly { key: string; label: string; value: string }[] = [
     ...requiredCapabilities.map((capability) => ({
@@ -61,8 +103,26 @@ export function OverviewView({
       : []),
   ];
 
+  const resultPreview = hasResult ? (
+    <ResultPreview
+      markdown={task.resultMarkdown ?? ""}
+      recordedAtMs={task.resultRecordedAtMs}
+      onCopyText={onCopyText}
+      onOpenReader={onOpenReader}
+      triggerRef={readerTriggerRef}
+    />
+  ) : null;
+
   return (
     <>
+      {task.status === "dispatched" ? (
+        <ProgressSection task={task} progressSummary={progressSummary} lead />
+      ) : task.status === "held" ? (
+        <BlockingDependencies blockedBy={task.blockedBy} onSelectTask={onSelectTask} />
+      ) : resultLeads ? (
+        resultPreview
+      ) : null}
+
       <div
         className="meta-grid-2x2"
         style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}
@@ -83,15 +143,20 @@ export function OverviewView({
         </MetaCell>
       </div>
 
-      {hasResult ? (
-        <ResultPreview
-          markdown={task.resultMarkdown ?? ""}
-          recordedAtMs={task.resultRecordedAtMs}
-          onCopyText={onCopyText}
-          onOpenReader={onOpenReader}
-          triggerRef={readerTriggerRef}
-        />
-      ) : task.harnessSummary !== null ? (
+      {resultLeads ? null : resultPreview}
+
+      {showsEmptyResult ? (
+        <section className="detail-section" aria-label="Task result">
+          <h3 className="detail-section-title">Result</h3>
+          <p className="detail-empty">No Result was written for this Task.</p>
+        </section>
+      ) : null}
+
+      {task.status === "dispatched" ? null : (
+        <ProgressSection task={task} progressSummary={progressSummary} lead={false} />
+      )}
+
+      {!hasResult && task.harnessSummary !== null ? (
         <section className="detail-section" aria-label="Harness summary">
           <div className="prompt-box-head">
             <h3 className="detail-section-title">Harness summary</h3>
@@ -114,37 +179,6 @@ export function OverviewView({
           </div>
         </section>
       ) : null}
-
-      {progress === null ? null : (
-        <section className="overview-progress-card" aria-label="Latest Harness progress">
-          <div className="overview-progress-head">
-            <span className="overview-progress-kicker">LATEST PROGRESS</span>
-            <span className="overview-progress-provider">Harness report</span>
-            <span className="header-spacer" />
-            <span className="overview-progress-age tabular">
-              {counts === null
-                ? null
-                : `${formatCount(counts.resolvedSteps)}/${formatCount(counts.totalSteps)}`}
-              {counts?.percentage == null ? null : ` · ${counts.percentage}%`}
-            </span>
-          </div>
-          {progress.length === 0 ? (
-            <p className="overview-progress-text">The Harness reported an empty plan.</p>
-          ) : (
-            <ul className="overview-progress-steps">
-              {progress.map((step) => (
-                <li key={step.index} data-status={step.status}>
-                  <span className="overview-progress-step-index tabular">{step.index}</span>
-                  <span className="overview-progress-step-title">{step.title}</span>
-                  <span className="overview-progress-step-status">
-                    {STEP_STATUS_LABELS[step.status]}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
 
       <section className="detail-section">
         <div className="prompt-box-head">
@@ -220,5 +254,155 @@ export function OverviewView({
         </div>
       </section>
     </>
+  );
+}
+
+/* --------------------------------------------------------------------- */
+/* Contextual leading facts                                               */
+/* --------------------------------------------------------------------- */
+
+/**
+ * The latest accepted Progress. As the leading fact of a dispatched Task it is
+ * always present as a section; with no report it states that in one sentence
+ * rather than implying the Harness started. For every other state it is a
+ * compact supporting row and is omitted entirely when there is no report.
+ *
+ * The counts, percentage, and estimate are the Hub's summary exactly as
+ * reported; an empty step array is an explicitly reported empty plan, not an
+ * absent report.
+ */
+function ProgressSection({
+  task,
+  progressSummary,
+  lead,
+}: {
+  task: TaskRecord;
+  progressSummary: ProgressSummary | null;
+  lead: boolean;
+}) {
+  const steps = task.progress;
+  if (steps === null) {
+    if (!lead) {
+      return null;
+    }
+    return (
+      <section
+        className="overview-progress-card"
+        data-empty="true"
+        aria-label="Latest Harness progress"
+      >
+        <div className="overview-progress-head">
+          <span className="overview-progress-kicker">LATEST PROGRESS</span>
+          <span className="header-spacer" />
+        </div>
+        <p className="overview-progress-text">No Harness Progress reported yet.</p>
+      </section>
+    );
+  }
+
+  const counts =
+    progressSummary === null
+      ? "—"
+      : `${formatCount(progressSummary.resolvedSteps)}/${formatCount(progressSummary.totalSteps)}` +
+        (progressSummary.percentage === null ? "" : ` · ${progressSummary.percentage}%`);
+  const estimate = formatEstimate(progressSummary?.estimatedRemainingMs ?? null);
+
+  return (
+    <section
+      className="overview-progress-card"
+      data-compact={lead ? undefined : "true"}
+      aria-label="Latest Harness progress"
+    >
+      <div className="overview-progress-head">
+        <span className="overview-progress-kicker">LATEST PROGRESS</span>
+        <span className="overview-progress-provider">Harness report</span>
+        <span className="header-spacer" />
+        <span
+          className="overview-progress-age tabular"
+          title="Resolved steps and percentage, as the Hub summarized the latest report"
+        >
+          {counts}
+        </span>
+        <span
+          className="overview-progress-age tabular"
+          title="Harness estimate of remaining Task time, as reported"
+        >
+          Est. {estimate}
+        </span>
+      </div>
+      {/* The supplemental meter reads the same summary the counts above state;
+          the ordered steps stay the detail below it. */}
+      {progressSummary === null ? null : (
+        <ProgressMeter summary={progressSummary} className="overview-progress-meter" />
+      )}
+      {steps.length === 0 ? (
+        <p className="overview-progress-text">The Harness reported an empty plan.</p>
+      ) : (
+        <ul className="overview-progress-steps">
+          {steps.map((step) => (
+            <li key={step.index} data-status={step.status}>
+              <span className="overview-progress-step-index tabular">{step.index}</span>
+              <span className="overview-progress-step-title">{step.title}</span>
+              <span className="overview-progress-step-status">
+                {STEP_STATUS_LABELS[step.status]}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Held Task: its actual unresolved prerequisites, each opening the blocking
+ * Task. The ID is shown once and carries its full value in the accessible
+ * name; no title is invented because the Overview has no related-Task read.
+ */
+function BlockingDependencies({
+  blockedBy,
+  onSelectTask,
+}: {
+  blockedBy: readonly BlockingDependency[];
+  onSelectTask?: (taskId: string) => void;
+}) {
+  if (blockedBy.length === 0) {
+    return (
+      <p className="detail-empty overview-note">
+        No blocking dependency is recorded for this Held Task.
+      </p>
+    );
+  }
+
+  const ordered = sortedBlocking(blockedBy);
+  return (
+    <section className="detail-section overview-blocked" aria-label="Blocking dependencies">
+      <div className="prompt-box-head">
+        <h3 className="detail-section-title">Blocked by</h3>
+        <span className="header-spacer" />
+        <span className="cell-muted">
+          {ordered.length === 1 ? "1 prerequisite unfinished" : `${ordered.length} prerequisites unfinished`}
+        </span>
+      </div>
+      <ul className="dep-list">
+        {ordered.map((dependency) => (
+          <li key={dependency.taskId}>
+            <div className="dep-card">
+              <button
+                type="button"
+                className="dep-card-main"
+                onClick={() => onSelectTask?.(dependency.taskId)}
+                disabled={onSelectTask === undefined}
+                aria-label={`Open blocking Task ${dependency.taskId}`}
+                title={dependency.taskId}
+              >
+                <span className="dep-card-title mono">{shortId(dependency.taskId)}</span>
+              </button>
+              <TaskStatusBadge status={dependency.status} compact />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

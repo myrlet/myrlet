@@ -52,6 +52,7 @@ export interface CommandPaletteProps {
   readonly open: boolean;
   readonly mode: WorkspaceMode;
   readonly tasks: readonly SnapshotTaskSummary[];
+  readonly effectiveCategoryByTaskId?: ReadonlyMap<string, string>;
   readonly selectedTask: TaskRecord | null;
   readonly theme: Theme;
   readonly onClose: () => void;
@@ -69,6 +70,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     open,
     mode,
     tasks,
+    effectiveCategoryByTaskId,
     selectedTask,
     theme,
     onClose,
@@ -104,7 +106,8 @@ export function CommandPalette(props: CommandPaletteProps) {
       group: "Tasks",
       label: taskTitle(task),
       hint: `${TASK_STATUS_META[task.status].label} · ${task.id}`,
-      keywords: `${task.id} ${taskTitle(task)} ${task.category}`.toLowerCase(),
+      keywords:
+        `${task.id} ${taskTitle(task)} ${effectiveCategoryByTaskId?.get(task.id) ?? task.category}`.toLowerCase(),
       run: () => onSelectTask(task.id),
     }));
 
@@ -141,7 +144,7 @@ export function CommandPalette(props: CommandPaletteProps) {
         {
           id: "action:fit-board",
           group: "Actions",
-          label: "Fit Board to view",
+          label: "Fit Board to current category",
           hint: "F",
           keywords: "fit board zoom frame atlas",
           run: onFitBoard,
@@ -169,6 +172,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     return [...taskCommands, ...viewCommands, ...actionCommands, ...themeCommands];
   }, [
     tasks,
+    effectiveCategoryByTaskId,
     mode,
     theme,
     selectedTask,

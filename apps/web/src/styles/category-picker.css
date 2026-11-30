@@ -1,0 +1,192 @@
+/* Shared category scope control for the Board dock and List controls. */
+
+.category-picker {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.category-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  /* The menu mirrors the trigger's measured width, so this shared minimum is
+     what keeps full category names visible in both the trigger and the menu. */
+  min-width: 220px;
+  max-width: 260px;
+  padding: 0 7px 0 9px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: background-color 110ms var(--ease-out),
+    border-color 110ms var(--ease-out), color 110ms var(--ease-out);
+}
+
+.category-picker-trigger[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: var(--bg-selected);
+  color: var(--text-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .category-picker-trigger:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+    background: var(--bg-selected);
+    color: var(--text-primary);
+  }
+}
+
+.category-picker-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.category-picker-kicker {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+}
+
+.category-picker-value {
+  min-width: 0;
+  max-width: 132px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.category-picker-count {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-well);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.category-picker-chevron {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 130ms var(--ease-out);
+}
+
+.category-picker-trigger[aria-expanded="true"] .category-picker-chevron {
+  transform: rotate(180deg);
+}
+
+.category-picker-menu {
+  position: fixed;
+  z-index: var(--z-overlay);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: min(320px, calc(100vh - 16px));
+  padding: 5px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-popover);
+  overflow-y: auto;
+  animation: popover-enter 140ms var(--ease-out);
+}
+
+/* Name, count, then the selected check in the rightmost alignment group. The
+   check column is reserved in every row, so selection never moves the name. */
+.category-picker-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 14px;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  /* 1px border + 5px menu padding + 4px here = the trigger's 1px border +
+     9px padding, so names start on the trigger's content edge. */
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: left;
+  touch-action: manipulation;
+}
+
+.category-picker-option:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .category-picker-option:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+}
+
+.category-picker-option[data-active="true"] {
+  background: var(--bg-selected);
+  color: var(--text-primary);
+}
+
+.category-picker-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--accent);
+}
+
+.category-picker-option-name {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  text-align: left;
+}
+
+.category-picker-option-count {
+  min-width: 22px;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-well);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-align: center;
+}
+
+.list-inline-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+@media (max-width: 820px) {
+  .category-picker-trigger {
+    height: 30px;
+    /* Keep the shared 220px minimum when it fits, but never wider than the
+       viewport on a small phone. */
+    min-width: min(220px, calc(100vw - 92px));
+    max-width: min(260px, calc(100vw - 92px));
+  }
+
+  .category-picker-kicker {
+    font-size: 8.5px;
+  }
+
+  .category-picker-value {
+    max-width: 92px;
+  }
+
+  .list-inline-scope {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+}

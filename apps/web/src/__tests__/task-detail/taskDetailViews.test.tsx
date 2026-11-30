@@ -13,8 +13,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
   ActivityItem,
+  BlockingDependency,
   ProgressStep,
+  ProgressSummary,
   TaskRecord,
+  TaskStatus,
   TaskTreeResponse,
 } from "../../api/types";
 import { ActivityTabView } from "../../components/taskDetail/ActivityTabView";
@@ -46,6 +49,17 @@ function progressSteps(): ProgressStep[] {
   ];
 }
 
+/** The Hub's derived summary for `progressSteps()`: 1 of 3 resolved, 15 s reported. */
+function progressSummary(overrides: Partial<ProgressSummary> = {}): ProgressSummary {
+  return {
+    resolvedSteps: 1,
+    totalSteps: 3,
+    percentage: 33,
+    estimatedRemainingMs: 15_000,
+    ...overrides,
+  };
+}
+
 interface RecordOptions {
   readonly parentTaskId?: string | null;
   readonly depth?: number;
@@ -56,6 +70,8 @@ interface RecordOptions {
   readonly executorKind?: TaskRecord["executorKind"];
   readonly progress?: ProgressStep[] | null;
   readonly resultMarkdown?: string | null;
+  readonly status?: TaskStatus;
+  readonly blockedBy?: BlockingDependency[];
 }
 
 function record(id: string, options: RecordOptions = {}): TaskRecord {
@@ -63,7 +79,7 @@ function record(id: string, options: RecordOptions = {}): TaskRecord {
     id,
     rootTaskId: "root",
     depth: options.depth ?? 1,
-    status: "queued",
+    status: options.status ?? "queued",
     ownerWorkerId: null,
     createdAtMs: options.createdAtMs ?? 1_700_000_000_000,
     updatedAtMs: 1_700_000_000_100,
@@ -75,7 +91,7 @@ function record(id: string, options: RecordOptions = {}): TaskRecord {
     cancelState: null,
     cancelReason: null,
     progress: options.progress ?? null,
-    blockedBy: [],
+    blockedBy: options.blockedBy ?? [],
     resultMarkdown: options.resultMarkdown ?? null,
     resultSha256: null,
     resultRecordedAtMs: options.resultMarkdown == null ? null : 1_700_000_000_200,
@@ -120,7 +136,12 @@ afterEach(() => {
 describe("OverviewView", () => {
   it("states absent facts instead of guessing them", () => {
     render(
-      <OverviewView task={record("leaf")} onCopyText={noop} onOpenReader={noop} />,
+      <OverviewView
+        task={record("leaf")}
+        progressSummary={null}
+        onCopyText={noop}
+        onOpenReader={noop}
+      />,
     );
 
     expect(screen.getByText("— (unclaimed)")).toBeInTheDocument();
@@ -153,7 +174,12 @@ describe("OverviewView", () => {
     };
 
     render(
-      <OverviewView task={task} onCopyText={noop} onOpenReader={noop} />,
+      <OverviewView
+        task={task}
+        progressSummary={progressSummary()}
+        onCopyText={noop}
+        onOpenReader={noop}
+      />,
     );
 
     expect(screen.getByText("release")).toBeInTheDocument();
@@ -171,21 +197,110 @@ describe("OverviewView", () => {
     expect(screen.getByText("ci")).toBeInTheDocument();
     // The claim's Worker is the same fact the routing hint repeats.
     expect(screen.getAllByText("wkr_00000000000a")).toHaveLength(2);
-    expect(screen.getByLabelText("Latest Harness progress")).toHaveTextContent("Build Worker");
-    // All three statuses stay distinct in the step list; one is resolved.
     const card = screen.getByLabelText("Latest Harness progress");
+    expect(card).toHaveTextContent("Build Worker");
+    // The Hub summary's counts and percentage are shown exactly as reported.
+    expect(card).toHaveTextContent("1/3 · 33%");
+    // All three statuses stay distinct in the step list.
     expect(within(card).getByText("Done")).toBeInTheDocument();
     expect(within(card).getByText("Running")).toBeInTheDocument();
     expect(within(card).getByText("Pending")).toBeInTheDocument();
     expect(screen.queryByText("No tags.")).toBeNull();
   });
 
+  it("draws the supplemental meter under the Latest Progress header before the steps", () => {
+    const task = record("leaf", { progress: progressSteps() });
+    render(
+      <OverviewView
+        task={task}
+        progressSummary={progressSummary()}
+        onCopyText={noop}
+        onOpenReader={noop}
+      />,
+    );
+
+    const card = screen.getByLabelText("Latest Harness progress");
+    const meter = within(card).getByRole("progressbar");
+    expect(meter).toHaveAttribute("aria-valuemin", "0");
+    expect(meter).toHaveAttribute("aria-valuemax", "3");
+    expect(meter).toHaveAttribute("aria-valuenow", "1");
+    expect(meter.getAttribute("aria-valuetext")).toContain("1 of 3 steps resolved");
+
+    // Header counts, then the meter, then the ordered steps.
+    const head = within(card).getByText("LATEST PROGRESS");
+    const list = within(card).getByRole("list");
+    expect(head.compareDocumentPosition(meter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(meter.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The counts above stay the authoritative statement; the meter adds no text.
+    expect(meter.textContent).toBe("");
+    expect(card).toHaveTextContent("1/3 · 33%");
+  });
+
+  it("draws an empty meter for an accepted empty plan, never a full or hidden one", () => {
+    const task = record("leaf", { progress: [] });
+    render(
+      <OverviewView
+        task={task}
+        progressSummary={progressSummary({
+          resolvedSteps: 0,
+          totalSteps: 0,
+          percentage: null,
+          estimatedRemainingMs: null,
+        })}
+        onCopyText={noop}
+        onOpenReader={noop}
+      />,
+    );
+
+    const card = screen.getByLabelText("Latest Harness progress");
+    const meter = within(card).getByRole("progressbar");
+    expect(meter).toHaveAttribute("aria-valuemax", "0");
+    expect(meter).toHaveAttribute("aria-valuenow", "0");
+    expect(meter.getAttribute("aria-valuetext")).toBe("Empty plan");
+    expect(meter.style.getPropertyValue("--progress-value")).toBe("0%");
+    expect(meter.style.getPropertyValue("--progress-value")).not.toBe("100%");
+  });
+
+  it("draws a full meter for a fully resolved plan", () => {
+    const task = record("leaf", { progress: progressSteps() });
+    render(
+      <OverviewView
+        task={task}
+        progressSummary={progressSummary({
+          resolvedSteps: 3,
+          totalSteps: 3,
+          percentage: 100,
+          estimatedRemainingMs: 0,
+        })}
+        onCopyText={noop}
+        onOpenReader={noop}
+      />,
+    );
+
+    const meter = within(screen.getByLabelText("Latest Harness progress")).getByRole(
+      "progressbar",
+    );
+    expect(meter).toHaveAttribute("aria-valuenow", "3");
+    expect(meter).toHaveAttribute("aria-valuemax", "3");
+    expect(meter.style.getPropertyValue("--progress-value")).toBe("100%");
+  });
+
   it("states an accepted empty plan instead of guessing a step", () => {
     const task = record("leaf", { progress: [] });
-    render(<OverviewView task={task} onCopyText={noop} onOpenReader={noop} />);
+    render(
+      <OverviewView
+        task={task}
+        progressSummary={progressSummary({ resolvedSteps: 0, totalSteps: 0, percentage: null, estimatedRemainingMs: null })}
+        onCopyText={noop}
+        onOpenReader={noop}
+      />,
+    );
 
     const card = screen.getByLabelText("Latest Harness progress");
     expect(card).toHaveTextContent("The Harness reported an empty plan.");
+    // Zero counts still read as an empty plan, without a fabricated percentage.
+    expect(card).toHaveTextContent("0/0");
+    expect(card.textContent).not.toMatch(/%/);
     expect(card.querySelectorAll("li")).toHaveLength(0);
   });
 
@@ -193,7 +308,7 @@ describe("OverviewView", () => {
     const task = record("leaf");
     task.harnessSummary = "I looked at the build and it compiled.";
     const { rerender } = render(
-      <OverviewView task={task} onCopyText={noop} onOpenReader={noop} />,
+      <OverviewView task={task} progressSummary={null} onCopyText={noop} onOpenReader={noop} />,
     );
     expect(screen.getByLabelText("Harness summary")).toHaveTextContent(
       "I looked at the build and it compiled.",
@@ -204,6 +319,7 @@ describe("OverviewView", () => {
     rerender(
       <OverviewView
         task={{ ...task, resultMarkdown: "# Result\n\nA real result." }}
+        progressSummary={null}
         onCopyText={noop}
         onOpenReader={noop}
       />,
@@ -217,7 +333,12 @@ describe("OverviewView", () => {
     const task = record("leaf", { resultMarkdown: "# Summary\n\nEverything ran." });
 
     render(
-      <OverviewView task={task} onCopyText={onCopyText} onOpenReader={noop} />,
+      <OverviewView
+        task={task}
+        progressSummary={null}
+        onCopyText={onCopyText}
+        onOpenReader={noop}
+      />,
     );
 
     fireEvent.click(screen.getByTitle("Copy Prompt"));
@@ -234,6 +355,7 @@ describe("OverviewView", () => {
     render(
       <OverviewView
         task={record("leaf", { resultMarkdown: "Short result." })}
+        progressSummary={null}
         onCopyText={noop}
         onOpenReader={onOpenReader}
       />,
@@ -241,6 +363,193 @@ describe("OverviewView", () => {
     const result = screen.getByLabelText("Task result");
     expect(within(result).queryByRole("button", { name: /read full result/i })).toBeNull();
     expect(onOpenReader).not.toHaveBeenCalled();
+  });
+});
+
+/* --------------------------------------------------------------------- */
+/* Overview contextual order                                              */
+/* --------------------------------------------------------------------- */
+
+/** True when `first` is painted before `second` in document order. */
+function precedes(first: Element, second: Element): boolean {
+  return (
+    (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  );
+}
+
+describe("OverviewView contextual order", () => {
+  /** The status/owner/category/worker grid; everything contextual leads it. */
+  function metaGrid(): HTMLElement {
+    return document.querySelector<HTMLElement>(".meta-grid-2x2")!;
+  }
+
+  it("leads a dispatched Task with the latest Harness Progress steps and summary", () => {
+    const task = record("leaf", {
+      status: "dispatched",
+      executorKind: "claude",
+      progress: progressSteps(),
+    });
+    task.claimedWorkerId = "wkr_00000000000a";
+    task.slotId = "slot-1";
+
+    render(
+      <OverviewView
+        task={task}
+        progressSummary={progressSummary()}
+        onCopyText={noop}
+        onOpenReader={noop}
+      />,
+    );
+
+    const card = screen.getByLabelText("Latest Harness progress");
+    expect(card).toHaveTextContent("Build Worker");
+    // Counts, percentage, and the reported estimate come from the Hub summary.
+    expect(card).toHaveTextContent("1/3 · 33%");
+    expect(card).toHaveTextContent("Est. 15s");
+    // Exactly one Progress section, in front of the metadata grid.
+    expect(screen.getAllByLabelText("Latest Harness progress")).toHaveLength(1);
+    expect(precedes(card, metaGrid())).toBe(true);
+    expect(precedes(card, screen.getByText("Prompt"))).toBe(true);
+  });
+
+  it("states an unreported dispatched Progress in one quiet sentence before the facts", () => {
+    const task = record("leaf", { status: "dispatched", executorKind: "claude" });
+    task.claimedWorkerId = "wkr_00000000000a";
+
+    render(
+      <OverviewView task={task} progressSummary={null} onCopyText={noop} onOpenReader={noop} />,
+    );
+
+    const card = screen.getByLabelText("Latest Harness progress");
+    expect(card).toHaveTextContent("No Harness Progress reported yet.");
+    // One sentence only: no separate execution-start explainer.
+    expect(card.querySelectorAll(".overview-progress-text")).toHaveLength(1);
+    expect(card.textContent).not.toMatch(/execution-start evidence/i);
+    expect(card).toHaveAttribute("data-empty", "true");
+    expect(precedes(card, metaGrid())).toBe(true);
+    // The claim is a fact; it is never rendered as a start verdict.
+    expect(screen.queryByText("Running")).toBeNull();
+  });
+
+  it("lists the actual unresolved prerequisites for a held Task and opens one", () => {
+    const task = record("leaf", {
+      status: "held",
+      blockedBy: [
+        { taskId: "task-blocked-c", status: "held" },
+        { taskId: "task-running-a", status: "dispatched" },
+        { taskId: "task-queued-b", status: "queued" },
+      ],
+    });
+    const onSelectTask = vi.fn();
+
+    render(
+      <OverviewView
+        task={task}
+        progressSummary={null}
+        onCopyText={noop}
+        onOpenReader={noop}
+        onSelectTask={onSelectTask}
+      />,
+    );
+
+    const section = screen.getByLabelText("Blocking dependencies");
+    expect(within(section).getByText("3 prerequisites unfinished")).toBeInTheDocument();
+    // Ordered by how close each prerequisite is to running, never by ID.
+    const orderedIds = Array.from(section.querySelectorAll(".dep-card-main")).map(
+      (node) => node.getAttribute("aria-label"),
+    );
+    expect(orderedIds).toEqual([
+      "Open blocking Task task-running-a",
+      "Open blocking Task task-queued-b",
+      "Open blocking Task task-blocked-c",
+    ]);
+    // Each blocking Task's ID appears once, with the full value in its name.
+    expect(within(section).queryAllByText("task-running-a")).toHaveLength(0);
+    expect(
+      within(section).getByRole("button", { name: "Open blocking Task task-running-a" }),
+    ).toBeInTheDocument();
+    expect(within(section).getByText("task-running")).toBeInTheDocument();
+
+    fireEvent.click(within(section).getByRole("button", { name: "Open blocking Task task-queued-b" }));
+    expect(onSelectTask).toHaveBeenCalledWith("task-queued-b");
+    // The lead is in front of the metadata grid, followed by the Prompt, and
+    // no duplicate Progress block is rendered.
+    expect(precedes(section, metaGrid())).toBe(true);
+    expect(precedes(section, screen.getByText("Prompt"))).toBe(true);
+    expect(screen.queryByLabelText("Latest Harness progress")).toBeNull();
+  });
+
+  it("says so when a held Task records no blocking dependency", () => {
+    render(
+      <OverviewView
+        task={record("leaf", { status: "held" })}
+        progressSummary={null}
+        onCopyText={noop}
+        onOpenReader={noop}
+      />,
+    );
+    expect(
+      screen.getByText("No blocking dependency is recorded for this Held Task."),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Blocking dependencies")).toBeNull();
+  });
+
+  it("renders blocking rows as facts only when no select callback is supplied", () => {
+    render(
+      <OverviewView
+        task={record("leaf", {
+          status: "held",
+          blockedBy: [{ taskId: "dep-1", status: "queued" }],
+        })}
+        progressSummary={null}
+        onCopyText={noop}
+        onOpenReader={noop}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Open blocking Task dep-1" });
+    expect(button).toBeDisabled();
+    expect(screen.getByText("1 prerequisite unfinished")).toBeInTheDocument();
+  });
+
+  it("leads a finished Task with its Result, once, before the metadata grid", () => {
+    const task = record("leaf", {
+      status: "finished",
+      resultMarkdown: "# Done\n\nHandled by the Harness.",
+    });
+    task.finishedAtMs = 1_700_000_000_300;
+    task.harnessSummary = "A summary that must not replace the Result.";
+
+    render(
+      <OverviewView task={task} progressSummary={null} onCopyText={noop} onOpenReader={noop} />,
+    );
+
+    expect(screen.getAllByLabelText("Task result")).toHaveLength(1);
+    const result = screen.getByLabelText("Task result");
+    expect(precedes(result, metaGrid())).toBe(true);
+    expect(precedes(result, screen.getByText("Prompt"))).toBe(true);
+    expect(precedes(result, screen.getByText("Timestamps"))).toBe(true);
+    // The Summary never appears beside a Result.
+    expect(screen.queryByLabelText("Harness summary")).toBeNull();
+  });
+
+  it("states a finished Task without a Result and keeps the Summary distinct", () => {
+    const task = record("leaf", { status: "finished" });
+    task.finishedAtMs = 1_700_000_000_300;
+    task.harnessSummary = "I looked at the build and it compiled.";
+
+    render(
+      <OverviewView task={task} progressSummary={null} onCopyText={noop} onOpenReader={noop} />,
+    );
+
+    expect(screen.getByText("No Result was written for this Task.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Task result")).toHaveTextContent(
+      "No Result was written for this Task.",
+    );
+    // The Summary is its own section, labelled as not a Result.
+    expect(screen.getByLabelText("Harness summary")).toHaveTextContent(
+      "I looked at the build and it compiled.",
+    );
+    expect(screen.queryByLabelText("Latest Harness progress")).toBeNull();
   });
 });
 
@@ -354,20 +663,20 @@ function claimedTask(options: Partial<RecordOptions> = {}): TaskRecord {
 }
 
 describe("ClaimRunTabView", () => {
-  it("states that no claim, run record, and Progress exist", () => {
+  it("states that no claim or run record exists", () => {
     render(<ClaimRunTabView task={record("leaf")} />);
     expect(screen.getByText(/No run record/)).toBeInTheDocument();
-    // Claim and Progress each state the same absent fact.
+    // The Claim and Latest Progress sections each state the same absence.
     expect(screen.getAllByText("No Worker has claimed this Task.")).toHaveLength(2);
+    expect(screen.queryByText("No Harness Progress reported yet.")).toBeNull();
   });
 
-  it("states a claim without Progress and without a run record", () => {
+  it("states a claim without a run record", () => {
     render(<ClaimRunTabView task={claimedTask()} />);
     expect(screen.getByText("wkr_00000000000a")).toBeInTheDocument();
     expect(screen.getByText("slot-1")).toBeInTheDocument();
     // The executor kind is resolved to its Harness label.
     expect(screen.getByText("Claude Code")).toBeInTheDocument();
-    expect(screen.getByText("No Harness Progress reported yet.")).toBeInTheDocument();
     expect(screen.getByText(/No run record/)).toBeInTheDocument();
   });
 
@@ -430,17 +739,7 @@ describe("ClaimRunTabView", () => {
 
   it("renders every step in index order with its status and Harness times", () => {
     const task = claimedTask({ progress: progressSteps() });
-    render(
-      <ClaimRunTabView
-        task={task}
-        progressSummary={{
-          resolvedSteps: 1,
-          totalSteps: 3,
-          percentage: 33,
-          estimatedRemainingMs: 15_000,
-        }}
-      />,
-    );
+    render(<ClaimRunTabView task={task} progressSummary={progressSummary()} />);
 
     const list = screen.getByRole("list", { name: /harness progress steps/i });
     const rows = within(list).getAllByRole("listitem");
@@ -455,6 +754,37 @@ describe("ClaimRunTabView", () => {
     expect(screen.getByText(/1 of 3 steps resolved/)).toBeInTheDocument();
     expect(screen.getByText(/33%/)).toBeInTheDocument();
     expect(screen.getByText(/Estimated remaining: 15s/)).toBeInTheDocument();
+    // The actual step times the Harness reported are shown verbatim.
+    expect(within(list).getAllByText(/Start 1970-01-01/)).toHaveLength(2);
+  });
+
+  it("draws the supplemental meter under the Progress counts and ETA", () => {
+    const task = claimedTask({ progress: progressSteps() });
+    render(<ClaimRunTabView task={task} progressSummary={progressSummary()} />);
+
+    const meter = screen.getByRole("progressbar");
+    expect(meter).toHaveAttribute("aria-valuemin", "0");
+    expect(meter).toHaveAttribute("aria-valuemax", "3");
+    expect(meter).toHaveAttribute("aria-valuenow", "1");
+    expect(meter.getAttribute("aria-valuetext")).toContain("1 of 3 steps resolved");
+    expect(meter.style.getPropertyValue("--progress-value")).toBe("33%");
+
+    // It follows the counts/ETA line and precedes the step list.
+    const counts = screen.getByText(/1 of 3 steps resolved/);
+    const list = screen.getByRole("list", { name: /harness progress steps/i });
+    expect(counts.compareDocumentPosition(meter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(meter.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("draws an empty meter for a reported empty plan and none without a report", () => {
+    const { rerender } = render(<ClaimRunTabView task={claimedTask({ progress: [] })} />);
+    const meter = screen.getByRole("progressbar");
+    expect(meter).toHaveAttribute("aria-valuemax", "0");
+    expect(meter).toHaveAttribute("aria-valuenow", "0");
+    expect(meter.style.getPropertyValue("--progress-value")).toBe("0%");
+
+    rerender(<ClaimRunTabView task={claimedTask({ progress: null })} />);
+    expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
   it("shows a zero estimate as reported and an unknown one as a dash", () => {
@@ -497,6 +827,15 @@ describe("ClaimRunTabView", () => {
     // No reported estimate means `—`, never an inferred value.
     expect(screen.getByText(/Estimated remaining: —/)).toBeInTheDocument();
   });
+
+  it("states an empty plan and no report distinctly", () => {
+    const { rerender } = render(<ClaimRunTabView task={claimedTask({ progress: [] })} />);
+    expect(screen.getByText("The Harness reported an empty plan.")).toBeInTheDocument();
+    expect(screen.getByText(/0 of 0 steps resolved/)).toBeInTheDocument();
+
+    rerender(<ClaimRunTabView task={claimedTask({ progress: null })} />);
+    expect(screen.getByText("No Harness Progress reported yet.")).toBeInTheDocument();
+  });
 });
 
 /* --------------------------------------------------------------------- */
@@ -515,6 +854,7 @@ function activityState(
     hasMore: false,
     loadMore: async () => undefined,
     retry: async () => undefined,
+    awaitingFirstPage: false,
     ...overrides,
   };
 }
@@ -524,18 +864,61 @@ function activityItem(overrides: Partial<ActivityItem> & { seq: number }): Activ
 }
 
 describe("ActivityTabView", () => {
+  const copy = (): void => undefined;
+
   it("states that no Activity was captured", () => {
-    render(<ActivityTabView task={record("leaf")} activity={activityState([])} />);
+    render(
+      <ActivityTabView task={record("leaf")} activity={activityState([])} onCopyText={copy} />,
+    );
     expect(screen.getByText(/No Activity captured/)).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: /activity timeline/i })).toBeNull();
   });
 
-  it("renders prompt, message, and tool call items in seq order with status", () => {
+  it("states Loading Activity on the first paint of a tab with captured items", () => {
+    // The Task already proves items exist; nothing has been read yet, so the
+    // first paint promises the read instead of claiming it is empty.
+    const task = record("leaf");
+    task.activityCount = 4;
+    render(
+      <ActivityTabView
+        task={task}
+        onCopyText={copy}
+        activity={activityState([], { awaitingFirstPage: true })}
+      />,
+    );
+    expect(screen.getByText("Loading Activity…")).toBeInTheDocument();
+    expect(screen.queryByText(/No Activity captured/)).toBeNull();
+    expect(screen.queryByText("Activity is not loaded yet.")).toBeNull();
+  });
+
+  it("does not claim to be loading when no read can start or the read failed", () => {
+    const task = record("leaf");
+    task.activityCount = 4;
+    // No session / no selected Task: the hook reports no pending read.
+    const { rerender } = render(
+      <ActivityTabView task={task} onCopyText={copy} activity={activityState([])} />,
+    );
+    expect(screen.getByText("Activity is not loaded yet.")).toBeInTheDocument();
+
+    // A failed read surfaces its own alert, never a permanent spinner.
+    rerender(
+      <ActivityTabView
+        task={task}
+        onCopyText={copy}
+        activity={activityState([], { error: "The Hub is restarting." })}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("The Hub is restarting.");
+    expect(screen.queryByText("Loading Activity…")).toBeNull();
+  });
+
+  it("renders prompt and message items inline and tool calls as compact rows", () => {
     const task = record("leaf");
     task.activityCount = 3;
     render(
       <ActivityTabView
         task={task}
+        onCopyText={copy}
         activity={activityState([
           activityItem({ seq: 0, kind: "prompt", text: "You are working on task leaf." }),
           activityItem({ seq: 1, kind: "message", text: "Reading the build files." }),
@@ -560,18 +943,121 @@ describe("ActivityTabView", () => {
       "toolCall",
     ]);
     expect(within(list).getByText("You are working on task leaf.")).toBeInTheDocument();
+    expect(within(list).getByText("Reading the build files.")).toBeInTheDocument();
     expect(within(list).getByText("Read")).toBeInTheDocument();
+    // The tool row is compact: its one-line input hint is present, the full
+    // output is not rendered until the row is expanded.
     expect(within(list).getByText('{"path":"src/lib.rs"}')).toBeInTheDocument();
+    expect(within(list).queryByText("fn main() {}")).toBeNull();
     expect(within(list).getByText("Completed")).toBeInTheDocument();
     expect(screen.getByText("3 captured")).toBeInTheDocument();
   });
 
-  it("flags an errored tool call and an unknown status honestly", () => {
+  it("expands a tool row into the complete input and output with copy actions", () => {
     const task = record("leaf");
     task.activityCount = 1;
+    const onCopyText = vi.fn();
+    const hugeOutput = `${"x".repeat(2000)}\nlast line`;
     render(
       <ActivityTabView
         task={task}
+        onCopyText={onCopyText}
+        activity={activityState([
+          activityItem({
+            seq: 7,
+            kind: "toolCall",
+            name: "Bash",
+            input: "cargo test --workspace",
+            output: hugeOutput,
+            status: "completed",
+          }),
+        ])}
+      />,
+    );
+
+    const toggle = screen.getByRole("button", { name: /bash/i });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const controlled = toggle.getAttribute("aria-controls");
+    expect(controlled).toBe("activity-item-7");
+    expect(document.getElementById("activity-item-7")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const body = document.getElementById("activity-item-7");
+    expect(body).not.toBeNull();
+    // Complete values verbatim, not the bounded preview.
+    const values = Array.from(
+      (body as HTMLElement).querySelectorAll(".activity-io-value"),
+    ).map((node) => node.textContent);
+    expect(values).toEqual(["cargo test --workspace", hugeOutput]);
+    expect((body as HTMLElement).querySelectorAll(".activity-io-value")[1]?.textContent)
+      .toHaveLength(hugeOutput.length);
+
+    fireEvent.click(within(body as HTMLElement).getByTitle("Copy tool output"));
+    expect(onCopyText).toHaveBeenCalledWith("tool Bash output", hugeOutput);
+    fireEvent.click(within(body as HTMLElement).getByTitle("Copy tool input"));
+    expect(onCopyText).toHaveBeenCalledWith("tool Bash input", "cargo test --workspace");
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById("activity-item-7")).toBeNull();
+  });
+
+  it("keeps an expanded tool row open when the same seq is corrected in place", () => {
+    const task = record("leaf");
+    task.activityCount = 1;
+    const running = activityState([
+      activityItem({
+        seq: 3,
+        kind: "toolCall",
+        name: "Bash",
+        input: "cargo test",
+        status: "running",
+      }),
+    ]);
+    const { rerender } = render(
+      <ActivityTabView task={task} activity={running} onCopyText={copy} />,
+    );
+    const toggle = screen.getByRole("button", { name: /bash/i });
+    fireEvent.click(toggle);
+    const body = document.getElementById("activity-item-3") as HTMLElement;
+    expect(body).toHaveTextContent("No output yet");
+    (within(body).getByTitle("Copy tool input") as HTMLButtonElement).focus();
+    expect(document.activeElement).toBe(within(body).getByTitle("Copy tool input"));
+
+    rerender(
+      <ActivityTabView
+        task={task}
+        onCopyText={copy}
+        activity={activityState([
+          activityItem({
+            seq: 3,
+            kind: "toolCall",
+            name: "Bash",
+            input: "cargo test",
+            output: "ok. 42 passed",
+            status: "completed",
+          }),
+        ])}
+      />,
+    );
+    // Same `seq`, same DOM node: open, showing the completed output, focus kept.
+    expect(screen.getByRole("button", { name: /bash/i })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    const updated = document.getElementById("activity-item-3") as HTMLElement;
+    expect(updated).toHaveTextContent("ok. 42 passed");
+    expect(updated.querySelector("button[title='Copy tool input']")).not.toBeNull();
+  });
+
+  it("differentiates a reported error from a running call and a missing output", () => {
+    const task = record("leaf");
+    task.activityCount = 2;
+    const { rerender } = render(
+      <ActivityTabView
+        task={task}
+        onCopyText={copy}
         activity={activityState([
           activityItem({
             seq: 4,
@@ -579,14 +1065,31 @@ describe("ActivityTabView", () => {
             name: "Bash",
             output: "exit 1",
             isError: true,
-            status: "unknown",
+            status: "completed",
           }),
         ])}
       />,
     );
 
-    expect(screen.getByText("Unknown")).toBeInTheDocument();
-    expect(screen.getByText("Error")).toBeInTheDocument();
+    // The Harness's own report is labelled as such, never as a Task failure.
+    const errorBadge = screen.getByText("Reported error");
+    expect(errorBadge).toBeInTheDocument();
+    expect(errorBadge.getAttribute("title")).toMatch(/not a Task verdict/i);
+    expect(screen.queryByText(/failed/i)).toBeNull();
+
+    rerender(
+      <ActivityTabView
+        task={task}
+        onCopyText={copy}
+        activity={activityState([
+          activityItem({ seq: 4, kind: "toolCall", name: "Bash", status: "running" }),
+        ])}
+      />,
+    );
+    expect(screen.getByText("Running")).toBeInTheDocument();
+    expect(screen.queryByText("Reported error")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /bash/i }));
+    expect(screen.getByText(/No output yet/)).toBeInTheDocument();
   });
 
   it("offers Load more only while the Hub reports another page", () => {
@@ -596,6 +1099,7 @@ describe("ActivityTabView", () => {
     const { rerender } = render(
       <ActivityTabView
         task={task}
+        onCopyText={copy}
         activity={activityState([activityItem({ seq: 0, kind: "prompt", text: "p" })], {
           hasMore: true,
           loadMore,
@@ -609,24 +1113,30 @@ describe("ActivityTabView", () => {
     rerender(
       <ActivityTabView
         task={task}
+        onCopyText={copy}
         activity={activityState([activityItem({ seq: 0, kind: "prompt", text: "p" })])}
       />,
     );
     expect(screen.queryByRole("button", { name: /load more activity/i })).toBeNull();
   });
 
-  it("reports a load failure with a retry", () => {
+  it("reports a load failure with a retry and keeps what was already read", () => {
     const task = record("leaf");
     task.activityCount = 5;
     const retry = vi.fn(async () => undefined);
     render(
       <ActivityTabView
         task={task}
-        activity={activityState([], { error: "The Hub is restarting.", retry })}
+        onCopyText={copy}
+        activity={activityState([activityItem({ seq: 0, kind: "prompt", text: "startup" })], {
+          error: "The Hub is restarting.",
+          retry,
+        })}
       />,
     );
 
     expect(screen.getByRole("alert")).toHaveTextContent("The Hub is restarting.");
+    expect(screen.getByText("startup")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^retry$/i }));
     expect(retry).toHaveBeenCalledTimes(1);
   });

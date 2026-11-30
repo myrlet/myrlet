@@ -15,8 +15,10 @@ import { useMemo, useState } from "react";
 import type {
   RotateWorkerResponse,
   SnapshotTaskSummary,
+  WorkerDetail,
   WorkerRecord,
   WorkerUpdateRequest,
+  WorkerUpdateResponse,
 } from "../api/types";
 import { WorkerCard } from "./workers/WorkerCard";
 import { KpiStrip } from "./workers/WorkerInventory";
@@ -40,7 +42,9 @@ export interface WorkersViewProps {
   readonly onUpdateWorker: (
     workerId: string,
     request: WorkerUpdateRequest,
-  ) => Promise<WorkerRecord>;
+  ) => Promise<WorkerUpdateResponse>;
+  readonly onFetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
+  readonly onSelectTask: (taskId: string) => void;
   readonly onOpenPairing: () => void;
   readonly onCopyText: (label: string, text: string) => void;
 }
@@ -54,6 +58,8 @@ export function WorkersView(props: WorkersViewProps) {
     onRotateWorker,
     onRevokeWorker,
     onUpdateWorker,
+    onFetchWorkerDetail,
+    onSelectTask,
     onOpenPairing,
     onCopyText,
   } = props;
@@ -165,6 +171,8 @@ export function WorkersView(props: WorkersViewProps) {
                   onRotateWorker={onRotateWorker}
                   onRevokeWorker={onRevokeWorker}
                   onUpdateWorker={onUpdateWorker}
+                  onFetchWorkerDetail={onFetchWorkerDetail}
+                  onSelectTask={onSelectTask}
                   onOpenPairing={onOpenPairing}
                   onCopyText={onCopyText}
                 />

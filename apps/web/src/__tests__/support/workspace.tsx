@@ -26,7 +26,9 @@ function defaultWorkspaceHandler(url: string): Response | Promise<Response> {
     return jsonResponse(trustSettings());
   }
   if (path.startsWith("/v1/capabilities")) {
-    return jsonResponse([{ name: "docker", description: "Docker is available", createdAtMs: 1 }]);
+    return jsonResponse({
+      capabilities: [{ name: "docker", description: "Docker is available", createdAtMs: 1 }],
+    });
   }
   if (/^\/v1\/workers\/[^/]+$/.test(path.split("?")[0])) {
     return jsonResponse(workerDetail(workerRecord()));

@@ -5,7 +5,7 @@
  * layout rather than the Snapshot order.
  */
 
-import type { WorkerRecord } from "../../api/types";
+import type { TaskRecord, WorkerRecord } from "../../api/types";
 import { AtlasTaskNode } from "./AtlasTaskNode";
 import type { AtlasDensity } from "./atlasViewport";
 import type { AtlasNode, AtlasPosition } from "../workAtlasLayout";
@@ -14,6 +14,7 @@ interface AtlasCardLayerProps {
   readonly nodes: readonly AtlasNode[];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly selectedTaskId: string | null;
+  readonly selectedDetail: TaskRecord | null;
   readonly hoveredTaskId: string | null;
   readonly draggingTaskId: string | null;
   readonly dimmedIds: ReadonlySet<string> | null;
@@ -27,6 +28,7 @@ export function AtlasCardLayer({
   nodes,
   positions,
   selectedTaskId,
+  selectedDetail,
   hoveredTaskId,
   draggingTaskId,
   dimmedIds,
@@ -43,6 +45,7 @@ export function AtlasCardLayer({
         return (
           <AtlasTaskNode
             key={task.id} task={task} x={position.x} y={position.y}
+            taskDetail={task.id === selectedTaskId ? selectedDetail : null}
             selected={task.id === selectedTaskId} hovered={task.id === hoveredTaskId}
             dragging={task.id === draggingTaskId} density={density}
             dimmed={dimmedIds !== null && !dimmedIds.has(task.id)}

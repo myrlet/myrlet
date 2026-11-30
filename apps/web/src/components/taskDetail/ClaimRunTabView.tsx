@@ -6,7 +6,8 @@
  * relayed as the Worker reported it — `uncertain` and `unsupported` stay visible.
  * The run record's duration comes only from the Harness process's own timestamps;
  * an unfinished run states `—`, never an estimate. Step times are the Harness's
- * own values, and an unknown one states `—`.
+ * own values, and an unknown one states `—`. The report-level estimate is passed
+ * through from the Hub summary exactly as reported.
  */
 
 import type { ProgressStep, ProgressSummary, TaskRecord } from "../../api/types";
@@ -21,6 +22,7 @@ import {
   formatTimestamp,
 } from "../../format";
 import { stepCounts } from "../../model/progress";
+import { ProgressMeter } from "../ProgressMeter";
 import { IdValue } from "./fields";
 
 export interface ClaimRunViewProps {
@@ -55,6 +57,7 @@ function TokenUsage({ task }: { readonly task: TaskRecord }) {
   );
 }
 
+/** The Harness's own step timestamps; an unknown one is a dash, never inferred. */
 function ProgressTimes({ step }: { readonly step: ProgressStep }) {
   const cell = (ms: number | null | undefined): string =>
     ms == null ? "—" : formatTimestamp(ms);
@@ -74,8 +77,8 @@ export function ClaimRunTabView({ task, progressSummary = null }: ClaimRunViewPr
   const claimed = task.claimedWorkerId !== null;
   const run = task.run;
   const counts = progress === null ? null : stepCounts(progress);
-  // The estimate is the Harness's own value from the same latest report; missing
-  // summary or estimate stays `—` and is never predicted from the steps.
+  // The estimate is the Harness's own value from the same latest report; a
+  // missing summary or estimate stays `—` and is never predicted from the steps.
   const estimate = progressSummary?.estimatedRemainingMs ?? null;
 
   return (
@@ -199,6 +202,19 @@ export function ClaimRunTabView({ task, progressSummary = null }: ClaimRunViewPr
                 Estimated remaining: {formatEstimate(estimate)}
               </span>
             </div>
+            {/* The meter restates the counts above as a visual; the summary's
+                absent or empty plan still draws an empty, visible track. */}
+            <ProgressMeter
+              summary={
+                progressSummary ?? {
+                  resolvedSteps: counts?.resolvedSteps ?? 0,
+                  totalSteps: counts?.totalSteps ?? 0,
+                  percentage: counts?.percentage ?? null,
+                  estimatedRemainingMs: null,
+                }
+              }
+              className="progress-block-meter"
+            />
             {progress.length === 0 ? (
               <p className="progress-block-text">The Harness reported an empty plan.</p>
             ) : (

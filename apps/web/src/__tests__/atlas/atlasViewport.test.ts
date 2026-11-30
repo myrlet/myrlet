@@ -19,17 +19,18 @@ import {
   worldPointFromMinimap,
 } from "../../components/atlas/atlasViewport";
 import { NODE_HEIGHT, NODE_WIDTH } from "../../components/workAtlasLayout";
-import type { AtlasFramingBounds, AtlasGroupHeader, AtlasPosition } from "../../components/workAtlasLayout";
+import type {
+  AtlasFramingBounds,
+  AtlasPosition,
+  AtlasTreeAnchor,
+} from "../../components/workAtlasLayout";
 
-const BOUNDS: AtlasFramingBounds = { minX: 0, minY: 34, width: 600, height: 300 };
+const BOUNDS: AtlasFramingBounds = { minX: 0, minY: 0, width: 600, height: 300 };
 
-const group = (overrides: Partial<AtlasGroupHeader> = {}): AtlasGroupHeader => ({
+const anchor = (overrides: Partial<AtlasTreeAnchor> = {}): AtlasTreeAnchor => ({
   rootId: "root",
-  title: "Root",
   x: 0,
   y: 0,
-  width: NODE_WIDTH,
-  count: 1,
   ...overrides,
 });
 
@@ -47,16 +48,16 @@ describe("atlas viewport framing", () => {
 
   it("keeps a readable first frame on a wide stage and a single root on a phone", () => {
     const positions = new Map<string, AtlasPosition>([
-      ["root", { x: 0, y: 34 }],
-      ["child", { x: 296, y: 34 }],
+      ["root", { x: 0, y: 0 }],
+      ["child", { x: 296, y: 0 }],
     ]);
-    const groups = [group({ rootId: "root", x: 0, y: 0 })];
+    const anchors = [anchor({ rootId: "root", x: 0, y: 0 })];
 
-    const wide = initialAtlasView(1400, 900, BOUNDS, groups, positions);
+    const wide = initialAtlasView(1400, 900, BOUNDS, anchors, positions);
     expect(wide.scale).toBeLessThanOrEqual(1);
     expect(wide.scale).toBeGreaterThanOrEqual(0.82);
 
-    const phone = initialAtlasView(360, 640, BOUNDS, groups, positions);
+    const phone = initialAtlasView(360, 640, BOUNDS, anchors, positions);
     expect(phone.scale).toBe(1);
     // The root card is centered horizontally.
     expect(phone.panX).toBeCloseTo((360 - NODE_WIDTH) / 2, 5);
@@ -65,7 +66,7 @@ describe("atlas viewport framing", () => {
 
   it("collapses to the comfortable origin when a full fit would be unreadable", () => {
     const wideBounds: AtlasFramingBounds = { minX: -500, minY: -200, width: 6000, height: 4000 };
-    const view = initialAtlasView(1000, 700, wideBounds, [group()], new Map());
+    const view = initialAtlasView(1000, 700, wideBounds, [anchor()], new Map());
     expect(view.scale).toBeGreaterThanOrEqual(0.82);
     expect(view.scale).toBeLessThanOrEqual(0.92);
     // Anchored at a 40px inset instead of centering the giant atlas.

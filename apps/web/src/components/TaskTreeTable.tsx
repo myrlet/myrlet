@@ -1,32 +1,32 @@
 /**
- * Grouped, keyboard-reachable Task tree outline (List mode, the default view).
+ * Keyboard-reachable Task tree outline for the current category (List mode).
  *
- * The List is the dense, scannable workspace: one sticky column header, a slim
- * summary divider per Task Group, and aligned columns where the Task title is
- * the primary fact and status, latest Progress, and assigned Worker line up.
- * Group headlines never repeat the root Task title that the first row already
- * carries. The outline is read-only: copying a Task ID is a desktop row action;
- * on narrow screens it moves to Task Detail only.
+ * The List is the dense, scannable workspace: one sticky column header, one
+ * direct hierarchy of Task rows, and aligned columns where the Task title is the
+ * primary fact and status, latest Progress, and assigned Worker line up. The
+ * outline is read-only: copying a Task ID is a desktop row action; on narrow
+ * screens it moves to Task Detail only.
  *
- * This module owns the table chrome (truncation notice, filter pill, empty
- * states, column headers). Row presentation lives in `taskTree/OutlineRow`, the
- * Task Group buckets in `taskOutlineGroups`, and the pure projection in
- * `model/taskTree`.
+ * This module owns the table chrome (truncation notice, category and filter
+ * controls, empty states, column headers). Row presentation lives in
+ * `taskTree/OutlineRow`, and the pure projection in `model/taskTree`.
  */
 
 import { useMemo } from "react";
-import { AlertTriangle, ChevronsUpDown, GitBranch, PanelRight, X } from "lucide-react";
+import { AlertTriangle, ChevronsUpDown, PanelRight, X } from "lucide-react";
 
 import type { WorkerRecord } from "../api/types";
+import type { TaskCategorySummary } from "../model/taskCategories";
 import type { TreeRow } from "../model/taskTree";
-import { groupRowsForOutline } from "./taskOutlineGroups";
+import { CategoryPicker } from "./CategoryPicker";
 import { OutlineRow } from "./taskTree/OutlineRow";
 
 export interface TaskTreeTableProps {
   readonly rows: readonly TreeRow[];
   readonly workers: readonly WorkerRecord[];
-  readonly totalTasks: number;
-  readonly loadedCount: number;
+  readonly categories: readonly TaskCategorySummary[];
+  readonly currentCategory: string | null;
+  readonly onSelectCategory: (category: string) => void;
   readonly tasksTruncated: boolean;
   readonly selectedTaskId: string | null;
   readonly allExpanded: boolean;
@@ -47,8 +47,9 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
   const {
     rows,
     workers,
-    totalTasks,
-    loadedCount,
+    categories,
+    currentCategory,
+    onSelectCategory,
     tasksTruncated,
     selectedTaskId,
     allExpanded,
@@ -72,42 +73,43 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
     return map;
   }, [workers]);
 
-  const groups = useMemo(() => groupRowsForOutline(rows), [rows]);
-
   return (
-    <section className="task-pane" aria-label="Task tree">
+    <section className="task-pane" aria-label="Task tree in current category">
       {tasksTruncated ? (
         <div className="notice-bar">
           <AlertTriangle size={13} aria-hidden="true" />
-          <span>
-            Showing {loadedCount} of {totalTasks} tasks (snapshot bounded)
-          </span>
+          <span>Snapshot is bounded; counts reflect loaded Tasks.</span>
         </div>
       ) : null}
 
       <div className="task-table-scroll list-outline-scroll">
         <div className="list-inline-controls">
-          {activeStatusLabel === null ? (
-            <span />
-          ) : (
-            <span className="active-filter-pill">
-              <span>Filtered: {activeStatusLabel}</span>
-              <button
-                type="button"
-                className="active-filter-clear"
-                aria-label="Clear status filter"
-                onClick={onClearFilters}
-              >
-                <X size={12} aria-hidden="true" />
-              </button>
-            </span>
-          )}
+          <div className="list-inline-scope">
+            <CategoryPicker
+              categories={categories}
+              currentCategory={currentCategory}
+              onSelectCategory={onSelectCategory}
+            />
+            {activeStatusLabel === null ? null : (
+              <span className="active-filter-pill">
+                <span>Filtered: {activeStatusLabel}</span>
+                <button
+                  type="button"
+                  className="active-filter-clear"
+                  aria-label="Clear status filter"
+                  onClick={onClearFilters}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              </span>
+            )}
+          </div>
           <div className="list-inline-actions">
             <button
               type="button"
               className="button button-sm"
-              aria-label={allExpanded ? "Collapse every Task Group" : "Expand every Task Group"}
-              title={allExpanded ? "Collapse every Task Group" : "Expand every Task Group"}
+              aria-label={allExpanded ? "Collapse all Task trees" : "Expand all Task trees"}
+              title={allExpanded ? "Collapse all Task trees" : "Expand all Task trees"}
               onClick={onToggleExpandAll}
             >
               <ChevronsUpDown size={12} aria-hidden="true" />
@@ -140,9 +142,10 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
               </>
             ) : (
               <>
-                <span className="pane-empty-title">No Tasks in this Hub yet</span>
+                <span className="pane-empty-title">No Tasks in this category</span>
                 <span>
-                  Submit Tasks from the Myrlet CLI or an enrolled agent to see them here.
+                  Choose another category, or submit Tasks from the Myrlet CLI or an
+                  enrolled agent.
                 </span>
               </>
             )}
@@ -152,7 +155,7 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
             <div
               role="table"
               className="list-outline"
-              aria-label="Tasks grouped by Task Tree with hierarchy, status, latest progress, and assigned Worker"
+              aria-label="Tasks in this category with hierarchy, status, latest progress, and assigned Worker"
             >
               <div role="row" className="list-columns">
                 <div role="columnheader" className="list-col-label">
@@ -172,39 +175,20 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
                 </div>
               </div>
 
-              {groups.map((group) => (
-                <div key={group.key} className="list-group" role="rowgroup">
-                  {/* Tree dividers carry a subtree summary; standalone rows need
-                      no divider at all, so they never add a repeated heading. */}
-                  {group.kind === "tree" ? (
-                    <div className="list-group-head" role="row">
-                      <div className="list-group-head-main" role="columnheader">
-                        <GitBranch
-                          size={11}
-                          aria-hidden="true"
-                          className="list-group-icon"
-                        />
-                        <span className="list-group-summary mono">{group.summary}</span>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div className="list-group-rows">
-                    {group.rows.map((row) => (
-                      <OutlineRow
-                        key={row.id}
-                        row={row}
-                        selected={row.id === selectedTaskId}
-                        workerById={workerById}
-                        onSelectTask={onSelectTask}
-                        onToggleExpand={onToggleExpand}
-                        onCopyId={onCopyId}
-                        compact={compact}
-                      />
-                    ))}
-                  </div>
-                </div>
-              ))}
+              <div className="list-tree-rows" role="rowgroup">
+                {rows.map((row) => (
+                  <OutlineRow
+                    key={row.id}
+                    row={row}
+                    selected={row.id === selectedTaskId}
+                    workerById={workerById}
+                    onSelectTask={onSelectTask}
+                    onToggleExpand={onToggleExpand}
+                    onCopyId={onCopyId}
+                    compact={compact}
+                  />
+                ))}
+              </div>
             </div>
           </div>
         )}

@@ -36,7 +36,6 @@ export function progressSummary(overrides: Partial<ProgressSummary> = {}): Progr
   };
 }
 
-
 /** The Hub's default Security & Trust policy: Worker approval on. */
 export function trustSettings(
   overrides: Partial<SecurityTrustSettings> = {},
@@ -84,6 +83,7 @@ export function workerRecord(overrides: Partial<WorkerRecord> = {}): WorkerRecor
     revoked: false,
     approval: "approved",
     permissionTier: "worker",
+    activeTasks: 0,
     name: null,
     roles: [],
     inventory: { slots: 2, capabilities: ["docker"], executorKinds: ["claude"] },
@@ -199,7 +199,7 @@ export function buildSnapshot(): GlobalSnapshot {
     eventCursor: 12,
     tasksTruncated: false,
     totalTasks: tasks.length,
-    workers: [workerRecord()],
+    workers: [workerRecord({ activeTasks: 1 })],
     tasks,
   };
 }

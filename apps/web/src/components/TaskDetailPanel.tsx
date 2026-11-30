@@ -16,12 +16,13 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Inbox, RotateCcw } from "lucide-react";
 
 import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse } from "../api/types";
-import { useFirstActivityPage, useTaskActivity } from "../state/useTaskActivity";
+import type { ActivityHint } from "../state/useTaskActivity";
+import { useActivityAutoRead, useTaskActivity } from "../state/useTaskActivity";
 import { ResultReader } from "./ResultReader";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import {
@@ -60,6 +61,10 @@ export interface TaskDetailPanelProps {
   readonly onDismissError: () => void;
   /** The live Hub session client, so the Activity tab can page its timeline. */
   readonly clientRef: RefObject<HubClient | null>;
+  /** Dev-only visual preview rendered above the Overview tab content. */
+  readonly progressPreview?: ReactNode;
+  /** Latest `task.activity` hint from the Hub session, if any. */
+  readonly activityHint?: ActivityHint | null;
 }
 
 export function TaskDetailPanel(props: TaskDetailPanelProps) {
@@ -76,9 +81,12 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     onRetry,
     onDismissError,
     clientRef,
+    progressPreview,
+    activityHint = null,
   } = props;
 
   const [tab, setTab] = useState<DetailTab>("overview");
+  const progressSummary = summary?.progressSummary ?? null;
 
   const selectionId = selectedTaskId ?? task?.id ?? null;
 
@@ -88,15 +96,14 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
   }, [selectionId]);
 
   // Activity belongs to the selected Task; it is read only when its tab is open.
-  const activity = useTaskActivity({
+  // A `task.activity` hint for this Task re-reads the loaded range, including an
+  // item corrected in place at the same `seq` (and beyond the first page).
+  const activity = useTaskActivity({ taskId: selectionId, clientRef });
+  useActivityAutoRead(activity, {
     taskId: selectionId,
     activityCount: task?.activityCount ?? 0,
-    clientRef,
-  });
-  useFirstActivityPage(activity, {
-    taskId: selectionId ?? "",
-    activityCount: task?.activityCount ?? 0,
     active: tab === "activity" && task !== null,
+    hint: activityHint,
   });
 
   // Result reader: modally over the Inspector, without touching the tab or the
@@ -235,13 +242,25 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
         )}
 
         {tab === "overview" && (
-          <OverviewView task={task} onCopyText={onCopyText} onOpenReader={openReader} readerTriggerRef={readerTriggerRef} />
+          <>
+            {progressPreview}
+            <OverviewView
+              task={task}
+              progressSummary={progressSummary}
+              onCopyText={onCopyText}
+              onOpenReader={openReader}
+              readerTriggerRef={readerTriggerRef}
+              onSelectTask={onSelectTask}
+            />
+          </>
         )}
         {tab === "tree" && <TreeView task={task} tree={tree} onSelectTask={onSelectTask} />}
         {tab === "delivery" && (
-          <ClaimRunTabView task={task} progressSummary={summary?.progressSummary ?? null} />
+          <ClaimRunTabView task={task} progressSummary={progressSummary} />
         )}
-        {tab === "activity" && <ActivityTabView task={task} activity={activity} />}
+        {tab === "activity" && (
+          <ActivityTabView task={task} activity={activity} onCopyText={onCopyText} />
+        )}
         {tab === "json" && <JsonTabView task={task} onCopyText={onCopyText} />}
       </div>
 

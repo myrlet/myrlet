@@ -64,7 +64,6 @@
 }
 
 .atlas-node[data-dimmed="true"] .atlas-node-worker,
-.atlas-node[data-dimmed="true"] .atlas-node-chip,
 .atlas-node[data-dimmed="true"] .atlas-node-summary,
 .atlas-node[data-dimmed="true"] .atlas-node-footer {
   opacity: 0.45;
@@ -83,8 +82,11 @@
 }
 
 .atlas-node-title {
+  /* The Task name is the card's reason to exist, so it never gives space back:
+     it keeps its reserved line(s) while the report footer yields instead. This
+     is what keeps the title from collapsing to zero when a long report and a
+     long title share the fixed 140px card. */
   flex: none;
-  min-height: 0;
   font-size: 13.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -95,7 +97,7 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
-  margin: 0 0 6px;
+  margin: 0 0 4px;
 }
 
 /* Parent subtree summary: one complete line directly under the title, above
@@ -103,12 +105,61 @@
 .atlas-node-summary {
   flex: none;
   min-width: 0;
-  margin: -2px 0 6px;
+  margin: 0;
   color: var(--text-muted);
   font-size: 10.5px;
   line-height: 1.3;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* The actual Harness holding the claim, stated before its latest action. It is
+   a primary fact on a dispatched card, so it never fades with the peripheral
+   details and its human label is never ellipsised away. */
+.atlas-node-harness {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  margin: 0 0 1px;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.atlas-node-harness-label {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.atlas-node-harness-value {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-weight: 550;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.atlas-node-harness-value[data-missing="true"] {
+  color: var(--text-muted);
+  font-style: italic;
+  font-weight: 400;
+}
+
+/* The supplemental meter sits directly under the report it visualises. It is
+   never the flexible row: the report text yields first, so the meter and the
+   closing status line always stay inside the fixed card. */
+.atlas-node-meter {
+  margin-top: 4px;
+}
+
+.atlas-node[data-dimmed="true"] .atlas-node-meter {
+  opacity: 0.5;
 }
 
 /* Status and its supporting fact close the card on one baseline, so state is
@@ -121,7 +172,7 @@
   gap: 8px;
   min-width: 0;
   margin-top: auto;
-  padding-top: 8px;
+  padding-top: 4px;
 }
 
 .atlas-node .status-badge {
@@ -136,11 +187,16 @@
   font-size: 9px;
 }
 
+/* The Worker claim is a secondary identity: it shares the closing line with
+   the badge and elapsed time, shrinks before the Harness line does, and keeps
+   its full identity in the accessible name and hover title. */
 .atlas-node-worker {
+  flex: 0 1 auto;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
+  max-width: 55%;
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--text-muted);
@@ -149,68 +205,130 @@
   white-space: nowrap;
 }
 
-.atlas-node-chip {
-  display: inline-flex;
-  align-items: center;
+/* Elapsed time comes only from a real run start on this Task's own detail, so
+   it is a fact, never an estimate or a percentage. */
+.atlas-node-elapsed {
   flex: none;
-  max-width: 52%;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-well);
-  color: var(--text-muted);
+  margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-/* Real Harness Progress sits directly under the title — what this Task is, then
-   what it last reported. Without progress the card stays quiet instead of
-   repeating the status badge with an empty "no progress" line. */
+/* The footer is a compact stack: a concise label above the actual report. The
+   report owns the full content width on its own row — one line normally, at
+   most two when the card has vertical room — so it is never squeezed into a
+   fragment. A status with nothing extra to say renders no footer at all. */
 .atlas-node-footer {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  flex: none;
-  margin-top: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  /* The footer is the flexible part of the card: it may shrink its rows when
+     the title and status have claimed their space, but only down to one line
+     of action text (see the `:last-child` guard). */
+  flex: 0 1 auto;
+  min-height: 0;
+  margin-top: 2px;
   font-size: 11px;
   line-height: 1.35;
   color: var(--text-muted);
+  overflow: hidden;
 }
 
-.atlas-node-progress {
-  flex: 1 1 auto;
+.atlas-node-progress-label {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* The action text spans the whole card width. Default is a single truncated
+   line; the card only grants a second line when there is room for it (see the
+   calm-room rule below and the compact LOD). */
+.atlas-node-progress-text {
+  display: block;
+  width: 100%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.atlas-node-footer[data-live="true"] .atlas-node-progress {
+.atlas-node-footer[data-live="true"] .atlas-node-progress-text,
+.atlas-node-footer[data-tone="result"] .atlas-node-progress-text,
+.atlas-node-footer[data-tone="cancel"] .atlas-node-progress-text {
   color: var(--text-secondary);
 }
 
-.atlas-node-age {
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: 10px;
+.atlas-node-footer[data-tone="missing"] .atlas-node-progress-text {
+  font-style: italic;
+  color: var(--text-muted);
 }
 
-/* Zoomed-out LOD: the card reads as title + status only. Type is sized in world
-   units, so it grows at low zoom to stay legible once the transform shrinks it;
-   IDs are out of the markup entirely. */
+/* The report row always keeps one readable line; when the card is short the
+   label above it shrinks or goes, never the report itself. */
+.atlas-node-footer > .atlas-node-progress-text:last-child {
+  flex: none;
+}
+
+/* A report states its counts and reported estimate at the regular reading
+   size. */
+.atlas-node[data-density="regular"] [data-tone="progress"] .atlas-node-progress-text {
+  font-size: 11.5px;
+}
+
+/* A parent summary plus a report crowds the fixed card, so the secondary label
+   steps aside and the counts are clamped to two lines. That keeps the title,
+   the Worker line, and the status row inside 140px. */
+.atlas-node[data-density="regular"]:has(.atlas-node-summary)
+  .atlas-node-footer[data-tone="progress"] {
+  gap: 0;
+}
+.atlas-node[data-density="regular"]:has(.atlas-node-summary)
+  .atlas-node-footer[data-tone="progress"]
+  .atlas-node-progress-label {
+  display: none;
+}
+.atlas-node[data-density="regular"]:has(.atlas-node-summary)
+  .atlas-node-footer[data-tone="progress"]
+  .atlas-node-progress-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Otherwise a report on a card with room may use two lines. */
+.atlas-node[data-density="regular"]:not(:has(.atlas-node-summary))
+  .atlas-node-footer[data-tone="progress"]
+  .atlas-node-progress-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Zoomed-out LOD: the card reads as title + Progress + status. Type is sized in
+   world units, so it grows at low zoom to stay legible once the transform
+   shrinks it; IDs are out of the markup entirely. */
 .atlas-node[data-density="compact"] {
   padding: 14px 14px 12px 18px;
 }
 
+/* At thumbnail scale the card guarantees exactly one full title line, then the
+   executor, one line of update, and the status. A second title line would push
+   the status row past the fixed card and starve the name to zero. */
 .atlas-node[data-density="compact"] .atlas-node-title {
   font-size: 19px;
   line-height: 1.25;
-  -webkit-line-clamp: 2;
-  margin-bottom: 8px;
+  -webkit-line-clamp: 1;
+  margin-bottom: 6px;
 }
 
 .atlas-node[data-density="compact"] .status-badge {
@@ -224,9 +342,67 @@
   font-size: 11px;
 }
 
+/* The Worker claim and the parent counts fall away at this LOD, but the
+   Progress footer stays: the explicit label and its counts are the reason to
+   look at a card once it is a thumbnail. */
 .atlas-node[data-density="compact"] .atlas-node-worker,
-.atlas-node[data-density="compact"] .atlas-node-chip,
-.atlas-node[data-density="compact"] .atlas-node-summary,
+.atlas-node[data-density="compact"] .atlas-node-summary {
+  display: none;
+}
+
+/* The Harness claim stays legible at the zoomed-out LOD: the value keeps full
+   world-unit size and the redundant `Harness` caption falls away. A long human
+   label stays intact rather than truncating to an unrecognisable stub. */
+.atlas-node[data-density="compact"] .atlas-node-harness {
+  margin-bottom: 3px;
+}
+
+.atlas-node[data-density="compact"] .atlas-node-harness-label {
+  display: none;
+}
+
+.atlas-node[data-density="compact"] .atlas-node-harness-value {
+  font-size: 15px;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.atlas-node[data-density="compact"] .atlas-node-harness-value[data-missing="true"] {
+  font-size: 13px;
+}
+
 .atlas-node[data-density="compact"] .atlas-node-footer {
+  flex: none;
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+/* The thumbnail drops the `Progress` caption: it costs a row, and the counts
+   are the only thing worth the pixels. They stay to one full line so title,
+   executor, and status always fit. */
+.atlas-node[data-density="compact"] .atlas-node-progress-label {
+  display: none;
+}
+
+.atlas-node[data-density="compact"] .atlas-node-progress-text {
+  display: block;
+  font-size: 14px;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The thumbnail keeps the meter: it is the fastest read at this LOD. It stays
+   a fixed 4px row so title, report, and status still fit the fixed card. */
+.atlas-node[data-density="compact"] .atlas-node-meter {
+  margin-top: 3px;
+}
+
+.atlas-node[data-density="compact"] .atlas-node-elapsed {
+  font-size: 10.5px;
+}
+
+.atlas-node[data-density="compact"] .atlas-node-elapsed-label {
   display: none;
 }

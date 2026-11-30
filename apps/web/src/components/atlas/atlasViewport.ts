@@ -15,8 +15,8 @@ import {
 import type {
   AtlasFramingBounds,
   AtlasFramingOptions,
-  AtlasGroupHeader,
   AtlasPosition,
+  AtlasTreeAnchor,
   AtlasView,
 } from "../workAtlasLayout";
 
@@ -28,9 +28,8 @@ export const DRAG_THRESHOLD = 5;
 const SNAP_STEP = 12;
 
 const FIT_PAD_X = 48;
-/* The dock row already clears the canvas, so padding only needs to keep the
-   floating Task Group label (34px above the first card) in frame. */
-const FIT_PAD_TOP = 44;
+/* The dock row already clears the canvas; leave room for a calm top inset. */
+const FIT_PAD_TOP = 28;
 const FIT_PAD_BOTTOM = 120;
 /** First view never shrinks below this scale: cards stay readable with their footer. */
 const COMFORTABLE_MIN_SCALE = 0.82;
@@ -77,28 +76,24 @@ export const snapToStep = (value: number): number =>
   Math.round(value / SNAP_STEP) * SNAP_STEP;
 
 /**
- * Narrow default frame: the first Task Group's root card sits alone, fully in
- * frame with its group label, centered horizontally. Everything else stays one
- * `Fit` away.
+ * Narrow default frame: the first tree's Root Task card sits alone, fully in
+ * frame and centered horizontally. Everything else stays one `Fit` away.
  */
 function mobileRootFrame(
   root: AtlasPosition,
-  headerY: number,
   width: number,
   height: number,
 ): AtlasView {
   const inset = 16;
-  const top = Math.min(root.y, headerY);
-  const span = Math.max(NODE_HEIGHT, root.y + NODE_HEIGHT - top);
   const scale = Math.min(
     MOBILE_ROOT_SCALE,
     Math.max(MIN_SCALE, (width - inset * 2) / NODE_WIDTH),
-    Math.max(MIN_SCALE, (height - MOBILE_ROOT_TOP - 24) / span),
+    Math.max(MIN_SCALE, (height - MOBILE_ROOT_TOP - 24) / NODE_HEIGHT),
   );
   return {
     scale,
     panX: (width - NODE_WIDTH * scale) / 2 - root.x * scale,
-    panY: MOBILE_ROOT_TOP - top * scale,
+    panY: MOBILE_ROOT_TOP - root.y * scale,
   };
 }
 
@@ -120,14 +115,14 @@ export function initialAtlasView(
   width: number,
   height: number,
   bounds: AtlasFramingBounds,
-  groups: readonly AtlasGroupHeader[],
+  anchors: readonly AtlasTreeAnchor[],
   positions: ReadonlyMap<string, AtlasPosition>,
 ): AtlasView {
   if (width < NARROW_STAGE_WIDTH) {
-    const first = [...groups].sort((a, b) => a.y - b.y || a.x - b.x)[0];
+    const first = [...anchors].sort((a, b) => a.y - b.y || a.x - b.x)[0];
     const root = positions.get(first?.rootId ?? "");
     if (first && root) {
-      return mobileRootFrame(root, first.y, width, height);
+      return mobileRootFrame(root, width, height);
     }
   }
   const { view: fitted, zoomToFit } = fitAtlasFrame(width, height, bounds, FIT_OPTIONS);

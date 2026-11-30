@@ -26,6 +26,8 @@ import type {
   WorkerRecord,
 } from "../api/types";
 import { useCapabilities } from "./useCapabilities";
+import { activityTaskId } from "./activityEvents";
+import type { ActivityHint } from "./useTaskActivity";
 import { useTaskDetail } from "./useTaskDetail";
 import { useWorkerCommands } from "./useWorkerCommands";
 
@@ -104,11 +106,16 @@ export function useHub() {
   const [viewGeneration, setViewGeneration] = useState(0);
   /** Bumped when a `capability.changed` hint asks for a fresh list read. */
   const [capabilityRevision, setCapabilityRevision] = useState(0);
+  /** Latest `task.activity` hint; the Activity tab reacts without a Snapshot read. */
+  const [activityHint, setActivityHint] = useState<ActivityHint | null>(null);
 
   const clientRef = useRef<HubClient | null>(null);
   const streamRef = useRef<AbortController | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
   const cursorRef = useRef(0);
+  const activityRevisionRef = useRef(0);
+  /** Unmount fences the SSE loop, whose `finally` runs after cleanup refs clear. */
+  const unmountedRef = useRef(false);
 
   const getClient = useCallback((): HubClient => {
     const client = clientRef.current;
@@ -121,11 +128,13 @@ export function useHub() {
   /** Drop every non-detail fact tied to the previous Hub session. */
   const clearViewData = useCallback(() => {
     cursorRef.current = 0;
+    activityRevisionRef.current = 0;
     setSnapshot(null);
     setEventCursor(0);
     setLastSyncedAtMs(null);
     setSettings(null);
     setCapabilityRevision(0);
+    setActivityHint(null);
     // Worker commands watch this to drop a stale enrollment code and its owner.
     setViewGeneration((generation) => generation + 1);
   }, []);
@@ -155,7 +164,12 @@ export function useHub() {
     [clearViewData],
   );
 
-  const { resetDetail, refreshSelected, ...selection } = useTaskDetail({
+  const {
+    resetDetail,
+    refreshSelected,
+    selectedIdRef,
+    ...selection
+  } = useTaskDetail({
     clientRef,
     onAuthFailure: handleAuthFailure,
   });
@@ -180,6 +194,35 @@ export function useHub() {
     setSnapshot(next);
     setEventCursor(next.eventCursor);
     setLastSyncedAtMs(Date.now());
+  }, []);
+
+  /**
+   * Record a `task.activity` hint only for the Task currently selected: another
+   * Task's frame must not replace a pending selected or reconnect hint in the
+   * same tick, or this Task's re-read is lost until it is invalidated again.
+   */
+  const noteActivityHint = useCallback(
+    (envelope: HubEventEnvelope) => {
+      const taskId = activityTaskId(envelope);
+      if (taskId === null || taskId !== selectedIdRef.current) {
+        return;
+      }
+      activityRevisionRef.current += 1;
+      setActivityHint({ taskId, revision: activityRevisionRef.current });
+    },
+    [selectedIdRef],
+  );
+
+  /**
+   * A reconnect may have missed a `task.activity` frame. Ask the open Activity
+   * tab to re-read its Task once the stream is back; it never polls.
+   */
+  const noteActivityReconnect = useCallback(() => {
+    if (unmountedRef.current) {
+      return;
+    }
+    activityRevisionRef.current += 1;
+    setActivityHint({ taskId: null, revision: activityRevisionRef.current });
   }, []);
 
   const reloadSnapshot = useCallback(
@@ -239,6 +282,7 @@ export function useHub() {
       if (envelope.kind === "capability.changed") {
         setCapabilityRevision((revision) => revision + 1);
       }
+      noteActivityHint(envelope);
 
       // The frame is an invalidation hint: cursor tracking and the debounced
       // Snapshot refresh below are the whole contract, no event log is kept.
@@ -250,7 +294,7 @@ export function useHub() {
         void refreshAll();
       }, REFRESH_DEBOUNCE_MS);
     },
-    [refreshAll],
+    [noteActivityHint, refreshAll],
   );
 
   const startEventLoop = useCallback(
@@ -270,6 +314,8 @@ export function useHub() {
                 attempt = 0;
                 if (!controller.signal.aborted && clientRef.current === client) {
                   setConnection("connected");
+                  // A reconnect may have missed hints while the stream was down.
+                  noteActivityReconnect();
                 }
               },
               onEvent: handleEvent,
@@ -315,7 +361,7 @@ export function useHub() {
 
       void run();
     },
-    [failSession, handleEvent, refreshSelected, reloadSnapshot],
+    [failSession, handleEvent, noteActivityReconnect, refreshSelected, reloadSnapshot],
   );
 
   const clearError = useCallback(() => {
@@ -461,6 +507,7 @@ export function useHub() {
 
   useEffect(
     () => () => {
+      unmountedRef.current = true;
       clientRef.current = null;
       streamRef.current?.abort();
       streamRef.current = null;
@@ -490,6 +537,9 @@ export function useHub() {
     eventCursor,
     lastSyncedAtMs,
     refresh: refreshAll,
+
+    /** Latest Activity invalidation hint; `null` until the first one arrives. */
+    activityHint,
 
     ...selection,
 

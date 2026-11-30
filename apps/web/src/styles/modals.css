@@ -168,3 +168,8 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+
+.capability-row-created {
+  color: var(--text-secondary);
+  font-size: 10.5px;
+}

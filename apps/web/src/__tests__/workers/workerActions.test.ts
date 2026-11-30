@@ -14,6 +14,7 @@ import type {
   RotateWorkerResponse,
   WorkerRecord,
   WorkerUpdateRequest,
+  WorkerUpdateResponse,
 } from "../../api/types";
 import { describeError, describeIssueError } from "../../components/workers/workerErrors";
 import { useWorkerActions } from "../../components/workers/useWorkerActions";
@@ -40,6 +41,7 @@ function worker(
     revoked: false,
     approval: "approved",
     permissionTier: "worker",
+    activeTasks: 0,
     name: null,
     roles: [],
     inventory:
@@ -137,14 +139,20 @@ describe("useWorkerActions", () => {
       readonly onUpdateWorker?: (
         workerId: string,
         request: WorkerUpdateRequest,
-      ) => Promise<WorkerRecord>;
+      ) => Promise<WorkerUpdateResponse>;
     } = {},
   ) {
     const onRotateWorker = vi.fn(rotate);
     const onRevokeWorker = vi.fn(revoke);
     const onApproveWorker = vi.fn(options.onApproveWorker ?? (async () => undefined));
     const onUpdateWorker = vi.fn(
-      options.onUpdateWorker ?? (async (_workerId, request) => worker(request as Partial<WorkerRecord>)),
+      options.onUpdateWorker ??
+        (async (_workerId, request) => ({
+          workerId: "wkr_00000000000a",
+          permissionTier: request.permissionTier ?? "worker",
+          name: request.name ?? null,
+          roles: request.roles ?? [],
+        })),
     );
     const hook = renderHook(() =>
       useWorkerActions({
@@ -252,8 +260,15 @@ describe("useWorkerActions", () => {
 
   it("persists Worker attributes and reports a rejected update", async () => {
     const onUpdateWorker = vi.fn(
-      async (_workerId: string, request: WorkerUpdateRequest): Promise<WorkerRecord> =>
-        worker({ name: request.name ?? null, roles: request.roles ?? [], permissionTier: request.permissionTier ?? "worker" }),
+      async (
+        _workerId: string,
+        request: WorkerUpdateRequest,
+      ): Promise<WorkerUpdateResponse> => ({
+        workerId: "wkr_00000000000a",
+        permissionTier: request.permissionTier ?? "worker",
+        name: request.name ?? null,
+        roles: request.roles ?? [],
+      }),
     );
     const { result } = setup(undefined, undefined, { onUpdateWorker });
 

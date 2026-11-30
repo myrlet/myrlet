@@ -12,6 +12,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { GlobalSnapshot, SnapshotTaskSummary, WorkerRecord } from "../../api/types";
+import { formatRelativeTime } from "../../format";
 import { taskSummary } from "../support/fixtures";
 import { idleEventStream, jsonResponse, stubFetch } from "../support/hub";
 import {
@@ -28,6 +29,7 @@ function pendingWorker(): WorkerRecord {
     revoked: false,
     approval: "pending",
     permissionTier: "worker",
+    activeTasks: 0,
     name: null,
     roles: [],
     inventory: { slots: 2, capabilities: ["docker", "gpu"], executorKinds: ["claude", "codex"] },
@@ -61,12 +63,18 @@ describe("Worker trust and attributes", () => {
   let tasks: SnapshotTaskSummary[];
   let policies: { requireWorkerApproval: boolean };
   let calls: { method: string; path: string; body: unknown }[];
+  let detailCreatedAtMs: number;
+  let detailRotatedAtMs: number | null;
+  let failWorkerDetail: boolean;
 
   beforeEach(() => {
     worker = pendingWorker();
     tasks = [taskSummary({ id: "t1", title: "Work", status: "queued" })];
     policies = { requireWorkerApproval: true };
     calls = [];
+    detailCreatedAtMs = Date.now() - 48 * 60 * 60 * 1000;
+    detailRotatedAtMs = Date.now() - 2 * 60 * 60 * 1000;
+    failWorkerDetail = false;
     stubFetch((url, init) => {
       const path = url.replace(/^https?:\/\/[^/]+/, "");
       const method = init.method ?? "GET";
@@ -81,9 +89,11 @@ describe("Worker trust and attributes", () => {
         return jsonResponse(policies);
       }
       if (path.startsWith("/v1/capabilities")) {
-        return jsonResponse([
-          { name: "docker", description: "Docker is available", createdAtMs: 1 },
-        ]);
+        return jsonResponse({
+          capabilities: [
+            { name: "docker", description: "Docker is available", createdAtMs: 1 },
+          ],
+        });
       }
       if (path.endsWith("/approve") && method === "POST") {
         worker = { ...worker, approval: "approved" };
@@ -91,10 +101,27 @@ describe("Worker trust and attributes", () => {
       }
       if (/^\/v1\/workers\/[^/]+$/.test(path) && method === "PATCH") {
         worker = { ...worker, ...body };
-        return jsonResponse(worker);
+        return jsonResponse({
+          workerId: worker.workerId,
+          permissionTier: worker.permissionTier,
+          name: worker.name,
+          roles: worker.roles,
+        });
       }
       if (path.startsWith("/v1/workers/")) {
-        return jsonResponse({ worker, claimableTaskIds: [] });
+        if (failWorkerDetail) {
+          return jsonResponse(
+            { error: "Unavailable", message: "Worker detail store is unavailable." },
+            503,
+          );
+        }
+        return jsonResponse({
+          worker,
+          permissionTier: worker.permissionTier,
+          createdAtMs: detailCreatedAtMs,
+          rotatedAtMs: detailRotatedAtMs,
+          claimableTaskIds: ["task_claim_1", "task_claim_2"],
+        });
       }
       if (path.startsWith("/v1/workers")) {
         return jsonResponse({ workers: [worker] });
@@ -171,6 +198,7 @@ describe("Worker trust and attributes", () => {
     worker = {
       ...pendingWorker(),
       approval: "approved",
+      activeTasks: 1,
       inventory: {
         slots: 4,
         capabilities: ["Git", "Docker", "Browser", "GPU", "Shell", "Network"],
@@ -197,6 +225,7 @@ describe("Worker trust and attributes", () => {
     expect(row).toHaveTextContent("02");
     expect(row).toHaveTextContent("Assigned");
     expect(row).toHaveTextContent("Claude Code");
+    expect(row).toHaveTextContent("No Progress");
     expect(row).not.toHaveTextContent("slot-2");
     // The capability disclosure is collapsed after opening the runtime; reopen it.
     fireEvent.click(panel.getByRole("button", { name: /worker 0000a/i }));
@@ -206,6 +235,109 @@ describe("Worker trust and attributes", () => {
     expect(labels.getAllByRole("listitem")).toHaveLength(6);
     fireEvent.click(panel.getByRole("button", { name: "Show less" }));
     expect(labels.getAllByRole("listitem")).toHaveLength(4);
+  });
+
+  it("uses activeTasks for occupancy while showing only loaded Slot assignments", async () => {
+    worker = {
+      ...pendingWorker(),
+      approval: "approved",
+      activeTasks: 2,
+      inventory: { slots: 4, capabilities: ["docker"], executorKinds: ["claude"] },
+    };
+    tasks = [
+      taskSummary({
+        id: "loaded",
+        title: "Loaded assignment",
+        status: "dispatched",
+        claimedWorkerId: worker.workerId,
+        slotId: "slot-1",
+        executorKind: "claude",
+      }),
+    ];
+
+    await connectWorkspace();
+    const panel = within(await openWorkers());
+    const summary = panel.getByRole("button", { name: /2\/4 Slots occupied/i });
+    expect(summary).toHaveTextContent("2/4");
+    expect(panel.getByText(/1 active claim not loaded/)).toBeInTheDocument();
+    expect(panel.getByText("Loaded assignment")).toBeInTheDocument();
+    expect(panel.queryByText("2 available")).toBeInTheDocument();
+  });
+
+  it("loads Worker details once and shows enrollment, rotation, and claimable count", async () => {
+    worker = { ...pendingWorker(), approval: "approved" };
+    await connectWorkspace();
+    const drawer = within(await openWorkers());
+
+    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
+
+    await waitFor(() => {
+      expect(drawer.getByText("Claimable tasks")).toBeInTheDocument();
+    });
+    const enrolled = document.querySelector<HTMLElement>(
+      '[data-worker-detail="enrolled"]',
+    );
+    const rotated = document.querySelector<HTMLElement>(
+      '[data-worker-detail="rotated"]',
+    );
+    const claimable = document.querySelector<HTMLElement>(
+      '[data-worker-detail="claimable"]',
+    );
+    expect(enrolled).toHaveTextContent(formatRelativeTime(detailCreatedAtMs));
+    expect(enrolled?.querySelector("[title]")?.getAttribute("title")).toMatch(/^Enrolled /);
+    expect(rotated).toHaveTextContent(formatRelativeTime(detailRotatedAtMs));
+    expect(rotated?.querySelector("[title]")?.getAttribute("title")).toMatch(
+      /^Credential rotated /,
+    );
+    expect(claimable).toHaveTextContent("2");
+
+    const detailReads = calls.filter(
+      (call) =>
+        call.method === "GET" &&
+        call.path === "/v1/workers/wkr_00000000000a",
+    );
+    expect(detailReads).toHaveLength(1);
+    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
+    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
+    expect(
+      calls.filter(
+        (call) =>
+          call.method === "GET" &&
+          call.path === "/v1/workers/wkr_00000000000a",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("keeps a failed Worker detail read non-fatal", async () => {
+    worker = { ...pendingWorker(), approval: "approved" };
+    detailRotatedAtMs = null;
+    failWorkerDetail = true;
+    await connectWorkspace();
+    const drawer = within(await openWorkers());
+
+    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
+    expect(await drawer.findByRole("alert")).toHaveTextContent(
+      /Worker details unavailable/i,
+    );
+    const rotated = document.querySelector<HTMLElement>(
+      '[data-worker-detail="rotated"]',
+    );
+    expect(rotated).toHaveTextContent("Unavailable");
+    expect(drawer.getByText(worker.workerId)).toBeVisible();
+  });
+
+  it("states a null rotation timestamp as not rotated or unknown", async () => {
+    worker = { ...pendingWorker(), approval: "approved" };
+    detailRotatedAtMs = null;
+    await connectWorkspace();
+    const drawer = within(await openWorkers());
+
+    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-worker-detail="rotated"]')).toHaveTextContent(
+        "Not rotated or unknown",
+      );
+    });
   });
 
   it("marks an unreported inventory instead of inventing Slots or executors", async () => {

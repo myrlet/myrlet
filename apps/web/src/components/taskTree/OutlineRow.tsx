@@ -1,6 +1,6 @@
 /**
  * One visible outline row: hierarchy + title + relationship pills, the honest
- * status badge, the latest Progress only, the claiming Worker line, and the
+ * status badge, the latest Progress summary, the claiming Worker line, and the
  * desktop-only Copy ID action.
  *
  * Presentation only: the row reads a projected `TreeRow` and the live Worker
@@ -152,7 +152,9 @@ export function OutlineRow(props: OutlineRowProps) {
       </div>
 
       {/* 3. Latest Progress summary only; no dash placeholder when absent. On
-          phones a row drops this line unless the Harness actually reported. */}
+          phones a row drops this line unless the Harness actually reported
+          Progress. An accepted empty plan stays visible as `0/0` with no
+          percentage, and an unreported estimate stays a dash. */}
       <div
         role="cell"
         className="list-cell list-cell-progress"

@@ -14,7 +14,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   CreateEnrollmentCodeRequest,
   RotateWorkerResponse,
+  WorkerDetail,
   WorkerRecord,
+  WorkerUpdateResponse,
 } from "../../api/types";
 import { WorkersDrawer } from "../../components/WorkersDrawer";
 
@@ -25,6 +27,7 @@ function worker(overrides: Partial<WorkerRecord> = {}): WorkerRecord {
     revoked: false,
     approval: "approved",
     permissionTier: "worker",
+    activeTasks: 0,
     name: null,
     roles: [],
     inventory: { slots: 2, capabilities: ["docker"], executorKinds: ["claude"] },
@@ -116,9 +119,21 @@ function Harness({
           }
           onRevokeWorker={onRevokeWorker ?? (async () => undefined)}
           onUpdateWorker={async (_workerId, request) =>
-            worker({ name: request.name ?? null, roles: request.roles ?? [] })
+            ({
+              workerId: "wkr_00000000000a",
+              permissionTier: request.permissionTier ?? "worker",
+              name: request.name ?? null,
+              roles: request.roles ?? [],
+            } satisfies WorkerUpdateResponse)
           }
+          onFetchWorkerDetail={async (): Promise<WorkerDetail> => ({
+            worker: worker(),
+            createdAtMs: 1_700_000_000_000,
+            rotatedAtMs: null,
+            claimableTaskIds: [],
+          })}
           onCopyText={() => undefined}
+          onSelectTask={() => undefined}
         />
       ) : null}
     </>
@@ -209,6 +224,7 @@ describe("Workers drawer focus", () => {
     const panel = drawer();
 
     fireEvent.click(screen.getByRole("button", { name: "Worker details" }));
+    await screen.findByText("Claimable tasks");
     fireEvent.click(screen.getByLabelText("More actions"));
     fireEvent.click(screen.getByRole("button", { name: /^revoke$/i }));
     expect(screen.getByRole("button", { name: /confirm revoke/i })).toBeInTheDocument();
@@ -220,7 +236,7 @@ describe("Workers drawer focus", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("allows focus to leave the desktop dock and withholds admin actions in read-only mode", () => {
+  it("allows focus to leave the desktop dock and withholds admin actions in read-only mode", async () => {
     render(<Harness workers={[worker({ approval: "pending" })]} docked canManage={false} />);
     openDrawer();
     const panel = screen.getByRole("complementary", { name: "Workers and pairing" });
@@ -229,6 +245,7 @@ describe("Workers drawer focus", () => {
     const summary = within(panel).getByRole("button", { name: /worker 0000a/i });
     expect(fireEvent.keyDown(summary, { key: "Tab" })).toBe(true);
     fireEvent.click(within(panel).getByRole("button", { name: "Worker details" }));
+    await screen.findByText("Claimable tasks");
     expect(within(panel).queryByRole("button", { name: /^(rotate credential|confirm revoke)$/i }))
       .toBeNull();
   });

@@ -36,12 +36,14 @@ describe("Work Atlas Board", () => {
     fireEvent.click(screen.getByRole("button", { name: /collapse minimap/i }));
     const held = screen.getByRole("button", { name: /^held\b/i });
     fireEvent.click(held);
-    expect(screen.getByText("No Tasks match this status")).toBeInTheDocument();
+    expect(
+      screen.getByText("No Tasks match this status in this category"),
+    ).toBeInTheDocument();
     fireEvent.click(held);
     expect(screen.getByRole("button", { name: /expand minimap/i })).toBeInTheDocument();
   });
 
-  it("docks Board controls in a real header row so they never cover group labels", async () => {
+  it("docks Board controls with the category picker in a real header row", async () => {
     await connectWorkspace();
     await openBoard();
 
@@ -49,7 +51,9 @@ describe("Work Atlas Board", () => {
     expect(dock).toHaveClass("atlas-dock");
     expect(dock.closest(".atlas-stage")).toBeNull();
     expect(dock.closest(".atlas-board")).not.toBeNull();
+    expect(within(dock).getByRole("button", { name: /category:/i })).toBeInTheDocument();
     expect(within(dock).getByText(/relationships/i)).toBeInTheDocument();
+    expect(document.querySelector(".atlas-group-header")).toBeNull();
     expect(within(dock).getByRole("button", { name: /fit/i })).toBeInTheDocument();
     expect(within(dock).getByRole("button", { name: /arrange/i })).toBeInTheDocument();
     expect(within(dock).getByRole("button", { name: /inspector/i })).toHaveAttribute(

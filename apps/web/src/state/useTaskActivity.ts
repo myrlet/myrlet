@@ -4,9 +4,16 @@
  * The Hub stores one row per `(taskId, seq)` and never carries item bodies on the
  * Task record; pages come from `GET /v1/tasks/{id}/activity?after=&limit=`. A
  * page load is fenced to the selected Task and the live Hub session, so a late
- * page for an abandoned selection or a replaced session never commits. Tool
- * input/output are shown verbatim (the Hub does not redact them) but bounded to a
- * short preview so the timeline stays scannable.
+ * page for an abandoned selection or a replaced session never commits.
+ *
+ * `task.activity` is only an invalidation hint: the Activity tab re-reads itself
+ * when a hint names its Task (or when the SSE stream reconnects and may have
+ * missed one). Nothing polls, and unrelated Activity on the Hub reads nothing.
+ * A re-read walks the pages already loaded, so a `toolCall` that was captured
+ * `running` and later replaced in place by its completed form is corrected even
+ * when the Task's `activityCount` did not change and the item is beyond the
+ * first page. Item identity is `seq`, so a re-read keeps expansion, focus, and
+ * the list's scroll position.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -24,24 +31,43 @@ export interface TaskActivityState {
   readonly error: string | null;
   readonly hasMore: boolean;
   readonly loadMore: () => Promise<void>;
+  /** Re-read the loaded range; the tab's explicit Retry for a failed read. */
   readonly retry: () => Promise<void>;
+  /**
+   * The tab has captured items but nothing has been read yet: the first read is
+   * expected to start now. It is derived from existing state (no loaded range
+   * for this Task, no failure, a readable Task and session) rather than from an
+   * effect, so it is already honest on the first paint. It clears as soon as a
+   * read starts or fails, and it is false when no read can start, so the tab
+   * never claims to be loading forever.
+   */
+  readonly awaitingFirstPage: boolean;
+}
+
+/**
+ * Session-wide Activity invalidation: `revision` counts frames, `taskId` names
+ * the Task they were about (`null` only for a reconnect, which asks any open
+ * Activity tab to re-read). The Activity tab filters by its current selection.
+ */
+export interface ActivityHint {
+  readonly revision: number;
+  readonly taskId: string | null;
 }
 
 interface UseTaskActivityOptions {
   readonly taskId: string | null;
-  /** Total count from the Task record; changing it invalidates a loaded page. */
-  readonly activityCount: number;
   readonly clientRef: RefObject<HubClient | null>;
 }
 
-/** One Activity page plus the cursor needed to fetch the next. */
+/** One Activity range plus the cursor needed to fetch the next page. */
 interface LoadedActivity {
   readonly taskId: string;
-  readonly count: number;
   readonly items: ActivityItem[];
   readonly nextAfter: number | null;
   readonly hasMore: boolean;
 }
+
+type LoadMode = "first" | "more" | "refresh";
 
 function mergeItems(current: readonly ActivityItem[], incoming: readonly ActivityItem[]) {
   const bySeq = new Map<number, ActivityItem>();
@@ -54,9 +80,86 @@ function mergeItems(current: readonly ActivityItem[], incoming: readonly Activit
   return Array.from(bySeq.values()).sort((left, right) => left.seq - right.seq);
 }
 
+function lastSeq(items: readonly ActivityItem[]): number | null {
+  return items.length === 0 ? null : items[items.length - 1].seq;
+}
+
+/**
+ * Re-read every page the tab already shows, starting at `seq 0`.
+ *
+ * `after` is exclusive and pages are contiguous, so walking the cursor rebuilds
+ * the loaded range exactly and picks up an item whose content changed in place.
+ * A complete range keeps walking until the Hub has no more items, so newly
+ * appended Activity appears too; a partially loaded range stops as soon as the
+ * cursor reaches its last loaded `seq` and leaves "Load more" to grow it, so a
+ * short page never triggers a fetch beyond what the tab already shows. The page
+ * budget is derived from the loaded range, so a re-read can never walk an
+ * unbounded timeline.
+ */
+async function readLoadedRange(
+  client: HubClient,
+  taskId: string,
+  previous: LoadedActivity | null,
+): Promise<LoadedActivity> {
+  if (previous === null) {
+    const page = await client.getTaskActivity(taskId, null, PAGE_SIZE);
+    return {
+      taskId,
+      items: page.items,
+      nextAfter: page.nextSeq ?? null,
+      hasMore: page.truncated,
+    };
+  }
+
+  const upTo = lastSeq(previous.items);
+  const extend = !previous.hasMore;
+  const pageBudget = Math.ceil(previous.items.length / PAGE_SIZE) + 2;
+  const items = new Map<number, ActivityItem>(
+    previous.items.map((item) => [item.seq, item]),
+  );
+  let after: number | null = null;
+  let nextAfter: number | null = null;
+  let hasMore = false;
+
+  for (let pageIndex = 0; pageIndex < pageBudget; pageIndex += 1) {
+    const page: TaskActivityResponse = await client.getTaskActivity(
+      taskId,
+      after,
+      PAGE_SIZE,
+    );
+    for (const item of page.items) {
+      // A partial range is refreshed exactly as loaded; only a complete range
+      // extends into new Activity. "Load more" is the sole way to grow it.
+      if (extend || upTo === null || item.seq <= upTo) {
+        items.set(item.seq, item);
+      }
+    }
+    nextAfter = page.nextSeq ?? null;
+    hasMore = page.truncated;
+    if (!page.truncated || nextAfter === null) {
+      break;
+    }
+    // A partially loaded range stops once the cursor reaches the last `seq` it
+    // already shows; only a complete range keeps extending into new Activity.
+    // (`after` is exclusive, so equality still leaves a later page.)
+    if (!extend && upTo !== null && nextAfter >= upTo) {
+      break;
+    }
+    after = nextAfter;
+  }
+
+  if (!extend && upTo !== null) {
+    // The cursor stays at the loaded range's end, not at whatever page the
+    // walk happened to read last, so "Load more" continues where it left off.
+    nextAfter = upTo;
+  }
+
+  const merged = Array.from(items.values()).sort((left, right) => left.seq - right.seq);
+  return { taskId, items: merged, nextAfter, hasMore };
+}
+
 export function useTaskActivity({
   taskId,
-  activityCount,
   clientRef,
 }: UseTaskActivityOptions): TaskActivityState {
   const [loaded, setLoaded] = useState<LoadedActivity | null>(null);
@@ -65,6 +168,13 @@ export function useTaskActivity({
   const [error, setError] = useState<string | null>(null);
   const tokenRef = useRef(0);
   const mountedRef = useRef(true);
+  /** The render-current Task, so a stale response is fenced before effects run. */
+  const currentTaskRef = useRef<string | null>(taskId);
+  currentTaskRef.current = taskId;
+  /** The latest committed range, readable without capturing stale state. */
+  const loadedRef = useRef<LoadedActivity | null>(null);
+  /** The mode whose read failed, so Retry repeats exactly that read. */
+  const failedModeRef = useRef<LoadMode | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -73,71 +183,122 @@ export function useTaskActivity({
     };
   }, []);
 
+  const commit = useCallback((next: LoadedActivity | null) => {
+    loadedRef.current = next;
+    setLoaded(next);
+  }, []);
+
   const load = useCallback(
-    async (mode: "first" | "more"): Promise<void> => {
+    async (mode: LoadMode): Promise<void> => {
       const client = clientRef.current;
-      if (taskId === null || client === null) {
+      const requestTaskId = taskId;
+      // Either an unreadable Task read or no session means no read can start.
+      if (requestTaskId === null || client === null) {
         return;
       }
+      const previous = loadedRef.current;
+      if (mode === "more" && (previous === null || previous.nextAfter === null)) {
+        return;
+      }
+
       const token = ++tokenRef.current;
-      const after = mode === "more" ? (loaded?.nextAfter ?? null) : null;
-      if (mode === "first") {
-        setLoading(true);
-      } else {
+      const isCurrent = () =>
+        mountedRef.current &&
+        tokenRef.current === token &&
+        clientRef.current === client &&
+        currentTaskRef.current === requestTaskId;
+
+      // The read is starting now, so no placeholder is needed any more: the
+      // `loading` state carries it from here.
+      if (mode === "more") {
         setLoadingMore(true);
+      } else {
+        setLoading(true);
       }
       setError(null);
+      failedModeRef.current = null;
+
       try {
-        const page: TaskActivityResponse = await client.getTaskActivity(
-          taskId,
-          after,
-          PAGE_SIZE,
-        );
-        if (!mountedRef.current || tokenRef.current !== token || clientRef.current !== client) {
+        let next: LoadedActivity;
+        if (mode === "more" && previous !== null) {
+          const page = await client.getTaskActivity(
+            requestTaskId,
+            previous.nextAfter,
+            PAGE_SIZE,
+          );
+          next = {
+            taskId: requestTaskId,
+            items: mergeItems(previous.items, page.items),
+            nextAfter: page.nextSeq ?? null,
+            hasMore: page.truncated,
+          };
+        } else if (mode === "refresh") {
+          next = await readLoadedRange(client, requestTaskId, previous);
+        } else {
+          const page = await client.getTaskActivity(requestTaskId, null, PAGE_SIZE);
+          next = {
+            taskId: requestTaskId,
+            items: page.items,
+            nextAfter: page.nextSeq ?? null,
+            hasMore: page.truncated,
+          };
+        }
+        if (!isCurrent()) {
           return;
         }
-        setLoaded((current) => ({
-          taskId,
-          count: activityCount,
-          items:
-            mode === "more" && current !== null && current.taskId === taskId
-              ? mergeItems(current.items, page.items)
-              : page.items,
-          nextAfter: page.nextSeq ?? null,
-          hasMore: page.truncated,
-        }));
+        commit(next);
       } catch (loadError) {
-        if (!mountedRef.current || tokenRef.current !== token) {
+        if (!isCurrent()) {
           return;
         }
+        failedModeRef.current = mode;
         setError(
           loadError instanceof Error
             ? loadError.message
             : "The Activity timeline could not be loaded.",
         );
       } finally {
-        if (mountedRef.current && tokenRef.current === token) {
+        if (isCurrent()) {
           setLoading(false);
           setLoadingMore(false);
         }
       }
     },
-    [activityCount, clientRef, loaded?.nextAfter, taskId],
+    [clientRef, commit, taskId],
   );
 
   // A new selection starts empty; the tab body decides when to read it.
   useEffect(() => {
     tokenRef.current += 1;
-    setLoaded(null);
+    failedModeRef.current = null;
+    commit(null);
     setLoading(false);
     setLoadingMore(false);
     setError(null);
-  }, [taskId]);
+  }, [commit, taskId]);
 
   const loadMore = useCallback(() => load("more"), [load]);
-  const retry = useCallback(() => load(loaded === null ? "first" : "more"), [load, loaded]);
+  const retry = useCallback(
+    () => load(failedModeRef.current ?? (loadedRef.current === null ? "first" : "refresh")),
+    [load],
+  );
 
   const current = loaded !== null && loaded.taskId === taskId ? loaded : null;
+
+  /*
+   * The first page has been asked for but has neither arrived nor failed yet.
+   * This is derived, so it is already true on the first paint of an open tab —
+   * before any effect runs — and it is false when no read can start (no Task
+   * selection, no Hub session) or after a failure, so the tab never claims a
+   * read that will not happen.
+   */
+  const awaitingFirstPage =
+    current === null &&
+    taskId !== null &&
+    clientRef.current !== null &&
+    !loading &&
+    !loadingMore &&
+    error === null;
 
   return {
     items: current?.items ?? [],
@@ -147,37 +308,64 @@ export function useTaskActivity({
     hasMore: current?.hasMore ?? false,
     loadMore,
     retry,
+    awaitingFirstPage,
   };
 }
 
 /**
- * Fetch the first page for a Task when the Activity tab is first opened, and
- * again when the Task's `activityCount` grows. Never re-reads on every render.
+ * Read the first Activity page when the tab opens, and re-read the loaded range
+ * when the Task's `activityCount` changes or a `task.activity` hint names this
+ * Task. A hint that arrives while another tab is open is kept and applied when
+ * Activity becomes visible again. Never re-reads on an unrelated hint, and
+ * waits for an in-flight read so "Load more" is not discarded by a refresh.
  */
-export function useFirstActivityPage(
+export function useActivityAutoRead(
   state: TaskActivityState,
   options: {
-    readonly taskId: string;
+    readonly taskId: string | null;
     readonly activityCount: number;
     readonly active: boolean;
+    readonly hint: ActivityHint | null;
   },
 ): void {
-  const loadedForRef = useRef<string | null>(null);
-  const loadedCountRef = useRef<number>(-1);
+  const seenRef = useRef<{ taskId: string | null; count: number; revision: number }>({
+    taskId: null,
+    count: -1,
+    revision: 0,
+  });
   const { retry } = state;
+  const { taskId, activityCount, active, hint } = options;
 
   useEffect(() => {
-    if (!options.active) {
+    if (!active || taskId === null || state.loading || state.loadingMore) {
       return;
     }
-    if (
-      loadedForRef.current === options.taskId &&
-      loadedCountRef.current === options.activityCount
-    ) {
+    const relevantRevision =
+      hint !== null && (hint.taskId === null || hint.taskId === taskId)
+        ? hint.revision
+        : null;
+    const seen = seenRef.current;
+    const taskChanged = seen.taskId !== taskId;
+    const countChanged = seen.count !== activityCount;
+    const revisionChanged =
+      relevantRevision !== null && seen.revision !== relevantRevision;
+    if (!taskChanged && !countChanged && !revisionChanged) {
       return;
     }
-    loadedForRef.current = options.taskId;
-    loadedCountRef.current = options.activityCount;
+    seenRef.current = {
+      taskId,
+      count: activityCount,
+      revision: relevantRevision ?? (taskChanged ? 0 : seen.revision),
+    };
     void retry();
-  }, [options.active, options.activityCount, options.taskId, retry]);
+  }, [
+    active,
+    activityCount,
+    hint,
+    retry,
+    state,
+    state.loading,
+    state.loadingMore,
+    taskId,
+  ]);
 }

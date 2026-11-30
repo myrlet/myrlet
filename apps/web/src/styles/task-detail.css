@@ -94,6 +94,12 @@
   font-size: 11px;
 }
 
+/* Claim & Run meter: it restates the resolved counts as a visual and keeps the
+   block's own gap, so it needs no local margin. */
+.progress-block-meter {
+  margin: 0;
+}
+
 /* Latest Harness progress card on the Overview tab. */
 .overview-progress-card {
   display: flex;
@@ -130,6 +136,12 @@
   flex: none;
   color: var(--text-muted);
   font-size: 10.5px;
+}
+
+/* The Overview meter sits between the counts row and the steps, sharing the
+   card's vertical rhythm. */
+.overview-progress-meter {
+  margin: 0;
 }
 
 .overview-progress-text {
@@ -240,6 +252,31 @@
   font-size: 11.5px;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+/* No Progress yet: a quieter card that states the absence and why it matters. */
+.overview-progress-card[data-empty="true"] {
+  border-style: dashed;
+  border-color: var(--border-default);
+  background: var(--bg-canvas);
+}
+
+.overview-progress-card[data-empty="true"] .overview-progress-kicker {
+  color: var(--text-muted);
+}
+
+/* Progress shown as supporting context, not the leading fact. */
+.overview-progress-card[data-compact="true"] {
+  padding: 9px 11px;
+  background: var(--bg-canvas);
+}
+
+.overview-progress-card[data-compact="true"] .overview-progress-text {
+  font-size: 11.5px;
+}
+
+.overview-note {
+  font-style: normal;
 }
 
 .detail-tabs {
@@ -408,6 +445,16 @@
   background: var(--bg-canvas);
 }
 
+/* A tool call is the interactive row; its compact head is the whole summary. */
+.activity-row[data-kind="toolCall"] {
+  gap: 0;
+}
+
+.activity-row[data-expanded="true"] {
+  gap: 7px;
+  border-color: var(--border-default);
+}
+
 .activity-row-head {
   display: flex;
   align-items: center;
@@ -421,13 +468,83 @@
   font-size: 10.5px;
 }
 
+/* The tool name and status keep their space; the input preview yields first.
+   `min-width` stops a long preview from shrinking the name to a sliver, and
+   `max-width` keeps a hint of the preview when the name itself is very long. */
 .activity-kind {
+  flex: 0 1 auto;
+  min-width: min(5ch, 45%);
   color: var(--text-primary);
   font-size: 11.5px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.activity-toggle .activity-kind {
+  max-width: 60%;
+}
+
+/* The compact tool-call head: chevron, name, and a single-line input hint. */
+.activity-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  /* Nothing may spill over the status chip; the preview yields instead. */
+  overflow: hidden;
+}
+
+.activity-toggle:hover .activity-kind {
+  color: var(--accent);
+}
+
+.activity-chevron {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 120ms ease;
+}
+
+.activity-toggle[aria-expanded="true"] .activity-chevron {
+  transform: rotate(90deg);
+}
+
+.activity-row-preview {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Expanded tool input/output: complete values, readable in a narrow pane. */
+.activity-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.activity-io-missing {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+  font-style: italic;
+  overflow-wrap: anywhere;
 }
 
 .activity-status {
@@ -452,6 +569,7 @@
   color: var(--status-cancelled-fg);
   border-color: var(--status-cancelled-border);
   background: var(--status-cancelled-bg);
+  margin-left: 0;
 }
 
 .activity-text {
@@ -466,9 +584,18 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+}
+
+.activity-io-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .activity-io-label {
+  flex: none;
   color: var(--text-muted);
   font-size: 9.5px;
   font-weight: 600;
@@ -476,9 +603,16 @@
   text-transform: uppercase;
 }
 
+.activity-io-copy {
+  margin-left: auto;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 10.5px;
+}
+
 .activity-io-value {
   margin: 0;
-  max-height: 140px;
+  max-height: 220px;
   padding: 6px 8px;
   border-radius: var(--radius-sm);
   background: var(--bg-well);

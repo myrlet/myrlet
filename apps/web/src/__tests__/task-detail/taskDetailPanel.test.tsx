@@ -10,7 +10,12 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HubClient } from "../../api/client";
-import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse } from "../../api/types";
+import type {
+  ProgressSummary,
+  SnapshotTaskSummary,
+  TaskRecord,
+  TaskTreeResponse,
+} from "../../api/types";
 import { TaskDetailPanel } from "../../components/TaskDetailPanel";
 import type { TaskDetailPanelProps } from "../../components/TaskDetailPanel";
 
@@ -58,7 +63,10 @@ function record(id: string, title = id): TaskRecord {
   };
 }
 
-function summary(task: TaskRecord): SnapshotTaskSummary {
+function summary(
+  task: TaskRecord,
+  progressSummary: ProgressSummary | null = null,
+): SnapshotTaskSummary {
   return {
     id: task.id,
     parentTaskId: null,
@@ -78,7 +86,7 @@ function summary(task: TaskRecord): SnapshotTaskSummary {
     slotId: task.slotId,
     executorKind: task.executorKind,
     cancelState: task.cancelState,
-    progressSummary: null,
+    progressSummary,
     activityCount: task.activityCount,
     subtree: task.subtree,
   };
@@ -192,6 +200,43 @@ describe("TaskDetailPanel", () => {
     fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
     expect(screen.getByRole("heading", { name: "Task JSON" })).toBeInTheDocument();
     expect(screen.getByLabelText("Task JSON")).toBeInTheDocument();
+  });
+
+  it("renders Snapshot Progress when the Task record has its real wire shape", () => {
+    const task = record("leaf", "Run tests");
+    task.status = "dispatched";
+    task.claimedWorkerId = "wkr_00000000000a";
+    task.slotId = "slot-1";
+    task.executorKind = "claude";
+    task.claimedAtMs = 1_700_000_000_050;
+    task.progress = [
+      { index: 1, title: "Compile the workspace", status: "running", startedAtMs: 1_700_000_000_060 },
+    ];
+    expect(task).toHaveProperty("progress");
+
+    const snapshotSummary: ProgressSummary = {
+      resolvedSteps: 0,
+      totalSteps: 1,
+      percentage: 0,
+      estimatedRemainingMs: 90_000,
+    };
+    render(
+      <TaskDetailPanel
+        {...loaded(task, { summary: summary(task, snapshotSummary) })}
+      />,
+    );
+
+    const overview = screen.getByLabelText("Latest Harness progress");
+    // The Overview reads the steps from the Task record and the counts/estimate
+    // from the Snapshot summary; it never invents either from the other.
+    expect(overview).toHaveTextContent("Compile the workspace");
+    expect(overview).toHaveTextContent("0/1 · 0%");
+    expect(overview).toHaveTextContent("Est. 1m 30s");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Claim & Run" }));
+    expect(screen.getByRole("heading", { name: "Run record" })).toBeInTheDocument();
+    // The full step list lives on Claim & Run too, with the reported estimate.
+    expect(screen.getByText(/Estimated remaining: 1m 30s/)).toBeInTheDocument();
   });
 
   it("returns to Overview when a different Task is selected", () => {

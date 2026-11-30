@@ -12,7 +12,8 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { MutableRefObject } from "react";
 
-import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
+import type { SnapshotTaskSummary, TaskRecord, WorkerRecord } from "../api/types";
+import type { TaskCategorySummary } from "../model/taskCategories";
 import { DEFAULT_ATLAS_STORAGE_KEY } from "./atlas/atlasOffsets";
 import { AtlasCanvas } from "./atlas/AtlasCanvas";
 import { AtlasDock, AtlasEmptyBoard, AtlasZoom } from "./atlas/AtlasChrome";
@@ -48,10 +49,14 @@ export interface AtlasBoardMeta {
 export interface TaskGraphViewProps {
   readonly tasks: readonly SnapshotTaskSummary[];
   readonly workers: readonly WorkerRecord[];
+  readonly categories: readonly TaskCategorySummary[];
+  readonly currentCategory: string | null;
   readonly selectedTaskId: string | null;
+  readonly selectedDetail?: TaskRecord | null;
   readonly inspectorOpen: boolean;
   readonly activeStatusLabel: string | null;
   readonly onToggleInspector: () => void;
+  readonly onSelectCategory: (category: string) => void;
   readonly onClearFilter: () => void;
   readonly onSelectTask: (taskId: string) => void;
   readonly onClearSelection: () => void;
@@ -64,10 +69,14 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   const {
     tasks,
     workers,
+    categories,
+    currentCategory,
     selectedTaskId,
+    selectedDetail = null,
     inspectorOpen,
     activeStatusLabel,
     onToggleInspector,
+    onSelectCategory,
     onClearFilter,
     onSelectTask,
     onClearSelection,
@@ -90,7 +99,14 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     focusSelected,
     resetZoom,
     zoomTo,
-  } = useAtlasViewport({ stageRef, bounds, groups: layout.groups, positions, selectedTaskId });
+  } = useAtlasViewport({
+    stageRef,
+    bounds,
+    anchors: layout.anchors,
+    positions,
+    selectedTaskId,
+    scopeKey: currentCategory ?? "none",
+  });
   const pointer = useAtlasPointer({
     stageRef,
     view,
@@ -132,6 +148,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   return (
     <div className="atlas-board">
       <AtlasDock
+        categories={categories}
+        currentCategory={currentCategory}
         activeStatusLabel={activeStatusLabel}
         inspectorOpen={inspectorOpen}
         selectionActive={selectedTaskId !== null}
@@ -142,14 +160,22 @@ export function TaskGraphView(props: TaskGraphViewProps) {
         onRestore={restore}
         onArrange={arrange}
         onToggleInspector={onToggleInspector}
+        onSelectCategory={onSelectCategory}
       />
 
       <AtlasCanvas
         stageRef={stageRef}
         frame={{ view, panning: pointer.panning }}
-        model={{ layout, positions, edges, workerById, density }}
+        model={{
+          layout,
+          positions,
+          edges,
+          workerById,
+          density,
+        }}
         focus={{
           selectedTaskId,
+          selectedDetail,
           hoveredTaskId,
           subgraph,
           onHover: setHoveredTaskId,
@@ -186,7 +212,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
               onResetZoom={resetZoom}
             />
             <div className="atlas-hint">
-              Drag empty space or scroll to pan · Drag cards to move · ⌘/Ctrl + scroll to zoom · F fits all
+              Drag empty space or scroll to pan · Drag cards to move · ⌘/Ctrl +
+              scroll to zoom · F fits this category
             </div>
           </>
         )}
