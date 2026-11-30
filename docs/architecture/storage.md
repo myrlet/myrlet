@@ -63,7 +63,7 @@ The `workers` row holds the server-controlled `permissionTier` (`worker` or `own
 
 ## Worker Per-Task Directory and `task.json`
 
-The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, pending finish/cancel/result intent, and the last content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory.
+The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, pending Progress/Finish/cancel/Result intent, the outstanding Progress stamp and hash, and confirmed content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory.
 
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. The file-ownership and size rules are owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files).
 

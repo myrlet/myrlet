@@ -56,10 +56,10 @@ The authorized full Task detail returns `task.progress` as the ordered [step arr
 Task list and global snapshot entries expose only `progressSummary`, derived from the same latest accepted report. For the three-step example in [Harness integration](harness-integration.md#progress-steps), the summary is:
 
 ```json
-{"completedSteps": 1, "totalSteps": 3, "percentage": 33, "estimatedRemainingMs": 15000}
+{"resolvedSteps": 1, "totalSteps": 3, "percentage": 33, "estimatedRemainingMs": 15000}
 ```
 
-`totalSteps` counts every step. `completedSteps` counts `done` steps. A `skipped` step counts only toward the total. `percentage` is the integer floor of `100 × completedSteps / totalSteps`. Before the first report, `progressSummary` is `null`. For an accepted empty plan both counts are zero and `percentage` is `null`. The estimate always reflects the Harness value in the latest report, including zero or `null`. The Worker validates and forwards it, the Hub stores and exposes it, and clients display it as reported. These consumers never predict remaining time, subtract elapsed time, or derive an estimate from step counts, prior durations, or step timestamps.
+`totalSteps` counts every step. `resolvedSteps` counts both `done` and `skipped`. `percentage` is the integer floor of `100 × resolvedSteps / totalSteps`. For example, one done step and one skipped step out of two yield 100%. Full detail preserves the two distinct statuses for display. Before the first report, `progressSummary` is `null`. For an accepted empty plan both counts are zero and `percentage` is `null`. The estimate always reflects the Harness value in the latest report, including zero or `null`. The Worker validates and forwards it, the Hub stores and exposes it, and clients display it as reported. These consumers never predict remaining time, subtract elapsed time, or derive an estimate from step counts, prior durations, or step timestamps.
 
 The full Task record adds the run record (`executorKind`, `model`, `sessionId`, `startedAtMs`, `endedAtMs`, `usage`), `activityCount`, and `harnessSummary`. It never carries Activity item bodies; read those through `GET /v1/tasks/{id}/activity`. The model semantics are owned by [Harness integration — Activity capture](harness-integration.md#activity-capture).
 
