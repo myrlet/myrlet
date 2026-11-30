@@ -120,7 +120,7 @@ In an owner terminal, set the same Hub URL and admin token used for enrollment.
 task_id="$(./target/release/myrlet --json tasks submit \
   --idempotency-key demo-1 \
   --title 'Run workspace tests' \
-  --prompt 'Run cargo test and write a short summary to the Progress file.' \
+  --prompt 'Run cargo test and update the test steps in the Progress file.' \
   | jq -er '.id')"
 
 # Stream live invalidation events or inspect authoritative Task state

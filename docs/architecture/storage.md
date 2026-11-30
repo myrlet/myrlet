@@ -50,7 +50,7 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | --- | --- |
 | `tasks` | Task definition and relationship fields, status, owner, claim fields (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, `cancelState`, `cancelReason`), Result (`resultMarkdown`, `resultSha256`, `resultRecordedAtMs`), activity summary and run record (`harness_summary`, `executor_kind`, `model`, `session_id`, `started_at_ms`, `ended_at_ms`, the five token-usage columns), and timestamps. No `version`. |
 | `task_deps` | Sibling dependency edges. |
-| `task_progress` | One latest Progress row per Task (`task_id`, `observedAtMs`, `text`, `firstAcceptedAtMs`). |
+| `task_progress` | One latest Progress row per Task (Task ID, normalized steps and nullable Harness estimate from the same report, Worker observation stamp, latest and first Hub receipt times). |
 | `task_activity` | One Activity row per `(task_id, seq)` (`task_id`, `seq`, `kind`, `name`, `input`, `output`, `is_error`, `status`, `text`), upserted on `seq`. |
 | `workers` | Server-controlled `permissionTier` (`worker` or `owner`), Admin-set display `name` and `roles`, approval, revoked state, `inventory_json` (latest `worker.hello` inventory), token hash, and last-seen. |
 | `capabilities` | Hub-maintained capability list (`name`, `description`, `created_at_ms`). |
@@ -63,7 +63,7 @@ The `workers` row holds the server-controlled `permissionTier` (`worker` or `own
 
 ## Worker Per-Task Directory and `task.json`
 
-The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, pending finish/cancel/result intent, and the last content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory.
+The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, pending Progress/Finish/cancel/Result intent, the outstanding Progress stamp and hash, and confirmed content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory.
 
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. The file-ownership and size rules are owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files).
 

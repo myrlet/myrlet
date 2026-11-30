@@ -13,15 +13,66 @@ Adapters are thin, non-invasive bridges over existing Harness interfaces (prefer
 
 ## Startup Prompt
 
-Worker passes only a **short startup prompt**: minimal Task identification (`taskId` and prompt), the Task directory path, and the concrete `myrlet done <task-id>` command. Harnesses fetch extra Task context via the `myrlet` CLI when needed.
+Every adapter passes the same reporting instructions along with the Task ID, original prompt, absolute Task directory, optional Result path, and concrete `myrlet done <task-id>` command. The Worker expands `<progress-path>` to the absolute `$MYRLET_HOME/worker/tasks/<task-id>/progress.json` and substitutes the registered Task ID in the command. The following is the required content of the Progress portion of the prompt:
+
+```text
+You may report Progress. Write UTF-8 JSON to <progress-path>. After each complete
+write, including an estimate-only update or an empty plan, close the file and run:
+  myrlet progress sync <task-id>
+
+Write one object with a required progress array and optional estimatedRemainingMs.
+Each write replaces the whole report. Include the other steps when one changes.
+Use {"progress":[]} to report an explicitly empty plan. Example:
+{"progress":[{"index":1,"title":"Build","status":"done","startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running"}],"estimatedRemainingMs":8000}
+
+Each step requires index (unique positive integer, stable across reports), title
+(nonblank string), and status: pending (planned), running (in progress), blocked
+(waiting), done (completed), or skipped (will not be performed). Multiple steps
+may be running. Optional detail is a string. Optional startedAtMs, estimatedEndAtMs,
+and endedAtMs are nonnegative integer Unix milliseconds: actual start, estimated
+end, and actual end of that step. Preserve the actual start; actual end must be
+at or after start when both are known. Omit unknown step times.
+
+Supply your own estimate of remaining time for the whole Task, in nonnegative
+integer milliseconds. Revise estimatedRemainingMs when your estimate changes;
+omit it or use null when unknown. Zero is valid. A local sync receipt alone
+does not confirm Hub storage. Send Progress only through the local Worker.
+```
+
+The prompt also gives the [fixed raw file and normalized report limits](configuration.md#fixed-constants). Extra Task context is available through the CLI.
 
 ## Progress and Result Files
 
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. See [Storage — Data Root](storage.md#data-root-myrlet_home).
 
-- **Progress file ownership**: Worker **never** creates, writes, or edits `progress.json`. The Harness optionally writes bounded JSON (`{ "text": "..." }`, unknown fields ignored, max 64 KiB file / 16 KiB text per [Configuration](configuration.md#fixed-constants)); Worker watches changes and relays them via Hub HTTP. Never make an extra LLM call to generate Progress.
+- **Progress file ownership**: The Harness may write `progress.json` as a [step snapshot](#progress-steps). The [startup prompt](#startup-prompt) gives the path, format and sync command. The Worker reads and validates the file before reporting it.
 - **Result file ownership**: Worker **never** creates, writes, or edits `result.md`. The Harness optionally writes one UTF-8 Markdown result (max 64 KiB per [Configuration](configuration.md#fixed-constants)); Worker polls it, classifies the reading, and reconciles the Hub copy by content hash. A missing file is `Absent`; a whitespace-only file is `Empty`; either clears the Hub copy. A symlinked, group/world-accessible, oversized, non-UTF-8, or partially written file is `Unreadable` and **never** clears it. Result sync is independent of Progress and Finish, and never invokes the Harness again.
 - **`done` and end of handling**: The Harness may call `myrlet done <task-id>` as its last command; the signal is optional, repeatable, and idempotent. It tells the local Worker that handling finished and requests Result reconciliation, but never terminates the Harness. Worker-observed end of the Harness process group remains the authority for Finish; if `done` is omitted, end of the process group still triggers the final sync and Finish.
+
+### Progress steps
+
+The Harness writes one complete report to `progress.json` whenever a step or its estimate of remaining Task time changes. It retains the other steps in each write. The `progress` array holds the execution plan. Its sibling `estimatedRemainingMs` holds the Harness’s estimate for the entire Task, in milliseconds as of this report. The Harness can omit the estimate or send `null` when it is unknown. For example:
+
+```json
+{
+  "progress": [
+    {"index": 1, "title": "Build Worker", "status": "done", "startedAtMs": 1000, "endedAtMs": 4000},
+    {"index": 2, "title": "Run tests", "status": "running", "detail": "Checking reconnect", "startedAtMs": 4000, "estimatedEndAtMs": 12000},
+    {"index": 3, "title": "Review results", "status": "pending"}
+  ],
+  "estimatedRemainingMs": 15000
+}
+```
+
+The Worker owns full Progress validation before sync:
+
+- Parse bounded JSON with a required `progress` array. Each step requires a unique positive integer `index`, a nonblank string `title`, and a `status` of `pending`, `running`, `blocked`, `done`, or `skipped`. Optional `detail` is a string. Apply the [file and normalized report limits](configuration.md#fixed-constants).
+- Step times, when supplied, are nonnegative integer Unix milliseconds. If both actual times exist, `endedAtMs` must be at least `startedAtMs`. The optional report-level duration is a nonnegative integer or `null`. Zero is a valid estimate.
+- Reject a partial, missing, malformed, or oversized report without replacing the latest accepted snapshot. A complete report with `"progress": []` is valid, even after a non-empty report. A missing file or `null` array cannot clear progress.
+
+The Harness keeps an index stable across writes and owns each step’s lifecycle. It records actual times when observed, preserves the original start across updates, and may revise a step’s estimated end. Unknown step times are omitted. Several steps may run concurrently. Readers order steps by index. Validation checks each snapshot independently, with no sequential transition rules or inferred step times.
+
+For change detection the Worker compares all known step fields in index order and the Task estimate, treating an omitted estimate as `null`. Formatting, JSON member order, unknown fields and input array order have no effect. A report changing only the estimate is forwarded, including a change from a value to unknown. The explicit [local sync request](worker-protocol.md#progress-sync) triggers reconciliation; periodic polling provides a fallback. A missed notification can be recovered from the latest valid file.
 
 ## Activity Capture
 
@@ -127,4 +178,4 @@ The plain `process` Executor is kept for tests, demos (including the all-in-one 
 
 ## Result, Progress, and Activity Convergence
 
-The claiming Worker is the single writer of Progress, Result, and activity. It serializes reconciliation per Task, rereads current local content on every attempt, compares content hashes so identical Progress/Result values cause no write, and re-uploads an activity item only when its stored form changes. The three streams are independent: updating one leaves the others untouched. The Hub write boundary validates Task ownership, the monotonic `observedAtMs` stamp on Progress and Result, and the ordered `seq` of Activity items, which is the whole conflict story — there is no revision counter, history, multi-writer resolution, content CAS, or distinct missing/clear business state. Activity keeps no history: a `(taskId, seq)` row is replaced in place. The HTTP request/response shapes for these reports live in [Hub API](hub-api.md).
+The claiming Worker is the single writer of Progress, Result, and activity. It serializes reconciliation per Task, rereads current local content on every attempt, compares content hashes so an already confirmed value with no outstanding write causes no new upload, and re-uploads an activity item only when its stored form changes. The three streams are independent: updating one leaves the others untouched. The Hub write boundary validates Task ownership, the monotonic `observedAtMs` stamp on Progress and Result, and the ordered `seq` of Activity items, which is the whole conflict story — there is no revision counter, history, multi-writer resolution, content CAS, or distinct missing/clear business state. Activity keeps no history: a `(taskId, seq)` row is replaced in place. The HTTP request/response shapes for these reports live in [Hub API](hub-api.md).

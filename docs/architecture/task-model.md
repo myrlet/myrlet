@@ -54,7 +54,7 @@ Every Task has one Hub-owned `status` from five values:
 - `dispatched -> finished` (Worker HTTP finish report).
 - Any non-terminal state (`held | queued | dispatched`) `-> cancelled`.
 - `finished` and `cancelled` are terminal. **`cancelled` is never overwritten by a later finish report.**
-- Progress, Result, and activity updates never change Task status. Execution start is derived from the Task's Progress `firstAcceptedAtMs`; if no Progress ever arrives, the Task stays `dispatched` until `finished` or `cancelled`.
+- Progress, Result, and activity updates never change Task status. A pending-only snapshot records that the Harness reported. Step start and end come from the [Harness-authored steps](harness-integration.md#progress-steps). Even when every step is done, the Task stays `dispatched` until Finish or cancellation.
 
 ## Task Definition
 
@@ -77,7 +77,7 @@ Task mutations (submit, edit, cancel, coordination-only finish) accept an `Idemp
 ```json
 {
   "title": "Verify the build",
-  "prompt": "Run the test suite and write a brief summary to the Progress file."
+  "prompt": "Run the test suite and update the test steps in the Progress file."
 }
 ```
 
