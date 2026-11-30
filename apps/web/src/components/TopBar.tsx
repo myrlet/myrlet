@@ -20,6 +20,7 @@ import {
   Network,
   Power,
   Settings,
+  SlidersHorizontal,
   Sun,
 } from "lucide-react";
 
@@ -57,6 +58,8 @@ export interface TopBarProps {
   readonly onChangeSecurityTrust: (
     request: UpdateSecurityTrustRequest,
   ) => Promise<void>;
+  /** Opens the Admin Capabilities settings page. */
+  readonly onOpenCapabilities: () => void;
 }
 
 const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
@@ -106,6 +109,7 @@ export function TopBar(props: TopBarProps) {
     settingsBusy,
     settingsError,
     onChangeSecurityTrust,
+    onOpenCapabilities,
   } = props;
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -142,7 +146,6 @@ export function TopBar(props: TopBarProps) {
   }, [menuOpen]);
 
   const connectionDot = connection === "connected" ? "online" : "offline";
-  const workersDot = onlineWorkerCount > 0 ? "online" : "offline";
 
   return (
     <header className="app-bar">
@@ -200,7 +203,7 @@ export function TopBar(props: TopBarProps) {
           title={`Workers — ${onlineWorkerCount} of ${workerCount} online. Open Workers & Pairing.`}
           onClick={onToggleWorkers}
         >
-          <span className="connection-dot" data-state={workersDot} aria-hidden="true" />
+          <span className="connection-dot" data-state="offline" aria-hidden="true" />
           <span className="app-bar-workers-label">Workers</span>
           <span className="app-bar-workers-count tabular">
             {onlineWorkerCount}/{workerCount}
@@ -268,29 +271,8 @@ export function TopBar(props: TopBarProps) {
                     aria-hidden="true"
                   />
                 </button>
-                <button
-                  type="button"
-                  className="settings-menu-item"
-                  role="menuitemcheckbox"
-                  aria-checked={settings?.requireConfigurationApply ?? false}
-                  disabled={settings === null || settingsBusy}
-                  onClick={() => {
-                    if (settings === null) return;
-                    void onChangeSecurityTrust({
-                      requireConfigurationApply: !settings.requireConfigurationApply,
-                    }).catch(() => undefined);
-                  }}
-                >
-                  <span className="settings-menu-item-label">Require config apply</span>
-                  <span
-                    className="settings-switch"
-                    data-on={settings?.requireConfigurationApply ?? false}
-                    aria-hidden="true"
-                  />
-                </button>
                 <p className="settings-hint">
-                  These apply to the next Pair or inventory report; existing decisions and
-                  pending reports are unchanged.
+                  Applies to the next Pair; approval decisions already made stay as they are.
                 </p>
                 {settingsError ? (
                   <p className="settings-hint settings-hint-error" role="alert">
@@ -298,6 +280,21 @@ export function TopBar(props: TopBarProps) {
                   </p>
                 ) : null}
               </div>
+
+              <div className="settings-divider" role="separator" />
+
+              <button
+                type="button"
+                className="settings-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenCapabilities();
+                }}
+              >
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                <span className="settings-menu-item-label">Capabilities</span>
+              </button>
 
               <div className="settings-divider" role="separator" />
 

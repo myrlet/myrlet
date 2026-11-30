@@ -101,3 +101,70 @@
 .shortcut-row:last-child {
   border-bottom: 0;
 }
+
+/* Capabilities settings dialog */
+.capability-add {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-well);
+}
+
+.capability-add-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.capability-list-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.capability-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.capability-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--bg-surface);
+}
+
+.capability-row + .capability-row {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.capability-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.capability-row-name {
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.capability-row-description {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}

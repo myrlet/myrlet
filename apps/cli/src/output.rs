@@ -3,16 +3,17 @@
 use std::io::{self, Write};
 
 use myrlet_protocol::{
-    DeliveryView, GlobalSnapshot, HubEventEnvelope, LocalReply, RelatedTaskSummary,
-    TaskBundleImportResponse, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeResponse,
+    ActivityItem, ActivityPage, GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressView,
+    RelatedTaskSummary, TaskBundleImportResponse, TaskListResponse, TaskReadResponse, TaskRecord,
+    TaskTreeResponse,
 };
 use serde::Serialize;
 
 mod workers;
 
 pub use workers::{
-    approved, config_applied, enrollment, permission_tier, policy, revoked, rotate, worker_config,
-    worker_detail, worker_list,
+    approved, capability_added, capability_list, capability_removed, enrollment, policy, revoked,
+    rotate, worker_detail, worker_list, worker_updated,
 };
 
 fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {
@@ -51,12 +52,9 @@ fn truncate(text: &str, width: usize) -> String {
     truncated
 }
 
-fn delivery_summary(delivery: &DeliveryView) -> String {
-    if delivery.progress.is_some() {
-        format!("{} +progress", label(&delivery.state))
-    } else {
-        label(&delivery.state)
-    }
+fn progress_summary(progress: &ProgressView) -> String {
+    let text = truncate(&progress.text, 24);
+    format!("progress:{text}")
 }
 
 /// Print one Task read within the credential's visibility.
@@ -91,14 +89,13 @@ fn related_summary<W: Write>(out: &mut W, summary: &RelatedTaskSummary) -> io::R
     writeln!(out, "Task: {}", summary.id)?;
     writeln!(out, "Title: {}", summary.title)?;
     writeln!(out, "Status: {}", label(&summary.status))?;
-    writeln!(out, "Version: {}", summary.version)?;
     writeln!(out, "Parent: {}", optional(summary.parent_task_id.as_ref()))?;
     writeln!(out, "Depth: {}", summary.depth)?;
     writeln!(out, "Dependencies: {}", list(&summary.dependencies))?;
     writeln!(out, "Summary: limited one-hop related-Task view")
 }
 
-/// Print one authoritative Task record.
+/// Print one authoritative Task record, including its claim, run record, and activity count.
 pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord, as_json: bool) -> io::Result<()> {
     if as_json {
         return to_json(out, record);
@@ -106,7 +103,7 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord, as_json: bool) ->
     writeln!(out, "Task: {}", record.id)?;
     writeln!(out, "Title: {}", record.task.title)?;
     writeln!(out, "Status: {}", label(&record.status))?;
-    writeln!(out, "Version: {}", record.version)?;
+    writeln!(out, "Owner: {}", optional(record.owner_worker_id.as_ref()))?;
     writeln!(out, "Root: {}", record.root_task_id)?;
     writeln!(
         out,
@@ -123,40 +120,73 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord, as_json: bool) ->
             writeln!(out, "  {} ({})", blocker.task_id, label(&blocker.status))?;
         }
     }
-    match &record.current_delivery {
-        None => writeln!(out, "Delivery: none")?,
-        Some(delivery) => {
-            writeln!(out, "Delivery: {}", delivery.id)?;
-            writeln!(out, "  State: {}", label(&delivery.state))?;
-            writeln!(out, "  Worker: {}", delivery.worker_id)?;
-            writeln!(out, "  Slot: {}", delivery.slot_id)?;
-            let cancel_state = delivery
-                .cancel_state
-                .as_ref()
-                .map_or_else(|| "none".to_string(), label);
-            writeln!(out, "  CancelState: {cancel_state}")?;
-            if let Some(progress) = &delivery.progress {
-                writeln!(out, "Progress:")?;
-                writeln!(
-                    out,
-                    "  FirstReceivedAtMs: {}",
-                    progress.first_received_at_ms
-                )?;
-                writeln!(out, "  ReceivedAtMs: {}", progress.received_at_ms)?;
-                writeln!(out, "  Text: {}", progress.text)?;
-            }
-        }
-    }
+    write_claim(out, record)?;
     if let Some(result) = &record.result_markdown {
         writeln!(out, "Result:")?;
         if let Some(recorded_at_ms) = record.result_recorded_at_ms {
             writeln!(out, "  RecordedAtMs: {recorded_at_ms}")?;
         }
+        if let Some(sha256) = &record.result_sha256 {
+            writeln!(out, "  Sha256: {sha256}")?;
+        }
         for line in result.lines() {
             writeln!(out, "  {line}")?;
         }
     }
+    if let Some(summary) = &record.harness_summary {
+        writeln!(out, "HarnessSummary: {summary}")?;
+    }
+    writeln!(out, "ActivityCount: {}", record.activity_count)?;
+    if let Some(run) = &record.run {
+        writeln!(out, "Run:")?;
+        writeln!(out, "  ExecutorKind: {}", run.executor_kind.as_str())?;
+        writeln!(out, "  Model: {}", optional(run.model.as_ref()))?;
+        writeln!(out, "  SessionId: {}", optional(run.session_id.as_ref()))?;
+        writeln!(
+            out,
+            "  StartedAtMs: {}",
+            optional(run.started_at_ms.as_ref())
+        )?;
+        writeln!(out, "  EndedAtMs: {}", optional(run.ended_at_ms.as_ref()))?;
+        if let Some(usage) = &run.usage {
+            writeln!(
+                out,
+                "  Usage: input={} output={} cacheRead={} cacheWrite={} reasoning={}",
+                optional(usage.input_tokens.as_ref()),
+                optional(usage.output_tokens.as_ref()),
+                optional(usage.cache_read_tokens.as_ref()),
+                optional(usage.cache_write_tokens.as_ref()),
+                optional(usage.reasoning_tokens.as_ref()),
+            )?;
+        }
+    }
     Ok(())
+}
+
+fn write_claim<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
+    match &record.claimed_worker_id {
+        None => writeln!(out, "Claim: none"),
+        Some(worker_id) => {
+            writeln!(out, "Claim:")?;
+            writeln!(out, "  Worker: {worker_id}")?;
+            writeln!(out, "  Slot: {}", optional(record.slot_id.as_ref()))?;
+            let executor = record
+                .executor_kind
+                .map_or_else(|| "none".to_string(), |kind| kind.as_str().to_string());
+            writeln!(out, "  ExecutorKind: {executor}")?;
+            writeln!(
+                out,
+                "  ClaimedAtMs: {}",
+                optional(record.claimed_at_ms.as_ref())
+            )?;
+            let cancel_state = record
+                .cancel_state
+                .as_ref()
+                .map_or_else(|| "none".to_string(), label);
+            writeln!(out, "  CancelState: {cancel_state}")?;
+            Ok(())
+        }
+    }
 }
 
 /// Print the bounded Task summary page.
@@ -164,25 +194,29 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse, as_json: bool) 
     if as_json {
         return to_json(out, page);
     }
-    writeln!(out, "ID | STATUS | VER | TITLE | DELIVERY")?;
+    writeln!(out, "ID | STATUS | CLAIM | ACTIVITY | TITLE")?;
     for task in &page.tasks {
-        let delivery = task
-            .current_delivery
+        let claim = task
+            .claimed_worker_id
             .as_ref()
-            .map_or_else(|| "-".to_string(), delivery_summary);
+            .map_or_else(|| "-".to_string(), |worker_id| worker_id.to_string());
         let blocked = if task.blocked_by.is_empty() {
             String::new()
         } else {
             format!(" blocked:{}", task.blocked_by.len())
         };
+        let progress = task.progress.as_ref().map_or_else(String::new, |progress| {
+            format!(" +{}", progress_summary(progress))
+        });
         writeln!(
             out,
-            "{:<36} {:<10} {:>4}  {:<24} {}{}",
+            "{:<36} {:<10} {:<20} {:>8}  {:<24}{}{}",
             task.id,
             label(&task.status),
-            task.version,
+            claim,
+            task.activity_count,
             truncate(&task.title, 24),
-            delivery,
+            progress,
             blocked
         )?;
     }
@@ -203,10 +237,9 @@ pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse, as_json: bool) 
         let indent = "  ".repeat(task.depth.saturating_sub(1) as usize);
         writeln!(
             out,
-            "{indent}{}  {}  v{}  {}",
+            "{indent}{}  {}  {}",
             task.id,
             label(&task.status),
-            task.version,
             task.task.title
         )?;
     }
@@ -248,13 +281,56 @@ pub fn bundle_import<W: Write>(
     Ok(())
 }
 
+/// Print one page of a Task's Activity timeline, ordered by `seq`.
+pub fn task_activity<W: Write>(out: &mut W, page: &ActivityPage, as_json: bool) -> io::Result<()> {
+    if as_json {
+        return to_json(out, page);
+    }
+    writeln!(out, "Task: {}", page.task_id)?;
+    for item in &page.items {
+        activity_item(out, item)?;
+    }
+    match page.next_seq {
+        Some(next) => writeln!(out, "nextSeq: {next} (truncated: {})", page.truncated),
+        None => writeln!(out, "truncated: {}", page.truncated),
+    }
+}
+
+fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
+    let kind = label(&item.kind);
+    match &item.kind {
+        myrlet_protocol::ActivityKind::ToolCall => {
+            let status = item
+                .status
+                .as_ref()
+                .map_or_else(|| "unknown".to_string(), label);
+            let error = item.is_error.unwrap_or(false);
+            writeln!(
+                out,
+                "  [{}] {} {} status={status} error={error}",
+                item.seq,
+                kind,
+                optional(item.name.as_ref())
+            )?;
+        }
+        _ => writeln!(
+            out,
+            "  [{}] {} {}",
+            item.seq,
+            kind,
+            item.text.as_deref().unwrap_or_default()
+        )?,
+    }
+    Ok(())
+}
+
 /// Print the result of one execution-local command.
 pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply, as_json: bool) -> io::Result<()> {
     if as_json {
         return to_json(out, reply);
     }
     writeln!(out, "Operation: {}", reply.operation)?;
-    writeln!(out, "Delivery: {}", reply.delivery_id)?;
+    writeln!(out, "Task: {}", reply.task_id)?;
     writeln!(out, "LocalReceipt: {}", reply.local_receipt)?;
     if let Some(confirmed) = reply.hub_confirmed {
         writeln!(out, "HubConfirmed: {confirmed}")?;

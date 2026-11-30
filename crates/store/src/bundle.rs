@@ -1,17 +1,24 @@
-//! Atomic Task Bundle import: up to 100 `held` Tasks in one SQLite transaction.
+//! Atomic Task Bundle import: up to 100 Tasks in one SQLite transaction.
+//!
+//! Each Task is authorized with the same readiness rules and owned by the importer. A
+//! bundle imported under an existing parent requires authority on that parent.
 
 use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::Connection;
 
-use myrlet_protocol::{TaskBundleImportRequest, TaskBundleImportResponse, TaskId, TaskStatus};
+use myrlet_protocol::{
+    TaskBundleImportRequest, TaskBundleImportResponse, TaskId, TaskStatus, WorkerId,
+};
 
+use crate::capability::validate_required_capabilities;
 use crate::error::StoreError;
 use crate::events::insert_event;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency};
+use crate::task_row::load_task;
 use crate::tasks::{
-    build_record, generate_task_id, insert_task, load_task, status_str, EVENT_TASK_CREATED,
-    EVENT_TASK_QUEUED, MAX_TREE_DEPTH,
+    build_record, generate_task_id, insert_task, recompute_readiness, require_authority,
+    status_str, NewTask, EVENT_TASK_CREATED, EVENT_TASK_QUEUED, MAX_TREE_DEPTH,
 };
 use crate::BundleOutcome;
 
@@ -22,6 +29,7 @@ pub fn import_bundle(
     conn: &mut Connection,
     idempotency_key: &str,
     request: &TaskBundleImportRequest,
+    owner_worker_id: Option<&WorkerId>,
     now_ms: i64,
 ) -> Result<BundleOutcome, StoreError> {
     request
@@ -87,6 +95,8 @@ pub fn import_bundle(
                         }
                     }
                     None => {
+                        // Importing under an existing Task requires authority on it.
+                        require_authority(&tx, parent_id, owner_worker_id)?;
                         let parent = load_task(&tx, parent_id)?;
                         raw_depths[index] = Some(parent.depth + 1);
                         raw_roots[index] = Some(parent.root_task_id);
@@ -98,6 +108,12 @@ pub fn import_bundle(
         if !progressed || raw_depths.iter().all(Option::is_some) {
             break;
         }
+    }
+
+    // Every Task must resolve its own stored position, listed capabilities, and source.
+    for def in &resolved {
+        crate::tasks::validate_source_task(&tx, def)?;
+        validate_required_capabilities(&tx, def)?;
     }
 
     let mut placement = Vec::with_capacity(ids.len());
@@ -133,11 +149,14 @@ pub fn import_bundle(
         let (depth, root) = &placement[index];
         insert_task(
             &tx,
-            id,
+            &NewTask {
+                id,
+                root_task_id: root,
+                depth: *depth,
+                owner_worker_id,
+                status: TaskStatus::Held,
+            },
             &resolved[index],
-            root,
-            *depth,
-            TaskStatus::Held,
             now_ms,
         )?;
     }
@@ -145,7 +164,7 @@ pub fn import_bundle(
     let mut events = Vec::with_capacity(ids.len());
     let mut eligible_task_ids = Vec::new();
     for id in &ids {
-        let row = crate::tasks::recompute_readiness(&tx, &load_task(&tx, id)?, now_ms)?;
+        let row = recompute_readiness(&tx, &load_task(&tx, id)?, now_ms)?;
         if row.status == TaskStatus::Queued {
             eligible_task_ids.push(id.clone());
         }
@@ -156,8 +175,8 @@ pub fn import_bundle(
                 "taskId": id.as_str(),
                 "parentTaskId": row.parent_task_id.as_ref().map(TaskId::as_str),
                 "rootTaskId": row.root_task_id.as_str(),
+                "ownerWorkerId": owner_worker_id.map(WorkerId::as_str),
                 "status": status_str(row.status),
-                "version": 1,
             }),
             now_ms,
         )?);
@@ -168,7 +187,6 @@ pub fn import_bundle(
                 &serde_json::json!({
                     "taskId": id.as_str(),
                     "status": status_str(TaskStatus::Queued),
-                    "version": row.version,
                 }),
                 now_ms,
             )?);

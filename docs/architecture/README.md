@@ -5,7 +5,7 @@ Myrlet is a self-hosted, single-Hub, cross-host Task Broker connecting Humans, O
 
 > **Core boundary:** Hub owns Task and Worker facts. Owner Agents make decisions.
 > Harnesses own execution semantics and their own installation, config, credentials, Sessions, and Workspaces.
-> Workers start Harnesses through thin adapters in a private per-Task directory, watch one local Progress file and one Result file, relay the Harness's own structured stdout, and report when handling ends.
+> Workers start Harnesses through thin adapters in a private per-Task directory, watch one local Progress file and one Result file, parse the Harness's own structured stdout into an activity timeline and one run record, and report when handling ends.
 > Harnesses use the documented `myrlet` CLI for any Myrlet operations; they never connect to Worker WSS or Hub internals.
 > Myrlet is not a Planner, Workflow/DAG Engine, Agent Harness, Result Verifier, Approval Engine, Sandbox, or LLM Gateway.
 
@@ -26,7 +26,7 @@ Pre-release formats carry **no backward-compatibility obligation**. Change canon
 | [Authorization and Worker trust](authorization.md) | Principals and three permission tiers, Task ownership and per-Task authority, Task read visibility, Worker/Agent observability, pairing and credentials, Worker approval, the capability list |
 | [Security](security.md) | Mandatory WSS TLS verification, filesystem permission and path safety, untrusted-input handling, secrets, explicit no-sandbox Harness boundary |
 | [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the 9-frame matrix, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, control socket and shutdown |
-| [Harness integration](harness-integration.md) | Non-invasive adapter principles, the 2-method adapter contract, executors, startup prompt, Progress file, Result file, `done`, activity capture, reporting convergence |
+| [Harness integration](harness-integration.md) | Non-invasive adapter principles, the 2-method adapter contract, executors, the single unrestricted launch mode, startup prompt, Progress file, Result file, `done`, the activity timeline and run record, reporting convergence |
 | [Hub API](hub-api.md) | HTTP/SSE wire contract: conventions, route tables, request/response DTO shapes, error codes, SSE mechanics, event kinds, Global Snapshot shape, ingress bounds and shutdown behavior |
 | [Storage](storage.md) | `MYRLET_HOME` layout, single-instance locks, Hub SQLite concurrency model and tables, Worker per-Task directory and `task.json` contents |
 | [Configuration](configuration.md) | `hub.yaml` keys, `worker.yaml` shape, environment variables, fixed constants, and overridable defaults |
@@ -56,9 +56,9 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Restart recovery | [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery) |
 | Scheduling-change reload | [Worker protocol — Scheduling-change reload](worker-protocol.md#scheduling-change-reload) |
 | Local control socket and Worker shutdown | [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown) |
-| Adapter contract, executors, startup prompt | [Harness integration](harness-integration.md) |
+| Adapter contract, executors, launch mode, startup prompt | [Harness integration](harness-integration.md) |
 | Progress file, Result file, `done`, end detection | [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files) |
-| Activity capture (Tool Calls, Summary, upload) | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
+| Activity capture (timeline, run record, upload) | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
 | Result, Progress, and activity convergence | [Harness integration — Convergence](harness-integration.md#result-progress-and-activity-convergence) |
 | HTTP conventions, error body, route tables, DTO shapes | [Hub API](hub-api.md) |
 | SSE mechanics, event kinds, retention behavior | [Hub API — Event log and SSE](hub-api.md#event-log-and-sse) |
@@ -96,13 +96,15 @@ Harness Session, Thread, and Workspace identifiers are **Harness-private** and a
 - **Worker** — one enrolled machine with a stable `workerId`; every Agent and Harness inside it shares that Worker's identity and tier. Its optional display `name` and its `roles` are Hub-stored attributes set by Admin (display and soft `preferredRole` matching only), never part of `worker.yaml`.
 - **Slot** — one of a Worker's `slot-1`…`slot-N` execution/concurrency units, where N is the Worker's `slots` count; not a separate Worker or OS sandbox.
 - **Executor** — one of the Worker's ordered, configured Harness adapters, identified by kind (`claude`, `codex`, `pi`, `process`); the first configured kind is the default.
-- **Harness** — the external execution runtime (Claude Code, Codex, Pi, or a plain Process) that owns its own installation, config, credentials, Sessions, and Workspaces.
+- **Harness** — the external execution runtime (Claude Code, Codex, or Pi) that owns its own installation, config, credentials, Sessions, and Workspaces. The plain Process executor is not a supported production Harness: it captures no Activity and has no session.
 - **Owner** — the stored owner recorded on a Task as `ownerWorkerId`; it confers authority only while it is an unrevoked, owner-tier effective owner, and authority inherits from an effectively owned Task down to its subtree. `ownerWorkerId` is a Hub-generated field.
 - **Claim** — the committed assignment of one `queued` Task to one Worker and Slot, recorded on the Task when it moves to `dispatched`.
 - **Capability** — an Admin-listed name for an environment constraint a Harness cannot remove by itself (container/VM support, hardware, network reachability, host access, or a platform such as `xcode`); a Task may require one and a Worker may report it. Owned by [Authorization — Capability list](authorization.md#capability-list).
 - **Progress** — an optional bounded latest-value JSON status written by the Harness; its first accepted report is execution-start evidence.
 - **Result** — an optional latest-value Markdown text written by the Harness and reconciled to the Hub by the claiming Worker.
-- **Activity / Tool Call / harnessSummary** — best-effort capture of the Harness's own structured stdout: individual Tool Calls plus the final Summary, uploaded as `harnessSummary`.
+- **Activity** — the ordered timeline of what a Harness did, parsed from its own structured stdout: `seq 0` is the exact startup prompt, followed by `message` and `toolCall` items up to `activityCount`, uploaded by `(taskId, seq)`.
+- **Run record** — one per Task: `executorKind`, the `model` the Harness emitted (`null` when absent), an observational `sessionId`, the Harness process's `startedAtMs` / `endedAtMs` on the Worker clock, and normalized token `usage`.
+- **harnessSummary** — the last assistant text captured from Harness output; it is never a Result and never a verdict.
 - **executionRef** — a Worker-local handle to one submitted Harness process, encoding the boot ID, process-group ID, and group-leader start time.
 
 ## V1 Core Invariants
@@ -113,12 +115,12 @@ Harness Session, Thread, and Workspace identifiers are **Harness-private** and a
 4. **Progress is start evidence and latest-value only**: A Harness optionally writes one bounded local JSON Progress file; Worker relays it to Hub over HTTP. First accepted Progress is execution-start evidence. Progress is optional, latest-value only, never changes Task status, and carries no Result, Artifact, Plan, or Step model.
 5. **Finish means handling ended**: Worker reports `finished` over Hub HTTP when its local handling ends (even if no Progress was written). `cancelled` is never overwritten by a later finish report.
 6. **Result is one optional latest Markdown text, owned by the claiming Worker**: A Harness may write one bounded Markdown file; the claiming Worker is its only writer and reconciles the Hub copy with the current content. The Hub keeps the latest value plus its SHA-256 and stores no revision, history, or content CAS. A confirmed absent or empty file clears the copy; an unreadable one never does. Result sync is independent of Progress and Finish, survives restarts, and carries no artifact, file, or verdict model.
-7. **Non-invasive Harness integration**: Myrlet never modifies, forks, injects hooks/plugins/MCP servers into, or sandboxes a Harness, and never makes an extra LLM call to produce Progress, a Result, or activity. It reads only the Harness's own structured stdout for best-effort Tool Call and Summary capture.
+7. **Non-invasive Harness integration**: Myrlet never modifies, forks, injects hooks/plugins/MCP servers into, or sandboxes a Harness, and never makes an extra LLM call to produce Progress, a Result, or activity. It reads only the Harness's own structured stdout for best-effort Activity and Summary capture. Because it launches Harnesses in one unrestricted mode, a Worker MUST run in an isolated VM or container.
 8. **Capacity is the Slot count**: A Worker's concurrency is exactly its configured `slots` count, and one Slot runs one Task; there is no separate advisory capacity. Nothing reserves a Slot before a claim. The Hub only checks that a claim's `slotId` is within `slot-1`…`slot-N`; which Slots are busy is the Worker's local state.
 9. **Idempotent handoff, no silent retries**: Worker durably registers `taskId` before invoking an adapter; replay never double-submits. A Task is claimed at most once; a business retry creates a new `held` Task linked by `sourceTaskId` and submits it explicitly.
 10. **Uncertainty stays visible**: Disconnects, timeouts, and missing reports never prove process termination and never synthesize terminal outcomes.
 11. **Model-free control plane**: Hub, Worker, CLI, and core App require no LLM.
-12. **Three-tier authorization, ownership, and current-connection control**: Hub authenticates the Admin principal or a Worker principal whose server-controlled tier is `worker` or `owner`. Worker reads are limited to Tasks claimed by that Worker and one-hop related-task summaries. Owner has global Task reads and Worker/Agent observability; Task writes require authority on the Task, held by the Task's effective owner or an effective owner of one of its ancestors. Admin owns Worker and system administration. All authorization is enforced server-side. Worker-originated claims and execution reports remain bound to the actual Worker credential; Admin cannot impersonate a Worker. Control-plane mutations retain constant-time SHA-256 bearer verification, `Idempotency-Key`, one in-memory current WSS connection per Worker with its `connectionId` token required on every Worker HTTP write, monotonic `observedAtMs` / `seq` stamps on Progress, Result, and activity, single-writer precondition checks, and the unique claim.
+12. **Three-tier authorization, ownership, and current-connection control**: Hub authenticates the Admin principal or a Worker principal whose server-controlled tier is `worker` or `owner`. Worker reads are limited to Tasks claimed by that Worker and one-hop related-task summaries. Owner has global Task reads and Worker/Agent observability; Task writes require authority on the Task, held by the Task's effective owner or an effective owner of one of its ancestors. Admin owns Worker and system administration. All authorization is enforced server-side. Worker-originated claims and execution reports remain bound to the actual Worker credential; Admin cannot impersonate a Worker. Control-plane mutations retain constant-time SHA-256 bearer verification, `Idempotency-Key`, one in-memory current WSS connection per Worker with its `connectionId` token required on every Worker HTTP write, monotonic `observedAtMs` stamps on Progress and Result, `seq`-ordered Activity upserts, single-writer precondition checks, and the unique claim.
 13. **One process per data root**: Hub and Worker each hold an exclusive, non-blocking OS file lock (`hub/hub.lock`, `worker/worker.lock`) for the process lifetime. A second process on the same `MYRLET_HOME` fails to start instead of sharing or corrupting state.
 14. **Code is a liability**: Keep the smallest responsibility, schema, and state space that satisfies these invariants.
 

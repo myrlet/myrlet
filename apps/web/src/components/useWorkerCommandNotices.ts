@@ -11,7 +11,7 @@ import { useCallback, useState } from "react";
 
 import { HubApiError } from "../api/client";
 import type { UpdateSecurityTrustRequest } from "../api/types";
-import type { RotateWorkerResponse } from "../api/types";
+import type { RotateWorkerResponse, WorkerRecord, WorkerUpdateRequest } from "../api/types";
 
 /** One Hub failure as short operator-facing text. */
 export function describeHubError(error: unknown): string {
@@ -29,7 +29,10 @@ interface WorkerCommandSource {
   readonly rotateWorker: (workerId: string) => Promise<RotateWorkerResponse>;
   readonly revokeWorker: (workerId: string) => Promise<void>;
   readonly approveWorker: (workerId: string) => Promise<void>;
-  readonly applyWorkerConfig: (workerId: string, revision: number) => Promise<void>;
+  readonly updateWorker: (
+    workerId: string,
+    request: WorkerUpdateRequest,
+  ) => Promise<WorkerRecord>;
   readonly updateSecurityTrust: (
     request: UpdateSecurityTrustRequest,
   ) => Promise<unknown>;
@@ -71,12 +74,13 @@ export function useWorkerCommandNotices(
     [hub.approveWorker, notify],
   );
 
-  const applyWorkerConfig = useCallback(
-    async (workerId: string, revision: number): Promise<void> => {
-      await hub.applyWorkerConfig(workerId, revision);
-      notify(`Applied revision ${revision}`);
+  const updateWorker = useCallback(
+    async (workerId: string, request: WorkerUpdateRequest): Promise<WorkerRecord> => {
+      const stored = await hub.updateWorker(workerId, request);
+      notify("Worker attributes saved");
+      return stored;
     },
-    [hub.applyWorkerConfig, notify],
+    [hub.updateWorker, notify],
   );
 
   const changeSecurityTrust = useCallback(
@@ -100,7 +104,7 @@ export function useWorkerCommandNotices(
     rotateWorker,
     revokeWorker,
     approveWorker,
-    applyWorkerConfig,
+    updateWorker,
     changeSecurityTrust,
     settingsBusy,
     settingsError,

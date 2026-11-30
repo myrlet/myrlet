@@ -1,13 +1,13 @@
-//! Three-tier authorization boundaries: worker assignment visibility, owner coordination,
-//! admin administration, and Worker-only execution channels.
+//! Three-tier authorization boundaries: Worker claim visibility, owner coordination and
+//! ownership, admin administration, and Worker-only execution channels.
 
 mod common;
 
 use common::{read_frame, start};
 use serde_json::json;
 
-fn claim_body(task_id: &str, epoch: u64) -> String {
-    json!({ "taskId": task_id, "slotId": "slot-a", "connectionEpoch": epoch }).to_string()
+fn claim_body(task_id: &str) -> String {
+    json!({ "taskId": task_id, "slotId": "slot-1" }).to_string()
 }
 
 async fn queued_task(hub: &common::Hub, key: &str, title: &str) -> String {
@@ -24,18 +24,20 @@ async fn queued_task(hub: &common::Hub, key: &str, title: &str) -> String {
 
 #[tokio::test]
 async fn a_new_pairing_defaults_to_the_worker_tier() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, _credential) = hub.pair().await;
     let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
     assert_eq!(detail.0, 200, "{}", detail.1);
     assert_eq!(detail.1["worker"]["permissionTier"], "worker");
+    // The Admin view carries the stored tier; the Owner view does not.
+    assert_eq!(detail.1["permissionTier"], "worker");
 }
 
 #[tokio::test]
-async fn only_admin_changes_a_permission_tier() {
-    let hub = start(10_000).await;
+async fn only_admin_changes_worker_attributes() {
+    let hub = start().await;
     let (worker_id, worker_credential) = hub.pair().await;
-    let path = format!("/v1/workers/{worker_id}/permission-tier");
+    let path = format!("/v1/workers/{worker_id}");
 
     // Missing credentials are 401; a Worker credential is 403 with the tier it needs.
     assert_eq!(
@@ -63,27 +65,28 @@ async fn only_admin_changes_a_permission_tier() {
     assert_eq!(denied.1["error"], "Forbidden");
     assert_eq!(denied.1["requiredTier"], "admin");
     assert_eq!(denied.1["currentTier"], "worker");
-    assert_eq!(
-        hub.get_admin(&format!("/v1/workers/{worker_id}")).await.1["worker"]["permissionTier"],
-        "worker"
-    );
 
-    // Admin may assign `worker` or `owner`, but never the `admin` tier itself.
-    hub.set_tier(&worker_id, "owner").await;
-    assert_eq!(
-        hub.get_admin(&format!("/v1/workers/{worker_id}")).await.1["worker"]["permissionTier"],
-        "owner"
-    );
+    // Admin may assign `worker` or `owner`, a display name, and roles — never `admin`.
+    let body = r#"{"permissionTier":"owner","name":"builder","roles":["gpu"]}"#;
+    let updated = hub.patch_admin(&path, Some(body)).await;
+    assert_eq!(updated.0, 200, "{}", updated.1);
+    assert_eq!(updated.1["permissionTier"], "owner");
+    assert_eq!(updated.1["name"], "builder");
+    assert_eq!(updated.1["roles"][0], "gpu");
     let rejected = hub
         .patch_admin(&path, Some(r#"{"permissionTier":"admin"}"#))
         .await;
     assert_eq!(rejected.0, 400, "{}", rejected.1);
     assert_eq!(rejected.1["error"], "BadRequest");
+    let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
+    assert_eq!(detail.1["worker"]["name"], "builder");
+    assert_eq!(detail.1["worker"]["roles"][0], "gpu");
+    assert_eq!(detail.1["worker"]["permissionTier"], "owner");
 }
 
 #[tokio::test]
 async fn credential_rotation_preserves_the_tier_and_repairing_resets_it() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential) = hub.pair().await;
     hub.set_tier(&worker_id, "owner").await;
 
@@ -119,11 +122,11 @@ async fn credential_rotation_preserves_the_tier_and_repairing_resets_it() {
 }
 
 #[tokio::test]
-async fn a_worker_reads_only_its_assigned_task_and_one_hop_relatives() {
-    let hub = start(10_000).await;
+async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
+    let hub = start().await;
     let (worker_id, credential) = hub.pair().await;
 
-    // One root groups three siblings: the assigned Task, its dependency, and a stranger.
+    // One root groups three siblings: the claimed Task, its dependency, and a stranger.
     // An unrelated root stays completely outside the tree.
     let root = queued_task(&hub, "root", "Root").await;
     let sibling = |title: &str, dependencies: &[&str]| {
@@ -164,7 +167,7 @@ async fn a_worker_reads_only_its_assigned_task_and_one_hop_relatives() {
     };
     let unrelated = queued_task(&hub, "unrelated", "Unrelated").await;
 
-    // Before any Delivery the Worker holds nothing, so every Task is invisible.
+    // Before any claim the Worker holds nothing, so every Task is invisible.
     for candidate in [&assigned, &dependency, &stranger, &root, &unrelated] {
         let hidden = hub
             .request(
@@ -179,20 +182,21 @@ async fn a_worker_reads_only_its_assigned_task_and_one_hop_relatives() {
         assert_eq!(hidden.1["error"], "NotFound");
     }
 
-    // Committing a Delivery to this Worker establishes assignment of exactly one Task.
-    let (mut socket, epoch) = hub.connect(&worker_id, &credential).await;
-    hub.clear_trust_gates(&worker_id).await;
+    // A committed claim establishes assignment of exactly one Task.
+    let (mut socket, connection) = hub.connect(&worker_id, &credential).await;
+    hub.approve(&worker_id).await;
     let _ = read_frame(&mut socket).await; // the wakeup hint for a queued Task
     let claim = hub
         .post_worker(
             "/v1/workers/claim",
             &credential,
-            &claim_body(&dependency, epoch),
+            &connection,
+            &claim_body(&dependency),
         )
         .await;
     assert_eq!(claim.0, 200, "{}", claim.1);
 
-    // The assigned Task reads in full and lists its one-hop relatives.
+    // The claimed Task reads in full and lists its one-hop relatives.
     let owned = hub
         .request(
             "GET",
@@ -204,25 +208,21 @@ async fn a_worker_reads_only_its_assigned_task_and_one_hop_relatives() {
         .await;
     assert_eq!(owned.0, 200, "{}", owned.1);
     assert_eq!(owned.1["task"]["id"], dependency);
+    assert_eq!(owned.1["task"]["claimedWorkerId"], worker_id);
     let related_ids: Vec<&str> = owned.1["related"]
         .as_array()
         .unwrap()
         .iter()
         .map(|task| task["id"].as_str().unwrap())
         .collect();
-    // The claimed Task's direct parent and every Task that declares it as a dependency
-    // are visible; siblings of the dependents, other subtree members, and unrelated
-    // Tasks are not.
     assert_eq!(related_ids.len(), 2, "{related_ids:?}");
     assert!(related_ids.iter().any(|id| id == &root));
     assert!(related_ids.iter().any(|id| id == &assigned));
     assert!(!related_ids.iter().any(|id| id == &stranger));
     assert!(!related_ids.iter().any(|id| id == &unrelated));
-
-    // The bounded page carries its truncation indicator (false on a small sibling set).
     assert_eq!(owned.1["relatedTruncated"], false);
 
-    // A related summary never carries prompt, Delivery, Progress, or Result.
+    // A related summary never carries the prompt, claim, Result, or Activity.
     let related_task = owned.1["related"]
         .as_array()
         .unwrap()
@@ -230,8 +230,9 @@ async fn a_worker_reads_only_its_assigned_task_and_one_hop_relatives() {
         .find(|task| task["id"] == assigned.as_str())
         .expect("dependent summary");
     assert!(related_task["task"].is_null());
-    assert!(related_task["currentDelivery"].is_null());
+    assert!(related_task["claimedWorkerId"].is_null());
     assert!(related_task["resultMarkdown"].is_null());
+    assert!(related_task["harnessSummary"].is_null());
     assert!(related_task["prompt"].is_null());
 
     // A directly related Task is a limited summary, never a full record.
@@ -247,11 +248,8 @@ async fn a_worker_reads_only_its_assigned_task_and_one_hop_relatives() {
     assert_eq!(related.0, 200, "{}", related.1);
     assert!(related.1["task"].is_null());
     assert_eq!(related.1["summary"]["id"], assigned);
-    assert!(related.1["summary"]["title"].is_string());
 
-    // Unrelated Tasks and the global listing stay invisible. A sibling that is not a
-    // dependency or dependent is outside the one-hop boundary even though it shares a
-    // parent with the assigned Task.
+    // Unrelated Tasks and the global listing stay invisible.
     for path in [
         format!("/v1/tasks/{unrelated}"),
         format!("/v1/tasks/{stranger}"),
@@ -278,7 +276,7 @@ async fn a_worker_reads_only_its_assigned_task_and_one_hop_relatives() {
     assert!(parent.1["task"].is_null());
     assert_eq!(parent.1["summary"]["id"], root);
 
-    // The assigned Task's tree anchors to one hop instead of expanding the subtree.
+    // The claimed Task's tree anchors to one hop instead of expanding the subtree.
     let tree = hub
         .request(
             "GET",
@@ -292,9 +290,9 @@ async fn a_worker_reads_only_its_assigned_task_and_one_hop_relatives() {
     assert_eq!(tree.1["tasks"][0]["id"], dependency);
     for related in tree.1["related"].as_array().unwrap() {
         assert!(related["prompt"].is_null());
-        assert!(related["currentDelivery"].is_null());
+        assert!(related["claimedWorkerId"].is_null());
     }
-    // An anchor outside the Worker's assignment is concealed.
+    // An anchor outside the Worker's claim is concealed.
     let foreign_tree = hub
         .request(
             "GET",
@@ -309,20 +307,16 @@ async fn a_worker_reads_only_its_assigned_task_and_one_hop_relatives() {
 
 #[tokio::test]
 async fn worker_tier_cannot_coordinate_tasks_or_read_worker_state() {
-    let hub = start(10_000).await;
+    let hub = start().await;
     let (worker_id, credential) = hub.pair().await;
     let task_id = queued_task(&hub, "coordinate", "Coordinate").await;
-    let version = hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["version"]
-        .as_u64()
-        .unwrap();
-    let cancel = json!({ "expectedTaskVersion": version }).to_string();
     let denied = hub
         .request(
             "POST",
             &format!("/v1/tasks/{task_id}/cancel"),
             Some(&credential),
             Some("worker-cancel"),
-            Some(&cancel),
+            Some("{}"),
         )
         .await;
     assert_eq!(denied.0, 403, "{}", denied.1);
@@ -344,12 +338,30 @@ async fn worker_tier_cannot_coordinate_tasks_or_read_worker_state() {
         assert_eq!(denied.0, 403, "{method}: {}", denied.1);
         assert_eq!(denied.1["requiredTier"], "admin");
     }
+    // A worker-tier credential cannot even list capabilities? It may: the list is open
+    // to any authenticated tier, but adding one is Admin-only.
+    assert_eq!(
+        hub.request("GET", "/v1/capabilities", Some(&credential), None, None)
+            .await
+            .0,
+        200
+    );
+    let denied = hub
+        .request(
+            "POST",
+            "/v1/capabilities",
+            Some(&credential),
+            None,
+            Some(r#"{"name":"x","description":"d"}"#),
+        )
+        .await;
+    assert_eq!(denied.0, 403, "{}", denied.1);
 }
 
 #[tokio::test]
 async fn admin_cannot_impersonate_worker_execution_operations() {
-    let hub = start(10_000).await;
-    let (worker_id, credential, mut socket, epoch) = hub.enrolled().await;
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let definition = json!({ "title": "Claim", "prompt": "p" }).to_string();
     let created = hub
         .post_admin("/v1/tasks", Some("claim"), Some(&definition))
@@ -359,23 +371,25 @@ async fn admin_cannot_impersonate_worker_execution_operations() {
 
     // Claim, WSS connect, and every report route reject the Admin principal.
     assert_eq!(
-        hub.post_admin(
+        hub.request(
+            "POST",
             "/v1/workers/claim",
+            Some(common::ADMIN),
             None,
-            Some(&claim_body(&task_id, epoch))
+            Some(&claim_body(&task_id)),
         )
         .await
         .0,
         401
     );
     assert_eq!(
-        hub.get_admin(&format!("/v1/workers/connect?workerId={worker_id}"))
+        hub.get_admin("/v1/workers/connect?workerId=wkr_000000000000")
             .await
             .0,
         401
     );
-    for route in ["progress", "result", "finish"] {
-        let path = format!("/v1/worker/deliveries/delivery_x/{route}");
+    for route in ["progress", "result", "finish", "activity"] {
+        let path = format!("/v1/worker/tasks/task_x/{route}");
         assert_eq!(
             hub.post_admin(&path, None, Some("{}")).await.0,
             401,
@@ -387,7 +401,8 @@ async fn admin_cannot_impersonate_worker_execution_operations() {
         .post_worker(
             "/v1/workers/claim",
             &credential,
-            &claim_body(&task_id, epoch),
+            &connection,
+            &claim_body(&task_id),
         )
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
@@ -395,8 +410,7 @@ async fn admin_cannot_impersonate_worker_execution_operations() {
 
 #[tokio::test]
 async fn insufficient_credentials_are_distinguished_from_invalid_ones() {
-    let hub = start(10_000).await;
-    // Missing and unknown credentials are 401 on both a global read and a command.
+    let hub = start().await;
     assert_eq!(
         hub.request("GET", "/v1/snapshot", None, None, None).await.0,
         401

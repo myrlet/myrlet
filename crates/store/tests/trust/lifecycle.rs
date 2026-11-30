@@ -1,120 +1,91 @@
-//! Delivery lifecycle: a committed claim survives a later configuration change, reports
-//! and applies serialize without regressing the applied revision.
+//! A committed claim survives a later reconnect and inventory change: the Slot, Executor
+//! kind, and reporting path stay those the Task was claimed with.
 
 use std::collections::HashMap;
 
 use myrlet_protocol::{ProgressReportRequest, ResultReportRequest};
-use myrlet_store::{HubStore, StoreError};
+use myrlet_store::HubStore;
 
-use super::helpers::{approve_and_apply, claim, connect, definition, inventory, pair, worker, T0};
+use super::helpers::{
+    approve, claim, connect, definition, inventory, list_capability, pair, worker, T0,
+};
 
-#[tokio::test]
-async fn an_in_flight_claim_survives_a_later_config_change() {
-    let store = HubStore::open_in_memory().unwrap();
-    pair(&store).await;
-    let epoch = connect(&store, inventory(1, "shell", "exec-a")).await;
-    approve_and_apply(&store).await;
-
-    // The Worker claims, then immediately reports a scheduling change before the Admin
-    // applies it. The committed Delivery keeps its Slot, Executor, and reporting path.
-    let (first, _, _) = store
-        .create_task("committed".into(), definition("shell"), T0)
-        .await
-        .unwrap();
-    let (committed, _) = store
-        .claim_task(worker(), claim(first.id.as_str(), epoch), T0)
-        .await
-        .unwrap();
-    store
-        .update_worker_inventory(worker(), epoch, inventory(2, "gpu", "exec-b"), T0)
-        .await
-        .unwrap();
-
-    let progress: ProgressReportRequest = serde_json::from_value(serde_json::json!({
-        "epoch": epoch, "observedAtMs": 1, "text": "still reporting"
-    }))
-    .unwrap();
-    let receipt = store
-        .record_progress(worker(), committed.delivery.id.clone(), progress, T0)
-        .await
+fn progress(observed_at_ms: i64, text: &str) -> ProgressReportRequest {
+    serde_json::from_value(serde_json::json!({ "observedAtMs": observed_at_ms, "text": text }))
         .unwrap()
-        .0;
-    assert!(!receipt.duplicate);
-    let result: ResultReportRequest = serde_json::from_value(serde_json::json!({
-        "epoch": epoch, "text": "# Findings"
-    }))
-    .unwrap();
-    store
-        .record_result(worker(), committed.delivery.id.clone(), result, T0)
-        .await
-        .unwrap();
+}
 
-    // Applying the new revision does not disturb the committed Delivery either.
-    store.apply_worker_config(worker(), 2, T0).await.unwrap();
-    let view = store
-        .get_task(first.id)
-        .await
+fn result(observed_at_ms: i64, text: &str) -> ResultReportRequest {
+    serde_json::from_value(serde_json::json!({ "observedAtMs": observed_at_ms, "text": text }))
         .unwrap()
-        .current_delivery
-        .unwrap();
-    assert_eq!(view.id, committed.delivery.id);
-    assert_eq!(view.executor_id.unwrap().as_str(), "exec-a");
-    assert_eq!(view.progress.unwrap().text, "still reporting");
 }
 
 #[tokio::test]
-async fn concurrent_reports_and_applies_serialize_without_regressions() {
-    let store = std::sync::Arc::new(HubStore::open_in_memory().unwrap());
+async fn an_in_flight_claim_survives_a_later_inventory_change() {
+    let store = HubStore::open_in_memory().unwrap();
+    list_capability(&store, "shell").await;
     pair(&store).await;
-    let epoch = connect(&store, inventory(1, "shell", "exec-a")).await;
-    store.approve_worker(worker(), T0).await.unwrap();
-    let reported = store
-        .get_worker_snapshot(worker(), HashMap::new())
+    connect(&store, inventory("shell")).await;
+    approve(&store).await;
+
+    let (first, _, _) = store
+        .create_task("committed".into(), definition("shell"), None, T0)
         .await
-        .unwrap()
-        .reported_revision
+        .unwrap();
+    let (committed, _) = store
+        .claim_task(worker(), claim(first.id.as_str()), T0)
+        .await
+        .unwrap();
+    assert_eq!(committed.task.slot_id.as_ref().unwrap().as_str(), "slot-1");
+
+    // The Worker reconnects with a new inventory; the committed claim is untouched.
+    connect(&store, inventory("shell")).await;
+    store
+        .record_progress(
+            worker(),
+            first.id.clone(),
+            progress(1, "still reporting"),
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .record_result(worker(), first.id.clone(), result(2, "# Findings"), T0)
+        .await
         .unwrap();
 
-    let apply = |revision: u64| {
-        let store = std::sync::Arc::clone(&store);
-        tokio::spawn(async move { store.apply_worker_config(worker(), revision, T0).await })
-    };
-    let report = {
-        let store = std::sync::Arc::clone(&store);
-        tokio::spawn(async move {
-            store
-                .update_worker_inventory(worker(), epoch, inventory(2, "gpu", "exec-b"), T0)
-                .await
-        })
-    };
-    let (first, second, report) = tokio::join!(apply(reported), apply(reported), report);
-    report.unwrap().unwrap();
-    // An Apply is only ever accepted for the revision it was shown. If the concurrent
-    // report landed first, both Applies must refuse rather than apply a newer snapshot
-    // that no Admin reviewed.
-    let outcomes = [first.unwrap(), second.unwrap()];
-    let row = store
-        .get_worker_snapshot(worker(), HashMap::new())
-        .await
-        .unwrap();
-    assert_eq!(row.reported_revision, Some(2));
-    for outcome in outcomes {
-        match outcome {
-            Ok((applied, _event)) => assert_eq!(applied, reported),
-            Err(StoreError::ConfigRevisionMismatch) => {}
-            Err(other) => panic!("unexpected apply error: {other}"),
-        }
-    }
-    // Applied never advances past the revision the Admin actually saw.
-    assert!(row
-        .applied_revision
-        .is_none_or(|applied| applied <= reported));
-    if row.applied_revision == Some(reported) {
-        assert_eq!(
-            row.applied_config.unwrap().slots[0].executors[0]
-                .id
-                .as_str(),
-            "exec-a"
-        );
-    }
+    let view = store.get_task(first.id).await.unwrap();
+    assert_eq!(view.claimed_worker_id, Some(worker()));
+    assert_eq!(view.slot_id.as_ref().unwrap().as_str(), "slot-1");
+    assert_eq!(view.result_markdown.as_deref(), Some("# Findings"));
+}
+
+#[tokio::test]
+async fn unknown_reported_capabilities_are_derived_and_never_stored() {
+    let store = HubStore::open_in_memory().unwrap();
+    list_capability(&store, "shell").await;
+    pair(&store).await;
+    // The Worker reports one listed and one unlisted name; the Hub accepts the report.
+    let reported: myrlet_protocol::WorkerInventory = serde_json::from_value(serde_json::json!({
+        "slots": 1,
+        "capabilities": ["shell", "gone"],
+        "executorKinds": ["claude"],
+    }))
+    .unwrap();
+    connect(&store, reported).await;
+    let snapshot = store.list_workers(HashMap::new()).await.unwrap();
+    assert_eq!(snapshot[0].unknown_capabilities, vec!["gone".to_string()]);
+
+    // Removing the listed name does not edit the stored report; it just moves to unknown.
+    store.remove_capability("shell".into(), T0).await.unwrap();
+    let snapshot = store.list_workers(HashMap::new()).await.unwrap();
+    // Preserve the reported order rather than reordering the derived list.
+    assert_eq!(
+        snapshot[0].unknown_capabilities,
+        vec!["shell".to_string(), "gone".to_string()]
+    );
+    assert_eq!(
+        snapshot[0].inventory.as_ref().unwrap().capabilities,
+        vec!["shell".to_string(), "gone".to_string()]
+    );
 }

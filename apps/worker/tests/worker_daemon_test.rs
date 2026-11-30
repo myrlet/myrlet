@@ -8,44 +8,30 @@ mod support;
 use std::os::unix::fs::PermissionsExt;
 
 use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
-use myrlet_protocol::{DeliveryId, ProgressReportRequest};
+use myrlet_protocol::{ProgressReportRequest, TaskId};
 use myrlet_worker_daemon::credentials::{load_credentials, save_credentials};
 use myrlet_worker_daemon::reporting::{HubReporter, ReportError};
 use myrlet_worker_daemon::tls::{build_http_client, build_tls_config, hub_ws_url};
-use myrlet_worker_daemon::WorkerConfig;
-use support::{Report, CREDENTIAL};
+use myrlet_worker_daemon::{WorkerConfig, WorkerRuntime};
+use support::{Report, CONNECTION_ID, CREDENTIAL};
 
 const VALID_YAML: &str = r#"
-hubUrl: "http://127.0.0.1:4140"
-slots:
-  - slotId: "slot-a"
-    capabilities:
-      - name: "coding"
-        state: "available"
-    executors:
-      - kind: claude
-        id: "exec-claude"
-      - kind: codex
-        id: "exec-codex"
-      - kind: pi
-        id: "exec-pi"
-      - kind: process
-        id: "exec-process"
-        program: "/bin/sh"
-        args: ["-c", "true"]
-        timeoutSeconds: 30
-"#;
-
-const DUPLICATE_SLOT_YAML: &str = r#"
-hubUrl: "http://127.0.0.1:4140"
-slots:
-  - slotId: "slot-a"
-  - slotId: "slot-a"
+hub: "http://127.0.0.1:4140"
+shutdownTimeoutMs: 30000
+slots: 4
+capabilities: [docker, homelab-net]
+executors:
+  - kind: claude
+  - kind: codex
+    path: /usr/local/bin/codex
+  - kind: process
+    path: /bin/sh
+    args: ["-c", "true"]
 "#;
 
 const BAD_HUB_YAML: &str = r#"
-hubUrl: "ftp://hub.example"
-slots: []
+hub: "ftp://hub.example"
+slots: 0
 "#;
 
 fn temp_home() -> (tempfile::TempDir, MyrletHome) {
@@ -55,29 +41,105 @@ fn temp_home() -> (tempfile::TempDir, MyrletHome) {
     (directory, home)
 }
 
+fn write_config(home: &MyrletHome, yaml: &str) {
+    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
+}
+
 #[test]
-fn worker_yaml_is_parsed_and_validated() {
+fn flat_worker_yaml_derives_slots_and_inventory() {
+    let (_directory, home) = temp_home();
+    write_config(&home, VALID_YAML);
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("valid configuration");
+    assert_eq!(config.hub, "http://127.0.0.1:4140");
+    assert_eq!(config.shutdown_timeout_ms(), 30_000);
+    assert_eq!(config.capabilities, ["docker", "homelab-net"]);
+
+    let slot_ids: Vec<String> = config.slot_ids().iter().map(ToString::to_string).collect();
+    assert_eq!(slot_ids, ["slot-1", "slot-2", "slot-3", "slot-4"]);
+
+    let inventory = config.inventory();
+    assert_eq!(inventory.slots, 4);
+    assert_eq!(inventory.capabilities, ["docker", "homelab-net"]);
+    assert_eq!(inventory.executor_kinds.len(), 3);
+    assert_eq!(inventory.executor_kinds[0].as_str(), "claude");
+    assert_eq!(inventory.executor_kinds[2].as_str(), "process");
+    assert_eq!(config.build_adapters().len(), 3);
+}
+
+#[test]
+fn worker_yaml_rejects_unknown_removed_and_invalid_shapes() {
     let (_directory, home) = temp_home();
     let path = home.worker_config();
 
-    std::fs::write(&path, VALID_YAML).expect("write config");
-    let config = WorkerConfig::load(&path).expect("valid configuration");
-    assert_eq!(config.slots.len(), 1);
-    assert_eq!(config.build_adapters().len(), 4);
-    assert_eq!(config.inventory_fingerprint().len(), 64);
-    let inventory = config.build_inventory(7, 1);
-    assert_eq!(inventory.revision, 7);
-    assert_eq!(inventory.slots[0].executors.len(), 4);
+    // Legacy shapes from before #41 no longer decode.
+    for legacy in [
+        "hubUrl: http://127.0.0.1:4140\nslots: []\n".to_owned(),
+        "hub: http://h\nslots: 1\nexecutors:\n  - kind: process\n    id: exec-1\n".to_owned(),
+        "hub: http://h\nslots: 1\nexecutors:\n  - kind: claude\n    timeoutSeconds: 30\n"
+            .to_owned(),
+        "hub: http://h\nslots: 1\nexecutors:\n  - kind: claude\n    args: [\"-y\"]\n".to_owned(),
+        "hub: http://h\nslots: 1\nexecutors:\n  - kind: claude\n  - kind: claude\n".to_owned(),
+        "hub: http://h\nslots: 1\n".to_owned(),
+        "hub: http://h\nslots: 257\nexecutors:\n  - kind: pi\n".to_owned(),
+        "hub: http://h\nslots: 0\nunknownKey: true\n".to_owned(),
+    ] {
+        write_config(&home, &legacy);
+        assert!(
+            WorkerConfig::load(&path).is_err(),
+            "must reject: {legacy:?}"
+        );
+    }
 
-    std::fs::write(&path, DUPLICATE_SLOT_YAML).expect("write config");
+    // A default Slot count is 0, so a Worker with no slots never claims.
+    write_config(&home, "hub: http://h\n");
+    let config = WorkerConfig::load(&path).expect("minimal configuration");
+    assert_eq!(config.slots, 0);
+    assert!(config.slot_ids().is_empty());
+    assert_eq!(config.shutdown_timeout_ms(), 30_000, "default drain bound");
+
+    write_config(&home, BAD_HUB_YAML);
+    assert!(WorkerConfig::load(&path).is_err(), "non-http hub must fail");
+}
+
+#[test]
+fn worker_yaml_never_reads_hub_environment_overrides() {
+    let (_directory, home) = temp_home();
+    write_config(&home, VALID_YAML);
+
+    // Set every removed variable to a value that would be wrong if it were still read.
+    std::env::set_var("MYRLET_HUB_URL", "http://evil.example:9");
+    std::env::set_var("MYRLET_HUB_CA_FILE", "/nonexistent/ca.pem");
+    std::env::set_var("MYRLET_WORKER_SHUTDOWN_TIMEOUT_MS", "1");
+    let config = WorkerConfig::load(&home.worker_config()).expect("configuration");
+    std::env::remove_var("MYRLET_HUB_URL");
+    std::env::remove_var("MYRLET_HUB_CA_FILE");
+    std::env::remove_var("MYRLET_WORKER_SHUTDOWN_TIMEOUT_MS");
+
+    assert_eq!(config.hub, "http://127.0.0.1:4140");
+    assert!(config.hub_ca_file.is_none());
+    assert_eq!(config.shutdown_timeout_ms(), 30_000);
+}
+
+#[test]
+fn worker_yaml_rejects_a_world_readable_or_symlinked_file() {
+    let (_directory, home) = temp_home();
+    let path = home.worker_config();
+    write_config(&home, VALID_YAML);
+    WorkerConfig::load(&path).expect("private config loads");
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
     assert!(
         WorkerConfig::load(&path).is_err(),
-        "duplicate slots must fail"
+        "a group/world-readable worker.yaml fails closed"
     );
-    std::fs::write(&path, BAD_HUB_YAML).expect("write config");
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let link = home.worker_dir().join("linked.yaml");
+    std::os::unix::fs::symlink(&path, &link).expect("symlink");
     assert!(
-        WorkerConfig::load(&path).is_err(),
-        "non-http hub URL must fail"
+        WorkerConfig::load(&link).is_err(),
+        "a symlinked worker.yaml fails closed"
     );
 }
 
@@ -138,45 +200,79 @@ fn tls_verification_is_always_on() {
 }
 
 #[tokio::test]
-async fn reporter_posts_progress_and_dedupes_finish() {
-    let mut hub = support::start(None).await;
+async fn a_second_runtime_on_the_same_home_fails_closed_naming_the_holder() {
+    let (_directory, home) = temp_home();
+    write_config(
+        &home,
+        &support::process_yaml("http://127.0.0.1:4140", 1, &["true"]),
+    );
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let first = WorkerRuntime::new(home.clone(), config.clone(), support::credentials())
+        .expect("first runtime holds the lock");
+    let lock = home.worker_lock();
+    assert_eq!(
+        std::fs::read_to_string(&lock)
+            .expect("lock file is readable")
+            .trim(),
+        std::process::id().to_string()
+    );
+
+    match WorkerRuntime::new(home.clone(), config.clone(), support::credentials()) {
+        Err(myrlet_worker_daemon::RuntimeError::Lock(myrlet_protocol::LockError::HeldBy {
+            path,
+            pid,
+        })) => {
+            assert_eq!(path, lock);
+            assert_eq!(pid, std::process::id(), "the holder PID is named");
+        }
+        Err(other) => panic!("unexpected error: {other}"),
+        Ok(_) => panic!("a second Worker must not share this MYRLET_HOME"),
+    }
+
+    drop(first);
+    WorkerRuntime::new(home, config, support::credentials()).expect("lock is free again");
+}
+
+#[tokio::test]
+async fn reporter_sends_the_connection_token_and_dedupes_finish() {
+    let mut hub = support::start().await;
     let http = build_http_client(None).expect("http client");
     let reporter = HubReporter::new(hub.url.clone(), CREDENTIAL, http.clone());
-    let delivery_id = DeliveryId::new("delivery_report");
+    let task_id = TaskId::new("task_report");
     let progress = ProgressReportRequest {
-        epoch: support::EPOCH,
         observed_at_ms: 10,
         text: "step one".to_owned(),
     };
 
     let receipt = reporter
-        .post_progress(&delivery_id, &progress)
+        .post_progress(CONNECTION_ID, &task_id, &progress)
         .await
         .expect("progress accepted");
-    assert_eq!(receipt.delivery_id, delivery_id);
+    assert_eq!(receipt.task_id, task_id);
     assert_eq!(
         hub.next_report().await,
         Report::Progress {
-            delivery_id: "delivery_report".to_owned(),
-            epoch: support::EPOCH,
+            task_id: "task_report".to_owned(),
+            connection_id: Some(CONNECTION_ID.to_owned()),
             text: "step one".to_owned(),
         }
     );
 
-    let stale_hub = support::start(Some(support::EPOCH)).await;
-    let stale = HubReporter::new(stale_hub.url.clone(), CREDENTIAL, http.clone())
-        .post_progress(&delivery_id, &progress)
+    // A wrong connection token is a superseded write, not a delivery-epoch problem.
+    let stale = reporter
+        .post_progress("conn_superseded", &task_id, &progress)
         .await;
-    assert!(matches!(stale, Err(ReportError::StaleDelivery(_))));
+    assert!(matches!(stale, Err(ReportError::StaleWrite(_))));
 
     let denied = HubReporter::new(hub.url.clone(), "wrong-credential", http)
-        .post_progress(&delivery_id, &progress)
+        .post_progress(CONNECTION_ID, &task_id, &progress)
         .await;
     assert!(matches!(denied, Err(ReportError::Unauthorized)));
 
     let (first, second) = tokio::join!(
-        reporter.post_finish(&delivery_id, support::EPOCH),
-        reporter.post_finish(&delivery_id, support::EPOCH)
+        reporter.post_finish(CONNECTION_ID, &task_id),
+        reporter.post_finish(CONNECTION_ID, &task_id)
     );
     let results = [first, second];
     let posted = results
@@ -191,8 +287,8 @@ async fn reporter_posts_progress_and_dedupes_finish() {
     assert_eq!(
         hub.next_report().await,
         Report::Finish {
-            delivery_id: "delivery_report".to_owned(),
-            epoch: support::EPOCH,
+            task_id: "task_report".to_owned(),
+            connection_id: Some(CONNECTION_ID.to_owned()),
         }
     );
 }

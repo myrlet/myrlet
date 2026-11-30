@@ -11,6 +11,10 @@ use std::time::Duration;
 
 use tokio::process::{Child, Command};
 
+mod identity;
+
+pub use identity::{probe_identity, Probe, ProcessIdentity};
+
 /// Wait for the leader to exit after `SIGTERM`.
 pub const CANCEL_GRACE: Duration = Duration::from_secs(5);
 /// Wait for the leader to exit after the escalation to `SIGKILL`. A killed process exits
@@ -173,6 +177,22 @@ fn leader_exited(pid: i32) -> bool {
         // change. Zero means "still running or not yet reported".
         result == 0 && info.si_signo != 0
     }
+}
+
+/// Terminate a process group this process did not spawn: `SIGTERM`, a bounded wait, then
+/// `SIGKILL`, and report whether the group disappeared within [`TERMINATION_BOUND`].
+///
+/// The caller must have proven identity with [`probe_identity`] first. Termination is
+/// observed through the platform process table, so no signal is ever sent to a group that
+/// might have been replaced by an unrelated process.
+#[cfg(unix)]
+pub async fn terminate_foreign_group(identity: &ProcessIdentity) -> bool {
+    signal_group(identity.pgid, libc::SIGTERM);
+    if await_group_gone(identity.pgid, CANCEL_GRACE).await {
+        return true;
+    }
+    signal_group(identity.pgid, libc::SIGKILL);
+    await_group_gone(identity.pgid, KILL_GRACE.saturating_add(GROUP_SETTLE)).await
 }
 
 /// Poll `leader_exited` until it reports an exit or `budget` elapses.

@@ -1,0 +1,151 @@
+//! Restart recovery, run **before** the Worker accepts new claims (`worker-protocol.md#restart-recovery`).
+//!
+//! The per-Task store is loaded once at startup. For every non-terminal record whose Task
+//! carries an `executionRef`, the Worker compares the recorded boot ID, process-group ID,
+//! and group-leader start time against the live system:
+//!
+//! - group gone → handling ended: report Finish (or a `confirmed` cancel, when a cancel was
+//!   already requested);
+//! - leader alive with a matching start time → re-adopt it: a cancel signals the proven group,
+//!   and the Worker polls until it disappears before reporting Finish;
+//! - anything else → `uncertain`, and the group is never signalled.
+//!
+//! `worker.hello` also lists the retained Task IDs, so the Hub replays any unacknowledged
+//! `task.cancel`; a recorded cancel report is re-sent by the normal flush.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use myrlet_protocol::{CancelState, ExecutionRef};
+
+use myrlet_worker::process_group::{probe_identity, Probe, ProcessIdentity};
+use myrlet_worker::{ActivityTailer, HarnessKind, LocalTaskRecord};
+
+use super::activity::ActivityTracker;
+
+use super::RuntimeCore;
+
+/// How often a re-adopted process group is re-probed until it disappears.
+const READOPT_POLL: Duration = Duration::from_millis(250);
+
+impl RuntimeCore {
+    /// Load the store, re-probe every recorded execution, and seed the in-memory maps so a
+    /// recovered Task keeps its cancellation and reporting path.
+    pub(super) async fn recover(self: Arc<Self>) {
+        let records = self.store.load_all();
+        tracing::info!(retained = records.len(), "worker recovery starting");
+        for record in records {
+            if record.finish_acked {
+                continue;
+            }
+            if let Some(harness) = HarnessKind::for_kind(record.executor_kind) {
+                let tracker = ActivityTracker::new(
+                    ActivityTailer::new(
+                        harness,
+                        record.activity_offset,
+                        record.next_activity_seq.max(1),
+                    ),
+                    record.events_path(),
+                    record.startup_prompt.clone(),
+                );
+                self.activity
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .entry(record.task_id.clone())
+                    .or_insert(tracker);
+            }
+            let Some(execution_ref) = record.execution_ref.clone() else {
+                continue; // registered but never submitted (or already ended)
+            };
+            match probe(execution_ref.as_str()) {
+                Probe::Gone => self.observed_gone(&record),
+                Probe::Alive => self.readopt(record, execution_ref),
+                Probe::Unprovable => {
+                    tracing::warn!(
+                        task = %record.task_id,
+                        "recorded execution identity is unprovable; leaving it uncertain"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Handling ended: a recorded cancel is confirmed, else a Finish is pending.
+    fn observed_gone(&self, record: &LocalTaskRecord) {
+        if record.cancel_report.is_some() {
+            self.store.update(&record.task_id, |record| {
+                record.cancel_report = Some((CancelState::Confirmed, None));
+            });
+        } else {
+            self.mark_ended(&record.task_id);
+        }
+    }
+
+    /// Re-adopt a proven live group: keep its cancellation path, then watch it disappear.
+    fn readopt(self: &Arc<Self>, record: LocalTaskRecord, execution_ref: ExecutionRef) {
+        if let Some(adapter) = self.state().adapters.get(&record.executor_kind).cloned() {
+            self.task_adapters
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(record.task_id.clone(), adapter);
+        }
+        tracing::info!(task = %record.task_id, "re-adopted a live execution after restart");
+        let core = Arc::clone(self);
+        tokio::spawn(async move {
+            // The recovered process is not our child, so only its disappearance is evidence.
+            // A leader that exits before the rest of its group makes the probe `Unprovable`;
+            // keep watching until the whole group is observed gone, so the Slot is freed then
+            // rather than held forever.
+            while probe(execution_ref.as_str()) != Probe::Gone {
+                tokio::time::sleep(READOPT_POLL).await;
+                if core.shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+            }
+            core.observed_gone(&record);
+        });
+    }
+
+    /// Record local end of handling and wake the exit handler.
+    fn mark_ended(&self, task_id: &myrlet_protocol::TaskId) {
+        if self
+            .store
+            .update(task_id, |record| record.finish_pending = true)
+            .is_none()
+        {
+            return;
+        }
+        let Some(execution_ref) = self
+            .store
+            .get(task_id)
+            .and_then(|record| record.execution_ref)
+        else {
+            return;
+        };
+        let _ = self.on_exit.send(myrlet_worker::HandlingEnded {
+            task_id: task_id.clone(),
+            execution_ref,
+        });
+    }
+}
+
+/// Probe a recorded `executionRef` without ever signalling an unproven group.
+pub(super) fn probe(execution_ref: &str) -> Probe {
+    match ProcessIdentity::parse(execution_ref) {
+        Some(identity) => probe_identity(&identity),
+        // An opaque reference carries no provable identity.
+        None => Probe::Unprovable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opaque_and_malformed_refs_are_unprovable() {
+        assert_eq!(probe("exec_1234"), Probe::Unprovable);
+        assert_eq!(probe("pg:boot:0:start"), Probe::Unprovable);
+        assert_eq!(probe(""), Probe::Unprovable);
+    }
+}

@@ -1,23 +1,28 @@
-//! Background reconciliation: Progress file polls, Result file polls, and the exit-driven
-//! Finish. Each report is independent, waits for a live non-zero `connectionEpoch`, and
-//! never writes a Harness-owned file or invents a terminal verdict.
+//! Background reconciliation: Progress polls, Result polls, Activity uploads, and the
+//! exit-driven Finish. Each report is independent, waits for a live connection token, never
+//! writes a Harness-owned file, and never invents a terminal verdict.
 
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
-use myrlet_protocol::{
-    result_sha256, DeliveryId, ProgressReportRequest, ResultReceipt, ResultReportRequest,
-};
-use myrlet_worker::{read_progress_if_changed, read_result, LocalDeliveryRecord, LocalResultError};
+use myrlet_protocol::activity::{ActivityUploadRequest, RunRecord, Usage};
+use myrlet_protocol::inventory::ExecutorKind;
+
+use myrlet_protocol::{result_sha256, CancelState, ProgressReportRequest, TaskId};
+use myrlet_worker::activity::RunFacts;
+use myrlet_worker::process_group::Probe;
+use myrlet_worker::{read_progress_if_changed, LocalTaskRecord};
 use tokio::task::JoinHandle;
 
+use super::activity::ActivityTracker;
 use super::{RuntimeCore, RuntimeError, REPORT_POLL};
 use crate::reporting::ReportError;
 use crate::wss::HubSink;
 
 impl RuntimeCore {
-    /// Spawn the exit handler and the Progress/Result poller for this runtime.
-    pub(super) fn spawn_reports(self: Arc<Self>) -> (JoinHandle<()>, JoinHandle<()>) {
+    /// Spawn the exit handler, the report poller, and the Slot-reuse probe.
+    pub(super) fn spawn_reports(
+        self: Arc<Self>,
+    ) -> (JoinHandle<()>, JoinHandle<()>, JoinHandle<()>) {
         let exit = tokio::spawn({
             let core = Arc::clone(&self);
             async move { core.run_exit_handler().await }
@@ -26,29 +31,31 @@ impl RuntimeCore {
             let core = Arc::clone(&self);
             async move { core.run_report_loop().await }
         });
-        (exit, poller)
+        let probe = tokio::spawn({
+            let core = Arc::clone(&self);
+            async move { core.run_slot_probe().await }
+        });
+        (exit, poller, probe)
     }
 
-    /// Flush unacknowledged cancel reports and pending finishes after resync, then
-    /// reconcile both independent values.
+    /// Re-send unacknowledged cancel reports and reconcile every retained Task.
     pub(super) async fn flush_pending(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
-        let epoch = self.epoch.load(Ordering::SeqCst);
-        if epoch == 0 {
+        if self.connection_id().is_none() {
             return Ok(());
         }
-        for record in self.registry.load_all()? {
+        for record in self.store.load_all() {
             if let Some((state, reason)) = record.cancel_report.clone() {
                 if !record.cancel_acked {
-                    self.send_cancelled(sink, &record.task_id, &record.delivery_id, state, reason)
+                    self.send_cancelled(sink, &record.task_id, state, reason)
                         .await?;
                 }
             }
-            self.reconcile(&record.delivery_id, epoch).await;
+            self.reconcile(&record.task_id).await;
         }
         Ok(())
     }
 
-    /// Record end of handling, relay the final Progress, Finish, and Result.
+    /// Record end of handling, then relay the final Activity, Progress, Finish, and Result.
     async fn run_exit_handler(self: Arc<Self>) {
         let receiver = self
             .on_exit_rx
@@ -59,101 +66,108 @@ impl RuntimeCore {
             return;
         };
         while let Some(ended) = receiver.recv().await {
-            let Some(record) = self.update(&ended.delivery_id, |record| {
+            self.store.update(&ended.task_id, |record| {
                 record.execution_ref = Some(ended.execution_ref.clone());
                 record.finish_pending = true;
-            }) else {
-                continue;
-            };
-            let epoch = self.epoch.load(Ordering::SeqCst);
-            if epoch == 0 {
-                continue;
-            }
-            self.reconcile(&record.delivery_id, epoch).await;
+                record.group_observed_gone = true;
+            });
+            self.reconcile(&ended.task_id).await;
         }
     }
 
-    /// Poll every retained Delivery for changed Progress and Result content.
+    /// Poll every retained Task for changed Progress, Result, and new Activity.
     async fn run_report_loop(self: Arc<Self>) {
         let mut ticker = tokio::time::interval(REPORT_POLL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            let epoch = self.epoch.load(Ordering::SeqCst);
-            if epoch == 0 {
+            if self.connection_id().is_none() {
                 continue;
             }
-            let records = match self.registry.load_all() {
-                Ok(records) => records,
-                Err(error) => {
-                    tracing::warn!(%error, "local Delivery registry could not be read");
-                    continue;
-                }
-            };
-            for record in records {
-                self.reconcile(&record.delivery_id, epoch).await;
+            for record in self.store.load_all() {
+                self.reconcile(&record.task_id).await;
             }
         }
     }
 
-    /// Serialize all Progress/Result reconciliation of one Delivery behind its own lock.
-    ///
-    /// The poll loop, the exit handler, resync flush, and a manual `result sync` command
-    /// all funnel here, so no two of them ever have a request for the same Delivery in
-    /// flight at once. The lock is per Delivery, so unrelated Deliveries stay parallel.
-    async fn reconcile(&self, delivery_id: &myrlet_protocol::DeliveryId, epoch: u64) {
-        let lock = self.reconciliation_lock(delivery_id);
-        let _guard = lock.lock().await;
-        if self.epoch() != epoch {
-            return;
+    /// Free a Slot whose group is now observed gone (e.g. an operator killed it by hand) and
+    /// settle a cancel that could not prove termination when it was first answered.
+    async fn run_slot_probe(self: Arc<Self>) {
+        let mut ticker = tokio::time::interval(REPORT_POLL);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            for record in self.store.load_all() {
+                let Some(execution_ref) = record.execution_ref.as_ref() else {
+                    continue;
+                };
+                if record.group_observed_gone {
+                    continue;
+                }
+                if super::recovery::probe(execution_ref.as_str()) != Probe::Gone {
+                    continue;
+                }
+                self.store.update(&record.task_id, |record| {
+                    record.group_observed_gone = true;
+                    if matches!(record.cancel_report, Some((state, _)) if state != CancelState::Confirmed)
+                    {
+                        let reason = record.cancel_report.as_ref().and_then(|(_, r)| r.clone());
+                        record.cancel_report = Some((CancelState::Confirmed, reason));
+                    }
+                });
+            }
         }
-        let Some(record) = self.registry.get(delivery_id).ok().flatten() else {
-            return;
-        };
-        if record.finish_pending && !record.finish_acked {
-            self.post_finish_if_pending(delivery_id, epoch).await;
-        }
-        self.sync_progress(&record, epoch).await;
-        self.sync_result(&record, epoch).await;
     }
 
-    fn reconciliation_lock(
-        &self,
-        delivery_id: &myrlet_protocol::DeliveryId,
-    ) -> Arc<tokio::sync::Mutex<()>> {
+    /// Serialize all reconciliation of one Task behind its own lock, so the poll loop, the
+    /// exit handler, the reconnect flush, and a manual command never overlap for one Task.
+    async fn reconcile(&self, task_id: &TaskId) {
+        let lock = self.reconciliation_lock(task_id);
+        let _guard = lock.lock().await;
+        let Some(connection_id) = self.connection_id() else {
+            return;
+        };
+        let Some(record) = self.store.get(task_id) else {
+            return;
+        };
+        // Activity and Progress converge before Finish, so the final flush is never late.
+        self.upload_activity(&record, &connection_id).await;
+        self.sync_progress(&record, &connection_id).await;
+        if record.finish_pending && !record.finish_acked {
+            self.post_finish_if_pending(task_id, &connection_id).await;
+        }
+        self.sync_result(&record, &connection_id).await;
+    }
+
+    pub(super) fn reconciliation_lock(&self, task_id: &TaskId) -> Arc<tokio::sync::Mutex<()>> {
         let mut locks = self
             .reconciliation
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         Arc::clone(
             locks
-                .entry(delivery_id.clone())
+                .entry(task_id.clone())
                 .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
         )
     }
 
-    async fn post_finish_if_pending(&self, delivery_id: &myrlet_protocol::DeliveryId, epoch: u64) {
-        match self.reporter.post_finish(delivery_id, epoch).await {
+    async fn post_finish_if_pending(&self, task_id: &TaskId, connection_id: &str) {
+        match self.reporter.post_finish(connection_id, task_id).await {
             Ok(Some(_)) => {
-                self.update(delivery_id, |record| record.finish_acked = true);
-                // Handling ended and the Hub accepted the Finish: no execution remains to
-                // cancel, so the pinned adapter is no longer needed.
-                self.release_finished_adapter(delivery_id);
+                self.store
+                    .update(task_id, |record| record.finish_acked = true);
+                self.release_finished_adapter(task_id);
             }
             Ok(None) => {}
-            Err(error) => tracing::warn!(
-                delivery = %delivery_id,
-                %error,
-                "finish report deferred until the next poll or resync"
-            ),
+            Err(error) => self.on_write_error(task_id, connection_id, &error, "finish"),
         }
     }
 
     /// Relay Progress only when the file's text differs from what the Hub last confirmed.
-    async fn sync_progress(&self, record: &LocalDeliveryRecord, epoch: u64) {
+    async fn sync_progress(&self, record: &LocalTaskRecord, connection_id: &str) {
         let mut last_hash = record.progress_acked_sha256.as_deref().and_then(hex_hash);
         let Some(observed) = read_progress_if_changed(
-            &record.progress_path,
+            &record.progress_path(),
             &mut last_hash,
             record.last_progress_observed_ms.unwrap_or(0),
         ) else {
@@ -161,136 +175,128 @@ impl RuntimeCore {
         };
         let observed_at_ms = observed.observed_at_ms;
         let request = ProgressReportRequest {
-            epoch,
             observed_at_ms,
-            text: observed.text,
+            text: observed.text.clone(),
         };
         match self
             .reporter
-            .post_progress(&record.delivery_id, &request)
+            .post_progress(connection_id, &record.task_id, &request)
             .await
         {
             Ok(_) => {
-                self.update(&record.delivery_id, |record| {
+                self.store.update(&record.task_id, |record| {
                     record.last_progress_observed_ms = Some(observed_at_ms);
                     record.progress_acked_sha256 = Some(result_sha256(&request.text));
                 });
             }
-            Err(error) => tracing::debug!(
-                delivery = %record.delivery_id,
-                %error,
-                "progress report not yet accepted; will retry"
-            ),
+            Err(error) => self.on_write_error(&record.task_id, connection_id, &error, "progress"),
         }
     }
 
-    /// Reconcile the Hub Result with the current local content.
-    ///
-    /// The file is reread on every attempt. Equal content needs no write. A complete local
-    /// recovery that finds no or empty content clears the Hub copy; an unreadable file is
-    /// never treated as absence, so the Hub value survives.
-    async fn sync_result(&self, record: &LocalDeliveryRecord, epoch: u64) {
-        let local = read_result(&record.result_path);
-        let wanted = match local.content() {
-            Ok(text) => text.map(str::to_owned),
-            Err(LocalResultError::Incomplete) => return,
+    /// Upload the run record plus any newly parsed or still-pending Activity items.
+    async fn upload_activity(&self, record: &LocalTaskRecord, connection_id: &str) {
+        let prepared = {
+            let mut trackers = self.activity.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(tracker) = trackers.get_mut(&record.task_id) else {
+                return;
+            };
+            tracker.refresh(record.finish_pending);
+            let (items, summary, offset) = tracker.take();
+            Prepared {
+                request: ActivityUploadRequest {
+                    run: self.run_record(record, tracker.facts()),
+                    items,
+                    harness_summary: summary,
+                },
+                offset,
+            }
         };
-        if !record.result_recovery_incomplete
-            && wanted.as_deref().map(result_sha256) == record.result_acked_sha256
+        if prepared.request.items.is_empty()
+            && prepared.request.run.is_none()
+            && prepared.request.harness_summary.is_none()
         {
             return;
         }
-        let request = ResultReportRequest {
-            epoch,
-            text: wanted,
-        };
-        if let Err(error) = self.write_result(&record.delivery_id, &request).await {
-            tracing::debug!(delivery = %record.delivery_id, %error, "result report not yet accepted; will retry");
-        }
-    }
-
-    /// Both Result writers use the Delivery lock before reaching this write boundary.
-    async fn write_result(
-        &self,
-        delivery_id: &DeliveryId,
-        request: &ResultReportRequest,
-    ) -> Result<ResultReceipt, ReportError> {
-        let epoch = request.epoch;
-        if self.epoch() != epoch {
-            return Err(ReportError::StaleDelivery(delivery_id.to_string()));
-        }
-        match self.reporter.post_result(delivery_id, request).await {
-            Ok(receipt) => {
-                self.update(delivery_id, |record| {
-                    record.result_acked_sha256 = receipt.result_sha256.clone();
-                    record.result_recovery_incomplete = false;
+        match self
+            .reporter
+            .post_activity(connection_id, &record.task_id, &prepared.request)
+            .await
+        {
+            Ok(_) => {
+                self.activity
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_mut(&record.task_id)
+                    .map(ActivityTracker::acknowledged);
+                self.store.update(&record.task_id, |record| {
+                    record.activity_offset = prepared.offset;
+                    record.last_activity_seq = prepared
+                        .request
+                        .items
+                        .iter()
+                        .map(|item| item.seq)
+                        .max()
+                        .or(record.last_activity_seq);
                 });
-                Ok(receipt)
             }
-            Err(error) => {
-                if matches!(error, ReportError::Transport(_))
-                    || matches!(error, ReportError::Response { status, .. } if status == 408 || status >= 500)
-                {
-                    // The write may have committed. The previously acknowledged hash
-                    // no longer establishes what the Hub holds, even if the file reverts.
-                    self.update(delivery_id, |record| {
-                        record.result_recovery_incomplete = true
-                    });
-                    if self
-                        .epoch
-                        .compare_exchange(epoch, 0, Ordering::SeqCst, Ordering::SeqCst)
-                        .is_ok()
-                    {
-                        tracing::warn!(%delivery_id, epoch, "result write outcome unknown; reconnecting before retry");
-                        self.reconnect.notify_one();
-                    }
-                }
-                Err(error)
-            }
+            Err(error) => self.on_write_error(&record.task_id, connection_id, &error, "activity"),
         }
     }
 
-    /// The Hub's current Result digest for one owned Delivery; `Ok(None)` means no Result.
-    pub(super) async fn hub_result_sha(
-        &self,
-        delivery_id: &myrlet_protocol::DeliveryId,
-    ) -> Result<Option<String>, crate::reporting::ReportError> {
-        let view = self.reporter.get_result(delivery_id).await?;
-        Ok(view.result_sha256)
+    /// The Task's one run record, for a Harness Executor.
+    fn run_record(&self, record: &LocalTaskRecord, facts: &RunFacts) -> Option<RunRecord> {
+        if !matches!(
+            record.executor_kind,
+            ExecutorKind::Claude | ExecutorKind::Codex | ExecutorKind::Pi
+        ) {
+            return None;
+        }
+        let started_at_ms = self
+            .started_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&record.task_id)
+            .copied();
+        Some(RunRecord {
+            executor_kind: record.executor_kind,
+            model: facts.model.clone(),
+            session_id: facts.session_id.clone(),
+            started_at_ms,
+            ended_at_ms: record.finish_pending.then(crate::now_ms),
+            usage: Some(Usage {
+                input_tokens: facts.usage.input_tokens,
+                output_tokens: facts.usage.output_tokens,
+                cache_read_tokens: facts.usage.cache_read_tokens,
+                cache_write_tokens: facts.usage.cache_write_tokens,
+                reasoning_tokens: facts.usage.reasoning_tokens,
+            }),
+        })
     }
 
-    /// Force one reconciliation and return the digest the Hub now holds.
-    pub(super) async fn sync_result_now(
+    /// Log a non-fatal write failure and reconnect on a superseded or ambiguous token.
+    fn on_write_error(
         &self,
-        delivery_id: &myrlet_protocol::DeliveryId,
-    ) -> Result<Option<String>, crate::reporting::ReportError> {
-        let lock = self.reconciliation_lock(delivery_id);
-        let _guard = lock.lock().await;
-        let Some(record) = self
-            .registry
-            .get(delivery_id)
-            .map_err(|error| crate::reporting::ReportError::Transport(error.to_string()))?
-        else {
-            return Ok(None);
-        };
-        let epoch = self.epoch.load(Ordering::SeqCst);
-        if epoch == 0 {
-            return Err(crate::reporting::ReportError::Transport(
-                "no live Hub connection".into(),
-            ));
+        task_id: &TaskId,
+        connection_id: &str,
+        error: &ReportError,
+        action: &str,
+    ) {
+        if matches!(error, ReportError::StaleWrite(_)) || error.is_retryable() {
+            self.stale_write(connection_id);
         }
-        let local = read_result(&record.result_path);
-        let wanted = local
-            .content()
-            .map_err(|_| crate::reporting::ReportError::Transport("incomplete local read".into()))?
-            .map(str::to_owned);
-        let request = ResultReportRequest {
-            epoch,
-            text: wanted,
-        };
-        let receipt = self.write_result(delivery_id, &request).await?;
-        Ok(receipt.result_sha256)
+        tracing::debug!(
+            task = %task_id,
+            %error,
+            action,
+            "report deferred until the next poll or reconnect"
+        );
     }
+}
+
+/// One prepared Activity upload and the offset it will acknowledge.
+struct Prepared {
+    request: ActivityUploadRequest,
+    offset: u64,
 }
 
 /// Parse a stored lowercase hex digest back into the byte array the watcher tracks.

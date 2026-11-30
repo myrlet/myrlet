@@ -1,5 +1,5 @@
 //! Read-only watch over the single Harness-authored Progress file. The Worker creates
-//! `worker/progress/` but never creates, writes, or edits `<delivery_id>.json`.
+//! `worker/tasks/<taskId>/` but never creates, writes, or edits `progress.json`.
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 /// One newly observed Progress snapshot, ready to be relayed to Hub over HTTP.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedProgress {
-    /// Strictly increasing per Delivery, so retries can never move Progress backwards.
+    /// Strictly increasing per Task, so retries can never move Progress backwards.
     pub observed_at_ms: i64,
     pub text: String,
 }

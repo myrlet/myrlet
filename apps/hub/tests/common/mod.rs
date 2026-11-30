@@ -19,6 +19,9 @@ use tokio_tungstenite::tungstenite::Message;
 /// Operator-provisioned Admin token used by every test Hub.
 pub const ADMIN: &str = "hub-test-admin-token";
 
+/// The `Myrlet-Connection-Id` header a Worker HTTP write must carry.
+pub const CONNECTION_HEADER: &str = "Myrlet-Connection-Id";
+
 /// Worker WSS client socket.
 pub type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -30,41 +33,30 @@ pub struct Hub {
     state: Option<HubState>,
 }
 
-fn config(retention_window: usize, ui_enabled: bool) -> HubConfig {
+fn config(ui_enabled: bool) -> HubConfig {
     let home = tempfile::tempdir().unwrap();
     HubConfig {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         admin_token: ADMIN.to_string(),
         home: MyrletHome::resolve(Some(home.path())).unwrap(),
-        max_body_bytes: 2 * 1024 * 1024,
-        max_bundle_bytes: 1024 * 1024,
-        request_timeout_ms: 5_000,
-        max_concurrent_requests: 64,
         shutdown_timeout_ms: 1_000,
-        event_retention_window: retention_window,
-        snapshot_max_tasks: 100,
-        heartbeat_interval_ms: 1_000,
-        lease_ttl_ms: 30_000,
         ui_enabled,
     }
 }
 
 /// Start one Hub over an in-memory store and a real listener.
-pub async fn start(retention_window: usize) -> Hub {
-    start_with_ui(retention_window, true).await
+pub async fn start() -> Hub {
+    start_with_ui(true).await
 }
 
 /// Start one Hub with the embedded Web UI explicitly enabled or disabled.
-pub async fn start_with_ui(retention_window: usize, ui_enabled: bool) -> Hub {
-    start_with_config(retention_window, |config| config.ui_enabled = ui_enabled).await
+pub async fn start_with_ui(ui_enabled: bool) -> Hub {
+    start_with_config(|config| config.ui_enabled = ui_enabled).await
 }
 
 /// Start one Hub after the caller adjusts the configuration (for example its Admin token).
-pub async fn start_with_config(
-    retention_window: usize,
-    adjust: impl FnOnce(&mut HubConfig),
-) -> Hub {
-    let mut config = config(retention_window, true);
+pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
+    let mut config = config(true);
     adjust(&mut config);
     let state = HubState::new(
         config,
@@ -93,6 +85,20 @@ impl Hub {
         key: Option<&str>,
         body: Option<&str>,
     ) -> (u16, Value) {
+        self.request_with(method, path, token, key, body, None)
+            .await
+    }
+
+    /// Send one raw request with an explicit `Myrlet-Connection-Id` header.
+    pub async fn request_with(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        key: Option<&str>,
+        body: Option<&str>,
+        connection: Option<&str>,
+    ) -> (u16, Value) {
         let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
         let mut request = reqwest::Client::new().request(method, format!("{}{path}", self.base));
         if let Some(token) = token {
@@ -100,6 +106,9 @@ impl Hub {
         }
         if let Some(key) = key {
             request = request.header("Idempotency-Key", key);
+        }
+        if let Some(connection) = connection {
+            request = request.header(CONNECTION_HEADER, connection);
         }
         if let Some(body) = body {
             request = request.body(body.to_string());
@@ -139,7 +148,7 @@ impl Hub {
     }
 
     /// The store behind this Hub, for direct assertions.
-    pub fn store(&self) -> &std::sync::Arc<HubStore> {
+    pub fn store(&self) -> &Arc<HubStore> {
         &self.state().store
     }
 
@@ -157,23 +166,38 @@ impl Hub {
             .map_err(Box::new)
     }
 
-    pub async fn post_worker(&self, path: &str, credential: &str, body: &str) -> (u16, Value) {
-        self.request("POST", path, Some(credential), None, Some(body))
-            .await
+    /// A Worker HTTP write carrying `credential` and its current connection token.
+    pub async fn post_worker(
+        &self,
+        path: &str,
+        credential: &str,
+        connection: &str,
+        body: &str,
+    ) -> (u16, Value) {
+        self.request_with(
+            "POST",
+            path,
+            Some(credential),
+            None,
+            Some(body),
+            Some(connection),
+        )
+        .await
     }
 
     pub async fn patch_admin(&self, path: &str, body: Option<&str>) -> (u16, Value) {
         self.request("PATCH", path, Some(ADMIN), None, body).await
     }
 
+    pub async fn delete_admin(&self, path: &str) -> (u16, Value) {
+        self.request("DELETE", path, Some(ADMIN), None, None).await
+    }
+
     /// Promote a Worker to the `owner` tier as Admin.
     pub async fn set_tier(&self, worker_id: &str, tier: &str) {
         let body = json!({ "permissionTier": tier }).to_string();
         let (status, response) = self
-            .patch_admin(
-                &format!("/v1/workers/{worker_id}/permission-tier"),
-                Some(&body),
-            )
+            .patch_admin(&format!("/v1/workers/{worker_id}"), Some(&body))
             .await;
         assert_eq!(status, 200, "set tier: {response}");
         assert_eq!(response["permissionTier"], tier);
@@ -229,7 +253,9 @@ impl Hub {
     }
 
     /// Connect a Worker over WSS and complete the `worker.hello` handshake.
-    pub async fn connect(&self, worker_id: &str, credential: &str) -> (Socket, u64) {
+    ///
+    /// Returns the socket and the opaque `connectionId` every write must present.
+    pub async fn connect(&self, worker_id: &str, credential: &str) -> (Socket, String) {
         let mut request = self.connect_url.clone().into_client_request().unwrap();
         let bearer = HeaderValue::from_str(&format!("Bearer {credential}")).unwrap();
         request.headers_mut().insert("authorization", bearer);
@@ -240,81 +266,53 @@ impl Hub {
             "messageId": "msg_hello",
             "workerId": worker_id,
             "sentAtMs": 1,
-            "payload": { "inventory": inventory() },
+            "payload": { "inventory": inventory(), "retainedTaskIds": [] },
         });
         socket.send(Message::Text(hello.to_string())).await.unwrap();
         let welcome = read_frame(&mut socket).await;
         assert_eq!(welcome["kind"], "hub.welcome");
-        (
-            socket,
-            welcome["payload"]["connectionEpoch"].as_u64().unwrap(),
-        )
+        let connection_id = welcome["payload"]["connectionId"]
+            .as_str()
+            .expect("connectionId")
+            .to_string();
+        (socket, connection_id)
     }
 
-    /// Approve the Worker and apply its latest reported inventory, clearing both
-    /// default-on trust gates so ordinary claim tests can proceed.
-    pub async fn clear_trust_gates(&self, worker_id: &str) {
-        self.clear_trust_gates_with(ADMIN, worker_id).await;
+    /// Approve a Worker so ordinary claim tests can proceed.
+    pub async fn approve(&self, worker_id: &str) {
+        self.approve_with(ADMIN, worker_id).await;
     }
 
-    /// Clear both trust gates using an explicit Admin token.
-    pub async fn clear_trust_gates_with(&self, admin_token: &str, worker_id: &str) {
-        assert_eq!(
-            self.request(
+    /// Approve a Worker using an explicit Admin token.
+    pub async fn approve_with(&self, admin_token: &str, worker_id: &str) {
+        let (status, body) = self
+            .request(
                 "POST",
                 &format!("/v1/workers/{worker_id}/approve"),
                 Some(admin_token),
                 None,
                 None,
             )
-            .await
-            .0,
-            204
-        );
-        let detail = self
-            .request(
-                "GET",
-                &format!("/v1/workers/{worker_id}"),
-                Some(admin_token),
-                None,
-                None,
-            )
             .await;
-        assert_eq!(detail.0, 200, "{}", detail.1);
-        let revision = detail.1["reportedRevision"]
-            .as_u64()
-            .expect("the connected Worker reported an inventory");
-        let body = json!({ "revision": revision }).to_string();
-        let applied = self
-            .request(
-                "POST",
-                &format!("/v1/workers/{worker_id}/config/apply"),
-                Some(admin_token),
-                None,
-                Some(&body),
-            )
-            .await;
-        assert_eq!(applied.0, 200, "{}", applied.1);
+        assert_eq!(status, 204, "{body}");
     }
 
-    /// Pair, connect, and clear both trust gates in one step.
-    pub async fn enrolled(&self) -> (String, String, Socket, u64) {
+    /// Pair, connect, and approve in one step.
+    pub async fn enrolled(&self) -> (String, String, Socket, String) {
         let (worker_id, credential) = self.pair().await;
-        let (socket, epoch) = self.connect(&worker_id, &credential).await;
-        self.clear_trust_gates(&worker_id).await;
-        (worker_id, credential, socket, epoch)
+        let (socket, connection) = self.connect(&worker_id, &credential).await;
+        self.approve(&worker_id).await;
+        (worker_id, credential, socket, connection)
     }
 
-    /// Submit one Task, consume the wakeup, and claim it for `slot-a`.
-    ///
-    /// Returns the Task ID and the committed Delivery ID.
+    /// Submit one Task, consume the wakeup, and claim it for `slot-1`.
     pub async fn claim_one(
         &self,
         socket: &mut Socket,
         credential: &str,
-        epoch: u64,
+        connection: &str,
         key: &str,
-    ) -> (String, String) {
+    ) -> String {
         let definition = json!({ "title": "Verify", "prompt": "run the suite" }).to_string();
         let created = self
             .post_admin("/v1/tasks", Some(key), Some(&definition))
@@ -327,34 +325,20 @@ impl Hub {
         assert_eq!(wakeup["kind"], "hub.wakeup");
         assert_eq!(wakeup["payload"]["taskId"], task_id);
 
-        let claim = json!({
-            "taskId": task_id,
-            "slotId": "slot-a",
-            "connectionEpoch": epoch,
-        })
-        .to_string();
+        let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
         let claimed = self
-            .post_worker("/v1/workers/claim", credential, &claim)
+            .post_worker("/v1/workers/claim", credential, connection, &claim)
             .await;
         assert_eq!(claimed.0, 200, "{}", claimed.1);
-        let delivery_id = claimed.1["delivery"]["id"].as_str().unwrap().to_string();
-        (task_id, delivery_id)
+        task_id
     }
 }
 
 fn inventory() -> Value {
     json!({
-        "revision": 1,
-        "observedAtMs": 1,
-        "host": { "os": "linux", "arch": "x86_64", "deploymentMode": "native" },
-        "slots": [{
-            "slotId": "slot-a",
-            "enabled": true,
-            "advisoryCapacity": 2,
-            "roles": ["general"],
-            "capabilities": [{ "name": "shell", "state": "available" }],
-            "executors": [{ "id": "exec-claude", "kind": "claude" }],
-        }],
+        "slots": 1,
+        "capabilities": ["shell"],
+        "executorKinds": ["claude"],
     })
 }
 

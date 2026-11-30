@@ -1,14 +1,22 @@
 /**
  * Overview tab: the current facts about the Task that do not need the tree
- * read — state, version, category, Worker, the latest Result, the latest
- * Harness Progress, prompt, routing constraints, tags, and timestamps.
+ * read — state, owner, claim, category, the latest Result (or, when there is
+ * none, the Harness Summary), the latest Harness Progress, prompt, routing
+ * constraints, tags, and timestamps.
+ *
+ * A Result always wins over the Summary; the Summary is never presented as a
+ * Result or a verdict.
  */
 
 import type { Ref } from "react";
 import { Copy } from "lucide-react";
 
 import type { TaskRecord } from "../../api/types";
-import { formatRelativeTime, formatTimestamp } from "../../format";
+import {
+  EXECUTOR_KIND_LABELS,
+  formatRelativeTime,
+  formatTimestamp,
+} from "../../format";
 import { ResultPreview } from "../ResultPreview";
 import { TaskStatusBadge } from "../StatusBadge";
 import { IdValue, MetaCell, TimestampValue } from "./fields";
@@ -31,7 +39,8 @@ export function OverviewView({
   const definition = task.task;
   const routing = definition.routing;
   const requiredCapabilities = routing.requiredCapabilities ?? [];
-  const progress = task.currentDelivery?.progress ?? null;
+  const progress = task.progress;
+  const hasResult = task.resultMarkdown !== null;
 
   const routingChips: readonly { key: string; label: string; value: string }[] = [
     ...requiredCapabilities.map((capability) => ({
@@ -45,8 +54,8 @@ export function OverviewView({
     ...(routing.preferredRole
       ? [{ key: "preferredRole", label: "role", value: routing.preferredRole }]
       : []),
-    ...(routing.preferredExecutorId
-      ? [{ key: "preferredExecutorId", label: "executor", value: routing.preferredExecutorId }]
+    ...(routing.preferredExecutorKind
+      ? [{ key: "preferredExecutorKind", label: "executor", value: routing.preferredExecutorKind }]
       : []),
   ];
 
@@ -59,10 +68,8 @@ export function OverviewView({
         <MetaCell label="Status">
           <TaskStatusBadge status={task.status} />
         </MetaCell>
-        <MetaCell label="Version">
-          <span className="mono tabular" title="Task version (optimistic concurrency)">
-            v{task.version}
-          </span>
+        <MetaCell label="Owner">
+          <IdValue id={task.ownerWorkerId} empty="— (no owner)" />
         </MetaCell>
         <MetaCell label="Category">
           <span className={definition.category === "" ? "cell-empty" : undefined}>
@@ -70,19 +77,41 @@ export function OverviewView({
           </span>
         </MetaCell>
         <MetaCell label="Worker">
-          <IdValue id={task.currentDelivery?.workerId ?? null} empty="— (no Delivery)" />
+          <IdValue id={task.claimedWorkerId} empty="— (unclaimed)" />
         </MetaCell>
       </div>
 
-      {task.resultMarkdown === null ? null : (
+      {hasResult ? (
         <ResultPreview
-          markdown={task.resultMarkdown}
+          markdown={task.resultMarkdown ?? ""}
           recordedAtMs={task.resultRecordedAtMs}
           onCopyText={onCopyText}
           onOpenReader={onOpenReader}
           triggerRef={readerTriggerRef}
         />
-      )}
+      ) : task.harnessSummary !== null ? (
+        <section className="detail-section" aria-label="Harness summary">
+          <div className="prompt-box-head">
+            <h3 className="detail-section-title">Harness summary</h3>
+            <span className="header-spacer" />
+            <span className="cell-muted" title="Last assistant text captured from Harness output">
+              no Result
+            </span>
+            <button
+              type="button"
+              className="button button-sm button-ghost"
+              onClick={() => onCopyText("Harness summary", task.harnessSummary ?? "")}
+              title="Copy the Harness summary"
+            >
+              <Copy size={12} aria-hidden="true" />
+              <span>Copy</span>
+            </button>
+          </div>
+          <div className="summary-box">
+            <pre className="prompt-box-text">{task.harnessSummary}</pre>
+          </div>
+        </section>
+      ) : null}
 
       {progress === null ? null : (
         <section className="overview-progress-card" aria-label="Latest Harness progress">
@@ -150,6 +179,18 @@ export function OverviewView({
           </ul>
         )}
       </section>
+
+      {task.executorKind === null ? null : (
+        <section className="detail-section">
+          <h3 className="detail-section-title">Execution</h3>
+          <div className="detail-grid">
+            <span className="detail-label">Executor</span>
+            <span className="detail-value">{EXECUTOR_KIND_LABELS[task.executorKind]}</span>
+            <span className="detail-label">Slot</span>
+            <IdValue id={task.slotId} />
+          </div>
+        </section>
+      )}
 
       <section className="detail-section">
         <h3 className="detail-section-title">Timestamps</h3>

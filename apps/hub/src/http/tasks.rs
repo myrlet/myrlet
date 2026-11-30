@@ -1,4 +1,5 @@
-//! Task control-plane handlers: submission, reads, pending edits, cancel, and finish.
+//! Task control-plane handlers: submission, reads, pending edits, cancel, finish,
+//! ownership, and activity reads.
 
 use std::collections::HashMap;
 
@@ -8,23 +9,29 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
-    CancelTaskRequest, DeliveryView, FinishTaskRequest, SubmitTaskResponse,
+    CancelTaskRequest, FinishTaskRequest, SubmitTaskResponse, TakeOwnershipRequest,
     TaskBundleImportRequest, TaskCancelPayload, TaskDefinition, TaskEligibility, TaskId,
-    TaskReadResponse, TaskStatus, TaskTreeDirection, UpdateTaskRequest, WorkerWireKind,
+    TaskReadResponse, TaskStatus, TaskTreeDirection, UpdateTaskRequest, WorkerId, WorkerWireKind,
 };
 
 use crate::auth::{authenticate, require_global_reader};
+use crate::config::{MAX_BODY_BYTES, MAX_BUNDLE_BYTES};
 use crate::error::ApiError;
 use crate::http::{authorize_command, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
 use crate::ws::build_hub_frame;
 
+/// Stored free text; an absent value reads as `None`.
+type Text = String;
+
 const MAX_TREE_DEPTH: u8 = 5;
 const DEFAULT_TREE_LIMIT: usize = 200;
 const MAX_TREE_LIMIT: usize = 500;
 const DEFAULT_TASK_LIST_LIMIT: usize = 500;
 const MAX_TASK_LIST_LIMIT: usize = 2_000;
+const DEFAULT_ACTIVITY_LIMIT: usize = 200;
+const MAX_ACTIVITY_LIMIT: usize = 1_000;
 
 /// `POST /v1/tasks`: submit one Task, which authorizes it for execution.
 pub async fn create_task(
@@ -32,11 +39,13 @@ pub async fn create_task(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let key = authorize_command(&state, &headers).await?;
+    let (key, owner) = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let definition: TaskDefinition =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
-        let (record, event, _) = state.store.create_task(key, definition, now_ms()).await?;
+        let definition: TaskDefinition = read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let (record, event, _) = state
+            .store
+            .create_task(key, definition, owner, now_ms())
+            .await?;
         state.publish_event(event);
         let eligible = record.status == TaskStatus::Queued;
         if eligible {
@@ -56,11 +65,13 @@ pub async fn import_bundle(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let key = authorize_command(&state, &headers).await?;
+    let (key, owner) = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: TaskBundleImportRequest =
-            read_bounded_json(body, state.config.max_bundle_bytes).await?;
-        let (response, events, _) = state.store.import_bundle(key, request, now_ms()).await?;
+        let request: TaskBundleImportRequest = read_bounded_json(body, MAX_BUNDLE_BYTES).await?;
+        let (response, events, _) = state
+            .store
+            .import_bundle(key, request, owner, now_ms())
+            .await?;
         for event in events {
             state.publish_event(Some(event));
         }
@@ -87,7 +98,7 @@ pub async fn list_tasks(
 }
 
 /// `GET /v1/tasks/{id}`: a global reader gets the full Task; a `worker`-tier credential
-/// gets its own Delivery-bound Task or a one-hop related summary, never anything else.
+/// gets its own claimed Task or a one-hop related summary, never anything else.
 pub async fn get_task(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -109,6 +120,42 @@ pub async fn get_task(
     match state.store.worker_task_read(worker_id, task_id).await? {
         Some(read) => Ok(Json(read).into_response()),
         // Conceal a Task outside the Worker's visibility boundary.
+        None => Err(ApiError::from(myrlet_store::StoreError::NotFound)),
+    }
+}
+
+/// `GET /v1/tasks/{id}/activity`: a `seq`-ordered Activity page. Owner/Admin for any Task;
+/// a Worker only for its own claimed Task.
+pub async fn task_activity(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Response, ApiError> {
+    let caller = authenticate(&state, &headers).await?;
+    let after = match query.get("after") {
+        Some(raw) => Some(
+            raw.parse::<u64>()
+                .map_err(|_| ApiError::bad_request("after must be a sequence number"))?,
+        ),
+        None => None,
+    };
+    let limit = match query.get("limit") {
+        Some(raw) => bounded(raw, "limit")?.clamp(1, MAX_ACTIVITY_LIMIT),
+        None => DEFAULT_ACTIVITY_LIMIT,
+    };
+    let task_id = TaskId::new(task_id);
+    if caller.is_global() {
+        let page = state.store.task_activity(task_id, after, limit).await?;
+        return Ok(Json(page).into_response());
+    }
+    let worker_id = caller.worker_scope()?;
+    match state
+        .store
+        .worker_task_activity(worker_id, task_id, after, limit)
+        .await?
+    {
+        Some(page) => Ok(Json(page).into_response()),
         None => Err(ApiError::from(myrlet_store::StoreError::NotFound)),
     }
 }
@@ -179,22 +226,20 @@ fn bounded(raw: &str, name: &str) -> Result<usize, ApiError> {
         .map_err(|_| ApiError::bad_request(format!("{name} must be a positive integer")))
 }
 
-/// `POST /v1/tasks/{id}`: version-fenced edits to an unclaimed Task.
+/// `POST /v1/tasks/{id}`: edits to an unclaimed Task the caller has authority over.
 pub async fn update_task(
     State(state): State<HubState>,
     headers: HeaderMap,
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let key = authorize_command(&state, &headers).await?;
+    let (key, caller) = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: UpdateTaskRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
-        let updated = state
+        let request: UpdateTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let (record, event, _) = state
             .store
-            .update_task(key, TaskId::new(task_id), request, now_ms())
+            .update_task(key, TaskId::new(task_id), request, caller, now_ms())
             .await?;
-        let (record, event, _) = updated;
         state.publish_event(event);
         if record.status == TaskStatus::Queued {
             spawn_wakeup(&state);
@@ -210,17 +255,16 @@ pub async fn cancel_task(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let key = authorize_command(&state, &headers).await?;
+    let (key, caller) = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: CancelTaskRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
-        let cancelled = state
+        let request: CancelTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let (record, claimed_worker, event, replay) = state
             .store
-            .cancel_task(key, TaskId::new(task_id), request, now_ms());
-        let (record, delivery, event, replay) = cancelled.await?;
+            .cancel_task(key, TaskId::new(task_id), request, caller, now_ms())
+            .await?;
         state.publish_event(event);
-        if let (Some(delivery), false) = (delivery, replay) {
-            send_cancel(&state, &delivery);
+        if let (Some(worker_id), false) = (claimed_worker, replay) {
+            send_cancel(&state, &record.id, &worker_id, record.cancel_reason.clone());
         }
         Ok(Json(record).into_response())
     })
@@ -233,15 +277,13 @@ pub async fn finish_task(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let key = authorize_command(&state, &headers).await?;
+    let (key, caller) = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: FinishTaskRequest =
-            read_bounded_json(body, state.config.max_body_bytes).await?;
-        let finished =
-            state
-                .store
-                .finish_coordination_task(key, TaskId::new(task_id), request, now_ms());
-        let (record, event, _) = finished.await?;
+        let request: FinishTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let (record, event, _) = state
+            .store
+            .finish_coordination_task(key, TaskId::new(task_id), request, caller, now_ms())
+            .await?;
         state.publish_event(event);
         spawn_wakeup(&state);
         Ok(Json(record).into_response())
@@ -249,22 +291,34 @@ pub async fn finish_task(
     .await
 }
 
-/// Best-effort `task.cancel` for the live Delivery of a just-cancelled Task.
-fn send_cancel(state: &HubState, delivery: &DeliveryView) {
+/// `POST /v1/tasks/{id}/owner`: unconditionally take ownership of a Task.
+pub async fn take_ownership(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let (key, caller) = authorize_command(&state, &headers).await?;
+    run_bounded(state.clone(), async move {
+        // The body is an empty object; read it so a malformed body is rejected.
+        let _: TakeOwnershipRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let (record, event, _) = state
+            .store
+            .take_ownership(key, TaskId::new(task_id), caller, now_ms())
+            .await?;
+        state.publish_event(event);
+        Ok(Json(record).into_response())
+    })
+    .await
+}
+
+/// Best-effort `task.cancel` for the live connection of a just-cancelled Task.
+fn send_cancel(state: &HubState, task_id: &TaskId, worker_id: &WorkerId, reason: Option<Text>) {
     let payload = TaskCancelPayload {
-        task_id: delivery.task_id.clone(),
-        delivery_id: delivery.id.clone(),
-        reason: delivery.cancel_reason.clone(),
+        task_id: task_id.clone(),
+        reason,
     };
-    let frame = build_hub_frame(
-        WorkerWireKind::TaskCancel,
-        &delivery.worker_id,
-        None,
-        delivery.connection_epoch,
-        now_ms(),
-        payload,
-    );
-    if let Some(frame) = frame {
-        let _ = state.send_to_worker(&delivery.worker_id, delivery.connection_epoch, frame);
+    if let Some(frame) = build_hub_frame(WorkerWireKind::TaskCancel, worker_id, now_ms(), payload) {
+        let _ = state.send_to_worker(worker_id, frame);
     }
 }

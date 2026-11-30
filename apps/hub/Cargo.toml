@@ -17,12 +17,12 @@ myrlet-protocol.workspace = true
 myrlet-store.workspace = true
 rand.workspace = true
 serde.workspace = true
+serde-saphyr.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-toml.workspace = true
 tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
@@ -31,7 +31,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 libc.workspace = true
-myrlet-client.workspace = true
 # Integration tests import explicit Worker credentials to prove principal separation.
 myrlet-store = { workspace = true, features = ["test-support"] }
 reqwest.workspace = true

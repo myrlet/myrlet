@@ -3,7 +3,7 @@
 use myrlet_protocol::paths::{
     ensure_private_dir, verify_private_file, verify_sqlite_sidecars, write_private_file_atomic,
 };
-use myrlet_protocol::{DeliveryId, MyrletHome, PathError};
+use myrlet_protocol::{MyrletHome, PathError, TaskId};
 use std::fs;
 use std::path::Path;
 
@@ -181,38 +181,32 @@ fn creates_private_dir_and_writes_atomic_0600_files() {
 }
 
 #[test]
-fn layout_and_progress_paths_match_contract() {
+fn layout_and_task_directory_paths_match_contract() {
     let dir = tempdir();
     let home = MyrletHome::resolve(Some(dir.path())).expect("resolve root");
     assert_eq!(home.root(), dir.path());
     let paths = [
         (home.hub_dir(), "hub"),
-        (home.hub_config(), "hub/config.toml"),
-        (home.hub_credentials(), "hub/credentials.json"),
+        (home.hub_config(), "hub/hub.yaml"),
         (home.hub_database(), "hub/hub.sqlite"),
+        (home.hub_lock(), "hub/hub.lock"),
         (home.worker_dir(), "worker"),
         (home.worker_config(), "worker/worker.yaml"),
         (home.worker_credentials(), "worker/credentials.json"),
-        (home.worker_state_dir(), "worker/state"),
-        (home.worker_progress_dir(), "worker/progress"),
-        (home.worker_results_dir(), "worker/results"),
+        (home.worker_lock(), "worker/worker.lock"),
+        (home.worker_tasks_dir(), "worker/tasks"),
+        (home.worker_control_socket(), "worker/control.sock"),
     ];
     for (actual, relative) in paths {
         assert_eq!(actual, dir.path().join(relative));
     }
-    let delivery = DeliveryId::new("del_01-abc");
+    let task = TaskId::new("task_01-abc");
     assert_eq!(
-        home.worker_progress_file(&delivery).expect("safe id"),
-        dir.path().join("worker/progress/del_01-abc.json")
-    );
-    assert_eq!(
-        home.worker_result_file(&delivery).expect("safe id"),
-        dir.path().join("worker/results/del_01-abc.md")
+        home.worker_task_dir(&task).expect("safe id"),
+        dir.path().join("worker/tasks/task_01-abc")
     );
     for unsafe_id in ["..", ".", "a/b", ""] {
-        let unsafe_path = home.worker_progress_file(&DeliveryId::new(unsafe_id));
+        let unsafe_path = home.worker_task_dir(&TaskId::new(unsafe_id));
         assert!(matches!(unsafe_path, Err(PathError::ParentTraversal)));
-        let unsafe_result = home.worker_result_file(&DeliveryId::new(unsafe_id));
-        assert!(matches!(unsafe_result, Err(PathError::ParentTraversal)));
     }
 }

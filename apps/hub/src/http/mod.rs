@@ -5,14 +5,17 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::HeaderMap;
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, post};
 use axum::Router;
 use futures::StreamExt;
+use myrlet_protocol::{WorkerId, CONNECTION_ID_HEADER};
 use serde::de::DeserializeOwned;
 
+use crate::config::REQUEST_TIMEOUT_MS;
 use crate::error::ApiError;
 use crate::state::HubState;
 
+pub mod capabilities;
 pub mod events;
 pub mod reports;
 pub mod settings;
@@ -39,8 +42,18 @@ pub fn build_router(state: HubState) -> Router {
         .route("/v1/tasks/:id/tree", get(tasks::get_task_tree))
         .route("/v1/tasks/:id/cancel", post(tasks::cancel_task))
         .route("/v1/tasks/:id/finish", post(tasks::finish_task))
+        .route("/v1/tasks/:id/owner", post(tasks::take_ownership))
         .route("/v1/tasks/:id/eligibility", get(tasks::task_eligibility))
+        .route("/v1/tasks/:id/activity", get(tasks::task_activity))
         .route("/v1/task-bundles/import", post(tasks::import_bundle))
+        .route(
+            "/v1/capabilities",
+            get(capabilities::list_capabilities).post(capabilities::add_capability),
+        )
+        .route(
+            "/v1/capabilities/:name",
+            delete(capabilities::remove_capability),
+        )
         .route(
             "/v1/enrollment-codes",
             post(workers::create_enrollment_code),
@@ -48,33 +61,32 @@ pub fn build_router(state: HubState) -> Router {
         .route("/v1/workers", get(workers::list_workers))
         .route("/v1/workers/connect", get(crate::ws::connect_worker))
         .route("/v1/workers/claim", post(workers::claim_task))
-        .route("/v1/workers/:id", get(workers::get_worker))
+        .route(
+            "/v1/workers/:id",
+            get(workers::get_worker).patch(workers::update_worker),
+        )
         .route("/v1/workers/:id/rotate", post(workers::rotate_worker))
         .route("/v1/workers/:id/revoke", post(workers::revoke_worker))
         .route("/v1/workers/:id/approve", post(workers::approve_worker))
-        .route(
-            "/v1/workers/:id/permission-tier",
-            patch(workers::update_permission_tier),
-        )
-        .route(
-            "/v1/workers/:id/config/apply",
-            post(workers::apply_worker_config),
-        )
         .route(
             "/v1/settings/security-trust",
             get(settings::read_settings).patch(settings::update_settings),
         )
         .route(
-            "/v1/worker/deliveries/:delivery_id/progress",
+            "/v1/worker/tasks/:task_id/progress",
             post(reports::report_progress),
         )
         .route(
-            "/v1/worker/deliveries/:delivery_id/finish",
+            "/v1/worker/tasks/:task_id/finish",
             post(reports::report_finish),
         )
         .route(
-            "/v1/worker/deliveries/:delivery_id/result",
+            "/v1/worker/tasks/:task_id/result",
             get(reports::read_result).post(reports::report_result),
+        )
+        .route(
+            "/v1/worker/tasks/:task_id/activity",
+            post(reports::report_activity),
         )
         .fallback(ui::serve_ui)
         .with_state(state)
@@ -83,13 +95,14 @@ pub fn build_router(state: HubState) -> Router {
 /// Authenticate a Task command and read its required `Idempotency-Key`.
 ///
 /// Task coordination is available to the Admin principal and to an `owner`-tier Worker
-/// credential; a `worker`-tier credential receives `403`.
+/// credential; a `worker`-tier credential receives `403`. The returned identity is the
+/// coordination caller (`None` for Admin), which the store uses for Task authority.
 pub(crate) async fn authorize_command(
     state: &HubState,
     headers: &HeaderMap,
-) -> Result<String, ApiError> {
-    crate::auth::require_global_reader(state, headers).await?;
-    idempotency_key(headers)
+) -> Result<(String, Option<WorkerId>), ApiError> {
+    let caller = crate::auth::require_global_reader(state, headers).await?;
+    Ok((idempotency_key(headers)?, caller.worker_id().cloned()))
 }
 
 fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
@@ -103,6 +116,20 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
         return Err(ApiError::bad_request(
             "a non-empty Idempotency-Key header is required",
         ));
+    }
+    Ok(value)
+}
+
+/// Read the `Myrlet-Connection-Id` header a Worker HTTP write must carry.
+pub(crate) fn connection_id(headers: &HeaderMap) -> Result<String, ApiError> {
+    let value = headers
+        .get(CONNECTION_ID_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if value.is_empty() {
+        return Err(ApiError::from(myrlet_store::StoreError::StaleWrite));
     }
     Ok(value)
 }
@@ -139,14 +166,11 @@ pub(crate) async fn run_bounded<T>(
         .clone()
         .try_acquire_owned()
         .map_err(|_| ApiError::service_unavailable())?;
-    let timeout = Duration::from_millis(state.config.request_timeout_ms.max(1));
+    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
     let outcome = tokio::time::timeout(timeout, command).await;
     drop(permit);
     outcome.map_err(|_| ApiError::request_timeout())?
 }
 
 /// Global read caller: the Admin principal or an `owner`-tier Worker.
-///
-/// A `worker`-tier credential receives `403`; invalid or missing credentials receive
-/// `401`. Global reads never grant management authority.
 pub(crate) use crate::auth::require_global_reader;

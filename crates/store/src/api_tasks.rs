@@ -3,14 +3,16 @@
 use std::collections::HashMap;
 
 use myrlet_protocol::{
-    CancelTaskRequest, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot,
-    HubEventEnvelope, TaskBundleImportRequest, TaskDefinition, TaskId, TaskListResponse,
-    TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse, UpdateTaskRequest, WorkerId,
+    ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, CancelTaskRequest,
+    CapabilityListResponse, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot,
+    HubEventEnvelope, TaskBundleImportRequest, TaskDefinition, TaskEligibility, TaskId,
+    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
+    UpdateTaskRequest, WorkerId,
 };
 
 use crate::{
-    bundle, claim, commands, events, reads, scoped, tasks, BundleOutcome, CancellationOutcome,
-    HubStore, StoreError, TaskMutation,
+    activity, bundle, capability, claim, commands, events, reads, scoped, tasks, BundleOutcome,
+    CancellationOutcome, HubStore, StoreError, TaskMutation,
 };
 
 impl HubStore {
@@ -33,10 +35,13 @@ impl HubStore {
         &self,
         idempotency_key: String,
         task: TaskDefinition,
+        owner: Option<WorkerId>,
         now_ms: i64,
     ) -> Result<TaskMutation, StoreError> {
         self.db
-            .call(move |conn| commands::create_task(conn, &idempotency_key, &task, now_ms))
+            .call(move |conn| {
+                commands::create_task(conn, &idempotency_key, &task, owner.as_ref(), now_ms)
+            })
             .await
     }
 
@@ -45,11 +50,19 @@ impl HubStore {
         idempotency_key: String,
         task_id: TaskId,
         request: UpdateTaskRequest,
+        caller: Option<WorkerId>,
         now_ms: i64,
     ) -> Result<TaskMutation, StoreError> {
         self.db
             .call(move |conn| {
-                commands::update_task(conn, &idempotency_key, &task_id, &request, now_ms)
+                commands::update_task(
+                    conn,
+                    &idempotency_key,
+                    &task_id,
+                    &request,
+                    caller.as_ref(),
+                    now_ms,
+                )
             })
             .await
     }
@@ -58,10 +71,13 @@ impl HubStore {
         &self,
         idempotency_key: String,
         request: TaskBundleImportRequest,
+        owner: Option<WorkerId>,
         now_ms: i64,
     ) -> Result<BundleOutcome, StoreError> {
         self.db
-            .call(move |conn| bundle::import_bundle(conn, &idempotency_key, &request, now_ms))
+            .call(move |conn| {
+                bundle::import_bundle(conn, &idempotency_key, &request, owner.as_ref(), now_ms)
+            })
             .await
     }
 
@@ -71,7 +87,7 @@ impl HubStore {
             .await
     }
 
-    /// Worker-tier Task detail: the assigned Task in full or a related summary, plus the
+    /// Worker-tier Task detail: the claimed Task in full or a related summary, plus the
     /// one-hop related summaries. `None` means outside the Worker's visibility boundary.
     pub async fn worker_task_read(
         &self,
@@ -83,7 +99,7 @@ impl HubStore {
             .await
     }
 
-    /// Worker-tier Task tree anchored to the Worker's own Delivery-bound Task.
+    /// Worker-tier Task tree anchored to the Worker's own claimed Task.
     pub async fn worker_task_tree(
         &self,
         worker_id: WorkerId,
@@ -91,6 +107,31 @@ impl HubStore {
     ) -> Result<Option<TaskTreeResponse>, StoreError> {
         self.db
             .call(move |conn| scoped::task_tree_for_worker(conn, &worker_id, &task_id))
+            .await
+    }
+
+    /// Worker-tier Activity page for the Worker's own claimed Task.
+    pub async fn worker_task_activity(
+        &self,
+        worker_id: WorkerId,
+        task_id: TaskId,
+        after: Option<u64>,
+        limit: usize,
+    ) -> Result<Option<ActivityPage>, StoreError> {
+        self.db
+            .call(move |conn| scoped::activity_for_worker(conn, &worker_id, &task_id, after, limit))
+            .await
+    }
+
+    /// Global Activity page for any Task (Owner/Admin).
+    pub async fn task_activity(
+        &self,
+        task_id: TaskId,
+        after: Option<u64>,
+        limit: usize,
+    ) -> Result<ActivityPage, StoreError> {
+        self.db
+            .call(move |conn| activity::read_activity(conn, &task_id, after, limit))
             .await
     }
 
@@ -124,7 +165,7 @@ impl HubStore {
         &self,
         worker_id: WorkerId,
         task_id: TaskId,
-    ) -> Result<Option<myrlet_protocol::TaskEligibility>, StoreError> {
+    ) -> Result<Option<TaskEligibility>, StoreError> {
         self.db
             .call(move |conn| scoped::eligibility_for_worker(conn, &worker_id, &task_id))
             .await
@@ -164,11 +205,19 @@ impl HubStore {
         idempotency_key: String,
         task_id: TaskId,
         request: CancelTaskRequest,
+        caller: Option<WorkerId>,
         now_ms: i64,
     ) -> Result<CancellationOutcome, StoreError> {
         self.db
             .call(move |conn| {
-                commands::cancel_task(conn, &idempotency_key, &task_id, &request, now_ms)
+                commands::cancel_task(
+                    conn,
+                    &idempotency_key,
+                    &task_id,
+                    &request,
+                    caller.as_ref(),
+                    now_ms,
+                )
             })
             .await
     }
@@ -178,6 +227,7 @@ impl HubStore {
         idempotency_key: String,
         task_id: TaskId,
         request: FinishTaskRequest,
+        caller: Option<WorkerId>,
         now_ms: i64,
     ) -> Result<TaskMutation, StoreError> {
         self.db
@@ -187,8 +237,23 @@ impl HubStore {
                     &idempotency_key,
                     &task_id,
                     &request,
+                    caller.as_ref(),
                     now_ms,
                 )
+            })
+            .await
+    }
+
+    pub async fn take_ownership(
+        &self,
+        idempotency_key: String,
+        task_id: TaskId,
+        caller: Option<WorkerId>,
+        now_ms: i64,
+    ) -> Result<TaskMutation, StoreError> {
+        self.db
+            .call(move |conn| {
+                commands::take_ownership(conn, &idempotency_key, &task_id, caller.as_ref(), now_ms)
             })
             .await
     }
@@ -204,17 +269,28 @@ impl HubStore {
             .await
     }
 
-    /// Claimability of one Task, used for diagnostic reads.
-    pub async fn task_eligibility(
+    pub async fn record_activity(
         &self,
+        worker_id: WorkerId,
         task_id: TaskId,
-    ) -> Result<myrlet_protocol::TaskEligibility, StoreError> {
+        request: ActivityUploadRequest,
+        now_ms: i64,
+    ) -> Result<(ActivityUploadReceipt, Option<HubEventEnvelope>), StoreError> {
+        self.db
+            .call(move |conn| {
+                activity::record_activity(conn, &worker_id, &task_id, &request, now_ms)
+            })
+            .await
+    }
+
+    /// Claimability of one Task, used for diagnostic reads.
+    pub async fn task_eligibility(&self, task_id: TaskId) -> Result<TaskEligibility, StoreError> {
         self.db
             .call(move |conn| reads::eligibility(conn, &task_id))
             .await
     }
 
-    /// Oldest claimable Task IDs for one Worker's applied Slots.
+    /// Oldest claimable Task IDs for one Worker's latest inventory.
     pub async fn claimable_for_worker(
         &self,
         worker_id: WorkerId,
@@ -223,11 +299,11 @@ impl HubStore {
     ) -> Result<Vec<TaskId>, StoreError> {
         self.db
             .call(move |conn| {
-                let worker = crate::inventory::get_worker_snapshot(conn, &worker_id, &online_map)?;
+                let worker = crate::inventory::get_worker(conn, &worker_id, &online_map)?;
                 if !worker.is_schedulable() {
                     return Ok(Vec::new());
                 }
-                reads::claimable_for_worker(conn, worker.applied_config.as_ref(), limit)
+                reads::claimable_for_worker(conn, worker.inventory.as_ref(), limit)
             })
             .await
     }
@@ -244,6 +320,32 @@ impl HubStore {
     pub async fn are_dependencies_satisfied(&self, task_id: TaskId) -> Result<bool, StoreError> {
         self.db
             .call(move |conn| tasks::are_dependencies_satisfied(conn, &task_id))
+            .await
+    }
+
+    pub async fn list_capabilities(&self) -> Result<CapabilityListResponse, StoreError> {
+        self.db
+            .call(|conn| capability::list_capabilities(conn))
+            .await
+    }
+
+    pub async fn add_capability(
+        &self,
+        request: myrlet_protocol::CreateCapabilityRequest,
+        now_ms: i64,
+    ) -> Result<(myrlet_protocol::CreateCapabilityResponse, HubEventEnvelope), StoreError> {
+        self.db
+            .call(move |conn| capability::add_capability(conn, &request, now_ms))
+            .await
+    }
+
+    pub async fn remove_capability(
+        &self,
+        name: String,
+        now_ms: i64,
+    ) -> Result<(myrlet_protocol::RemoveCapabilityResponse, HubEventEnvelope), StoreError> {
+        self.db
+            .call(move |conn| capability::remove_capability(conn, &name, now_ms))
             .await
     }
 }

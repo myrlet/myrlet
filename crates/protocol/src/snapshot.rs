@@ -3,20 +3,19 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::delivery::DeliveryView;
-use crate::id::{TaskId, WorkerId};
-use crate::inventory::HostFacts;
+use crate::id::{SlotId, TaskId, WorkerId};
+use crate::inventory::ExecutorKind;
+use crate::inventory::WorkerInventory;
+use crate::progress::ProgressView;
 use crate::task::{BlockingDependency, SubtreeCounts, TaskStatus};
-use crate::trust::{PermissionTier, WorkerApprovalStatus, WorkerSchedulingConfig};
+use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
-/// One Worker as it appears in the Global Snapshot and the Worker list: connectivity,
-/// approval, permission tier, and whether its configuration still awaits Apply.
+/// One Worker as it appears in the Global Snapshot and the Worker list.
 ///
 /// The Snapshot is a bounded, potentially stale read model for observation and
-/// presentation; it is not an authority for concurrency control. It therefore carries no
-/// configuration revision fields or configuration bodies. The authoritative revision and
-/// content pair lives only in the Worker Detail read (`WorkerDetailView`), and Apply
-/// validates against live Hub state.
+/// presentation; it is not an authority for concurrency control. It carries the reported
+/// scheduling inventory, the Hub-stored `name` and `roles`, and the derived
+/// `unknownCapabilities` list, but no configuration revision or apply state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotWorker {
@@ -26,63 +25,33 @@ pub struct SnapshotWorker {
     pub approval: WorkerApprovalStatus,
     /// Server-controlled tier of this Worker principal; never supplied by the client.
     pub permission_tier: PermissionTier,
-    pub connection_epoch: u64,
     pub last_seen_at_ms: Option<i64>,
-    pub active_deliveries: u64,
-    /// Host facts from the latest accepted report; ordinary telemetry, never a gate.
-    pub host: Option<HostFacts>,
-    /// The latest accepted report is newer than the applied configuration, so an Admin
-    /// must apply it before the Worker receives new work. Derived by the Hub.
-    pub configuration_pending: bool,
+    /// Tasks this Worker currently claims and that are not yet terminal.
+    pub active_tasks: u64,
+    /// Latest inventory reported in `worker.hello`; `null` before the first report.
+    pub inventory: Option<WorkerInventory>,
+    /// Reported capability names absent from the Hub capability list; derived, never stored.
+    #[serde(default)]
+    pub unknown_capabilities: Vec<String>,
+    /// Hub-stored optional display name; `null` when absent.
+    pub name: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
 }
 
 impl SnapshotWorker {
-    /// Approved and scheduling an applied configuration that matches its latest report.
-    ///
-    /// This is the scheduling gate independent of connectivity: a claim or a wakeup adds
-    /// the online check on top, while an administrative "claimable" preview does not.
+    /// Approved and unrevoked, regardless of connectivity.
     pub fn is_schedulable(&self) -> bool {
-        !self.revoked
-            && self.approval == WorkerApprovalStatus::Approved
-            && !self.configuration_pending
+        !self.revoked && self.approval == WorkerApprovalStatus::Approved
     }
 
-    /// Whether this Worker may receive a new Delivery right now: schedulable and online.
+    /// Whether this Worker may receive new work right now: schedulable and online.
     pub fn may_receive_work(&self) -> bool {
         self.online && self.is_schedulable()
     }
 }
 
-/// The Hub's authoritative view of one Worker, for scheduling and administrative review.
-///
-/// Unlike [`SnapshotWorker`], this is not a bounded or stale projection: it carries the
-/// applied configuration the Hub schedules with and the exact reported/applied revisions.
-/// It is never serialized to a client; the wire surfaces are the Global Snapshot
-/// ([`SnapshotWorker`]) and the Worker Detail ([`crate::api::WorkerDetailView`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkerSnapshot {
-    pub summary: SnapshotWorker,
-    /// Hub-assigned revision of the latest accepted report, or `None` before one arrives.
-    pub reported_revision: Option<u64>,
-    /// Hub-assigned revision of the applied configuration, or `None` before Apply.
-    pub applied_revision: Option<u64>,
-    /// The scheduling snapshot the Hub uses for Slot matching.
-    pub applied_config: Option<WorkerSchedulingConfig>,
-}
-
-impl WorkerSnapshot {
-    /// Approved and scheduling an applied report that matches the latest one.
-    pub fn is_schedulable(&self) -> bool {
-        self.summary.is_schedulable()
-    }
-
-    /// Schedulable and online.
-    pub fn may_receive_work(&self) -> bool {
-        self.summary.may_receive_work()
-    }
-}
-
-/// Bounded read model of one Task and its current Delivery.
+/// Bounded read model of one Task, its claim, latest Progress, and activity count.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotTaskSummary {
@@ -99,11 +68,18 @@ pub struct SnapshotTaskSummary {
     pub category: String,
     pub title: String,
     pub status: TaskStatus,
-    pub version: u64,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub finished_at_ms: Option<i64>,
-    pub current_delivery: Option<DeliveryView>,
+    /// Claim summary; all three are `null` while the Task is unclaimed.
+    pub claimed_worker_id: Option<WorkerId>,
+    pub slot_id: Option<SlotId>,
+    pub executor_kind: Option<ExecutorKind>,
+    /// Latest accepted Progress, when one exists.
+    pub progress: Option<ProgressView>,
+    /// Number of stored Activity items; the Snapshot never carries item bodies or Summary.
+    #[serde(default)]
+    pub activity_count: u64,
     pub subtree: SubtreeCounts,
 }
 
@@ -133,60 +109,104 @@ pub struct HubEventEnvelope {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::DeploymentMode;
+
+    fn worker() -> SnapshotWorker {
+        SnapshotWorker {
+            worker_id: WorkerId::new("wkr_000000000000"),
+            online: true,
+            revoked: false,
+            approval: WorkerApprovalStatus::Approved,
+            permission_tier: PermissionTier::Worker,
+            last_seen_at_ms: None,
+            active_tasks: 1,
+            inventory: Some(WorkerInventory {
+                slots: 4,
+                capabilities: vec!["docker".into(), "gone".into()],
+                executor_kinds: vec![ExecutorKind::Claude],
+            }),
+            unknown_capabilities: vec!["gone".into()],
+            name: Some("builder".into()),
+            roles: vec!["gpu".into()],
+        }
+    }
 
     #[test]
-    fn snapshot_serializes_camel_case_and_keeps_null_capacity() {
+    fn snapshot_workers_carry_inventory_attributes_and_unknown_capabilities() {
         let snapshot = GlobalSnapshot {
             schema_version: crate::SNAPSHOT_SCHEMA_VERSION.to_string(),
             generated_at_ms: 1_764_070_000_500,
             event_cursor: 41,
             tasks_truncated: false,
             total_tasks: 0,
-            workers: vec![SnapshotWorker {
-                worker_id: WorkerId::new("wkr_000000000000"),
-                online: true,
-                revoked: false,
-                approval: WorkerApprovalStatus::Approved,
-                permission_tier: PermissionTier::Worker,
-                connection_epoch: 7,
-                last_seen_at_ms: None,
-                active_deliveries: 0,
-                host: Some(HostFacts {
-                    os: "linux".into(),
-                    arch: "x86_64".into(),
-                    deployment_mode: DeploymentMode::Native,
-                }),
-                configuration_pending: true,
-            }],
+            workers: vec![worker()],
             tasks: Vec::new(),
         };
-
         let value = serde_json::to_value(&snapshot).unwrap();
         assert_eq!(value["schemaVersion"], crate::SNAPSHOT_SCHEMA_VERSION);
-        assert_eq!(value["eventCursor"], 41);
-        assert_eq!(value["workers"][0]["workerId"], "wkr_000000000000");
-        assert_eq!(value["workers"][0]["connectionEpoch"], 7);
         assert_eq!(value["workers"][0]["approval"], "approved");
         assert_eq!(value["workers"][0]["permissionTier"], "worker");
-        assert_eq!(value["workers"][0]["configurationPending"], true);
-        // The Snapshot carries no configuration revision fields or configuration bodies.
-        assert!(value["workers"][0].get("reportedRevision").is_none());
-        assert!(value["workers"][0].get("appliedRevision").is_none());
-        assert!(value["workers"][0].get("appliedConfig").is_none());
-        assert!(value["workers"][0]["lastSeenAtMs"].is_null());
-        assert_eq!(value["workers"][0]["host"]["deploymentMode"], "native");
-
+        assert_eq!(value["workers"][0]["activeTasks"], 1);
+        assert_eq!(value["workers"][0]["inventory"]["slots"], 4);
+        assert_eq!(value["workers"][0]["unknownCapabilities"][0], "gone");
+        assert_eq!(value["workers"][0]["name"], "builder");
+        assert_eq!(value["workers"][0]["roles"][0], "gpu");
+        for removed in [
+            "connectionEpoch",
+            "host",
+            "configurationPending",
+            "activeDeliveries",
+            "reportedRevision",
+            "appliedRevision",
+            "appliedConfig",
+        ] {
+            assert!(
+                value["workers"][0].get(removed).is_none(),
+                "{removed} must not be on the wire"
+            );
+        }
         let decoded: GlobalSnapshot = serde_json::from_value(value).unwrap();
         assert!(decoded.tasks.is_empty());
-        assert!(decoded.workers[0].configuration_pending);
+        assert!(decoded.workers[0].may_receive_work());
+    }
+
+    #[test]
+    fn task_summary_carries_claim_progress_and_activity_count_not_bodies() {
+        let summary = SnapshotTaskSummary {
+            id: TaskId::new("task_1"),
+            parent_task_id: None,
+            root_task_id: TaskId::new("task_1"),
+            depth: 1,
+            source_task_id: None,
+            dependencies: Vec::new(),
+            blocked_by: Vec::new(),
+            category: "general".into(),
+            title: "t".into(),
+            status: TaskStatus::Dispatched,
+            created_at_ms: 1,
+            updated_at_ms: 2,
+            finished_at_ms: None,
+            claimed_worker_id: Some(WorkerId::new("wkr_000000000000")),
+            slot_id: Some(SlotId::new("slot-1")),
+            executor_kind: Some(ExecutorKind::Claude),
+            progress: None,
+            activity_count: 3,
+            subtree: SubtreeCounts::default(),
+        };
+        let value = serde_json::to_value(&summary).unwrap();
+        assert_eq!(value["claimedWorkerId"], "wkr_000000000000");
+        assert_eq!(value["slotId"], "slot-1");
+        assert_eq!(value["executorKind"], "claude");
+        assert_eq!(value["activityCount"], 3);
+        assert!(value.get("harnessSummary").is_none());
+        assert!(value.get("version").is_none());
+        assert!(value.get("currentDelivery").is_none());
     }
 
     #[test]
     fn event_envelope_carries_kind_payload_and_camel_case_keys() {
         let event = HubEventEnvelope {
             seq: 9,
-            kind: "task.status_changed".into(),
+            kind: "task.result".into(),
             created_at_ms: 1_764_070_000_900,
             payload: serde_json::json!({ "taskId": "task_01" }),
         };

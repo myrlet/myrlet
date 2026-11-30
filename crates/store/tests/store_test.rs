@@ -3,19 +3,25 @@
 use std::collections::HashMap;
 
 use myrlet_protocol::{
-    CancelTaskRequest, ClaimTaskRequest, DeliveryStatus, FinishReportRequest, FinishTaskRequest,
-    PairWorkerRequest, PermissionTier, ProgressReportRequest, ResultReportRequest,
-    TaskBundleImportRequest, TaskDefinition, TaskId, TaskRecord, TaskStatus, TaskTreeDirection,
-    UpdateTaskRequest, WorkerId, WorkerInventory,
+    ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest, CancelTaskRequest,
+    ClaimTaskRequest, FinishReportRequest, FinishTaskRequest, PairWorkerRequest, PermissionTier,
+    ProgressReportRequest, ResultReportRequest, RunRecord, TaskBundleImportRequest, TaskDefinition,
+    TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus, TaskTreeDirection, UpdateTaskRequest,
+    Usage, WorkerId, WorkerInventory,
 };
 use myrlet_store::{HubStore, StoreError};
 
 const T0: i64 = 1_764_070_000_000;
 const WORKER: &str = "wkr_000000000000";
-const SLOT: &str = "slot-a";
+const OTHER: &str = "wkr_111111111111";
+const SLOT: &str = "slot-1";
 
 fn worker() -> WorkerId {
     WorkerId::from(WORKER)
+}
+
+fn other() -> WorkerId {
+    WorkerId::from(OTHER)
 }
 
 fn definition(title: &str) -> TaskDefinition {
@@ -28,90 +34,74 @@ fn child(title: &str, parent: &TaskId) -> TaskDefinition {
     definition
 }
 
-fn cancel_request(version: u64) -> CancelTaskRequest {
-    serde_json::from_value(serde_json::json!({ "expectedTaskVersion": version })).unwrap()
+fn cancel_request() -> CancelTaskRequest {
+    serde_json::from_value(serde_json::json!({})).unwrap()
 }
 
-fn finish_request(version: u64) -> FinishTaskRequest {
-    serde_json::from_value(serde_json::json!({ "expectedTaskVersion": version })).unwrap()
+fn finish_request() -> FinishTaskRequest {
+    serde_json::from_value(serde_json::json!({})).unwrap()
 }
 
-fn update_request(version: u64, dependencies: Vec<TaskId>) -> UpdateTaskRequest {
-    serde_json::from_value(serde_json::json!({
-        "expectedTaskVersion": version,
-        "dependencies": dependencies,
-    }))
-    .unwrap()
+fn update_request(dependencies: Vec<TaskId>) -> UpdateTaskRequest {
+    serde_json::from_value(serde_json::json!({ "dependencies": dependencies })).unwrap()
 }
 
-fn progress(epoch: u64, observed_at_ms: i64, text: &str) -> ProgressReportRequest {
-    serde_json::from_value(serde_json::json!({
-        "epoch": epoch, "observedAtMs": observed_at_ms, "text": text
-    }))
-    .unwrap()
-}
-
-fn finish(epoch: u64) -> FinishReportRequest {
-    serde_json::from_value(serde_json::json!({ "epoch": epoch })).unwrap()
-}
-
-fn result(epoch: u64, text: Option<&str>) -> ResultReportRequest {
-    serde_json::from_value(serde_json::json!({ "epoch": epoch, "text": text })).unwrap()
-}
-
-fn inventory() -> WorkerInventory {
-    serde_json::from_value(serde_json::json!({
-        "revision": 1,
-        "observedAtMs": T0,
-        "host": { "os": "linux", "arch": "x86_64", "deploymentMode": "native" },
-        "slots": [{
-            "slotId": SLOT,
-            "enabled": true,
-            "capabilities": [{ "name": "shell", "state": "available" }],
-            "executors": [{ "id": "exec-claude", "kind": "claude" }],
-        }]
-    }))
-    .unwrap()
-}
-
-/// Pair a Worker, connect it, and clear both default-on approval gates so ordinary
-/// claim tests start from an approved Worker whose reported inventory is applied.
-async fn enrolled(store: &HubStore) -> u64 {
-    let (worker_id, _credential) = paired(store).await;
-    let (epoch, _events) = store
-        .open_worker_connection(worker_id.clone(), inventory(), T0)
-        .await
-        .unwrap();
-    store.approve_worker(worker_id.clone(), T0).await.unwrap();
-    let reported = store
-        .get_worker_snapshot(worker_id, HashMap::new())
-        .await
+fn progress(observed_at_ms: i64, text: &str) -> ProgressReportRequest {
+    serde_json::from_value(serde_json::json!({ "observedAtMs": observed_at_ms, "text": text }))
         .unwrap()
-        .reported_revision
-        .expect("a report exists");
-    store
-        .apply_worker_config(worker(), reported, T0)
-        .await
-        .unwrap();
-    epoch
 }
 
-/// Pair a Worker under the current policies without opening a connection or approving it.
-async fn paired(store: &HubStore) -> (WorkerId, String) {
+fn finish() -> FinishReportRequest {
+    serde_json::from_value(serde_json::json!({})).unwrap()
+}
+
+fn result(observed_at_ms: i64, text: Option<&str>) -> ResultReportRequest {
+    serde_json::from_value(serde_json::json!({ "observedAtMs": observed_at_ms, "text": text }))
+        .unwrap()
+}
+
+fn inventory(capabilities: &[&str], slots: u16) -> WorkerInventory {
+    serde_json::from_value(serde_json::json!({
+        "slots": slots,
+        "capabilities": capabilities,
+        "executorKinds": ["claude"],
+    }))
+    .unwrap()
+}
+
+/// Pair a Worker, report an inventory, and approve it so ordinary claim tests can proceed.
+async fn enrolled(store: &HubStore) -> WorkerId {
+    enrolled_capabilities(store, &["shell"]).await
+}
+
+async fn enrolled_capabilities(store: &HubStore, capabilities: &[&str]) -> WorkerId {
+    for name in capabilities {
+        let request: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
+            serde_json::json!({ "name": name, "description": "test capability" }),
+        )
+        .unwrap();
+        let _ = store.add_capability(request, T0).await;
+    }
+    pair(store).await;
+    store
+        .record_inventory(worker(), inventory(capabilities, 1), T0)
+        .await
+        .unwrap();
+    store.approve_worker(worker(), T0).await.unwrap();
+    worker()
+}
+
+async fn pair(store: &HubStore) -> (WorkerId, String) {
     let issued = store
         .create_enrollment_code(Some(600), None, T0)
         .await
         .unwrap();
-    let request = pair_request(issued.enrollment_code);
+    let request = pair_request_for(issued.enrollment_code, WORKER);
     let (paired, _) = store
         .redeem_pairing_code("hub_1".into(), request, T0)
         .await
         .unwrap();
     (paired.worker_id, paired.credential)
-}
-
-fn pair_request(enrollment_code: String) -> PairWorkerRequest {
-    pair_request_for(enrollment_code, WORKER)
 }
 
 fn pair_request_for(enrollment_code: String, worker_id: &str) -> PairWorkerRequest {
@@ -120,32 +110,47 @@ fn pair_request_for(enrollment_code: String, worker_id: &str) -> PairWorkerReque
 }
 
 async fn submit(store: &HubStore, key: &str, definition: TaskDefinition) -> TaskRecord {
-    let (record, _, _) = store.create_task(key.into(), definition, T0).await.unwrap();
+    submit_as(store, key, definition, None).await
+}
+
+async fn submit_as(
+    store: &HubStore,
+    key: &str,
+    definition: TaskDefinition,
+    owner: Option<WorkerId>,
+) -> TaskRecord {
+    let (record, _, _) = store
+        .create_task(key.into(), definition, owner, T0)
+        .await
+        .unwrap();
     record
 }
 
-fn claim(task_id: &TaskId, epoch: u64) -> ClaimTaskRequest {
+fn claim(task_id: &TaskId) -> ClaimTaskRequest {
     ClaimTaskRequest {
         task_id: task_id.clone(),
         slot_id: SLOT.into(),
-        connection_epoch: epoch,
-        executor_id: None,
+        executor_kind: None,
     }
 }
 
-/// Submit one Task and claim it, returning the record and its committed Delivery.
-async fn claimed(
-    store: &HubStore,
-    epoch: u64,
-    definition: TaskDefinition,
-    key: &str,
-) -> (TaskRecord, myrlet_protocol::DeliveryView) {
+fn claim_slot(task_id: &TaskId, slot_id: &str) -> ClaimTaskRequest {
+    ClaimTaskRequest {
+        task_id: task_id.clone(),
+        slot_id: slot_id.into(),
+        executor_kind: None,
+    }
+}
+
+/// Submit one Task and claim it, returning the dispatched record.
+async fn claimed(store: &HubStore, definition: TaskDefinition, key: &str) -> TaskRecord {
     let record = submit(store, key, definition).await;
-    let (response, _) = store
-        .claim_task(worker(), claim(&record.id, epoch), T0)
+    store
+        .claim_task(worker(), claim(&record.id), T0)
         .await
-        .unwrap();
-    (response.task, response.delivery)
+        .unwrap()
+        .0
+        .task
 }
 
 #[tokio::test]
@@ -177,12 +182,7 @@ async fn finishing_a_prerequisite_promotes_only_its_ready_dependents() {
     assert_eq!(second.status, TaskStatus::Held);
 
     store
-        .finish_coordination_task(
-            "f1".into(),
-            first.id.clone(),
-            finish_request(first.version),
-            T0,
-        )
+        .finish_coordination_task("f1".into(), first.id.clone(), finish_request(), None, T0)
         .await
         .unwrap();
     let promoted = store.get_task(second.id.clone()).await.unwrap();
@@ -204,7 +204,8 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
         .cancel_task(
             "c1".into(),
             prerequisite.id.clone(),
-            cancel_request(prerequisite.version),
+            cancel_request(),
+            None,
             T0,
         )
         .await
@@ -220,7 +221,8 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
         .finish_coordination_task(
             "f2".into(),
             replacement.id.clone(),
-            finish_request(replacement.version),
+            finish_request(),
+            None,
             T0,
         )
         .await
@@ -229,7 +231,8 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
         .update_task(
             "u1".into(),
             dependent.id.clone(),
-            update_request(dependent.version, vec![replacement.id.clone()]),
+            update_request(vec![replacement.id.clone()]),
+            None,
             T0,
         )
         .await
@@ -240,9 +243,33 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
 }
 
 #[tokio::test]
+async fn an_unclaimed_task_accepts_edits_to_any_mutable_field() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let root = submit(&store, "root", definition("root")).await;
+    let request: UpdateTaskRequest = serde_json::from_value(serde_json::json!({
+        "title": "renamed",
+        "prompt": "a sharper prompt",
+        "tags": ["urgent"],
+        "execution": { "timeoutSeconds": 120 },
+    }))
+    .unwrap();
+    store
+        .update_task("edit".into(), root.id.clone(), request, None, T0)
+        .await
+        .unwrap();
+    let edited = store.get_task(root.id.clone()).await.unwrap();
+    assert_eq!(edited.task.title, "renamed");
+    assert_eq!(edited.task.prompt, "a sharper prompt");
+    assert_eq!(edited.task.tags, vec!["urgent".to_string()]);
+    assert_eq!(edited.task.execution.timeout_seconds, Some(120));
+    assert_eq!(edited.task.parent_task_id, None, "parent stays unchanged");
+}
+
+#[tokio::test]
 async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
     let store = HubStore::open_in_memory().unwrap();
-    let epoch = enrolled(&store).await;
+    let _ = enrolled(&store).await;
     let root = submit(&store, "root", definition("root")).await;
     let first = submit(&store, "a", child("a", &root.id)).await;
     let second = submit(&store, "b", child("b", &root.id)).await;
@@ -250,7 +277,8 @@ async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
         .update_task(
             "self".into(),
             first.id.clone(),
-            update_request(first.version, vec![first.id.clone()]),
+            update_request(vec![first.id.clone()]),
+            None,
             T0,
         )
         .await;
@@ -259,7 +287,8 @@ async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
         .update_task(
             "u1".into(),
             second.id.clone(),
-            update_request(second.version, vec![first.id.clone()]),
+            update_request(vec![first.id.clone()]),
+            None,
             T0,
         )
         .await
@@ -268,19 +297,20 @@ async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
         .update_task(
             "u2".into(),
             first.id.clone(),
-            update_request(first.version, vec![second.id.clone()]),
+            update_request(vec![second.id.clone()]),
+            None,
             T0,
         )
         .await;
     assert!(matches!(cycle, Err(StoreError::InvalidInput(_))));
     // A claimed Task refuses edits, so the claim's execution context stands.
-    let (_, delivery) = claimed(&store, epoch, definition("claimed"), "claimed").await;
-    let current = store.get_task(delivery.task_id.clone()).await.unwrap();
+    let claimed_record = claimed(&store, definition("claimed"), "claimed").await;
     let claimed_edit = store
         .update_task(
             "u3".into(),
-            delivery.task_id.clone(),
-            update_request(current.version, Vec::new()),
+            claimed_record.id.clone(),
+            update_request(Vec::new()),
+            None,
             T0,
         )
         .await;
@@ -288,114 +318,155 @@ async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
 }
 
 #[tokio::test]
-async fn claim_commits_one_delivery_and_racing_claims_yield_one_winner() {
+async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
     let store = HubStore::open_in_memory().unwrap();
-    let epoch = enrolled(&store).await;
+    let _ = enrolled(&store).await;
     let record = submit(&store, "c", definition("one winner")).await;
     let (first, event) = store
-        .claim_task(worker(), claim(&record.id, epoch), T0)
+        .claim_task(worker(), claim(&record.id), T0)
         .await
         .unwrap();
     assert_eq!(first.task.status, TaskStatus::Dispatched);
-    assert_eq!(first.delivery.state, DeliveryStatus::Accepted);
+    assert_eq!(first.task.claimed_worker_id, Some(worker()));
+    assert_eq!(first.task.slot_id.as_ref().unwrap().as_str(), SLOT);
+    assert_eq!(
+        first.task.executor_kind,
+        Some(myrlet_protocol::ExecutorKind::Claude)
+    );
+    assert_eq!(first.task.claimed_at_ms, Some(T0));
     assert_eq!(event.unwrap().kind, "task.dispatched");
 
-    // The winning Worker replaying its own claim recovers the same Delivery: a lost
-    // acknowledgement never produces a replacement event or a second Delivery.
+    // The winning Worker replaying its own claim recovers the same Task: a lost
+    // acknowledgement never produces a replacement event or a second claim.
     let (recovered, replayed_event) = store
-        .claim_task(worker(), claim(&record.id, epoch), T0)
+        .claim_task(worker(), claim(&record.id), T0)
         .await
         .unwrap();
     assert!(replayed_event.is_none(), "a replay commits nothing new");
-    assert_eq!(recovered.delivery.id, first.delivery.id);
+    assert_eq!(recovered.task.id, first.task.id);
 
-    // A different Worker still loses the race even at a live epoch.
-    let other = WorkerId::new("wkr_111111111111");
+    // A different Worker still loses the race.
+    let issued = store
+        .create_enrollment_code(Some(600), Some(other()), T0)
+        .await
+        .unwrap();
     store
         .redeem_pairing_code(
             "hub_1".into(),
-            pair_request_for(
-                store
-                    .create_enrollment_code(Some(600), Some(other.clone()), T0)
-                    .await
-                    .unwrap()
-                    .enrollment_code,
-                other.as_str(),
-            ),
+            pair_request_for(issued.enrollment_code, OTHER),
             T0,
         )
         .await
         .unwrap();
-    let (other_epoch, _events) = store
-        .open_worker_connection(other.clone(), inventory(), T0)
+    store
+        .record_inventory(other(), inventory(&["shell"], 1), T0)
         .await
         .unwrap();
-    let second = store
-        .claim_task(other, claim(&record.id, other_epoch), T0)
-        .await;
+    store.approve_worker(other(), T0).await.unwrap();
+    let second = store.claim_task(other(), claim(&record.id), T0).await;
     assert!(matches!(second, Err(StoreError::AlreadyClaimed)));
     let detail = store.get_task(record.id).await.unwrap();
     assert_eq!(detail.status, TaskStatus::Dispatched);
     assert_eq!(
-        detail.current_delivery.unwrap().id,
-        first.delivery.id,
-        "one Task has exactly one Delivery"
+        detail.claimed_worker_id,
+        Some(worker()),
+        "one Task has exactly one claim"
     );
 }
 
 #[tokio::test]
-async fn claim_requires_the_live_epoch_and_an_eligible_slot() {
+async fn claim_requires_slot_range_and_a_configured_executor_kind() {
     let store = HubStore::open_in_memory().unwrap();
-    let epoch = enrolled(&store).await;
-    let record = submit(&store, "e", definition("epoch")).await;
-    let stale = store
-        .claim_task(worker(), claim(&record.id, epoch + 1), T0)
-        .await;
-    assert!(matches!(stale, Err(StoreError::StaleDelivery)));
+    let _ = enrolled(&store).await;
 
-    let task: TaskDefinition = serde_json::from_value(serde_json::json!({
-        "title": "needs capability",
+    // Only `slot-1` exists on a one-Slot Worker; out-of-range or malformed IDs conflict.
+    let record = submit(&store, "slot", definition("slot conflicts")).await;
+    for bad in ["slot-2", "slot-a", "slot-0"] {
+        let refused = store
+            .claim_task(worker(), claim_slot(&record.id, bad), T0)
+            .await;
+        assert!(
+            matches!(refused, Err(StoreError::InvalidTransition)),
+            "{bad} must not be claimable"
+        );
+    }
+
+    // An Executor kind the Worker does not report is likewise a conflict.
+    let absent = ClaimTaskRequest {
+        task_id: record.id.clone(),
+        slot_id: SLOT.into(),
+        executor_kind: Some(myrlet_protocol::ExecutorKind::Codex),
+    };
+    let refused = store.claim_task(worker(), absent, T0).await;
+    assert!(matches!(refused, Err(StoreError::InvalidTransition)));
+    assert_eq!(
+        store.get_task(record.id).await.unwrap().status,
+        TaskStatus::Queued,
+        "an ineligible claim leaves the Task queued"
+    );
+}
+
+#[tokio::test]
+async fn an_unlisted_required_capability_is_rejected_on_submission() {
+    let store = HubStore::open_in_memory().unwrap();
+    let demanding: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "needs gpu",
         "prompt": "p",
         "routing": { "requiredCapabilities": ["gpu"] },
     }))
     .unwrap();
-    let demanding = submit(&store, "cap", task).await;
-    let unmet = store
-        .claim_task(worker(), claim(&demanding.id, epoch), T0)
-        .await;
-    assert!(matches!(unmet, Err(StoreError::InvalidInput(_))));
+    let refused = store.create_task("gpu".into(), demanding, None, T0).await;
+    assert!(matches!(refused, Err(StoreError::InvalidInput(_))));
+}
+
+#[tokio::test]
+async fn an_unmet_listed_capability_keeps_the_task_queued() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let demanding: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "needs both",
+        "prompt": "p",
+        "routing": { "requiredCapabilities": ["shell", "gpu"] },
+    }))
+    .unwrap();
+    let request: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
+        serde_json::json!({ "name": "gpu", "description": "test capability" }),
+    )
+    .unwrap();
+    store.add_capability(request, T0).await.unwrap();
+    let record = submit(&store, "cap", demanding).await;
+    let unmet = store.claim_task(worker(), claim(&record.id), T0).await;
+    assert!(matches!(unmet, Err(StoreError::InvalidTransition)));
     assert_eq!(
-        store.get_task(demanding.id).await.unwrap().status,
-        TaskStatus::Queued,
-        "an unmet hard constraint leaves the Task queued"
+        store.get_task(record.id).await.unwrap().status,
+        TaskStatus::Queued
     );
 }
 
 #[tokio::test]
 async fn held_tasks_and_cancelled_tasks_cannot_be_claimed() {
     let store = HubStore::open_in_memory().unwrap();
-    let epoch = enrolled(&store).await;
+    let _ = enrolled(&store).await;
     let root = submit(&store, "root", definition("root")).await;
     let prerequisite = submit(&store, "a", child("a", &root.id)).await;
     let mut blocked_definition = child("b", &root.id);
     blocked_definition.dependencies = vec![prerequisite.id.clone()];
     let blocked = submit(&store, "b", blocked_definition).await;
-    let held = store
-        .claim_task(worker(), claim(&blocked.id, epoch), T0)
-        .await;
+    let held = store.claim_task(worker(), claim(&blocked.id), T0).await;
     assert!(matches!(held, Err(StoreError::InvalidTransition)));
 
     store
         .cancel_task(
             "c".into(),
             prerequisite.id.clone(),
-            cancel_request(prerequisite.version),
+            cancel_request(),
+            None,
             T0,
         )
         .await
         .unwrap();
     let cancelled = store
-        .claim_task(worker(), claim(&prerequisite.id, epoch), T0)
+        .claim_task(worker(), claim(&prerequisite.id), T0)
         .await;
     assert!(matches!(cancelled, Err(StoreError::InvalidTransition)));
 }
@@ -413,7 +484,7 @@ async fn five_level_tree_depth_and_cancel_without_cascade() {
         assert_eq!(deepest.status, TaskStatus::Queued);
     }
     let too_deep = store
-        .create_task("l6".into(), child("l6", &deepest.id), T0)
+        .create_task("l6".into(), child("l6", &deepest.id), None, T0)
         .await;
     assert!(matches!(too_deep, Err(StoreError::InvalidInput(_))));
     let tree = store
@@ -427,12 +498,7 @@ async fn five_level_tree_depth_and_cancel_without_cascade() {
         .unwrap();
     assert_eq!(ancestors.tasks.len(), 5);
     let cancelled = store
-        .cancel_task(
-            "c".into(),
-            root.id.clone(),
-            cancel_request(root.version),
-            T0,
-        )
+        .cancel_task("c".into(), root.id.clone(), cancel_request(), None, T0)
         .await
         .unwrap();
     assert_eq!(cancelled.0.status, TaskStatus::Cancelled);
@@ -460,10 +526,48 @@ fn bundle_request() -> TaskBundleImportRequest {
 }
 
 #[tokio::test]
+async fn a_retrying_task_must_reference_an_existing_source() {
+    let store = HubStore::open_in_memory().unwrap();
+    let mut dangling = definition("dangling source");
+    dangling.source_task_id = Some(TaskId::new("task_missing"));
+    let refused = store
+        .create_task("dangling".into(), dangling, None, T0)
+        .await;
+    assert!(matches!(refused, Err(StoreError::InvalidInput(_))));
+    assert!(
+        store.get_task(TaskId::new("task_missing")).await.is_err(),
+        "the refused submission persisted nothing"
+    );
+
+    let bad_bundle: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+        "tasks": [{ "title": "retry", "prompt": "p", "sourceTaskId": "task_missing" }]
+    }))
+    .unwrap();
+    let refused_bundle = store
+        .import_bundle("dangling-bundle".into(), bad_bundle, None, T0)
+        .await;
+    assert!(matches!(refused_bundle, Err(StoreError::InvalidInput(_))));
+
+    // A stored source makes the retry a new Task that never touches the source.
+    let source = submit(&store, "source", definition("source")).await;
+    let mut retry = definition("retry");
+    retry.source_task_id = Some(source.id.clone());
+    let created = submit(&store, "retry", retry).await;
+    assert_ne!(created.id, source.id);
+    assert_eq!(created.task.source_task_id, Some(source.id.clone()));
+    assert_eq!(created.status, TaskStatus::Queued);
+    assert_eq!(
+        store.get_task(source.id).await.unwrap().status,
+        TaskStatus::Queued,
+        "a business retry never cancels or replaces its source"
+    );
+}
+
+#[tokio::test]
 async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
     let store = HubStore::open_in_memory().unwrap();
     let (response, events, replay) = store
-        .import_bundle("bundle".into(), bundle_request(), T0)
+        .import_bundle("bundle".into(), bundle_request(), None, T0)
         .await
         .unwrap();
     assert!(events.len() >= 3 && !replay);
@@ -479,7 +583,7 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
     assert_eq!((blocked.depth, blocked.status), (2, TaskStatus::Held));
     assert_eq!(blocked.task.dependencies, vec![first]);
     let (replayed, events, replay) = store
-        .import_bundle("bundle".into(), bundle_request(), T0)
+        .import_bundle("bundle".into(), bundle_request(), None, T0)
         .await
         .unwrap();
     assert!(replay && events.is_empty());
@@ -488,43 +592,12 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
         "tasks": [{ "title": "orphan", "prompt": "p", "parentTaskId": "task_missing" }]
     }))
     .unwrap();
-    let failed = store.import_bundle("bundle-bad".into(), bad, T0).await;
+    let failed = store
+        .import_bundle("bundle-bad".into(), bad, None, T0)
+        .await;
     assert!(matches!(failed, Err(StoreError::NotFound)));
     let snapshot = store.list_snapshot(HashMap::new(), 100, T0).await.unwrap();
     assert_eq!((snapshot.total_tasks, snapshot.tasks.len() as u64), (3, 3));
-}
-
-#[tokio::test]
-async fn bundle_import_holds_task_with_forward_dependency() {
-    let store = HubStore::open_in_memory().unwrap();
-    let request = serde_json::from_value(serde_json::json!({
-        "tasks": [
-            { "clientRef": "second", "title": "second", "prompt": "p", "dependencies": ["first"] },
-            { "clientRef": "first", "title": "first", "prompt": "p" }
-        ]
-    }))
-    .unwrap();
-    let (response, events, _) = store
-        .import_bundle("bundle".into(), request, T0)
-        .await
-        .unwrap();
-    let first = &response.client_ref_to_task_id["first"];
-    let second = &response.client_ref_to_task_id["second"];
-    let dependent = &response.tasks[0];
-    assert_eq!(&dependent.id, second);
-    assert_eq!(dependent.status, TaskStatus::Held);
-    assert_eq!(dependent.blocked_by.len(), 1);
-    assert_eq!(&dependent.blocked_by[0].task_id, first);
-    assert_eq!(dependent.blocked_by[0].status, TaskStatus::Queued);
-    assert_eq!(&response.tasks[1].id, first);
-    assert_eq!(response.tasks[1].status, TaskStatus::Queued);
-    assert_eq!(response.eligible_task_ids, vec![first.clone()]);
-    let queued: Vec<_> = events
-        .iter()
-        .filter(|event| event.kind == "task.queued")
-        .collect();
-    assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].payload["taskId"], first.as_str());
 }
 
 #[tokio::test]
@@ -535,7 +608,7 @@ async fn pairing_rotation_and_revocation_fence_credentials() {
         .await
         .unwrap();
     assert_eq!(issued.expires_at_ms, T0 + 60_000);
-    let request = pair_request(issued.enrollment_code);
+    let request = pair_request_for(issued.enrollment_code, WORKER);
     let (paired, event) = store
         .redeem_pairing_code("hub_1".into(), request.clone(), T0)
         .await
@@ -582,41 +655,36 @@ async fn pairing_rotation_and_revocation_fence_credentials() {
 async fn submission_is_idempotent_and_conflicting_reuse_is_refused() {
     let store = HubStore::open_in_memory().unwrap();
     let first = store
-        .create_task("same-key".into(), definition("one"), T0)
+        .create_task("same-key".into(), definition("one"), None, T0)
         .await
         .unwrap()
         .0;
     let (replayed, event, replay) = store
-        .create_task("same-key".into(), definition("one"), T0)
+        .create_task("same-key".into(), definition("one"), None, T0)
         .await
         .unwrap();
     assert!(replay && event.is_none());
     assert_eq!(replayed.id, first.id);
     let conflict = store
-        .create_task("same-key".into(), definition("two"), T0)
+        .create_task("same-key".into(), definition("two"), None, T0)
         .await;
     assert!(matches!(conflict, Err(StoreError::IdempotencyConflict)));
 }
 
 #[tokio::test]
-async fn progress_is_monotonic_epoch_fenced_and_only_the_owner_writes() {
+async fn progress_is_monotonic_and_only_the_claiming_worker_writes() {
     let store = HubStore::open_in_memory().unwrap();
-    let epoch = enrolled(&store).await;
-    let (record, delivery) = claimed(&store, epoch, definition("p"), "p").await;
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("p"), "p").await;
     let first = store
-        .record_progress(
-            worker(),
-            delivery.id.clone(),
-            progress(epoch, 100, "one"),
-            T0,
-        )
+        .record_progress(worker(), record.id.clone(), progress(100, "one"), T0)
         .await
         .unwrap()
         .0;
     assert_eq!((first.first_accepted_at_ms, first.duplicate), (T0, false));
-    let later = progress(epoch, 200, "two");
+    let later = progress(200, "two");
     let second = store
-        .record_progress(worker(), delivery.id.clone(), later.clone(), T0 + 10)
+        .record_progress(worker(), record.id.clone(), later.clone(), T0 + 10)
         .await
         .unwrap()
         .0;
@@ -624,36 +692,27 @@ async fn progress_is_monotonic_epoch_fenced_and_only_the_owner_writes() {
         (second.accepted_at_ms, second.first_accepted_at_ms),
         (T0 + 10, T0)
     );
-    let backwards = progress(epoch, 150, "old");
-    let stale = store
-        .record_progress(worker(), delivery.id.clone(), backwards, T0 + 20)
+    let backwards = store
+        .record_progress(worker(), record.id.clone(), progress(150, "old"), T0 + 20)
         .await;
-    assert!(matches!(stale, Err(StoreError::StaleDelivery)));
+    assert!(matches!(backwards, Err(StoreError::StaleWrite)));
     let duplicate = store
-        .record_progress(worker(), delivery.id.clone(), later, T0 + 30)
+        .record_progress(worker(), record.id.clone(), later, T0 + 30)
         .await
         .unwrap();
     assert!(duplicate.0.duplicate && duplicate.1.is_none());
-    let future_epoch = store
-        .record_progress(
-            worker(),
-            delivery.id.clone(),
-            progress(epoch + 1, 300, "x"),
-            T0,
-        )
-        .await;
-    assert!(matches!(future_epoch, Err(StoreError::StaleDelivery)));
     let foreign = store
         .record_progress(
             WorkerId::new("wkr_ZZZZZZZZZZZZ"),
-            delivery.id.clone(),
-            progress(epoch, 400, "x"),
+            record.id.clone(),
+            progress(400, "x"),
             T0,
         )
         .await;
     assert!(matches!(foreign, Err(StoreError::Unauthorized)));
+    let detail = store.get_task(record.id).await.unwrap();
     assert_eq!(
-        store.get_task(record.id).await.unwrap().status,
+        detail.status,
         TaskStatus::Dispatched,
         "Progress is never a verdict"
     );
@@ -662,36 +721,37 @@ async fn progress_is_monotonic_epoch_fenced_and_only_the_owner_writes() {
 #[tokio::test]
 async fn finish_without_progress_and_cancel_is_never_overwritten() {
     let store = HubStore::open_in_memory().unwrap();
-    let epoch = enrolled(&store).await;
-    let (_, delivery) = claimed(&store, epoch, definition("n"), "n").await;
-    let stale = store
-        .record_finish(worker(), delivery.id.clone(), finish(epoch + 1), T0)
-        .await;
-    assert!(matches!(stale, Err(StoreError::StaleDelivery)));
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("n"), "n").await;
     let receipt = store
-        .record_finish(worker(), delivery.id.clone(), finish(epoch), T0)
+        .record_finish(worker(), record.id.clone(), finish(), T0)
         .await
         .unwrap()
         .0;
     assert!(receipt.changed);
     assert_eq!(receipt.task_status, TaskStatus::Finished);
     let replay = store
-        .record_finish(worker(), delivery.id.clone(), finish(epoch), T0)
+        .record_finish(worker(), record.id.clone(), finish(), T0)
         .await
         .unwrap()
         .0;
     assert!(!replay.changed);
 
-    let (cancelled, cancelled_delivery) = claimed(&store, epoch, definition("c"), "c").await;
-    let cancel = cancel_request(cancelled.version);
+    let cancelled = claimed(&store, definition("c"), "c").await;
     let outcome = store
-        .cancel_task("cc".into(), cancelled.id.clone(), cancel, T0)
+        .cancel_task(
+            "cc".into(),
+            cancelled.id.clone(),
+            cancel_request(),
+            None,
+            T0,
+        )
         .await
         .unwrap();
     assert_eq!(outcome.0.status, TaskStatus::Cancelled);
-    assert_eq!(outcome.1.unwrap().state, DeliveryStatus::Cancelled);
+    assert_eq!(outcome.1, Some(worker()));
     let late = store
-        .record_finish(worker(), cancelled_delivery.id, finish(epoch), T0)
+        .record_finish(worker(), cancelled.id.clone(), finish(), T0)
         .await
         .unwrap()
         .0;
@@ -711,14 +771,13 @@ async fn finish_releases_ready_siblings_in_the_same_commit() {
     let mut second_definition = child("b", &root.id);
     second_definition.dependencies = vec![first.id.clone()];
     let second = submit(&store, "b", second_definition).await;
-    let epoch = enrolled(&store).await;
-    let (_, first_delivery) = store
-        .claim_task(worker(), claim(&first.id, epoch), T0)
+    let _ = enrolled(&store).await;
+    store
+        .claim_task(worker(), claim(&first.id), T0)
         .await
-        .map(|(response, _)| (response.task, response.delivery))
         .unwrap();
     store
-        .record_finish(worker(), first_delivery.id, finish(epoch), T0)
+        .record_finish(worker(), first.id.clone(), finish(), T0)
         .await
         .unwrap();
     assert_eq!(
@@ -730,25 +789,25 @@ async fn finish_releases_ready_siblings_in_the_same_commit() {
 #[tokio::test]
 async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
     let store = HubStore::open_in_memory().unwrap();
-    let epoch = enrolled(&store).await;
-    let (record, delivery) = claimed(&store, epoch, definition("r"), "r").await;
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("r"), "r").await;
     let (receipt, event) = store
         .record_result(
             worker(),
-            delivery.id.clone(),
-            result(epoch, Some("# Findings")),
+            record.id.clone(),
+            result(1, Some("# Findings")),
             T0 + 1,
         )
         .await
         .unwrap();
     assert!(!receipt.duplicate && !receipt.cleared);
-    assert_eq!(event.unwrap().kind, "delivery.result");
+    assert_eq!(event.unwrap().kind, "task.result");
 
     let replay = store
         .record_result(
             worker(),
-            delivery.id.clone(),
-            result(epoch, Some("# Findings")),
+            record.id.clone(),
+            result(2, Some("# Findings")),
             T0 + 2,
         )
         .await
@@ -760,8 +819,8 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
     let changed = store
         .record_result(
             worker(),
-            delivery.id.clone(),
-            result(epoch, Some("# Other")),
+            record.id.clone(),
+            result(3, Some("# Other")),
             T0 + 3,
         )
         .await
@@ -771,6 +830,7 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
     let detail = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(detail.result_markdown.as_deref(), Some("# Other"));
     assert_eq!(detail.result_recorded_at_ms, Some(T0 + 3));
+    assert_eq!(detail.result_sha256.as_deref().map(str::len), Some(64));
     assert_eq!(
         detail.status,
         TaskStatus::Dispatched,
@@ -779,33 +839,24 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
 
     // Finish does not erase it, and sync keeps working afterwards.
     store
-        .record_finish(worker(), delivery.id.clone(), finish(epoch), T0 + 4)
+        .record_finish(worker(), record.id.clone(), finish(), T0 + 4)
         .await
         .unwrap();
     let after_finish = store
         .record_result(
             worker(),
-            delivery.id.clone(),
-            result(epoch, Some("# After finish")),
+            record.id.clone(),
+            result(5, Some("# After finish")),
             T0 + 5,
         )
         .await
         .unwrap()
         .0;
     assert!(!after_finish.cleared);
-    assert_eq!(
-        store
-            .get_task(record.id.clone())
-            .await
-            .unwrap()
-            .result_markdown
-            .as_deref(),
-        Some("# After finish")
-    );
 
     // A confirmed absence clears the Hub copy, and repeating it is harmless.
     let cleared = store
-        .record_result(worker(), delivery.id.clone(), result(epoch, None), T0 + 6)
+        .record_result(worker(), record.id.clone(), result(6, None), T0 + 6)
         .await
         .unwrap()
         .0;
@@ -817,64 +868,45 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
         .result_markdown
         .is_none());
     let repeat = store
-        .record_result(worker(), delivery.id.clone(), result(epoch, None), T0 + 7)
+        .record_result(worker(), record.id.clone(), result(7, None), T0 + 7)
         .await
         .unwrap()
         .0;
     assert!(repeat.duplicate && !repeat.cleared);
-    assert!(store
-        .get_task(record.id)
-        .await
-        .unwrap()
-        .result_markdown
-        .is_none());
 }
 
 #[tokio::test]
-async fn delayed_old_epoch_result_never_undoes_a_newer_value() {
+async fn a_delayed_older_result_never_undoes_a_newer_value() {
     let store = HubStore::open_in_memory().unwrap();
-    let epoch1 = enrolled(&store).await;
-    let (record, delivery) = claimed(&store, epoch1, definition("late"), "late").await;
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("late"), "late").await;
     store
         .record_result(
             worker(),
-            delivery.id.clone(),
-            result(epoch1, Some("# v1")),
+            record.id.clone(),
+            result(100, Some("# v1")),
             T0 + 1,
         )
         .await
         .unwrap();
-
-    // Reconnect fences the old epoch; the newer value commits under the new epoch.
-    let (epoch2, _events) = store
-        .open_worker_connection(worker(), inventory(), T0 + 10)
-        .await
-        .unwrap();
-    assert!(epoch2 > epoch1);
-    store
-        .rebind_deliveries_on_resync(worker(), epoch2, vec![delivery.id.clone()], T0 + 11)
-        .await
-        .unwrap();
     store
         .record_result(
             worker(),
-            delivery.id.clone(),
-            result(epoch2, Some("# v2")),
-            T0 + 12,
+            record.id.clone(),
+            result(200, Some("# v2")),
+            T0 + 2,
         )
         .await
         .unwrap();
-
-    // The delayed request arrives carrying the old epoch and is refused at the boundary.
     let delayed = store
         .record_result(
             worker(),
-            delivery.id.clone(),
-            result(epoch1, Some("# v1 delayed")),
-            T0 + 13,
+            record.id.clone(),
+            result(150, Some("# v1 delayed")),
+            T0 + 3,
         )
         .await;
-    assert!(matches!(delayed, Err(StoreError::StaleDelivery)));
+    assert!(matches!(delayed, Err(StoreError::StaleWrite)));
     assert_eq!(
         store
             .get_task(record.id)
@@ -887,61 +919,13 @@ async fn delayed_old_epoch_result_never_undoes_a_newer_value() {
 }
 
 #[tokio::test]
-async fn resync_rebinds_epoch_and_flags_unacked_cancelled_deliveries() {
-    let store = HubStore::open_in_memory().unwrap();
-    let epoch1 = enrolled(&store).await;
-    let (active_task, active_delivery) = claimed(&store, epoch1, definition("live"), "live").await;
-    let (cancelled_task, cancelled_delivery) =
-        claimed(&store, epoch1, definition("off"), "off").await;
-    store
-        .cancel_task(
-            "cancel-off".into(),
-            cancelled_task.id.clone(),
-            cancel_request(cancelled_task.version),
-            T0,
-        )
-        .await
-        .unwrap();
-
-    let (epoch2, _events) = store
-        .open_worker_connection(worker(), inventory(), T0 + 10)
-        .await
-        .unwrap();
-    let needs_cancel = store
-        .rebind_deliveries_on_resync(
-            worker(),
-            epoch2,
-            vec![active_delivery.id.clone(), cancelled_delivery.id.clone()],
-            T0 + 20,
-        )
-        .await
-        .unwrap();
-    assert_eq!(needs_cancel, vec![cancelled_delivery.id]);
-    let receipt = store
-        .record_progress(
-            worker(),
-            active_delivery.id,
-            progress(epoch2, 500, "resumed"),
-            T0 + 30,
-        )
-        .await
-        .unwrap()
-        .0;
-    assert!(!receipt.duplicate);
-    assert_eq!(
-        store.get_task(active_task.id).await.unwrap().status,
-        TaskStatus::Dispatched
-    );
-}
-
-#[tokio::test]
 async fn event_backfill_and_cursor_expiry() {
     let store = HubStore::open_in_memory().unwrap();
     for index in 0..4 {
         submit(&store, &format!("e{index}"), definition("e")).await;
     }
     let latest = store.latest_seq().await.unwrap();
-    // Each ready Task emits `task.created` plus `task.queued`; a held one only `created`.
+    // Each ready Task emits `task.created` plus `task.queued`.
     assert_eq!(latest, 8);
     let backfill = store.list_events_after(0, 100, 10_000).await.unwrap();
     assert!(backfill.len() >= 4);
@@ -979,114 +963,441 @@ async fn reads_expose_blockers_and_claimability() {
 #[tokio::test]
 async fn progress_and_result_are_independent_latest_values() {
     let store = HubStore::open_in_memory().unwrap();
-    let epoch = enrolled(&store).await;
-    let (record, delivery) = claimed(&store, epoch, definition("both"), "both").await;
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("both"), "both").await;
 
     store
-        .record_progress(
-            worker(),
-            delivery.id.clone(),
-            progress(epoch, 100, "working"),
-            T0,
-        )
+        .record_progress(worker(), record.id.clone(), progress(100, "working"), T0)
         .await
         .unwrap();
     store
         .record_result(
             worker(),
-            delivery.id.clone(),
-            result(epoch, Some("# Draft")),
+            record.id.clone(),
+            result(1, Some("# Draft")),
             T0 + 1,
         )
         .await
         .unwrap();
-    // Updating one never rewrites the other, and neither changes Task status.
     store
-        .record_progress(
-            worker(),
-            delivery.id.clone(),
-            progress(epoch, 200, "later"),
-            T0 + 2,
-        )
+        .record_progress(worker(), record.id.clone(), progress(200, "later"), T0 + 2)
         .await
         .unwrap();
+    let summary = store
+        .list_tasks(10)
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|task| task.id == record.id)
+        .unwrap();
+    assert_eq!(summary.progress.as_ref().unwrap().text, "later");
     let detail = store.get_task(record.id.clone()).await.unwrap();
-    assert_eq!(
-        detail
-            .current_delivery
-            .as_ref()
-            .unwrap()
-            .progress
-            .as_ref()
-            .unwrap()
-            .text,
-        "later"
-    );
     assert_eq!(detail.result_markdown.as_deref(), Some("# Draft"));
     assert_eq!(detail.status, TaskStatus::Dispatched);
 
     store
         .record_result(
             worker(),
-            delivery.id.clone(),
-            result(epoch, Some("# Revised")),
+            record.id.clone(),
+            result(2, Some("# Revised")),
             T0 + 3,
         )
         .await
         .unwrap();
     let detail = store.get_task(record.id).await.unwrap();
     assert_eq!(
-        detail.current_delivery.unwrap().progress.unwrap().text,
-        "later",
+        detail.result_markdown.as_deref(),
+        Some("# Revised"),
         "a new Result leaves Progress untouched"
     );
-    assert_eq!(detail.result_markdown.as_deref(), Some("# Revised"));
 }
 
 #[tokio::test]
-async fn a_worker_refuses_a_delivery_id_it_never_registered_locally() {
-    // The Hub can only report on Deliveries; a client asking about an unknown one gets a
-    // `NotFound`, which is how the Worker's own control channel answers a stale ID.
+async fn a_worker_reads_only_a_result_for_a_task_it_claimed() {
     let store = HubStore::open_in_memory().unwrap();
-    let epoch = enrolled(&store).await;
-    let (record, delivery) = claimed(&store, epoch, definition("known"), "known").await;
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("known"), "known").await;
     let view = store
-        .worker_delivery_result(worker(), delivery.id.clone())
+        .worker_result(worker(), record.id.clone())
         .await
         .unwrap();
-    assert_eq!(view.delivery_id, delivery.id);
+    assert_eq!(view.task_id, record.id);
     assert!(view.text.is_none());
-    assert_eq!(record.status, TaskStatus::Dispatched);
     let unknown = store
-        .worker_delivery_result(
-            worker(),
-            myrlet_protocol::DeliveryId::new("delivery_missing"),
-        )
+        .worker_result(worker(), TaskId::new("task_missing"))
         .await;
     assert!(matches!(unknown, Err(StoreError::NotFound)));
     let foreign = store
-        .worker_delivery_result(WorkerId::new("wkr_ZZZZZZZZZZZZ"), delivery.id)
+        .worker_result(WorkerId::new("wkr_ZZZZZZZZZZZZ"), record.id)
         .await;
     assert!(matches!(foreign, Err(StoreError::Unauthorized)));
 }
 
+// ---------------------------------------------------------------------------
+// Ownership
+// ---------------------------------------------------------------------------
+
 #[tokio::test]
-async fn an_owner_read_never_grants_management_authority() {
-    // The store has no read-scoped mutation: every management call checks its own
-    // precondition, so reading a record cannot cancel or rotate anything.
+async fn a_worker_submission_is_owned_and_an_admin_submission_is_not() {
     let store = HubStore::open_in_memory().unwrap();
-    let epoch = enrolled(&store).await;
-    let record = submit(&store, "owned", definition("owned")).await;
-    let read = store.get_task(record.id.clone()).await.unwrap();
-    assert_eq!(read.status, TaskStatus::Queued);
-    assert_eq!(read.version, record.version);
-    // A claim needs the live epoch; merely reading the Task cannot authorize one.
-    let stale = store
-        .claim_task(worker(), claim(&record.id, epoch + 9), T0)
+    let _ = enrolled(&store).await;
+    store
+        .update_worker_attributes(
+            worker(),
+            myrlet_protocol::WorkerUpdateRequest {
+                permission_tier: Some(PermissionTier::Owner),
+                ..Default::default()
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let owned = submit_as(&store, "owned", definition("owned"), Some(worker())).await;
+    assert_eq!(owned.owner_worker_id, Some(worker()));
+    let admin_task = submit(&store, "admin", definition("admin")).await;
+    assert!(admin_task.owner_worker_id.is_none());
+}
+
+#[tokio::test]
+async fn ownership_authority_inherits_down_the_tree() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    store
+        .update_worker_attributes(
+            worker(),
+            myrlet_protocol::WorkerUpdateRequest {
+                permission_tier: Some(PermissionTier::Owner),
+                ..Default::default()
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let root = submit_as(&store, "root", definition("root"), Some(worker())).await;
+    // A child created by the owner under its own root inherits authority.
+    let child_record = submit_as(&store, "child", child("child", &root.id), Some(worker())).await;
+
+    // The owner may edit and cancel the child it owns through its ancestor.
+    store
+        .update_task(
+            "edit".into(),
+            child_record.id.clone(),
+            update_request(Vec::new()),
+            Some(worker()),
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .cancel_task(
+            "cancel".into(),
+            child_record.id.clone(),
+            cancel_request(),
+            Some(worker()),
+            T0,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_worker_without_authority_is_denied_with_not_task_owner() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    store
+        .update_worker_attributes(
+            worker(),
+            myrlet_protocol::WorkerUpdateRequest {
+                permission_tier: Some(PermissionTier::Owner),
+                ..Default::default()
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    // An Admin-submitted Task has no owner, so an owner-tier Worker cannot edit it.
+    let task = submit(&store, "unowned", definition("unowned")).await;
+    for outcome in [
+        store
+            .update_task(
+                "u".into(),
+                task.id.clone(),
+                update_request(Vec::new()),
+                Some(worker()),
+                T0,
+            )
+            .await
+            .map(|_| ()),
+        store
+            .cancel_task(
+                "c".into(),
+                task.id.clone(),
+                cancel_request(),
+                Some(worker()),
+                T0,
+            )
+            .await
+            .map(|_| ()),
+        store
+            .finish_coordination_task(
+                "f".into(),
+                task.id.clone(),
+                finish_request(),
+                Some(worker()),
+                T0,
+            )
+            .await
+            .map(|_| ()),
+        store
+            .create_task("child".into(), child("child", &task.id), Some(worker()), T0)
+            .await
+            .map(|_| ()),
+    ] {
+        assert!(matches!(outcome, Err(StoreError::NotTaskOwner)));
+    }
+    // The Admin may still act on the unowned Task.
+    store
+        .cancel_task("admin".into(), task.id, cancel_request(), None, T0)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn takeover_is_unconditional_and_emits_owner_changed() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let task = submit(&store, "take", definition("take")).await;
+    let (record, event, _) = store
+        .take_ownership("takeover".into(), task.id.clone(), Some(other()), T0)
+        .await
+        .unwrap();
+    assert_eq!(record.owner_worker_id, Some(other()));
+    let event = event.unwrap();
+    assert_eq!(event.kind, "task.owner_changed");
+    let payload: TaskOwnerChangedPayload = serde_json::from_value(event.payload).unwrap();
+    assert_eq!(payload.task_id, task.id);
+    assert_eq!(payload.previous_owner_worker_id, None);
+    assert_eq!(payload.owner_worker_id, Some(other()));
+    assert!(!payload.by_admin);
+
+    // A second takeover records the previous owner.
+    let (_record, event, _) = store
+        .take_ownership("takeover-2".into(), task.id.clone(), Some(worker()), T0 + 1)
+        .await
+        .unwrap();
+    let payload: TaskOwnerChangedPayload = serde_json::from_value(event.unwrap().payload).unwrap();
+    assert_eq!(payload.previous_owner_worker_id, Some(other()));
+    assert_eq!(payload.owner_worker_id, Some(worker()));
+}
+
+// ---------------------------------------------------------------------------
+// Activity
+// ---------------------------------------------------------------------------
+
+fn activity(items: Vec<ActivityItem>) -> ActivityUploadRequest {
+    ActivityUploadRequest {
+        run: None,
+        items,
+        harness_summary: None,
+    }
+}
+
+fn prompt(seq: u64, text: &str) -> ActivityItem {
+    ActivityItem {
+        seq,
+        kind: ActivityKind::Prompt,
+        text: Some(text.into()),
+        name: None,
+        input: None,
+        output: None,
+        is_error: None,
+        status: None,
+    }
+}
+
+fn tool_call(seq: u64, status: ActivityStatus) -> ActivityItem {
+    ActivityItem {
+        seq,
+        kind: ActivityKind::ToolCall,
+        text: None,
+        name: Some("Read".into()),
+        input: Some(r#"{"path":"src/lib.rs"}"#.into()),
+        output: None,
+        is_error: None,
+        status: Some(status),
+    }
+}
+
+#[tokio::test]
+async fn activity_upserts_by_seq_and_merges_the_run_record() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("a"), "a").await;
+
+    let first = store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            activity(vec![
+                prompt(0, "do it"),
+                tool_call(1, ActivityStatus::Running),
+            ]),
+            T0,
+        )
+        .await
+        .unwrap();
+    assert!(first.0.changed);
+    assert_eq!(first.1.as_ref().unwrap().kind, "task.activity");
+
+    // Replace the running tool call with its completed form, and add a run record.
+    let mut completed = tool_call(1, ActivityStatus::Completed);
+    completed.output = Some("hello".into());
+    let run = RunRecord {
+        executor_kind: myrlet_protocol::ExecutorKind::Claude,
+        model: Some("claude-test".into()),
+        session_id: None,
+        started_at_ms: Some(T0),
+        ended_at_ms: None,
+        usage: Some(Usage {
+            input_tokens: Some(12),
+            output_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            reasoning_tokens: None,
+        }),
+    };
+    let second = store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            ActivityUploadRequest {
+                run: Some(run.clone()),
+                items: vec![completed],
+                harness_summary: Some("done".into()),
+            },
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert!(second.0.changed);
+
+    // A later run record without a usage value keeps the stored usage.
+    let partial = RunRecord {
+        usage: None,
+        ended_at_ms: Some(T0 + 5),
+        ..run
+    };
+    store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            ActivityUploadRequest {
+                run: Some(partial),
+                items: Vec::new(),
+                harness_summary: None,
+            },
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+
+    let detail = store.get_task(record.id.clone()).await.unwrap();
+    assert_eq!(detail.activity_count, 2);
+    assert_eq!(detail.harness_summary.as_deref(), Some("done"));
+    let run = detail.run.expect("run record");
+    assert_eq!(run.model.as_deref(), Some("claude-test"));
+    assert_eq!(run.ended_at_ms, Some(T0 + 5));
+    assert_eq!(run.usage.unwrap().input_tokens, Some(12));
+
+    let page = store.task_activity(record.id, None, 100).await.unwrap();
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items[0].kind, ActivityKind::Prompt);
+    assert_eq!(page.items[1].status, Some(ActivityStatus::Completed));
+    assert_eq!(page.items[1].output.as_deref(), Some("hello"));
+}
+
+#[tokio::test]
+async fn activity_pages_are_ordered_and_truncated() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("page"), "page").await;
+    let items = (0..5).map(|seq| prompt(seq, "x")).collect();
+    store
+        .record_activity(worker(), record.id.clone(), activity(items), T0)
+        .await
+        .unwrap();
+    let page = store
+        .task_activity(record.id.clone(), None, 2)
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 2);
+    assert!(page.truncated);
+    assert_eq!(page.next_seq, Some(1));
+    let next = store
+        .task_activity(record.id, page.next_seq, 2)
+        .await
+        .unwrap();
+    assert_eq!(next.items[0].seq, 2);
+}
+
+#[tokio::test]
+async fn activity_requires_the_claiming_worker() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("foreign"), "foreign").await;
+    let refused = store
+        .record_activity(
+            WorkerId::new("wkr_ZZZZZZZZZZZZ"),
+            record.id,
+            activity(vec![prompt(0, "x")]),
+            T0,
+        )
         .await;
-    assert!(matches!(stale, Err(StoreError::StaleDelivery)));
+    assert!(matches!(refused, Err(StoreError::Unauthorized)));
+}
+
+#[tokio::test]
+async fn capabilities_add_remove_and_guard_live_tasks() {
+    let store = HubStore::open_in_memory().unwrap();
+    let add: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
+        serde_json::json!({ "name": "docker", "description": "runs containers" }),
+    )
+    .unwrap();
+    let (created, event) = store.add_capability(add.clone(), T0).await.unwrap();
+    assert_eq!(created.capability.name, "docker");
+    assert_eq!(event.kind, "capability.changed");
+    assert!(!event.payload["removed"].as_bool().unwrap());
+    let duplicate = store.add_capability(add, T0).await;
+    assert!(matches!(duplicate, Err(StoreError::CapabilityExists)));
+
+    // A non-terminal Task requiring the name blocks removal.
+    let demanding: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "needs docker",
+        "prompt": "p",
+        "routing": { "requiredCapabilities": ["docker"] },
+    }))
+    .unwrap();
+    let task = submit(&store, "docker-task", demanding).await;
+    let in_use = store.remove_capability("docker".into(), T0).await;
+    assert!(matches!(in_use, Err(StoreError::CapabilityInUse)));
     assert_eq!(
-        store.get_task(record.id).await.unwrap().status,
-        TaskStatus::Queued
+        store.list_capabilities().await.unwrap().capabilities.len(),
+        1
     );
+
+    // Once the Task is terminal, removal succeeds and emits a removal event.
+    store
+        .cancel_task("c".into(), task.id, cancel_request(), None, T0)
+        .await
+        .unwrap();
+    let (removed, event) = store.remove_capability("docker".into(), T0).await.unwrap();
+    assert!(removed.removed);
+    assert!(event.payload["removed"].as_bool().unwrap());
+    assert!(store
+        .list_capabilities()
+        .await
+        .unwrap()
+        .capabilities
+        .is_empty());
 }

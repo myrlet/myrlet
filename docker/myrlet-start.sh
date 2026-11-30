@@ -20,12 +20,16 @@
 # Environment:
 #   MYRLET_ADMIN_TOKEN   required, non-empty (the Hub fails closed without it)
 #   MYRLET_HOME          data root (default: /var/lib/myrlet)
-#   MYRLET_HUB_BIND      Hub listen address (default: 0.0.0.0:4140); the local
-#                        Worker always reaches the Hub over 127.0.0.1:<port>
 #   MYRLET_HUB_BIN, MYRLET_WORKER_BIN, MYRLET_CLI_BIN
 #                        optional binary paths; default to the image layout, and let an
 #                        integration test run this exact script against freshly built
 #                        binaries instead of the baked-in ones.
+#
+# The Hub's listen address is configuration, so it lives in `hub/hub.yaml` alone — never in
+# an environment variable. On first boot with no mounted `hub/hub.yaml`, this script writes
+# a default one (`bindAddr: 0.0.0.0:4140`). When one is already present (an operator mount,
+# or the test that chose the port by writing it), the script reads the port from it. The
+# local Worker always reaches the Hub over `127.0.0.1:<port>`.
 
 set -euo pipefail
 
@@ -78,19 +82,45 @@ fi
 export MYRLET_ADMIN_TOKEN
 
 MYRLET_HOME="${MYRLET_HOME:-/var/lib/myrlet}"
-MYRLET_HUB_BIND="${MYRLET_HUB_BIND:-0.0.0.0:4140}"
-export MYRLET_HOME MYRLET_HUB_BIND
+export MYRLET_HOME
 
-# `MYRLET_HUB_BIND` is `<host>:<port>`; the local Worker and CLI always talk to
-# the loopback side of that same port.
-port="${MYRLET_HUB_BIND##*:}"
+# The Hub reads bindAddr from `hub/hub.yaml` alone (environment variables never override
+# it). Write a default file only when none is mounted; otherwise read the port the operator
+# (or the integration test) configured. The local Worker and CLI talk to the loopback side
+# of that same port.
+hub_dir="${MYRLET_HOME}/hub"
+hub_config="${hub_dir}/hub.yaml"
+install -d -m 0700 "$hub_dir"
+if [ ! -f "$hub_config" ]; then
+  log "no hub configuration at ${hub_config}; writing the default bindAddr 0.0.0.0:4140"
+  (
+    umask 077
+    printf 'bindAddr: 0.0.0.0:4140\n' >"$hub_config"
+  )
+fi
+if [ ! -r "$hub_config" ]; then
+  die "cannot read the hub configuration at ${hub_config}."
+fi
+bind_addr="$(sed -n 's/^bindAddr:[[:space:]]*//p' "$hub_config" | head -n 1)"
+# Strip quotes and any trailing whitespace/CR so the port check sees the bare value.
+bind_addr="${bind_addr#"${bind_addr%%[![:space:]]*}"}"
+bind_addr="${bind_addr%"${bind_addr##*[![:space:]]}"}"
+bind_addr="${bind_addr#\"}"
+bind_addr="${bind_addr%\"}"
+bind_addr="${bind_addr#\'}"
+bind_addr="${bind_addr%\'}"
+if [ -z "$bind_addr" ]; then
+  # The Hub itself defaults to 127.0.0.1:4140 when the key is absent.
+  bind_addr="127.0.0.1:4140"
+fi
+port="${bind_addr##*:}"
 case "$port" in
-  '' | *[!0-9]*) die "MYRLET_HUB_BIND must look like <host>:<port> (got '$MYRLET_HUB_BIND')." ;;
+  '' | *[!0-9]*) die "hub.yaml bindAddr must look like <host>:<port> (got '$bind_addr')." ;;
 esac
 local_hub_url="http://127.0.0.1:${port}"
 
 # --- Hub --------------------------------------------------------------------
-log "starting hub on ${MYRLET_HUB_BIND} (MYRLET_HOME=${MYRLET_HOME})"
+log "starting hub on ${bind_addr} (MYRLET_HOME=${MYRLET_HOME})"
 "$HUB_BIN" &
 hub_pid=$!
 
@@ -165,34 +195,26 @@ esac
 log "local worker identity ${local_worker_id}"
 
 # --- Default Worker configuration (first boot only) -------------------------
-# Field names mirror `apps/worker/src/config.rs` (`hubUrl`, `slots`, `slotId`,
-# `advisoryCapacity`, `roles`, `capabilities`, `name`, `state`, `executors`,
-# `id`, `kind`, `program`, `args`). `worker.yaml` must stay owner-only (`0600`),
-# hence the explicit `umask 077` around the write.
+# Field names mirror `apps/worker/src/config.rs` (`hub`, `slots`, `capabilities`,
+# `executors`, `kind`, `path`, `args`). `worker.yaml` must stay owner-only
+# (`0600`), hence the explicit `umask 077` around the write.
 if [ ! -f "$worker_config" ]; then
   log "writing default worker configuration to ${worker_config}"
   install -d -m 0700 "$worker_dir"
   (
     umask 077
     {
-      printf 'hubUrl: %s\n' "$local_hub_url"
+      printf 'hub: %s\n' "$local_hub_url"
       # Quoted heredoc: the shell snippet below must reach the file verbatim.
       cat <<'WORKER_YAML'
-slots:
-  - slotId: local
-    advisoryCapacity: 2
-    roles:
-      - general
-    capabilities:
-      - name: shell
-        state: available
-    executors:
-      - id: exec-shell
-        kind: process
-        program: /bin/sh
-        args:
-          - "-c"
-          - 'p=$(sed -n "s/.*to \(\/.*\.json\).*/\1/p" | head -n1); if [ -n "$p" ]; then printf "{\"text\":\"Handled by local shell executor\"}" > "$p"; fi'
+slots: 2
+capabilities: [shell]
+executors:
+  - kind: process
+    path: /bin/sh
+    args:
+      - "-c"
+      - 'p=$(sed -n "s/.*to \(\/.*\.json\).*/\1/p" | head -n1); if [ -n "$p" ]; then printf "{\"text\":\"Handled by local shell executor\"}" > "$p"; fi'
 WORKER_YAML
     } >"$worker_config"
   )
@@ -208,25 +230,22 @@ log "starting worker"
 "$WORKER_BIN" &
 worker_pid=$!
 
-# --- Approve and apply for this Worker only ---------------------------------
-# Resolve the pair from one `workers show` read so the approval and the applied
-# revision describe the same observation. Every step is idempotent (approval repeats
-# harmlessly; Apply only runs while the reported revision is newer), so a container
+# --- Approve this Worker only -----------------------------------------------
+# The Hub stores the latest reported inventory from `worker.hello`; approval is the
+# only gate before it may claim. Repeating approval is harmless, so a container
 # restart re-converges without touching the Hub's policies or any other Worker.
 local_worker_admin() {
   MYRLET_HUB_URL="$local_hub_url" "$CLI_BIN" --json "$@"
 }
 
 converge_local_worker() {
-  local show revision applied approval
+  local show approval
   if ! show="$(local_worker_admin workers show "$local_worker_id")"; then
     return 1
   fi
-  revision="$(printf '%s' "$show" | sed -n 's/.*"reportedRevision"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)"
-  applied="$(printf '%s' "$show" | sed -n 's/.*"appliedRevision"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)"
   approval="$(printf '%s' "$show" | sed -n 's/.*"approval"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
   # Wait until the Worker has connected and reported at least one inventory.
-  if [ -z "$revision" ]; then
+  if ! printf '%s' "$show" | grep -q '"inventory"'; then
     return 1
   fi
   if [ "$approval" != "approved" ]; then
@@ -234,13 +253,6 @@ converge_local_worker() {
       return 1
     fi
     log "approved the local worker (approval is required by this Hub)"
-  fi
-  if [ "$revision" != "$applied" ]; then
-    if ! local_worker_admin workers config apply "$local_worker_id" \
-      --revision "$revision" >/dev/null 2>&1; then
-      return 1
-    fi
-    log "applied the local worker inventory at revision ${revision}"
   fi
   return 0
 }
@@ -259,9 +271,9 @@ while [ "$waited" -lt "$READY_TIMEOUT_SECONDS" ]; do
   waited=$((waited + 1))
 done
 if [ "$converged" -eq 1 ]; then
-  log "local worker ${local_worker_id} is approved and its inventory is applied"
+  log "local worker ${local_worker_id} is approved"
 else
-  log "warning: could not approve/apply the local worker ${local_worker_id} within ${READY_TIMEOUT_SECONDS}s; it stays subject to the Hub's policies until the next restart"
+  log "warning: could not approve the local worker ${local_worker_id} within ${READY_TIMEOUT_SECONDS}s; it stays subject to the Hub's policies until the next restart"
 fi
 
 # --- Supervise --------------------------------------------------------------

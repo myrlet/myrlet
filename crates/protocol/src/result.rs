@@ -1,11 +1,11 @@
-//! Optional latest-value Markdown Task result, owned by the Delivery's Worker.
+//! Optional latest-value Markdown Task result, owned by the claiming Worker.
 //!
 //! The Harness writes one local Markdown file; the Worker reconciles the Hub copy with
 //! its current content. There is no artifact, attachment, history, or Result verifier
-//! model (`harness-integration.md`), and no revision counter: the Hub keeps one latest value per
-//! Delivery plus the SHA-256 of that value.
+//! model (`harness-integration.md`), and no revision counter: the Hub keeps one latest
+//! value per Task plus the SHA-256 of that value.
 
-use crate::id::{DeliveryId, TaskId};
+use crate::id::TaskId;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -27,23 +27,21 @@ pub fn result_sha256(text: &str) -> String {
     hex
 }
 
-/// Worker HTTP result reconciliation; the epoch fences it to the current connection.
+/// Worker HTTP result reconciliation for one Task.
 ///
 /// `text: Some(..)` replaces the Hub copy. `text: None` states that, after local
-/// recovery, there is no Result at all, and clears any stored copy.
+/// recovery, there is no Result at all, and clears any stored copy. `observedAtMs` orders
+/// writes so a delayed one can never undo a newer value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResultReportRequest {
-    pub epoch: u64,
+    pub observed_at_ms: i64,
     pub text: Option<String>,
 }
 
 impl ResultReportRequest {
-    /// Validate bounds that do not depend on stored Delivery state.
+    /// Validate bounds that do not depend on stored Task state.
     pub fn validate(&self) -> Result<(), ResultValidationError> {
-        if self.epoch == 0 {
-            return Err(ResultValidationError::ZeroEpoch);
-        }
         if let Some(text) = &self.text {
             if text.len() > MAX_RESULT_BYTES {
                 return Err(ResultValidationError::TooLarge);
@@ -65,9 +63,8 @@ impl ResultReportRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResultReceipt {
-    pub delivery_id: DeliveryId,
     pub task_id: TaskId,
-    /// When the Hub last stored a value; `None` means the Delivery currently has no Result.
+    /// When the Hub last stored a value; `None` means the Task currently has no Result.
     pub recorded_at_ms: Option<i64>,
     /// SHA-256 of the stored value, so a client can compare without re-reading the text.
     pub result_sha256: Option<String>,
@@ -77,53 +74,64 @@ pub struct ResultReceipt {
     pub duplicate: bool,
 }
 
+/// `GET /v1/worker/tasks/{taskId}/result` response for the Task's own Worker, so
+/// `myrlet result status` can compare the local copy with the Hub copy without writing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerResultView {
+    pub task_id: TaskId,
+    pub text: Option<String>,
+    pub recorded_at_ms: Option<i64>,
+    pub result_sha256: Option<String>,
+}
+
 #[derive(Debug, Error)]
 pub enum ResultValidationError {
     #[error("result exceeds the maximum size")]
     TooLarge,
     #[error("result is empty")]
     Empty,
-    #[error("connection epoch must be non-zero")]
-    ZeroEpoch,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ResultValidationError as E;
 
-    fn request(epoch: u64, text: Option<&str>) -> ResultReportRequest {
+    fn request(observed_at_ms: i64, text: Option<&str>) -> ResultReportRequest {
         ResultReportRequest {
-            epoch,
+            observed_at_ms,
             text: text.map(str::to_owned),
         }
     }
 
     #[test]
-    fn request_rejects_zero_epoch_empty_and_oversized_text() {
+    fn request_rejects_empty_and_oversized_text() {
         assert!(matches!(
-            request(0, Some("x")).validate(),
-            Err(E::ZeroEpoch)
+            request(1, Some("  \n")).validate(),
+            Err(ResultValidationError::Empty)
         ));
-        assert!(matches!(request(1, Some("  \n")).validate(), Err(E::Empty)));
         assert!(matches!(
             request(1, Some(&"x".repeat(MAX_RESULT_BYTES + 1))).validate(),
-            Err(E::TooLarge)
+            Err(ResultValidationError::TooLarge)
         ));
         assert!(request(7, None).validate().is_ok());
     }
 
     #[test]
-    fn clearing_and_content_share_one_wire_shape() {
+    fn clearing_and_content_share_one_wire_shape_with_observed_at() {
         assert_eq!(
             serde_json::to_value(request(7, Some("text"))).unwrap(),
-            serde_json::json!({ "epoch": 7, "text": "text" })
+            serde_json::json!({ "observedAtMs": 7, "text": "text" })
         );
         assert_eq!(
             serde_json::to_value(request(7, None)).unwrap(),
-            serde_json::json!({ "epoch": 7, "text": null })
+            serde_json::json!({ "observedAtMs": 7, "text": null })
         );
         assert_eq!(request(7, None).digest(), None);
+        assert!(serde_json::from_str::<ResultReportRequest>(
+            r#"{"epoch":7,"observedAtMs":7,"text":"x"}"#
+        )
+        .is_err());
     }
 
     #[test]
@@ -133,5 +141,33 @@ mod tests {
         assert_eq!(hex.len(), 64);
         assert!(hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_ne!(hex, result_sha256("# Findings\n\n- one"));
+    }
+
+    #[test]
+    fn receipt_and_view_name_the_task() {
+        let receipt = ResultReceipt {
+            task_id: TaskId::new("task_1"),
+            recorded_at_ms: Some(5),
+            result_sha256: Some(result_sha256("x")),
+            cleared: false,
+            duplicate: true,
+        };
+        let value = serde_json::to_value(&receipt).unwrap();
+        assert_eq!(value["taskId"], "task_1");
+        assert_eq!(value["recordedAtMs"], 5);
+        assert_eq!(value["duplicate"], true);
+        let view = WorkerResultView {
+            task_id: TaskId::new("task_1"),
+            text: None,
+            recorded_at_ms: None,
+            result_sha256: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&view).unwrap(),
+            serde_json::json!({
+                "taskId": "task_1", "text": null,
+                "recordedAtMs": null, "resultSha256": null
+            })
+        );
     }
 }

@@ -1,6 +1,12 @@
 //! Durable Task domain types: five-state lifecycle, immutable definition, and Hub record.
+//!
+//! A Task carries its own claim (Worker, Slot, Executor kind, cancel state) and its latest
+//! Result, activity summary, and run record. There is no separate Delivery identity and no
+//! Task version (`task-model.md`).
 
-use crate::id::{ExecutorId, TaskId, WorkerId};
+use crate::activity::RunRecord;
+use crate::id::{SlotId, TaskId, WorkerId};
+use crate::inventory::ExecutorKind;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use thiserror::Error;
@@ -34,8 +40,8 @@ impl TaskStatus {
     /// Whether Hub may move a Task directly from `self` to `next`.
     ///
     /// Submission moves a Task straight to `queued` when its prerequisites are already
-    /// `finished`, and leaves it `held` otherwise. A claim commits the Delivery and moves
-    /// the Task to `dispatched`.
+    /// `finished`, and leaves it `held` otherwise. A committed claim moves it to
+    /// `dispatched`.
     pub fn can_transition_to(&self, next: TaskStatus) -> bool {
         use TaskStatus::*;
         if next == Cancelled {
@@ -48,6 +54,16 @@ impl TaskStatus {
     }
 }
 
+/// Harness cancellation response relayed by a Worker; never a claim of physical termination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CancelState {
+    Confirmed,
+    Failed,
+    Uncertain,
+    Unsupported,
+}
+
 /// Routing constraints; capabilities and Slot choice are hard, the rest are soft.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -56,7 +72,7 @@ pub struct TaskRouting {
     pub required_capabilities: Vec<String>,
     pub preferred_worker_id: Option<WorkerId>,
     pub preferred_role: Option<String>,
-    pub preferred_executor_id: Option<ExecutorId>,
+    pub preferred_executor_kind: Option<ExecutorKind>,
 }
 
 /// Execution hints passed through to the Harness without Hub interpretation.
@@ -217,6 +233,10 @@ pub struct BlockingDependency {
 }
 
 /// Authoritative Hub-owned Task record returned by Task reads.
+///
+/// The claim fields are written by the one committed claim; the Result fields hold the
+/// latest Markdown value and its SHA-256; the activity fields hold the Summary, count, and
+/// one run record. There is no Task `version`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskRecord {
@@ -224,21 +244,38 @@ pub struct TaskRecord {
     pub root_task_id: TaskId,
     pub depth: u8,
     pub status: TaskStatus,
-    pub version: u64,
+    /// Stored owner; `null` for a Task submitted by the Admin.
+    pub owner_worker_id: Option<WorkerId>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub finished_at_ms: Option<i64>,
     pub task: TaskDefinition,
-    pub current_delivery: Option<crate::delivery::DeliveryView>,
     /// Dependencies that are not `finished`, with their status, in Task-ID order.
     #[serde(default)]
     pub blocked_by: Vec<BlockingDependency>,
-    /// Latest Harness-written Markdown result, when the Delivery has one.
-    #[serde(default)]
+    /// Claiming Worker; `null` while the Task is unclaimed.
+    pub claimed_worker_id: Option<WorkerId>,
+    /// Claiming Slot; `null` while the Task is unclaimed.
+    pub slot_id: Option<SlotId>,
+    /// Executor kind resolved by the claim.
+    pub executor_kind: Option<ExecutorKind>,
+    /// When the claim committed.
+    pub claimed_at_ms: Option<i64>,
+    pub cancel_state: Option<CancelState>,
+    pub cancel_reason: Option<String>,
+    /// Latest Harness-written Markdown Result, when one exists.
     pub result_markdown: Option<String>,
-    /// When Hub stored the current result; independent of `finished_at_ms`.
-    #[serde(default)]
+    /// SHA-256 of the exact stored `resultMarkdown`.
+    pub result_sha256: Option<String>,
+    /// When Hub stored the current Result; independent of `finished_at_ms`.
     pub result_recorded_at_ms: Option<i64>,
+    /// Last assistant text captured from Harness output; never a Result or verdict.
+    pub harness_summary: Option<String>,
+    /// Number of stored Activity items; the Snapshot carries only this count.
+    #[serde(default)]
+    pub activity_count: u64,
+    /// The Task's one run record, when the Worker reported one.
+    pub run: Option<RunRecord>,
     pub subtree: SubtreeCounts,
 }
 
@@ -246,7 +283,7 @@ pub struct TaskRecord {
 ///
 /// It carries only coordination identifiers, title, status, and hierarchy/dependency
 /// relationships. A worker-tier read never receives the related Task's prompt, input,
-/// metadata, Delivery, Progress, or Result.
+/// metadata, claim, Progress, Result, Summary, run record, or Activity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RelatedTaskSummary {
@@ -259,7 +296,19 @@ pub struct RelatedTaskSummary {
     pub blocked_by: Vec<BlockingDependency>,
     pub title: String,
     pub status: TaskStatus,
-    pub version: u64,
+}
+
+/// `task.owner_changed` event payload, written on every takeover.
+///
+/// `previousOwnerWorkerId` is `null` when the Task had no owner. The event lives only
+/// within the fixed retention window, so it is a bounded record, not a permanent audit trail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskOwnerChangedPayload {
+    pub task_id: TaskId,
+    pub previous_owner_worker_id: Option<WorkerId>,
+    pub owner_worker_id: Option<WorkerId>,
+    pub by_admin: bool,
 }
 
 #[cfg(test)]
@@ -311,5 +360,45 @@ mod tests {
         task.dependencies = vec![TaskId::new("task_a"), TaskId::new("task_a")];
         let duplicate = task.validate();
         assert_eq!(duplicate, Err(TaskValidationError::DuplicateDependency));
+    }
+
+    #[test]
+    fn routing_uses_executor_kind_not_executor_id() {
+        let routing: TaskRouting =
+            serde_json::from_str(r#"{"preferredExecutorKind":"codex"}"#).unwrap();
+        assert_eq!(routing.preferred_executor_kind, Some(ExecutorKind::Codex));
+        assert!(serde_json::from_str::<TaskRouting>(r#"{"preferredExecutorId":"x"}"#).is_err());
+        assert_eq!(
+            serde_json::to_value(TaskRouting::default()).unwrap()["preferredExecutorKind"],
+            serde_json::Value::Null
+        );
+    }
+
+    #[test]
+    fn cancel_states_are_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&CancelState::Unsupported).unwrap(),
+            "\"unsupported\""
+        );
+        assert!(serde_json::from_str::<CancelState>("\"running\"").is_err());
+    }
+
+    #[test]
+    fn owner_changed_event_has_the_contract_shape() {
+        let payload = TaskOwnerChangedPayload {
+            task_id: TaskId::new("task_1"),
+            previous_owner_worker_id: None,
+            owner_worker_id: Some(WorkerId::new("wkr_000000000000")),
+            by_admin: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&payload).unwrap(),
+            serde_json::json!({
+                "taskId": "task_1",
+                "previousOwnerWorkerId": null,
+                "ownerWorkerId": "wkr_000000000000",
+                "byAdmin": true
+            })
+        );
     }
 }

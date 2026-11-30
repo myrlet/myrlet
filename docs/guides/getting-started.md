@@ -48,28 +48,29 @@ code="$(cargo run --quiet -p myrlet-cli -- --json workers enroll | jq -er '.enro
 cargo run -p myrlet-worker-daemon -- pair --hub-url "$MYRLET_HUB_URL" --code "$code"
 ```
 
-Create `$MYRLET_HOME/worker/worker.yaml`, validate it, and run the Worker:
+Create `$MYRLET_HOME/worker/worker.yaml` with the flat Worker-level shape (the shape is owned by [Configuration — worker.yaml](../architecture/configuration.md#workeryaml)):
+
+```yaml
+hub: http://127.0.0.1:4140
+slots: 2
+executors:
+  - kind: claude
+```
+
+The Hub enables the **Worker approval** gate by default, so a freshly paired Worker is `pending`
+and claims nothing until an Admin approves it (see [Authorization — Worker trust and approval](../architecture/authorization.md#worker-trust-and-approval)). Validate the file, approve the Worker, then run it:
 
 ```bash
 cargo run -p myrlet-worker-daemon -- check-config
+
+worker_id="$(cargo run --quiet -p myrlet-cli -- --json workers list | jq -er '.workers[0].workerId')"
+cargo run --quiet -p myrlet-cli -- --json workers approve "$worker_id"
+
+unset MYRLET_ADMIN_TOKEN
 cargo run -p myrlet-worker-daemon
 ```
 
-The Hub starts with both **Security & Trust** gates on, so a freshly paired Worker is `pending`
-and its configuration must be applied before it receives work (see [Authorization — Worker trust and configuration review](../architecture/authorization.md#worker-trust-and-configuration-review)). In the owner terminal, approve it,
-then apply the reported configuration by its content hash:
-
-```bash
-export MYRLET_HUB_URL='http://127.0.0.1:4140'
-worker_id="$(cargo run --quiet -p myrlet-cli -- --json workers list | jq -er '.workers[0].workerId')"
-cargo run --quiet -p myrlet-cli -- --json workers approve "$worker_id"
-hash="$(cargo run --quiet -p myrlet-cli -- --json workers config show "$worker_id" | jq -er '.reportedConfigSha256')"
-cargo run --quiet -p myrlet-cli -- workers config apply "$worker_id" --config-sha256 "$hash"
-```
-
-A later scheduling change to `worker.yaml` is picked up live: the Worker validates the new
-file, reconnects, and presents the new inventory in `worker.hello` (see [Worker protocol — Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload)). Until its hash is applied, the Hub offers that Worker no
-new work, so repeat the `workers config apply` step with the new hash.
+The Hub schedules against the latest inventory the Worker reports, so there is no configuration-apply step. A later scheduling change to `worker.yaml` is picked up live: the Worker validates the new file, reconnects, and presents the new inventory in `worker.hello`, which applies immediately (see [Worker protocol — Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload)).
 
 ## 4. Submit a Task
 

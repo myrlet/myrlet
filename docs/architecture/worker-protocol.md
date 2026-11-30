@@ -13,7 +13,7 @@ The HTTP request/response shapes for claims and reporting live in [Hub API](hub-
 
 - **One Worker per `MYRLET_HOME`**: Each Worker deployment has one stable `workerId` (`wkr_` + 12 Crockford Base32 chars, cryptographically random, never derived from hardware/MAC). Slots are internal concurrency targets inside one Worker—do not create multiple Workers merely for multiple Harnesses or concurrent Tasks. The Worker holds an exclusive `MYRLET_HOME/worker/worker.lock` for its process lifetime, so a second Worker cannot run on the same home (see [Storage — Single-instance locks](storage.md#single-instance-locks)).
 - **Shared Agent authority**: Every Agent/Harness started within a Worker uses that Worker's Myrlet identity and credential, with its Hub-assigned `worker` or `owner` tier. Agent IDs and Harness/session identifiers are observational metadata only; they cannot authenticate or narrow the Worker's authority. Owner may read Agent runtime state only to the extent the Worker reports it. V1 does not define a separate Agent-state WSS frame or introspect Harness-private subagents/Sessions; richer Agent telemetry requires a separate approved protocol contract. See [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers).
-- **Basic Host facts only**: Worker Core detects only OS, CPU architecture, and deployment mode (`native` / `container`). It **never** probes, installs, upgrades, or manages toolchains, SDKs, or Harness binaries/profiles.
+- **No environment probing**: The Worker reports only its configured inventory (`slots`, `capabilities`, `executorKinds`); it sends no host facts. Worker Core **never** probes, installs, upgrades, or manages toolchains, SDKs, or Harness binaries/profiles.
 - **Single-step pairing**:
   1. Admin issues a short-lived one-time code via `POST /v1/enrollment-codes`.
   2. Worker redeems it via `POST /v1/pair` and receives `{ hubId, workerId, credential }` in one step.
@@ -83,7 +83,7 @@ Hub commits the claim ─> replies ClaimTaskResponse
   └─> Worker: register taskId durably ─> Adapter.submit()
                  ├─ Watch local Progress file ─> HTTP POST /progress (first accepted ─> start evidence)
                  ├─ Poll local Markdown Result ─> HTTP POST /result (Option Some = set, None = clear)
-                 ├─ Tail Harness stdout ─> HTTP POST /activity (Tool Calls + Summary)
+                 ├─ Tail Harness stdout ─> HTTP POST /activity (run + Activity items + Summary)
                  └─ Observe end of Harness process group ─> HTTP POST /finish (Task ─> finished)
 ```
 
@@ -109,6 +109,6 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
 
 ## Worker Local State, Control Socket, and Shutdown
 
-- Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` (atomic per-Task JSON, loaded into an in-memory index) for task correlation, pending finish/cancel/result intent, and the last content hashes and activity offset reconciled with the Hub. There is no separate state, progress, results, or inventory directory. See [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
+- Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` (atomic per-Task JSON, loaded into an in-memory index) for task correlation, pending finish/cancel/result intent, and the last content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory. See [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
 - **Local control socket** (`worker/control.sock`, mode `0600`): the `myrlet done` and `myrlet result check/sync/status <task-id>` commands write one JSON request line here and read one `LocalReply`. Every such operation names its actual Task ID; the Worker resolves its own recorded paths and rejects an ID it never registered. A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot.
 - On `SIGTERM` / `SIGINT`, Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs` in `worker.yaml` (default 30 s per [Configuration — Overridable Defaults](configuration.md#overridable-defaults)), reaps owned Unix process groups where applicable, and exits without fabricating `finished` reports.

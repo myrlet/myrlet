@@ -17,11 +17,11 @@ Myrlet tests drive real HTTP/WSS/CLI interfaces over disposable temporary `MYRLE
 | --- | --- |
 | **Authorization** | Ownership and takeover. |
 | **Worker protocol** | Connection-token write fencing. |
-| **Harness integration** | Activity capture. |
+| **Harness integration** | Activity timeline (`prompt`, `message`, `toolCall` upserts) and the run record, per [Harness integration — Activity capture](../architecture/harness-integration.md#activity-capture). |
 | **Worker local state** | Per-Task directory and in-memory index. |
 | **Restart recovery** | Process identity and Slot release. |
 | **Process safety** | Single-instance locks. |
-| **Worker trust** | Configuration apply by hash. |
+| **Worker trust** | Approval gate and latest-only inventory reporting. |
 
 ## Submission, claim, and Result acceptance
 
@@ -29,5 +29,5 @@ The [scenarios](../design/agent-workflow.md#acceptance-scenarios) cover an uncla
 
 ## Evidence Boundaries
 
-- Process Executor E2E proves the tested process path, not every external LLM Harness.
+- Process Executor E2E proves the tested process path, not every external LLM Harness, and the Process executor captures no Activity; Activity parsing is verified against recorded Harness output, and a real Harness must run in an isolated VM or container.
 - Missing Progress or disconnects preserve uncertainty and never prove termination or failure.

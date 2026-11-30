@@ -90,7 +90,8 @@ COPY --from=builder /usr/local/bin/hub /usr/local/bin/hub
 # Operator and Owner Agent CLI, pointed at this Hub with `MYRLET_HUB_URL`.
 COPY --from=builder /usr/local/bin/myrlet /usr/local/bin/myrlet
 
-ENV MYRLET_HUB_BIND=0.0.0.0:4140
+# The Hub reads `bindAddr` from `$MYRLET_HOME/hub/hub.yaml` only; mount one that
+# listens on 0.0.0.0:4140 to publish the port.
 EXPOSE 4140
 ENTRYPOINT ["/usr/local/bin/hub"]
 
@@ -123,6 +124,8 @@ COPY --from=builder /usr/local/bin/worker /usr/local/bin/worker
 COPY --from=builder /usr/local/bin/myrlet /usr/local/bin/myrlet
 COPY --chmod=0755 docker/myrlet-start.sh /usr/local/bin/myrlet-start
 
-ENV MYRLET_HUB_BIND=0.0.0.0:4140
+# Configuration is YAML only: `myrlet-start` writes a default `hub/hub.yaml`
+# (`bindAddr: 0.0.0.0:4140`) when none is mounted, and the Hub reads only that
+# file. Mount a `hub/hub.yaml` to choose a different listen address.
 EXPOSE 4140
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/myrlet-start"]

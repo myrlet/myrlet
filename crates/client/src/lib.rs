@@ -3,6 +3,7 @@
 //! One [`Client`] serves every surface (CLI, App, WASM) over a pluggable
 //! [`Transport`], using canonical `myrlet-protocol` wire DTOs only.
 
+pub mod capabilities;
 pub mod error;
 pub mod ops;
 pub mod sse;

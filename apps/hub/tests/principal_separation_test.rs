@@ -9,14 +9,14 @@ use serde_json::json;
 
 const COLLIDING_TOKEN: &str = "one-shared-bearer-value";
 
-fn claim_body(task_id: &str, epoch: u64) -> String {
-    json!({ "taskId": task_id, "slotId": "slot-a", "connectionEpoch": epoch }).to_string()
+fn claim_body(task_id: &str) -> String {
+    json!({ "taskId": task_id, "slotId": "slot-1" }).to_string()
 }
 
 #[tokio::test]
 async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
     // Configure the Hub Admin token and a stored Worker credential to the same value.
-    let hub = start_with_config(10_000, |config| {
+    let hub = start_with_config(|config| {
         config.admin_token = COLLIDING_TOKEN.to_string();
     })
     .await;
@@ -54,16 +54,18 @@ async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
             "/v1/workers/claim",
             Some(COLLIDING_TOKEN),
             None,
-            Some(&claim_body(&task_id, 1)),
+            Some(&claim_body(&task_id)),
         )
         .await
         .0,
         401
     );
-    for route in ["progress", "result", "finish"] {
-        let path = format!("/v1/worker/deliveries/delivery_x/{route}");
+    for route in ["progress", "result", "finish", "activity"] {
+        let path = format!("/v1/worker/tasks/task_x/{route}");
         assert_eq!(
-            hub.post_worker(&path, COLLIDING_TOKEN, "{}").await.0,
+            hub.post_worker(&path, COLLIDING_TOKEN, "token", "{}")
+                .await
+                .0,
             401,
             "{route} must reject the Admin principal"
         );
@@ -74,15 +76,15 @@ async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
 
     // A genuine Worker credential still authenticates as a Worker.
     let (worker_id, credential) = hub.pair_with_admin(COLLIDING_TOKEN).await;
-    let (mut socket, epoch) = hub.connect(&worker_id, &credential).await;
-    hub.clear_trust_gates_with(COLLIDING_TOKEN, &worker_id)
-        .await;
+    let (mut socket, connection) = hub.connect(&worker_id, &credential).await;
+    hub.approve_with(COLLIDING_TOKEN, &worker_id).await;
     let _ = read_frame(&mut socket).await;
     let claimed = hub
         .post_worker(
             "/v1/workers/claim",
             &credential,
-            &claim_body(&task_id, epoch),
+            &connection,
+            &claim_body(&task_id),
         )
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);

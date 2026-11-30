@@ -1,4 +1,9 @@
 //! Task, Worker, and `worker.yaml` fixtures shared by the cross-process scenarios.
+//!
+//! Capabilities are Worker-level and Admin-registered, and Executor kinds are
+//! `claude | codex | pi | process` with no per-Executor id. Fixtures therefore choose a
+//! configured kind (never an old `exec-*` id) and the caller registers every capability a
+//! Task requires before submitting it.
 
 use std::path::Path;
 
@@ -10,15 +15,9 @@ pub(crate) fn status(value: &serde_json::Value) -> &str {
         .unwrap_or("")
 }
 
-/// Submit one authorized Task pinned to `executor` and return its id.
-pub(crate) fn create_task(
-    cli: &Cli<'_>,
-    key: &str,
-    title: &str,
-    capability: &str,
-    executor: &str,
-) -> String {
-    submit_task(cli, key, title, "resilience", capability, executor, None)
+/// Submit one authorized Task requiring the registered `gpu` capability and return its id.
+pub(crate) fn create_task(cli: &Cli<'_>, key: &str, title: &str, capability: &str) -> String {
+    submit_task(cli, key, title, "resilience", capability, None)
 }
 
 pub(crate) fn show(cli: &Cli<'_>, id: &str) -> serde_json::Value {
@@ -43,24 +42,36 @@ pub(crate) fn finished_with_result(cli: &Cli<'_>, id: &str, expected: &str) -> O
     complete.then_some(())
 }
 
-/// The Task record once it has finished with the expected Progress relayed.
+/// The Task once it has finished with the expected Progress relayed.
 ///
-/// Finish and Progress are likewise reconciled independently: the Worker's exit handler
-/// posts Finish, then relays Progress, then syncs the Result. `finished` alone therefore
-/// does not prove Progress has arrived, so both facts must hold in the same `tasks show`
-/// response before the caller asserts on Progress.
+/// Finish and Progress are reconciled independently (Finish first, then Activity, Progress,
+/// and Result), so `finished` alone does not prove Progress arrived. The full `tasks show`
+/// record carries no Progress body; `tasks list` returns the summary that does, so both
+/// facts are read from the two authoritative views in one pass.
 pub(crate) fn finished_with_progress(
     cli: &Cli<'_>,
     id: &str,
     expected: &str,
 ) -> Option<serde_json::Value> {
-    let shown = show(cli, id);
-    let progress = crate::harness::record(&shown)
-        .and_then(|task| task.get("currentDelivery"))
-        .and_then(|delivery| delivery.get("progress"))
+    if status(&show(cli, id)) != "finished" {
+        return None;
+    }
+    let summary = summary_of(cli, id)?;
+    let progress = summary
+        .get("progress")
         .and_then(|progress| progress.get("text"))
         .and_then(|text| text.as_str());
-    (status(&shown) == "finished" && progress == Some(expected)).then_some(shown)
+    (progress == Some(expected)).then_some(summary)
+}
+
+/// The `tasks list` summary for one Task, when the page carries it.
+pub(crate) fn summary_of(cli: &Cli<'_>, id: &str) -> Option<serde_json::Value> {
+    let page = cli.run(&["--json", "tasks", "list"]);
+    page["tasks"]
+        .as_array()?
+        .iter()
+        .find(|task| task["id"] == id)
+        .cloned()
 }
 
 /// Submit one authorized Task with an explicit execution timeout.
@@ -68,7 +79,6 @@ pub(crate) fn create_task_with_timeout(
     cli: &Cli<'_>,
     key: &str,
     title: &str,
-    executor: &str,
     timeout_seconds: u64,
 ) -> String {
     submit_task(
@@ -77,7 +87,6 @@ pub(crate) fn create_task_with_timeout(
         title,
         "long duration",
         "shell",
-        executor,
         Some(timeout_seconds),
     )
 }
@@ -88,7 +97,6 @@ pub(crate) fn submit_task(
     title: &str,
     prompt: &str,
     capability: &str,
-    executor: &str,
     timeout_seconds: Option<u64>,
 ) -> String {
     let timeout = timeout_seconds.map(|seconds| seconds.to_string());
@@ -104,13 +112,44 @@ pub(crate) fn submit_task(
         prompt,
         "--capability",
         capability,
-        "--preferred-executor-id",
-        executor,
     ];
     if let Some(timeout) = timeout.as_deref() {
         args.extend(["--timeout-seconds", timeout]);
     }
-    let created = cli.run(&args);
+    created_id(cli, key, &args)
+}
+
+/// Submit one authorized Task soft-preferring `kind`, and return its id.
+pub(crate) fn submit_task_preferring(
+    cli: &Cli<'_>,
+    key: &str,
+    title: &str,
+    capability: &str,
+    kind: &str,
+) -> String {
+    created_id(
+        cli,
+        key,
+        &[
+            "--json",
+            "tasks",
+            "submit",
+            "--idempotency-key",
+            key,
+            "--title",
+            title,
+            "--prompt",
+            "resilience",
+            "--capability",
+            capability,
+            "--preferred-executor-kind",
+            kind,
+        ],
+    )
+}
+
+fn created_id(cli: &Cli<'_>, key: &str, args: &[&str]) -> String {
+    let created = cli.run(args);
     assert_eq!(status(&created), "queued", "submit {key}: {created}");
     field(&created, "id")
         .and_then(|id| id.as_str())
@@ -124,72 +163,90 @@ pub(crate) fn clear_trust_gates(cli: &Cli<'_>) {
         .expect("worker id")
         .to_owned();
     cli.run(&["--json", "workers", "approve", &worker_id]);
-    let detail = cli.run(&["--json", "workers", "show", &worker_id]);
-    let revision = detail["reportedRevision"]
-        .as_u64()
-        .expect("the online Worker reported an inventory");
-    cli.run(&[
-        "--json",
-        "workers",
-        "config",
-        "apply",
-        &worker_id,
-        "--revision",
-        &revision.to_string(),
-    ]);
 }
 
 pub(crate) fn line_count(path: &Path) -> usize {
     std::fs::read_to_string(path).map_or(0, |text| text.lines().count())
 }
 
+/// A Worker with no capabilities, one Slot, and one Executor.
+///
+/// Capabilities are Worker-level now, so a Worker that reports none can only claim Tasks
+/// that require none.
+pub(crate) fn bare_yaml(hub_url: &str) -> String {
+    format!("hub: '{hub_url}'\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: ['-c', 'true']\n")
+}
+
+/// A Worker reporting `gpu` (registered first) whose one Executor records one Progress line.
 pub(crate) fn gpu_yaml(hub_url: &str) -> String {
-    let document = r#"hubUrl: 'HUB_URL'
-slots:
-  - slotId: gpu-slot
-    capabilities: [{name: gpu, state: available}]
-    executors:
-      - {id: exec-gpu, kind: process, program: /bin/sh, args: ['-c', 'p=$(sed -n ''s/.*to \(\/.*\.json\).*/\1/p'' | head -n1); printf ''{"text":"gpu queued ok"}'' > "$p"']}
+    let document = r#"hub: 'HUB_URL'
+slots: 1
+capabilities: [gpu]
+executors:
+  - kind: process
+    path: /bin/sh
+    args: ['-c', 'p=$(sed -n ''s/.*to \(\/.*\.json\).*/\1/p'' | head -n1); printf ''{"text":"gpu queued ok"}'' > "$p"']
 "#;
     document.replace("HUB_URL", hub_url)
 }
 
-pub(crate) fn resync_yaml(hub_url: &str, counter: &Path) -> String {
-    let document = r#"hubUrl: 'HUB_URL'
-slots:
-  - slotId: resync-slot
-    capabilities: [{name: shell, state: available}]
-    executors:
-      - {id: exec-count, kind: process, program: /bin/sh, args: ['-c', 'echo run >> COUNTER']}
-      - {id: exec-sleep, kind: process, program: /bin/sh, args: ['-c', 'sleep 30']}
+/// A two-Slot Worker whose `process` Executor counts runs and whose second Executor kind
+/// (`pi`, pointed at a local sleep script) stays alive for the outage.
+pub(crate) fn resync_yaml(hub_url: &str, counter: &Path, sleep_script: &Path) -> String {
+    let document = r#"hub: 'HUB_URL'
+slots: 2
+capabilities: [shell]
+executors:
+  - {kind: process, path: /bin/sh, args: ['-c', 'echo run >> COUNTER']}
+  - {kind: pi, path: SLEEP_SCRIPT}
 "#;
     document
         .replace("HUB_URL", hub_url)
         .replace("COUNTER", &counter.display().to_string())
+        .replace("SLEEP_SCRIPT", &sleep_script.display().to_string())
+}
+
+/// A Worker reporting `gpu` and preferring the non-default `pi` Executor for its Tasks.
+///
+/// Only `process` takes `args`, so `pi` is a Harness CLI kind pointed at a local sleep
+/// script; the distinct kind is what a Task can soft-prefer, and the sleep keeps a
+/// `cancelled` Task running when the cancel arrives.
+pub(crate) fn gpu_two_executor_yaml(hub_url: &str, sleep_script: &Path) -> String {
+    let document = r#"hub: 'HUB_URL'
+slots: 1
+capabilities: [gpu]
+executors:
+  - kind: process
+    path: /bin/sh
+    args: ['-c', 'true']
+  - kind: pi
+    path: SLEEP_SCRIPT
+"#;
+    document
+        .replace("HUB_URL", hub_url)
+        .replace("SLEEP_SCRIPT", &sleep_script.display().to_string())
 }
 
 pub(crate) fn silent_long_yaml(hub_url: &str, launches: &Path) -> String {
-    let document = r#"hubUrl: 'HUB_URL'
-slots:
-  - slotId: long-slot
-    capabilities: [{name: shell, state: available}]
-    executors:
-      - id: exec-long
-        kind: process
-        program: /bin/sh
-        args:
-          - -c
-          - |
-            umask 077
-            echo launch >> LAUNCH_COUNTER
-            result=""
-            while IFS= read -r line; do
-              case "$line" in
-                'Optionally write the final Markdown result '*) result="${line##* to }" ;;
-              esac
-            done
-            sleep 2
-            printf '# Long task result\n\nNo progress was ever written.\n' > "$result"
+    let document = r#"hub: 'HUB_URL'
+slots: 1
+capabilities: [shell]
+executors:
+  - kind: process
+    path: /bin/sh
+    args:
+      - -c
+      - |
+        umask 077
+        echo launch >> LAUNCH_COUNTER
+        result=""
+        while IFS= read -r line; do
+          case "$line" in
+            'Optionally write the final Markdown result '*) result="${line##* to }" ;;
+          esac
+        done
+        sleep 2
+        printf '# Long task result\n\nNo progress was ever written.\n' > "$result"
 "#;
     document
         .replace("HUB_URL", hub_url)

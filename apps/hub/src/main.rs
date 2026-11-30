@@ -12,16 +12,17 @@ async fn main() -> ExitCode {
         .init();
     let config = match HubConfig::from_env() {
         Ok(config) => config,
-        Err(error) => {
-            tracing::error!(%error, "invalid hub configuration");
-            return ExitCode::FAILURE;
-        }
+        Err(error) => return fail("invalid hub configuration", &error),
     };
     match serve(config).await {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            tracing::error!(%error, "hub stopped with an error");
-            ExitCode::FAILURE
-        }
+        Err(error) => fail("hub stopped with an error", &error),
     }
+}
+
+/// Report a fatal startup/serving failure on stderr, so it stays visible with logging off.
+fn fail(message: &str, error: &impl std::fmt::Display) -> ExitCode {
+    tracing::error!(%error, "{message}");
+    eprintln!("hub: {error}");
+    ExitCode::FAILURE
 }

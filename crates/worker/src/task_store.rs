@@ -1,0 +1,297 @@
+//! Worker per-Task local store: one `worker/tasks/<taskId>/task.json` record per Task,
+//! loaded into an in-memory index at startup with write-through (`storage.md`,
+//! `worker-protocol.md#worker-local-state-control-socket-and-shutdown`).
+//!
+//! `task.json` is Worker-private: it holds Task correlation, pending Finish/cancel/Result
+//! intent, the last content hashes, the Activity `events.jsonl` read offset, and the last
+//! uploaded Activity `seq`. The Harness owns `progress.json` and `result.md`; the Worker
+//! never writes them. There is no separate state, progress, results, or inventory directory.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{PoisonError, RwLock};
+
+use myrlet_protocol::id::{ExecutionRef, SlotId, TaskId};
+use myrlet_protocol::inventory::ExecutorKind;
+use myrlet_protocol::paths::{
+    ensure_private_dir, verify_private_file, write_private_file_atomic, PathError,
+};
+use myrlet_protocol::task::CancelState;
+use serde::{Deserialize, Serialize};
+
+/// Name of the Worker-private record inside each Task directory.
+const TASK_RECORD: &str = "task.json";
+
+/// One locally retained Task: durable correlation, pending report intent, and the last
+/// content hashes and Activity offset reconciled with the Hub.
+///
+/// The Worker is the Task's single Progress, Result, and Activity writer, so the record
+/// keeps only "what the Hub last confirmed", never a revision or a history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalTaskRecord {
+    pub task_id: TaskId,
+    pub slot_id: SlotId,
+    pub executor_kind: ExecutorKind,
+    /// `worker/tasks/<taskId>/`; the Harness writes `progress.json` and `result.md` here.
+    pub task_dir: PathBuf,
+    /// Durable identity of the submitted Harness process group.
+    #[serde(default)]
+    pub execution_ref: Option<ExecutionRef>,
+    /// End of handling observed locally; the Finish report is still outstanding.
+    pub finish_pending: bool,
+    /// The Hub accepted the Finish.
+    pub finish_acked: bool,
+    /// The Worker itself observed the original process group disappear, so its Slot may be
+    /// reused even before the Finish is acknowledged.
+    #[serde(default)]
+    pub group_observed_gone: bool,
+    /// SHA-256 of the Result text the Hub confirmed; `None` means "Hub holds no Result".
+    #[serde(default)]
+    pub result_acked_sha256: Option<String>,
+    /// An unconfirmed Result write invalidated the cached Hub hash.
+    #[serde(default)]
+    pub result_recovery_incomplete: bool,
+    /// Highest `observedAtMs` already used for a Progress report.
+    #[serde(default)]
+    pub last_progress_observed_ms: Option<i64>,
+    /// SHA-256 of the Progress text the Hub confirmed.
+    #[serde(default)]
+    pub progress_acked_sha256: Option<String>,
+    /// Highest `observedAtMs` already used for a Result report; the Hub rejects regressions.
+    #[serde(default)]
+    pub last_result_observed_ms: Option<i64>,
+    /// Backend cancel answer (and optional reason) kept until acknowledged.
+    #[serde(default)]
+    pub cancel_report: Option<(CancelState, Option<String>)>,
+    pub cancel_acked: bool,
+    /// Bytes of `events.jsonl` already accepted by the Hub as Activity.
+    #[serde(default)]
+    pub activity_offset: u64,
+    /// Highest Activity `seq` the Hub accepted.
+    #[serde(default)]
+    pub last_activity_seq: Option<u64>,
+    /// Next `seq` to assign to a newly parsed Activity item (`seq 0` is the startup prompt).
+    #[serde(default)]
+    pub next_activity_seq: u64,
+    /// The exact startup prompt passed to the Harness, so Activity `seq 0` survives a
+    /// restart and remains byte-identical.
+    #[serde(default)]
+    pub startup_prompt: String,
+}
+
+impl LocalTaskRecord {
+    /// A freshly claimed Task with nothing executed or reported yet.
+    pub fn new(
+        task_id: TaskId,
+        slot_id: SlotId,
+        executor_kind: ExecutorKind,
+        task_dir: PathBuf,
+    ) -> Self {
+        Self {
+            task_id,
+            slot_id,
+            executor_kind,
+            task_dir,
+            execution_ref: None,
+            finish_pending: false,
+            finish_acked: false,
+            group_observed_gone: false,
+            result_acked_sha256: None,
+            result_recovery_incomplete: false,
+            last_progress_observed_ms: None,
+            progress_acked_sha256: None,
+            last_result_observed_ms: None,
+            cancel_report: None,
+            cancel_acked: false,
+            activity_offset: 0,
+            last_activity_seq: None,
+            next_activity_seq: 1,
+            startup_prompt: String::new(),
+        }
+    }
+
+    /// Harness-authored Progress file.
+    pub fn progress_path(&self) -> PathBuf {
+        self.task_dir.join("progress.json")
+    }
+
+    /// Harness-authored Markdown Result file.
+    pub fn result_path(&self) -> PathBuf {
+        self.task_dir.join("result.md")
+    }
+
+    /// Captured Harness stdout.
+    pub fn events_path(&self) -> PathBuf {
+        self.task_dir.join("events.jsonl")
+    }
+
+    /// Whether the Task's Slot is still occupied. A Slot frees only once the Finish is
+    /// acknowledged or the Worker observed the original process group gone.
+    pub fn occupies_slot(&self) -> bool {
+        !self.finish_acked && !self.group_observed_gone
+    }
+}
+
+/// Per-Task store rooted at `worker/tasks/`: an in-memory index loaded once at startup,
+/// with write-through on every change. Slot selection, report flushes, and cancels read
+/// this index, never a disk rescan.
+#[derive(Debug)]
+pub struct TaskStore {
+    tasks_dir: PathBuf,
+    index: RwLock<BTreeMap<TaskId, LocalTaskRecord>>,
+}
+
+impl TaskStore {
+    /// Verify `worker/tasks/` is private and load every existing Task record into memory.
+    /// Corrupt or unsafe records fail closed instead of being silently dropped.
+    pub fn open(tasks_dir: PathBuf) -> Result<Self, StoreError> {
+        ensure_private_dir(&tasks_dir)?;
+        let mut index = BTreeMap::new();
+        for entry in std::fs::read_dir(&tasks_dir).map_err(|source| StoreError::Io {
+            path: tasks_dir.clone(),
+            source,
+        })? {
+            let dir = entry
+                .map_err(|source| StoreError::Io {
+                    path: tasks_dir.clone(),
+                    source,
+                })?
+                .path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let record_path = dir.join(TASK_RECORD);
+            verify_private_file(&record_path)?;
+            let bytes = match std::fs::read(&record_path) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(source) => {
+                    return Err(StoreError::Io {
+                        path: record_path,
+                        source,
+                    })
+                }
+            };
+            let record: LocalTaskRecord =
+                serde_json::from_slice(&bytes).map_err(|source| StoreError::Record {
+                    path: record_path,
+                    source,
+                })?;
+            index.insert(record.task_id.clone(), record);
+        }
+        Ok(Self {
+            tasks_dir,
+            index: RwLock::new(index),
+        })
+    }
+
+    /// Every retained record, ordered by `taskId`.
+    pub fn load_all(&self) -> Vec<LocalTaskRecord> {
+        self.read().values().cloned().collect()
+    }
+
+    /// One retained Task, or `None` when this Worker never registered it.
+    pub fn get(&self, task_id: &TaskId) -> Option<LocalTaskRecord> {
+        self.read().get(task_id).cloned()
+    }
+
+    /// Durably register a claimed Task **before** invoking the Harness. Returns `false`
+    /// when the `taskId` is already registered, so a replayed claim reply can never launch
+    /// a second execution.
+    pub fn register_if_absent(&self, record: LocalTaskRecord) -> Result<bool, StoreError> {
+        let mut index = self.write_guard();
+        if index.contains_key(&record.task_id) {
+            return Ok(false);
+        }
+        self.write(&record)?;
+        index.insert(record.task_id.clone(), record);
+        Ok(true)
+    }
+
+    /// Read-modify-write one record with write-through. Returns the new value, or `None`
+    /// when the Task is not registered.
+    pub fn update(
+        &self,
+        task_id: &TaskId,
+        mutate: impl FnOnce(&mut LocalTaskRecord),
+    ) -> Option<LocalTaskRecord> {
+        let mut index = self.write_guard();
+        let record = index.get_mut(task_id)?;
+        mutate(record);
+        let next = record.clone();
+        if let Err(error) = self.write(&next) {
+            tracing::warn!(task = %task_id, %error, "local Task record was not saved");
+        }
+        Some(next)
+    }
+
+    /// Slots still occupied by local handling.
+    pub fn occupied_slots(&self) -> Vec<SlotId> {
+        self.read()
+            .values()
+            .filter(|record| record.occupies_slot())
+            .map(|record| record.slot_id.clone())
+            .collect()
+    }
+
+    /// Task IDs still bound to this Worker (no acknowledged Finish), for `worker.hello`.
+    pub fn retained_task_ids(&self) -> Vec<TaskId> {
+        self.read()
+            .values()
+            .filter(|record| !record.finish_acked)
+            .map(|record| record.task_id.clone())
+            .collect()
+    }
+
+    /// The private directory for one Task, verified `0700` and created if absent.
+    pub fn task_dir(&self, task_id: &TaskId) -> Result<PathBuf, StoreError> {
+        if !task_id.is_valid_segment() {
+            return Err(StoreError::InvalidTaskId(task_id.to_string()));
+        }
+        let dir = self.tasks_dir.join(task_id.as_str());
+        ensure_private_dir(&dir)?;
+        Ok(dir)
+    }
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<TaskId, LocalTaskRecord>> {
+        self.index.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write_guard(&self) -> std::sync::RwLockWriteGuard<'_, BTreeMap<TaskId, LocalTaskRecord>> {
+        self.index.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Persist one record atomically under its Task directory (`0600` file, `0700` dir).
+    fn write(&self, record: &LocalTaskRecord) -> Result<(), StoreError> {
+        let dir = self.task_dir(&record.task_id)?;
+        let path = dir.join(TASK_RECORD);
+        let bytes = serde_json::to_vec(record).map_err(|source| StoreError::Record {
+            path: path.clone(),
+            source,
+        })?;
+        write_private_file_atomic(&path, &bytes)?;
+        Ok(())
+    }
+}
+
+/// Failures of the local per-Task store.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("task id {0:?} is not a safe single path segment")]
+    InvalidTaskId(String),
+    #[error("task record at {path:?} is not a valid record document")]
+    Record {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("task store I/O error at {path:?}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error(transparent)]
+    Path(#[from] PathError),
+}

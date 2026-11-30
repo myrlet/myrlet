@@ -5,13 +5,21 @@ use std::io::{self, Write};
 
 use myrlet_client::{Client, ClientError, NativeTransport};
 use myrlet_protocol::{
-    load_worker_credentials, CancelTaskRequest, FinishTaskRequest, LocalCommand, LocalReply,
-    PermissionTier, TaskBundleImportRequest, TaskDefinition, TaskId, UpdateTaskRequest, WorkerId,
+    load_worker_credentials, CancelTaskRequest, FinishTaskRequest, PermissionTier,
+    TaskBundleImportRequest, TaskDefinition, TaskId, UpdateTaskRequest, WorkerId,
+    WorkerUpdateRequest,
 };
 
 use crate::args::Command;
 use crate::output;
 use crate::CliError;
+
+mod local;
+mod watch;
+
+pub use local::control_socket;
+use local::{local_only, run_local};
+use watch::watch;
 
 type NativeClient = Client<NativeTransport>;
 
@@ -21,17 +29,6 @@ pub struct Env<'a> {
     pub admin_token: Option<&'a str>,
     pub home: Option<&'a str>,
     pub worker_socket: Option<&'a str>,
-}
-
-/// Whether a command is execution-local (Worker control socket only, no Hub credential).
-fn local_only(command: &Command) -> Option<&str> {
-    match command {
-        Command::Done { delivery_id }
-        | Command::ResultCheck { delivery_id }
-        | Command::ResultSync { delivery_id }
-        | Command::ResultStatus { delivery_id } => Some(delivery_id),
-        _ => None,
-    }
 }
 
 /// Execute one command, writing structured output to `stdout`.
@@ -67,6 +64,13 @@ pub async fn execute<W: Write>(
                 .map_err(runtime)?;
             render(output::task_tree(stdout, &tree, json))
         }
+        Command::TasksActivity { id, after, limit } => {
+            let page = client
+                .get_task_activity(&TaskId::new(id), after, limit)
+                .await
+                .map_err(runtime)?;
+            render(output::task_activity(stdout, &page, json))
+        }
         Command::TasksSubmit {
             file,
             idempotency_key,
@@ -88,6 +92,31 @@ pub async fn execute<W: Write>(
                 .map_err(runtime)?;
             render(output::task_record(stdout, &record, json))
         }
+        Command::TasksRetry {
+            id,
+            idempotency_key,
+        } => {
+            let source_id = TaskId::new(id);
+            let read = client.get_task(&source_id).await.map_err(runtime)?;
+            let source = read.task.ok_or_else(|| {
+                CliError::Runtime(
+                    "the source Task is not readable in full; a business retry needs its \
+                     definition"
+                        .to_string(),
+                )
+            })?;
+            // A retry repeats the source definition as a brand-new Task; it never touches
+            // the source itself and always links back to it.
+            let mut definition = source.task;
+            definition.client_ref = None;
+            definition.source_task_id = Some(source_id);
+            let key = idempotency_key.unwrap_or_else(new_key);
+            let record = client
+                .create_task(&key, &definition)
+                .await
+                .map_err(runtime)?;
+            render(output::task_record(stdout, &record, json))
+        }
         Command::TasksImport {
             file,
             idempotency_key,
@@ -102,19 +131,29 @@ pub async fn execute<W: Write>(
         }
         Command::TasksUpdate {
             id,
-            expected_version,
             idempotency_key,
             dependencies,
+            title,
+            prompt,
+            file,
         } => {
             let task_id = TaskId::new(id);
-            let request = UpdateTaskRequest {
-                expected_task_version: expected_version,
-                update: myrlet_protocol::PendingTaskUpdate {
-                    dependencies: dependencies
-                        .map(|ids| ids.into_iter().map(TaskId::new).collect()),
-                    routing: None,
-                },
+            // `--file` carries any editable field as a JSON `PendingTaskUpdate`; the
+            // dedicated flags override the same fields from the file.
+            let mut update: myrlet_protocol::PendingTaskUpdate = match file {
+                Some(path) => read_json(&path)?,
+                None => Default::default(),
             };
+            if let Some(ids) = dependencies {
+                update.dependencies = Some(ids.into_iter().map(TaskId::new).collect());
+            }
+            if title.is_some() {
+                update.title = title;
+            }
+            if prompt.is_some() {
+                update.prompt = prompt;
+            }
+            let request = UpdateTaskRequest { update };
             let key = idempotency_key.unwrap_or_else(new_key);
             let record = client
                 .update_task(&key, &task_id, &request)
@@ -124,18 +163,12 @@ pub async fn execute<W: Write>(
         }
         Command::TasksCancel {
             id,
-            expected_version,
             idempotency_key,
             reason,
         } => {
             let task_id = TaskId::new(id);
-            let expected_task_version =
-                current_version(&client, &task_id, expected_version).await?;
             let key = idempotency_key.unwrap_or_else(new_key);
-            let request = CancelTaskRequest {
-                expected_task_version,
-                reason,
-            };
+            let request = CancelTaskRequest { reason };
             let record = client
                 .cancel_task(&key, &task_id, &request)
                 .await
@@ -144,18 +177,24 @@ pub async fn execute<W: Write>(
         }
         Command::TasksFinish {
             id,
-            expected_version,
             idempotency_key,
         } => {
             let task_id = TaskId::new(id);
-            let expected_task_version =
-                current_version(&client, &task_id, expected_version).await?;
             let key = idempotency_key.unwrap_or_else(new_key);
-            let request = FinishTaskRequest {
-                expected_task_version,
-            };
             let record = client
-                .finish_task(&key, &task_id, &request)
+                .finish_task(&key, &task_id, &FinishTaskRequest {})
+                .await
+                .map_err(runtime)?;
+            render(output::task_record(stdout, &record, json))
+        }
+        Command::TasksTake {
+            id,
+            idempotency_key,
+        } => {
+            let task_id = TaskId::new(id);
+            let key = idempotency_key.unwrap_or_else(new_key);
+            let record = client
+                .take_ownership(&key, &task_id)
                 .await
                 .map_err(runtime)?;
             render(output::task_record(stdout, &record, json))
@@ -202,32 +241,31 @@ pub async fn execute<W: Write>(
             client.approve_worker(&worker_id).await.map_err(runtime)?;
             render(output::approved(stdout, &worker_id, json))
         }
-        Command::WorkersConfigShow { id } => {
-            let detail = client
-                .get_worker(&WorkerId::new(id))
-                .await
-                .map_err(runtime)?;
-            render(output::worker_config(stdout, &detail, json))
-        }
-        Command::WorkersConfigApply { id, revision } => {
+        Command::WorkersUpdate {
+            id,
+            permission_tier,
+            name,
+            roles,
+        } => {
             let worker_id = WorkerId::new(id);
+            let request = WorkerUpdateRequest {
+                permission_tier,
+                name,
+                roles,
+            };
             let response = client
-                .apply_worker_config(&worker_id, revision)
+                .update_worker(&worker_id, &request)
                 .await
                 .map_err(runtime)?;
-            render(output::config_applied(stdout, &worker_id, &response, json))
+            render(output::worker_updated(stdout, &response, json))
         }
         Command::PolicyShow => {
             let settings = client.security_trust().await.map_err(runtime)?;
             render(output::policy(stdout, &settings, json))
         }
-        Command::PolicySet {
-            auto_approve,
-            auto_apply,
-        } => {
+        Command::PolicySet { auto_approve } => {
             let request = myrlet_protocol::UpdateSecurityTrustRequest {
                 require_worker_approval: auto_approve.map(|enabled| !enabled),
-                require_configuration_apply: auto_apply.map(|enabled| !enabled),
             };
             let stored = client
                 .update_security_trust(&request)
@@ -235,13 +273,18 @@ pub async fn execute<W: Write>(
                 .map_err(runtime)?;
             render(output::policy(stdout, &stored, json))
         }
-        Command::WorkersPermissionSet { id, tier } => {
-            let worker_id = WorkerId::new(id);
-            let response = client
-                .set_worker_permission_tier(&worker_id, tier)
-                .await
-                .map_err(runtime)?;
-            render(output::permission_tier(stdout, &response, json))
+        Command::CapabilitiesList => {
+            let list = client.list_capabilities().await.map_err(runtime)?;
+            render(output::capability_list(stdout, &list, json))
+        }
+        Command::CapabilitiesAdd { name, description } => {
+            let request = myrlet_protocol::CreateCapabilityRequest { name, description };
+            let response = client.create_capability(&request).await.map_err(runtime)?;
+            render(output::capability_added(stdout, &response, json))
+        }
+        Command::CapabilitiesRemove { name } => {
+            let response = client.remove_capability(&name).await.map_err(runtime)?;
+            render(output::capability_removed(stdout, &response, json))
         }
         Command::EventsWatch { cursor, limit } => watch(&client, cursor, limit, json, stdout).await,
         Command::Done { .. }
@@ -300,9 +343,9 @@ impl Command {
                 | Command::WorkersRotate { .. }
                 | Command::WorkersRevoke { .. }
                 | Command::WorkersApprove { .. }
-                | Command::WorkersConfigShow { .. }
-                | Command::WorkersConfigApply { .. }
-                | Command::WorkersPermissionSet { .. }
+                | Command::WorkersUpdate { .. }
+                | Command::CapabilitiesAdd { .. }
+                | Command::CapabilitiesRemove { .. }
                 // Security & Trust policy writes are Admin system configuration.
                 | Command::PolicySet { .. }
         )
@@ -314,20 +357,24 @@ impl Command {
             Command::TasksList { .. } => "tasks list",
             Command::TasksShow { .. } => "tasks show",
             Command::TasksTree { .. } => "tasks tree",
+            Command::TasksActivity { .. } => "tasks activity",
             Command::TasksSubmit { .. } => "tasks submit",
+            Command::TasksRetry { .. } => "tasks retry",
             Command::TasksImport { .. } => "tasks import",
             Command::TasksUpdate { .. } => "tasks update",
             Command::TasksCancel { .. } => "tasks cancel",
             Command::TasksFinish { .. } => "tasks finish",
+            Command::TasksTake { .. } => "tasks take",
             Command::WorkersList => "workers list",
             Command::WorkersShow { .. } => "workers show",
             Command::WorkersEnroll { .. } => "workers enroll",
             Command::WorkersRotate { .. } => "workers rotate",
             Command::WorkersRevoke { .. } => "workers revoke",
             Command::WorkersApprove { .. } => "workers approve",
-            Command::WorkersConfigShow { .. } => "workers config show",
-            Command::WorkersConfigApply { .. } => "workers config apply",
-            Command::WorkersPermissionSet { .. } => "workers permission set",
+            Command::WorkersUpdate { .. } => "workers update",
+            Command::CapabilitiesList => "capabilities list",
+            Command::CapabilitiesAdd { .. } => "capabilities add",
+            Command::CapabilitiesRemove { .. } => "capabilities remove",
             Command::PolicyShow => "policy show",
             Command::PolicySet { .. } => "policy set",
             Command::EventsWatch { .. } => "events watch",
@@ -340,130 +387,8 @@ impl Command {
     }
 }
 
-/// Execute one execution-local command through the Worker's private control socket.
-fn run_local<W: Write>(
-    env: &Env<'_>,
-    command: Command,
-    json: bool,
-    stdout: &mut W,
-) -> Result<(), CliError> {
-    let socket = env.worker_socket.ok_or_else(|| {
-        CliError::Usage(
-            "MYRLET_HOME is required for execution-local commands; the Worker control socket is \
-             under $MYRLET_HOME/worker"
-                .to_string(),
-        )
-    })?;
-    let request = to_local(command);
-    let reply = send_local(socket, &request)?;
-    render(output::local_reply(stdout, &reply, json))
-}
-
-/// Resolve the control-socket path from `MYRLET_HOME`, outside any Hub HTTP call.
-pub fn control_socket(home: &str) -> std::path::PathBuf {
-    std::path::Path::new(home)
-        .join("worker")
-        .join("control.sock")
-}
-
-fn to_local(command: Command) -> LocalCommand {
-    let delivery_id = local_only(&command)
-        .expect("only local commands reach the control socket")
-        .to_string();
-    match command {
-        Command::Done { .. } => LocalCommand::Done { delivery_id },
-        Command::ResultCheck { .. } => LocalCommand::ResultCheck { delivery_id },
-        Command::ResultSync { .. } => LocalCommand::ResultSync { delivery_id },
-        Command::ResultStatus { .. } => LocalCommand::ResultStatus { delivery_id },
-        _ => unreachable!("only local commands reach the control socket"),
-    }
-}
-
-fn send_local(socket: &str, request: &LocalCommand) -> Result<LocalReply, CliError> {
-    myrlet_protocol::send(std::path::Path::new(socket), request)
-        .map_err(|error| CliError::Runtime(error.to_string()))
-}
-
 fn new_key() -> String {
     format!("myrlet-{}", uuid::Uuid::new_v4().simple())
-}
-
-/// Resolve the Task version a version-fenced command should send.
-///
-/// A full Task record supplies its version; a Worker reading a directly related Task only
-/// receives a limited summary, which also carries the version. Either way the CLI reports
-/// what the Hub sent and lets the Hub decide whether the write is authorized.
-async fn current_version(
-    client: &NativeClient,
-    task_id: &TaskId,
-    expected_version: Option<u64>,
-) -> Result<u64, CliError> {
-    match expected_version {
-        Some(version) => Ok(version),
-        None => {
-            let read = client.get_task(task_id).await.map_err(runtime)?;
-            if let Some(record) = read.task {
-                return Ok(record.version);
-            }
-            if let Some(summary) = read.summary {
-                return Ok(summary.version);
-            }
-            Err(CliError::Runtime(
-                "this Task has no readable record".to_string(),
-            ))
-        }
-    }
-}
-
-async fn watch<W: Write>(
-    client: &NativeClient,
-    cursor: Option<u64>,
-    limit: Option<usize>,
-    json: bool,
-    stdout: &mut W,
-) -> Result<(), CliError> {
-    let mut snapshot = client.snapshot().await.map_err(runtime)?;
-    render(output::snapshot_line(stdout, &snapshot, json))?;
-    if limit == Some(0) {
-        return Ok(());
-    }
-    let mut cursor = cursor.unwrap_or(snapshot.event_cursor);
-    let mut emitted = 0usize;
-    loop {
-        let mut stream = match client.open_events(Some(cursor)).await {
-            Ok(stream) => stream,
-            Err(ClientError::CursorExpired) => {
-                snapshot = client.snapshot().await.map_err(runtime)?;
-                cursor = snapshot.event_cursor;
-                render(output::snapshot_line(stdout, &snapshot, json))?;
-                continue;
-            }
-            Err(error) => return Err(runtime(error)),
-        };
-        let mut expired = false;
-        while let Some(item) = stream.next().await {
-            match item {
-                Ok(event) => {
-                    render(output::event_line(stdout, &event, json))?;
-                    emitted += 1;
-                    if limit.is_some_and(|max| emitted >= max) {
-                        return Ok(());
-                    }
-                }
-                Err(ClientError::CursorExpired) => {
-                    expired = true;
-                    break;
-                }
-                Err(error) => return Err(runtime(error)),
-            }
-        }
-        if !expired {
-            return Ok(());
-        }
-        snapshot = client.snapshot().await.map_err(runtime)?;
-        cursor = snapshot.event_cursor;
-        render(output::snapshot_line(stdout, &snapshot, json))?;
-    }
 }
 
 fn runtime(error: ClientError) -> CliError {
@@ -488,6 +413,9 @@ pub fn read_definition(path: &str) -> Result<TaskDefinition, CliError> {
 
 /// The permission tier label a CLI argument names.
 pub fn parse_permission_tier(raw: &str) -> Result<PermissionTier, CliError> {
-    PermissionTier::parse(raw)
-        .ok_or_else(|| CliError::Usage(format!("--tier must be worker or owner, got {raw:?}")))
+    PermissionTier::parse(raw).ok_or_else(|| {
+        CliError::Usage(format!(
+            "--permission-tier must be worker or owner, got {raw:?}"
+        ))
+    })
 }

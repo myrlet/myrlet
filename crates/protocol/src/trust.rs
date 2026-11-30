@@ -1,10 +1,19 @@
-//! Worker approval, applied scheduling inventory, and the two Hub Security & Trust
-//! policies (`authorization.md`).
+//! Worker approval, permission tiers, Worker attributes, and the Hub trust policy
+//! (`authorization.md`).
+//!
+//! There is no configuration review: inventory changes arrive only by reconnect through
+//! `worker.hello`, with no revision, Apply step, or pause-until-ack.
 
 use serde::{Deserialize, Serialize};
 
 use crate::id::WorkerId;
-use crate::inventory::{SlotInventory, WorkerInventory};
+
+/// Maximum accepted Worker display `name` length in characters.
+pub const MAX_WORKER_NAME_CHARS: usize = 64;
+/// Maximum number of `roles` stored on one Worker.
+pub const MAX_WORKER_ROLES: usize = 16;
+/// Maximum accepted `role` token length in characters.
+pub const MAX_ROLE_CHARS: usize = 64;
 
 /// Effective trust state of one enrolled Worker.
 ///
@@ -25,7 +34,7 @@ pub enum WorkerApprovalStatus {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionTier {
-    /// Execute assigned Deliveries and read one-hop related-Task summaries.
+    /// Execute claimed Tasks and read one-hop related-Task summaries.
     #[default]
     Worker,
     /// Global Task coordination plus read-only Worker/Agent observability.
@@ -56,95 +65,118 @@ impl PermissionTier {
     }
 }
 
-/// `PATCH /v1/workers/{id}/permission-tier` request: the tier Admin is assigning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UpdateWorkerPermissionTierRequest {
-    pub permission_tier: PermissionTier,
-}
-
-/// `PATCH /v1/workers/{id}/permission-tier` response: the stored tier.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Admin-set, Hub-stored Worker attributes; never part of `worker.yaml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkerPermissionTierResponse {
-    pub worker_id: WorkerId,
-    pub permission_tier: PermissionTier,
-}
-
-/// The reviewable scheduling inventory the Hub keeps for one Worker revision.
-///
-/// Host observations and timestamps are ordinary telemetry and never part of it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkerSchedulingConfig {
+pub struct WorkerAttributes {
+    /// Optional display name; never used for identity, authorization, or routing.
+    pub name: Option<String>,
+    /// Roles used only by the soft `preferredRole` match.
     #[serde(default)]
-    pub slots: Vec<SlotInventory>,
+    pub roles: Vec<String>,
 }
 
-impl WorkerSchedulingConfig {
-    /// Project the reviewable content of one report, dropping host telemetry and timestamps.
-    pub fn from_inventory(inventory: &WorkerInventory) -> Self {
-        Self {
-            slots: inventory.slots.clone(),
+/// `PATCH /v1/workers/{id}` request; omitted fields retain their stored values.
+///
+/// Admin only. `name` and `roles` are Worker attributes; `permissionTier` cannot be
+/// `admin`, which has no Worker representation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkerUpdateRequest {
+    #[serde(default)]
+    pub permission_tier: Option<PermissionTier>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub roles: Option<Vec<String>>,
+}
+
+impl WorkerUpdateRequest {
+    /// Validate the present attribute bounds before persistence.
+    pub fn validate(&self) -> Result<(), WorkerAttributeError> {
+        if let Some(name) = &self.name {
+            if name.trim().is_empty() || name.chars().count() > MAX_WORKER_NAME_CHARS {
+                return Err(WorkerAttributeError::InvalidName);
+            }
         }
+        if let Some(roles) = &self.roles {
+            if roles.len() > MAX_WORKER_ROLES {
+                return Err(WorkerAttributeError::TooManyRoles);
+            }
+            if roles
+                .iter()
+                .any(|role| role.trim().is_empty() || role.chars().count() > MAX_ROLE_CHARS)
+            {
+                return Err(WorkerAttributeError::InvalidRole);
+            }
+        }
+        Ok(())
     }
 }
 
-/// The two Hub-wide Security & Trust policies. Both default to on.
+/// `PATCH /v1/workers/{id}` response: the stored values after the update.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerUpdateResponse {
+    pub worker_id: WorkerId,
+    pub permission_tier: PermissionTier,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
+}
+
+/// `worker.updated` event payload: the Worker and which fields changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerUpdatedPayload {
+    pub worker_id: WorkerId,
+    /// Present field names, e.g. `permissionTier`, `name`, `roles`.
+    pub changed_fields: Vec<String>,
+}
+
+/// The Hub-wide Security & Trust policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SecurityTrustSettings {
     /// A successful Pair leaves the Worker `pending` until an Admin approves it.
     pub require_worker_approval: bool,
-    /// A first or changed scheduling inventory stays pending until an Admin applies it.
-    pub require_configuration_apply: bool,
 }
 
 impl Default for SecurityTrustSettings {
     fn default() -> Self {
         Self {
             require_worker_approval: true,
-            require_configuration_apply: true,
         }
     }
 }
 
-/// `PATCH /v1/settings/security-trust` request; omitted fields retain their values.
+/// `PATCH /v1/settings/security-trust` request; an omitted field retains its value.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateSecurityTrustRequest {
     #[serde(default)]
     pub require_worker_approval: Option<bool>,
-    #[serde(default)]
-    pub require_configuration_apply: Option<bool>,
 }
 
 impl UpdateSecurityTrustRequest {
-    /// Merge the supplied fields over the stored pair.
+    /// Merge the supplied field over the stored policy.
     pub fn merged_over(self, current: SecurityTrustSettings) -> SecurityTrustSettings {
         SecurityTrustSettings {
             require_worker_approval: self
                 .require_worker_approval
                 .unwrap_or(current.require_worker_approval),
-            require_configuration_apply: self
-                .require_configuration_apply
-                .unwrap_or(current.require_configuration_apply),
         }
     }
 }
 
-/// `POST /v1/workers/{id}/config/apply` request: the revision the Admin reviewed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ApplyWorkerConfigRequest {
-    pub revision: u64,
-}
-
-/// `POST /v1/workers/{id}/config/apply` response.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApplyWorkerConfigResponse {
-    pub applied_revision: u64,
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WorkerAttributeError {
+    #[error("worker name must be non-empty and at most 64 characters")]
+    InvalidName,
+    #[error("too many roles")]
+    TooManyRoles,
+    #[error("a role must be non-empty and at most 64 characters")]
+    InvalidRole,
 }
 
 #[cfg(test)]
@@ -153,18 +185,20 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn policies_default_on_and_merge_omitted_fields() {
+    fn policy_defaults_on_and_merges_omitted_fields() {
         let current = SecurityTrustSettings::default();
-        assert!(current.require_worker_approval && current.require_configuration_apply);
+        assert!(current.require_worker_approval);
         let request: UpdateSecurityTrustRequest =
-            serde_json::from_str(r#"{"requireConfigurationApply":false}"#).unwrap();
-        let merged = request.merged_over(current);
-        assert!(merged.require_worker_approval);
-        assert!(!merged.require_configuration_apply);
+            serde_json::from_str(r#"{"requireWorkerApproval":false}"#).unwrap();
+        assert!(!request.merged_over(current).require_worker_approval);
+        assert!(serde_json::from_str::<UpdateSecurityTrustRequest>(
+            r#"{"requireConfigurationApply":false}"#
+        )
+        .is_err());
     }
 
     #[test]
-    fn approval_status_and_apply_dtos_use_wire_names() {
+    fn approval_status_uses_snake_case_tokens() {
         assert_eq!(
             serde_json::to_value(WorkerApprovalStatus::Pending).unwrap(),
             "pending"
@@ -173,26 +207,63 @@ mod tests {
             serde_json::to_value(WorkerApprovalStatus::Revoked).unwrap(),
             "revoked"
         );
-        let request: ApplyWorkerConfigRequest =
-            serde_json::from_value(json!({ "revision": 4 })).unwrap();
-        assert_eq!(request.revision, 4);
-        assert_eq!(
-            serde_json::to_value(ApplyWorkerConfigResponse {
-                applied_revision: 4
-            })
-            .unwrap(),
-            json!({ "appliedRevision": 4 })
-        );
-        assert!(serde_json::from_str::<UpdateSecurityTrustRequest>(
-            r#"{"requireWorkerApproval":"yes"}"#
-        )
-        .is_err());
     }
 
     #[test]
-    fn scheduling_config_rejects_unknown_fields_and_defaults_slots() {
-        let empty: WorkerSchedulingConfig = serde_json::from_str("{}").unwrap();
-        assert!(empty.slots.is_empty());
-        assert!(serde_json::from_str::<WorkerSchedulingConfig>(r#"{"extra":1}"#).is_err());
+    fn worker_update_request_is_optional_and_validated() {
+        let empty: WorkerUpdateRequest = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty, WorkerUpdateRequest::default());
+        assert_eq!(empty.validate(), Ok(()));
+        let request: WorkerUpdateRequest =
+            serde_json::from_str(r#"{"permissionTier":"owner","name":"builder","roles":["gpu"]}"#)
+                .unwrap();
+        assert_eq!(request.permission_tier, Some(PermissionTier::Owner));
+        assert_eq!(request.validate(), Ok(()));
+        assert!(
+            serde_json::from_str::<WorkerUpdateRequest>(r#"{"permissionTier":"admin"}"#).is_err()
+        );
+        assert!(serde_json::from_str::<WorkerUpdateRequest>(r#"{"slots":1}"#).is_err());
+        let blank_name = WorkerUpdateRequest {
+            name: Some("  ".into()),
+            ..WorkerUpdateRequest::default()
+        };
+        assert_eq!(
+            blank_name.validate(),
+            Err(WorkerAttributeError::InvalidName)
+        );
+        let long_name = WorkerUpdateRequest {
+            name: Some("n".repeat(MAX_WORKER_NAME_CHARS + 1)),
+            ..WorkerUpdateRequest::default()
+        };
+        assert_eq!(long_name.validate(), Err(WorkerAttributeError::InvalidName));
+        let blank_role = WorkerUpdateRequest {
+            roles: Some(vec![" ".into()]),
+            ..WorkerUpdateRequest::default()
+        };
+        assert_eq!(
+            blank_role.validate(),
+            Err(WorkerAttributeError::InvalidRole)
+        );
+    }
+
+    #[test]
+    fn update_response_and_event_use_the_camel_case_shape() {
+        let response = WorkerUpdateResponse {
+            worker_id: WorkerId::new("wkr_000000000000"),
+            permission_tier: PermissionTier::Owner,
+            name: Some("builder".into()),
+            roles: vec!["gpu".into()],
+        };
+        let value = serde_json::to_value(&response).unwrap();
+        assert_eq!(value["permissionTier"], "owner");
+        assert_eq!(value["name"], "builder");
+        let event = WorkerUpdatedPayload {
+            worker_id: WorkerId::new("wkr_000000000000"),
+            changed_fields: vec!["name".into()],
+        };
+        assert_eq!(
+            serde_json::to_value(&event).unwrap()["changedFields"],
+            json!(["name"])
+        );
     }
 }

@@ -1,7 +1,7 @@
 //! Read-only access to the optional Harness-authored Markdown result file. The Worker
-//! creates `worker/results/` but never creates, writes, or edits `<delivery_id>.md`.
+//! creates `worker/tasks/<taskId>/` but never creates, writes, or edits `result.md`.
 
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -73,17 +73,29 @@ fn open_result(path: &Path) -> io::Result<File> {
 ///
 /// A missing file is the normal "no Result" case. Anything else that prevents a complete
 /// read is `Unreadable`, so synchronization preserves whatever the Hub already holds.
+///
+/// A file still being written is also `Unreadable`, never a prefix of it. Its length and
+/// modification time are captured before and after the text, and the bytes read must fill
+/// exactly that length, so a write that lands while the file is being read is detected
+/// rather than relayed. The next poll, once the Harness has stopped writing, then reads a
+/// settled file whose checks agree and relays the complete text.
 pub fn read_result(path: &Path) -> LocalResult {
     let read = || -> io::Result<LocalResult> {
         let file = open_result(path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.len() > MAX_RESULT_BYTES as u64 {
+        let before = file.metadata()?;
+        if !before.is_file() || before.len() > MAX_RESULT_BYTES as u64 {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let mut text = String::new();
-        file.take(MAX_RESULT_BYTES as u64 + 1)
+        (&file)
+            .take(MAX_RESULT_BYTES as u64 + 1)
             .read_to_string(&mut text)?;
-        if text.len() > MAX_RESULT_BYTES {
+        let after = file.metadata()?;
+        // A live writer shows up as an append that lands mid-read: the text no longer
+        // accounts for the length seen before it, or the `fstat` pair disagrees. Both
+        // mean the file is still being written, so it is never relayed as a prefix.
+        let stable = text.len() as u64 == before.len() && unchanged(&before, &after);
+        if text.len() > MAX_RESULT_BYTES || !stable {
             return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(if text.trim().is_empty() {
@@ -100,6 +112,11 @@ pub fn read_result(path: &Path) -> LocalResult {
             LocalResult::Unreadable
         }
     }
+}
+
+/// Whether two `fstat` readings describe the same file state.
+fn unchanged(before: &Metadata, after: &Metadata) -> bool {
+    before.len() == after.len() && before.modified().ok() == after.modified().ok()
 }
 
 /// Failure to establish the local Result value.

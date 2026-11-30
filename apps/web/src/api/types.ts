@@ -1,10 +1,11 @@
 /**
  * Wire DTOs for the Myrlet Hub Admin API.
  *
- * Mirrors `crates/protocol/src/{task,delivery,inventory,progress,snapshot,api,bundle}.rs`
- * exactly: every JSON object uses `camelCase` keys and every enum value is the
- * `snake_case` variant serde emits. Identifiers are opaque strings on the wire
- * (`taskId`, `workerId`, `deliveryId`, `slotId`, `executorId`).
+ * Mirrors the contract in `docs/architecture/` (Task model, Hub API, Harness
+ * integration activity capture, Authorization capability list) exactly: every
+ * JSON object uses `camelCase` keys and every enum value is the `snake_case`
+ * variant serde emits. Identifiers are opaque strings on the wire (`taskId`,
+ * `workerId`, `slotId`).
  *
  * These are *facts*. Do not model success/failure verdicts, percentages, or
  * step counts here — Hub does not own them.
@@ -12,9 +13,7 @@
 
 export type TaskId = string;
 export type WorkerId = string;
-export type DeliveryId = string;
 export type SlotId = string;
-export type ExecutorId = string;
 
 /* --------------------------------------------------------------------- */
 /* Task                                                                   */
@@ -33,15 +32,18 @@ export interface SubtreeCounts {
   cancelled: number;
 }
 
+/** Harness adapter kinds shipped in V1; the first configured kind is the default. */
+export type ExecutorKind = "claude" | "codex" | "pi" | "process";
+
 /**
- * Routing constraints (`TaskRouting` on the wire): capabilities are hard
- * constraints, every other field is a preference.
+ * Routing constraints (`TaskRouting` on the wire): required capabilities are a
+ * hard constraint, every other field is a soft preference.
  */
 export interface TaskRoutingHints {
   requiredCapabilities?: string[];
   preferredWorkerId?: WorkerId | null;
   preferredRole?: string | null;
-  preferredExecutorId?: ExecutorId | null;
+  preferredExecutorKind?: ExecutorKind | null;
 }
 
 /**
@@ -94,24 +96,109 @@ export interface TaskDefinitionInput {
   metadata?: Record<string, unknown>;
 }
 
+/**
+ * Harness cancellation answer relayed by a Worker. Never a claim of physical
+ * termination: `uncertain` stays visible, `unsupported` stays honest.
+ */
+export type CancelState = "confirmed" | "failed" | "uncertain" | "unsupported";
+
+/** Latest accepted Harness Progress for a Task; Hub stores no Progress history. */
+export interface ProgressView {
+  taskId: TaskId;
+  text: string;
+  observedAtMs: number;
+  receivedAtMs: number;
+  /** Immutable timestamp of the first accepted Progress (execution-start evidence). */
+  firstReceivedAtMs: number;
+}
+
+/* --------------------------------------------------------------------- */
+/* Activity and run record                                                */
+/* --------------------------------------------------------------------- */
+
+/** Normalized token totals; a value the Harness never emitted stays `null`. */
+export interface TokenUsage {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+  reasoningTokens: number | null;
+}
+
+/** One Harness process record; `sessionId` is observational only. */
+export interface RunRecord {
+  executorKind: ExecutorKind;
+  model: string | null;
+  sessionId: string | null;
+  startedAtMs: number | null;
+  endedAtMs: number | null;
+  usage: TokenUsage | null;
+}
+
+/** `prompt` is always `seq 0`; `message` and `toolCall` follow in emission order. */
+export type ActivityKind = "prompt" | "message" | "toolCall";
+
+/** A `toolCall` is `running` until paired, then `completed`, else `unknown`. */
+export type ActivityStatus = "running" | "completed" | "unknown";
+
+/** One Activity timeline item, ordered by `seq` and upserted by `(taskId, seq)`. */
+export interface ActivityItem {
+  seq: number;
+  kind: ActivityKind;
+  text?: string | null;
+  name?: string | null;
+  input?: string | null;
+  output?: string | null;
+  isError?: boolean | null;
+  status?: ActivityStatus | null;
+}
+
+/** `GET /v1/tasks/{id}/activity` page, ordered by `seq`. */
+export interface TaskActivityResponse {
+  taskId: TaskId;
+  items: ActivityItem[];
+  /** Cursor to pass as `after` for the next page; present only when more items exist. */
+  nextSeq?: number | null;
+  /** `true` when Activity items exist beyond this page. */
+  truncated: boolean;
+}
+
+/* --------------------------------------------------------------------- */
+/* Task records                                                           */
+/* --------------------------------------------------------------------- */
+
 /** Authoritative Hub-owned Task record returned by `GET /v1/tasks/{id}`. */
 export interface TaskRecord {
   id: TaskId;
   rootTaskId: TaskId;
   depth: number;
   status: TaskStatus;
-  version: number;
+  /** Stored owner; authority follows [Authorization — Task ownership]. */
+  ownerWorkerId: WorkerId | null;
   createdAtMs: number;
   updatedAtMs: number;
   finishedAtMs: number | null;
   task: TaskDefinition;
-  currentDelivery: DeliveryView | null;
+  /** Claim fields committed by the one claim; all absent until `dispatched`. */
+  claimedWorkerId: WorkerId | null;
+  slotId: SlotId | null;
+  executorKind: ExecutorKind | null;
+  claimedAtMs: number | null;
+  cancelState: CancelState | null;
+  cancelReason: string | null;
+  /** Latest accepted Progress; Hub stores no history. */
+  progress: ProgressView | null;
   /** Dependencies that are not `finished`, with their status. */
   blockedBy: BlockingDependency[];
-  /** Latest Harness-written Markdown, when the Delivery has one. */
+  /** Latest Harness-written Markdown; independent of `finishedAtMs`. */
   resultMarkdown: string | null;
-  /** When Hub last stored the result; independent of `finishedAtMs`. */
+  resultSha256: string | null;
+  /** When Hub last stored the result. */
   resultRecordedAtMs: number | null;
+  /** Last assistant text captured from Harness output; never a Result or verdict. */
+  harnessSummary: string | null;
+  activityCount: number;
+  run: RunRecord | null;
   subtree: SubtreeCounts;
 }
 
@@ -128,11 +215,18 @@ export interface SnapshotTaskSummary {
   category: string;
   title: string;
   status: TaskStatus;
-  version: number;
+  ownerWorkerId: WorkerId | null;
   createdAtMs: number;
   updatedAtMs: number;
   finishedAtMs: number | null;
-  currentDelivery: DeliveryView | null;
+  /** Claim summary; absent until a Worker claims the Task. */
+  claimedWorkerId: WorkerId | null;
+  slotId: SlotId | null;
+  executorKind: ExecutorKind | null;
+  cancelState: CancelState | null;
+  /** Latest accepted Progress, when the Harness reported one. */
+  progress: ProgressView | null;
+  activityCount: number;
   subtree: SubtreeCounts;
 }
 
@@ -140,7 +234,7 @@ export interface SnapshotTaskSummary {
 export type TaskTreeDirection = "ancestors" | "descendants";
 
 /**
- * Limited one-hop projection of a Task related to a Worker's assigned Task.
+ * Limited one-hop projection of a Task related to a Worker's claimed Task.
  *
  * The Web UI is Admin-only and always reads global Task records, so it normally sees an
  * empty list here; the shape exists so a Worker-tier client's response decodes cleanly.
@@ -153,7 +247,6 @@ export interface RelatedTaskSummary {
   blockedBy: BlockingDependency[];
   title: string;
   status: TaskStatus;
-  version: number;
 }
 
 /** `GET /v1/tasks/{id}` response: the Task and its one-hop related summaries. */
@@ -175,105 +268,8 @@ export interface TaskTreeResponse {
 }
 
 /* --------------------------------------------------------------------- */
-/* Delivery and Progress                                                  */
+/* Worker inventory, attributes, capabilities, settings                   */
 /* --------------------------------------------------------------------- */
-
-/**
- * Delivery lifecycle states. A claim commits the Delivery directly, so there is no
- * offer to accept, refuse, or release: `accepted` is the one live state.
- */
-export type DeliveryStatus = "accepted" | "finished" | "cancelled";
-
-/**
- * Harness cancellation response relayed by a Worker. Never a claim of physical
- * termination: `uncertain` stays visible, `unsupported` stays honest.
- */
-export type CancelState = "confirmed" | "failed" | "uncertain" | "unsupported";
-
-/** Latest accepted Progress for a Delivery; Hub stores no Progress history. */
-export interface DeliveryProgressView {
-  deliveryId: DeliveryId;
-  taskId: TaskId;
-  text: string;
-  observedAtMs: number;
-  receivedAtMs: number;
-  /** Immutable timestamp of the first accepted Progress (execution-start evidence). */
-  firstReceivedAtMs: number;
-}
-
-/** Current Delivery summary attached to Task reads and the Snapshot. */
-export interface DeliveryView {
-  id: DeliveryId;
-  taskId: TaskId;
-  workerId: WorkerId;
-  slotId: SlotId;
-  executorId: ExecutorId | null;
-  /** Epoch of the WSS connection this Delivery is fenced to. */
-  connectionEpoch: number;
-  state: DeliveryStatus;
-  cancelState: CancelState | null;
-  cancelReason: string | null;
-  createdAtMs: number;
-  updatedAtMs: number;
-  /** Latest accepted Progress for this Delivery, if any. */
-  progress: DeliveryProgressView | null;
-}
-
-/* --------------------------------------------------------------------- */
-/* Inventory                                                              */
-/* --------------------------------------------------------------------- */
-
-/** Closed capability state set. */
-export type CapabilityState = "available" | "degraded" | "unavailable";
-
-/** Harness adapter kinds shipped in V1. */
-export type ExecutorKind = "claude" | "codex" | "pi" | "process";
-
-/** Basic host facts only; Worker Core never probes toolchains or SDKs. */
-export type DeploymentMode = "native" | "container";
-
-/** `HostFacts` on the wire. */
-export interface HostDescriptor {
-  os: string;
-  arch: string;
-  deploymentMode: DeploymentMode;
-}
-
-/** `CapabilityClaim` on the wire. */
-export interface CapabilityEntry {
-  name: string;
-  state: CapabilityState;
-}
-
-/** `ExecutorInfo` on the wire. */
-export interface ExecutorDescriptor {
-  id: ExecutorId;
-  kind: ExecutorKind;
-}
-
-/** One selectable execution/concurrency unit reported by a Worker. */
-export interface SlotInventory {
-  slotId: SlotId;
-  enabled: boolean;
-  /** Advisory only; `null` means unknown capacity and must never render as `0`. */
-  advisoryCapacity: number | null;
-  roles: string[];
-  capabilities: CapabilityEntry[];
-  executors: ExecutorDescriptor[];
-}
-
-/** Worker-reported inventory (`worker.hello` / `worker.inventory`). */
-export interface WorkerInventory {
-  revision: number;
-  observedAtMs: number;
-  host: HostDescriptor;
-  slots: SlotInventory[];
-}
-
-/** The reviewable scheduling content the Hub keeps per Worker revision. */
-export interface WorkerSchedulingConfig {
-  slots: SlotInventory[];
-}
 
 /** Effective trust state of one enrolled Worker. */
 export type WorkerApprovalStatus = "pending" | "approved" | "revoked";
@@ -281,61 +277,80 @@ export type WorkerApprovalStatus = "pending" | "approved" | "revoked";
 /** Server-controlled permission tier of one Worker principal. */
 export type PermissionTier = "worker" | "owner";
 
-/** One enrolled Worker's connectivity, approval, and applied scheduling inventory. */
+/**
+ * The reported scheduling inventory exactly as `worker.hello` reported it:
+ * Slot count, capability names, and ordered executor kinds (first is default).
+ */
+export interface WorkerInventory {
+  slots: number;
+  capabilities: string[];
+  executorKinds: ExecutorKind[];
+}
+
+/**
+ * One enrolled Worker: connectivity, approval, server-controlled tier, Hub-stored
+ * display attributes, and the latest reported scheduling inventory.
+ *
+ * `unknownCapabilities` is derived by the Hub: reported names that are not in the
+ * capability list. An unknown name can never match a Task requirement.
+ */
 export interface WorkerRecord {
   workerId: WorkerId;
   online: boolean;
   revoked: boolean;
   approval: WorkerApprovalStatus;
-  /** Server-controlled tier; the Web UI shows this but cannot select it per request. */
   permissionTier: PermissionTier;
-  connectionEpoch: number;
+  /** Admin-set display name; readers show a short `workerId` when it is absent. */
+  name: string | null;
+  /** Admin-set roles; used only for soft `preferredRole` matching. */
+  roles: string[];
+  /** Latest reported inventory, or `null` before the first report. */
+  inventory: WorkerInventory | null;
+  unknownCapabilities: string[];
   lastSeenAtMs: number | null;
-  activeDeliveries: number;
-  /** Host facts from the latest accepted report; ordinary telemetry, never a gate. */
-  host: HostDescriptor | null;
-  /**
-   * The latest accepted report is newer than the applied configuration, so an Admin must
-   * apply it before the Worker receives new work. Derived by the Hub.
-   */
-  configurationPending: boolean;
 }
 
-/** Alias matching the Rust `SnapshotWorker` name. */
-export type SnapshotWorker = WorkerRecord;
-
-/**
- * One Worker's authoritative administrative detail. The reported revision and
- * `reportedConfig` come from the same stored report, so Apply can submit exactly the
- * revision whose content the Admin reviewed. Only this Detail carries configuration
- * revisions and bodies; the Snapshot (`WorkerRecord`) never does.
- */
+/** `GET /v1/workers/{id}` response: the Admin view of one Worker. */
 export interface WorkerDetail {
   worker: WorkerRecord;
-  /** Hub-assigned revision of the latest accepted report, or `null` before one arrives. */
-  reportedRevision: number | null;
-  /** Hub-assigned revision of the applied configuration, or `null` before Apply. */
-  appliedRevision: number | null;
-  appliedConfig: WorkerSchedulingConfig | null;
-  reportedConfig: WorkerSchedulingConfig | null;
+  /** Present only in the Admin view. */
+  permissionTier?: PermissionTier | null;
+  /** Present only in the Admin view. */
+  createdAtMs?: number | null;
+  /** Present only in the Admin view. */
+  rotatedAtMs?: number | null;
+  /** Claimable Task IDs, oldest first; empty in the Owner view. */
   claimableTaskIds: TaskId[];
 }
 
-/** The two Hub-wide Security & Trust policies; both default to on. */
+/** `PATCH /v1/workers/{id}` request; omitted fields keep their stored values. */
+export interface WorkerUpdateRequest {
+  permissionTier?: PermissionTier;
+  name?: string;
+  roles?: string[];
+}
+
+/** One Admin-managed capability name that names an environment constraint. */
+export interface Capability {
+  name: string;
+  description: string;
+  createdAtMs: number;
+}
+
+/** `POST /v1/capabilities` request. */
+export interface CreateCapabilityRequest {
+  name: string;
+  description: string;
+}
+
+/** The one Hub-wide Security & Trust policy. */
 export interface SecurityTrustSettings {
   requireWorkerApproval: boolean;
-  requireConfigurationApply: boolean;
 }
 
 /** `PATCH /v1/settings/security-trust` request; omitted fields retain their values. */
 export interface UpdateSecurityTrustRequest {
   requireWorkerApproval?: boolean;
-  requireConfigurationApply?: boolean;
-}
-
-/** `POST /v1/workers/{id}/config/apply` response. */
-export interface ApplyWorkerConfigResponse {
-  appliedRevision: number;
 }
 
 /* --------------------------------------------------------------------- */
@@ -355,12 +370,31 @@ export interface GlobalSnapshot {
 }
 
 /**
- * One invalidation hint replayed on the Hub SSE event stream. SSE frames are
- * hints, never authoritative state: refresh the Snapshot or Task detail.
+ * Hub SSE event kinds. Frames are invalidation hints, never authoritative
+ * state: refresh the Snapshot or Task detail instead of trusting the payload.
  */
+export type HubEventKind =
+  | "task.created"
+  | "task.queued"
+  | "task.updated"
+  | "task.dispatched"
+  | "task.finished"
+  | "task.cancelled"
+  | "task.result"
+  | "task.activity"
+  | "task.owner_changed"
+  | "capability.changed"
+  | "worker.paired"
+  | "worker.rotated"
+  | "worker.revoked"
+  | "worker.approved"
+  | "worker.updated"
+  | "worker.inventory_reported";
+
+/** One invalidation hint replayed on the Hub SSE event stream. */
 export interface HubEventEnvelope {
   seq: number;
-  kind: string;
+  kind: HubEventKind;
   createdAtMs: number;
   payload: unknown;
 }
@@ -394,17 +428,6 @@ export interface TaskEligibility {
   taskId: TaskId;
   claimable: boolean;
   blockedBy: BlockingDependency[];
-}
-
-/** `POST /v1/tasks/{id}/cancel` request. */
-export interface CancelTaskRequest {
-  expectedTaskVersion: number;
-  reason?: string | null;
-}
-
-/** `POST /v1/tasks/{id}/finish` request (coordination-only `held` Parent). */
-export interface FinishTaskRequest {
-  expectedTaskVersion: number;
 }
 
 /* --------------------------------------------------------------------- */
@@ -458,6 +481,9 @@ export interface RotateWorkerResponse {
 export interface ErrorResponse {
   error: string;
   message: string;
+  /** Present only on a permission-tier denial. */
+  requiredTier?: PermissionTier | "admin";
+  currentTier?: PermissionTier | "admin";
 }
 
 /** Process liveness probe body. */

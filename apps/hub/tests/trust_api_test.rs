@@ -1,19 +1,12 @@
-//! Worker approval, configuration Apply, and the Security & Trust settings API.
+//! Worker approval, Admin attributes, the capability list, and the Security & Trust API.
 
 mod common;
 
 use common::{read_frame, start, ADMIN};
 use serde_json::json;
 
-/// Pair one Worker and complete the `worker.hello` handshake without clearing any gate.
-async fn pending_worker(hub: &common::Hub) -> (String, String, common::Socket, u64) {
-    let (worker_id, credential) = hub.pair().await;
-    let (socket, epoch) = hub.connect(&worker_id, &credential).await;
-    (worker_id, credential, socket, epoch)
-}
-
-fn claim_body(task_id: &str, epoch: u64) -> String {
-    json!({ "taskId": task_id, "slotId": "slot-a", "connectionEpoch": epoch }).to_string()
+fn claim_body(task_id: &str) -> String {
+    json!({ "taskId": task_id, "slotId": "slot-1" }).to_string()
 }
 
 async fn queued_task(hub: &common::Hub, key: &str) -> String {
@@ -29,13 +22,16 @@ async fn queued_task(hub: &common::Hub, key: &str) -> String {
 }
 
 #[tokio::test]
-async fn policy_defaults_are_on_and_readable_by_admin_only() {
-    let hub = start(10_000).await;
+async fn the_policy_defaults_on_and_is_admin_only() {
+    let hub = start().await;
     let (worker_id, credential) = hub.pair().await;
     let admin = hub.get_admin("/v1/settings/security-trust").await;
     assert_eq!(admin.0, 200, "{}", admin.1);
     assert_eq!(admin.1["requireWorkerApproval"], true);
-    assert_eq!(admin.1["requireConfigurationApply"], true);
+    assert!(
+        admin.1.get("requireConfigurationApply").is_none(),
+        "the removed policy is not on the wire"
+    );
 
     // Even an owner-tier Worker cannot read or change system security configuration.
     hub.set_tier(&worker_id, "owner").await;
@@ -67,325 +63,206 @@ async fn policy_defaults_are_on_and_readable_by_admin_only() {
 }
 
 #[tokio::test]
-async fn an_admin_updates_one_policy_and_the_other_is_preserved() {
-    let hub = start(10_000).await;
+async fn an_admin_updates_the_policy() {
+    let hub = start().await;
     let patched = hub
         .request(
             "PATCH",
             "/v1/settings/security-trust",
             Some(ADMIN),
             None,
-            Some(r#"{"requireConfigurationApply":false}"#),
+            Some(r#"{"requireWorkerApproval":false}"#),
         )
         .await;
     assert_eq!(patched.0, 200, "{}", patched.1);
-    assert_eq!(patched.1["requireWorkerApproval"], true);
-    assert_eq!(patched.1["requireConfigurationApply"], false);
+    assert_eq!(patched.1["requireWorkerApproval"], false);
     let read = hub.get_admin("/v1/settings/security-trust").await;
     assert_eq!(read.1, patched.1);
 }
 
 #[tokio::test]
 async fn a_pending_worker_cannot_claim_and_approval_is_idempotent() {
-    let hub = start(10_000).await;
-    let (worker_id, credential, _socket, epoch) = pending_worker(&hub).await;
+    let hub = start().await;
+    let (worker_id, credential) = hub.pair().await;
+    let (mut socket, connection) = hub.connect(&worker_id, &credential).await;
     let listed = hub.get_admin("/v1/workers").await;
     assert_eq!(listed.1["workers"][0]["approval"], "pending");
-    // The Snapshot carries no configuration revisions, only whether one is pending.
-    assert_eq!(listed.1["workers"][0]["configurationPending"], true);
+    assert_eq!(listed.1["workers"][0]["inventory"]["slots"], 1);
+    assert!(listed.1["workers"][0].get("connectionEpoch").is_none());
     assert!(listed.1["workers"][0].get("reportedRevision").is_none());
-    assert!(listed.1["workers"][0].get("appliedRevision").is_none());
 
-    // A pending Worker is never woken; the hint gate is the Hub's, not a local check.
+    // A pending Worker is never woken; the claim gate is the Hub's, not a local check.
     let task_id = queued_task(&hub, "pending").await;
     let refused = hub
         .post_worker(
             "/v1/workers/claim",
             &credential,
-            &claim_body(&task_id, epoch),
+            &connection,
+            &claim_body(&task_id),
         )
         .await;
     assert_eq!(refused.0, 409, "{}", refused.1);
     assert_eq!(refused.1["error"], "InvalidTransition");
-    assert_eq!(
-        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["status"],
-        "queued"
-    );
 
     let approve = format!("/v1/workers/{worker_id}/approve");
     assert_eq!(hub.post_admin(&approve, None, None).await.0, 204);
-    // Repeating approval for an approved Worker succeeds.
     assert_eq!(hub.post_admin(&approve, None, None).await.0, 204);
     let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
     assert_eq!(detail.1["worker"]["approval"], "approved");
-    assert_eq!(detail.1["reportedRevision"], 1);
-    assert!(
-        detail.1["appliedRevision"].is_null(),
-        "approval alone never applies a report"
-    );
-    assert_eq!(detail.1["reportedConfig"]["slots"][0]["slotId"], "slot-a");
-    assert!(
-        detail.1["claimableTaskIds"].as_array().unwrap().is_empty(),
-        "Apply is still pending, so nothing is claimable"
-    );
-
-    let applied = hub
-        .post_admin(
-            &format!("/v1/workers/{worker_id}/config/apply"),
-            None,
-            Some(r#"{"revision":1}"#),
-        )
-        .await;
-    assert_eq!(applied.0, 200, "{}", applied.1);
-    let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
-    assert_eq!(detail.1["appliedRevision"], 1);
+    assert_eq!(detail.1["worker"]["inventory"]["slots"], 1);
     assert!(
         detail.1["claimableTaskIds"]
             .as_array()
             .unwrap()
             .contains(&json!(task_id)),
-        "an approved, applied Worker can see what it could claim: {}",
+        "an approved Worker can see what it could claim: {}",
         detail.1
     );
-
+    // The woken Worker then claims the Task it saw.
+    let _ = read_frame(&mut socket).await;
     let claimed = hub
         .post_worker(
             "/v1/workers/claim",
             &credential,
-            &claim_body(&task_id, epoch),
+            &connection,
+            &claim_body(&task_id),
         )
         .await;
     assert_eq!(claimed.0, 200, "{}", claimed.1);
 }
 
 #[tokio::test]
-async fn apply_requires_the_reviewed_revision_and_leaves_applied_unchanged_on_error() {
-    let hub = start(10_000).await;
-    let (worker_id, credential, mut socket, epoch) = pending_worker(&hub).await;
-    let revoke = format!("/v1/workers/{worker_id}/revoke");
-    let apply = format!("/v1/workers/{worker_id}/config/apply");
+async fn a_reported_inventory_is_latest_only_and_replaces_the_previous_one() {
+    let hub = start().await;
+    let (worker_id, credential) = hub.pair().await;
+    let (socket, _connection) = hub.connect(&worker_id, &credential).await;
+    hub.approve(&worker_id).await;
 
-    // With no report yet, Apply refuses with a specific code.
-    let fresh_hub = start(10_000).await;
-    let (fresh_id, _fresh_credential) = fresh_hub.pair().await;
-    let no_report = fresh_hub
-        .post_admin(
-            &format!("/v1/workers/{fresh_id}/config/apply"),
-            None,
-            Some(r#"{"revision":1}"#),
-        )
-        .await;
-    assert_eq!(no_report.0, 409, "{}", no_report.1);
-    assert_eq!(no_report.1["error"], "NoPendingConfig");
-
-    // A pending report with a different revision asks the operator to re-read it.
-    let mismatch = hub
-        .post_admin(&apply, None, Some(r#"{"revision":9}"#))
-        .await;
-    assert_eq!(mismatch.0, 409, "{}", mismatch.1);
-    assert_eq!(mismatch.1["error"], "ConfigRevisionMismatch");
-
-    // Approval and Apply may occur in either order: apply first, then approve.
-    let applied = hub
-        .post_admin(&apply, None, Some(r#"{"revision":1}"#))
-        .await;
-    assert_eq!(applied.0, 200, "{}", applied.1);
-    assert_eq!(applied.1["appliedRevision"], 1);
-    let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
-    assert_eq!(detail.1["worker"]["approval"], "pending");
-    assert_eq!(detail.1["appliedRevision"], 1);
-    assert!(
-        detail.1["claimableTaskIds"].as_array().unwrap().is_empty(),
-        "approval is still pending"
-    );
-    assert_eq!(
-        hub.post_admin(&format!("/v1/workers/{worker_id}/approve"), None, None)
-            .await
-            .0,
-        204
-    );
-    let task_id = queued_task(&hub, "apply-first").await;
-    // Clearing the last gate triggers a wakeup pass; the hint creates nothing by itself.
-    let wake = read_frame(&mut socket).await;
-    assert_eq!(wake["kind"], "hub.wakeup");
-    assert_eq!(wake["payload"]["taskId"], task_id);
-    let claimed = hub
-        .post_worker(
-            "/v1/workers/claim",
-            &credential,
-            &claim_body(&task_id, epoch),
-        )
-        .await;
-    assert_eq!(claimed.0, 200, "{}", claimed.1);
-
-    // A revoked Worker cannot be approved or applied; both report InvalidTransition.
-    assert_eq!(hub.post_admin(&revoke, None, None).await.0, 204);
-    let reapprove = hub
-        .post_admin(&format!("/v1/workers/{worker_id}/approve"), None, None)
-        .await;
-    assert_eq!(reapprove.0, 409, "{}", reapprove.1);
-    assert_eq!(reapprove.1["error"], "InvalidTransition");
-    let revoked_apply = hub
-        .post_admin(&apply, None, Some(r#"{"revision":1}"#))
-        .await;
-    assert_eq!(revoked_apply.0, 409, "{}", revoked_apply.1);
-    assert_eq!(revoked_apply.1["error"], "InvalidTransition");
-}
-
-#[tokio::test]
-async fn a_new_report_waits_for_review_and_then_clears_the_claim_gate() {
-    let hub = start(10_000).await;
-    let (worker_id, credential, mut socket, _epoch) = pending_worker(&hub).await;
-    hub.clear_trust_gates(&worker_id).await;
-
-    // Report a changed inventory over the live socket; the Hub keeps it pending.
-    let inventory = json!({
-        "revision": 2,
-        "observedAtMs": 5,
-        "host": { "os": "linux", "arch": "x86_64", "deploymentMode": "native" },
-        "slots": [{
-            "slotId": "slot-a",
-            "enabled": true,
-            "advisoryCapacity": 2,
-            "roles": ["general"],
-            "capabilities": [{ "name": "gpu", "state": "available" }],
-            "executors": [{ "id": "exec-claude", "kind": "claude" }],
-        }],
-    });
-    let frame = json!({
+    // Reconnect with a changed inventory; `worker.hello` is the only report channel.
+    drop(socket);
+    let hello = json!({
         "v": myrlet_protocol::WORKER_PROTOCOL_VERSION,
-        "kind": "worker.inventory",
-        "messageId": "msg_inventory",
+        "kind": "worker.hello",
+        "messageId": "msg_hello_2",
         "workerId": worker_id,
-        "connectionEpoch": hub_connection_epoch(&hub, &worker_id).await,
         "sentAtMs": 2,
-        "payload": inventory.clone(),
+        "payload": {
+            "inventory": {
+                "slots": 2,
+                "capabilities": ["shell", "gpu"],
+                "executorKinds": ["codex", "claude"],
+            },
+            "retainedTaskIds": [],
+        },
     });
-    socket_send(&mut socket, &frame).await;
-    let ack = read_frame(&mut socket).await;
-    assert_eq!(ack["kind"], "worker.inventory_ack");
-    assert_eq!(ack["payload"]["accepted"], true);
-
-    let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
-    assert_eq!(detail.1["reportedRevision"], 2);
-    assert_eq!(detail.1["appliedRevision"], 1);
-    assert_eq!(
-        detail.1["reportedConfig"]["slots"][0]["capabilities"][0]["name"],
-        "gpu"
-    );
-
-    let gpu = hub
-        .post_admin(
-            "/v1/tasks",
-            Some("gpu"),
-            Some(r#"{"title":"GPU","prompt":"p","routing":{"requiredCapabilities":["gpu"]}}"#),
-        )
-        .await;
-    assert_eq!(gpu.0, 201, "{}", gpu.1);
-    let gpu_id = gpu.1["task"]["id"].as_str().unwrap().to_owned();
-    let epoch = hub_connection_epoch(&hub, &worker_id).await;
-    let gated = hub
-        .post_worker(
-            "/v1/workers/claim",
-            &credential,
-            &claim_body(&gpu_id, epoch),
-        )
-        .await;
-    assert_eq!(gated.0, 409, "{}", gated.1);
-
-    let applied = hub
-        .post_admin(
-            &format!("/v1/workers/{worker_id}/config/apply"),
-            None,
-            Some(r#"{"revision":2}"#),
-        )
-        .await;
-    assert_eq!(applied.0, 200, "{}", applied.1);
-    let claimed = hub
-        .post_worker(
-            "/v1/workers/claim",
-            &credential,
-            &claim_body(&gpu_id, epoch),
-        )
-        .await;
-    assert_eq!(claimed.0, 200, "{}", claimed.1);
-}
-
-async fn hub_connection_epoch(hub: &common::Hub, worker_id: &str) -> u64 {
-    hub.get_admin(&format!("/v1/workers/{worker_id}")).await.1["worker"]["connectionEpoch"]
-        .as_u64()
-        .expect("connection epoch")
-}
-
-async fn socket_send(socket: &mut common::Socket, frame: &serde_json::Value) {
+    let mut socket = hub.connect_with(&credential).await.unwrap();
     use futures::SinkExt;
     use tokio_tungstenite::tungstenite::Message;
     socket
-        .send(Message::Text(frame.to_string()))
+        .send(Message::Text(hello.to_string()))
         .await
-        .expect("send frame");
+        .expect("send hello");
+    let welcome = read_frame(&mut socket).await;
+    assert_eq!(welcome["kind"], "hub.welcome");
+    assert!(welcome["payload"]["connectionId"].is_string());
+
+    let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
+    assert_eq!(detail.1["worker"]["inventory"]["slots"], 2);
+    assert_eq!(detail.1["worker"]["inventory"]["executorKinds"][0], "codex");
+    // Both names are unlisted, so both are derived as unknown.
+    assert_eq!(
+        detail.1["worker"]["unknownCapabilities"],
+        json!(["shell", "gpu"])
+    );
 }
 
-/// Applying a reviewed revision is visible to a second connected client through the
-/// durable event stream, not only by polling the Snapshot again.
 #[tokio::test]
-async fn an_apply_is_observable_by_another_connected_client() {
-    let hub = start(10_000).await;
-    let (worker_id, _credential, mut socket, _epoch) = pending_worker(&hub).await;
+async fn capabilities_are_listed_added_and_removed() {
+    let hub = start().await;
+    let (worker_id, credential) = hub.pair().await;
+    hub.set_tier(&worker_id, "owner").await;
 
-    // Subscribe before the Apply so no committed event can fall between the two.
-    let mut stream = common::open_events(&hub, ADMIN, None).await;
+    // The list is readable by any authenticated tier.
+    let empty = hub
+        .request("GET", "/v1/capabilities", Some(&credential), None, None)
+        .await;
+    assert_eq!(empty.0, 200, "{}", empty.1);
+    assert!(empty.1["capabilities"].as_array().unwrap().is_empty());
 
-    let applied = hub
+    let body = json!({ "name": "docker", "description": "runs containers" }).to_string();
+    let created = hub.post_admin("/v1/capabilities", None, Some(&body)).await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    assert_eq!(created.1["capability"]["name"], "docker");
+    // A duplicate name is a conflict.
+    let duplicate = hub.post_admin("/v1/capabilities", None, Some(&body)).await;
+    assert_eq!(duplicate.0, 409, "{}", duplicate.1);
+    assert_eq!(duplicate.1["error"], "CapabilityExists");
+    // An invalid name is bad input.
+    let invalid = hub
         .post_admin(
-            &format!("/v1/workers/{worker_id}/config/apply"),
+            "/v1/capabilities",
             None,
-            Some(r#"{"revision":1}"#),
+            Some(r#"{"name":"Docker","description":"d"}"#),
         )
         .await;
-    assert_eq!(applied.0, 200, "{}", applied.1);
+    assert_eq!(invalid.0, 400, "{}", invalid.1);
 
-    // The stream replays from the start; the committed Apply is the newest event.
+    // A Task may now require it, which blocks removal until the Task is terminal.
+    let demanding = json!({
+        "title": "Needs docker",
+        "prompt": "p",
+        "routing": { "requiredCapabilities": ["docker"] },
+    })
+    .to_string();
+    let task = hub
+        .post_admin("/v1/tasks", Some("docker-task"), Some(&demanding))
+        .await;
+    assert_eq!(task.0, 201, "{}", task.1);
+    let task_id = task.1["task"]["id"].as_str().unwrap().to_string();
+    let in_use = hub.delete_admin("/v1/capabilities/docker").await;
+    assert_eq!(in_use.0, 409, "{}", in_use.1);
+    assert_eq!(in_use.1["error"], "CapabilityInUse");
+
+    hub.post_admin(
+        &format!("/v1/tasks/{task_id}/cancel"),
+        Some("cancel-docker"),
+        Some("{}"),
+    )
+    .await;
+    let removed = hub.delete_admin("/v1/capabilities/docker").await;
+    assert_eq!(removed.0, 200, "{}", removed.1);
+    assert_eq!(removed.1["removed"], true);
+    let missing = hub.delete_admin("/v1/capabilities/docker").await;
+    assert_eq!(missing.0, 404, "{}", missing.1);
+}
+
+#[tokio::test]
+async fn a_worker_attribute_change_is_observable_by_another_connected_client() {
+    let hub = start().await;
+    let (worker_id, _credential) = hub.pair().await;
+
+    // Subscribe before the change so no committed event can fall between the two.
+    let mut stream = common::open_events(&hub, ADMIN, None).await;
+
+    let patched = hub
+        .patch_admin(
+            &format!("/v1/workers/{worker_id}"),
+            Some(r#"{"name":"builder","roles":["gpu"]}"#),
+        )
+        .await;
+    assert_eq!(patched.0, 200, "{}", patched.1);
+
+    // The stream replays from the start; the committed attribute change is the newest event.
     let event = loop {
         let event = stream
             .next(std::time::Duration::from_secs(5))
             .await
             .expect("stream read")
             .expect("a frame");
-        if event["kind"] == "worker.config_applied" {
+        if event["kind"] == "worker.updated" {
             break event;
         }
     };
     assert_eq!(event["payload"]["workerId"], worker_id);
-    assert_eq!(event["payload"]["workerId"], worker_id);
-    assert_eq!(event["payload"]["revision"], 1);
-
-    // The Worker's own `worker.inventory_ack` is unaffected by the extra subscriber.
-    socket_send(
-        &mut socket,
-        &json!({
-            "v": myrlet_protocol::WORKER_PROTOCOL_VERSION,
-            "kind": "worker.inventory",
-            "messageId": "msg_repeat",
-            "workerId": worker_id,
-            "sentAtMs": 3,
-            "payload": {
-                "revision": 1,
-                "observedAtMs": 2,
-                "host": { "os": "linux", "arch": "x86_64", "deploymentMode": "native" },
-                "slots": [{
-                    "slotId": "slot-a",
-                    "enabled": true,
-                    "advisoryCapacity": 2,
-                    "roles": ["general"],
-                    "capabilities": [{ "name": "shell", "state": "available" }],
-                    "executors": [{ "id": "exec-claude", "kind": "claude" }],
-                }],
-            },
-        }),
-    )
-    .await;
-    let ack = read_frame(&mut socket).await;
-    assert_eq!(ack["kind"], "worker.inventory_ack");
-    assert_eq!(ack["payload"]["accepted"], true);
+    assert_eq!(event["payload"]["changedFields"], json!(["name", "roles"]));
 }

@@ -1,7 +1,7 @@
 /**
  * Worker inventory predicates and local credential-action lifecycle: pure
  * filters plus the `useWorkerActions` hook, which owns the armed confirmation,
- * the in-flight flag, honest error wording, and unmount safety.
+ * the in-flight flag, honest error wording, attribute updates, and unmount safety.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -12,33 +12,48 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HubApiError } from "../../api/client";
 import type {
   RotateWorkerResponse,
-  WorkerDetail,
   WorkerRecord,
-  WorkerSchedulingConfig,
+  WorkerUpdateRequest,
 } from "../../api/types";
 import { describeError, describeIssueError } from "../../components/workers/workerErrors";
 import { useWorkerActions } from "../../components/workers/useWorkerActions";
-import { useWorkerConfigReview } from "../../state/useWorkerConfigReview";
 import {
-  applyPending,
   workerCounts,
   workerMatchesQuery,
   workerState,
 } from "../../components/workers/workerFilters";
+import {
+  workerCapabilities,
+  workerExecutorKinds,
+  workerSlots,
+} from "../../model/workerInventory";
 
-function worker(overrides: Partial<WorkerRecord> = {}): WorkerRecord {
+function worker(
+  overrides: Partial<Omit<WorkerRecord, "inventory">> & {
+    inventory?: WorkerRecord["inventory"] | { slots?: number; capabilities?: string[]; executorKinds?: ("claude" | "codex" | "pi" | "process")[] };
+  } = {},
+): WorkerRecord {
+  const { inventory: inventoryOverride, ...rest } = overrides;
   return {
     workerId: "wkr_00000000000a",
     online: true,
     revoked: false,
     approval: "approved",
     permissionTier: "worker",
-    connectionEpoch: 4,
+    name: null,
+    roles: [],
+    inventory:
+      inventoryOverride === null
+        ? null
+        : {
+            slots: 2,
+            capabilities: ["docker"],
+            executorKinds: ["claude", "codex"],
+            ...inventoryOverride,
+          },
+    unknownCapabilities: [],
     lastSeenAtMs: 1_700_000_000_000,
-    activeDeliveries: 2,
-    host: { os: "linux", arch: "x86_64", deploymentMode: "container" },
-    configurationPending: false,
-    ...overrides,
+    ...rest,
   };
 }
 
@@ -57,35 +72,45 @@ describe("worker inventory predicates", () => {
     expect(workerState(worker({ online: false, revoked: true }))).toBe("revoked");
   });
 
-  it("counts revoked Workers as registered but neither online, offline, nor pending", () => {
+  it("counts each Worker in exactly one status total", () => {
     const counts = workerCounts([
-      worker({ workerId: "w1" }),
-      worker({ workerId: "w2", online: false }),
-      worker({ workerId: "w3", revoked: true }),
-      worker({ workerId: "w4", approval: "pending" }),
+      worker({ workerId: "w1", inventory: { slots: 4 } }),
+      worker({ workerId: "w2", online: false, inventory: { slots: 2 } }),
+      worker({ workerId: "w3", revoked: true, inventory: { slots: 8 } }),
+      worker({ workerId: "w4", approval: "pending", inventory: { slots: 0 } }),
     ]);
     expect(counts).toEqual({
       registered: 4,
+      revoked: 1,
       online: 1,
       offline: 1,
       pending: 1,
-      activeDeliveries: 8,
+      slots: 14,
     });
   });
 
-  it("only treats an unapplied report as pending Apply", () => {
-    expect(applyPending(worker())).toBe(false);
-    expect(applyPending(worker({ configurationPending: true }))).toBe(true);
-  });
-
-  it("matches the Worker ID, host, and approval the Snapshot carries", () => {
-    const record = worker();
-    for (const query of ["00000000000a", "linux", "container", "approved"]) {
+  it("matches the Worker ID, attributes, and reported inventory", () => {
+    const record = worker({
+      name: "Builder One",
+      roles: ["coding"],
+      inventory: { capabilities: ["docker"], executorKinds: ["claude"] },
+      unknownCapabilities: ["gpu"],
+    });
+    for (const query of ["00000000000a", "builder one", "coding", "docker", "gpu", "claude"]) {
       expect(workerMatchesQuery(record, query)).toBe(true);
     }
     expect(workerMatchesQuery(record, "windows")).toBe(false);
     expect(workerMatchesQuery(record, "")).toBe(true);
-    expect(workerMatchesQuery(worker({ host: null }), "gpu")).toBe(false);
+  });
+
+  it("reads absent inventory as zero Slots and no executors, never a guess", () => {
+    const record = worker({ inventory: null, unknownCapabilities: [] });
+    expect(workerSlots(record)).toBe(0);
+    expect(workerCapabilities(record)).toEqual([]);
+    expect(workerExecutorKinds(record)).toEqual([]);
+    expect(workerCounts([record]).slots).toBe(0);
+    // An unreported inventory is still matchable by ID and attributes.
+    expect(workerMatchesQuery(record, "00000000000a")).toBe(true);
   });
 });
 
@@ -100,32 +125,6 @@ describe("worker error wording", () => {
 });
 
 describe("useWorkerActions", () => {
-  function report(capability: string): WorkerSchedulingConfig {
-    return {
-      slots: [
-        {
-          slotId: "gpu-1",
-          enabled: true,
-          advisoryCapacity: null,
-          roles: ["build"],
-          capabilities: [{ name: capability, state: "available" }],
-          executors: [{ id: "codex-cli", kind: "codex" }],
-        },
-      ],
-    };
-  }
-
-  function detail(revision: number, config: WorkerSchedulingConfig): WorkerDetail {
-    return {
-      worker: worker(),
-      reportedRevision: revision,
-      appliedRevision: null,
-      appliedConfig: null,
-      reportedConfig: config,
-      claimableTaskIds: [],
-    };
-  }
-
   function setup(
     rotate: (workerId: string) => Promise<RotateWorkerResponse> = async () => ({
       hubId: "hub_test",
@@ -134,76 +133,57 @@ describe("useWorkerActions", () => {
     }),
     revoke: (workerId: string) => Promise<void> = async () => undefined,
     options: {
-      readonly reportedRevision?: number | null;
-      readonly onFetchDetail?: (
-        workerId: string,
-        revision: number | null,
-      ) => Promise<WorkerDetail>;
       readonly onApproveWorker?: (workerId: string) => Promise<void>;
-      readonly onApplyWorkerConfig?: (
+      readonly onUpdateWorker?: (
         workerId: string,
-        revision: number,
-      ) => Promise<void>;
+        request: WorkerUpdateRequest,
+      ) => Promise<WorkerRecord>;
     } = {},
   ) {
     const onRotateWorker = vi.fn(rotate);
     const onRevokeWorker = vi.fn(revoke);
-    const reportedRevision =
-      options.reportedRevision === undefined ? 2 : options.reportedRevision;
-    const onFetchDetail = vi.fn(
-      options.onFetchDetail ??
-        (async (_workerId: string, revision: number | null) =>
-          detail(revision ?? 2, report("cuda"))),
-    );
     const onApproveWorker = vi.fn(options.onApproveWorker ?? (async () => undefined));
-    const onApplyWorkerConfig = vi.fn(
-      options.onApplyWorkerConfig ?? (async () => undefined),
+    const onUpdateWorker = vi.fn(
+      options.onUpdateWorker ?? (async (_workerId, request) => worker(request as Partial<WorkerRecord>)),
     );
-    const hook = renderHook(() => {
-      const review = useWorkerConfigReview({
+    const hook = renderHook(() =>
+      useWorkerActions({
         workerId: "wkr_00000000000a",
-        fetchDetail: (workerId) => onFetchDetail(workerId, reportedRevision),
-      });
-      const actions = useWorkerActions({
-        workerId: "wkr_00000000000a",
-        review,
         onApproveWorker,
-        onApplyWorkerConfig,
+        onUpdateWorker,
         onRotateWorker,
         onRevokeWorker,
-      });
-      return { review, actions };
-    });
+      }),
+    );
     return {
       onRotateWorker,
       onRevokeWorker,
-      onFetchDetail,
       onApproveWorker,
-      onApplyWorkerConfig,
+      onUpdateWorker,
       ...hook,
     };
   }
 
   it("arms a confirmation without calling the Hub, then rotates and keeps the once-shown credential", async () => {
     const { result, onRotateWorker } = setup();
-    expect(result.current.actions.pending).toBeNull();
+    expect(result.current.pending).toBeNull();
 
-    act(() => result.current.actions.request("rotate"));
-    expect(result.current.actions.pending).toBe("rotate");
+    act(() => result.current.request("rotate"));
+    expect(result.current.pending).toBe("rotate");
     expect(onRotateWorker).not.toHaveBeenCalled();
 
-    await act(async () => result.current.actions.rotate());
+    await act(async () => result.current.rotate());
     expect(onRotateWorker).toHaveBeenCalledWith("wkr_00000000000a");
-    expect(result.current.actions.pending).toBeNull();
-    expect(result.current.actions.busy).toBe(false);
-    expect(result.current.actions.rotatedCredential).toBe("cred-once");
+    expect(result.current.pending).toBeNull();
+    expect(result.current.busy).toBe(false);
+    expect(result.current.rotatedCredential).toBe("cred-once");
   });
 
   it("cancels an armed confirmation without a request", () => {
     const { result, onRevokeWorker } = setup();
-    act(() => result.current.actions.request("revoke"));
-    act(() => result.current.actions.cancel());
-    expect(result.current.actions.pending).toBeNull();
+    act(() => result.current.request("revoke"));
+    act(() => result.current.cancel());
+    expect(result.current.pending).toBeNull();
     expect(onRevokeWorker).not.toHaveBeenCalled();
   });
 
@@ -212,25 +192,25 @@ describe("useWorkerActions", () => {
     const { result } = setup(undefined, async () => {
       throw failure;
     });
-    act(() => result.current.actions.request("revoke"));
-    await act(async () => result.current.actions.revoke());
+    act(() => result.current.request("revoke"));
+    await act(async () => result.current.revoke());
 
-    expect(result.current.actions.pending).toBe("revoke");
-    expect(result.current.actions.error).toBe("The Hub returned status 500.");
-    expect(result.current.actions.busy).toBe(false);
-    expect(result.current.actions.rotatedCredential).toBeNull();
+    expect(result.current.pending).toBe("revoke");
+    expect(result.current.error).toBe("The Hub returned status 500.");
+    expect(result.current.busy).toBe(false);
+    expect(result.current.rotatedCredential).toBeNull();
   });
 
   it("clears a previously shown credential once revoke succeeds", async () => {
     const { result } = setup();
-    act(() => result.current.actions.request("rotate"));
-    await act(async () => result.current.actions.rotate());
-    expect(result.current.actions.rotatedCredential).toBe("cred-once");
+    act(() => result.current.request("rotate"));
+    await act(async () => result.current.rotate());
+    expect(result.current.rotatedCredential).toBe("cred-once");
 
-    act(() => result.current.actions.request("revoke"));
-    await act(async () => result.current.actions.revoke());
-    expect(result.current.actions.rotatedCredential).toBeNull();
-    expect(result.current.actions.pending).toBeNull();
+    act(() => result.current.request("revoke"));
+    await act(async () => result.current.revoke());
+    expect(result.current.rotatedCredential).toBeNull();
+    expect(result.current.pending).toBeNull();
   });
 
   it("drops a response that lands after the card unmounts", async () => {
@@ -243,10 +223,10 @@ describe("useWorkerActions", () => {
       });
     });
     const { result, unmount } = setup(() => gate);
-    act(() => result.current.actions.request("rotate"));
+    act(() => result.current.request("rotate"));
     let rotation!: Promise<void>;
     act(() => {
-      rotation = result.current.actions.rotate();
+      rotation = result.current.rotate();
     });
     unmount();
     await act(async () => {
@@ -255,137 +235,7 @@ describe("useWorkerActions", () => {
     });
     // No state update after unmount: React would warn and the credential would
     // be lost with the card anyway.
-    expect(result.current.actions.rotatedCredential).toBeNull();
-  });
-
-  it("loads the report and submits exactly the revision it belongs to", async () => {
-    const applied: { workerId: string; revision: number }[] = [];
-    const { result, onApplyWorkerConfig } = setup(undefined, undefined, {
-      reportedRevision: 3,
-      onApplyWorkerConfig: async (workerId, revision) => {
-        applied.push({ workerId, revision });
-      },
-    });
-
-    // Reviewing reads the report and arms Apply for exactly the revision it was reported at.
-    await act(async () => result.current.actions.review());
-    expect(result.current.review.reviewed?.revision).toBe(3);
-    expect(result.current.review.reviewed?.config).toEqual(report("cuda"));
-    // The display Detail (applied side) is refreshed independently of the review pair.
-    expect(result.current.review.detail?.appliedRevision).toBeNull();
-    expect(result.current.actions.pending).toBe("apply");
-    expect(result.current.review.reviewed?.revision).toBe(3);
-
-    await act(async () => result.current.actions.apply());
-    expect(onApplyWorkerConfig).toHaveBeenCalledWith("wkr_00000000000a", 3);
-    expect(applied).toEqual([{ workerId: "wkr_00000000000a", revision: 3 }]);
-    expect(result.current.actions.pending).toBeNull();
-    expect(result.current.review.reviewed).toBeNull();
-  });
-
-  it("binds the reviewed revision to the body from the same Detail response", async () => {
-    // The Snapshot still says revision 3, but the Detail read returns the newer revision 4
-    // with its own body. The review must pair 4 with that body, and Apply must submit 4 —
-    // never the Snapshot's stale 3.
-    const { result, onApplyWorkerConfig } = setup(undefined, undefined, {
-      reportedRevision: 3,
-      onFetchDetail: async () => detail(4, report("cuda")),
-    });
-
-    await act(async () => result.current.actions.review());
-    expect(result.current.review.reviewed?.revision).toBe(4);
-    expect(result.current.review.reviewed?.config).toEqual(report("cuda"));
-
-    await act(async () => result.current.actions.apply());
-    expect(onApplyWorkerConfig).toHaveBeenCalledWith("wkr_00000000000a", 4);
-  });
-
-  it("leaves Apply unavailable when the Detail read fails", async () => {
-    const { result, onApplyWorkerConfig } = setup(undefined, undefined, {
-      reportedRevision: 3,
-      onFetchDetail: async () => {
-        throw new HubApiError(503, "Unavailable", "The Hub is restarting.");
-      },
-    });
-    await act(async () => result.current.actions.review());
-    expect(result.current.review.reviewed).toBeNull();
-    expect(result.current.actions.pending).toBeNull();
-    expect(result.current.review.error).toBe("The Hub is restarting.");
-    await act(async () => result.current.actions.apply());
-    expect(onApplyWorkerConfig).not.toHaveBeenCalled();
-  });
-
-  it("drops a stale report response instead of replacing newer reviewed content", async () => {
-    let releaseFirst!: () => void;
-    const firstRead = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
-    let call = 0;
-    const { result } = setup(undefined, undefined, {
-      reportedRevision: 3,
-      onFetchDetail: async (_workerId, revision) => {
-        call += 1;
-        if (call === 1) {
-          await firstRead;
-          return detail(revision ?? 3, report("old"));
-        }
-        return detail(revision ?? 3, report("new"));
-      },
-    });
-
-    // The first read is slow; a manual reload is the second, faster one.
-    let firstReadPromise!: Promise<unknown>;
-    act(() => {
-      firstReadPromise = result.current.review.load();
-    });
-    await act(async () => {
-      await result.current.review.load();
-    });
-    expect(result.current.review.reviewed?.config.slots[0].capabilities[0].name).toBe("new");
-
-    // The older response lands last and must not overwrite the newer reviewed body.
-    await act(async () => {
-      releaseFirst();
-      await firstReadPromise;
-    });
-    expect(result.current.review.reviewed?.config.slots[0].capabilities[0].name).toBe("new");
-  });
-
-  it("keeps the reviewed revision visible when Apply is refused", async () => {
-    const { result } = setup(undefined, undefined, {
-      reportedRevision: 3,
-      onApplyWorkerConfig: async () => {
-        throw new HubApiError(409, "Conflict", "The revision changed.");
-      },
-    });
-    await act(async () => result.current.actions.review());
-    expect(result.current.review.reviewed?.revision).toBe(3);
-
-    await act(async () => result.current.actions.apply());
-    expect(result.current.actions.error).toBe("The revision changed.");
-    expect(result.current.actions.pending).toBe("apply");
-    expect(result.current.review.reviewed?.revision).toBe(3);
-  });
-
-  it("never arms Apply without a reported revision", async () => {
-    const { result, onApplyWorkerConfig } = setup(undefined, undefined, {
-      reportedRevision: null,
-      onFetchDetail: async () => ({
-        worker: worker(),
-        reportedRevision: null,
-        appliedRevision: null,
-        appliedConfig: null,
-        reportedConfig: null,
-        claimableTaskIds: [],
-      }),
-    });
-    await act(async () => result.current.actions.review());
-    expect(result.current.actions.pending).toBeNull();
-    expect(result.current.review.reviewed).toBeNull();
-    // A Worker that has not reported its first inventory is a normal state, not an error.
-    expect(result.current.review.error).toBeNull();
-    await act(async () => result.current.actions.apply());
-    expect(onApplyWorkerConfig).not.toHaveBeenCalled();
+    expect(result.current.rotatedCredential).toBeNull();
   });
 
   it("approves through the shared busy and error state", async () => {
@@ -394,9 +244,35 @@ describe("useWorkerActions", () => {
         throw new HubApiError(503, "Unavailable", "The Hub is restarting.");
       },
     });
-    await act(async () => result.current.actions.approve());
+    await act(async () => result.current.approve());
     expect(onApproveWorker).toHaveBeenCalledWith("wkr_00000000000a");
-    expect(result.current.actions.error).toBe("The Hub is restarting.");
-    expect(result.current.actions.busy).toBe(false);
+    expect(result.current.error).toBe("The Hub is restarting.");
+    expect(result.current.busy).toBe(false);
+  });
+
+  it("persists Worker attributes and reports a rejected update", async () => {
+    const onUpdateWorker = vi.fn(
+      async (_workerId: string, request: WorkerUpdateRequest): Promise<WorkerRecord> =>
+        worker({ name: request.name ?? null, roles: request.roles ?? [], permissionTier: request.permissionTier ?? "worker" }),
+    );
+    const { result } = setup(undefined, undefined, { onUpdateWorker });
+
+    let saved = false;
+    await act(async () => {
+      saved = await result.current.update({ name: "Builder", roles: ["coding"], permissionTier: "owner" });
+    });
+    expect(saved).toBe(true);
+    expect(onUpdateWorker).toHaveBeenCalledWith("wkr_00000000000a", {
+      name: "Builder",
+      roles: ["coding"],
+      permissionTier: "owner",
+    });
+
+    onUpdateWorker.mockRejectedValueOnce(new HubApiError(400, "InvalidInput", "Name is too long."));
+    await act(async () => {
+      saved = await result.current.update({ name: "x".repeat(80) });
+    });
+    expect(saved).toBe(false);
+    expect(result.current.error).toBe("Name is too long.");
   });
 });

@@ -3,17 +3,35 @@
 use std::io::{self, Write};
 
 use myrlet_protocol::{
-    ApplyWorkerConfigResponse, SecurityTrustSettings, WorkerApprovalStatus, WorkerDetailView,
-    WorkerListResponse, WorkerSchedulingConfig,
+    CapabilityListResponse, CreateCapabilityResponse, RemoveCapabilityResponse,
+    SecurityTrustSettings, WorkerApprovalStatus, WorkerDetailView, WorkerInventory,
+    WorkerListResponse, WorkerUpdateResponse,
 };
 
-use super::{label, optional, to_json};
+use super::{list, optional, to_json};
 
 fn approval_label(approval: WorkerApprovalStatus) -> &'static str {
     match approval {
         WorkerApprovalStatus::Pending => "pending",
         WorkerApprovalStatus::Approved => "approved",
         WorkerApprovalStatus::Revoked => "revoked",
+    }
+}
+
+fn inventory_line(inventory: Option<&WorkerInventory>) -> String {
+    match inventory {
+        None => "none".to_string(),
+        Some(inventory) => format!(
+            "slots={} capabilities={} executorKinds={}",
+            inventory.slots,
+            list(&inventory.capabilities),
+            inventory
+                .executor_kinds
+                .iter()
+                .map(|kind| kind.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 
@@ -28,24 +46,26 @@ pub fn worker_list<W: Write>(
     }
     writeln!(
         out,
-        "WORKER | TIER | APPROVAL | ONLINE | DELIVERIES | CONFIG-PENDING"
+        "WORKER | TIER | APPROVAL | ONLINE | ACTIVE | NAME | ROLES | UNKNOWN-CAPABILITIES"
     )?;
     for worker in &response.workers {
         writeln!(
             out,
-            "{:<20} {:<6} {:<8} {:<7} {:>10}  {}",
+            "{:<20} {:<6} {:<8} {:<6} {:>6}  {}  {}  {}",
             worker.worker_id,
             worker.permission_tier.as_str(),
             approval_label(worker.approval),
             worker.online,
-            worker.active_deliveries,
-            worker.configuration_pending
+            worker.active_tasks,
+            optional(worker.name.as_ref()),
+            list(&worker.roles),
+            list(&worker.unknown_capabilities)
         )?;
     }
     Ok(())
 }
 
-/// Print one Worker's detail, including Slots the Worker could claim for.
+/// Print one Worker's detail, including its reported inventory and claimable Tasks.
 pub fn worker_detail<W: Write>(
     out: &mut W,
     detail: &WorkerDetailView,
@@ -56,37 +76,37 @@ pub fn worker_detail<W: Write>(
     }
     let worker = &detail.worker;
     writeln!(out, "Worker: {}", worker.worker_id)?;
+    writeln!(out, "Name: {}", optional(worker.name.as_ref()))?;
+    writeln!(out, "Roles: {}", list(&worker.roles))?;
     writeln!(out, "PermissionTier: {}", worker.permission_tier.as_str())?;
     writeln!(out, "Approval: {}", approval_label(worker.approval))?;
     writeln!(out, "Online: {}", worker.online)?;
     writeln!(out, "Revoked: {}", worker.revoked)?;
     writeln!(
         out,
-        "ReportedRevision: {}",
-        optional(detail.reported_revision.as_ref())
-    )?;
-    writeln!(
-        out,
-        "AppliedRevision: {}",
-        optional(detail.applied_revision.as_ref())
-    )?;
-    writeln!(
-        out,
-        "ConfigurationPending: {}",
-        worker.configuration_pending
-    )?;
-    writeln!(out, "ConnectionEpoch: {}", worker.connection_epoch)?;
-    writeln!(out, "ActiveDeliveries: {}", worker.active_deliveries)?;
-    writeln!(
-        out,
         "LastSeenAtMs: {}",
         optional(worker.last_seen_at_ms.as_ref())
     )?;
+    writeln!(out, "ActiveTasks: {}", worker.active_tasks)?;
     writeln!(
         out,
-        "Slots: {}",
-        detail.applied_config.as_ref().map_or(0, |c| c.slots.len())
+        "Inventory: {}",
+        inventory_line(worker.inventory.as_ref())
     )?;
+    writeln!(
+        out,
+        "UnknownCapabilities: {}",
+        list(&worker.unknown_capabilities)
+    )?;
+    if let Some(tier) = &detail.permission_tier {
+        writeln!(out, "StoredPermissionTier: {}", tier.as_str())?;
+    }
+    if let Some(created_at_ms) = detail.created_at_ms {
+        writeln!(out, "CreatedAtMs: {created_at_ms}")?;
+    }
+    if let Some(rotated_at_ms) = detail.rotated_at_ms {
+        writeln!(out, "RotatedAtMs: {rotated_at_ms}")?;
+    }
     writeln!(
         out,
         "ClaimableTasks: {}",
@@ -103,100 +123,19 @@ pub fn worker_detail<W: Write>(
     )
 }
 
-/// Print both scheduling snapshots for review before an Apply.
-pub fn worker_config<W: Write>(
+/// Print the stored Worker attributes after `workers update`.
+pub fn worker_updated<W: Write>(
     out: &mut W,
-    detail: &WorkerDetailView,
+    response: &WorkerUpdateResponse,
     as_json: bool,
 ) -> io::Result<()> {
     if as_json {
-        return to_json(out, detail);
+        return to_json(out, response);
     }
-    let worker = &detail.worker;
-    writeln!(out, "Worker: {}", worker.worker_id)?;
-    writeln!(out, "Approval: {}", approval_label(worker.approval))?;
-    writeln!(
-        out,
-        "ReportedRevision: {}",
-        optional(detail.reported_revision.as_ref())
-    )?;
-    writeln!(
-        out,
-        "AppliedRevision: {}",
-        optional(detail.applied_revision.as_ref())
-    )?;
-    writeln!(
-        out,
-        "ConfigurationPending: {}",
-        worker.configuration_pending
-    )?;
-    writeln!(out, "ReportedConfig:")?;
-    write_config(out, detail.reported_config.as_ref())?;
-    writeln!(out, "AppliedConfig:")?;
-    write_config(out, detail.applied_config.as_ref())
-}
-
-/// Print the revision the Hub now schedules the Worker with.
-pub fn config_applied<W: Write>(
-    out: &mut W,
-    worker_id: &myrlet_protocol::WorkerId,
-    response: &ApplyWorkerConfigResponse,
-    as_json: bool,
-) -> io::Result<()> {
-    if as_json {
-        let payload = serde_json::json!({
-            "workerId": worker_id,
-            "appliedRevision": response.applied_revision,
-        });
-        return to_json(out, &payload);
-    }
-    writeln!(
-        out,
-        "Applied revision {} for worker {worker_id}",
-        response.applied_revision
-    )
-}
-
-fn write_config<W: Write>(out: &mut W, config: Option<&WorkerSchedulingConfig>) -> io::Result<()> {
-    match config {
-        None => writeln!(out, "  (none)"),
-        Some(config) if config.slots.is_empty() => writeln!(out, "  (no Slots)"),
-        Some(config) => {
-            for slot in &config.slots {
-                writeln!(
-                    out,
-                    "  {} enabled={} capacity={} roles={} capabilities={} executors={}",
-                    slot.slot_id,
-                    slot.enabled,
-                    optional(slot.advisory_capacity.as_ref()),
-                    if slot.roles.is_empty() {
-                        "none".to_string()
-                    } else {
-                        slot.roles.join(",")
-                    },
-                    if slot.capabilities.is_empty() {
-                        "none".to_string()
-                    } else {
-                        slot.capabilities
-                            .iter()
-                            .map(|claim| format!("{}:{}", claim.name, label(&claim.state)))
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    },
-                    if slot.executors.is_empty() {
-                        "none".to_string()
-                    } else {
-                        slot.executors
-                            .iter()
-                            .map(|executor| format!("{}:{}", executor.id, executor.kind))
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    }
-                )?;
-            }
-            Ok(())
-        }
-    }
+    writeln!(out, "Worker: {}", response.worker_id)?;
+    writeln!(out, "PermissionTier: {}", response.permission_tier.as_str())?;
+    writeln!(out, "Name: {}", optional(response.name.as_ref()))?;
+    writeln!(out, "Roles: {}", list(&response.roles))
 }
 
 /// Print a newly issued enrollment code (operator bootstrap).
@@ -257,7 +196,7 @@ pub fn approved<W: Write>(
     writeln!(out, "Approved worker {worker_id}")
 }
 
-/// Print the two Hub-wide Security & Trust policies.
+/// Print the Hub-wide Worker approval policy.
 pub fn policy<W: Write>(
     out: &mut W,
     settings: &SecurityTrustSettings,
@@ -270,18 +209,50 @@ pub fn policy<W: Write>(
         out,
         "AutoApproveWorkers: {}",
         !settings.require_worker_approval
-    )?;
-    writeln!(
-        out,
-        "AutoApplyConfiguration: {}",
-        !settings.require_configuration_apply
     )
 }
 
-/// Print the stored permission tier after an Admin change.
-pub fn permission_tier<W: Write>(
+/// Print the Admin-managed capability list.
+pub fn capability_list<W: Write>(
     out: &mut W,
-    response: &myrlet_protocol::WorkerPermissionTierResponse,
+    list: &CapabilityListResponse,
+    as_json: bool,
+) -> io::Result<()> {
+    if as_json {
+        return to_json(out, list);
+    }
+    if list.capabilities.is_empty() {
+        return writeln!(out, "Capabilities: none");
+    }
+    writeln!(out, "NAME | CREATED-AT-MS | DESCRIPTION")?;
+    for capability in &list.capabilities {
+        writeln!(
+            out,
+            "{:<32} {:>14}  {}",
+            capability.name, capability.created_at_ms, capability.description
+        )?;
+    }
+    Ok(())
+}
+
+/// Print one added capability.
+pub fn capability_added<W: Write>(
+    out: &mut W,
+    response: &CreateCapabilityResponse,
+    as_json: bool,
+) -> io::Result<()> {
+    if as_json {
+        return to_json(out, response);
+    }
+    let capability = &response.capability;
+    writeln!(out, "Added capability {}", capability.name)?;
+    writeln!(out, "Description: {}", capability.description)
+}
+
+/// Print one removed capability name.
+pub fn capability_removed<W: Write>(
+    out: &mut W,
+    response: &RemoveCapabilityResponse,
     as_json: bool,
 ) -> io::Result<()> {
     if as_json {
@@ -289,8 +260,7 @@ pub fn permission_tier<W: Write>(
     }
     writeln!(
         out,
-        "Worker {} permission tier: {}",
-        response.worker_id,
-        response.permission_tier.as_str()
+        "Removed capability {} (removed: {})",
+        response.name, response.removed
     )
 }

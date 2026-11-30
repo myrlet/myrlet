@@ -11,32 +11,32 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { DeliveryView, TaskRecord, TaskTreeResponse } from "../../api/types";
+import type {
+  ActivityItem,
+  ProgressView,
+  TaskRecord,
+  TaskTreeResponse,
+} from "../../api/types";
+import { ActivityTabView } from "../../components/taskDetail/ActivityTabView";
 import { JsonViewer } from "../../components/taskDetail/JsonViewer";
 import { tokenizeJson } from "../../components/taskDetail/jsonTokens";
-import { DeliveryTabView } from "../../components/taskDetail/DeliveryTabView";
+import { ClaimRunTabView } from "../../components/taskDetail/ClaimRunTabView";
 import { JsonTabView } from "../../components/taskDetail/JsonTabView";
 import { OverviewView } from "../../components/taskDetail/OverviewView";
 import { TreeView } from "../../components/taskDetail/TreeView";
+import type { TaskActivityState } from "../../state/useTaskActivity";
 
 /* --------------------------------------------------------------------- */
 /* Fixtures                                                               */
 /* --------------------------------------------------------------------- */
 
-function delivery(overrides: Partial<DeliveryView> = {}): DeliveryView {
+function progress(overrides: Partial<ProgressView> = {}): ProgressView {
   return {
-    id: "dlv_000000000001",
     taskId: "leaf",
-    workerId: "wkr_00000000000a",
-    slotId: "slot-1",
-    executorId: "exec-claude",
-    connectionEpoch: 7,
-    state: "accepted",
-    cancelState: null,
-    cancelReason: null,
-    createdAtMs: 1_700_000_000_000,
-    updatedAtMs: 1_700_000_000_100,
-    progress: null,
+    text: "Halfway through the build.",
+    observedAtMs: 1_700_000_000_100,
+    receivedAtMs: 1_700_000_000_120,
+    firstReceivedAtMs: 1_700_000_000_050,
     ...overrides,
   };
 }
@@ -46,7 +46,10 @@ interface RecordOptions {
   readonly depth?: number;
   readonly createdAtMs?: number;
   readonly title?: string;
-  readonly currentDelivery?: DeliveryView | null;
+  readonly claimedWorkerId?: string | null;
+  readonly slotId?: string | null;
+  readonly executorKind?: TaskRecord["executorKind"];
+  readonly progress?: ProgressView | null;
   readonly resultMarkdown?: string | null;
 }
 
@@ -56,14 +59,24 @@ function record(id: string, options: RecordOptions = {}): TaskRecord {
     rootTaskId: "root",
     depth: options.depth ?? 1,
     status: "queued",
-    version: 4,
+    ownerWorkerId: null,
     createdAtMs: options.createdAtMs ?? 1_700_000_000_000,
     updatedAtMs: 1_700_000_000_100,
     finishedAtMs: null,
-    currentDelivery: options.currentDelivery ?? null,
+    claimedWorkerId: options.claimedWorkerId ?? null,
+    slotId: options.slotId ?? null,
+    executorKind: options.executorKind ?? null,
+    claimedAtMs: null,
+    cancelState: null,
+    cancelReason: null,
+    progress: options.progress ?? null,
     blockedBy: [],
     resultMarkdown: options.resultMarkdown ?? null,
+    resultSha256: null,
     resultRecordedAtMs: options.resultMarkdown == null ? null : 1_700_000_000_200,
+    harnessSummary: null,
+    activityCount: 0,
+    run: null,
     subtree: { total: 1, held: 0, queued: 1, dispatched: 0, finished: 0, cancelled: 0 },
     task: {
       clientRef: null,
@@ -105,31 +118,25 @@ describe("OverviewView", () => {
       <OverviewView task={record("leaf")} onCopyText={noop} onOpenReader={noop} />,
     );
 
-    const workerCells = screen.getAllByText("— (no Delivery)");
-    expect(workerCells).toHaveLength(1);
+    expect(screen.getByText("— (unclaimed)")).toBeInTheDocument();
+    expect(screen.getByText("— (no owner)")).toBeInTheDocument();
     expect(screen.getByText("Queued")).toBeInTheDocument();
-    expect(screen.getByText("v4")).toBeInTheDocument();
     expect(screen.getByText("No routing constraints; any eligible Worker/Slot matches.")).toBeInTheDocument();
     expect(screen.getByText("No tags.")).toBeInTheDocument();
-    // No Result and no Progress means neither section exists at all.
+    // No Result, no Summary, and no Progress means none of those sections exist.
     expect(screen.queryByLabelText("Task result")).toBeNull();
+    expect(screen.queryByLabelText("Harness summary")).toBeNull();
     expect(screen.queryByLabelText("Latest Harness progress")).toBeNull();
     expect(document.querySelector(".result-section")).toBeNull();
     expect(screen.getByText("Work on leaf.")).toBeInTheDocument();
   });
 
-  it("shows routing hints, tags, the assigned Worker, and the latest Progress", () => {
+  it("shows routing hints, tags, the claiming Worker, and the latest Progress", () => {
     const task = record("leaf", {
-      currentDelivery: delivery({
-        progress: {
-          deliveryId: "dlv_000000000001",
-          taskId: "leaf",
-          text: "Halfway through the build.",
-          observedAtMs: 1_700_000_000_100,
-          receivedAtMs: 1_700_000_000_120,
-          firstReceivedAtMs: 1_700_000_000_050,
-        },
-      }),
+      claimedWorkerId: "wkr_00000000000a",
+      slotId: "slot-1",
+      executorKind: "claude",
+      progress: progress(),
     });
     task.task.category = "release";
     task.task.tags = ["urgent", "ci"];
@@ -137,7 +144,7 @@ describe("OverviewView", () => {
       requiredCapabilities: ["rust", "docker"],
       preferredWorkerId: "wkr_00000000000a",
       preferredRole: "builder",
-      preferredExecutorId: "exec-claude",
+      preferredExecutorKind: "claude",
     };
 
     render(
@@ -153,16 +160,39 @@ describe("OverviewView", () => {
     ).toBeInTheDocument();
     expect(within(screen.getByTitle("role: builder")).getByText("builder")).toBeInTheDocument();
     expect(
-      within(screen.getByTitle("executor: exec-claude")).getByText("exec-claude"),
+      within(screen.getByTitle("executor: claude")).getByText("claude"),
     ).toBeInTheDocument();
     expect(screen.getByText("urgent")).toBeInTheDocument();
     expect(screen.getByText("ci")).toBeInTheDocument();
-    // The committed Delivery's Worker is the same fact the routing hint repeats.
+    // The claim's Worker is the same fact the routing hint repeats.
     expect(screen.getAllByText("wkr_00000000000a")).toHaveLength(2);
     expect(screen.getByLabelText("Latest Harness progress")).toHaveTextContent(
       "Halfway through the build.",
     );
     expect(screen.queryByText("No tags.")).toBeNull();
+  });
+
+  it("shows the Harness summary only when there is no Result", () => {
+    const task = record("leaf");
+    task.harnessSummary = "I looked at the build and it compiled.";
+    const { rerender } = render(
+      <OverviewView task={task} onCopyText={noop} onOpenReader={noop} />,
+    );
+    expect(screen.getByLabelText("Harness summary")).toHaveTextContent(
+      "I looked at the build and it compiled.",
+    );
+    expect(screen.queryByLabelText("Task result")).toBeNull();
+
+    // A Result always wins over the Summary.
+    rerender(
+      <OverviewView
+        task={{ ...task, resultMarkdown: "# Result\n\nA real result." }}
+        onCopyText={noop}
+        onOpenReader={noop}
+      />,
+    );
+    expect(screen.queryByLabelText("Harness summary")).toBeNull();
+    expect(screen.getByLabelText("Task result")).toBeInTheDocument();
   });
 
   it("copies the Prompt and the complete Result Markdown verbatim", () => {
@@ -292,60 +322,102 @@ describe("TreeView", () => {
 });
 
 /* --------------------------------------------------------------------- */
-/* Delivery                                                               */
+/* Claim & Run                                                             */
 /* --------------------------------------------------------------------- */
 
-describe("DeliveryTabView", () => {
-  it("states that no Delivery and no Progress exist", () => {
-    render(<DeliveryTabView task={record("leaf")} />);
-    expect(screen.getAllByText("No Delivery assigned yet.")).toHaveLength(2);
-    expect(screen.queryByText(/Connection epoch/)).toBeNull();
+function claimedTask(options: Partial<RecordOptions> = {}): TaskRecord {
+  const task = record("leaf", {
+    claimedWorkerId: "wkr_00000000000a",
+    slotId: "slot-1",
+    executorKind: "claude",
+    ...options,
+  });
+  task.claimedAtMs = 1_700_000_000_000;
+  return task;
+}
+
+describe("ClaimRunTabView", () => {
+  it("states that no claim, run record, and Progress exist", () => {
+    render(<ClaimRunTabView task={record("leaf")} />);
+    expect(screen.getByText(/No run record/)).toBeInTheDocument();
+    // Claim and Progress each state the same absent fact.
+    expect(screen.getAllByText("No Worker has claimed this Task.")).toHaveLength(2);
   });
 
-  it("states a Delivery without Progress", () => {
-    render(<DeliveryTabView task={record("leaf", { currentDelivery: delivery() })} />);
-    expect(screen.getAllByText("No Harness progress reported yet.")).toHaveLength(1);
-    expect(screen.getByText("dlv_000000000001")).toBeInTheDocument();
-    expect(screen.getByText("Claimed")).toBeInTheDocument();
-    expect(screen.getByText("7")).toBeInTheDocument();
-    // The executor is present, so no empty placeholder is rendered.
-    expect(screen.getByText("exec-claude")).toBeInTheDocument();
-    expect(screen.queryByText("—")).toBeNull();
+  it("states a claim without Progress and without a run record", () => {
+    render(<ClaimRunTabView task={claimedTask()} />);
+    expect(screen.getByText("wkr_00000000000a")).toBeInTheDocument();
+    expect(screen.getByText("slot-1")).toBeInTheDocument();
+    // The executor kind is resolved to its Harness label.
+    expect(screen.getByText("Claude Code")).toBeInTheDocument();
+    expect(screen.getByText("No Harness Progress reported yet.")).toBeInTheDocument();
+    expect(screen.getByText(/No run record/)).toBeInTheDocument();
+  });
+
+  it("renders the run record: model, session, duration, and token usage", () => {
+    const task = claimedTask();
+    task.run = {
+      executorKind: "claude",
+      model: "claude-sonnet-5-5",
+      sessionId: "sess_abc",
+      startedAtMs: 1_700_000_000_000,
+      endedAtMs: 1_700_000_095_000,
+      usage: {
+        inputTokens: 1200,
+        outputTokens: 340,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: null,
+      },
+    };
+    render(<ClaimRunTabView task={task} />);
+
+    expect(screen.getByText("claude-sonnet-5-5")).toBeInTheDocument();
+    expect(screen.getByText("sess_abc")).toBeInTheDocument();
+    // 95 s from the Harness process's own start/end stamps.
+    expect(screen.getByText("1m 35s")).toBeInTheDocument();
+    expect(screen.getByText(/input 1200/)).toBeInTheDocument();
+    expect(screen.getByText(/output 340/)).toBeInTheDocument();
+    // A token the Harness never emitted is not invented.
+    expect(screen.queryByText(/reasoning/)).toBeNull();
+  });
+
+  it("states an absent model and an unfinished duration instead of guessing", () => {
+    const task = claimedTask();
+    task.run = {
+      executorKind: "codex",
+      model: null,
+      sessionId: null,
+      startedAtMs: 1_700_000_000_000,
+      endedAtMs: null,
+      usage: null,
+    };
+    render(<ClaimRunTabView task={task} />);
+
+    // Model and Session were both never emitted: two explicit empty cells.
+    expect(screen.getAllByText("— (not emitted)")).toHaveLength(2);
+    // Duration is unknown while the run has not ended, never an estimate.
+    expect(screen.queryByText(/\ds$/)).toBeNull();
   });
 
   it("keeps an uncertain cancellation and its reason visible", () => {
-    render(
-      <DeliveryTabView
-        task={record("leaf", {
-          currentDelivery: delivery({
-            state: "cancelled",
-            cancelState: "uncertain",
-            cancelReason: "Worker disconnected mid-cancel.",
-            executorId: null,
-          }),
-        })}
-      />,
-    );
+    const task = claimedTask();
+    task.status = "cancelled";
+    task.cancelState = "uncertain";
+    task.cancelReason = "Worker disconnected mid-cancel.";
+    render(<ClaimRunTabView task={task} />);
 
     expect(screen.getByText("Cancel uncertain")).toBeInTheDocument();
     expect(screen.getByText("Worker disconnected mid-cancel.")).toBeInTheDocument();
-    // An absent executor stays an explicit empty cell.
-    expect(screen.getByText("—")).toBeInTheDocument();
   });
 
   it("relays the latest Progress with its execution-start and last-update times", () => {
     render(
-      <DeliveryTabView
-        task={record("leaf", {
-          currentDelivery: delivery({
-            progress: {
-              deliveryId: "dlv_000000000001",
-              taskId: "leaf",
-              text: "Compiling workspace.",
-              observedAtMs: 1_700_000_000_100,
-              receivedAtMs: 1_700_000_360_000,
-              firstReceivedAtMs: 1_700_000_000_050,
-            },
+      <ClaimRunTabView
+        task={claimedTask({
+          progress: progress({
+            text: "Compiling workspace.",
+            receivedAtMs: 1_700_000_360_000,
           }),
         })}
       />,
@@ -354,6 +426,139 @@ describe("DeliveryTabView", () => {
     expect(screen.getByText("Compiling workspace.")).toBeInTheDocument();
     expect(screen.getByText(/Execution started:/)).toBeInTheDocument();
     expect(screen.getByText(/Last updated:/)).toBeInTheDocument();
+  });
+});
+
+/* --------------------------------------------------------------------- */
+/* Activity                                                               */
+/* --------------------------------------------------------------------- */
+
+function activityState(
+  items: readonly ActivityItem[],
+  overrides: Partial<TaskActivityState> = {},
+): TaskActivityState {
+  return {
+    items,
+    loading: false,
+    loadingMore: false,
+    error: null,
+    hasMore: false,
+    loadMore: async () => undefined,
+    retry: async () => undefined,
+    ...overrides,
+  };
+}
+
+function activityItem(overrides: Partial<ActivityItem> & { seq: number }): ActivityItem {
+  return { kind: "message", ...overrides };
+}
+
+describe("ActivityTabView", () => {
+  it("states that no Activity was captured", () => {
+    render(<ActivityTabView task={record("leaf")} activity={activityState([])} />);
+    expect(screen.getByText(/No Activity captured/)).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: /activity timeline/i })).toBeNull();
+  });
+
+  it("renders prompt, message, and tool call items in seq order with status", () => {
+    const task = record("leaf");
+    task.activityCount = 3;
+    render(
+      <ActivityTabView
+        task={task}
+        activity={activityState([
+          activityItem({ seq: 0, kind: "prompt", text: "You are working on task leaf." }),
+          activityItem({ seq: 1, kind: "message", text: "Reading the build files." }),
+          activityItem({
+            seq: 2,
+            kind: "toolCall",
+            name: "Read",
+            input: '{"path":"src/lib.rs"}',
+            output: "fn main() {}",
+            isError: false,
+            status: "completed",
+          }),
+        ])}
+      />,
+    );
+
+    const list = screen.getByRole("list", { name: /activity timeline/i });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.getAttribute("data-kind"))).toEqual([
+      "prompt",
+      "message",
+      "toolCall",
+    ]);
+    expect(within(list).getByText("You are working on task leaf.")).toBeInTheDocument();
+    expect(within(list).getByText("Read")).toBeInTheDocument();
+    expect(within(list).getByText('{"path":"src/lib.rs"}')).toBeInTheDocument();
+    expect(within(list).getByText("Completed")).toBeInTheDocument();
+    expect(screen.getByText("3 captured")).toBeInTheDocument();
+  });
+
+  it("flags an errored tool call and an unknown status honestly", () => {
+    const task = record("leaf");
+    task.activityCount = 1;
+    render(
+      <ActivityTabView
+        task={task}
+        activity={activityState([
+          activityItem({
+            seq: 4,
+            kind: "toolCall",
+            name: "Bash",
+            output: "exit 1",
+            isError: true,
+            status: "unknown",
+          }),
+        ])}
+      />,
+    );
+
+    expect(screen.getByText("Unknown")).toBeInTheDocument();
+    expect(screen.getByText("Error")).toBeInTheDocument();
+  });
+
+  it("offers Load more only while the Hub reports another page", () => {
+    const task = record("leaf");
+    task.activityCount = 250;
+    const loadMore = vi.fn(async () => undefined);
+    const { rerender } = render(
+      <ActivityTabView
+        task={task}
+        activity={activityState([activityItem({ seq: 0, kind: "prompt", text: "p" })], {
+          hasMore: true,
+          loadMore,
+        })}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /load more activity/i }));
+    expect(loadMore).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ActivityTabView
+        task={task}
+        activity={activityState([activityItem({ seq: 0, kind: "prompt", text: "p" })])}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /load more activity/i })).toBeNull();
+  });
+
+  it("reports a load failure with a retry", () => {
+    const task = record("leaf");
+    task.activityCount = 5;
+    const retry = vi.fn(async () => undefined);
+    render(
+      <ActivityTabView
+        task={task}
+        activity={activityState([], { error: "The Hub is restarting.", retry })}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("The Hub is restarting.");
+    fireEvent.click(screen.getByRole("button", { name: /^retry$/i }));
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 });
 

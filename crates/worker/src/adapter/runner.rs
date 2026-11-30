@@ -1,22 +1,27 @@
 //! Shared child-process lifecycle for the Process and Harness CLI Adapters: spawn in a
-//! private process group, await exit in a lightweight Tokio task, signal on cancel.
-//! No stdout/stderr parsing: Progress only ever comes from the Progress file.
+//! private process group, capture stdout/stderr into files (never pipes), await exit in a
+//! lightweight Tokio task, and signal on cancel. No stdout parsing happens here: Activity
+//! is read back from `events.jsonl` by the runtime's activity tailer.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use myrlet_protocol::delivery::CancelState;
-use myrlet_protocol::id::{DeliveryId, ExecutionRef};
+use myrlet_protocol::id::{ExecutionRef, TaskId};
+use myrlet_protocol::task::CancelState;
 use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
 use super::{AdapterError, HandlingEnded, SpawnSpec};
 use crate::process_group::{
-    configure_process_group, terminate_process_group, CANCEL_ACK_BOUND, CANCEL_GRACE,
+    configure_process_group, terminate_process_group, ProcessIdentity, CANCEL_ACK_BOUND,
+    CANCEL_GRACE,
 };
+#[cfg(unix)]
+use crate::process_group::{probe_identity, terminate_foreign_group, Probe};
 
 /// Cancellation rendezvous for one running execution. The exiting task owns the child
 /// process; this handle only asks it to stop and reports what it observed.
@@ -51,19 +56,30 @@ impl ProcessRunner {
     pub fn spawn(
         &self,
         executor: &str,
-        delivery_id: &DeliveryId,
+        task_id: &TaskId,
         spec: SpawnSpec<'_>,
         on_exit: UnboundedSender<HandlingEnded>,
     ) -> Result<ExecutionRef, AdapterError> {
+        // Files, not pipes, so a Worker crash never breaks the Harness. Append keeps a
+        // re-adopted execution's earlier output when the same Task is submitted again.
+        let stdout = open_append(spec.stdout_path).map_err(|source| AdapterError::Spawn {
+            executor: executor.to_owned(),
+            source,
+        })?;
+        let stderr = open_append(spec.stderr_path).map_err(|source| AdapterError::Spawn {
+            executor: executor.to_owned(),
+            source,
+        })?;
         let mut command = Command::new(spec.program);
         command
             .args(spec.args)
+            // stdin is `/dev/null` unless the adapter hands over a prompt on it.
             .stdin(
                 spec.stdin_prompt
                     .map_or_else(Stdio::null, |_| Stdio::piped()),
             )
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(Stdio::from(stdout))
+            .stderr(Stdio::from(stderr))
             .kill_on_drop(false);
         configure_process_group(&mut command);
 
@@ -74,6 +90,9 @@ impl ProcessRunner {
         // Captured while the child is unreaped: its PID stays allocated, so this is the
         // group ID of exactly this execution and cannot have been reused by another one.
         let pgid = child.id();
+        // The boot ID, group ID, and leader start time make the reference durable: a
+        // restarted Worker can prove or disprove that this group is still its execution.
+        let identity = pgid.and_then(ProcessIdentity::capture);
         if let Some(text) = spec.stdin_prompt {
             let Some(mut stdin) = child.stdin.take() else {
                 let _ = child.start_kill();
@@ -89,7 +108,12 @@ impl ProcessRunner {
             });
         }
 
-        let execution_ref = ExecutionRef::new(format!("exec_{}", uuid::Uuid::new_v4().simple()));
+        // Without a captured identity the reference cannot be resolved after a restart, so
+        // it keeps the opaque generated form and only this process can ever cancel it.
+        let execution_ref = ExecutionRef::new(identity.as_ref().map_or_else(
+            || format!("exec_{}", uuid::Uuid::new_v4().simple()),
+            ProcessIdentity::encode,
+        ));
         let (request, cancel_rx) = oneshot::channel();
         let (confirmed_tx, confirmed) = oneshot::channel();
         self.active
@@ -98,7 +122,7 @@ impl ProcessRunner {
             .insert(execution_ref.clone(), CancelHandle { request, confirmed });
         let active = Arc::clone(&self.active);
         let watched = execution_ref.clone();
-        let watched_delivery = delivery_id.clone();
+        let watched_task = task_id.clone();
         let timeout = spec.timeout;
         tokio::spawn(async move {
             // Scoping the pinned wait future releases its borrow of `child` before the
@@ -120,7 +144,7 @@ impl ProcessRunner {
                 End::Exited(Err(error)) => {
                     tracing::warn!(
                         %error,
-                        delivery = %watched_delivery,
+                        task = %watched_task,
                         "execution wait failed; handling stays unresolved"
                     );
                     false
@@ -134,7 +158,7 @@ impl ProcessRunner {
                     let termination = terminate_process_group(&mut child, pgid, CANCEL_GRACE).await;
                     if !termination.confirmed() {
                         tracing::warn!(
-                            delivery = %watched_delivery,
+                            task = %watched_task,
                             group_clear = termination.group_clear,
                             "timed-out execution could not be confirmed stopped"
                         );
@@ -148,7 +172,7 @@ impl ProcessRunner {
                 .remove(&watched);
             if ended {
                 let _ = on_exit.send(HandlingEnded {
-                    delivery_id: watched_delivery,
+                    task_id: watched_task,
                     execution_ref: watched,
                 });
             }
@@ -160,6 +184,10 @@ impl ProcessRunner {
     /// Cancel one execution: `Confirmed` only when the whole original process group was
     /// observed to disappear, else `Uncertain`, because a missing handle or a merely
     /// delivered signal proves nothing about side effects.
+    ///
+    /// A reference that is not in this process's map belongs to an execution started
+    /// before a restart. Its encoded identity is probed first; only a proven live group is
+    /// signalled, and only its observed disappearance is confirmed.
     pub async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState {
         let handle = self
             .active
@@ -167,7 +195,7 @@ impl ProcessRunner {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(execution_ref);
         let Some(handle) = handle else {
-            return CancelState::Uncertain;
+            return cancel_foreign_execution(execution_ref).await;
         };
         if handle.request.send(()).is_err() {
             return CancelState::Uncertain; // handling already ended before the request
@@ -177,6 +205,41 @@ impl ProcessRunner {
             _ => CancelState::Uncertain,
         }
     }
+}
+
+/// Cancel an execution this process did not spawn, proving identity before any signal.
+async fn cancel_foreign_execution(execution_ref: &ExecutionRef) -> CancelState {
+    #[cfg(unix)]
+    {
+        let Some(identity) = ProcessIdentity::parse(execution_ref.as_str()) else {
+            return CancelState::Uncertain;
+        };
+        match probe_identity(&identity) {
+            Probe::Gone => CancelState::Confirmed,
+            // Only a proven live group is signalled, and only its observed disappearance
+            // confirms the cancel.
+            Probe::Alive if terminate_foreign_group(&identity).await => {
+                match probe_identity(&identity) {
+                    Probe::Gone => CancelState::Confirmed,
+                    _ => CancelState::Uncertain,
+                }
+            }
+            _ => CancelState::Uncertain,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = execution_ref;
+        CancelState::Uncertain
+    }
+}
+
+/// Open an append-only capture file for the Harness's own stdout or stderr.
+fn open_append(path: &std::path::Path) -> std::io::Result<File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
 }
 
 /// Sleep for `timeout`, or never when the Task set no execution timeout.

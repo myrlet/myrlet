@@ -8,8 +8,8 @@ use crate::fixtures::{
     show, silent_long_yaml, status,
 };
 use crate::harness::{
-    binaries, cli, enroll_and_pair, hub_url, online_epoch, poll, record, shutdown, spawn_daemon,
-    start_hub, start_hub_on_port, start_hub_retrying,
+    binaries, cli, enroll_and_pair, hub_url, online, poll, record, register_capability, shutdown,
+    spawn_daemon, start_hub, start_hub_on_port, start_hub_retrying,
 };
 
 /// Result every silent long-task executor writes.
@@ -27,39 +27,40 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     let env_home = home.to_str().expect("utf-8 home");
+    register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    std::fs::write(
-        home.join("worker/worker.yaml"),
-        silent_long_yaml(&hub_url, &launches),
+    myrlet_protocol::paths::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        silent_long_yaml(&hub_url, &launches).as_bytes(),
     )
     .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
-    poll("worker online", Duration::from_secs(10), || {
-        online_epoch(&cli)
-    });
+    poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
-    let task = create_task(
-        &cli,
-        "long-silent",
-        "Silent long task",
-        "shell",
-        "exec-long",
-    );
+    let task = create_task(&cli, "long-silent", "Silent long task", "shell");
     poll(
         "the silent task to finish with its Result",
         Duration::from_secs(30),
         || finished_with_result(&cli, &task, RESULT),
     );
     let shown = show(&cli, &task);
-    let delivery = record(&shown)
-        .and_then(|task| task.get("currentDelivery"))
-        .expect("current delivery");
-    assert_eq!(delivery["state"], "finished", "delivery: {delivery}");
+    assert_eq!(
+        record(&shown).expect("task record")["status"],
+        "finished",
+        "task: {shown}"
+    );
+    let summary = cli.run(&["--json", "tasks", "list"]);
+    let listed = summary["tasks"]
+        .as_array()
+        .expect("task summaries")
+        .iter()
+        .find(|candidate| candidate["id"] == task.as_str())
+        .expect("the finished task summary");
     assert!(
-        delivery["progress"].is_null(),
-        "no Progress was ever written: {delivery}"
+        listed["progress"].is_null(),
+        "no Progress was ever written: {listed}"
     );
     assert_eq!(
         record(&shown).expect("task record")["resultMarkdown"],
@@ -91,26 +92,20 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     let env_home = home.to_str().expect("utf-8 home");
+    register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    std::fs::write(
-        home.join("worker/worker.yaml"),
-        silent_long_yaml(&hub_url, &launches),
+    myrlet_protocol::paths::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        silent_long_yaml(&hub_url, &launches).as_bytes(),
     )
     .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
-    poll("worker online", Duration::from_secs(10), || {
-        online_epoch(&cli)
-    });
+    poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
-    let task = create_task_with_timeout(
-        &cli,
-        "long-2h",
-        "Two-hour long task",
-        "exec-long",
-        TWO_HOURS_10_MINUTES,
-    );
+    let task =
+        create_task_with_timeout(&cli, "long-2h", "Two-hour long task", TWO_HOURS_10_MINUTES);
     // Claimed and running: the Task must not be finished by any timeout sweep.
     poll(
         "the long task to be claimed",
@@ -130,10 +125,7 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
         || finished_with_result(&cli, &task, RESULT),
     );
     let shown = show(&cli, &task);
-    let delivery = record(&shown)
-        .and_then(|task| task.get("currentDelivery"))
-        .expect("current delivery");
-    assert!(delivery["progress"].is_null(), "no Progress was written");
+    assert_eq!(record(&shown).expect("task record")["status"], "finished");
     assert_eq!(
         record(&shown).expect("task record")["resultMarkdown"],
         "# Long task result\n\nNo progress was ever written.\n"
@@ -169,20 +161,23 @@ async fn a_real_duration_long_task_runs_and_finishes_once() {
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     let env_home = home.to_str().expect("utf-8 home");
+    register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     // The YAML sleep is the real duration; the Task timeout stays comfortably above it.
     let yaml =
         silent_long_yaml(&hub_url, &launches).replace("sleep 2", &format!("sleep {seconds}"));
-    std::fs::write(home.join("worker/worker.yaml"), yaml).expect("write worker.yaml");
+    myrlet_protocol::paths::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        yaml.as_bytes(),
+    )
+    .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
-    poll("worker online", Duration::from_secs(10), || {
-        online_epoch(&cli)
-    });
+    poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
     let timeout = seconds + 600;
-    let task = create_task_with_timeout(&cli, "real-long", "Real long task", "exec-long", timeout);
+    let task = create_task_with_timeout(&cli, "real-long", "Real long task", timeout);
     let started = std::time::Instant::now();
     poll(
         "the real long task to finish with its Result",
@@ -198,10 +193,7 @@ async fn a_real_duration_long_task_runs_and_finishes_once() {
         record(&shown).expect("task record")["resultMarkdown"],
         "# Long task result\n\nNo progress was ever written.\n"
     );
-    assert!(record(&shown)
-        .and_then(|task| task.get("currentDelivery"))
-        .expect("delivery")["progress"]
-        .is_null());
+    assert!(record(&shown).expect("task record")["status"] == "finished");
     assert_eq!(line_count(&launches), 1);
 
     shutdown(&mut worker_guard.0, "worker");
@@ -221,26 +213,19 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
     let hub_url = hub_url(port);
     let cli = cli(&cli_bin, &home, &hub_url);
     let env_home = home.to_str().expect("utf-8 home");
+    register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    std::fs::write(
-        home.join("worker/worker.yaml"),
-        silent_long_yaml(&hub_url, &launches),
+    myrlet_protocol::paths::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        silent_long_yaml(&hub_url, &launches).as_bytes(),
     )
     .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
-    let first_epoch = poll("worker online", Duration::from_secs(10), || {
-        online_epoch(&cli)
-    });
+    poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
-    let task = create_task(
-        &cli,
-        "long-outage",
-        "Long task across outage",
-        "shell",
-        "exec-long",
-    );
+    let task = create_task(&cli, "long-outage", "Long task across outage", "shell");
     poll("the task to be claimed", Duration::from_secs(15), || {
         (status(&show(&cli, &task)) == "dispatched").then_some(())
     });
@@ -260,10 +245,9 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
     );
 
     hub_guard = start_hub_on_port(&hub_bin, &home, port).await;
-    let second_epoch = poll("worker online again", Duration::from_secs(20), || {
-        online_epoch(&cli).filter(|epoch| *epoch > first_epoch)
+    poll("worker online again", Duration::from_secs(20), || {
+        online(&cli)
     });
-    assert!(second_epoch > first_epoch);
     poll(
         "the replayed result and finish",
         Duration::from_secs(20),

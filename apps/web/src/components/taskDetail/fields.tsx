@@ -1,5 +1,5 @@
 /**
- * Small factual value cells shared by the Overview and Delivery views.
+ * Small factual value cells shared by the Overview and Claim & Run views.
  *
  * Each one states a Hub fact or an explicit empty value; none of them guesses,
  * rounds, or derives a verdict.
