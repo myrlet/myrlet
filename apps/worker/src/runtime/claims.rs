@@ -102,13 +102,18 @@ impl RuntimeCore {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        // The Hub resolves the Executor kind and writes it onto the committed Task.
+        // The Hub resolves the Executor kind and writes it onto the committed Task, and the
+        // Worker must run that kind. The adapter pinned at claim time is only a reuse for
+        // the default kind; when the Hub resolved another reported kind, select it so the
+        // `executionRef`, the Activity kind, and the startup prompt all match the claim.
         let Some(kind) = task.executor_kind else {
             tracing::warn!(task = %task.id, "committed claim resolved no executor kind");
             return;
         };
+        let default_kind = self.state().config.resolve_kind(None);
         let adapter = match pending
             .as_ref()
+            .filter(|_| default_kind == Some(kind))
             .map(|pending| Arc::clone(&pending.adapter))
             .or_else(|| self.state().adapters.get(&kind).cloned())
         {

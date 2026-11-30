@@ -20,13 +20,16 @@
 # Environment:
 #   MYRLET_ADMIN_TOKEN   required, non-empty (the Hub fails closed without it)
 #   MYRLET_HOME          data root (default: /var/lib/myrlet)
-#   MYRLET_HUB_BIND      Hub listen address (default: 0.0.0.0:4140); written into
-#                        hub/hub.yaml, which is the only source of that setting. The
-#                        local Worker always reaches the Hub over 127.0.0.1:<port>
 #   MYRLET_HUB_BIN, MYRLET_WORKER_BIN, MYRLET_CLI_BIN
 #                        optional binary paths; default to the image layout, and let an
 #                        integration test run this exact script against freshly built
 #                        binaries instead of the baked-in ones.
+#
+# The Hub's listen address is configuration, so it lives in `hub/hub.yaml` alone — never in
+# an environment variable. On first boot with no mounted `hub/hub.yaml`, this script writes
+# a default one (`bindAddr: 0.0.0.0:4140`). When one is already present (an operator mount,
+# or the test that chose the port by writing it), the script reads the port from it. The
+# local Worker always reaches the Hub over `127.0.0.1:<port>`.
 
 set -euo pipefail
 
@@ -79,27 +82,45 @@ fi
 export MYRLET_ADMIN_TOKEN
 
 MYRLET_HOME="${MYRLET_HOME:-/var/lib/myrlet}"
-MYRLET_HUB_BIND="${MYRLET_HUB_BIND:-0.0.0.0:4140}"
 export MYRLET_HOME
 
-# `MYRLET_HUB_BIND` is `<host>:<port>`; the local Worker and CLI always talk to
-# the loopback side of that same port. The Hub reads bindAddr from `hub/hub.yaml`
-# alone (environment variables never override it), so write it there first.
-port="${MYRLET_HUB_BIND##*:}"
-case "$port" in
-  '' | *[!0-9]*) die "MYRLET_HUB_BIND must look like <host>:<port> (got '$MYRLET_HUB_BIND')." ;;
-esac
-local_hub_url="http://127.0.0.1:${port}"
+# The Hub reads bindAddr from `hub/hub.yaml` alone (environment variables never override
+# it). Write a default file only when none is mounted; otherwise read the port the operator
+# (or the integration test) configured. The local Worker and CLI talk to the loopback side
+# of that same port.
 hub_dir="${MYRLET_HOME}/hub"
 hub_config="${hub_dir}/hub.yaml"
 install -d -m 0700 "$hub_dir"
-(
-  umask 077
-  printf 'bindAddr: %s\n' "$MYRLET_HUB_BIND" >"$hub_config"
-)
+if [ ! -f "$hub_config" ]; then
+  log "no hub configuration at ${hub_config}; writing the default bindAddr 0.0.0.0:4140"
+  (
+    umask 077
+    printf 'bindAddr: 0.0.0.0:4140\n' >"$hub_config"
+  )
+fi
+if [ ! -r "$hub_config" ]; then
+  die "cannot read the hub configuration at ${hub_config}."
+fi
+bind_addr="$(sed -n 's/^bindAddr:[[:space:]]*//p' "$hub_config" | head -n 1)"
+# Strip quotes and any trailing whitespace/CR so the port check sees the bare value.
+bind_addr="${bind_addr#"${bind_addr%%[![:space:]]*}"}"
+bind_addr="${bind_addr%"${bind_addr##*[![:space:]]}"}"
+bind_addr="${bind_addr#\"}"
+bind_addr="${bind_addr%\"}"
+bind_addr="${bind_addr#\'}"
+bind_addr="${bind_addr%\'}"
+if [ -z "$bind_addr" ]; then
+  # The Hub itself defaults to 127.0.0.1:4140 when the key is absent.
+  bind_addr="127.0.0.1:4140"
+fi
+port="${bind_addr##*:}"
+case "$port" in
+  '' | *[!0-9]*) die "hub.yaml bindAddr must look like <host>:<port> (got '$bind_addr')." ;;
+esac
+local_hub_url="http://127.0.0.1:${port}"
 
 # --- Hub --------------------------------------------------------------------
-log "starting hub on ${MYRLET_HUB_BIND} (MYRLET_HOME=${MYRLET_HOME})"
+log "starting hub on ${bind_addr} (MYRLET_HOME=${MYRLET_HOME})"
 "$HUB_BIN" &
 hub_pid=$!
 

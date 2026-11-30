@@ -124,6 +124,70 @@ async fn a_finished_task_releases_its_pinned_adapter_and_slot() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_committed_claim_runs_the_executor_kind_the_hub_resolved() {
+    // The Hub answers the claim with `claude` while the Worker's default (first) Executor is
+    // `process`. The Worker must run the resolved kind, not the default adapter it pinned
+    // while choosing a Slot; each Executor writes its own marker so the started process is
+    // observable rather than inferred.
+    let mut hub = support::start_with_claude_executor().await;
+    let (directory, home) = temp_home();
+    let process_marker = directory.path().join("process-ran");
+    let claude_marker = directory.path().join("claude-ran");
+    let fake = directory.path().join("claude");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\n: > '{}'\nexec sleep 5\n",
+            claude_marker.display()
+        ),
+    )
+    .expect("write fake claude");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    write_config(
+        &home,
+        &format!(
+            "hub: {}\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: ['-c', ': > {}']\n  - kind: claude\n    path: {}\n",
+            hub.url,
+            process_marker.display(),
+            fake.display()
+        ),
+    );
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    hub.send_frame(support::wakeup_frame("task_preferred"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    wait_for_task(&home, "task_preferred").await;
+
+    assert!(
+        eventually(|| claude_marker.exists(), Duration::from_secs(5)).await,
+        "the Hub-resolved `claude` Executor ran"
+    );
+    assert!(
+        !process_marker.exists(),
+        "the default `process` Executor pinned while choosing a Slot must not run"
+    );
+    let record = TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .get(&TaskId::new("task_preferred"))
+        .expect("registered Task");
+    assert_eq!(record.executor_kind, ExecutorKind::Claude);
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_refused_claim_drops_its_pending_adapter() {
     let mut hub = support::start_with_refused_claim().await;
     let (_directory, home) = temp_home();

@@ -110,6 +110,8 @@ struct Entrypoint {
 }
 
 impl Entrypoint {
+    /// Start the entrypoint against `home`, where the bind address already lives in
+    /// `hub/hub.yaml` (the Hub's only source) and the test reads the port from `bind`.
     fn start(
         hub: &Path,
         worker: &Path,
@@ -121,14 +123,13 @@ impl Entrypoint {
         let port = bind.rsplit(':').next().expect("port");
         let hub_url = format!("http://127.0.0.1:{port}");
         let log = std::fs::File::create(log_path).expect("create entrypoint log");
-        // The Hub's bind address lives in `hub/hub.yaml`, which only the entrypoint writes;
-        // the environment variable is input to the entrypoint, not the Hub.
+        // Configuration is YAML only: the test points the Hub at `hub/hub.yaml` before the
+        // entrypoint starts, so no environment variable configures the bind address.
         let child = Command::new(supported_bash())
             .process_group(0)
             .arg(entrypoint())
             .env("MYRLET_HOME", home)
             .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
-            .env("MYRLET_HUB_BIND", bind)
             .env("MYRLET_HUB_BIN", hub)
             .env("MYRLET_WORKER_BIN", worker)
             .env("MYRLET_CLI_BIN", cli)
@@ -394,6 +395,10 @@ impl Fixture {
         bind: &str,
         log_name: &str,
     ) -> Entrypoint {
+        // The test chooses the port by writing `hub/hub.yaml` before the entrypoint starts;
+        // that file is the Hub's only bind-address source, so the entrypoint never has to
+        // invent one (and never reads a bind environment variable).
+        crate::harness::write_hub_yaml(home, bind.rsplit(':').next().unwrap().parse().unwrap());
         Entrypoint::start(hub, worker, cli, home, bind, &self.path(log_name))
     }
 }
@@ -413,30 +418,31 @@ fn wait_worker_approved(entry: &Entrypoint, cli: &Path, home: &Path, what: &str)
     id
 }
 
-/// Submit one Task for the all-in-one Worker's `shell`/`exec-shell` Slot.
-fn submit_shell_task(entry: &Entrypoint, cli: &Path, home: &Path, key: &str) -> String {
-    let created = entry
-        .cli(
-            cli,
-            home,
-            &[
-                "--json",
-                "tasks",
-                "submit",
-                "--idempotency-key",
-                key,
-                "--title",
-                "all-in-one first task",
-                "--prompt",
-                "run the local shell",
-                "--capability",
-                "shell",
-                "--preferred-executor-kind",
-                "process",
-            ],
-        )
-        .expect("submit task");
-    created["id"].as_str().expect("task id").to_owned()
+/// Submit one Task for the all-in-one Worker's default `process` Executor.
+///
+/// Returns `None` while the Hub is still starting, so a poll can retry; a real rejection
+/// (e.g. an unregistered capability) panics instead of being retried as a timeout.
+fn submit_shell_task(entry: &Entrypoint, cli: &Path, home: &Path, key: &str) -> Option<String> {
+    let created = entry.cli(
+        cli,
+        home,
+        &[
+            "--json",
+            "tasks",
+            "submit",
+            "--idempotency-key",
+            key,
+            "--title",
+            "all-in-one first task",
+            "--prompt",
+            "run the local shell",
+            "--capability",
+            "shell",
+            "--preferred-executor-kind",
+            "process",
+        ],
+    )?;
+    created["id"].as_str().map(str::to_owned)
 }
 
 #[tokio::test]
@@ -449,8 +455,31 @@ async fn a_fresh_install_reaches_a_completed_first_task() {
     let mut entry = fixture.start(&hub_bin, &worker_bin, &cli_bin, &home, &bind, "fresh.log");
     let local_id = wait_worker_approved(&entry, &cli_bin, &home, "the local worker approved");
 
-    // A Task the default `shell`/`exec-shell` Slot can run is claimed and reaches `finished`.
-    let task = submit_shell_task(&entry, &cli_bin, &home, "first-task");
+    // A Task requiring a registered capability can run on the default `process` Executor.
+    let registered = entry
+        .cli(
+            &cli_bin,
+            &home,
+            &[
+                "--json",
+                "capabilities",
+                "add",
+                "shell",
+                "--description",
+                "local shell",
+            ],
+        )
+        .expect("the Hub issued the Admin capability list");
+    assert_eq!(registered["capability"]["name"], "shell", "{registered}");
+    let task = entry
+        .poll(
+            &cli_bin,
+            &home,
+            "the first task's submission",
+            Duration::from_secs(10),
+            |_| submit_shell_task(&entry, &cli_bin, &home, "first-task"),
+        )
+        .to_owned();
     entry.poll(
         &cli_bin,
         &home,
