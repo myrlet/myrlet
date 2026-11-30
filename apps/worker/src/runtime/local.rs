@@ -153,13 +153,6 @@ async fn progress_sync(
     command: &LocalCommand,
     task_id: &TaskId,
 ) -> LocalReply {
-    if core.connection_id().is_none() {
-        return LocalReply {
-            hub_confirmed: Some(false),
-            outcome: "recorded locally; no live Hub connection, sync will resume".into(),
-            ..LocalReply::accepted(command, "")
-        };
-    }
     match core.reconcile_progress(task_id).await {
         ProgressOutcome::Confirmed => LocalReply {
             hub_confirmed: Some(true),
@@ -188,7 +181,9 @@ async fn progress_sync(
         },
         ProgressOutcome::Disconnected => LocalReply {
             hub_confirmed: Some(false),
-            outcome: "recorded locally; the Hub did not confirm yet, sync will resume".into(),
+            outcome:
+                "progress validated and recorded locally; no live Hub connection, sync will resume"
+                    .into(),
             ..LocalReply::accepted(command, "")
         },
         ProgressOutcome::Storage(error) => {
