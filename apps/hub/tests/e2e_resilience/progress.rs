@@ -174,7 +174,9 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     let script = write_script(
         &directory.path().join("bin"),
         "progress_harness.sh",
-        &HARNESS.replace("SIGNAL_DIR", &signals.display().to_string()),
+        &HARNESS
+            .replace("SIGNAL_DIR", &signals.display().to_string())
+            .replace("MIXED_STEPS", MIXED_STEPS),
     );
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let client = cli(&cli_bin, &home, &hub_url);
