@@ -19,27 +19,34 @@ Worker passes only a **short startup prompt**: minimal Task identification (`tas
 
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. See [Storage — Data Root](storage.md#data-root-myrlet_home).
 
-- **Progress file ownership**: The Harness may write `progress.json` as a [step snapshot](#progress-steps). The startup prompt gives its path and the array format. The Worker only reads and relays this file.
+- **Progress file ownership**: The Harness may write `progress.json` as a [step snapshot](#progress-steps). The startup prompt gives its path and report format. The Worker reads and validates the file before reporting it.
 - **Result file ownership**: Worker **never** creates, writes, or edits `result.md`. The Harness optionally writes one UTF-8 Markdown result (max 64 KiB per [Configuration](configuration.md#fixed-constants)); Worker polls it, classifies the reading, and reconciles the Hub copy by content hash. A missing file is `Absent`; a whitespace-only file is `Empty`; either clears the Hub copy. A symlinked, group/world-accessible, oversized, non-UTF-8, or partially written file is `Unreadable` and **never** clears it. Result sync is independent of Progress and Finish, and never invokes the Harness again.
 - **`done` and end of handling**: The Harness may call `myrlet done <task-id>` as its last command; the signal is optional, repeatable, and idempotent. It tells the local Worker that handling finished and requests Result reconciliation, but never terminates the Harness. Worker-observed end of the Harness process group remains the authority for Finish; if `done` is omitted, end of the process group still triggers the final sync and Finish.
 
 ### Progress steps
 
-`progress.json` contains the complete current array of steps for this Task. The Harness rewrites the array whenever a step changes, retaining the other steps. For example, one write can end the build and start the tests:
+The Harness writes one complete report to `progress.json` whenever a step or its estimate of remaining Task time changes. It retains the other steps in each write. The `progress` array holds the execution plan. Its sibling `estimatedRemainingMs` holds the Harness’s estimate for the entire Task, in milliseconds as of this report. The Harness can omit the estimate or send `null` when it is unknown. For example:
 
 ```json
-[
-  {"index": 1, "title": "Build Worker", "status": "done", "startedAtMs": 1000, "endedAtMs": 4000},
-  {"index": 2, "title": "Run tests", "status": "running", "detail": "Checking reconnect", "startedAtMs": 4000, "estimatedEndAtMs": 12000},
-  {"index": 3, "title": "Review results", "status": "pending"}
-]
+{
+  "progress": [
+    {"index": 1, "title": "Build Worker", "status": "done", "startedAtMs": 1000, "endedAtMs": 4000},
+    {"index": 2, "title": "Run tests", "status": "running", "detail": "Checking reconnect", "startedAtMs": 4000, "estimatedEndAtMs": 12000},
+    {"index": 3, "title": "Review results", "status": "pending"}
+  ],
+  "estimatedRemainingMs": 15000
+}
 ```
 
-Each step requires a positive integer `index`, a nonblank `title`, and a `status` of `pending`, `running`, `blocked`, `done`, or `skipped`. The index is unique within a Task and stays with the step across writes. Readers order steps by ascending index. Every `running` step is current, including parallel work. A `blocked` step can explain what it awaits in the optional `detail` string.
+The Worker owns full Progress validation before sync:
 
-The Harness supplies timestamps as Unix milliseconds. It records `startedAtMs` when work begins, can revise `estimatedEndAtMs`, and records `endedAtMs` when it observes the step end. Updates to detail or ETA preserve the original start. Unknown times are omitted. A Worker poll, Hub receipt, cancellation, or Task Finish cannot supply a missing step time.
+- Parse bounded JSON with a required `progress` array. Each step requires a unique positive integer `index`, a nonblank string `title`, and a `status` of `pending`, `running`, `blocked`, `done`, or `skipped`. Optional `detail` is a string. Apply the [file and normalized report limits](configuration.md#fixed-constants).
+- Step times, when supplied, are nonnegative integer Unix milliseconds. If both actual times exist, `endedAtMs` must be at least `startedAtMs`. The optional report-level duration is a nonnegative integer or `null`. Zero is a valid estimate.
+- Reject a partial, missing, malformed, or oversized report without replacing the latest accepted snapshot. A complete report with `"progress": []` is valid, even after a non-empty report. A missing file or `null` array cannot clear progress.
 
-A valid file contains at least one step. Missing, partial, malformed, duplicate-index, empty, or oversized input leaves the last accepted snapshot intact. Step snapshots use the [fixed Progress bounds](configuration.md#fixed-constants). For change detection, compare the complete known step fields in index order. Formatting, JSON member order, unknown fields, and input array order do not trigger an upload. An ETA-only or status-only change does. If a poll misses a write, the next valid file still supplies every step.
+The Harness keeps an index stable across writes and owns each step’s lifecycle. It records actual times when observed, preserves the original start across updates, and may revise a step’s estimated end. Unknown step times are omitted. Several steps may run concurrently. Readers order steps by index. Validation checks each snapshot independently, with no sequential transition rules or inferred step times.
+
+For change detection the Worker compares all known step fields in index order and the Task estimate, treating an omitted estimate as `null`. Formatting, JSON member order, unknown fields and input array order have no effect. A report changing only the estimate is forwarded, including a change from a value to unknown. If a poll misses a write, the next valid report still supplies the whole snapshot.
 
 ## Activity Capture
 

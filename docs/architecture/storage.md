@@ -50,7 +50,7 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | --- | --- |
 | `tasks` | Task definition and relationship fields, status, owner, claim fields (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, `cancelState`, `cancelReason`), Result (`resultMarkdown`, `resultSha256`, `resultRecordedAtMs`), activity summary and run record (`harness_summary`, `executor_kind`, `model`, `session_id`, `started_at_ms`, `ended_at_ms`, the five token-usage columns), and timestamps. No `version`. |
 | `task_deps` | Sibling dependency edges. |
-| `task_progress` | One latest Progress row per Task (Task ID, normalized step array as JSON, Worker observation stamp, latest and first Hub receipt times). |
+| `task_progress` | One latest Progress row per Task (Task ID, normalized steps and nullable Harness estimate from the same report, Worker observation stamp, latest and first Hub receipt times). |
 | `task_activity` | One Activity row per `(task_id, seq)` (`task_id`, `seq`, `kind`, `name`, `input`, `output`, `is_error`, `status`, `text`), upserted on `seq`. |
 | `workers` | Server-controlled `permissionTier` (`worker` or `owner`), Admin-set display `name` and `roles`, approval, revoked state, `inventory_json` (latest `worker.hello` inventory), token hash, and last-seen. |
 | `capabilities` | Hub-maintained capability list (`name`, `description`, `created_at_ms`). |

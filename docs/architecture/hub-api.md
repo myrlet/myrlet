@@ -51,7 +51,15 @@ The Admin token is a distinct principal. It is checked before the Worker verifie
 - `related` is bounded to `200` entries ordered by `(createdAtMs, id)`, read through the parent and reverse-dependency indexes. When a Task has more direct relatives than that page, `relatedTruncated` is `true`; the response is never silently short.
 - Visibility anchors on the Task's claim and never expands recursively from a related Task.
 
-The full `task`, Task list entries, and snapshot entries all expose `progress` as the same [step array](harness-integration.md#progress-steps), or `null` until the first accepted report. Step timestamps come from the Harness.
+The authorized full Task detail returns `task.progress` as the ordered [step array](harness-integration.md#progress-steps), with `null` before any accepted report and `[]` for an explicitly empty plan. Limited one-hop reads omit both Progress projections.
+
+Task list and global snapshot entries expose only `progressSummary`, derived from the same latest accepted report. For the three-step example in [Harness integration](harness-integration.md#progress-steps), the summary is:
+
+```json
+{"completedSteps": 1, "totalSteps": 3, "percentage": 33, "estimatedRemainingMs": 15000}
+```
+
+`totalSteps` counts every step. `completedSteps` counts `done` steps. A `skipped` step counts only toward the total. `percentage` is the integer floor of `100 × completedSteps / totalSteps`. Before the first report, `progressSummary` is `null`. For an accepted empty plan both counts are zero and `percentage` is `null`. The estimate always reflects the Harness value in the latest report, including zero or `null`. The Worker validates and forwards it, the Hub stores and exposes it, and clients display it as reported. These consumers never predict remaining time, subtract elapsed time, or derive an estimate from step counts, prior durations, or step timestamps.
 
 The full Task record adds the run record (`executorKind`, `model`, `sessionId`, `startedAtMs`, `endedAtMs`, `usage`), `activityCount`, and `harnessSummary`. It never carries Activity item bodies; read those through `GET /v1/tasks/{id}/activity`. The model semantics are owned by [Harness integration — Activity capture](harness-integration.md#activity-capture).
 
@@ -83,7 +91,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 
 | Method & Path | Authorization and purpose |
 | --- | --- |
-| `GET /v1/snapshot` | Owner/Admin. Primary global read view: cluster/Worker inventory, bounded Task summaries, current claims & latest Progress, and current `eventCursor`. Includes Worker-reported Agent runtime observations only where such telemetry is available. |
+| `GET /v1/snapshot` | Owner/Admin. Primary global read view: cluster/Worker inventory, bounded Task summaries, current claims & Progress summaries, and current `eventCursor`. Includes Worker-reported Agent runtime observations only where such telemetry is available. |
 | `GET /v1/tasks` | Owner/Admin. Bounded newest-first global Task summaries (`?limit=`); returns `totalTasks`, `truncated`, and `eventCursor`. |
 | `GET /v1/tasks/{id}` | Owner/Admin may read any Task in full. Worker may read its claimed Task in full, or a directly related Task as a limited summary. |
 | `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its claimed Task and returns only one-hop related-Task summaries. |
@@ -157,10 +165,10 @@ Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All r
 ### `POST /v1/worker/tasks/{taskId}/progress`
 
 ```json
-{ "observedAtMs": 1764070000123, "progress": [{ "index": 1, "title": "Run tests", "status": "running" }] }
+{ "observedAtMs": 1764070000123, "progress": [{ "index": 1, "title": "Run tests", "status": "running" }], "estimatedRemainingMs": 20000 }
 ```
 
-- `progress` carries the complete validated [step snapshot](harness-integration.md#progress-steps). The Worker assigns `observedAtMs` for write ordering.
+- The Worker forwards the [validated report](harness-integration.md#progress-steps) and adds `observedAtMs` for write ordering. The Hub checks the HTTP body limit, envelope shape and wire types, authenticated claim ownership, current connection and observation stamp. Full step validation runs once at the Worker boundary.
 - Hub stores **one latest-value row per Task**.
 - Equal `observedAtMs` is an idempotent duplicate; older `observedAtMs` is rejected so retries cannot move Progress backwards.
 - Returns `ProgressReceipt { taskId, acceptedAtMs, firstAcceptedAtMs, duplicate }`.
@@ -232,7 +240,7 @@ The Activity model, field sources, token normalization, and the not-collected li
 
 - `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAt`, `eventCursor`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Configuration](configuration.md#fixed-constants));
 - connected/disconnected Workers with approval status, permission tier, Hub-stored `name` and `roles`, scheduling inventory (`slots`, `capabilities`, `executorKinds`, and the derived `unknownCapabilities` list), and observation timestamps. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
-- Task summaries (status, hierarchy, `dependencies`, `blockedBy`, claim summary, latest `progress`, and `activityCount`). Summaries never carry Activity item bodies or the Summary (`harnessSummary`) text.
+- Task summaries (status, hierarchy, `dependencies`, `blockedBy`, claim summary, `progressSummary`, and `activityCount`). Summaries never carry Activity item bodies or the Summary (`harnessSummary`) text.
 
 Snapshot is purely observational and never reserves capacity.
 
