@@ -92,9 +92,15 @@ While a Task is unclaimed you may change any of its fields or dependencies; the 
 ```bash
 myrlet --json tasks update '<task-id>' --depends-on '<other-id>'
 myrlet --json tasks update '<task-id>' --title 'New title'
+myrlet --json tasks update '<task-id>' --capability gpu --capability docker  # replace requiredCapabilities
+myrlet --json tasks update '<task-id>' --clear-capabilities                   # empty requiredCapabilities
+myrlet --json tasks update '<task-id>' --preferred-role builder               # set a soft preference
+myrlet --json tasks update '<task-id>' --clear-preferred-worker               # clear a soft preference
 myrlet --json tasks cancel '<task-id>'
 myrlet --json tasks finish '<task-id>'   # coordination-only Task that was never claimed
 ```
+
+Routing edits send only the flags you pass: an omitted preference or capability list stays unchanged, a `--preferred-*` value sets it, and its `--clear-preferred-*` flag sends `null`. `requiredCapabilities` and Slot choice are hard constraints; `preferredWorkerId`, `preferredRole`, and `preferredExecutorKind` are soft and never block a claim (see [Task model — Task Definition](../../docs/architecture/task-model.md#task-definition)).
 
 Cancelling a prerequisite does **not** change its dependents: they stay `held` until you edit their dependencies or cancel them (see [Task model — Submission and readiness](../../docs/architecture/task-model.md#submission-and-readiness)).
 
