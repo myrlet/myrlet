@@ -226,7 +226,10 @@ export interface AtlasFramingOptions {
   maxScale: number;
   padX: number;
   padTop: number;
+  /** Bottom inset; the overview map and the zoom cluster live here. */
   padBottom: number;
+  /** Left inset beyond `padX`, added to the overview map's own width. */
+  padLeft?: number;
 }
 
 export interface AtlasComfortOptions {
@@ -234,6 +237,8 @@ export interface AtlasComfortOptions {
   minScale: number;
   maxScale: number;
   pad: number;
+  /** Extra insets for the overlays that sit above the canvas. */
+  padding?: { top?: number; right?: number; bottom?: number; left?: number };
 }
 
 /** Whole-atlas frame; `zoomToFit` is the same scale so callers can compare it. */
@@ -243,14 +248,15 @@ export function fitAtlasFrame(
   bounds: AtlasFramingBounds,
   options: AtlasFramingOptions,
 ): { view: AtlasView; zoomToFit: number } {
-  const availW = Math.max(120, width - options.padX * 2);
+  const padLeft = options.padX + (options.padLeft ?? 0);
+  const availW = Math.max(120, width - padLeft - options.padX);
   const availH = Math.max(120, height - options.padTop - options.padBottom);
   const zoomToFit = Math.min(availW / bounds.width, availH / bounds.height);
   const scale = Math.min(options.maxScale, Math.max(options.minScale, zoomToFit));
   return {
     view: {
       scale,
-      panX: options.padX + (availW - bounds.width * scale) / 2 - bounds.minX * scale,
+      panX: padLeft + (availW - bounds.width * scale) / 2 - bounds.minX * scale,
       panY: options.padTop + (availH - bounds.height * scale) / 2 - bounds.minY * scale,
     },
     zoomToFit,
@@ -260,7 +266,9 @@ export function fitAtlasFrame(
 /**
  * Readable first frame: anchor the atlas origin — never the atlas center — at a
  * comfortable inset, so cards stay crisp and keep their Delivery/Progress
- * footer. Off-screen tree blocks remain reachable via the overview and `Fit`.
+ * footer. It never magnifies past the size that actually fills the stage, so a
+ * tall board still starts with all of its cards on screen instead of a crisp
+ * crop the operator has to `Fit` by hand.
  */
 export function comfortableAtlasFrame(
   bounds: AtlasFramingBounds,
@@ -268,7 +276,9 @@ export function comfortableAtlasFrame(
   options: AtlasComfortOptions,
 ): AtlasView {
   const scale = Math.min(options.maxScale, Math.max(options.minScale, zoomToFit));
-  return { scale, panX: options.pad - bounds.minX * scale, panY: options.pad - bounds.minY * scale };
+  const padLeft = options.pad + (options.padding?.left ?? 0);
+  const padTop = options.pad + (options.padding?.top ?? 0);
+  return { scale, panX: padLeft - bounds.minX * scale, panY: padTop - bounds.minY * scale };
 }
 
 interface RoutedEdge {
@@ -334,6 +344,35 @@ function routeEdge(source: AtlasPosition, target: AtlasPosition): RoutedEdge {
 }
 
 const EDGE_ORDER: Readonly<Record<AtlasEdgeKind, number>> = { source: 0, dependency: 1, parent: 2 };
+
+/**
+ * Relationship count for a Task set, independent of where the Board puts the
+ * cards. It is the same three Hub relations the canvas draws (parent, sibling
+ * dependency, retry source), counted only when both endpoints are in the set,
+ * so List and Board can share one honest number.
+ */
+export function countTaskRelations(tasks: readonly SnapshotTaskSummary[]): number {
+  const ids = new Set(tasks.map((task) => task.id));
+  const seen = new Set<string>();
+  const add = (kind: AtlasEdgeKind, sourceId: string, targetId: string): void => {
+    if (sourceId === targetId || !ids.has(sourceId) || !ids.has(targetId)) {
+      return;
+    }
+    seen.add(`${kind}:${sourceId}->${targetId}`);
+  };
+  for (const task of tasks) {
+    if (task.parentTaskId !== null) {
+      add("parent", task.parentTaskId, task.id);
+    }
+    if (task.sourceTaskId !== null) {
+      add("source", task.sourceTaskId, task.id);
+    }
+    for (const dependencyId of new Set(task.dependencies)) {
+      add("dependency", dependencyId, task.id);
+    }
+  }
+  return seen.size;
+}
 
 /** Real relationship edges only: both endpoints visible and the relation recorded. */
 export function computeAtlasEdges(

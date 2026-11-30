@@ -10,6 +10,7 @@
 
 import type { WorkerRecord } from "../../api/types";
 import { workerCapabilities, workerExecutorKinds, workerSlots } from "../../model/workerInventory";
+import { workerLabel } from "../../model/workerPresence";
 
 export type WorkerFilter = "all" | "pending" | "approved" | "offline" | "revoked";
 
@@ -19,7 +20,7 @@ export const WORKER_FILTERS: readonly {
 }[] = [
   { value: "all", label: "All" },
   { value: "pending", label: "Pending" },
-  { value: "approved", label: "Approved" },
+  { value: "approved", label: "Online" },
   { value: "offline", label: "Offline" },
   { value: "revoked", label: "Revoked" },
 ];
@@ -84,4 +85,37 @@ export function workerCounts(workers: readonly WorkerRecord[]): WorkerCounts {
     slots += workerSlots(worker);
   }
   return { registered: workers.length, online, offline, pending, revoked, slots };
+}
+
+/** The count each status filter would show, derived from the same KPI facts. */
+export function workerFilterCounts(counts: WorkerCounts): Record<WorkerFilter, number> {
+  return {
+    all: counts.registered,
+    approved: counts.online,
+    pending: counts.pending,
+    offline: counts.offline,
+    revoked: counts.revoked,
+  };
+}
+
+/**
+ * Presentation ordering only: online first, then pending, offline, and revoked;
+ * within a group by display label (case-insensitive), so the inventory reads
+ * busiest-first without implying any change to Hub truth.
+ */
+const STATE_RANK: Record<Exclude<WorkerFilter, "all">, number> = {
+  approved: 0,
+  pending: 1,
+  offline: 2,
+  revoked: 3,
+};
+
+export function sortWorkers(workers: readonly WorkerRecord[]): readonly WorkerRecord[] {
+  return [...workers].sort((a, b) => {
+    const rank = STATE_RANK[workerState(a)] - STATE_RANK[workerState(b)];
+    if (rank !== 0) {
+      return rank;
+    }
+    return workerLabel(a).toLowerCase().localeCompare(workerLabel(b).toLowerCase());
+  });
 }

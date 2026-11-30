@@ -34,6 +34,7 @@ import {
 } from "../../format";
 import { shortId } from "../../model/shortId";
 import { ProgressMeter } from "../ProgressMeter";
+import ResultMarkdown from "../ResultMarkdown";
 import { ResultPreview } from "../ResultPreview";
 import { TaskStatusBadge } from "../StatusBadge";
 import { IdValue, MetaCell, TimestampValue } from "./fields";
@@ -175,7 +176,7 @@ export function OverviewView({
             </button>
           </div>
           <div className="summary-box">
-            <pre className="prompt-box-text">{task.harnessSummary}</pre>
+            <ResultMarkdown markdown={task.harnessSummary} />
           </div>
         </section>
       ) : null}

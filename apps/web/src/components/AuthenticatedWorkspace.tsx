@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { TASK_STATUS_META } from "../format";
 import { isWorkerOnline } from "../model/workerPresence";
+import { countTaskRelations } from "./workAtlasLayout";
 import type { Theme } from "../state/useAppearance";
 import { useInspectorPanel } from "../state/useInspectorPanel";
 import type { useHub } from "../state/useHub";
@@ -34,7 +35,6 @@ import { useWorkerCommandNotices } from "./useWorkerCommandNotices";
 
 const INITIAL_ATLAS_META: AtlasBoardMeta = {
   zoomPercent: 100,
-  relationCount: 0,
   canRestore: false,
 };
 
@@ -65,7 +65,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     setCategory,
     scopedTasks,
   } = useTaskCategories(tasks);
+  /* Tasks in the current scope, and every Task loaded: the picker's `All Tasks`
+     row states the second, the status bar the first. */
   const totalTasks = scopedTasks.length;
+  const allTasksCount = tasks.length;
 
   /* The Board opens first; List provides a compact task outline. */
   const [mode, setMode] = useState<WorkspaceMode>("board");
@@ -99,6 +102,16 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     toggleExpandAll,
   } = useWorkspaceOutline(scopedTasks, currentCategory);
 
+  /* Switching scope clears the status filter: the new set is a fresh view, not
+     the old category's filter applied to unfamiliar Tasks. */
+  const changeCategory = useCallback(
+    (category: string) => {
+      clearFilter();
+      setCategory(category);
+    },
+    [clearFilter, setCategory],
+  );
+
   const scopedTaskIds = useMemo(
     () => new Set(scopedTasks.map((task) => task.id)),
     [scopedTasks],
@@ -117,13 +130,13 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     (taskId: string) => {
       const category = effectiveCategoryByTaskId.get(taskId);
       if (category !== undefined && category !== currentCategory) {
-        setCategory(category);
+        changeCategory(category);
       }
       if (dockWorkers) setWorkersOpen(false);
       inspector.reveal();
       void hub.selectTask(taskId);
     },
-    [currentCategory, dockWorkers, effectiveCategoryByTaskId, hub.selectTask, inspector.reveal, setCategory],
+    [currentCategory, dockWorkers, effectiveCategoryByTaskId, hub.selectTask, inspector.reveal, changeCategory],
   );
 
   const selectWorkerTask = useCallback(
@@ -282,6 +295,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   const onlineWorkerCount = workers.filter(isWorkerOnline).length;
   const boardMode = mode === "board";
+  /* One honest relationship count for both views: the same three Hub relations
+     the Board draws, restricted to the filtered set. Board ownership of it ended
+     the state where leaving the Board froze the List on a stale number. */
+  const relationCount = countTaskRelations(visibleTasks);
   const activeStatusLabel =
     statusFilter === null ? null : TASK_STATUS_META[statusFilter].label;
   const workersPanel = workersOpen ? (
@@ -343,12 +360,13 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               workers={workers}
               categories={categories}
               currentCategory={currentCategory}
+              totalTaskCount={allTasksCount}
               selectedTaskId={hub.selectedTaskId}
               selectedDetail={hub.selectedTask}
               inspectorOpen={inspector.open && !(dockWorkers && workersOpen)}
               activeStatusLabel={activeStatusLabel}
               onToggleInspector={toggleInspector}
-              onSelectCategory={setCategory}
+              onSelectCategory={changeCategory}
               onClearFilter={clearFilter}
               onSelectTask={selectTaskAndReveal}
               onClearSelection={clearSelection}
@@ -361,7 +379,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               workers={workers}
               categories={categories}
               currentCategory={currentCategory}
-              onSelectCategory={setCategory}
+              totalTaskCount={allTasksCount}
+              onSelectCategory={changeCategory}
               tasksTruncated={tasksTruncated}
               selectedTaskId={hub.selectedTaskId}
               allExpanded={allExpanded}
@@ -407,12 +426,16 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         statusFilter={statusFilter}
         statusCounts={statusCounts}
         totalTasks={totalTasks}
-        relationCount={atlasMeta.relationCount}
+        visibleTasks={visibleTasks.length}
+        relationCount={relationCount}
         zoomPercent={boardMode ? atlasMeta.zoomPercent : null}
         menuOpen={statusMenuOpen}
         triggerRef={statusTriggerRef}
         onMenuOpenChange={setStatusMenuOpen}
         onSelectStatus={setStatusFilter}
+        onOpenPalette={togglePalette}
+        onOpenShortcuts={openShortcuts}
+        onToggleInspector={toggleInspector}
       />
 
       {!dockWorkers && workersPanel}
@@ -426,13 +449,16 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       <CommandPalette
         open={paletteOpen}
         mode={mode}
-        tasks={scopedTasks}
+        /* ⌘K searches every loaded Task, not just the current scope; selecting
+           one switches the scope to its category. */
+        tasks={tasks}
         effectiveCategoryByTaskId={effectiveCategoryByTaskId}
         selectedTask={hub.selectedTask}
         theme={theme}
         onClose={() => setPaletteOpen(false)}
         onSelectTask={selectTaskAndReveal}
         onSelectMode={setMode}
+        onSelectCategory={changeCategory}
         onOpenWorkers={openWorkers}
         onToggleInspector={toggleInspector}
         onFitBoard={() => atlasRef.current?.fit()}

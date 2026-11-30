@@ -32,6 +32,18 @@ export function AtlasMinimap({ nodes, positions, bounds, viewWorld, onPanTo }: A
   const [open, setOpen] = useState(startsOpen);
   if (bounds === null) return null;
   const minimapScale = minimapScaleFor(bounds);
+  /* Clamped to the map: a stage wider than the framed set would otherwise draw
+     a viewport rectangle larger than the map and hide every card under it. */
+  const viewLeft = Math.max(0, (viewWorld.x - bounds.minX) * minimapScale);
+  const viewTop = Math.max(0, (viewWorld.y - bounds.minY) * minimapScale);
+  const viewRight = Math.min(
+    MINIMAP_WIDTH,
+    (viewWorld.x + viewWorld.width - bounds.minX) * minimapScale,
+  );
+  const viewBottom = Math.min(
+    MINIMAP_HEIGHT,
+    (viewWorld.y + viewWorld.height - bounds.minY) * minimapScale,
+  );
 
   const handleClick = (event: ReactMouseEvent<HTMLButtonElement>): void => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -85,10 +97,10 @@ export function AtlasMinimap({ nodes, positions, bounds, viewWorld, onPanTo }: A
             className="atlas-minimap-viewport" aria-hidden="true"
             style={{
               position: "absolute",
-              left: (viewWorld.x - bounds.minX) * minimapScale,
-              top: (viewWorld.y - bounds.minY) * minimapScale,
-              width: Math.max(2, viewWorld.width * minimapScale),
-              height: Math.max(2, viewWorld.height * minimapScale),
+              left: viewLeft,
+              top: viewTop,
+              width: Math.max(2, viewRight - viewLeft),
+              height: Math.max(2, viewBottom - viewTop),
             }}
           />
         </button>

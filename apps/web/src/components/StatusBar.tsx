@@ -20,12 +20,18 @@ export interface StatusBarProps {
   readonly statusFilter: TaskStatus | null;
   readonly statusCounts: Readonly<Record<TaskStatus, number>>;
   readonly totalTasks: number;
+  /** Tasks left after the status filter; equals `totalTasks` when none is set. */
+  readonly visibleTasks: number;
   readonly relationCount: number;
   readonly zoomPercent: number | null;
   readonly menuOpen: boolean;
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
   readonly onMenuOpenChange: (open: boolean) => void;
   readonly onSelectStatus: (status: TaskStatus | null) => void;
+  /* The hinted shortcuts are real buttons, so the hint is not a dead caption. */
+  readonly onOpenPalette: () => void;
+  readonly onOpenShortcuts: () => void;
+  readonly onToggleInspector: () => void;
 }
 
 export function StatusBar(props: StatusBarProps) {
@@ -34,13 +40,21 @@ export function StatusBar(props: StatusBarProps) {
     statusFilter,
     statusCounts,
     totalTasks,
+    visibleTasks,
     relationCount,
     zoomPercent,
     menuOpen,
     triggerRef,
     onMenuOpenChange,
     onSelectStatus,
+    onOpenPalette,
+    onOpenShortcuts,
+    onToggleInspector,
   } = props;
+
+  /* A filter narrows the set, so the totals say how much is left instead of
+     repeating the unfiltered count. */
+  const filtering = statusFilter !== null;
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   const activeStatusLabel =
@@ -157,16 +171,49 @@ export function StatusBar(props: StatusBarProps) {
         )}
       </div>
       <div className="status-bar-right">
-        <span className="mono" title="Tasks and relationships in the current category">
-          {totalTasks} tasks · {relationCount} relations
+        <span
+          className="mono"
+          title="Tasks and relationships in the current scope and filter"
+        >
+          {filtering ? `${visibleTasks} / ${totalTasks} tasks` : `${totalTasks} tasks`}
+          {" · "}
+          {relationCount} relations
         </span>
         {zoomPercent !== null ? (
           <span className="mono" title="Board zoom">
             {zoomPercent}%
           </span>
         ) : null}
-        <span className="mono status-hints" aria-hidden="true">
-          ⌘K · I · ?
+        <span className="status-hints">
+          <button
+            type="button"
+            className="status-hint"
+            title="Open the Command Palette (⌘K)"
+            aria-label="Open the Command Palette"
+            onClick={onOpenPalette}
+          >
+            ⌘K
+          </button>
+          <span aria-hidden="true"> · </span>
+          <button
+            type="button"
+            className="status-hint"
+            title="Toggle the Inspector (I)"
+            aria-label="Toggle the Inspector"
+            onClick={onToggleInspector}
+          >
+            I
+          </button>
+          <span aria-hidden="true"> · </span>
+          <button
+            type="button"
+            className="status-hint"
+            title="Show keyboard shortcuts (?)"
+            aria-label="Show keyboard shortcuts"
+            onClick={onOpenShortcuts}
+          >
+            ?
+          </button>
         </span>
       </div>
     </footer>

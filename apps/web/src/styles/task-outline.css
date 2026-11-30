@@ -14,11 +14,12 @@
 .list-row {
   display: grid;
   grid-template-columns:
-    minmax(260px, 2.6fr)
+    minmax(260px, 2.4fr)
     /* Wide enough for the longest honest label, "Handling ended". */
     136px
-    minmax(180px, 1.8fr)
-    minmax(120px, 172px)
+    minmax(170px, 1.4fr)
+    /* Worker name plus its Harness: two short tokens before either truncates. */
+    minmax(190px, 250px)
     30px;
   align-items: center;
   column-gap: 14px;
@@ -282,18 +283,24 @@
   overflow: hidden;
 }
 
+/* The Worker name yields before the Harness label does, so the row never cuts a
+   long name down to `Cla…` while the kind next to it stays whole. */
 .list-worker-id {
+  min-width: 0;
   color: var(--text-primary);
   font-size: 10.5px;
   font-weight: 500;
-  flex: none;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .list-worker-slot {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: none;
   color: var(--text-muted);
   font-size: 10px;
+  white-space: nowrap;
 }
 
 .list-cell-actions {

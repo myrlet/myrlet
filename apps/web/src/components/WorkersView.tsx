@@ -24,7 +24,9 @@ import { WorkerCard } from "./workers/WorkerCard";
 import { KpiStrip } from "./workers/WorkerInventory";
 import {
   WORKER_FILTERS,
+  sortWorkers,
   workerCounts,
+  workerFilterCounts,
   workerMatchesQuery,
   workerState,
 } from "./workers/workerFilters";
@@ -70,15 +72,18 @@ export function WorkersView(props: WorkersViewProps) {
 
   const visible = useMemo(
     () =>
-      workers.filter(
-        (worker) =>
-          (filter === "all" || workerState(worker) === filter) &&
-          workerMatchesQuery(worker, trimmedQuery),
+      sortWorkers(
+        workers.filter(
+          (worker) =>
+            (filter === "all" || workerState(worker) === filter) &&
+            workerMatchesQuery(worker, trimmedQuery),
+        ),
       ),
     [workers, filter, trimmedQuery],
   );
 
   const counts = useMemo(() => workerCounts(workers), [workers]);
+  const filterCounts = useMemo(() => workerFilterCounts(counts), [counts]);
 
   /**
    * Live claims per Worker, from the bounded Snapshot summaries. A Task keeps its
@@ -104,7 +109,7 @@ export function WorkersView(props: WorkersViewProps) {
   return (
     <section className="workers-view" aria-label="Workers and pairing">
       <div className="workers-scroll">
-        <KpiStrip {...counts} />
+        <KpiStrip {...counts} active={filter} onSelect={setFilter} />
 
         {workers.length > 0 ? (
           <div className="workers-toolbar">
@@ -118,7 +123,7 @@ export function WorkersView(props: WorkersViewProps) {
                   aria-pressed={filter === option.value}
                   onClick={() => setFilter(option.value)}
                 >
-                  {option.label}
+                  {option.label} {filterCounts[option.value]}
                 </button>
               ))}
             </div>

@@ -6,12 +6,35 @@
  * Enter/Space, Escape, outside-click dismissal, and focus return.
  */
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 
+import { ALL_TASKS } from "../model/taskCategories";
 import type { TaskCategorySummary } from "../model/taskCategories";
+
+/** One row in the menu: the reserved "All Tasks" scope plus each category. */
+interface CategoryOption {
+  readonly value: string;
+  readonly name: string;
+  readonly taskCount: number;
+}
+
+export interface CategoryScopeSummary {
+  /** Tasks in the current scope (all of them when `All Tasks` is chosen). */
+  readonly taskCount: number;
+  /** Every loaded Task, the denominator for the `All Tasks` row. */
+  readonly totalTaskCount: number;
+}
 
 const MENU_GAP = 6;
 const VIEWPORT_PAD = 8;
@@ -26,18 +49,21 @@ interface MenuPosition {
 export interface CategoryPickerProps {
   readonly categories: readonly TaskCategorySummary[];
   readonly currentCategory: string | null;
+  /** Every loaded Task, so `All Tasks` states its own honest count. */
+  readonly totalTaskCount: number;
   readonly onSelectCategory: (category: string) => void;
 }
 
-function optionLabel(category: TaskCategorySummary): string {
-  return `${category.name}, ${category.taskCount} ${
-    category.taskCount === 1 ? "task" : "tasks"
+function optionLabel(option: CategoryOption): string {
+  return `${option.name}, ${option.taskCount} ${
+    option.taskCount === 1 ? "task" : "tasks"
   }`;
 }
 
 export function CategoryPicker({
   categories,
   currentCategory,
+  totalTaskCount,
   onSelectCategory,
 }: CategoryPickerProps) {
   const [open, setOpen] = useState(false);
@@ -53,7 +79,23 @@ export function CategoryPicker({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuId = useId();
 
-  const current = categories.find((category) => category.name === currentCategory) ?? null;
+  /* Listed first, because it is both the reset and the widest scope. Memoized:
+     the menu-position effect keys on this list, and a new array each render
+     would re-run it forever. */
+  const options = useMemo<readonly CategoryOption[]>(
+    () => [
+      { value: ALL_TASKS, name: "All Tasks", taskCount: totalTaskCount },
+      ...categories.map((category) => ({
+        value: category.name,
+        name: category.name,
+        taskCount: category.taskCount,
+      })),
+    ],
+    [categories, totalTaskCount],
+  );
+  const current = options.find((option) => option.value === currentCategory) ?? null;
+
+  const optionCount = options.length;
 
   const close = useCallback((returnFocus: boolean) => {
     setOpen(false);
@@ -63,45 +105,43 @@ export function CategoryPicker({
   }, []);
 
   const openMenu = useCallback(() => {
-    const selectedIndex = categories.findIndex(
-      (category) => category.name === currentCategory,
-    );
+    const selectedIndex = options.findIndex((option) => option.value === currentCategory);
     setActiveIndex(selectedIndex < 0 ? 0 : selectedIndex);
     setOpen(true);
-  }, [categories, currentCategory]);
+  }, [currentCategory, options]);
 
   const focusOption = useCallback((index: number) => {
-    const options = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
-    options?.[index]?.focus();
+    const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
+    items?.[index]?.focus();
   }, []);
 
   const moveActive = useCallback(
     (direction: 1 | -1) => {
-      if (categories.length === 0) {
+      if (optionCount === 0) {
         return;
       }
-      const next = (activeIndex + direction + categories.length) % categories.length;
+      const next = (activeIndex + direction + optionCount) % optionCount;
       setActiveIndex(next);
       focusOption(next);
     },
-    [activeIndex, categories.length, focusOption],
+    [activeIndex, focusOption, optionCount],
   );
 
   const jumpActive = useCallback(
     (index: number) => {
-      if (categories.length === 0) {
+      if (optionCount === 0) {
         return;
       }
-      const next = Math.min(categories.length - 1, Math.max(0, index));
+      const next = Math.min(optionCount - 1, Math.max(0, index));
       setActiveIndex(next);
       focusOption(next);
     },
-    [categories.length, focusOption],
+    [focusOption, optionCount],
   );
 
   const choose = useCallback(
-    (category: TaskCategorySummary) => {
-      onSelectCategory(category.name);
+    (option: CategoryOption) => {
+      onSelectCategory(option.value);
       close(true);
     },
     [close, onSelectCategory],
@@ -141,7 +181,7 @@ export function CategoryPicker({
       Math.max(VIEWPORT_PAD, rect.left),
       Math.max(VIEWPORT_PAD, window.innerWidth - width - VIEWPORT_PAD),
     );
-    const estimatedHeight = Math.max(OPTION_HEIGHT, categories.length * OPTION_HEIGHT + 10);
+    const estimatedHeight = Math.max(OPTION_HEIGHT, optionCount * OPTION_HEIGHT + 10);
     const below = rect.bottom + MENU_GAP;
     const above = rect.top - MENU_GAP - estimatedHeight;
     const top =
@@ -149,13 +189,11 @@ export function CategoryPicker({
         ? below
         : above;
     setPosition({ left, top, width });
-    const selectedIndex = categories.findIndex(
-      (category) => category.name === currentCategory,
-    );
+    const selectedIndex = options.findIndex((option) => option.value === currentCategory);
     const targetIndex = selectedIndex < 0 ? 0 : selectedIndex;
-    const options = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
-    options?.[targetIndex]?.focus();
-  }, [categories, currentCategory, open]);
+    const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
+    items?.[targetIndex]?.focus();
+  }, [currentCategory, open, optionCount, options]);
 
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -190,7 +228,7 @@ export function CategoryPicker({
           break;
         case "End":
           event.preventDefault();
-          jumpActive(categories.length - 1);
+          jumpActive(optionCount - 1);
           break;
         case "Tab":
           close(false);
@@ -199,7 +237,7 @@ export function CategoryPicker({
           break;
       }
     },
-    [categories.length, close, jumpActive, moveActive, open, openMenu],
+    [close, jumpActive, moveActive, open, openMenu, optionCount],
   );
 
   return (
@@ -219,7 +257,7 @@ export function CategoryPicker({
               }. Choose category`
         }
         title={current === null ? "No categories" : `Category: ${current.name}`}
-        disabled={categories.length === 0}
+        disabled={options.length === 0}
         onClick={() => {
           if (open) {
             close(true);
@@ -248,26 +286,28 @@ export function CategoryPicker({
               aria-label="Task category"
               style={{ left: position.left, top: position.top, width: position.width }}
             >
-              {categories.map((category, index) => {
-                const selected = category.name === currentCategory;
+              {options.map((option, index) => {
+                const selected = option.value === currentCategory;
+                const allScope = option.value === ALL_TASKS;
                 return (
                   <button
-                    key={category.name}
+                    key={allScope ? "__all__" : option.value}
                     type="button"
                     className="category-picker-option"
+                    data-all={allScope ? "true" : undefined}
                     role="menuitemradio"
                     aria-checked={selected}
-                    aria-label={optionLabel(category)}
+                    aria-label={optionLabel(option)}
                     data-active={selected}
                     tabIndex={index === activeIndex ? 0 : -1}
                     onMouseEnter={() => setActiveIndex(index)}
-                    onClick={() => choose(category)}
+                    onClick={() => choose(option)}
                   >
                     <span className="category-picker-option-name truncate">
-                      {category.name}
+                      {option.name}
                     </span>
                     <span className="category-picker-option-count tabular">
-                      {category.taskCount}
+                      {option.taskCount}
                     </span>
                     {/* Reserved in both states, so selecting never shifts text. */}
                     <span className="category-picker-check" aria-hidden="true">

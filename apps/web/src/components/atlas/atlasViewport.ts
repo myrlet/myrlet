@@ -27,40 +27,37 @@ export const WHEEL_ZOOM_FACTOR = 1.12;
 export const DRAG_THRESHOLD = 5;
 const SNAP_STEP = 12;
 
+const COMPACT_SCALE = 0.52;
+export const MINIMAP_WIDTH = 176;
+export const MINIMAP_HEIGHT = 112;
+
 const FIT_PAD_X = 48;
 /* The dock row already clears the canvas; leave room for a calm top inset. */
 const FIT_PAD_TOP = 28;
-const FIT_PAD_BOTTOM = 120;
-/** First view never shrinks below this scale: cards stay readable with their footer. */
-const COMFORTABLE_MIN_SCALE = 0.82;
-const COMFORTABLE_MAX_SCALE = 0.92;
-const COMFORTABLE_PAD = 40;
+/* The overview map (left) and the zoom cluster (right) are 112px tall plus a
+   14px inset, so a framed board must end above them instead of under them. */
+const FIT_PAD_BOTTOM = 170;
+/* Besides the normal pad, the open overview map's own width plus its inset. */
+const FIT_PAD_LEFT = MINIMAP_WIDTH + 16;
+/** Fit never magnifies past natural size; `0`/`+` remain the way to zoom in. */
+const FIT_MAX_SCALE = 1;
+/** Lowest scale the first frame may auto-fit to before cards stop being readable. */
+const READABLE_MIN_SCALE = 0.5;
 /** Below this stage width the default frame shows one root card instead of the atlas. */
 const NARROW_STAGE_WIDTH = 640;
 const MOBILE_ROOT_SCALE = 1;
 const MOBILE_ROOT_TOP = 56;
 
-const COMPACT_SCALE = 0.52;
-export const MINIMAP_WIDTH = 176;
-export const MINIMAP_HEIGHT = 112;
-
 export const INITIAL_ATLAS_VIEW: AtlasView = { panX: 48, panY: 48, scale: 1 };
 
+/** Inside the stage, so the overview map can be measured from module constants. */
 const FIT_OPTIONS: AtlasFramingOptions = {
   minScale: MIN_SCALE,
-  /* `Fit` frames the whole atlas but never magnifies past natural size, so a
-     small board does not fill the screen with two giant cards. `0` and `+`
-     remain the way to zoom in. */
-  maxScale: 1,
+  maxScale: FIT_MAX_SCALE,
   padX: FIT_PAD_X,
   padTop: FIT_PAD_TOP,
   padBottom: FIT_PAD_BOTTOM,
-};
-
-const COMFORT_OPTIONS = {
-  minScale: COMFORTABLE_MIN_SCALE,
-  maxScale: COMFORTABLE_MAX_SCALE,
-  pad: COMFORTABLE_PAD,
+  padLeft: FIT_PAD_LEFT,
 };
 
 export interface AtlasViewportSize {
@@ -107,9 +104,11 @@ export function fitWholeAtlas(
 }
 
 /**
- * First frame after the stage has a size. Narrow stages land on one readable
- * root card; wide stages fit the atlas, falling back to a crisp top-left frame
- * when a full fit would shrink cards into ants.
+ * First frame after the stage has a size, and every automatic re-frame after a
+ * filter or scope change. Narrow stages land on one readable root card; wider
+ * stages fit the whole visible set, so no card starts cropped behind a scroll
+ * the operator has to discover. Only a board too large to stay readable at
+ * `READABLE_MIN_SCALE` keeps the readable scale and lets `Fit` do the rest.
  */
 export function initialAtlasView(
   width: number,
@@ -126,10 +125,15 @@ export function initialAtlasView(
     }
   }
   const { view: fitted, zoomToFit } = fitAtlasFrame(width, height, bounds, FIT_OPTIONS);
-  if (zoomToFit >= COMFORTABLE_MIN_SCALE) {
+  if (zoomToFit >= READABLE_MIN_SCALE) {
     return fitted;
   }
-  return comfortableAtlasFrame(bounds, zoomToFit, COMFORT_OPTIONS);
+  return comfortableAtlasFrame(bounds, zoomToFit, {
+    minScale: READABLE_MIN_SCALE,
+    maxScale: FIT_MAX_SCALE,
+    pad: FIT_PAD_X,
+    padding: { top: FIT_PAD_TOP, left: FIT_PAD_LEFT },
+  });
 }
 
 /** World-space bounds of every placed card, or `null` for an empty board. */

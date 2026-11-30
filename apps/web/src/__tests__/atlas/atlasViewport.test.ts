@@ -54,8 +54,7 @@ describe("atlas viewport framing", () => {
     const anchors = [anchor({ rootId: "root", x: 0, y: 0 })];
 
     const wide = initialAtlasView(1400, 900, BOUNDS, anchors, positions);
-    expect(wide.scale).toBeLessThanOrEqual(1);
-    expect(wide.scale).toBeGreaterThanOrEqual(0.82);
+    expect(wide.scale).toBe(1);
 
     const phone = initialAtlasView(360, 640, BOUNDS, anchors, positions);
     expect(phone.scale).toBe(1);
@@ -64,13 +63,14 @@ describe("atlas viewport framing", () => {
     expect(phone.panY).toBe(56);
   });
 
-  it("collapses to the comfortable origin when a full fit would be unreadable", () => {
+  it("keeps the readable floor and the origin inset when a full fit would be unreadable", () => {
     const wideBounds: AtlasFramingBounds = { minX: -500, minY: -200, width: 6000, height: 4000 };
     const view = initialAtlasView(1000, 700, wideBounds, [anchor()], new Map());
-    expect(view.scale).toBeGreaterThanOrEqual(0.82);
-    expect(view.scale).toBeLessThanOrEqual(0.92);
-    // Anchored at a 40px inset instead of centering the giant atlas.
-    expect(view.panX).toBeCloseTo(40 - wideBounds.minX * view.scale, 5);
+    // Below half size cards stop being readable, so the first frame holds there.
+    expect(view.scale).toBeCloseTo(0.5, 5);
+    // Anchored at the fit inset (48 + the overview map) instead of centering.
+    expect(view.panX).toBeCloseTo(48 + 176 + 16 - wideBounds.minX * view.scale, 5);
+    expect(view.panY).toBeCloseTo(48 + 28 - wideBounds.minY * view.scale, 5);
   });
 
   it("derives node bounds from placed cards only", () => {

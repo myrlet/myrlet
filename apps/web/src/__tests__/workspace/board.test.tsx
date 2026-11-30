@@ -52,7 +52,11 @@ describe("Work Atlas Board", () => {
     expect(dock.closest(".atlas-stage")).toBeNull();
     expect(dock.closest(".atlas-board")).not.toBeNull();
     expect(within(dock).getByRole("button", { name: /category:/i })).toBeInTheDocument();
-    expect(within(dock).getByText(/relationships/i)).toBeInTheDocument();
+    // The dock legend states the three real line styles instead of a bare label.
+    const legend = within(dock).getByRole("list", { name: /relationship line styles/i });
+    expect(within(legend).getByText(/parent/i)).toBeInTheDocument();
+    expect(within(legend).getByText(/dependency/i)).toBeInTheDocument();
+    expect(within(legend).getByText(/retry/i)).toBeInTheDocument();
     expect(document.querySelector(".atlas-group-header")).toBeNull();
     expect(within(dock).getByRole("button", { name: /fit/i })).toBeInTheDocument();
     expect(within(dock).getByRole("button", { name: /arrange/i })).toBeInTheDocument();

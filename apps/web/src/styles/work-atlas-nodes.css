@@ -177,14 +177,19 @@
 
 .atlas-node .status-badge {
   height: 20px;
-  padding: 0 7px;
-  font-size: 11px;
+  /* Tighter than the generic pill: the closing line also carries the Worker
+     identity, and "Handling ended" must not push it into an ellipsis. */
+  padding: 0 6px;
+  font-size: 10.5px;
   font-weight: 550;
   gap: 4px;
+  flex: none;
+  max-width: 100%;
 }
 
 .atlas-node .status-glyph {
-  font-size: 9px;
+  width: 7px;
+  height: 7px;
 }
 
 /* The Worker claim is a secondary identity: it shares the closing line with
@@ -194,9 +199,11 @@
   flex: 0 1 auto;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
-  max-width: 55%;
+  /* Take whatever the badge and elapsed time leave, so a short status keeps the
+     whole Worker name instead of a fixed fraction of the line. */
+  max-width: none;
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--text-muted);

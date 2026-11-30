@@ -332,6 +332,21 @@
   background: var(--accent);
 }
 
+/* Phones: five tabs must fit the full sheet width, so the gutters shrink
+   instead of a hidden horizontal scroll leaving `JSON` unreachable. */
+@media (max-width: 480px) {
+  .detail-tabs {
+    gap: 1px;
+    padding: 0 4px;
+  }
+
+  .detail-tab {
+    padding: 0 4px;
+    font-size: 11px;
+  }
+}
+
+
 .detail-body {
   display: flex;
   flex-direction: column;

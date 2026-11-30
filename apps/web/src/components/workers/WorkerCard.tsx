@@ -9,7 +9,7 @@
  * Inventory is shown verbatim: a capability the Hub does not list is flagged.
  */
 
-import { Ellipsis, Pencil } from "lucide-react";
+import { ChevronDown, Ellipsis, Pencil } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import type {
@@ -172,42 +172,7 @@ export function WorkerCard({
                 </button>
               )
             )}
-          </div>
-
-          {error ? (
-            <div className="alert alert-error" role="alert">
-              <span>{error}</span>
-            </div>
-          ) : null}
-
-          <div className="worker-details-top">
-            <button
-              className="worker-details-toggle"
-              type="button"
-              aria-controls={openPanel === "details" ? detailsId : undefined}
-              aria-expanded={openPanel === "details"}
-              aria-labelledby={`${detailsId}-label`}
-              aria-describedby={`${detailsId}-description`}
-              onClick={() => {
-                const opening = openPanel !== "details";
-                cancel();
-                setOpenPanel(opening ? "details" : null);
-                if (opening) {
-                  void workerDetail.loadOnce();
-                }
-              }}
-            >
-              <span className="worker-details-title" id={`${detailsId}-label`}>
-                Worker details
-              </span>
-              <span className="worker-details-subtitle" id={`${detailsId}-description`}>
-                Identity, permissions and connection diagnostics
-              </span>
-              <span className="details-caret" aria-hidden="true">
-                {openPanel === "details" ? "▴" : "▾"}
-              </span>
-            </button>
-            {openPanel === "details" && canManage && !worker.revoked && (
+            {canManage && !worker.revoked && (
               <details
                 className="worker-more"
                 ref={moreRef}
@@ -252,74 +217,6 @@ export function WorkerCard({
               </details>
             )}
           </div>
-
-          {openPanel === "details" && (
-            <section id={detailsId} className="worker-detail-content" aria-label="Worker details">
-              <WorkerFacts
-                worker={worker}
-                detail={workerDetail.detail}
-                detailStatus={workerDetail.status}
-                detailError={workerDetail.error}
-                onCopyText={onCopyText}
-                onRetryDetail={() => {
-                  void workerDetail.retry();
-                }}
-              />
-
-              {canManage && !worker.revoked && (pending === "rotate" || pending === "revoke") && (
-                <div className="worker-actions">
-                  <button type="button" className="button button-sm" disabled={busy} onClick={cancel}>
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className={`button button-sm ${pending === "revoke" ? "button-danger" : "button-primary"}`}
-                    disabled={busy}
-                    onClick={() => void (pending === "rotate" ? rotate() : revoke())}
-                  >
-                    {pending === "revoke" ? "Confirm revoke" : "Confirm rotate"}
-                  </button>
-                </div>
-              )}
-              {canManage && !worker.revoked && pending === "revoke" ? (
-                <div className="alert alert-error" role="alert">
-                  <span>
-                    Revoking disconnects this Worker immediately and its stored credential stops
-                    working. This cannot be undone; pair the host again to reconnect.
-                  </span>
-                </div>
-              ) : null}
-
-              {canManage && !worker.revoked && rotatedCredential ? (
-                <div className="progress-block">
-                  <span className="field-label">New credential (shown once)</span>
-                  <div className="copy-row">
-                    <code className="code-block">{rotatedCredential}</code>
-                    <button
-                      type="button"
-                      className="button button-sm"
-                      onClick={() => onCopyText("worker credential", rotatedCredential)}
-                    >
-                      Copy
-                    </button>
-                  </div>
-                  <span className="field-hint">
-                    Import it on the host with{" "}
-                    <span className="mono">worker credential-import</span>.
-                  </span>
-                </div>
-              ) : null}
-
-              {worker.approval === "pending" ? (
-                <div className="alert alert-info" role="status">
-                  <span>
-                    This Worker is connected and reporting, but the Hub schedules no work to it
-                    until an Admin approves it.
-                  </span>
-                </div>
-              ) : null}
-            </section>
-          )}
 
           {openPanel === "edit" && canManage && !worker.revoked && (
             <form
@@ -390,6 +287,107 @@ export function WorkerCard({
                 </button>
               </div>
             </form>
+          )}
+
+          {error ? (
+            <div className="alert alert-error" role="alert">
+              <span>{error}</span>
+            </div>
+          ) : null}
+
+          <div className="worker-details-top">
+            <button
+              className="worker-details-toggle"
+              type="button"
+              aria-controls={openPanel === "details" ? detailsId : undefined}
+              aria-expanded={openPanel === "details"}
+              aria-labelledby={`${detailsId}-label`}
+              aria-describedby={`${detailsId}-description`}
+              onClick={() => {
+                const opening = openPanel !== "details";
+                cancel();
+                setOpenPanel(opening ? "details" : null);
+                if (opening) {
+                  void workerDetail.loadOnce();
+                }
+              }}
+            >
+              <span className="worker-details-title" id={`${detailsId}-label`}>
+                Worker details
+              </span>
+              <span className="worker-details-subtitle" id={`${detailsId}-description`}>
+                Identity, permissions and connection diagnostics
+              </span>
+              <ChevronDown className="details-caret" size={14} aria-hidden="true" />
+            </button>
+          </div>
+
+          {openPanel === "details" && (
+            <section id={detailsId} className="worker-detail-content" aria-label="Worker details">
+              <WorkerFacts
+                worker={worker}
+                detail={workerDetail.detail}
+                detailStatus={workerDetail.status}
+                detailError={workerDetail.error}
+                onCopyText={onCopyText}
+                onRetryDetail={() => {
+                  void workerDetail.retry();
+                }}
+              />
+
+              {canManage && !worker.revoked && (pending === "rotate" || pending === "revoke") && (
+                <div className="worker-actions">
+                  <button type="button" className="button button-sm" disabled={busy} onClick={cancel}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className={`button button-sm ${pending === "revoke" ? "button-danger" : "button-primary"}`}
+                    disabled={busy}
+                    onClick={() => void (pending === "rotate" ? rotate() : revoke())}
+                  >
+                    {pending === "revoke" ? "Confirm revoke" : "Confirm rotate"}
+                  </button>
+                </div>
+              )}
+              {canManage && !worker.revoked && pending === "revoke" ? (
+                <div className="alert alert-error" role="alert">
+                  <span>
+                    Revoking disconnects this Worker immediately and its stored credential stops
+                    working. This cannot be undone; pair the host again to reconnect.
+                  </span>
+                </div>
+              ) : null}
+
+              {canManage && !worker.revoked && rotatedCredential ? (
+                <div className="progress-block">
+                  <span className="field-label">New credential (shown once)</span>
+                  <div className="copy-row">
+                    <code className="code-block">{rotatedCredential}</code>
+                    <button
+                      type="button"
+                      className="button button-sm"
+                      onClick={() => onCopyText("worker credential", rotatedCredential)}
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <span className="field-hint">
+                    Import it on the host with{" "}
+                    <span className="mono">worker credential-import</span>.
+                  </span>
+                </div>
+              ) : null}
+
+              {worker.approval === "pending" ? (
+                <div className="alert alert-info" role="status">
+                  <span>
+                    This Worker is connected and reporting, but the Hub schedules no work to it
+                    until an Admin approves it.
+                  </span>
+                </div>
+              ) : null}
+            </section>
           )}
 
           <InventorySummary worker={worker} />

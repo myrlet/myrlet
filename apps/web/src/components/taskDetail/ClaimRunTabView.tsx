@@ -186,9 +186,7 @@ export function ClaimRunTabView({ task, progressSummary = null }: ClaimRunViewPr
 
       <section className="detail-section">
         <h3 className="detail-section-title">Latest Progress</h3>
-        {!claimed ? (
-          <p className="detail-empty">No Worker has claimed this Task.</p>
-        ) : progress == null ? (
+        {progress == null ? (
           <p className="detail-empty">No Harness Progress reported yet.</p>
         ) : (
           <div className="progress-block">

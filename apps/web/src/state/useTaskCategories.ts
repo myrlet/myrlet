@@ -1,14 +1,18 @@
 /**
  * Category scope for the authenticated workspace.
  *
- * Owns the current category, derives its loaded Task list and counts, and falls
+ * Owns the current scope, derives its loaded Task list and counts, and falls
  * back to `general` or the first category when the current one disappears.
+ * `ALL_TASKS` is a real scope — every loaded Task — while the first frame still
+ * lands on one concrete category so the Board never opens on the whole atlas by
+ * surprise.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { SnapshotTaskSummary } from "../api/types";
 import {
+  ALL_TASKS,
   buildTaskCategoryModel,
   defaultTaskCategory,
   scopeTasksToCategory,
@@ -29,7 +33,7 @@ export function useTaskCategories(tasks: readonly SnapshotTaskSummary[]) {
     setSelectedCategory((current) => {
       if (
         current !== null &&
-        categories.some((category) => category.name === current)
+        (current === ALL_TASKS || categories.some((category) => category.name === current))
       ) {
         return current;
       }
@@ -39,7 +43,8 @@ export function useTaskCategories(tasks: readonly SnapshotTaskSummary[]) {
 
   const currentCategory =
     selectedCategory !== null &&
-    categories.some((category) => category.name === selectedCategory)
+    (selectedCategory === ALL_TASKS ||
+      categories.some((category) => category.name === selectedCategory))
       ? selectedCategory
       : fallbackCategory;
 

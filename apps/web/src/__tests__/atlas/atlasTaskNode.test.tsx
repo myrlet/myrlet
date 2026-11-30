@@ -770,6 +770,23 @@ describe("Board Task card footer", () => {
     expect(node.querySelector("[data-step]")).toBeNull();
   });
 
+  it("draws no unlabelled meter on a cancelled card that speaks only about its cancellation", () => {
+    const task = summary({
+      id: "m3",
+      title: "Cancelled with a stale report",
+      status: "cancelled",
+      claimedWorkerId: WORKER.workerId,
+      progressSummary: progressSummary(),
+    });
+    // The footer is the cancellation answer, so a bare bar would be unattributed.
+    const node = card(task, {
+      worker: WORKER,
+      taskDetail: detail(task, { cancelState: "confirmed" }),
+    });
+    expect(footer(node)).toHaveAttribute("data-tone", "cancel");
+    expect(node.querySelector('[role="progressbar"]')).toBeNull();
+  });
+
   it("draws no meter when the card has no Progress summary at all", () => {
     const task = summary({ id: "m2", title: "No report", status: "queued" });
     expect(card(task).querySelector('[role="progressbar"]')).toBeNull();

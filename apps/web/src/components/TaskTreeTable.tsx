@@ -26,6 +26,8 @@ export interface TaskTreeTableProps {
   readonly workers: readonly WorkerRecord[];
   readonly categories: readonly TaskCategorySummary[];
   readonly currentCategory: string | null;
+  /** Every loaded Task, the honest count for the `All Tasks` scope. */
+  readonly totalTaskCount: number;
   readonly onSelectCategory: (category: string) => void;
   readonly tasksTruncated: boolean;
   readonly selectedTaskId: string | null;
@@ -49,6 +51,7 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
     workers,
     categories,
     currentCategory,
+    totalTaskCount,
     onSelectCategory,
     tasksTruncated,
     selectedTaskId,
@@ -73,6 +76,9 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
     return map;
   }, [workers]);
 
+  /* Any row that owns children means the outline shows real hierarchy. */
+  const hasTreeRows = rows.some((row) => row.hasChildren);
+
   return (
     <section className="task-pane" aria-label="Task tree in current category">
       {tasksTruncated ? (
@@ -88,6 +94,7 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
             <CategoryPicker
               categories={categories}
               currentCategory={currentCategory}
+              totalTaskCount={totalTaskCount}
               onSelectCategory={onSelectCategory}
             />
             {activeStatusLabel === null ? null : (
@@ -105,16 +112,20 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
             )}
           </div>
           <div className="list-inline-actions">
-            <button
-              type="button"
-              className="button button-sm"
-              aria-label={allExpanded ? "Collapse all Task trees" : "Expand all Task trees"}
-              title={allExpanded ? "Collapse all Task trees" : "Expand all Task trees"}
-              onClick={onToggleExpandAll}
-            >
-              <ChevronsUpDown size={12} aria-hidden="true" />
-              <span>{allExpanded ? "Collapse all" : "Expand all"}</span>
-            </button>
+            {/* Only a tree can expand. A flat scope (or a flat category) gets no
+                button that would do nothing. */}
+            {hasTreeRows ? (
+              <button
+                type="button"
+                className="button button-sm"
+                aria-label={allExpanded ? "Collapse all Task trees" : "Expand all Task trees"}
+                title={allExpanded ? "Collapse all Task trees" : "Expand all Task trees"}
+                onClick={onToggleExpandAll}
+              >
+                <ChevronsUpDown size={12} aria-hidden="true" />
+                <span>{allExpanded ? "Collapse all" : "Expand all"}</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className="button button-sm"

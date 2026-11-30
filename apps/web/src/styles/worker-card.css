@@ -187,7 +187,6 @@
 .worker-facts dd { margin: 0; overflow-wrap: anywhere; }
 .worker-copy-id { display: flex; align-items: center; gap: 6px; }
 .worker-copy-id .icon-button { width: 22px; height: 22px; }
-.worker-tier-value { text-transform: capitalize; }
 .worker-more { position: relative; }
 .worker-more summary { cursor: pointer; display: grid; place-items: center; width: 28px; height: 26px; list-style: none; border-radius: 4px; }
 .worker-more summary::-webkit-details-marker { display: none; }
@@ -288,7 +287,8 @@
 .worker-capabilities-more:hover { background: var(--bg-hover); color: var(--text-primary); }
 .worker-details-toggle { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; width: calc(100% - 6px); text-align: start; padding-block: 7px; }
 .worker-details-toggle .worker-details-subtitle { grid-column: 1; grid-row: 2; color: var(--text-muted); font-size: 11px; }
-.worker-details-toggle .details-caret { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.worker-details-toggle .details-caret { grid-column: 2; grid-row: 1 / span 2; align-self: center; transition: transform 120ms var(--ease-out); }
+.worker-details-toggle[aria-expanded="true"] .details-caret { transform: rotate(180deg); }
 .worker-equipment-card .worker-detail-content { margin: -7px 3px 10px; padding: 5px 0 8px; border: 0; border-radius: 0; background: transparent; }
 .worker-details-top { justify-content: space-between; gap: 8px; min-height: 0; padding-inline: 3px; }
 .worker-details-top .worker-details-toggle { flex: 1; margin: 0 0 7px; min-width: 0; }

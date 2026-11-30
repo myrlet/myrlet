@@ -68,7 +68,9 @@ const WORKERS: readonly WorkerRecord[] = [];
 /** The deterministic layout for ROOT → CHILD: parent at x 0, child at x 296. */
 const ROOT_BASE = { x: 0, y: 0 };
 const CHILD_BASE = { x: 296, y: 0 };
-const VIEWPORT_WIDTH = 800;
+/* Wide enough that a two-card board fits at natural size (scale 1): Fit never
+   magnifies past 100%, so a narrower stage frames it slightly smaller. */
+const VIEWPORT_WIDTH = 900;
 const VIEWPORT_HEIGHT = 600;
 /** Stubbed stage size. A test shrinks it to mimic the docked Workers rail. */
 let stageSize = { width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT };
@@ -97,6 +99,7 @@ function mountBoard(options: {
       workers={WORKERS}
       categories={[{ name: "general", taskCount: (options.tasks ?? TASKS).length }]}
       currentCategory="general"
+      totalTaskCount={(options.tasks ?? TASKS).length}
       selectedTaskId={options.selectedTaskId ?? null}
       inspectorOpen={false}
       activeStatusLabel={null}
@@ -262,6 +265,7 @@ describe("Board canvas rendering", () => {
         workers={[]}
         categories={[{ name: "general", taskCount: 0 }]}
         currentCategory="general"
+        totalTaskCount={0}
         selectedTaskId={null}
         inspectorOpen={false}
         activeStatusLabel="Queued"
@@ -393,6 +397,7 @@ describe("Board gestures and stored offsets", () => {
         workers={[]}
         categories={[{ name: "general", taskCount: TASKS.length }]}
         currentCategory="general"
+        totalTaskCount={TASKS.length}
         selectedTaskId={null}
         inspectorOpen={false}
         activeStatusLabel={null}
@@ -446,7 +451,7 @@ describe("Board Arrange and Restore", () => {
     expect(screen.queryByRole("button", { name: /restore/i })).toBeNull();
   });
 
-  it("publishes relation, zoom, and restore state to the status bar", () => {
+  it("publishes zoom and restore state to the status bar", () => {
     window.localStorage.setItem(
       DEFAULT_ATLAS_STORAGE_KEY,
       JSON.stringify({ root: { x: 12, y: 0 } }),
@@ -454,7 +459,7 @@ describe("Board Arrange and Restore", () => {
     const board = mountBoard();
 
     const latest = board.meta[board.meta.length - 1];
-    expect(latest).toEqual({ zoomPercent: 100, relationCount: 1, canRestore: false });
+    expect(latest).toEqual({ zoomPercent: 100, canRestore: false });
 
     fireEvent.click(dockButton(/^Arrange$/));
     const arranged = board.meta[board.meta.length - 1];
