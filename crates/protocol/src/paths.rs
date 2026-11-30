@@ -1,7 +1,7 @@
 //! `MYRLET_HOME` canonical layout (`storage.md`) and the fail-closed path,
 //! symlink, and permission rules of `security.md`.
 
-use crate::id::DeliveryId;
+use crate::id::TaskId;
 use std::fs::{self, Metadata};
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
@@ -109,32 +109,18 @@ impl MyrletHome {
         worker_credentials => "worker"."credentials.json";
         /// `worker/worker.lock` (mode `0600`).
         worker_lock => "worker"."worker.lock";
-        /// `worker/state/`.
-        worker_state_dir => "worker"."state";
-        /// `worker/progress/`.
-        worker_progress_dir => "worker"."progress";
-        /// `worker/results/`.
-        worker_results_dir => "worker"."results";
+        /// `worker/tasks/` (mode `0700`): one directory per Task.
+        worker_tasks_dir => "worker"."tasks";
         /// `worker/control.sock` (owner-only local CLI channel).
         worker_control_socket => "worker"."control.sock";
     }
 
-    /// `worker/progress/<delivery_id>.json`; the Delivery ID must be one safe path segment.
-    pub fn worker_progress_file(&self, delivery_id: &DeliveryId) -> Result<PathBuf, PathError> {
-        if !delivery_id.is_valid_segment() {
+    /// `worker/tasks/<task_id>/` (`0700`); the Task ID must be one safe path segment.
+    pub fn worker_task_dir(&self, task_id: &TaskId) -> Result<PathBuf, PathError> {
+        if !task_id.is_valid_segment() {
             return Err(PathError::ParentTraversal);
         }
-        Ok(self
-            .worker_progress_dir()
-            .join(format!("{delivery_id}.json")))
-    }
-
-    /// `worker/results/<delivery_id>.md`; the Harness writes it, the Worker only reads.
-    pub fn worker_result_file(&self, delivery_id: &DeliveryId) -> Result<PathBuf, PathError> {
-        if !delivery_id.is_valid_segment() {
-            return Err(PathError::ParentTraversal);
-        }
-        Ok(self.worker_results_dir().join(format!("{delivery_id}.md")))
+        Ok(self.worker_tasks_dir().join(task_id.as_str()))
     }
 }
 

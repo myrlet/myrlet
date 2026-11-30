@@ -7,6 +7,9 @@
  * wrapper, so it can never swallow the panel's own close control.
  */
 
+import type { RefObject } from "react";
+
+import type { HubClient } from "../api/client";
 import type {
   SnapshotTaskSummary,
   TaskRecord,
@@ -37,6 +40,8 @@ export interface InspectorSlotProps {
   readonly onRetrySelected: () => void;
   readonly onDismissError: () => void;
   readonly onOpenWorkers: () => void;
+  /** The live Hub session client, so Task Detail can page Activity. */
+  readonly clientRef: RefObject<HubClient | null>;
 }
 
 export function InspectorSlot({
@@ -55,6 +60,7 @@ export function InspectorSlot({
   onRetrySelected,
   onDismissError,
   onOpenWorkers,
+  clientRef,
 }: InspectorSlotProps) {
   if (!inspector.open) {
     return null;
@@ -102,6 +108,7 @@ export function InspectorSlot({
             onCopyText={onCopyText}
             onRetry={onRetrySelected}
             onDismissError={onDismissError}
+            clientRef={clientRef}
           />
         ) : (
           <WorkspaceInspector

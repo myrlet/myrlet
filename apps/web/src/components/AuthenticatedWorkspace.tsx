@@ -18,6 +18,7 @@ import type { useHub } from "../state/useHub";
 import { useWorkspaceOutline } from "../state/useWorkspaceOutline";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { CommandPalette } from "./CommandPalette";
+import { CapabilitiesPanel } from "./CapabilitiesPanel";
 import { InspectorSlot } from "./InspectorSlot";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { StatusBar } from "./StatusBar";
@@ -41,8 +42,8 @@ type WorkspaceHub = Pick<ReturnType<typeof useHub>,
   | "selectedTaskId" | "selectedTask" | "selectedTree" | "detailLoading" | "detailError"
   | "selectTask" | "retrySelected" | "clearDetailError" | "refresh" | "disconnect"
   | "enrollmentCode" | "issuingCode" | "createEnrollmentCode" | "rotateWorker" | "revokeWorker"
-  | "approveWorker" | "applyWorkerConfig" | "fetchWorkerDetail"
-  | "settings" | "updateSecurityTrust"
+  | "approveWorker" | "updateWorker" | "capabilities"
+  | "settings" | "updateSecurityTrust" | "clientRef"
 >;
 
 interface AuthenticatedWorkspaceProps {
@@ -62,13 +63,13 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [mode, setMode] = useState<WorkspaceMode>("board");
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [workersOpen, setWorkersOpen] = useState(false);
+  const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [atlasMeta, setAtlasMeta] = useState<AtlasBoardMeta>(INITIAL_ATLAS_META);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   /* Phone layout: the five status counters collapse into one filter menu. */
   const [compactStatusBar, setCompactStatusBar] = useState(false);
-  /* Bumped by the Workers drawer's Refresh so each card reloads its displayed Detail. */
-  const [workerRefreshTick, setWorkerRefreshTick] = useState(0);
+  const [dockWorkers, setDockWorkers] = useState(false);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const atlasRef = useRef<TaskGraphControls | null>(null);
@@ -101,10 +102,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   /** Selecting a Task always reveals its detail in the Inspector. */
   const selectTaskAndReveal = useCallback(
     (taskId: string) => {
+      if (dockWorkers) setWorkersOpen(false);
       inspector.reveal();
       void hub.selectTask(taskId);
     },
-    [inspector.reveal, hub.selectTask],
+    [dockWorkers, inspector.reveal, hub.selectTask],
   );
 
   /** Clearing the selection retracts the Inspector, restoring full-bleed canvas. */
@@ -142,7 +144,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     rotateWorker,
     revokeWorker,
     approveWorker,
-    applyWorkerConfig,
+    updateWorker,
     changeSecurityTrust,
     settingsBusy,
     settingsError,
@@ -155,13 +157,20 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       return;
     }
     const media = window.matchMedia("(max-width: 820px)");
+    const desktop = window.matchMedia("(min-width: 1025px)");
     const sync = (): void => {
       setCompactStatusBar(media.matches);
       if (!media.matches) setStatusMenuOpen(false);
     };
     sync();
+    const syncDock = (): void => setDockWorkers(desktop.matches);
+    syncDock();
     media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
+    desktop.addEventListener("change", syncDock);
+    return () => {
+      media.removeEventListener("change", sync);
+      desktop.removeEventListener("change", syncDock);
+    };
   }, []);
 
   /* ------------------------------ Keyboard ----------------------------- */
@@ -198,6 +207,14 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
   const closeWorkers = useCallback(() => setWorkersOpen(false), []);
   const toggleWorkers = useCallback(() => setWorkersOpen((current) => !current), []);
+  const toggleInspector = useCallback(() => {
+    if (dockWorkers && workersOpen) {
+      closeWorkers();
+      inspector.reveal();
+    } else {
+      inspector.toggle();
+    }
+  }, [closeWorkers, dockWorkers, inspector.reveal, inspector.toggle, workersOpen]);
   const resetZoom = useCallback(() => atlasRef.current?.resetZoom(), []);
   const fitBoard = useCallback(() => atlasRef.current?.fit(), []);
   const focusSelected = useCallback(() => atlasRef.current?.focusSelected(), []);
@@ -207,6 +224,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     paletteOpen,
     shortcutsOpen,
     workersOpen,
+    workersDocked: dockWorkers,
     statusMenuOpen,
     filterApplied: statusFilter !== null,
     selectionActive: hub.selectedTaskId !== null || inspector.open,
@@ -219,7 +237,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     closeStatusMenu,
     clearFilter,
     clearWorkspace: clearSelection,
-    toggleInspector: inspector.toggle,
+    toggleInspector,
     resetZoom,
     fitBoard,
     focusSelected,
@@ -232,6 +250,29 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const boardMode = mode === "board";
   const activeStatusLabel =
     statusFilter === null ? null : TASK_STATUS_META[statusFilter].label;
+  const workersPanel = workersOpen ? (
+    <WorkersDrawer
+      docked={dockWorkers}
+      canManage={hub.settings !== null}
+      returnFocusRef={workersTriggerRef}
+      baseUrl={baseUrl}
+      workers={workers}
+      tasks={tasks}
+      issued={hub.enrollmentCode}
+      busy={hub.issuingCode}
+      onRefresh={async () => {
+        await hub.refresh();
+      }}
+      onClose={closeWorkers}
+      onCreateEnrollmentCode={hub.createEnrollmentCode}
+      onApproveWorker={approveWorker}
+      onRotateWorker={rotateWorker}
+      onRevokeWorker={revokeWorker}
+      onUpdateWorker={updateWorker}
+      onOpenPairing={openWorkers}
+      onCopyText={copyText}
+    />
+  ) : null;
 
   return (
     <>
@@ -255,6 +296,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         settingsBusy={settingsBusy}
         settingsError={settingsError}
         onChangeSecurityTrust={changeSecurityTrust}
+        onOpenCapabilities={() => setCapabilitiesOpen(true)}
       />
 
       <div className="workspace-split">
@@ -264,9 +306,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               tasks={visibleTasks}
               workers={workers}
               selectedTaskId={hub.selectedTaskId}
-              inspectorOpen={inspector.open}
+              inspectorOpen={inspector.open && !(dockWorkers && workersOpen)}
               activeStatusLabel={activeStatusLabel}
-              onToggleInspector={inspector.toggle}
+              onToggleInspector={toggleInspector}
               onClearFilter={clearFilter}
               onSelectTask={selectTaskAndReveal}
               onClearSelection={clearSelection}
@@ -282,12 +324,12 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               tasksTruncated={tasksTruncated}
               selectedTaskId={hub.selectedTaskId}
               allExpanded={allExpanded}
-              inspectorOpen={inspector.open}
+              inspectorOpen={inspector.open && !(dockWorkers && workersOpen)}
               activeStatusLabel={activeStatusLabel}
               onSelectTask={selectTaskAndReveal}
               onToggleExpand={toggleExpand}
               onToggleExpandAll={toggleExpandAll}
-              onToggleInspector={inspector.toggle}
+              onToggleInspector={toggleInspector}
               onCopyId={(taskId: string) => copyText("task id", taskId)}
               hasActiveFilter={statusFilter !== null}
               onClearFilters={clearFilter}
@@ -296,7 +338,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           )}
         </div>
 
-        <InspectorSlot
+        {dockWorkers && workersOpen ? workersPanel : <InspectorSlot
           inspector={inspector}
           selectedTaskId={hub.selectedTaskId}
           selectedSummary={selectedSummary}
@@ -314,7 +356,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           }}
           onDismissError={hub.clearDetailError}
           onOpenWorkers={openWorkers}
-        />
+          clientRef={hub.clientRef}
+        />}
       </div>
 
       <StatusBar
@@ -330,34 +373,17 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         onSelectStatus={setStatusFilter}
       />
 
-      {workersOpen ? (
-        <WorkersDrawer
-          returnFocusRef={workersTriggerRef}
-          onlineWorkerCount={onlineWorkerCount}
-          baseUrl={baseUrl}
-          workers={workers}
-          fetchWorkerDetail={hub.fetchWorkerDetail}
-          issued={hub.enrollmentCode}
-          busy={hub.issuingCode}
-          onRefresh={() => {
-            // Orchestrated Refresh: reload the Snapshot and every displayed Worker Detail.
-            refresh();
-            setWorkerRefreshTick((tick) => tick + 1);
-          }}
-          refreshTick={workerRefreshTick}
-          onClose={() => setWorkersOpen(false)}
-          onCreateEnrollmentCode={hub.createEnrollmentCode}
-          onApproveWorker={approveWorker}
-          onApplyWorkerConfig={applyWorkerConfig}
-          onRotateWorker={rotateWorker}
-          onRevokeWorker={revokeWorker}
-          onOpenPairing={openWorkers}
-          onCopyText={copyText}
-        />
-      ) : null}
+      {!dockWorkers && workersPanel}
+
+      <CapabilitiesPanel
+        open={capabilitiesOpen}
+        onClose={() => setCapabilitiesOpen(false)}
+        capabilities={hub.capabilities}
+      />
 
       <CommandPalette
         open={paletteOpen}
+        mode={mode}
         tasks={tasks}
         selectedTask={hub.selectedTask}
         theme={theme}
@@ -365,7 +391,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         onSelectTask={selectTaskAndReveal}
         onSelectMode={setMode}
         onOpenWorkers={openWorkers}
-        onToggleInspector={inspector.toggle}
+        onToggleInspector={toggleInspector}
         onFitBoard={() => atlasRef.current?.fit()}
         onArrangeBoard={() => atlasRef.current?.arrange()}
         onChangeTheme={onChangeTheme}

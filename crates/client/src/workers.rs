@@ -1,10 +1,9 @@
 //! Worker enrollment and fleet administration over any [`Transport`].
 
 use myrlet_protocol::{
-    ApplyWorkerConfigRequest, ApplyWorkerConfigResponse, CreateEnrollmentCodeRequest,
-    CreateEnrollmentCodeResponse, PermissionTier, RotateWorkerCredentialResponse,
-    SecurityTrustSettings, UpdateSecurityTrustRequest, UpdateWorkerPermissionTierRequest,
-    WorkerDetailView, WorkerId, WorkerListResponse, WorkerPermissionTierResponse,
+    CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse, RotateWorkerCredentialResponse,
+    SecurityTrustSettings, UpdateSecurityTrustRequest, WorkerDetailView, WorkerId,
+    WorkerListResponse, WorkerUpdateRequest, WorkerUpdateResponse,
 };
 
 use crate::error::ClientError;
@@ -33,6 +32,25 @@ impl<T: Transport> Client<T> {
     pub async fn get_worker(&self, id: &WorkerId) -> Result<WorkerDetailView, ClientError> {
         ensure_path_segment(id.as_str())?;
         decode_direct(&self.get(&format!("/v1/workers/{id}")).await?)
+    }
+
+    /// Update any present Worker attribute (`PATCH /v1/workers/{id}`).
+    pub async fn update_worker(
+        &self,
+        id: &WorkerId,
+        req: &WorkerUpdateRequest,
+    ) -> Result<WorkerUpdateResponse, ClientError> {
+        ensure_path_segment(id.as_str())?;
+        let body = self
+            .exchange(
+                "PATCH",
+                &format!("/v1/workers/{id}"),
+                true,
+                None,
+                Some(encode_json(req)?),
+            )
+            .await?;
+        decode_direct(&body)
     }
 
     /// Rotate a Worker credential, fencing its WSS session (`POST /v1/workers/{id}/rotate`).
@@ -81,48 +99,12 @@ impl<T: Transport> Client<T> {
         .map(|_| ())
     }
 
-    /// Apply a Worker's reported scheduling revision (`POST /v1/workers/{id}/config/apply`).
-    pub async fn apply_worker_config(
-        &self,
-        id: &WorkerId,
-        revision: u64,
-    ) -> Result<ApplyWorkerConfigResponse, ClientError> {
-        ensure_path_segment(id.as_str())?;
-        let body = encode_json(&ApplyWorkerConfigRequest { revision })?;
-        let response = self
-            .post(&format!("/v1/workers/{id}/config/apply"), None, body)
-            .await?;
-        decode_direct(&response)
-    }
-
-    /// Set a Worker's server-controlled permission tier (`PATCH .../permission-tier`).
-    pub async fn set_worker_permission_tier(
-        &self,
-        id: &WorkerId,
-        tier: PermissionTier,
-    ) -> Result<WorkerPermissionTierResponse, ClientError> {
-        ensure_path_segment(id.as_str())?;
-        let body = encode_json(&UpdateWorkerPermissionTierRequest {
-            permission_tier: tier,
-        })?;
-        let response = self
-            .exchange(
-                "PATCH",
-                &format!("/v1/workers/{id}/permission-tier"),
-                true,
-                None,
-                Some(body),
-            )
-            .await?;
-        decode_direct(&response)
-    }
-
-    /// Read the two Hub Security & Trust policies (`GET /v1/settings/security-trust`).
+    /// Read the Hub-wide Security & Trust policy (`GET /v1/settings/security-trust`).
     pub async fn security_trust(&self) -> Result<SecurityTrustSettings, ClientError> {
         decode_direct(&self.get("/v1/settings/security-trust").await?)
     }
 
-    /// Update one or both policies and return the stored pair (`PATCH /v1/settings/security-trust`).
+    /// Update the policy and return the stored value (`PATCH /v1/settings/security-trust`).
     pub async fn update_security_trust(
         &self,
         request: &UpdateSecurityTrustRequest,

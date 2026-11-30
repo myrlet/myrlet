@@ -1,18 +1,17 @@
-//! Async `HubStore` facade for Worker enrollment, inventory, and Delivery reporting.
+//! Async `HubStore` facade for Worker enrollment, inventory, attributes, and reporting.
 
 use std::collections::HashMap;
 
 use myrlet_protocol::{
-    CreateEnrollmentCodeResponse, DeliveryId, DeliveryView, FinishReceipt, FinishReportRequest,
-    HubEventEnvelope, PairWorkerRequest, PairWorkerResponse, PermissionTier, ProgressReceipt,
-    ProgressReportRequest, ResultReceipt, ResultReportRequest, RotateWorkerCredentialResponse,
-    SecurityTrustSettings, SnapshotWorker, TaskCancelledPayload, UpdateSecurityTrustRequest,
-    WorkerDetailView, WorkerId, WorkerInventory, WorkerPermissionTierResponse, WorkerSnapshot,
+    CreateEnrollmentCodeResponse, FinishReceipt, FinishReportRequest, HubEventEnvelope,
+    PairWorkerRequest, PairWorkerResponse, ProgressReceipt, ProgressReportRequest, ResultReceipt,
+    ResultReportRequest, RotateWorkerCredentialResponse, SecurityTrustSettings, SnapshotWorker,
+    TaskCancelledPayload, TaskId, UpdateSecurityTrustRequest, WorkerDetailView, WorkerId,
+    WorkerInventory, WorkerResultView, WorkerUpdateRequest, WorkerUpdateResponse,
 };
 
 use crate::{
-    deliveries, enrollment, fleet, inventory, progress, reports, result, settings, HubStore,
-    StoreError,
+    enrollment, fleet, inventory, progress, reports, result, settings, HubStore, StoreError,
 };
 
 impl HubStore {
@@ -21,12 +20,12 @@ impl HubStore {
         self.db.call(|conn| settings::load_hub_id(conn)).await
     }
 
-    /// The two Hub-wide Security & Trust policies.
+    /// The Hub-wide Security & Trust policy.
     pub async fn load_settings(&self) -> Result<SecurityTrustSettings, StoreError> {
         self.db.call(|conn| settings::load_settings(conn)).await
     }
 
-    /// Merge a policy patch and return the stored pair.
+    /// Merge a policy patch and return the stored value.
     pub async fn update_settings(
         &self,
         request: UpdateSecurityTrustRequest,
@@ -48,64 +47,40 @@ impl HubStore {
             .await
     }
 
-    /// Apply a Worker's latest scheduling report at the revision the Admin reviewed.
-    ///
-    /// Returns the applied revision and the committed event, if the snapshot changed.
-    pub async fn apply_worker_config(
-        &self,
-        worker_id: WorkerId,
-        revision: u64,
-        now_ms: i64,
-    ) -> Result<(u64, Option<HubEventEnvelope>), StoreError> {
-        self.db
-            .call(move |conn| inventory::apply_worker_config(conn, &worker_id, revision, now_ms))
-            .await
-    }
-
     pub async fn record_cancellation_report(
         &self,
         worker_id: WorkerId,
-        epoch: u64,
         payload: TaskCancelledPayload,
         now_ms: i64,
     ) -> Result<(bool, Option<HubEventEnvelope>), StoreError> {
         self.db
             .call(move |conn| {
-                reports::record_cancellation_report(conn, &worker_id, epoch, &payload, now_ms)
+                reports::record_cancellation_report(conn, &worker_id, &payload, now_ms)
             })
             .await
     }
 
-    pub async fn rebind_deliveries_on_resync(
+    /// Cancelled Tasks this Worker claimed whose cancellation it has not acknowledged.
+    pub async fn unacknowledged_cancels(
         &self,
         worker_id: WorkerId,
-        new_epoch: u64,
-        active_delivery_ids: Vec<DeliveryId>,
-        now_ms: i64,
-    ) -> Result<Vec<DeliveryId>, StoreError> {
+        retained_task_ids: Vec<TaskId>,
+    ) -> Result<Vec<(TaskId, Option<String>)>, StoreError> {
         self.db
-            .call(move |conn| {
-                reports::rebind_deliveries_on_resync(
-                    conn,
-                    &worker_id,
-                    new_epoch,
-                    &active_delivery_ids,
-                    now_ms,
-                )
-            })
+            .call(move |conn| reports::unacknowledged_cancels(conn, &worker_id, &retained_task_ids))
             .await
     }
 
     pub async fn record_progress(
         &self,
         worker_id: WorkerId,
-        delivery_id: DeliveryId,
+        task_id: TaskId,
         request: ProgressReportRequest,
         now_ms: i64,
     ) -> Result<(ProgressReceipt, Option<HubEventEnvelope>), StoreError> {
         self.db
             .call(move |conn| {
-                progress::record_progress(conn, &worker_id, &delivery_id, &request, now_ms)
+                progress::record_progress(conn, &worker_id, &task_id, &request, now_ms)
             })
             .await
     }
@@ -113,28 +88,24 @@ impl HubStore {
     pub async fn record_finish(
         &self,
         worker_id: WorkerId,
-        delivery_id: DeliveryId,
+        task_id: TaskId,
         request: FinishReportRequest,
         now_ms: i64,
     ) -> Result<(FinishReceipt, Option<HubEventEnvelope>), StoreError> {
         self.db
-            .call(move |conn| {
-                progress::record_finish(conn, &worker_id, &delivery_id, &request, now_ms)
-            })
+            .call(move |conn| progress::record_finish(conn, &worker_id, &task_id, &request, now_ms))
             .await
     }
 
     pub async fn record_result(
         &self,
         worker_id: WorkerId,
-        delivery_id: DeliveryId,
+        task_id: TaskId,
         request: ResultReportRequest,
         now_ms: i64,
     ) -> Result<(ResultReceipt, Option<HubEventEnvelope>), StoreError> {
         self.db
-            .call(move |conn| {
-                result::record_result(conn, &worker_id, &delivery_id, &request, now_ms)
-            })
+            .call(move |conn| result::record_result(conn, &worker_id, &task_id, &request, now_ms))
             .await
     }
 
@@ -176,18 +147,6 @@ impl HubStore {
             .await
     }
 
-    /// Set a Worker's server-controlled permission tier (`worker` or `owner`).
-    pub async fn set_worker_permission_tier(
-        &self,
-        worker_id: WorkerId,
-        tier: PermissionTier,
-        now_ms: i64,
-    ) -> Result<(WorkerPermissionTierResponse, HubEventEnvelope), StoreError> {
-        self.db
-            .call(move |conn| fleet::set_worker_permission_tier(conn, &worker_id, tier, now_ms))
-            .await
-    }
-
     pub async fn rotate_worker_credential(
         &self,
         hub_id: String,
@@ -209,44 +168,39 @@ impl HubStore {
             .await
     }
 
-    pub async fn open_worker_connection(
+    /// Store the inventory a `worker.hello` reported as its latest one.
+    pub async fn record_inventory(
         &self,
         worker_id: WorkerId,
         inventory: WorkerInventory,
         now_ms: i64,
-    ) -> Result<(u64, Vec<HubEventEnvelope>), StoreError> {
+    ) -> Result<Option<HubEventEnvelope>, StoreError> {
         self.db
-            .call(move |conn| {
-                inventory::open_worker_connection(conn, &worker_id, &inventory, now_ms)
-            })
-            .await
-    }
-
-    /// Persist a newer inventory report; a stale epoch changes nothing.
-    ///
-    /// Returns whether the report was accepted and any events committed with it.
-    pub async fn update_worker_inventory(
-        &self,
-        worker_id: WorkerId,
-        epoch: u64,
-        inventory: WorkerInventory,
-        now_ms: i64,
-    ) -> Result<(bool, Vec<HubEventEnvelope>), StoreError> {
-        self.db
-            .call(move |conn| {
-                inventory::update_worker_inventory(conn, &worker_id, epoch, &inventory, now_ms)
-            })
+            .call(move |conn| inventory::record_inventory(conn, &worker_id, &inventory, now_ms))
             .await
     }
 
     pub async fn touch_worker_seen(
         &self,
         worker_id: WorkerId,
-        epoch: u64,
         now_ms: i64,
     ) -> Result<(), StoreError> {
         self.db
-            .call(move |conn| inventory::touch_worker_seen(conn, &worker_id, epoch, now_ms))
+            .call(move |conn| inventory::touch_worker_seen(conn, &worker_id, now_ms))
+            .await
+    }
+
+    /// Apply the present Admin-set attributes and return the stored values.
+    pub async fn update_worker_attributes(
+        &self,
+        worker_id: WorkerId,
+        request: WorkerUpdateRequest,
+        now_ms: i64,
+    ) -> Result<(WorkerUpdateResponse, Option<HubEventEnvelope>), StoreError> {
+        self.db
+            .call(move |conn| {
+                inventory::update_worker_attributes(conn, &worker_id, &request, now_ms)
+            })
             .await
     }
 
@@ -256,16 +210,6 @@ impl HubStore {
     ) -> Result<Vec<SnapshotWorker>, StoreError> {
         self.db
             .call(move |conn| inventory::list_workers(conn, &online_map))
-            .await
-    }
-
-    /// Every enrolled Worker as the Hub's authoritative view, for internal scheduling.
-    pub async fn list_worker_snapshots(
-        &self,
-        online_map: HashMap<WorkerId, u64>,
-    ) -> Result<Vec<WorkerSnapshot>, StoreError> {
-        self.db
-            .call(move |conn| inventory::list_worker_snapshots(conn, &online_map))
             .await
     }
 
@@ -292,15 +236,6 @@ impl HubStore {
             .await
     }
 
-    pub async fn get_delivery(&self, delivery_id: DeliveryId) -> Result<DeliveryView, StoreError> {
-        self.db
-            .call(move |conn| {
-                let row = deliveries::load_delivery(conn, &delivery_id)?;
-                deliveries::delivery_view(conn, &row)
-            })
-            .await
-    }
-
     /// The Global-Snapshot projection of one Worker.
     pub async fn get_worker(
         &self,
@@ -312,43 +247,29 @@ impl HubStore {
             .await
     }
 
-    /// The Hub's authoritative view of one Worker, for internal scheduling and review.
-    pub async fn get_worker_snapshot(
-        &self,
-        worker_id: WorkerId,
-        online_map: HashMap<WorkerId, u64>,
-    ) -> Result<WorkerSnapshot, StoreError> {
-        self.db
-            .call(move |conn| inventory::get_worker_snapshot(conn, &worker_id, &online_map))
-            .await
-    }
-
-    /// One Worker's administrative detail: authoritative revisions, both configuration
-    /// bodies, and claimable Task IDs.
+    /// One Worker's detail; `admin` selects the administration-only fields.
     pub async fn worker_detail(
         &self,
         worker_id: WorkerId,
         online_map: HashMap<WorkerId, u64>,
+        admin: bool,
         claimable_limit: usize,
     ) -> Result<WorkerDetailView, StoreError> {
         self.db
             .call(move |conn| {
-                inventory::worker_detail_view(conn, &worker_id, &online_map, claimable_limit)
+                inventory::worker_detail_view(conn, &worker_id, &online_map, admin, claimable_limit)
             })
             .await
     }
 
-    /// One Delivery's current Hub result, after verifying Worker ownership.
-    pub async fn worker_delivery_result(
+    /// One Task's current Hub result, after verifying Worker ownership.
+    pub async fn worker_result(
         &self,
         worker_id: WorkerId,
-        delivery_id: DeliveryId,
-    ) -> Result<myrlet_protocol::DeliveryResultView, StoreError> {
+        task_id: TaskId,
+    ) -> Result<WorkerResultView, StoreError> {
         self.db
-            .call(move |conn| {
-                result::worker_delivery(conn, &worker_id, &delivery_id)?;
-                result::delivery_result_view(conn, &delivery_id)?.ok_or(StoreError::NotFound)
-            })
+            .call(move |conn| result::worker_result(conn, &worker_id, &task_id))
             .await
     }
 }

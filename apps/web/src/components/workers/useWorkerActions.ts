@@ -2,39 +2,36 @@
  * Local confirmation + request lifecycle for one enrolled Worker card.
  *
  * Rotate and Revoke are destructive, so each one arms an inline confirmation before any
- * Hub command runs. Apply is armed only after the report under review has been loaded, and
- * it submits exactly the revision that body was reported at — the pair comes from
- * `useWorkerConfigReview`, never from a separately-read revision. This hook keeps the
- * pending choice, the in-flight busy flag, the honest error, and the once-shown rotated
- * credential; the card owns only presentation. A response that lands after unmount is
- * dropped.
+ * Hub command runs. Attributes (permission tier, display name, roles) are an Admin
+ * `PATCH /v1/workers/{id}`; the form owns its draft, this hook owns the in-flight flag and
+ * the honest error. The card owns only presentation. A response that lands after unmount
+ * is dropped.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { RotateWorkerResponse } from "../../api/types";
-import type { WorkerReview } from "../../state/useWorkerConfigReview";
+import type { RotateWorkerResponse, WorkerRecord, WorkerUpdateRequest } from "../../api/types";
 import { describeError } from "./workerErrors";
 
-export type PendingAction = "rotate" | "revoke" | "apply" | null;
+export type PendingAction = "rotate" | "revoke" | null;
 
 interface UseWorkerActionsOptions {
   readonly workerId: string;
-  /** The report under review; its revision and body come from the same Detail read. */
-  readonly review: WorkerReview;
   readonly onApproveWorker: (workerId: string) => Promise<void>;
-  readonly onApplyWorkerConfig: (workerId: string, revision: number) => Promise<void>;
   readonly onRotateWorker: (workerId: string) => Promise<RotateWorkerResponse>;
   readonly onRevokeWorker: (workerId: string) => Promise<void>;
+  readonly onUpdateWorker: (
+    workerId: string,
+    request: WorkerUpdateRequest,
+  ) => Promise<WorkerRecord>;
 }
 
 export function useWorkerActions({
   workerId,
-  review,
   onApproveWorker,
-  onApplyWorkerConfig,
   onRotateWorker,
   onRevokeWorker,
+  onUpdateWorker,
 }: UseWorkerActionsOptions) {
   const [pending, setPending] = useState<PendingAction>(null);
   const [busy, setBusy] = useState(false);
@@ -125,37 +122,14 @@ export function useWorkerActions({
     await run(() => onApproveWorker(workerId));
   }, [onApproveWorker, run, workerId]);
 
-  /**
-   * Reload the report under review and arm Apply for exactly the revision that read
-   * reported. The hook clears the previous pair before reading, so a failed reload leaves
-   * Apply unavailable and its error visible; the Admin retries later.
-   */
-  const reviewNow = useCallback(async (): Promise<void> => {
-    setBusy(true);
-    setError(null);
-    try {
-      const loaded = await review.load();
-      if (mountedRef.current && loaded !== null) {
-        setPending("apply");
-      }
-    } finally {
-      if (mountedRef.current) {
-        setBusy(false);
-      }
-    }
-  }, [review]);
-
-  const apply = useCallback(async (): Promise<void> => {
-    const pair = review.reviewed;
-    if (pair === null) {
-      return;
-    }
-    const applied = await run(() => onApplyWorkerConfig(workerId, pair.revision));
-    if (applied && mountedRef.current) {
-      setPending(null);
-      review.clear();
-    }
-  }, [onApplyWorkerConfig, review, run, workerId]);
+  /** Persist Worker attributes; the Hub echoes the stored record. */
+  const update = useCallback(
+    async (request_: WorkerUpdateRequest): Promise<boolean> =>
+      run(async () => {
+        await onUpdateWorker(workerId, request_);
+      }),
+    [onUpdateWorker, run, workerId],
+  );
 
   return {
     pending,
@@ -167,7 +141,6 @@ export function useWorkerActions({
     rotate,
     revoke,
     approve,
-    review: reviewNow,
-    apply,
+    update,
   };
 }

@@ -9,16 +9,18 @@ Executable: `myrlet`.
 | `myrlet [--json] tasks list [--limit <n>]` | Owner or Admin | Bounded newest-first global Task summaries |
 | `myrlet [--json] tasks show <id>` | Worker, Owner, or Admin | One Task: full for the Worker's claimed Task, Owner/Admin, or a one-hop summary for a directly related Task |
 | `myrlet [--json] tasks tree <id>` | Worker, Owner, or Admin | Bounded ancestors/descendants for Owner/Admin; Worker access anchors to its claimed Task and returns one-hop related summaries |
+| `myrlet [--json] tasks activity <id> [--after <seq>] [--limit <n>]` | Worker, Owner, or Admin | The Task's ordered Activity timeline; the claiming Worker for its own Task, Owner/Admin for any Task |
 | `myrlet [--json] workers list` | Owner or Admin | Enrolled Workers, tier, approval, and scheduling inventory |
 | `myrlet [--json] workers show <id>` | Owner or Admin | One Worker, tier, approval, scheduling inventory (with derived `unknownCapabilities`), and claimable Task IDs |
 | `myrlet [--json] events watch [--cursor <seq>] [--limit <n>]` | Owner or Admin | NDJSON snapshots and SSE invalidation hints |
-| `myrlet [--json] tasks submit --idempotency-key <key> --title <t> --prompt <p>` | Owner or Admin | Submit inline; add `--parent-task-id`, `--depends-on`, `--capability` (names from the Hub capability list) |
+| `myrlet [--json] tasks submit --idempotency-key <key> --title <t> --prompt <p>` | Owner or Admin | Submit inline; add `--parent-task-id`, `--depends-on`, `--capability` (names from the Hub capability list), `--preferred-executor-kind` |
 | `myrlet [--json] tasks submit --file <def.json> --idempotency-key <key>` | Owner or Admin | Submit from a full `TaskDefinition` |
 | `myrlet [--json] tasks retry <id> [--idempotency-key <key>]` | Owner or Admin | Business retry: read `<id>`'s definition and submit a **new** Task with the same definition and `sourceTaskId` = `<id>`; never cancels or replaces the source |
 | `myrlet [--json] tasks import --file <bundle> --idempotency-key <key>` | Owner or Admin | Atomically submit up to 100 Tasks from a Bundle |
-| `myrlet [--json] tasks update <id> [--depends-on <id>…] [--title <t>]` | Owner or Admin | Edit any field of an unclaimed Task |
-| `myrlet [--json] tasks cancel <id> [--reason <t>]` | Owner or Admin | Cancel a non-terminal Task |
-| `myrlet [--json] tasks finish <id>` | Owner or Admin | Finish a coordination-only Task that was never claimed |
+| `myrlet [--json] tasks update <id> [--depends-on <id>…] [--title <t>] [--prompt <p>] [--file <update.json>] [--idempotency-key <key>]` | Owner or Admin | Edit an unclaimed Task: any field except `parentTaskId`, `sourceTaskId`, and `clientRef` (`--file` takes a JSON object of the fields to change) |
+| `myrlet [--json] tasks cancel <id> [--reason <t>] [--idempotency-key <key>]` | Owner or Admin | Cancel a non-terminal Task |
+| `myrlet [--json] tasks finish <id> [--idempotency-key <key>]` | Owner or Admin | Finish a coordination-only Task that was never claimed |
+| `myrlet [--json] tasks take <id> [--idempotency-key <key>]` | Owner or Admin | Take ownership of a Task; emits `task.owner_changed` |
 | `myrlet done <task-id>` | local socket | Harness finished its work; requests Result sync and Finish |
 | `myrlet result check <task-id>` | local socket | Advisory Markdown feedback; never blocks |
 | `myrlet result sync <task-id>` | local socket | Reconcile the Hub Result copy now |
@@ -50,7 +52,7 @@ The tier model is owned by [Authorization — Principals and permission tiers](.
 
 ## Task Ownership
 
-Ownership authority is owned by [Authorization — Task ownership](../../../docs/architecture/authorization.md#task-ownership): a Worker may manage a Task only if it is the effective owner of that Task or of an ancestor. A Task submitted with a Worker credential is owned by that Worker; an Admin-submitted Task has no owner. Any owner-tier Worker may take ownership with `POST /v1/tasks/{id}/owner`, which emits `task.owner_changed`. The executing Worker gains no authority from its claim.
+Ownership authority is owned by [Authorization — Task ownership](../../../docs/architecture/authorization.md#task-ownership): a Worker may manage a Task only if it is the effective owner of that Task or of an ancestor. A Task submitted with a Worker credential is owned by that Worker; an Admin-submitted Task has no owner. Any owner-tier Worker may take ownership with `POST /v1/tasks/{id}/owner` (or `myrlet tasks take <id>`), which emits `task.owner_changed`. The executing Worker gains no authority from its claim.
 
 ## Worker Trust
 

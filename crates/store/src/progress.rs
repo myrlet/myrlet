@@ -1,55 +1,47 @@
-//! Progress and Finish reporting: latest-state Progress and outcome-free finish.
+//! Progress and Finish reporting: latest-value Progress and outcome-free finish.
+//!
+//! Every report is bound to the Task's claim: only the Worker that claimed the Task may
+//! write it, and a stale report never moves a stored value backwards.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use myrlet_protocol::{
-    DeliveryId, DeliveryProgressView, DeliveryStatus, FinishReceipt, FinishReportRequest,
-    HubEventEnvelope, ProgressReceipt, ProgressReportRequest, TaskId, TaskStatus, WorkerId,
+    FinishReceipt, FinishReportRequest, HubEventEnvelope, ProgressReceipt, ProgressReportRequest,
+    ProgressView, TaskId, TaskStatus, WorkerId,
 };
 
-use crate::deliveries::{self, DeliveryRow};
 use crate::error::StoreError;
 use crate::events::insert_event;
+use crate::task_row::{load_task, TaskRow};
 use crate::tasks::{self, status_str, EVENT_TASK_FINISHED};
 
-const EVENT_PROGRESS: &str = "delivery.progress";
+const EVENT_PROGRESS: &str = "task.progress";
 
-pub fn has_progress(conn: &Connection, delivery_id: &DeliveryId) -> Result<bool, StoreError> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM delivery_progress WHERE delivery_id = ?1",
-        params![delivery_id.as_str()],
-        |row| row.get(0),
-    )?;
-    Ok(count > 0)
-}
-
-/// Latest accepted Progress for a Delivery; Hub keeps no Progress history.
+/// The Task's latest accepted Progress, when one exists.
 pub fn progress_view(
     conn: &Connection,
-    delivery_id: &DeliveryId,
-) -> Result<Option<DeliveryProgressView>, StoreError> {
+    task_id: &TaskId,
+) -> Result<Option<ProgressView>, StoreError> {
     let row = conn
         .query_row(
-            "SELECT task_id, text, observed_at_ms, first_received_at_ms, received_at_ms \
-             FROM delivery_progress WHERE delivery_id = ?1",
-            params![delivery_id.as_str()],
+            "SELECT text, observed_at_ms, received_at_ms, first_accepted_at_ms \
+             FROM task_progress WHERE task_id = ?1",
+            params![task_id.as_str()],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(1)?,
                     row.get::<_, i64>(2)?,
                     row.get::<_, i64>(3)?,
-                    row.get::<_, i64>(4)?,
                 ))
             },
         )
         .optional()?;
-    let Some((task_id, text, observed_at_ms, first_received_at_ms, received_at_ms)) = row else {
+    let Some((text, observed_at_ms, received_at_ms, first_received_at_ms)) = row else {
         return Ok(None);
     };
-    Ok(Some(DeliveryProgressView {
-        delivery_id: delivery_id.clone(),
-        task_id: TaskId::new(task_id),
+    Ok(Some(ProgressView {
+        task_id: task_id.clone(),
         text,
         observed_at_ms,
         received_at_ms,
@@ -57,24 +49,11 @@ pub fn progress_view(
     }))
 }
 
-/// Touch the Delivery: first accepted Progress keeps its audit timestamp current.
-fn mark_reported(
-    tx: &Transaction<'_>,
-    delivery: &DeliveryRow,
-    now_ms: i64,
-) -> Result<(), StoreError> {
-    tx.execute(
-        "UPDATE deliveries SET updated_at_ms = ?1 WHERE id = ?2",
-        params![now_ms, delivery.id.as_str()],
-    )?;
-    Ok(())
-}
-
 /// Store one bounded latest-value Progress; never changes Task status, even after cancel.
 pub fn record_progress(
     conn: &mut Connection,
     worker_id: &WorkerId,
-    delivery_id: &DeliveryId,
+    task_id: &TaskId,
     request: &ProgressReportRequest,
     now_ms: i64,
 ) -> Result<(ProgressReceipt, Option<HubEventEnvelope>), StoreError> {
@@ -82,21 +61,12 @@ pub fn record_progress(
         .validate()
         .map_err(|source| StoreError::invalid(source.to_string()))?;
     let tx = conn.transaction()?;
-    let delivery = deliveries::load_delivery(&tx, delivery_id)?;
-    if &delivery.worker_id != worker_id {
-        return Err(StoreError::Unauthorized);
-    }
-    if delivery.connection_epoch != request.epoch {
-        return Err(StoreError::StaleDelivery);
-    }
-    if !crate::claim::accepts_reports(delivery.state) {
-        return Err(StoreError::StaleDelivery);
-    }
+    claimed_task(&tx, worker_id, task_id)?;
     let existing = tx
         .query_row(
-            "SELECT observed_at_ms, first_received_at_ms, received_at_ms \
-             FROM delivery_progress WHERE delivery_id = ?1",
-            params![delivery_id.as_str()],
+            "SELECT observed_at_ms, first_accepted_at_ms, received_at_ms \
+             FROM task_progress WHERE task_id = ?1",
+            params![task_id.as_str()],
             |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
@@ -110,54 +80,53 @@ pub fn record_progress(
     let receipt = match existing {
         None => {
             tx.execute(
-                "INSERT INTO delivery_progress (delivery_id, task_id, text, observed_at_ms, \
-                 first_received_at_ms, received_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                "INSERT INTO task_progress (task_id, text, observed_at_ms, \
+                 first_accepted_at_ms, received_at_ms) VALUES (?1, ?2, ?3, ?4, ?4)",
                 params![
-                    delivery_id.as_str(),
-                    delivery.task_id.as_str(),
+                    task_id.as_str(),
                     request.text,
                     request.observed_at_ms,
                     now_ms
                 ],
             )?;
-            mark_reported(&tx, &delivery, now_ms)?;
+            touch(&tx, task_id, now_ms)?;
             ProgressReceipt {
-                delivery_id: delivery_id.clone(),
+                task_id: task_id.clone(),
                 accepted_at_ms: now_ms,
                 first_accepted_at_ms: now_ms,
                 duplicate: false,
             }
         }
-        Some((observed_at_ms, first_received_at_ms, received_at_ms)) => {
+        Some((observed_at_ms, first_accepted_at_ms, received_at_ms)) => {
             if request.observed_at_ms < observed_at_ms {
-                return Err(StoreError::StaleDelivery);
+                return Err(StoreError::StaleWrite);
             }
             if request.observed_at_ms == observed_at_ms {
                 return Ok((
                     ProgressReceipt {
-                        delivery_id: delivery_id.clone(),
+                        task_id: task_id.clone(),
                         accepted_at_ms: received_at_ms,
-                        first_accepted_at_ms: first_received_at_ms,
+                        first_accepted_at_ms,
                         duplicate: true,
                     },
                     None,
                 ));
             }
             tx.execute(
-                "UPDATE delivery_progress SET text = ?1, observed_at_ms = ?2, received_at_ms = ?3 \
-                 WHERE delivery_id = ?4",
+                "UPDATE task_progress SET text = ?1, observed_at_ms = ?2, received_at_ms = ?3 \
+                 WHERE task_id = ?4",
                 params![
                     request.text,
                     request.observed_at_ms,
                     now_ms,
-                    delivery_id.as_str()
+                    task_id.as_str()
                 ],
             )?;
-            mark_reported(&tx, &delivery, now_ms)?;
+            touch(&tx, task_id, now_ms)?;
             ProgressReceipt {
-                delivery_id: delivery_id.clone(),
+                task_id: task_id.clone(),
                 accepted_at_ms: now_ms,
-                first_accepted_at_ms: first_received_at_ms,
+                first_accepted_at_ms,
                 duplicate: false,
             }
         }
@@ -167,8 +136,7 @@ pub fn record_progress(
         &tx,
         EVENT_PROGRESS,
         &serde_json::json!({
-            "taskId": delivery.task_id.as_str(),
-            "deliveryId": delivery_id.as_str(),
+            "taskId": task_id.as_str(),
             "observedAtMs": request.observed_at_ms,
             "receivedAtMs": now_ms,
         }),
@@ -178,28 +146,41 @@ pub fn record_progress(
     Ok((receipt, Some(event)))
 }
 
+/// Touch the Task row's audit timestamp for one accepted report.
+fn touch(tx: &Transaction<'_>, task_id: &TaskId, now_ms: i64) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE tasks SET updated_at_ms = ?1 WHERE id = ?2",
+        params![now_ms, task_id.as_str()],
+    )?;
+    Ok(())
+}
+
+/// Load a Task only after verifying the authenticated Worker is its claimant.
+fn claimed_task(
+    conn: &Connection,
+    worker_id: &WorkerId,
+    task_id: &TaskId,
+) -> Result<TaskRow, StoreError> {
+    let task = load_task(conn, task_id)?;
+    if task.claimed_worker_id.as_ref() != Some(worker_id) {
+        return Err(StoreError::Unauthorized);
+    }
+    Ok(task)
+}
+
 /// Record the end of Worker handling; `cancelled` is never overwritten and replay is a no-op.
 pub fn record_finish(
     conn: &mut Connection,
     worker_id: &WorkerId,
-    delivery_id: &DeliveryId,
-    request: &FinishReportRequest,
+    task_id: &TaskId,
+    _request: &FinishReportRequest,
     now_ms: i64,
 ) -> Result<(FinishReceipt, Option<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
-    let delivery = deliveries::load_delivery(&tx, delivery_id)?;
-    if &delivery.worker_id != worker_id {
-        return Err(StoreError::Unauthorized);
-    }
-    let worker = crate::workers::load_worker(&tx, worker_id)?;
-    if worker.revoked || worker.connection_epoch != request.epoch {
-        return Err(StoreError::StaleDelivery);
-    }
-    let task = tasks::load_task(&tx, &delivery.task_id)?;
+    let task = claimed_task(&tx, worker_id, task_id)?;
     if task.status == TaskStatus::Cancelled {
         return Ok((
             FinishReceipt {
-                delivery_id: delivery_id.clone(),
                 task_id: task.id,
                 task_status: TaskStatus::Cancelled,
                 changed: false,
@@ -207,10 +188,9 @@ pub fn record_finish(
             None,
         ));
     }
-    if delivery.state == DeliveryStatus::Finished {
+    if task.status == TaskStatus::Finished {
         return Ok((
             FinishReceipt {
-                delivery_id: delivery_id.clone(),
                 task_id: task.id,
                 task_status: task.status,
                 changed: false,
@@ -218,22 +198,16 @@ pub fn record_finish(
             None,
         ));
     }
-    if !matches!(delivery.state, DeliveryStatus::Accepted) {
-        return Err(StoreError::StaleDelivery);
+    if task.status != TaskStatus::Dispatched {
+        return Err(StoreError::InvalidTransition);
     }
-    tx.execute(
-        "UPDATE deliveries SET state = 'finished', updated_at_ms = ?1 WHERE id = ?2",
-        params![now_ms, delivery_id.as_str()],
-    )?;
-    let version = tasks::transition_task(&tx, &task, TaskStatus::Finished, now_ms)?;
+    tasks::transition_task(&tx, &task, TaskStatus::Finished, now_ms)?;
     let event = insert_event(
         &tx,
         EVENT_TASK_FINISHED,
         &serde_json::json!({
             "taskId": task.id.as_str(),
-            "deliveryId": delivery_id.as_str(),
             "status": status_str(TaskStatus::Finished),
-            "version": version,
         }),
         now_ms,
     )?;
@@ -241,7 +215,6 @@ pub fn record_finish(
     tx.commit()?;
     Ok((
         FinishReceipt {
-            delivery_id: delivery_id.clone(),
             task_id: task.id,
             task_status: TaskStatus::Finished,
             changed: true,

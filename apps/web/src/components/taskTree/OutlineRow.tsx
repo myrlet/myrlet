@@ -1,6 +1,6 @@
 /**
  * One visible outline row: hierarchy + title + relationship pills, the honest
- * status badge, the latest Progress only, the assigned Worker line, and the
+ * status badge, the latest Progress only, the claiming Worker line, and the
  * desktop-only Copy ID action.
  *
  * Presentation only: the row reads a projected `TreeRow` and the live Worker
@@ -10,14 +10,14 @@
  * progress/worker cells render nothing rather than an em-dash placeholder.
  */
 
-import type { KeyboardEvent } from "react";
+import type { CSSProperties, KeyboardEvent } from "react";
 import { ChevronRight, Copy, GitBranch, RotateCcw } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
-import { DELIVERY_STATUS_LABELS, formatCount, formatRelativeTime } from "../../format";
+import { EXECUTOR_KIND_LABELS, formatCount, formatRelativeTime } from "../../format";
 import { shortId } from "../../model/shortId";
 import type { TreeRow } from "../../model/taskTree";
-import { isWorkerOnline } from "../../model/workerPresence";
+import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import { TaskStatusBadge } from "../StatusBadge";
 import { TreeConnectors } from "./TreeConnectors";
 
@@ -35,11 +35,14 @@ export interface OutlineRowProps {
 export function OutlineRow(props: OutlineRowProps) {
   const { row, selected, workerById, onSelectTask, onToggleExpand, onCopyId, compact } = props;
 
-  const delivery = row.task.currentDelivery;
-  const progress = delivery?.progress ?? null;
-  const workerRecord = delivery ? workerById.get(delivery.workerId) : undefined;
+  const claimedWorkerId = row.task.claimedWorkerId;
+  const progress = row.task.progress;
+  const workerRecord = claimedWorkerId ? workerById.get(claimedWorkerId) : undefined;
   const online = isWorkerOnline(workerRecord);
-  const executorOrSlot = delivery?.executorId ?? delivery?.slotId ?? null;
+  const executorOrSlot =
+    row.task.executorKind !== null
+      ? EXECUTOR_KIND_LABELS[row.task.executorKind]
+      : row.task.slotId;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.target !== event.currentTarget) {
@@ -74,6 +77,7 @@ export function OutlineRow(props: OutlineRowProps) {
       className="list-row"
       data-task-id={row.id}
       data-depth={row.depth}
+      style={{ "--list-depth": row.depth } as CSSProperties}
       data-root={row.depth === 0}
       data-selected={selected}
       data-match={row.matchesFilter}
@@ -152,7 +156,7 @@ export function OutlineRow(props: OutlineRowProps) {
         role="cell"
         className="list-cell list-cell-progress"
         data-empty={progress === null}
-        data-progress={progress ? "reported" : delivery ? "none" : "unassigned"}
+        data-progress={progress ? "reported" : claimedWorkerId ? "none" : "unassigned"}
       >
         {progress ? (
           <span className="list-progress-line">
@@ -163,11 +167,8 @@ export function OutlineRow(props: OutlineRowProps) {
               {formatRelativeTime(progress.receivedAtMs)}
             </span>
           </span>
-        ) : delivery ? (
-          <span
-            className="list-progress-muted"
-            title={`${DELIVERY_STATUS_LABELS[delivery.state]} — no Progress reported`}
-          >
+        ) : claimedWorkerId ? (
+          <span className="list-progress-muted" title="No Progress reported for this claim">
             No progress
           </span>
         ) : null}
@@ -177,13 +178,15 @@ export function OutlineRow(props: OutlineRowProps) {
       <div
         role="cell"
         className="list-cell list-cell-worker"
-        data-empty={delivery === null}
+        data-empty={claimedWorkerId === null}
       >
-        {delivery ? (
+        {claimedWorkerId ? (
           <span
             className="list-worker-chip"
-            title={`${delivery.workerId} (${online ? "online" : "offline"}) · slot ${delivery.slotId}${
-              delivery.executorId ? ` · executor ${delivery.executorId}` : ""
+            title={`${
+              workerRecord ? workerLabel(workerRecord) : claimedWorkerId
+            } (${online ? "online" : "offline"}) · slot ${row.task.slotId ?? "—"}${
+              row.task.executorKind ? ` · ${EXECUTOR_KIND_LABELS[row.task.executorKind]}` : ""
             }`}
           >
             <span
@@ -191,7 +194,9 @@ export function OutlineRow(props: OutlineRowProps) {
               data-state={online ? "online" : "offline"}
               aria-hidden="true"
             />
-            <span className="list-worker-id mono truncate">{shortId(delivery.workerId)}</span>
+            <span className="list-worker-id mono truncate">
+              {workerRecord ? workerLabel(workerRecord) : shortId(claimedWorkerId)}
+            </span>
             {executorOrSlot ? (
               <span className="list-worker-slot mono truncate">{executorOrSlot}</span>
             ) : null}

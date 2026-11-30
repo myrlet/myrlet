@@ -52,11 +52,11 @@ const WORKER: WorkerRecord = {
   revoked: false,
   approval: "approved",
   permissionTier: "worker",
-  connectionEpoch: 4,
+  name: null,
+  roles: [],
+  inventory: { slots: 2, capabilities: ["docker"], executorKinds: ["claude"] },
+  unknownCapabilities: [],
   lastSeenAtMs: 1_700_000_000_000,
-  activeDeliveries: 1,
-  host: { os: "darwin", arch: "arm64", deploymentMode: "native" },
-  configurationPending: false,
 };
 
 function summary(): SnapshotTaskSummary {
@@ -71,11 +71,16 @@ function summary(): SnapshotTaskSummary {
     category: "general",
     title: "Ship release",
     status: "finished",
-    version: 3,
+    ownerWorkerId: null,
     createdAtMs: 1_700_000_000_000,
     updatedAtMs: 1_700_000_000_000,
     finishedAtMs: 1_700_000_000_500,
-    currentDelivery: null,
+    claimedWorkerId: null,
+    slotId: null,
+    executorKind: null,
+    cancelState: null,
+    progress: null,
+    activityCount: 0,
     subtree: { total: 1, held: 0, queued: 0, dispatched: 0, finished: 1, cancelled: 0 },
   };
 }
@@ -98,14 +103,24 @@ function record(resultMarkdown: string | null): TaskRecord {
     rootTaskId: "t1",
     depth: 1,
     status: "finished",
-    version: 3,
+    ownerWorkerId: null,
     createdAtMs: 1_700_000_000_000,
     updatedAtMs: 1_700_000_000_000,
     finishedAtMs: 1_700_000_000_500,
-    currentDelivery: null,
+    claimedWorkerId: null,
+    slotId: null,
+    executorKind: null,
+    claimedAtMs: null,
+    cancelState: null,
+    cancelReason: null,
+    progress: null,
     blockedBy: [],
     resultMarkdown,
+    resultSha256: null,
     resultRecordedAtMs: resultMarkdown === null ? null : 1_700_000_000_600,
+    harnessSummary: null,
+    activityCount: 0,
+    run: null,
     subtree: { total: 1, held: 0, queued: 0, dispatched: 0, finished: 1, cancelled: 0 },
     task: {
       clientRef: null,
@@ -186,11 +201,15 @@ export function stubHub(initial: string | null): Harness {
         return jsonResponse({ workers: [WORKER] });
       }
       const [pathname] = path.split("?");
+      if (/^\/v1\/tasks\/[^/]+\/activity$/.test(pathname)) {
+        return jsonResponse({ taskId: "t1", items: [], nextSeq: null, truncated: false });
+      }
       if (/^\/v1\/tasks\/[^/]+\/tree$/.test(pathname)) {
         return jsonResponse({
           rootTaskId: "t1",
           tasks: [record(current)],
           related: [],
+          relatedTruncated: false,
           truncated: false,
         });
       }

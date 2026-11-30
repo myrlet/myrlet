@@ -10,11 +10,12 @@ use myrlet_protocol::{
     SNAPSHOT_SCHEMA_VERSION,
 };
 
-use crate::deliveries;
 use crate::error::StoreError;
 use crate::events::latest_seq;
 use crate::inventory;
-use crate::tasks::{blocked_dependencies, build_record, list_task_rows, load_task, TaskRow};
+use crate::progress;
+use crate::task_row::{list_task_rows, load_task, TaskRow};
+use crate::tasks::{blocked_dependencies, build_record};
 
 /// Derived per-status counts for the subtree rooted at `task_id` (inclusive).
 pub fn subtree_counts(conn: &Connection, task_id: &TaskId) -> Result<SubtreeCounts, StoreError> {
@@ -69,18 +70,11 @@ pub(crate) fn dependency_ids(
     Ok(ids)
 }
 
-/// One authoritative Task record with its Delivery, blocking dependencies, latest result,
-/// and subtree counts. Tree and Snapshot reads never attach the result text.
+/// One authoritative Task record with its claim, blocking dependencies, latest Result,
+/// and subtree counts. Tree, Snapshot, and list reads never attach the Result text.
 pub fn get_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRecord, StoreError> {
     let row = load_task(conn, task_id)?;
-    let mut record = build_record(conn, &row)?;
-    if let Some(delivery) = &record.current_delivery {
-        if let Some((text, _, recorded)) = crate::result::delivery_result(conn, &delivery.id)? {
-            record.result_markdown = Some(text);
-            record.result_recorded_at_ms = Some(recorded);
-        }
-    }
-    Ok(record)
+    build_record(conn, &row)
 }
 
 /// Bounded ancestor or descendant traversal; there is no view-fingerprint cursor.
@@ -159,7 +153,8 @@ pub fn get_task_tree(
     })
 }
 
-fn summary(conn: &Connection, row: &TaskRow) -> Result<SnapshotTaskSummary, StoreError> {
+/// One Snapshot summary: hierarchy, dependency state, claim summary, latest Progress.
+pub fn summary(conn: &Connection, row: &TaskRow) -> Result<SnapshotTaskSummary, StoreError> {
     Ok(SnapshotTaskSummary {
         id: row.id.clone(),
         parent_task_id: row.parent_task_id.clone(),
@@ -171,11 +166,14 @@ fn summary(conn: &Connection, row: &TaskRow) -> Result<SnapshotTaskSummary, Stor
         category: row.category.clone(),
         title: row.title.clone(),
         status: row.status,
-        version: row.version,
         created_at_ms: row.created_at_ms,
         updated_at_ms: row.updated_at_ms,
         finished_at_ms: row.finished_at_ms,
-        current_delivery: deliveries::current_delivery(conn, &row.id)?,
+        claimed_worker_id: row.claimed_worker_id.clone(),
+        slot_id: row.slot_id.clone(),
+        executor_kind: row.executor_kind,
+        progress: progress::progress_view(conn, &row.id)?,
+        activity_count: crate::activity::activity_count(conn, &row.id)?,
         subtree: subtree_counts(conn, &row.id)?,
     })
 }
@@ -234,13 +232,13 @@ pub fn eligibility(conn: &Connection, task_id: &TaskId) -> Result<TaskEligibilit
     })
 }
 
-/// Oldest `queued` Tasks this Worker's applied Slots could run, bounded by `limit`.
+/// Oldest `queued` Tasks this Worker's latest inventory could run, bounded by `limit`.
 pub fn claimable_for_worker(
     conn: &Connection,
-    applied: Option<&myrlet_protocol::WorkerSchedulingConfig>,
+    inventory: Option<&myrlet_protocol::WorkerInventory>,
     limit: usize,
 ) -> Result<Vec<TaskId>, StoreError> {
-    let Some(applied) = applied else {
+    let Some(inventory) = inventory else {
         return Ok(Vec::new());
     };
     let mut stmt = conn.prepare(
@@ -254,12 +252,7 @@ pub fn claimable_for_worker(
     for row in rows {
         let (id, definition_json) = row?;
         let definition: myrlet_protocol::TaskDefinition = serde_json::from_str(&definition_json)?;
-        let eligible = !deliveries::task_has_delivery(conn, &TaskId::new(id.clone()))?
-            && applied
-                .slots
-                .iter()
-                .any(|slot| slot.accepts(&definition.routing, None));
-        if eligible {
+        if crate::claim::supports(&definition.routing, inventory) {
             claimable.push(TaskId::new(id));
             if claimable.len() >= limit {
                 break;

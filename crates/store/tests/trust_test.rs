@@ -1,12 +1,12 @@
-//! Worker trust: approval, configuration apply, and the Security & Trust policies.
+//! Worker trust: approval, permission tier, attributes, and the Security & Trust policy.
 //!
-//! Split by decision surface so each module reads on its own: Pair and approval, the
-//! review-and-apply path, the policy matrix, and the Delivery lifecycle that must survive
-//! both.
+//! Split by decision surface so each module reads on its own: pairing and approval, the
+//! policy matrix, the Admin-set attributes, and the claim lifecycle that must survive a
+//! reconnect.
 
 mod trust {
-    mod apply;
     mod approval;
+    mod attributes;
     mod helpers;
     mod lifecycle;
     mod permission_tier;

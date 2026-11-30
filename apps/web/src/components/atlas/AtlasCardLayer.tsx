@@ -40,14 +40,13 @@ export function AtlasCardLayer({
       {nodes.map((node) => {
         const { task } = node;
         const position = positions.get(task.id) ?? node;
-        const delivery = task.currentDelivery;
         return (
           <AtlasTaskNode
             key={task.id} task={task} x={position.x} y={position.y}
             selected={task.id === selectedTaskId} hovered={task.id === hoveredTaskId}
             dragging={task.id === draggingTaskId} density={density}
             dimmed={dimmedIds !== null && !dimmedIds.has(task.id)}
-            worker={delivery ? workerByWorkerId.get(delivery.workerId) : undefined}
+            worker={task.claimedWorkerId ? workerByWorkerId.get(task.claimedWorkerId) : undefined}
             onHover={onHover} onSelect={onSelectTask}
           />
         );

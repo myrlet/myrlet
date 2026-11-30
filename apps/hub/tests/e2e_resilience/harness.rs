@@ -205,15 +205,16 @@ async fn try_start_hub_on_port(
     port: u16,
     limit: Duration,
 ) -> Option<ChildGuard> {
-    let bind = format!("127.0.0.1:{port}");
     let url = format!("http://127.0.0.1:{port}");
     let env_home = home.to_str().expect("utf-8 home");
+    // The bind address comes from `hub/hub.yaml` alone; environment variables never
+    // override it.
+    write_hub_yaml(home, port);
     let mut guard = spawn_daemon(
         hub,
         &[
             ("MYRLET_HOME", env_home),
             ("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN),
-            ("MYRLET_HUB_BIND", bind.as_str()),
         ],
     );
     let health = format!("{url}/v1/health");
@@ -237,6 +238,65 @@ async fn try_start_hub_on_port(
     None
 }
 
+/// Write the Hub's private `hub/hub.yaml`, the only source of its bind address.
+pub(crate) fn write_hub_yaml(home: &Path, port: u16) {
+    let hub_dir = home.join("hub");
+    std::fs::create_dir_all(&hub_dir).expect("create hub dir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hub_dir, std::fs::Permissions::from_mode(0o700))
+            .expect("private hub dir");
+    }
+    let path = hub_dir.join("hub.yaml");
+    std::fs::write(&path, format!("bindAddr: 127.0.0.1:{port}\n")).expect("write hub.yaml");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .expect("private hub.yaml");
+    }
+}
+
+/// Write an executable helper script (`0700`) and return its path.
+///
+/// Only the `process` Executor takes `args`, so a scenario that needs a second, long-running
+/// Executor kind points a Harness CLI kind at one of these scripts: the Worker still passes
+/// the kind's documented invocation, which the script simply ignores.
+pub(crate) fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).expect("create script dir");
+    let path = dir.join(name);
+    std::fs::write(&path, body).expect("write script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+            .expect("make script executable");
+    }
+    path
+}
+
+/// Register a name in the Hub's Admin-managed Capability list.
+///
+/// A Task whose `requiredCapabilities` names anything outside that list is rejected with
+/// `400 InvalidInput`, so every capability a scenario submits must be registered first
+/// (`authorization.md#capability-list`). The registration is idempotent for the scenario:
+/// a duplicate name is a usage error the caller must fix, not a race.
+pub(crate) fn register_capability(cli: &Cli<'_>, name: &str) {
+    let added = cli.run(&[
+        "--json",
+        "capabilities",
+        "add",
+        name,
+        "--description",
+        "cross-process e2e fixture",
+    ]);
+    assert_eq!(
+        added["capability"]["name"], name,
+        "capability {name} is registered: {added}"
+    );
+}
+
 /// Enroll a fresh Worker and pair the real binary with its one-shot code.
 pub(crate) fn enroll_and_pair(cli: &Cli<'_>, worker: &Path, home: &Path, hub_url: &str) {
     let enrolled = cli.run(&["--json", "workers", "enroll"]);
@@ -249,36 +309,25 @@ pub(crate) fn enroll_and_pair(cli: &Cli<'_>, worker: &Path, home: &Path, hub_url
 }
 
 /// Write `worker.yaml` owner-only, the mode the Worker's path vetting requires.
-pub(crate) fn write_worker_yaml(home: &Path, yaml: &str) {
-    let path = home.join("worker/worker.yaml");
-    myrlet_protocol::paths::write_private_file_atomic(&path, yaml.as_bytes())
-        .expect("write worker.yaml");
-}
-
 pub(crate) fn worker_json(cli: &Cli<'_>) -> serde_json::Value {
     cli.run(&["--json", "workers", "list"])["workers"][0].clone()
 }
 
-/// Epoch of the single Worker when it is online, else `None`.
-pub(crate) fn online_epoch(cli: &Cli<'_>) -> Option<u64> {
-    let worker = worker_json(cli);
-    worker["online"]
-        .as_bool()?
-        .then_some(worker["connectionEpoch"].as_u64())?
+/// Whether the single Worker is online right now.
+///
+/// Connectivity is Hub memory, so there is no connection epoch to compare across a
+/// reconnect.
+pub(crate) fn online(cli: &Cli<'_>) -> Option<()> {
+    worker_json(cli)["online"].as_bool()?.then_some(())
 }
 
-pub(crate) fn worker_offline(cli: &Cli<'_>) -> bool {
-    worker_json(cli)["online"].as_bool() == Some(false)
-}
-
-/// Approve the single enrolled Worker and apply the revision it reported, clearing both
-/// default-on trust gates before any Task can be claimed.
-pub(crate) fn json_file_count(dir: &Path) -> usize {
+/// Number of durably registered Tasks (`worker/tasks/<taskId>/task.json`).
+pub(crate) fn registered_task_count(dir: &Path) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
     entries
         .filter_map(Result::ok)
-        .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .filter(|entry| entry.path().join("task.json").is_file())
         .count()
 }

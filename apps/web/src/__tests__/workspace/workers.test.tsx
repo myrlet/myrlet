@@ -1,6 +1,6 @@
 /**
  * Workers drawer: opened from the App Bar and from the Command Palette, laid
- * over the still-mounted workspace, with unknown capacity rendered as `—`.
+ * over the still-mounted workspace, with the flat reported inventory.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -20,7 +20,7 @@ beforeEach(installWorkspaceHub);
 afterEach(resetWorkspaceTest);
 
 describe("Workers drawer", () => {
-  it("opens the Workers drawer over the List with unknown capacity as an em dash", async () => {
+  it("opens the Workers drawer over the List with the flat reported inventory", async () => {
     await connectWorkspace();
     openList();
 
@@ -32,22 +32,23 @@ describe("Workers drawer", () => {
 
     const drawer = await screen.findByRole("dialog", { name: /workers and pairing/i });
     expect(drawer).toHaveClass("workers-drawer-panel");
-    expect(within(drawer).getByText(/1 of 1 online/i)).toBeInTheDocument();
+    expect(within(drawer).getByText(/^1 Online$/)).toBeInTheDocument();
 
     // The workspace stays mounted underneath: this is a drawer, not a page.
     expect(document.querySelector('.view-body[data-view="list"]')).not.toBeNull();
 
     const card = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
     expect(card).not.toBeNull();
-    // The applied Slots now come from the Worker Detail read, so wait for it to load.
-    const slotRowElement = await waitFor(() => {
-      const row = within(card as HTMLElement).getByText("mac-default").closest("tr");
-      expect(row).not.toBeNull();
-      return row as HTMLElement;
-    });
-    expect(within(slotRowElement).getByText("—")).toBeInTheDocument();
-    expect(slotRowElement.textContent ?? "").not.toMatch(/capacity\s*0/i);
-    expect(slotRowElement.textContent ?? "").not.toContain("0");
+    // The flat inventory is copied from the Snapshot: Slots, capabilities, and kinds.
+    expect(card?.querySelector('[data-inventory="slots"]')?.textContent).toMatch(
+      /2 · slot-1…slot-2/,
+    );
+    expect(card?.textContent ?? "").toMatch(/docker/);
+    expect(card?.textContent ?? "").toMatch(/Claude Code/);
+    // No advisory capacity, configuration revision, or Delivery epoch survives.
+    expect(card?.textContent ?? "").not.toMatch(/advisory/i);
+    expect(card?.textContent ?? "").not.toMatch(/epoch/i);
+    expect(card?.textContent ?? "").not.toMatch(/revision/i);
 
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => {

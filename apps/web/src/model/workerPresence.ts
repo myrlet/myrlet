@@ -17,3 +17,12 @@ export function isWorkerOnline(worker: WorkerRecord | undefined): boolean {
     worker.approval === "approved"
   );
 }
+
+/** Display name for a Worker, falling back to a short form of its ID. */
+export function workerLabel(worker: WorkerRecord | undefined): string {
+  if (worker === undefined) {
+    return "";
+  }
+  const name = worker.name?.trim() ?? "";
+  return name === "" ? `Worker ${worker.workerId.slice(-5)}` : name;
+}

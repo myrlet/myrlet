@@ -1,9 +1,11 @@
-//! In-process Hub stub: Worker HTTP Progress/Finish endpoints plus one WSS control socket.
+//! In-process Hub stub: Task-centric Worker HTTP endpoints plus one WSS control socket.
 //!
-//! Shared by several test binaries; each exercises a subset of these helpers, so helpers
-//! a given binary does not touch are expected rather than dead.
+//! Shared by several test binaries; each exercises a subset of these helpers, so helpers a
+//! given binary does not touch are expected rather than dead.
+
 #![allow(dead_code)]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,10 +17,13 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::{SinkExt, StreamExt};
+use myrlet_protocol::activity::{
+    ActivityItem, ActivityUploadReceipt, ActivityUploadRequest, RunRecord,
+};
 use myrlet_protocol::{
-    ClaimTaskRequest, ClaimTaskResponse, DeliveryId, DeliveryStatus, DeliveryView, ExecutorId,
-    FinishReceipt, FinishReportRequest, ProgressReceipt, ProgressReportRequest, ResultReceipt,
-    ResultReportRequest, TaskId, TaskStatus, WorkerId, WORKER_PROTOCOL_VERSION,
+    ClaimTaskRequest, ClaimTaskResponse, FinishReceipt, FinishReportRequest, ProgressReceipt,
+    ProgressReportRequest, ResultReceipt, ResultReportRequest, SlotId, TaskId, TaskRecord,
+    TaskStatus, WorkerId, WorkerResultView, CONNECTION_ID_HEADER, WORKER_PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -29,35 +34,42 @@ use myrlet_worker_daemon::credentials::WorkerCredentials;
 
 pub const WORKER_ID: &str = "wkr_000000000000";
 pub const CREDENTIAL: &str = "test-worker-credential";
-pub const SLOT_ID: &str = "slot-test";
-pub const EPOCH: u64 = 3;
+pub const CONNECTION_ID: &str = "conn_stub";
+pub const SLOT_ID: &str = "slot-1";
+pub const TASK_ID: &str = "task_one";
 
-/// One HTTP report the Worker posted to the stub Hub.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One HTTP write the Worker posted to the stub Hub.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Report {
     Progress {
-        delivery_id: String,
-        epoch: u64,
+        task_id: String,
+        connection_id: Option<String>,
         text: String,
     },
     Finish {
-        delivery_id: String,
-        epoch: u64,
+        task_id: String,
+        connection_id: Option<String>,
     },
     Result {
-        delivery_id: String,
-        epoch: u64,
+        task_id: String,
+        connection_id: Option<String>,
         text: Option<String>,
+    },
+    Activity {
+        task_id: String,
+        connection_id: Option<String>,
+        items: Vec<ActivityItem>,
+        run: Option<RunRecord>,
+        harness_summary: Option<String>,
     },
     /// One `/v1/workers/claim` attempt, whether it won or lost.
     Claim {
         task_id: String,
-        connection_epoch: u64,
+        slot_id: String,
+        connection_id: Option<String>,
     },
     /// One `GET .../result` comparison read.
-    ReadResult {
-        delivery_id: String,
-    },
+    ReadResult { task_id: String },
 }
 
 #[derive(Clone)]
@@ -66,20 +78,24 @@ struct HubState {
     frames: UnboundedSender<Value>,
     outbound: Arc<Mutex<UnboundedReceiver<Value>>>,
     authorized: UnboundedSender<bool>,
-    stale_epoch: Option<u64>,
+    /// The one live connection token; a write with any other value is `409 StaleWrite`.
+    current_connection: Arc<std::sync::Mutex<String>>,
     result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
-    /// Truncate the first claim acknowledgement after committing the Delivery.
+    /// The first gated Result write has already consumed the gate.
+    result_gate_used: Arc<AtomicBool>,
+    /// Truncate the first claim acknowledgement after committing the Task.
     lose_first_claim_reply: Arc<Mutex<bool>>,
-    /// The committed Delivery, replayed to the owning Worker on a repeated claim.
-    committed: Arc<Mutex<Option<DeliveryView>>>,
+    /// The committed Task, replayed to the owning Worker on a repeated claim.
+    committed: Arc<Mutex<Option<TaskRecord>>>,
     /// Hold one successful claim response until `claim_held` is cleared.
     claim_gate: Option<Arc<tokio::sync::Notify>>,
-    claim_held: Arc<std::sync::atomic::AtomicBool>,
-    claim_executor_id: Option<ExecutorId>,
+    claim_held: Arc<AtomicBool>,
     /// Refuse every claim as if another Worker already held the Task.
     claim_refused: bool,
     /// Fail every `/finish`, so only a cancellation ACK can end handling.
     finish_fails: bool,
+    /// The Executor kind the Hub resolves for a claim.
+    executor_kind: myrlet_protocol::inventory::ExecutorKind,
 }
 
 /// A running stub Hub with channels for observing and driving one Worker.
@@ -90,7 +106,8 @@ pub struct StubHub {
     outbound: UnboundedSender<Value>,
     authorized: UnboundedReceiver<bool>,
     claim_gate: Option<Arc<tokio::sync::Notify>>,
-    claim_held: Arc<std::sync::atomic::AtomicBool>,
+    claim_held: Arc<AtomicBool>,
+    current_connection: Arc<std::sync::Mutex<String>>,
 }
 
 impl StubHub {
@@ -119,7 +136,7 @@ impl StubHub {
         self.outbound.send(frame).expect("worker socket closed");
     }
 
-    /// Next HTTP report the Worker posted.
+    /// Next HTTP write the Worker posted.
     pub async fn next_report(&mut self) -> Report {
         tokio::time::timeout(Duration::from_secs(15), self.reports.recv())
             .await
@@ -127,29 +144,43 @@ impl StubHub {
             .expect("report channel closed")
     }
 
-    /// Let a claim held by [`start_with_hold_claim`] return its committed response.
+    /// Let a claim held by [`start_with_held_claim`] return its committed response.
     pub fn release_claim(&self) {
-        self.claim_held
-            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.claim_held.store(false, Ordering::SeqCst);
         if let Some(gate) = &self.claim_gate {
             gate.notify_one();
         }
     }
 
-    /// A `task.cancel` frame for one Delivery.
-    pub fn cancel_frame(&self, task_id: &str, delivery_id: &str) -> Value {
+    /// The token the next `hub.welcome` advertises and the Hub currently accepts.
+    pub fn connection_id(&self) -> String {
+        self.current_connection.lock().unwrap().clone()
+    }
+
+    /// Supersede the live connection token; the old token is now `409 StaleWrite`.
+    pub fn rotate_connection(&self, next: &str) {
+        *self.current_connection.lock().unwrap() = next.to_owned();
+    }
+
+    /// Send `hub.welcome` advertising the current token with the given timings.
+    pub fn send_welcome(&self, heartbeat_interval_ms: u64, lease_ttl_ms: u64) {
+        let connection_id = self.connection_id();
+        self.send_frame(welcome_frame_with(
+            &connection_id,
+            heartbeat_interval_ms,
+            lease_ttl_ms,
+        ));
+    }
+
+    /// A `task.cancel` frame for one Task.
+    pub fn cancel_frame(&self, task_id: &str) -> Value {
         hub_frame(
             "task.cancel",
-            json!({
-                "taskId": task_id,
-                "deliveryId": delivery_id,
-                "reason": "test cancel"
-            }),
+            json!({ "taskId": task_id, "reason": "test cancel" }),
         )
     }
 
     /// Drain pending reports and report whether any of them was a Finish.
-    #[allow(dead_code)] // used only by the shutdown drain suite
     pub fn saw_finish(&mut self) -> bool {
         let mut seen = false;
         while let Ok(report) = self.reports.try_recv() {
@@ -159,149 +190,129 @@ impl StubHub {
     }
 }
 
-/// Start the stub Hub; `stale_epoch` makes Progress with that epoch return `409`.
-pub async fn start(stale_epoch: Option<u64>) -> StubHub {
-    start_with_result_gate(stale_epoch, None).await
+/// Start the stub Hub in its default mode.
+pub async fn start() -> StubHub {
+    launch(Options::default()).await
 }
 
-pub async fn start_with_result_gate(
-    stale_epoch: Option<u64>,
-    result_gate: Option<Arc<tokio::sync::Notify>>,
-) -> StubHub {
-    launch(
-        stale_epoch,
-        result_gate.map(|gate| (gate, StatusCode::OK)),
-        false,
-        None,
-        None,
-    )
+/// A stub Hub that rejects every Progress write with a stale connection token, so the
+/// Worker must reconnect and retry with the new one.
+pub async fn start_with_stale_first_connection() -> StubHub {
+    launch(Options {
+        stale_first_connection: true,
+        ..Options::default()
+    })
     .await
 }
 
 /// Hold Result A until the test releases a gateway timeout while WSS stays connected.
 pub async fn start_with_result_timeout(gate: Arc<tokio::sync::Notify>) -> StubHub {
-    launch(
-        None,
-        Some((gate, StatusCode::GATEWAY_TIMEOUT)),
-        false,
-        None,
-        None,
-    )
+    launch(Options {
+        result_gate: Some((gate, StatusCode::GATEWAY_TIMEOUT)),
+        ..Options::default()
+    })
     .await
 }
 
-/// Start a stub Hub whose first claim commits and then truncates its acknowledgement,
-/// so the Worker observes a transport loss after the Delivery already exists.
-pub async fn start_with_lost_claim_reply(stale_epoch: Option<u64>) -> StubHub {
-    launch(stale_epoch, None, true, None, None).await
+/// Gate a Result write with `gate` and release it with an OK response.
+pub async fn start_with_result_gate(gate: Arc<tokio::sync::Notify>) -> StubHub {
+    launch(Options {
+        result_gate: Some((gate, StatusCode::OK)),
+        ..Options::default()
+    })
+    .await
+}
+
+/// Start a stub Hub whose first claim commits and then truncates its acknowledgement.
+pub async fn start_with_lost_claim_reply() -> StubHub {
+    launch(Options {
+        lose_first_claim_reply: true,
+        ..Options::default()
+    })
+    .await
 }
 
 /// Start a stub Hub whose claims are always refused as already held by another Worker.
-///
-/// A refusal resolves the Worker's claim without creating a Delivery, so the adapters it
-/// pinned with the request must be dropped.
-pub async fn start_with_refused_claim(stale_epoch: Option<u64>) -> StubHub {
-    launch_with(stale_epoch, None, false, None, None, true).await
+pub async fn start_with_refused_claim() -> StubHub {
+    launch(Options {
+        claim_refused: true,
+        ..Options::default()
+    })
+    .await
 }
 
-/// Start a stub Hub that accepts claims and cancellations but fails every `/finish`, so a
-/// Delivery's pinned adapter can only be released through the cancellation acknowledgement.
-pub async fn start_with_failing_finish(stale_epoch: Option<u64>) -> StubHub {
-    launch_full(stale_epoch, None, false, None, None, false, true).await
+/// Start a stub Hub that accepts claims and cancellations but fails every `/finish`.
+pub async fn start_with_failing_finish() -> StubHub {
+    launch(Options {
+        finish_fails: true,
+        ..Options::default()
+    })
+    .await
 }
 
-/// Hold one claim response and return the named resolved Executor.
-pub async fn start_with_held_claim_for(stale_epoch: Option<u64>, executor_id: &str) -> StubHub {
+/// Hold one claim response until the test releases it.
+pub async fn start_with_held_claim() -> StubHub {
     let gate = Arc::new(tokio::sync::Notify::new());
-    launch(
-        stale_epoch,
-        None,
-        false,
-        Some(Arc::clone(&gate)),
-        Some(ExecutorId::new(executor_id)),
-    )
+    launch(Options {
+        claim_gate: Some(gate),
+        ..Options::default()
+    })
     .await
 }
 
-async fn launch(
-    stale_epoch: Option<u64>,
-    result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
-    lose_first_claim_reply: bool,
-    claim_gate: Option<Arc<tokio::sync::Notify>>,
-    claim_executor_id: Option<ExecutorId>,
-) -> StubHub {
-    launch_with(
-        stale_epoch,
-        result_gate,
-        lose_first_claim_reply,
-        claim_gate,
-        claim_executor_id,
-        false,
-    )
+/// Resolve claims as the `claude` Executor kind.
+pub async fn start_with_claude_executor() -> StubHub {
+    launch(Options {
+        executor_kind: Some(myrlet_protocol::inventory::ExecutorKind::Claude),
+        ..Options::default()
+    })
     .await
 }
 
-/// `launch` plus the refusal switch, kept separate so existing callers stay unchanged.
-async fn launch_with(
-    stale_epoch: Option<u64>,
+#[derive(Default)]
+struct Options {
+    stale_first_connection: bool,
     result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
     lose_first_claim_reply: bool,
     claim_gate: Option<Arc<tokio::sync::Notify>>,
-    claim_executor_id: Option<ExecutorId>,
-    claim_refused: bool,
-) -> StubHub {
-    launch_full(
-        stale_epoch,
-        result_gate,
-        lose_first_claim_reply,
-        claim_gate,
-        claim_executor_id,
-        claim_refused,
-        false,
-    )
-    .await
-}
-
-/// `launch_with` plus the finish-failure switch.
-async fn launch_full(
-    stale_epoch: Option<u64>,
-    result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
-    lose_first_claim_reply: bool,
-    claim_gate: Option<Arc<tokio::sync::Notify>>,
-    claim_executor_id: Option<ExecutorId>,
     claim_refused: bool,
     finish_fails: bool,
-) -> StubHub {
+    executor_kind: Option<myrlet_protocol::inventory::ExecutorKind>,
+}
+
+async fn launch(options: Options) -> StubHub {
     let (reports_tx, reports) = mpsc::unbounded_channel();
     let (frames_tx, frames) = mpsc::unbounded_channel();
     let (outbound_tx, outbound) = mpsc::unbounded_channel();
     let (authorized_tx, authorized) = mpsc::unbounded_channel();
-    let claim_held = Arc::new(std::sync::atomic::AtomicBool::new(claim_gate.is_some()));
+    let claim_held = Arc::new(AtomicBool::new(options.claim_gate.is_some()));
+    let current_connection = Arc::new(std::sync::Mutex::new(initial_connection(&options)));
     let state = HubState {
         reports: reports_tx,
         frames: frames_tx,
         outbound: Arc::new(Mutex::new(outbound)),
         authorized: authorized_tx,
-        stale_epoch,
-        result_gate,
-        lose_first_claim_reply: Arc::new(Mutex::new(lose_first_claim_reply)),
+        current_connection: Arc::clone(&current_connection),
+        result_gate: options.result_gate,
+        result_gate_used: Arc::new(AtomicBool::new(false)),
+        lose_first_claim_reply: Arc::new(Mutex::new(options.lose_first_claim_reply)),
         committed: Arc::default(),
-        claim_gate: claim_gate.clone(),
+        claim_gate: options.claim_gate.clone(),
         claim_held: Arc::clone(&claim_held),
-        claim_executor_id: claim_executor_id.clone(),
-        claim_refused,
-        finish_fails,
+        claim_refused: options.claim_refused,
+        finish_fails: options.finish_fails,
+        executor_kind: options
+            .executor_kind
+            .unwrap_or(myrlet_protocol::inventory::ExecutorKind::Process),
     };
     let router = Router::new()
         .route("/v1/workers/connect", get(ws_handler))
         .route("/v1/workers/claim", post(claim))
+        .route("/v1/worker/tasks/:task_id/progress", post(progress))
+        .route("/v1/worker/tasks/:task_id/finish", post(finish))
+        .route("/v1/worker/tasks/:task_id/activity", post(activity))
         .route(
-            "/v1/worker/deliveries/:delivery_id/progress",
-            post(progress),
-        )
-        .route("/v1/worker/deliveries/:delivery_id/finish", post(finish))
-        .route(
-            "/v1/worker/deliveries/:delivery_id/result",
+            "/v1/worker/tasks/:task_id/result",
             get(read_result).post(result),
         )
         .with_state(state);
@@ -318,8 +329,17 @@ async fn launch_full(
         frames,
         outbound: outbound_tx,
         authorized,
-        claim_gate,
+        claim_gate: options.claim_gate,
         claim_held,
+        current_connection,
+    }
+}
+
+fn initial_connection(options: &Options) -> String {
+    if options.stale_first_connection {
+        "conn_superseded".to_owned()
+    } else {
+        CONNECTION_ID.to_owned()
     }
 }
 
@@ -330,11 +350,30 @@ fn bearer_ok(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value == format!("Bearer {CREDENTIAL}"))
 }
 
+fn connection_of(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(CONNECTION_ID_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+}
+
 fn unauthorized() -> (StatusCode, Json<Value>) {
     (
         StatusCode::UNAUTHORIZED,
         Json(json!({ "error": "Unauthorized", "message": "invalid credential" })),
     )
+}
+
+fn stale_write() -> (StatusCode, Json<Value>) {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({ "error": "StaleWrite", "message": "superseded connection" })),
+    )
+}
+
+/// Reject a write that does not carry the Worker's current connection token.
+fn connection_ok(state: &HubState, headers: &HeaderMap) -> bool {
+    connection_of(headers).as_deref() == Some(state.current_connection.lock().unwrap().as_str())
 }
 
 async fn ws_handler(
@@ -373,28 +412,25 @@ async fn pump(socket: WebSocket, state: HubState) {
 
 async fn progress(
     State(state): State<HubState>,
-    Path(delivery_id): Path<String>,
+    Path(task_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<ProgressReportRequest>,
 ) -> (StatusCode, Json<Value>) {
     if !bearer_ok(&headers) {
         return unauthorized();
     }
-    if state.stale_epoch == Some(body.epoch) {
-        return (
-            StatusCode::CONFLICT,
-            Json(json!({ "error": "StaleDelivery", "message": "stale epoch" })),
-        );
+    if !connection_ok(&state, &headers) {
+        return stale_write();
     }
     let receipt = ProgressReceipt {
-        delivery_id: DeliveryId::new(delivery_id.clone()),
+        task_id: TaskId::new(task_id.clone()),
         accepted_at_ms: 2,
         first_accepted_at_ms: 1,
         duplicate: false,
     };
     let _ = state.reports.send(Report::Progress {
-        delivery_id,
-        epoch: body.epoch,
+        task_id,
+        connection_id: connection_of(&headers),
         text: body.text,
     });
     (
@@ -405,12 +441,15 @@ async fn progress(
 
 async fn finish(
     State(state): State<HubState>,
-    Path(delivery_id): Path<String>,
+    Path(task_id): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<FinishReportRequest>,
+    Json(_body): Json<FinishReportRequest>,
 ) -> (StatusCode, Json<Value>) {
     if !bearer_ok(&headers) {
         return unauthorized();
+    }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
     }
     if state.finish_fails {
         return (
@@ -419,14 +458,13 @@ async fn finish(
         );
     }
     let receipt = FinishReceipt {
-        delivery_id: DeliveryId::new(delivery_id.clone()),
-        task_id: TaskId::new("task_stub"),
+        task_id: TaskId::new(task_id.clone()),
         task_status: TaskStatus::Finished,
         changed: true,
     };
     let _ = state.reports.send(Report::Finish {
-        delivery_id,
-        epoch: body.epoch,
+        task_id,
+        connection_id: connection_of(&headers),
     });
     (
         StatusCode::OK,
@@ -434,18 +472,50 @@ async fn finish(
     )
 }
 
+async fn activity(
+    State(state): State<HubState>,
+    Path(task_id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<ActivityUploadRequest>,
+) -> (StatusCode, Json<Value>) {
+    if !bearer_ok(&headers) {
+        return unauthorized();
+    }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
+    }
+    let receipt = ActivityUploadReceipt {
+        task_id: TaskId::new(task_id.clone()),
+        stored: body.items.len() as u64,
+        changed: true,
+    };
+    let _ = state.reports.send(Report::Activity {
+        task_id,
+        connection_id: connection_of(&headers),
+        items: body.items,
+        run: body.run,
+        harness_summary: body.harness_summary,
+    });
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(receipt).expect("activity receipt json")),
+    )
+}
+
 async fn result(
     State(state): State<HubState>,
-    Path(delivery_id): Path<String>,
+    Path(task_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<ResultReportRequest>,
 ) -> (StatusCode, Json<Value>) {
     if !bearer_ok(&headers) {
         return unauthorized();
     }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
+    }
     let receipt = ResultReceipt {
-        delivery_id: DeliveryId::new(delivery_id.clone()),
-        task_id: TaskId::new("task_stub"),
+        task_id: TaskId::new(task_id.clone()),
         recorded_at_ms: body.text.as_ref().map(|_| 3),
         result_sha256: body.text.as_deref().map(myrlet_protocol::result_sha256),
         cleared: body.text.is_none(),
@@ -453,15 +523,18 @@ async fn result(
     };
     let hold = body.text.as_deref() == Some("A");
     let _ = state.reports.send(Report::Result {
-        delivery_id,
-        epoch: body.epoch,
+        task_id,
+        connection_id: connection_of(&headers),
         text: body.text,
     });
     if hold {
         if let Some((gate, status)) = &state.result_gate {
-            gate.notified().await;
-            if !status.is_success() {
-                return (*status, Json(json!({ "error": "RequestTimeout" })));
+            // Gate only the first "A"; a retry after reconnect must not block again.
+            if !state.result_gate_used.swap(true, Ordering::SeqCst) {
+                gate.notified().await;
+                if !status.is_success() {
+                    return (*status, Json(json!({ "error": "RequestTimeout" })));
+                }
             }
         }
     }
@@ -471,7 +544,7 @@ async fn result(
     )
 }
 
-/// `POST /v1/workers/claim`: commit one Delivery for the named Task.
+/// `POST /v1/workers/claim`: commit one Task for the named Slot.
 async fn claim(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -480,15 +553,14 @@ async fn claim(
     if !bearer_ok(&headers) {
         return unauthorized();
     }
+    let connection_id = connection_of(&headers);
     let _ = state.reports.send(Report::Claim {
         task_id: body.task_id.to_string(),
-        connection_epoch: body.connection_epoch,
+        slot_id: body.slot_id.to_string(),
+        connection_id: connection_id.clone(),
     });
-    if body.connection_epoch != EPOCH && body.connection_epoch != EPOCH + 1 {
-        return (
-            StatusCode::CONFLICT,
-            Json(json!({ "error": "StaleDelivery", "message": "stale epoch" })),
-        );
+    if !connection_ok(&state, &headers) {
+        return stale_write();
     }
     if state.claim_refused {
         return (
@@ -496,19 +568,11 @@ async fn claim(
             Json(json!({ "error": "AlreadyClaimed", "message": "another worker holds it" })),
         );
     }
-    let executor_id = body
-        .executor_id
-        .clone()
-        .or_else(|| state.claim_executor_id.clone());
     let losing = std::mem::take(&mut *state.lose_first_claim_reply.lock().await);
-    // Replaying the same claim after a lost reply returns the committed Delivery.
-    if let Some(mut committed) = state.committed.lock().await.clone() {
-        if committed.task_id == body.task_id && committed.slot_id == body.slot_id {
-            committed.connection_epoch = body.connection_epoch;
-            let response = ClaimTaskResponse {
-                task: stub_task(&body.task_id),
-                delivery: committed,
-            };
+    // Replaying the same claim after a lost reply returns the committed Task.
+    if let Some(committed) = state.committed.lock().await.clone() {
+        if committed.id == body.task_id && committed.slot_id.as_ref() == Some(&body.slot_id) {
+            let response = ClaimTaskResponse { task: committed };
             return (
                 StatusCode::OK,
                 Json(serde_json::to_value(response).expect("claim response json")),
@@ -519,35 +583,16 @@ async fn claim(
             Json(json!({ "error": "AlreadyClaimed", "message": "already committed" })),
         );
     }
-    let delivery_id = format!("delivery_{}", body.task_id);
-    let delivery = DeliveryView {
-        id: DeliveryId::new(delivery_id.clone()),
-        task_id: body.task_id.clone(),
-        worker_id: WorkerId::new(WORKER_ID),
-        slot_id: body.slot_id.clone(),
-        executor_id,
-        connection_epoch: body.connection_epoch,
-        state: DeliveryStatus::Accepted,
-        cancel_state: None,
-        cancel_reason: None,
-        created_at_ms: 1,
-        updated_at_ms: 1,
-        progress: None,
-    };
-    let response = ClaimTaskResponse {
-        task: stub_task(&body.task_id),
-        delivery,
-    };
-    let gate_this_claim = !losing && state.claim_held.load(std::sync::atomic::Ordering::SeqCst);
+    let task = stub_task(&body.task_id, &body.slot_id, state.executor_kind);
+    let gate_this_claim = !losing && state.claim_held.load(Ordering::SeqCst);
     if gate_this_claim {
         if let Some(gate) = &state.claim_gate {
             gate.notified().await;
         }
     }
     if losing {
-        *state.committed.lock().await = Some(response.delivery.clone());
-        // Committed at the Hub, but the acknowledgement is lost in transit: the
-        // Worker cannot tell whether a Delivery now exists.
+        *state.committed.lock().await = Some(task.clone());
+        // Committed at the Hub, but the acknowledgement is lost in transit.
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": "InternalError", "message": "reply lost" })),
@@ -555,25 +600,24 @@ async fn claim(
     }
     (
         StatusCode::OK,
-        Json(serde_json::to_value(response).expect("claim response json")),
+        Json(serde_json::to_value(ClaimTaskResponse { task }).expect("claim response json")),
     )
 }
 
-/// `GET /v1/worker/deliveries/{id}/result`: the current Hub copy for a comparison.
+/// `GET /v1/worker/tasks/{id}/result`: the current Hub copy for a comparison.
 async fn read_result(
     State(state): State<HubState>,
-    Path(delivery_id): Path<String>,
+    Path(task_id): Path<String>,
     headers: HeaderMap,
 ) -> (StatusCode, Json<Value>) {
     if !bearer_ok(&headers) {
         return unauthorized();
     }
     let _ = state.reports.send(Report::ReadResult {
-        delivery_id: delivery_id.clone(),
+        task_id: task_id.clone(),
     });
-    let view = myrlet_protocol::DeliveryResultView {
-        delivery_id: DeliveryId::new(delivery_id),
-        task_id: TaskId::new("task_stub"),
+    let view = WorkerResultView {
+        task_id: TaskId::new(task_id),
         text: None,
         recorded_at_ms: None,
         result_sha256: None,
@@ -584,88 +628,106 @@ async fn read_result(
     )
 }
 
-fn stub_task(task_id: &TaskId) -> myrlet_protocol::TaskRecord {
+fn stub_task(
+    task_id: &TaskId,
+    slot_id: &SlotId,
+    executor_kind: myrlet_protocol::inventory::ExecutorKind,
+) -> TaskRecord {
     let definition: myrlet_protocol::TaskDefinition = serde_json::from_value(json!({
         "title": "Stub task",
         "prompt": "Write progress, then stop.",
     }))
     .expect("task definition");
-    myrlet_protocol::TaskRecord {
+    TaskRecord {
         id: task_id.clone(),
         root_task_id: task_id.clone(),
         depth: 1,
         status: TaskStatus::Dispatched,
-        version: 2,
+        owner_worker_id: None,
         created_at_ms: 1,
         updated_at_ms: 1,
         finished_at_ms: None,
         task: definition,
-        current_delivery: None,
         blocked_by: Vec::new(),
+        claimed_worker_id: Some(WorkerId::new(WORKER_ID)),
+        slot_id: Some(slot_id.clone()),
+        executor_kind: Some(executor_kind),
+        claimed_at_ms: Some(2),
+        cancel_state: None,
+        cancel_reason: None,
         result_markdown: None,
+        result_sha256: None,
         result_recorded_at_ms: None,
+        harness_summary: None,
+        activity_count: 0,
+        run: None,
         subtree: Default::default(),
     }
 }
 
-/// One Hub control frame with the canonical envelope.
+/// One Hub control frame with the canonical envelope (no epoch, no connection id).
 pub fn hub_frame(kind: &str, payload: Value) -> Value {
     json!({
         "v": WORKER_PROTOCOL_VERSION,
         "kind": kind,
         "messageId": format!("msg_{}", uuid::Uuid::new_v4().simple()),
         "workerId": WORKER_ID,
-        "connectionEpoch": EPOCH,
         "sentAtMs": 1,
         "payload": payload,
     })
 }
 
-/// `hub.welcome` for epoch [`EPOCH`].
+/// `hub.welcome` carrying the stub's `connectionId` and timings.
 pub fn welcome_frame() -> Value {
-    welcome_frame_with(5_000, 20_000)
+    welcome_frame_with(CONNECTION_ID, 5_000, 20_000)
 }
 
-/// `hub.welcome` with explicit heartbeat and lease timings.
-pub fn welcome_frame_with(heartbeat_interval_ms: u64, lease_ttl_ms: u64) -> Value {
+/// `hub.welcome` with an explicit connection token and timings.
+pub fn welcome_frame_with(
+    connection_id: &str,
+    heartbeat_interval_ms: u64,
+    lease_ttl_ms: u64,
+) -> Value {
     hub_frame(
         "hub.welcome",
         json!({
             "hubId": "hub_stub",
             "workerId": WORKER_ID,
-            "connectionId": "connection_stub",
-            "connectionEpoch": EPOCH,
+            "connectionId": connection_id,
             "heartbeatIntervalMs": heartbeat_interval_ms,
             "leaseTtlMs": lease_ttl_ms,
         }),
     )
 }
 
-/// `task.cancelled_ack` for one Delivery.
-pub fn cancelled_ack(delivery_id: &str, recorded: bool) -> Value {
+/// A `hub.welcome` that names a different Hub, so the Worker must disconnect.
+pub fn wrong_hub_welcome() -> Value {
     hub_frame(
-        "task.cancelled_ack",
-        json!({ "deliveryId": delivery_id, "recorded": recorded }),
+        "hub.welcome",
+        json!({
+            "hubId": "hub_other",
+            "workerId": WORKER_ID,
+            "connectionId": CONNECTION_ID,
+            "heartbeatIntervalMs": 5_000,
+            "leaseTtlMs": 20_000,
+        }),
     )
 }
 
-/// `worker.inventory_ack` for one inventory revision.
-pub fn inventory_ack(revision: u64, accepted: bool) -> Value {
+/// `task.cancelled_ack` for one Task.
+pub fn cancelled_ack(task_id: &str, recorded: bool) -> Value {
     hub_frame(
-        "worker.inventory_ack",
-        json!({ "revision": revision, "accepted": accepted }),
+        "task.cancelled_ack",
+        json!({ "taskId": task_id, "recorded": recorded }),
     )
 }
 
 /// `hub.wakeup`: one queued Task the Worker may claim.
 pub fn wakeup_frame(task_id: &str) -> Value {
-    hub_frame(
-        "hub.wakeup",
-        json!({ "taskId": task_id, "eligibleSlotIds": [SLOT_ID] }),
-    )
+    hub_frame("hub.wakeup", json!({ "taskId": task_id }))
 }
 
-/// Credential document matching [`WORKER_ID`] and [`CREDENTIAL`].
+/// Credential document matching [`WORKER_ID`], [`CREDENTIAL`], and the stub's Hub ID.
 pub fn credentials() -> WorkerCredentials {
     WorkerCredentials {
         hub_id: "hub_stub".to_owned(),
@@ -674,20 +736,24 @@ pub fn credentials() -> WorkerCredentials {
     }
 }
 
-/// `worker.yaml` with one Enabled Slot and plain `Process` Executors.
-pub fn process_yaml(hub_url: &str, executors: &[(&str, &str)]) -> String {
-    let mut yaml = format!("hubUrl: {hub_url}\nslots:\n  - slotId: {SLOT_ID}\n    executors:\n");
-    for (id, script) in executors {
+/// Flat `worker.yaml` with `slots` Slots and the given `process` Executors.
+pub fn process_yaml(hub_url: &str, slots: u16, executors: &[&str]) -> String {
+    let mut yaml = format!("hub: {hub_url}\nslots: {slots}\nexecutors:\n");
+    for script in executors {
         let script = format!("'{}'", script.replace('\'', "''"));
         yaml.push_str(&format!(
-            "      - kind: process\n        id: {id}\n        program: /bin/sh\n        args: [\"-c\", {script}]\n"
+            "  - kind: process\n    path: /bin/sh\n    args: [\"-c\", {script}]\n"
         ));
     }
     yaml
 }
 
-/// Write `worker.yaml` with the owner-only mode the Worker's path vetting requires.
-pub fn write_config(home: &myrlet_protocol::paths::MyrletHome, yaml: &str) {
-    myrlet_protocol::paths::write_private_file_atomic(&home.worker_config(), yaml.as_bytes())
-        .expect("write worker.yaml");
+/// Flat `worker.yaml` with a single `claude` Executor whose `path` is `program`.
+pub fn claude_yaml(hub_url: &str, slots: u16, program: &str) -> String {
+    format!("hub: {hub_url}\nslots: {slots}\nexecutors:\n  - kind: claude\n    path: {program}\n")
+}
+
+/// The Task directory path for one Task inside a Home.
+pub fn task_dir(home: &myrlet_protocol::paths::MyrletHome, task_id: &str) -> std::path::PathBuf {
+    home.worker_tasks_dir().join(task_id)
 }

@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use myrlet_protocol::ensure_private_dir;
 
 use crate::harness::{
-    binaries, cli, enroll_and_pair, field, free_port, shutdown, start_hub_on_port,
-    write_worker_yaml, ChildGuard, ADMIN_TOKEN,
+    binaries, cli, enroll_and_pair, field, free_port, shutdown, start_hub_on_port, ChildGuard,
+    ADMIN_TOKEN,
 };
 
 /// The entrypoint shipped in the image, located relative to this crate.
@@ -110,6 +110,8 @@ struct Entrypoint {
 }
 
 impl Entrypoint {
+    /// Start the entrypoint against `home`, where the bind address already lives in
+    /// `hub/hub.yaml` (the Hub's only source) and the test reads the port from `bind`.
     fn start(
         hub: &Path,
         worker: &Path,
@@ -121,14 +123,13 @@ impl Entrypoint {
         let port = bind.rsplit(':').next().expect("port");
         let hub_url = format!("http://127.0.0.1:{port}");
         let log = std::fs::File::create(log_path).expect("create entrypoint log");
-        // The entrypoint, Hub, Worker, and ordinary descendants share this isolated group.
-        // It lets timeout cleanup reap the whole test-owned process tree without PID discovery.
+        // Configuration is YAML only: the test points the Hub at `hub/hub.yaml` before the
+        // entrypoint starts, so no environment variable configures the bind address.
         let child = Command::new(supported_bash())
             .process_group(0)
             .arg(entrypoint())
             .env("MYRLET_HOME", home)
             .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
-            .env("MYRLET_HUB_BIND", bind)
             .env("MYRLET_HUB_BIN", hub)
             .env("MYRLET_WORKER_BIN", worker)
             .env("MYRLET_CLI_BIN", cli)
@@ -394,48 +395,54 @@ impl Fixture {
         bind: &str,
         log_name: &str,
     ) -> Entrypoint {
+        // The test chooses the port by writing `hub/hub.yaml` before the entrypoint starts;
+        // that file is the Hub's only bind-address source, so the entrypoint never has to
+        // invent one (and never reads a bind environment variable).
+        crate::harness::write_hub_yaml(home, bind.rsplit(':').next().unwrap().parse().unwrap());
         Entrypoint::start(hub, worker, cli, home, bind, &self.path(log_name))
     }
 }
 
-/// Poll until the single local Worker is online, approved, and applied; return its id.
+/// Poll until the single local Worker is online, approved, and reporting its inventory;
+/// return its id.
 fn wait_worker_approved(entry: &Entrypoint, cli: &Path, home: &Path, what: &str) -> String {
     let (_, id) = entry.poll(cli, home, what, Duration::from_secs(60), |run| {
         let list = run(&["--json", "workers", "list"])?;
         let worker = list["workers"].as_array()?.first()?.clone();
         let online = worker["online"].as_bool()?;
         let approved = worker["approval"] == "approved";
-        let applied = worker["configurationPending"] == false;
+        let reported = !worker["inventory"].is_null();
         let id = worker["workerId"].as_str()?.to_owned();
-        (online && approved && applied).then_some((worker, id))
+        (online && approved && reported).then_some((worker, id))
     });
     id
 }
 
-/// Submit one Task for the all-in-one Worker's `shell`/`exec-shell` Slot.
-fn submit_shell_task(entry: &Entrypoint, cli: &Path, home: &Path, key: &str) -> String {
-    let created = entry
-        .cli(
-            cli,
-            home,
-            &[
-                "--json",
-                "tasks",
-                "submit",
-                "--idempotency-key",
-                key,
-                "--title",
-                "all-in-one first task",
-                "--prompt",
-                "run the local shell",
-                "--capability",
-                "shell",
-                "--preferred-executor-id",
-                "exec-shell",
-            ],
-        )
-        .expect("submit task");
-    created["id"].as_str().expect("task id").to_owned()
+/// Submit one Task for the all-in-one Worker's default `process` Executor.
+///
+/// Returns `None` while the Hub is still starting, so a poll can retry; a real rejection
+/// (e.g. an unregistered capability) panics instead of being retried as a timeout.
+fn submit_shell_task(entry: &Entrypoint, cli: &Path, home: &Path, key: &str) -> Option<String> {
+    let created = entry.cli(
+        cli,
+        home,
+        &[
+            "--json",
+            "tasks",
+            "submit",
+            "--idempotency-key",
+            key,
+            "--title",
+            "all-in-one first task",
+            "--prompt",
+            "run the local shell",
+            "--capability",
+            "shell",
+            "--preferred-executor-kind",
+            "process",
+        ],
+    )?;
+    created["id"].as_str().map(str::to_owned)
 }
 
 #[tokio::test]
@@ -448,8 +455,31 @@ async fn a_fresh_install_reaches_a_completed_first_task() {
     let mut entry = fixture.start(&hub_bin, &worker_bin, &cli_bin, &home, &bind, "fresh.log");
     let local_id = wait_worker_approved(&entry, &cli_bin, &home, "the local worker approved");
 
-    // A Task the default `shell`/`exec-shell` Slot can run is claimed and reaches `finished`.
-    let task = submit_shell_task(&entry, &cli_bin, &home, "first-task");
+    // A Task requiring a registered capability can run on the default `process` Executor.
+    let registered = entry
+        .cli(
+            &cli_bin,
+            &home,
+            &[
+                "--json",
+                "capabilities",
+                "add",
+                "shell",
+                "--description",
+                "local shell",
+            ],
+        )
+        .expect("the Hub issued the Admin capability list");
+    assert_eq!(registered["capability"]["name"], "shell", "{registered}");
+    let task = entry
+        .poll(
+            &cli_bin,
+            &home,
+            "the first task's submission",
+            Duration::from_secs(10),
+            |_| submit_shell_task(&entry, &cli_bin, &home, "first-task"),
+        )
+        .to_owned();
     entry.poll(
         &cli_bin,
         &home,
@@ -464,9 +494,9 @@ async fn a_fresh_install_reaches_a_completed_first_task() {
         .cli(&cli_bin, &home, &["--json", "tasks", "show", &task])
         .expect("task show");
     assert_eq!(
-        field(&shown, "currentDelivery").and_then(|delivery| delivery["workerId"].as_str()),
+        field(&shown, "claimedWorkerId").and_then(|id| id.as_str()),
         Some(local_id.as_str()),
-        "delivered by the local worker: {shown}"
+        "claimed by the local worker: {shown}"
     );
 
     entry.stop();
@@ -512,16 +542,11 @@ async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
         let detail = admin.run(&["--json", "workers", "show", &worker_id]);
         assert_eq!(detail["worker"]["approval"], "pending", "{detail}");
         assert!(
-            detail["reportedRevision"].is_null(),
+            detail["worker"]["inventory"].is_null(),
             "the Worker never connected, so nothing was reported: {detail}"
-        );
-        assert!(
-            detail["appliedRevision"].is_null(),
-            "nothing was applied: {detail}"
         );
         let policies = admin.run(&["--json", "policy", "show"]);
         assert_eq!(policies["requireWorkerApproval"], true);
-        assert_eq!(policies["requireConfigurationApply"], true);
         assert!(
             !home.join("worker/worker.yaml").exists(),
             "the entrypoint still owns writing the default worker configuration"
@@ -557,15 +582,14 @@ async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
         .cli(&cli_bin, &home, &["--json", "workers", "show", &worker_id])
         .expect("workers show");
     assert_eq!(detail["worker"]["approval"], "approved", "{detail}");
-    assert_eq!(
-        detail["appliedRevision"], detail["reportedRevision"],
-        "the recovered Worker reaches the applied state: {detail}"
+    assert!(
+        !detail["worker"]["inventory"].is_null(),
+        "the recovered Worker reports its inventory: {detail}"
     );
     let policies = entry
         .cli(&cli_bin, &home, &["--json", "policy", "show"])
         .expect("policy show");
     assert_eq!(policies["requireWorkerApproval"], true);
-    assert_eq!(policies["requireConfigurationApply"], true);
 
     entry.stop();
 }
@@ -586,10 +610,14 @@ async fn a_separately_enrolled_worker_connects_but_stays_pending() {
     let other_id = enroll_extra_worker(&entry, &cli_bin, &worker_bin, &other_home);
     assert_ne!(other_id, local_id);
     let worker_yaml = format!(
-        "hubUrl: '{}'\nslots:\n  - slotId: other-slot\n    capabilities: [{{name: shell, state: available}}]\n    executors:\n      - {{id: exec-other, kind: process, program: /bin/sh, args: ['-c', 'true']}}\n",
+        "hub: '{}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - {{kind: process, path: /bin/sh, args: ['-c', 'true']}}\n",
         entry.hub_url
     );
-    write_worker_yaml(&other_home, &worker_yaml);
+    myrlet_protocol::paths::write_private_file_atomic(
+        &other_home.join("worker/worker.yaml"),
+        worker_yaml.as_bytes(),
+    )
+    .expect("write other yaml");
     let other_daemon = Command::new(&worker_bin)
         .env("MYRLET_HOME", &other_home)
         .stdout(Stdio::null())
@@ -626,12 +654,8 @@ async fn a_separately_enrolled_worker_connects_but_stays_pending() {
         .cli(&cli_bin, &home, &["--json", "workers", "show", &other_id])
         .expect("other show");
     assert!(
-        other_detail["reportedRevision"].is_u64(),
+        !other_detail["worker"]["inventory"].is_null(),
         "the other worker reported inventory: {other_detail}"
-    );
-    assert!(
-        other_detail["appliedRevision"].is_null(),
-        "the other worker is not applied: {other_detail}"
     );
 
     entry.stop();
@@ -719,15 +743,14 @@ async fn the_entrypoint_converges_its_local_worker_on_fresh_boot_and_restart() {
     let detail = entry
         .cli(&cli_bin, &home, &["--json", "workers", "show", &local_id])
         .expect("workers show");
-    assert_eq!(
-        detail["appliedRevision"], detail["reportedRevision"],
-        "the local worker's configuration is applied: {detail}"
+    assert!(
+        !detail["worker"]["inventory"].is_null(),
+        "the local worker reports its inventory: {detail}"
     );
     let policies = entry
         .cli(&cli_bin, &home, &["--json", "policy", "show"])
         .expect("policy show");
     assert_eq!(policies["requireWorkerApproval"], true);
-    assert_eq!(policies["requireConfigurationApply"], true);
     let creds = std::fs::read_to_string(home.join("worker/credentials.json"))
         .expect("credentials written by the entrypoint");
     assert!(
@@ -755,7 +778,6 @@ async fn the_entrypoint_converges_its_local_worker_on_fresh_boot_and_restart() {
         .cli(&cli_bin, &home, &["--json", "policy", "show"])
         .expect("policy show");
     assert_eq!(policies["requireWorkerApproval"], true);
-    assert_eq!(policies["requireConfigurationApply"], true);
 
     restarted.stop();
 }

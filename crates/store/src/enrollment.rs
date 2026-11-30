@@ -52,8 +52,7 @@ pub fn create_enrollment_code(
 /// Redeem a pairing code in one step: bind a Worker and hand back its only plaintext credential.
 ///
 /// A fresh pairing (or a re-pair after revocation) starts a new approval decision, resets
-/// the permission tier to `worker`, and clears both scheduling snapshots; the revision
-/// high-water mark is retained.
+/// the permission tier to `worker`, clears the stored attributes and the latest inventory.
 pub fn redeem_pairing_code(
     conn: &mut Connection,
     hub_id: &str,
@@ -118,16 +117,13 @@ pub fn redeem_pairing_code(
     let credential = random_hex(CREDENTIAL_BYTES);
     tx.execute(
         "INSERT INTO workers \
-         (worker_id, token_sha256, revoked, approval, permission_tier, connection_epoch, \
-          inventory_revision, inventory_json, reported_revision, reported_config_json, \
-          applied_revision, applied_config_json, revision_high_water, last_seen_at_ms, \
-          created_at_ms, rotated_at_ms) \
-         VALUES (?1, ?2, 0, ?3, 'worker', 0, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, ?4, NULL) \
+         (worker_id, token_sha256, revoked, approval, permission_tier, name, roles_json, \
+          inventory_json, last_seen_at_ms, created_at_ms, rotated_at_ms) \
+         VALUES (?1, ?2, 0, ?3, 'worker', NULL, '[]', NULL, NULL, ?4, NULL) \
          ON CONFLICT(worker_id) DO UPDATE SET \
          token_sha256 = excluded.token_sha256, revoked = 0, approval = excluded.approval, \
-         permission_tier = 'worker', \
-         inventory_json = NULL, reported_revision = NULL, reported_config_json = NULL, \
-         applied_revision = NULL, applied_config_json = NULL, rotated_at_ms = ?4",
+         permission_tier = 'worker', name = NULL, roles_json = '[]', inventory_json = NULL, \
+         rotated_at_ms = ?4",
         params![
             worker_id.as_str(),
             sha256_hex(credential.as_bytes()),
@@ -207,8 +203,7 @@ pub fn authenticate_worker(
 
 /// The Worker a presented token still authenticates, with its current tier.
 ///
-/// A long-lived stream (SSE) uses this to revalidate its *original* credential: the check
-/// is the same constant-time comparison against the stored SHA-256 verifier, so rotation
+/// A long-lived stream (SSE) uses this to revalidate its *original* credential: rotation
 /// and revocation fail immediately, and the returned tier exposes a demotion. It never
 /// accepts the Admin principal.
 pub fn reauthenticate(
@@ -237,9 +232,8 @@ pub fn pair_with_credential(
     let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO workers \
-         (worker_id, token_sha256, revoked, approval, permission_tier, connection_epoch, \
-          inventory_revision, created_at_ms) \
-         VALUES (?1, ?2, 0, 'approved', 'worker', 0, 0, ?3) \
+         (worker_id, token_sha256, revoked, approval, permission_tier, roles_json, created_at_ms) \
+         VALUES (?1, ?2, 0, 'approved', 'worker', '[]', ?3) \
          ON CONFLICT(worker_id) DO UPDATE SET token_sha256 = excluded.token_sha256, \
          revoked = 0, approval = 'approved', permission_tier = 'worker'",
         params![worker_id.as_str(), sha256_hex(token.as_bytes()), now_ms],

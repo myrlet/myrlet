@@ -7,7 +7,7 @@ use myrlet_protocol::paths::MyrletHome;
 use myrlet_protocol::{InstanceLock, WorkerId};
 use myrlet_worker::process_group::CANCEL_ACK_BOUND;
 use myrlet_worker_daemon::credentials::{self, WorkerCredentials};
-use myrlet_worker_daemon::{tls, wait_for_shutdown_signal, WorkerConfig, WorkerRuntime};
+use myrlet_worker_daemon::{wait_for_shutdown_signal, WorkerConfig, WorkerRuntime};
 use tokio::sync::watch;
 
 const USAGE: &str = "usage: worker [run|check-config|pair|credential-import] [options]";
@@ -80,24 +80,38 @@ fn run(options: &[String]) -> Result<(), String> {
 fn check_config() -> Result<(), String> {
     let home = owned(MyrletHome::resolve(None))?;
     let config = owned(WorkerConfig::load(&home.worker_config()))?;
-    let hub = &config.hub_url;
     println!(
-        "worker: config OK ({} slots, hub {hub})",
-        config.slots.len()
+        "worker: config OK ({} slots, {} capabilities, hub {})",
+        config.slots,
+        config.capabilities.len(),
+        config.hub
     );
     Ok(())
 }
+
 fn pair(options: &[String]) -> Result<(), String> {
     let code = option(options, "--code").ok_or("pair requires --code")?;
     let home = owned(MyrletHome::resolve(None))?;
     // Fail closed while a Worker owns this MYRLET_HOME; never write its credential.
     let _lock = owned(InstanceLock::acquire(&home.worker_lock()))?;
+    // Pairing may run before `worker.yaml` exists: `--hub-url` alone is then enough, and
+    // only Mozilla roots are trusted. When the file exists it supplies the default Hub URL
+    // and any extra trust anchors in `hubCaFile`.
+    let config_path = home.worker_config();
+    let config = if config_path.exists() {
+        Some(owned(WorkerConfig::load(&config_path))?)
+    } else {
+        None
+    };
     let hub_url = match option(options, "--hub-url") {
         Some(url) => url,
-        None => owned(WorkerConfig::load(&home.worker_config()))?.hub_url,
+        None => config
+            .as_ref()
+            .map(|config| config.hub.clone())
+            .ok_or("pair requires --hub-url when worker.yaml does not exist")?,
     };
     let worker_id = option(options, "--worker-id").map(WorkerId::new);
-    let ca_file = tls::ca_file_from_env();
+    let ca_file = config.and_then(|config| config.hub_ca_file);
     let issued = new_runtime()?.block_on(credentials::pair_with_hub(
         &hub_url,
         ca_file.as_deref(),

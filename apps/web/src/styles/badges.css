@@ -137,8 +137,6 @@
 .state-dot[data-state="dispatched"] { background: var(--status-dispatched-fg); }
 .state-dot[data-state="finished"] { background: var(--status-finished-fg); }
 .state-dot[data-state="cancelled"] { background: var(--status-cancelled-fg); }
-.state-dot[data-state="available"] { background: var(--status-online-fg); }
-.state-dot[data-state="degraded"] { background: var(--status-queued-fg); }
 .state-dot[data-state="unavailable"] { background: var(--status-offline-fg); }
 
 .connection-pill[data-state="connected"],

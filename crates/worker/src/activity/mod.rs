@@ -10,6 +10,7 @@ use crate::HarnessKind;
 mod claude;
 mod codex;
 mod pi;
+pub mod tail;
 
 /// One normalized item from a Harness stream, in emission order.
 #[derive(Debug, Clone, PartialEq)]

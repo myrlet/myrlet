@@ -1,0 +1,25 @@
+/* Workers & Pairing drawer layout keyed to the drawer's own width, not the
+   viewport: the drawer is at most 640px wide even on a desktop, so viewport
+   breakpoints cannot tell when its content runs out of room. */
+
+.workers-drawer-body {
+  container: workers-drawer / inline-size;
+}
+
+@container workers-drawer (max-width: 560px) {
+  .workers-drawer-body .workers-scroll {
+    padding: 0 16px 24px;
+  }
+
+  /* Status filter keeps every option visible; search takes its own line. */
+  .workers-toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .workers-toolbar .view-search {
+    flex: 1 1 100%;
+    width: auto;
+  }
+
+}

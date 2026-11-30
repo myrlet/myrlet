@@ -1,0 +1,277 @@
+/**
+ * Admin Capabilities settings page (a modal over the workspace).
+ *
+ * Capabilities are Admin-managed Hub data: a name for an environment constraint a
+ * Harness cannot remove by itself. Here an Admin lists them, adds one (name plus a
+ * description of what an operator can verify), and removes one. A removal the Hub
+ * refuses because an unfinished Task still requires the name is stated plainly; the
+ * list is never edited locally, only re-read from the Hub.
+ */
+
+import { useEffect, useId, useRef, useState } from "react";
+
+import { HubApiError } from "../api/client";
+import type { Capability } from "../api/types";
+import type { CapabilitiesState } from "../state/useCapabilities";
+import { useModalFocus } from "../state/useModalFocus";
+
+export interface CapabilitiesPanelProps {
+  readonly open: boolean;
+  readonly onClose: () => void;
+  readonly capabilities: CapabilitiesState;
+}
+
+/** The Hub refuses a duplicate name or a name still required by an unfinished Task. */
+function describeCapabilityError(error: unknown, action: "add" | "remove"): string {
+  if (error instanceof HubApiError && error.status === 409) {
+    return action === "remove"
+      ? "A Task that has not finished still requires this capability, so it cannot be removed yet."
+      : "A capability with this name already exists.";
+  }
+  if (error instanceof HubApiError) {
+    return error.message;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return "The capability command could not be completed.";
+}
+
+export function CapabilitiesPanel({ open, onClose, capabilities }: CapabilitiesPanelProps) {
+  const { capabilities: list, loading, error, reload, create, remove } = capabilities;
+  const titleId = useId();
+  const nameRef = useRef<HTMLInputElement | null>(null);
+  const { panelRef, onKeyDown } = useModalFocus<HTMLDivElement>({
+    open,
+    initialFocusRef: nameRef,
+  });
+
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    setName("");
+    setDescription("");
+    setFormError(null);
+    setRemoving(null);
+    void reload();
+  }, [open, reload]);
+
+  if (!open) {
+    return null;
+  }
+
+  const submit = async (): Promise<void> => {
+    const trimmedName = name.trim();
+    const trimmedDescription = description.trim();
+    if (trimmedName === "" || trimmedDescription === "") {
+      setFormError("A capability needs both a name and a description.");
+      return;
+    }
+    setBusy(true);
+    setFormError(null);
+    try {
+      await create({ name: trimmedName, description: trimmedDescription });
+      setName("");
+      setDescription("");
+    } catch (createError) {
+      setFormError(describeCapabilityError(createError, "add"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeCapability = async (target: string): Promise<void> => {
+    setRemoving(target);
+    setFormError(null);
+    try {
+      await remove(target);
+    } catch (removeError) {
+      setFormError(describeCapabilityError(removeError, "remove"));
+    } finally {
+      setRemoving(null);
+    }
+  };
+
+  return (
+    <div
+      className="backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        ref={panelRef}
+        className="dialog-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !event.defaultPrevented) {
+            event.stopPropagation();
+            event.preventDefault();
+            onClose();
+            return;
+          }
+          onKeyDown(event);
+        }}
+      >
+        <div className="dialog-header">
+          <div className="dialog-heading">
+            <h2 className="dialog-title" id={titleId}>
+              Capabilities
+            </h2>
+            <p className="dialog-description">
+              A capability names an environment constraint a Harness cannot remove by itself.
+              Tasks may require a listed name; Workers report the ones they provide.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Close capabilities"
+            onClick={onClose}
+          >
+            <span aria-hidden="true">✕</span>
+          </button>
+        </div>
+
+        <div className="dialog-body">
+          <form
+            className="capability-add"
+            aria-label="Add a capability"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
+          >
+            <label className="field">
+              <span className="field-label">Name</span>
+              <input
+                ref={nameRef}
+                className="input input-mono"
+                value={name}
+                placeholder="xcode"
+                maxLength={32}
+                disabled={busy}
+                onChange={(event) => setName(event.target.value)}
+              />
+              <span className="field-hint">
+                Lowercase letters, digits, and dashes; at most 32 characters.
+              </span>
+            </label>
+            <label className="field">
+              <span className="field-label">Description</span>
+              <input
+                className="input"
+                value={description}
+                placeholder="Xcode is installed and its licence is accepted"
+                maxLength={256}
+                disabled={busy}
+                onChange={(event) => setDescription(event.target.value)}
+              />
+              <span className="field-hint">
+                State what it means and how an operator can verify it.
+              </span>
+            </label>
+            <div className="capability-add-actions">
+              <button
+                type="submit"
+                className="button button-sm button-primary"
+                aria-busy={busy ? "true" : undefined}
+                disabled={busy}
+              >
+                {busy ? "Adding…" : "Add capability"}
+              </button>
+            </div>
+          </form>
+
+          {formError ? (
+            <div className="alert alert-error" role="alert">
+              <span>{formError}</span>
+            </div>
+          ) : null}
+
+          <div className="capability-list-head">
+            <h3 className="detail-section-title">Listed capabilities</h3>
+            <span className="header-spacer" />
+            {loading ? <span className="detail-refreshing">Loading…</span> : null}
+          </div>
+
+          {error ? (
+            <div className="alert alert-error" role="alert">
+              <span>{error}</span>
+            </div>
+          ) : null}
+
+          {list === null ? (
+            <p className="detail-empty">
+              {error === null ? "Loading the capability list…" : "The list is unavailable."}
+            </p>
+          ) : list.length === 0 ? (
+            <p className="detail-empty">
+              No capabilities are listed. Tasks cannot require one until you add it.
+            </p>
+          ) : (
+            <ul className="capability-rows" aria-label="Listed capabilities">
+              {list.map((capability) => (
+                <CapabilityRow
+                  key={capability.name}
+                  capability={capability}
+                  busy={removing === capability.name}
+                  onRemove={() => {
+                    void removeCapability(capability.name);
+                  }}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="dialog-footer">
+          <button type="button" className="button" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CapabilityRow({
+  capability,
+  busy,
+  onRemove,
+}: {
+  readonly capability: Capability;
+  readonly busy: boolean;
+  readonly onRemove: () => void;
+}) {
+  return (
+    <li className="capability-row" data-capability={capability.name}>
+      <div className="capability-row-body">
+        <span className="capability-row-name mono">{capability.name}</span>
+        <span className="capability-row-description">{capability.description}</span>
+      </div>
+      <button
+        type="button"
+        className="button button-sm button-danger"
+        aria-label={`Remove capability ${capability.name}`}
+        aria-busy={busy ? "true" : undefined}
+        disabled={busy}
+        onClick={onRemove}
+      >
+        {busy ? "Removing…" : "Remove"}
+      </button>
+    </li>
+  );
+}

@@ -1,12 +1,12 @@
 //! Parser for the `tasks` subcommands.
 
 use myrlet_protocol::{
-    ExecutorId, TaskDefinition, TaskExecution, TaskId, TaskRouting, TaskTreeDirection, WorkerId,
+    TaskDefinition, TaskExecution, TaskId, TaskRouting, TaskTreeDirection, WorkerId,
 };
 
 use crate::CliError;
 
-use super::{usage, Command, RawArgs, Scanner};
+use super::{parse_executor_kind, usage, Command, RawArgs, Scanner};
 
 pub(super) fn parse(scanner: &mut Scanner) -> Result<Command, CliError> {
     match scanner.take_token().as_deref() {
@@ -23,6 +23,7 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<Command, CliError> {
             Ok(Command::TasksShow { id })
         }
         Some("tree") => parse_tree(scanner),
+        Some("activity") => parse_activity(scanner),
         Some("submit") => parse_submit(scanner),
         Some("retry") => {
             let mut raw = RawArgs::parse(scanner)?;
@@ -38,6 +39,7 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<Command, CliError> {
         Some("update") => parse_update(scanner),
         Some("cancel") => parse_cancel(scanner),
         Some("finish") => parse_finish(scanner),
+        Some("take") => parse_take(scanner),
         Some(other) => Err(usage(format!("unknown tasks command {other:?}"))),
         None => Err(usage("tasks requires a command")),
     }
@@ -60,6 +62,15 @@ fn parse_tree(scanner: &mut Scanner) -> Result<Command, CliError> {
         max_depth,
         limit,
     })
+}
+
+fn parse_activity(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let mut raw = RawArgs::parse(scanner)?;
+    let id = raw.positional("tasks activity <id>")?;
+    let after = raw.number::<u64>("--after")?;
+    let limit = raw.number::<usize>("--limit")?;
+    raw.finish("tasks activity")?;
+    Ok(Command::TasksActivity { id, after, limit })
 }
 
 /// `tasks submit --file <def.json>` or inline `--title/--prompt` flags.
@@ -95,9 +106,10 @@ fn parse_submit(scanner: &mut Scanner) -> Result<Command, CliError> {
                     required_capabilities: raw.list("--capability"),
                     preferred_worker_id: raw.single("--preferred-worker-id").map(WorkerId::new),
                     preferred_role: raw.single("--preferred-role"),
-                    preferred_executor_id: raw
-                        .single("--preferred-executor-id")
-                        .map(ExecutorId::new),
+                    preferred_executor_kind: raw
+                        .single("--preferred-executor-kind")
+                        .map(|kind| parse_executor_kind(&kind))
+                        .transpose()?,
                 },
                 execution: TaskExecution {
                     preferred_model: raw.single("--preferred-model"),
@@ -137,34 +149,34 @@ fn parse_import(scanner: &mut Scanner) -> Result<Command, CliError> {
 fn parse_update(scanner: &mut Scanner) -> Result<Command, CliError> {
     let mut raw = RawArgs::parse(scanner)?;
     let id = raw.positional("tasks update <id>")?;
-    let expected_version = raw
-        .number::<u64>("--expected-version")?
-        .ok_or_else(|| usage("tasks update requires --expected-version"))?;
     let idempotency_key = raw.single("--idempotency-key");
-    let dependencies = if raw.values.contains_key("--depends-on") {
+    let dependencies = if raw.present("--depends-on") {
         Some(raw.list("--depends-on"))
     } else {
         None
     };
+    let title = raw.single("--title");
+    let prompt = raw.single("--prompt");
+    let file = raw.single("--file");
     raw.finish("tasks update")?;
     Ok(Command::TasksUpdate {
         id,
-        expected_version,
         idempotency_key,
         dependencies,
+        title,
+        prompt,
+        file,
     })
 }
 
 fn parse_cancel(scanner: &mut Scanner) -> Result<Command, CliError> {
     let mut raw = RawArgs::parse(scanner)?;
     let id = raw.positional("tasks cancel <id>")?;
-    let expected_version = raw.number::<u64>("--expected-version")?;
     let idempotency_key = raw.single("--idempotency-key");
     let reason = raw.single("--reason");
     raw.finish("tasks cancel")?;
     Ok(Command::TasksCancel {
         id,
-        expected_version,
         idempotency_key,
         reason,
     })
@@ -173,12 +185,21 @@ fn parse_cancel(scanner: &mut Scanner) -> Result<Command, CliError> {
 fn parse_finish(scanner: &mut Scanner) -> Result<Command, CliError> {
     let mut raw = RawArgs::parse(scanner)?;
     let id = raw.positional("tasks finish <id>")?;
-    let expected_version = raw.number::<u64>("--expected-version")?;
     let idempotency_key = raw.single("--idempotency-key");
     raw.finish("tasks finish")?;
     Ok(Command::TasksFinish {
         id,
-        expected_version,
+        idempotency_key,
+    })
+}
+
+fn parse_take(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let mut raw = RawArgs::parse(scanner)?;
+    let id = raw.positional("tasks take <id>")?;
+    let idempotency_key = raw.single("--idempotency-key");
+    raw.finish("tasks take")?;
+    Ok(Command::TasksTake {
+        id,
         idempotency_key,
     })
 }

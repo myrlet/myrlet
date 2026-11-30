@@ -6,13 +6,14 @@ use rusqlite::Connection;
 
 use myrlet_protocol::{ensure_private_dir, verify_sqlite_sidecars, PathError, TaskRecord};
 
+pub mod activity;
 pub mod api_tasks;
 pub mod api_workers;
 pub mod blocking;
 pub mod bundle;
+pub mod capability;
 pub mod claim;
 pub mod commands;
-pub mod deliveries;
 pub mod enrollment;
 pub mod error;
 pub mod events;
@@ -26,6 +27,7 @@ pub mod result;
 pub mod schema;
 pub mod scoped;
 pub mod settings;
+pub mod task_row;
 pub mod tasks;
 pub mod workers;
 
@@ -45,10 +47,10 @@ pub type BundleOutcome = (
     bool,
 );
 
-/// Cancelled Task, the Delivery that needs `task.cancel`, the event, and the replay flag.
+/// Cancelled Task, the Worker that must receive `task.cancel`, the event, and the replay flag.
 pub type CancellationOutcome = (
     TaskRecord,
-    Option<myrlet_protocol::DeliveryView>,
+    Option<myrlet_protocol::WorkerId>,
     Option<myrlet_protocol::HubEventEnvelope>,
     bool,
 );
