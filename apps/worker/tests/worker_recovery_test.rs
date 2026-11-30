@@ -246,7 +246,7 @@ async fn an_ambiguous_timed_out_result_write_retries_with_a_new_stamp() {
 ///
 /// The rest of the stream after the accepted prefix: the completion of `t1`, then `two`.
 const REST_OF_STREAM: &str = concat!(
-    r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"body","is_error":false}}],"parent_tool_use_id":null}"#,
+    r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"body","is_error":false}]},"parent_tool_use_id":null}"#,
     "\n",
     r#"{"type":"assistant","message":{"content":[{"type":"text","text":"two"}]},"parent_tool_use_id":null}"#,
     "\n",
@@ -354,13 +354,15 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     shutdown.send(true).expect("shutdown");
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 
-    // `t1` keeps the seq the previous process assigned. Its completion is not relayed here
-    // because the accepted prefix already contained the start of `t1`, and re-reading it
-    // would duplicate the upsert; what must not happen is a *new* seq for it (2 is spent).
+    // The start of `t1` was accepted at seq 2 before the restart, so its completion must
+    // update that same row (`Running` → `Completed`) rather than take a new sequence.
     assert!(
-        seqs.iter().all(|(seq, _)| *seq != 2),
-        "an item the accepted prefix already used never returns under a new seq: {seqs:?}"
+        seqs.iter()
+            .any(|(seq, status)| *seq == 2 && status.contains("Completed")),
+        "the post-restart completion reuses seq 2 and marks it Completed: {seqs:?}"
     );
+    // Everything else parsed after the restart takes a fresh sequence (the checkpoint's
+    // `nextSeq`), never one the accepted prefix already spent.
     assert!(
         seqs.iter()
             .any(|(seq, status)| *seq >= 3 && status.contains("None")),

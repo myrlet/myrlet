@@ -137,23 +137,38 @@ impl ActivityTailer {
         if self.offset == 0 {
             return;
         }
-        let Ok(mut file) = std::fs::File::open(events_path) else {
-            return;
-        };
-        if file.seek(SeekFrom::Start(0)).is_err() {
-            return;
-        }
+        // Only the acknowledged prefix is read, never the whole file: `events.jsonl` grows
+        // for the Harness's entire run and recovery runs at startup.
         let mut bytes = Vec::new();
-        let limit = self.offset.min(u64::MAX - 1) as usize;
-        if file.read_to_end(&mut bytes).is_err() {
-            return;
+        match std::fs::File::open(events_path)
+            .and_then(|file| file.take(self.offset).read_to_end(&mut bytes))
+        {
+            Ok(read) => {
+                if (read as u64) < self.offset {
+                    tracing::warn!(
+                        path = %events_path.display(),
+                        accepted = self.offset,
+                        read,
+                        "events.jsonl is shorter than the accepted offset; parser state is partial"
+                    );
+                }
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    path = %events_path.display(),
+                    accepted = self.offset,
+                    "accepted prefix could not be re-read; continuing without the parser state \
+                     it would rebuild (cumulative usage and earlier tool pairing may be lost)"
+                );
+                return;
+            }
         }
-        let accepted = &bytes[..bytes.len().min(limit)];
-        let complete = accepted
+        let complete = bytes
             .iter()
             .rposition(|byte| *byte == b'\n')
             .map_or(0, |i| i + 1);
-        for line in String::from_utf8_lossy(&accepted[..complete]).lines() {
+        for line in String::from_utf8_lossy(&bytes[..complete]).lines() {
             let _ = self.parser.push_line(line);
         }
     }
@@ -421,5 +436,75 @@ mod tests {
             harness_summary: next.summary,
         };
         assert!(serde_json::to_value(upload).unwrap()["items"].is_array());
+    }
+}
+
+#[cfg(test)]
+mod absorb_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn line(text: &str) -> String {
+        format!(
+            "{}\n",
+            json!({
+                "type": "assistant",
+                "message": { "content": [{ "type": "text", "text": text }] },
+                "parent_tool_use_id": null,
+            })
+        )
+    }
+
+    #[test]
+    fn absorb_reads_only_the_accepted_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+        let events = temp.path().join("events.jsonl");
+        let accepted = line("accepted");
+        // The file already holds much more than what the Hub accepted.
+        std::fs::write(&events, format!("{accepted}{}", line("unaccepted"))).unwrap();
+        let checkpoint = ActivityCheckpoint {
+            offset: accepted.len() as u64,
+            ..ActivityCheckpoint::fresh()
+        };
+        let mut tailer = ActivityTailer::new(HarnessKind::Claude, checkpoint);
+        tailer.absorb_accepted(&events);
+        // The accepted line rebuilt parser state without being emitted; the unaccepted line
+        // past the offset is still the tailer's to parse.
+        assert_eq!(tailer.offset(), accepted.len() as u64);
+        assert_eq!(tailer.facts(), &RunFacts::default());
+        let next = tailer.poll(&events);
+        assert_eq!(next.items.len(), 1);
+        assert_eq!(next.items[0].text.as_deref(), Some("unaccepted"));
+        assert_eq!(next.items[0].seq, 1);
+    }
+
+    #[test]
+    fn absorb_survives_a_truncated_file_and_warns() {
+        let temp = tempfile::tempdir().unwrap();
+        let events = temp.path().join("events.jsonl");
+        // The accepted offset points past the file (e.g. truncated or replaced).
+        std::fs::write(&events, line("only")).unwrap();
+        let checkpoint = ActivityCheckpoint {
+            offset: 4096,
+            ..ActivityCheckpoint::fresh()
+        };
+        let mut tailer = ActivityTailer::new(HarnessKind::Claude, checkpoint);
+        tailer.absorb_accepted(&events);
+        // Recovery must not panic or invent state; the tailer is still usable.
+        assert_eq!(tailer.offset(), 4096);
+        let next = tailer.poll(&events);
+        assert!(next.items.is_empty(), "nothing new past a vanished prefix");
+    }
+
+    #[test]
+    fn absorb_is_a_no_op_for_a_fresh_checkpoint() {
+        let temp = tempfile::tempdir().unwrap();
+        let events = temp.path().join("events.jsonl");
+        std::fs::write(&events, line("one")).unwrap();
+        let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+        tailer.absorb_accepted(&events);
+        let next = tailer.poll(&events);
+        assert_eq!(next.items.len(), 1);
+        assert_eq!(next.items[0].text.as_deref(), Some("one"));
     }
 }
