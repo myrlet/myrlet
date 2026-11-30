@@ -97,19 +97,20 @@ impl RuntimeCore {
             .await
     }
 
-    /// The Hub stored a cancel report; a Task whose handling has ended no longer needs its
-    /// pinned adapter once its Slot is free.
+    /// The Hub stored a cancel report; handling has ended for this Task, so it no longer
+    /// needs its pinned adapter. Slot reuse is a separate rule ([`LocalTaskRecord::occupies_slot`]):
+    /// an unconfirmed cancellation keeps the Slot but never the adapter, which would otherwise
+    /// stay leaked until a Finish that can no longer come.
     pub(super) fn mark_cancel_acked(&self, task_id: &TaskId, recorded: bool) {
         if !recorded {
             return;
         }
-        if let Some(record) = self
+        if self
             .store
             .update(task_id, |record| record.cancel_acked = true)
+            .is_some()
         {
-            if !record.occupies_slot() {
-                self.release_adapter(task_id);
-            }
+            self.release_adapter(task_id);
         }
     }
 
