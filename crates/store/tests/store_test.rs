@@ -705,12 +705,6 @@ async fn progress_is_monotonic_and_only_the_claiming_worker_writes() {
         .await
         .unwrap();
     assert!(duplicate.0.duplicate && duplicate.1.is_none());
-    // A newer stamp carrying the same normalized value is also a no-op.
-    let unchanged = store
-        .record_progress(worker(), record.id.clone(), progress(300, "two"), T0 + 40)
-        .await
-        .unwrap();
-    assert!(unchanged.0.duplicate && unchanged.1.is_none());
     let foreign = store
         .record_progress(
             WorkerId::new("wkr_ZZZZZZZZZZZZ"),
@@ -729,6 +723,54 @@ async fn progress_is_monotonic_and_only_the_claiming_worker_writes() {
     let steps = detail.progress.expect("an accepted report is stored");
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0].title, "two");
+}
+
+#[tokio::test]
+async fn a_newer_stamp_advances_the_watermark_even_with_unchanged_content() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("watermark"), "watermark").await;
+
+    // A@10 is stored, then the identical A@30 is acknowledged. The Hub persists every
+    // newer stamp, so the stored observation watermark moves to 30 — the Worker, not the
+    // Hub, filters unchanged content.
+    let first = store
+        .record_progress(worker(), record.id.clone(), progress(10, "same"), T0)
+        .await
+        .unwrap();
+    assert!(!first.0.duplicate);
+    let same_content = store
+        .record_progress(worker(), record.id.clone(), progress(30, "same"), T0 + 1)
+        .await
+        .unwrap();
+    assert!(
+        !same_content.0.duplicate,
+        "a newer stamp is accepted even when the content did not change"
+    );
+    assert_eq!(same_content.0.accepted_at_ms, T0 + 1);
+    assert_eq!(
+        same_content.0.first_accepted_at_ms, T0,
+        "the first receipt stamp is immutable"
+    );
+    assert!(
+        same_content.1.is_some(),
+        "an accepted write emits the event"
+    );
+
+    // A delayed B@20 is now older than the watermark of 30 and must be rejected, not
+    // accepted for being newer than the last *content* change.
+    let delayed = store
+        .record_progress(worker(), record.id.clone(), progress(20, "delayed"), T0 + 2)
+        .await;
+    assert!(matches!(delayed, Err(StoreError::StaleWrite)));
+
+    // Replaying the newer stamp stays an idempotent duplicate with no event.
+    let replay = store
+        .record_progress(worker(), record.id.clone(), progress(30, "same"), T0 + 3)
+        .await
+        .unwrap();
+    assert!(replay.0.duplicate && replay.1.is_none());
+    assert_eq!(replay.0.accepted_at_ms, T0 + 1);
 }
 
 #[tokio::test]
@@ -903,6 +945,41 @@ async fn progress_estimate_updates_alone_and_leaves_steps_untouched() {
         summary.estimated_remaining_ms, None,
         "a change from a value to unknown is a real change"
     );
+}
+
+#[tokio::test]
+async fn progress_estimate_round_trips_the_full_u64_range() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("huge"), "huge").await;
+    // The protocol carries the estimate as `u64`; storing it as a signed SQLite integer
+    // would reject or wrap `u64::MAX`, so the canonical document is persisted instead.
+    let extreme: ProgressReportRequest = serde_json::from_value(serde_json::json!({
+        "observedAtMs": 100,
+        "progress": [{ "index": 1, "title": "Waiting", "status": "blocked" }],
+        "estimatedRemainingMs": u64::MAX
+    }))
+    .unwrap();
+    store
+        .record_progress(worker(), record.id.clone(), extreme, T0)
+        .await
+        .expect("u64::MAX is a valid estimate");
+    let summary = store
+        .list_tasks(10)
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|task| task.id == record.id)
+        .unwrap()
+        .progress_summary
+        .expect("derived summary");
+    assert_eq!(
+        summary.estimated_remaining_ms,
+        Some(u64::MAX),
+        "the estimate round-trips without narrowing"
+    );
+    assert_eq!(summary.total_steps, 1);
 }
 
 #[tokio::test]

@@ -170,7 +170,7 @@ Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All r
 
 - The Worker forwards the [validated report](harness-integration.md#progress-steps) and adds `observedAtMs` for write ordering. The Hub checks the HTTP body limit, envelope shape and wire types, authenticated claim ownership, current connection and observation stamp. Full step validation runs once at the Worker boundary.
 - Hub stores **one latest-value row per Task**.
-- Equal `observedAtMs` is an idempotent duplicate; older `observedAtMs` is rejected so retries cannot move Progress backwards.
+- The observation stamp alone decides order: equal `observedAtMs` is an idempotent duplicate, an older one is rejected so retries cannot move Progress backwards, and every newer one is stored — even if its content is unchanged — so the stored watermark always advances. Suppressing unchanged content is the Worker's job; the Hub never compares report bodies.
 - Returns `ProgressReceipt { taskId, acceptedAtMs, firstAcceptedAtMs, duplicate }`.
 - The first accepted report sets immutable `firstAcceptedAtMs` on the receipt. Even an all-pending snapshot proves only that the Harness has reported.
 - Progress never changes Task status and remains accepted even after cancellation.

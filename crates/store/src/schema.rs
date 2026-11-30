@@ -72,8 +72,7 @@ CREATE TABLE IF NOT EXISTS task_deps (
 
 CREATE TABLE IF NOT EXISTS task_progress (
     task_id              TEXT PRIMARY KEY NOT NULL,
-    steps_json           TEXT NOT NULL,
-    estimated_remaining_ms INTEGER,
+    document_json        TEXT NOT NULL,
     observed_at_ms       INTEGER NOT NULL,
     first_accepted_at_ms INTEGER NOT NULL,
     received_at_ms       INTEGER NOT NULL

@@ -354,6 +354,52 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
 }
 
 #[tokio::test]
+async fn a_newer_progress_stamp_is_stored_even_when_the_report_is_unchanged() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "watermark")
+        .await;
+    let path = format!("/v1/worker/tasks/{task_id}/progress");
+
+    // The same report at 10 and then at 30. The Hub check is the stamp alone: equal is a
+    // duplicate, older is stale, newer is accepted — the Worker filters unchanged content.
+    let report = |observed: i64| {
+        json!({
+            "observedAtMs": observed,
+            "progress": [{ "index": 1, "title": "Same", "status": "running" }],
+            "estimatedRemainingMs": 1000
+        })
+        .to_string()
+    };
+    let first = hub
+        .post_worker(&path, &credential, &connection, &report(10))
+        .await;
+    assert_eq!(first.0, 200, "{}", first.1);
+    assert_eq!(first.1["duplicate"], false);
+    let newer = hub
+        .post_worker(&path, &credential, &connection, &report(30))
+        .await;
+    assert_eq!(newer.0, 200, "{}", newer.1);
+    assert_eq!(newer.1["duplicate"], false);
+    assert_eq!(newer.1["firstAcceptedAtMs"], first.1["firstAcceptedAtMs"]);
+
+    // A delayed B@20 is behind the stored watermark of 30 and is fenced out.
+    let stale = hub
+        .post_worker(&path, &credential, &connection, &report(20))
+        .await;
+    assert_eq!(stale.0, 409, "{}", stale.1);
+    assert_eq!(stale.1["error"], "StaleWrite");
+
+    // Replaying the newest stamp is an idempotent duplicate.
+    let replay = hub
+        .post_worker(&path, &credential, &connection, &report(30))
+        .await;
+    assert_eq!(replay.0, 200, "{}", replay.1);
+    assert_eq!(replay.1["duplicate"], true);
+}
+
+#[tokio::test]
 async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
     let hub = start().await;
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;

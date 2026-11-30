@@ -2,8 +2,10 @@
 //!
 //! Every report is bound to the Task's claim: only the Worker that claimed the Task may
 //! write it, and a stale report never moves a stored value backwards. The Hub stores one
-//! latest report per Task — normalized steps plus the nullable Harness estimate from the
-//! same write — and derives every read projection from it. There is no Progress history.
+//! latest report per Task as the canonical `ProgressFileDocument` JSON — steps plus the
+//! nullable Harness estimate from the same write — and derives every read projection from
+//! it. Storing the canonical document keeps the protocol's `u64` estimate exact instead of
+//! narrowing it through a signed SQLite integer. There is no Progress history.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
@@ -19,10 +21,8 @@ use crate::tasks::{self, status_str, EVENT_TASK_FINISHED};
 
 const EVENT_PROGRESS: &str = "task.progress";
 
-/// One stored latest-value Progress report.
-struct ProgressRow {
-    steps: Vec<ProgressStep>,
-    estimated_remaining_ms: Option<u64>,
+/// The write-side columns of the latest Progress row: stamps only, no report body.
+struct ProgressMeta {
     observed_at_ms: i64,
     first_accepted_at_ms: i64,
     received_at_ms: i64,
@@ -35,7 +35,7 @@ pub fn progress_steps(
     conn: &Connection,
     task_id: &TaskId,
 ) -> Result<Option<Vec<ProgressStep>>, StoreError> {
-    Ok(load_row(conn, task_id)?.map(|row| row.steps))
+    Ok(load_document(conn, task_id)?.map(|document| document.progress))
 }
 
 /// Derived counts and the reported estimate for Task lists and the Snapshot.
@@ -43,71 +43,44 @@ pub fn progress_summary(
     conn: &Connection,
     task_id: &TaskId,
 ) -> Result<Option<ProgressSummary>, StoreError> {
-    let Some(row) = load_row(conn, task_id)? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        ProgressFileDocument {
-            progress: row.steps,
-            estimated_remaining_ms: row.estimated_remaining_ms,
-        }
-        .summary(),
-    ))
+    Ok(load_document(conn, task_id)?.map(|document| document.summary()))
 }
 
-fn load_row(conn: &Connection, task_id: &TaskId) -> Result<Option<ProgressRow>, StoreError> {
+/// The stored canonical document, already normalized and ordered at write time.
+fn load_document(
+    conn: &Connection,
+    task_id: &TaskId,
+) -> Result<Option<ProgressFileDocument>, StoreError> {
     let raw = conn
         .query_row(
-            "SELECT steps_json, estimated_remaining_ms, observed_at_ms, \
-             first_accepted_at_ms, received_at_ms FROM task_progress WHERE task_id = ?1",
+            "SELECT document_json FROM task_progress WHERE task_id = ?1",
+            params![task_id.as_str()],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    match raw {
+        Some(document_json) => Ok(Some(serde_json::from_str(&document_json)?)),
+        None => Ok(None),
+    }
+}
+
+/// The stored stamps needed to order one write against the latest accepted report.
+fn load_meta(conn: &Connection, task_id: &TaskId) -> Result<Option<ProgressMeta>, StoreError> {
+    let raw = conn
+        .query_row(
+            "SELECT observed_at_ms, first_accepted_at_ms, received_at_ms \
+             FROM task_progress WHERE task_id = ?1",
             params![task_id.as_str()],
             |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<i64>>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, i64>(4)?,
-                ))
+                Ok(ProgressMeta {
+                    observed_at_ms: row.get(0)?,
+                    first_accepted_at_ms: row.get(1)?,
+                    received_at_ms: row.get(2)?,
+                })
             },
         )
         .optional()?;
-    let Some((steps_json, estimated_remaining_ms, observed_at_ms, first, received)) = raw else {
-        return Ok(None);
-    };
-    let mut steps: Vec<ProgressStep> = serde_json::from_str(&steps_json)?;
-    steps.sort_by_key(|step| step.index);
-    Ok(Some(ProgressRow {
-        steps,
-        estimated_remaining_ms: estimate_from_column(estimated_remaining_ms)?,
-        observed_at_ms,
-        first_accepted_at_ms: first,
-        received_at_ms: received,
-    }))
-}
-
-/// The nullable estimate column as an unsigned value; a stored negative value is corrupt.
-fn estimate_from_column(raw: Option<i64>) -> Result<Option<u64>, StoreError> {
-    raw.map(|value| {
-        u64::try_from(value)
-            .map_err(|_| StoreError::invalid("stored progress estimate is negative"))
-    })
-    .transpose()
-}
-
-/// The estimate as its stored column value.
-fn estimate_column(estimate: Option<u64>) -> Result<Option<i64>, StoreError> {
-    estimate
-        .map(|value| {
-            i64::try_from(value)
-                .map_err(|_| StoreError::invalid("progress estimate is out of range"))
-        })
-        .transpose()
-}
-
-/// Canonical encoding of the known step fields, used only for write de-duplication.
-fn steps_json(steps: &[ProgressStep]) -> Result<String, StoreError> {
-    Ok(serde_json::to_string(steps)?)
+    Ok(raw)
 }
 
 /// Store one bounded latest-value Progress; never changes Task status, even after cancel.
@@ -121,22 +94,29 @@ pub fn record_progress(
     request
         .validate()
         .map_err(|source| StoreError::invalid(source.to_string()))?;
-    let steps = steps_json(&request.report.progress)?;
-    let estimate = estimate_column(request.report.estimated_remaining_ms)?;
+    // One canonical encoding of the whole document (steps plus estimate) is stored
+    // verbatim, so no field is re-serialized for comparison and the `u64` estimate stays
+    // exact. It is also the value the canonical-size bound was checked against.
+    let document_json = String::from_utf8(
+        request
+            .report
+            .canonical_bytes()
+            .map_err(|source| StoreError::invalid(source.to_string()))?,
+    )
+    .map_err(|_| StoreError::invalid("progress report is not valid UTF-8"))?;
     let tx = conn.transaction()?;
     claimed_task(&tx, worker_id, task_id)?;
-    let existing = load_row(&tx, task_id)?;
+    // Ordering needs only the stamps; the stored document is never re-read or re-encoded.
+    let existing = load_meta(&tx, task_id)?;
 
     let receipt = match existing {
         None => {
             tx.execute(
-                "INSERT INTO task_progress (task_id, steps_json, estimated_remaining_ms, \
-                 observed_at_ms, first_accepted_at_ms, received_at_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                "INSERT INTO task_progress (task_id, document_json, observed_at_ms, \
+                 first_accepted_at_ms, received_at_ms) VALUES (?1, ?2, ?3, ?4, ?4)",
                 params![
                     task_id.as_str(),
-                    steps,
-                    estimate,
+                    document_json,
                     request.observed_at_ms,
                     now_ms
                 ],
@@ -150,14 +130,14 @@ pub fn record_progress(
             }
         }
         Some(row) => {
-            // Equal stamp is an idempotent duplicate; an older one is fenced out. A newer
-            // stamp whose value already matches the latest accepted report changes nothing.
-            let unchanged = steps == steps_json(&row.steps)?
-                && estimate_from_column(estimate)? == row.estimated_remaining_ms;
+            // Only the stamp decides convergence: equal is an idempotent duplicate and an
+            // older one is fenced out. A newer stamp is persisted even when its content
+            // matches, advancing the watermark so a delayed lower stamp cannot slip in.
+            // The Worker, not the Hub, suppresses unchanged content.
             if request.observed_at_ms < row.observed_at_ms {
                 return Err(StoreError::StaleWrite);
             }
-            if request.observed_at_ms == row.observed_at_ms || unchanged {
+            if request.observed_at_ms == row.observed_at_ms {
                 return Ok((
                     ProgressReceipt {
                         task_id: task_id.clone(),
@@ -169,11 +149,10 @@ pub fn record_progress(
                 ));
             }
             tx.execute(
-                "UPDATE task_progress SET steps_json = ?1, estimated_remaining_ms = ?2, \
-                 observed_at_ms = ?3, received_at_ms = ?4 WHERE task_id = ?5",
+                "UPDATE task_progress SET document_json = ?1, observed_at_ms = ?2, \
+                 received_at_ms = ?3 WHERE task_id = ?4",
                 params![
-                    steps,
-                    estimate,
+                    document_json,
                     request.observed_at_ms,
                     now_ms,
                     task_id.as_str()
