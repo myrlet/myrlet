@@ -11,8 +11,11 @@ use super::helpers::{
 };
 
 fn progress(observed_at_ms: i64, text: &str) -> ProgressReportRequest {
-    serde_json::from_value(serde_json::json!({ "observedAtMs": observed_at_ms, "text": text }))
-        .unwrap()
+    serde_json::from_value(serde_json::json!({
+        "observedAtMs": observed_at_ms,
+        "progress": [{ "index": 1, "title": text, "status": "running" }],
+    }))
+    .unwrap()
 }
 
 fn result(observed_at_ms: i64, text: &str) -> ResultReportRequest {

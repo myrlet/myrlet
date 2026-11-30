@@ -46,9 +46,13 @@ fn update_request(dependencies: Vec<TaskId>) -> UpdateTaskRequest {
     serde_json::from_value(serde_json::json!({ "dependencies": dependencies })).unwrap()
 }
 
+/// One step snapshot: `text` is the single step title, with an optional Task estimate.
 fn progress(observed_at_ms: i64, text: &str) -> ProgressReportRequest {
-    serde_json::from_value(serde_json::json!({ "observedAtMs": observed_at_ms, "text": text }))
-        .unwrap()
+    serde_json::from_value(serde_json::json!({
+        "observedAtMs": observed_at_ms,
+        "progress": [{ "index": 1, "title": text, "status": "running" }],
+    }))
+    .unwrap()
 }
 
 fn finish() -> FinishReportRequest {
@@ -701,6 +705,12 @@ async fn progress_is_monotonic_and_only_the_claiming_worker_writes() {
         .await
         .unwrap();
     assert!(duplicate.0.duplicate && duplicate.1.is_none());
+    // A newer stamp carrying the same normalized value is also a no-op.
+    let unchanged = store
+        .record_progress(worker(), record.id.clone(), progress(300, "two"), T0 + 40)
+        .await
+        .unwrap();
+    assert!(unchanged.0.duplicate && unchanged.1.is_none());
     let foreign = store
         .record_progress(
             WorkerId::new("wkr_ZZZZZZZZZZZZ"),
@@ -710,12 +720,15 @@ async fn progress_is_monotonic_and_only_the_claiming_worker_writes() {
         )
         .await;
     assert!(matches!(foreign, Err(StoreError::Unauthorized)));
-    let detail = store.get_task(record.id).await.unwrap();
+    let detail = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(
         detail.status,
         TaskStatus::Dispatched,
         "Progress is never a verdict"
     );
+    let steps = detail.progress.expect("an accepted report is stored");
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].title, "two");
 }
 
 #[tokio::test]
@@ -760,6 +773,135 @@ async fn finish_without_progress_and_cancel_is_never_overwritten() {
     assert_eq!(
         store.get_task(cancelled.id).await.unwrap().status,
         TaskStatus::Cancelled
+    );
+}
+
+#[tokio::test]
+async fn progress_distinguishes_unreported_empty_and_skipped_plans() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("plans"), "plans").await;
+
+    // Before any accepted report, both projections are `null`.
+    let unreported = store.get_task(record.id.clone()).await.unwrap();
+    assert!(unreported.progress.is_none());
+    let listed = store
+        .list_tasks(10)
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|task| task.id == record.id)
+        .unwrap();
+    assert!(listed.progress_summary.is_none());
+
+    // An accepted all-pending plan has zero resolved steps and a zero percentage.
+    let plan: ProgressReportRequest = serde_json::from_value(serde_json::json!({
+        "observedAtMs": 100,
+        "progress": [
+            { "index": 1, "title": "Plan", "status": "pending" },
+            { "index": 2, "title": "Review", "status": "skipped" },
+            { "index": 3, "title": "Ship", "status": "done", "startedAtMs": 10, "endedAtMs": 20 }
+        ],
+        "estimatedRemainingMs": 0
+    }))
+    .unwrap();
+    store
+        .record_progress(worker(), record.id.clone(), plan, T0)
+        .await
+        .unwrap();
+    let detail = store.get_task(record.id.clone()).await.unwrap();
+    let steps = detail.progress.expect("accepted report");
+    assert_eq!(
+        steps.iter().map(|step| step.index).collect::<Vec<_>>(),
+        vec![1, 2, 3],
+        "detail keeps every distinct status in index order"
+    );
+    let summary = store
+        .list_tasks(10)
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|task| task.id == record.id)
+        .unwrap()
+        .progress_summary
+        .expect("derived summary");
+    assert_eq!(
+        (summary.resolved_steps, summary.total_steps),
+        (2, 3),
+        "done and skipped both resolve"
+    );
+    assert_eq!(summary.percentage, Some(66));
+    assert_eq!(
+        summary.estimated_remaining_ms,
+        Some(0),
+        "zero is a reported estimate, not unknown"
+    );
+
+    // A later explicit empty plan replaces the steps and nulls the percentage.
+    let empty: ProgressReportRequest =
+        serde_json::from_value(serde_json::json!({ "observedAtMs": 200, "progress": [] })).unwrap();
+    store
+        .record_progress(worker(), record.id.clone(), empty, T0 + 1)
+        .await
+        .unwrap();
+    let detail = store.get_task(record.id.clone()).await.unwrap();
+    assert_eq!(detail.progress.as_deref(), Some(&[][..]));
+    let summary = store
+        .list_tasks(10)
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|task| task.id == record.id)
+        .unwrap()
+        .progress_summary
+        .expect("an empty plan still has a summary");
+    assert_eq!((summary.resolved_steps, summary.total_steps), (0, 0));
+    assert_eq!(summary.percentage, None);
+    assert_eq!(summary.estimated_remaining_ms, None);
+}
+
+#[tokio::test]
+async fn progress_estimate_updates_alone_and_leaves_steps_untouched() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("estimate"), "estimate").await;
+    let first: ProgressReportRequest = serde_json::from_value(serde_json::json!({
+        "observedAtMs": 100,
+        "progress": [{ "index": 1, "title": "Work", "status": "running" }],
+        "estimatedRemainingMs": 5000
+    }))
+    .unwrap();
+    store
+        .record_progress(worker(), record.id.clone(), first, T0)
+        .await
+        .unwrap();
+    let estimate_only: ProgressReportRequest = serde_json::from_value(serde_json::json!({
+        "observedAtMs": 200,
+        "progress": [{ "index": 1, "title": "Work", "status": "running" }]
+    }))
+    .unwrap();
+    let receipt = store
+        .record_progress(worker(), record.id.clone(), estimate_only, T0 + 1)
+        .await
+        .unwrap()
+        .0;
+    assert!(!receipt.duplicate, "a changed estimate is forwarded");
+    let detail = store.get_task(record.id).await.unwrap();
+    assert_eq!(detail.progress.as_ref().map(Vec::len), Some(1));
+    let summary = store.list_tasks(10).await.unwrap().tasks;
+    let summary = summary
+        .iter()
+        .find(|task| task.id == detail.id)
+        .unwrap()
+        .progress_summary
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        summary.estimated_remaining_ms, None,
+        "a change from a value to unknown is a real change"
     );
 }
 
@@ -991,7 +1133,15 @@ async fn progress_and_result_are_independent_latest_values() {
         .into_iter()
         .find(|task| task.id == record.id)
         .unwrap();
-    assert_eq!(summary.progress.as_ref().unwrap().text, "later");
+    let progress_summary = summary.progress_summary.expect("a summary is derived");
+    assert_eq!(
+        (
+            progress_summary.resolved_steps,
+            progress_summary.total_steps
+        ),
+        (0, 1)
+    );
+    assert_eq!(progress_summary.percentage, Some(0));
     let detail = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(detail.result_markdown.as_deref(), Some("# Draft"));
     assert_eq!(detail.status, TaskStatus::Dispatched);

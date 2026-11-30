@@ -74,14 +74,9 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
     let summary = poll("the queued task to finish", Duration::from_secs(15), || {
         finished_with_progress(&cli, &task, "gpu queued ok")
     });
-    assert_eq!(summary["progress"]["text"], "gpu queued ok");
-    assert!(
-        summary["progress"]["firstReceivedAtMs"]
-            .as_i64()
-            .unwrap_or(0)
-            > 0,
-        "the first accepted Progress is stamped: {summary}"
-    );
+    assert_eq!(summary["progressSummary"]["resolvedSteps"], 1);
+    assert_eq!(summary["progressSummary"]["totalSteps"], 1);
+    assert_eq!(summary["progressSummary"]["percentage"], 100);
 
     shutdown(&mut worker_guard.0, "worker");
     shutdown(&mut hub_guard.0, "hub");

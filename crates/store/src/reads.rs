@@ -153,7 +153,7 @@ pub fn get_task_tree(
     })
 }
 
-/// One Snapshot summary: hierarchy, dependency state, claim summary, latest Progress.
+/// One Snapshot summary: hierarchy, dependency state, claim summary, Progress summary.
 pub fn summary(conn: &Connection, row: &TaskRow) -> Result<SnapshotTaskSummary, StoreError> {
     Ok(SnapshotTaskSummary {
         id: row.id.clone(),
@@ -172,7 +172,7 @@ pub fn summary(conn: &Connection, row: &TaskRow) -> Result<SnapshotTaskSummary, 
         claimed_worker_id: row.claimed_worker_id.clone(),
         slot_id: row.slot_id.clone(),
         executor_kind: row.executor_kind,
-        progress: progress::progress_view(conn, &row.id)?,
+        progress_summary: progress::progress_summary(conn, &row.id)?,
         activity_count: crate::activity::activity_count(conn, &row.id)?,
         subtree: subtree_counts(conn, &row.id)?,
     })

@@ -187,12 +187,16 @@ executors:
       - -c
       - |
         umask 077
+        progress=""
+        result=""
         while IFS= read -r line; do
           case "$line" in
-            'Write optional JSON progress '*) printf '{"text":"e2e progress ok"}' > "${line##* to }" ;;
-            'Optionally write the final Markdown result '*) printf '# Findings\n' > "${line##* to }" ;;
+            'Progress file: '*) progress="${line#Progress file: }" ;;
+            'Result file: '*) result="${line#Result file: }" ;;
           esac
         done
+        printf '{"progress":[{"index":1,"title":"e2e progress ok","status":"done"}]}' > "$progress"
+        printf '# Findings\n' > "$result"
   - kind: pi
     path: GROUND_SLEEP
 "#;
@@ -338,6 +342,11 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     let record = shown["task"].clone();
     assert_eq!(record["status"], "finished", "task: {record}");
     assert_eq!(record["slotId"], "slot-1");
+    assert_eq!(
+        record["progress"][0]["title"], "e2e progress ok",
+        "the full detail carries the ordered steps: {record}"
+    );
+    assert_eq!(record["progress"][0]["status"], "done");
     let summary = cli.run(&["--json", "tasks", "list"]);
     let listed = summary["tasks"]
         .as_array()
@@ -345,11 +354,13 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         .iter()
         .find(|task| task["id"] == first.as_str())
         .expect("the finished task summary");
-    assert_eq!(listed["progress"]["text"], "e2e progress ok");
     assert!(
-        listed["progress"]["firstReceivedAtMs"].as_i64().unwrap() > 0,
-        "progress timestamp: {listed}"
+        listed.get("progress").is_none(),
+        "a list summary carries only progressSummary: {listed}"
     );
+    assert_eq!(listed["progressSummary"]["resolvedSteps"], 1);
+    assert_eq!(listed["progressSummary"]["totalSteps"], 1);
+    assert_eq!(listed["progressSummary"]["percentage"], 100);
 
     // 7. Submit -> claim -> cancel while the Harness sleeps.
     let second = cli.submit("e2e-2", "E2E cancel", "Sleep");
@@ -401,7 +412,7 @@ executors:
         while IFS= read -r line; do
           case "$line" in
             'Myrlet Task ID: '*) task="${line#Myrlet Task ID: }" ;;
-            'Optionally write the final Markdown result '*) result="${line##* to }" ;;
+            'Result file: '*) result="${line#Result file: }" ;;
           esac
         done
         printf '# Harness result\n\n- done via CLI\n' > "$result"

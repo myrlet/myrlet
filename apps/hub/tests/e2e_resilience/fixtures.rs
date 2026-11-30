@@ -46,22 +46,25 @@ pub(crate) fn finished_with_result(cli: &Cli<'_>, id: &str, expected: &str) -> O
 ///
 /// Finish and Progress are reconciled independently (Finish first, then Activity, Progress,
 /// and Result), so `finished` alone does not prove Progress arrived. The full `tasks show`
-/// record carries no Progress body; `tasks list` returns the summary that does, so both
+/// record carries the ordered steps; `tasks list` returns the derived summary, so both
 /// facts are read from the two authoritative views in one pass.
 pub(crate) fn finished_with_progress(
     cli: &Cli<'_>,
     id: &str,
-    expected: &str,
+    expected_title: &str,
 ) -> Option<serde_json::Value> {
-    if status(&show(cli, id)) != "finished" {
+    let shown = show(cli, id);
+    if status(&shown) != "finished" {
         return None;
     }
     let summary = summary_of(cli, id)?;
-    let progress = summary
-        .get("progress")
-        .and_then(|progress| progress.get("text"))
-        .and_then(|text| text.as_str());
-    (progress == Some(expected)).then_some(summary)
+    let title = crate::harness::record(&shown)?
+        .get("progress")?
+        .as_array()?
+        .first()?
+        .get("title")?
+        .as_str()?;
+    (title == expected_title).then_some(summary)
 }
 
 /// The `tasks list` summary for one Task, when the page carries it.
@@ -177,7 +180,7 @@ pub(crate) fn bare_yaml(hub_url: &str) -> String {
     format!("hub: '{hub_url}'\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: ['-c', 'true']\n")
 }
 
-/// A Worker reporting `gpu` (registered first) whose one Executor records one Progress line.
+/// A Worker reporting `gpu` (registered first) whose one Executor writes one Progress step.
 pub(crate) fn gpu_yaml(hub_url: &str) -> String {
     let document = r#"hub: 'HUB_URL'
 slots: 1
@@ -185,7 +188,16 @@ capabilities: [gpu]
 executors:
   - kind: process
     path: /bin/sh
-    args: ['-c', 'p=$(sed -n ''s/.*to \(\/.*\.json\).*/\1/p'' | head -n1); printf ''{"text":"gpu queued ok"}'' > "$p"']
+    args:
+      - -c
+      - |
+        progress=""
+        while IFS= read -r line; do
+          case "$line" in
+            'Progress file: '*) progress="${line#Progress file: }" ;;
+          esac
+        done
+        printf '{"progress":[{"index":1,"title":"gpu queued ok","status":"done"}]}' > "$progress"
 "#;
     document.replace("HUB_URL", hub_url)
 }
@@ -242,7 +254,7 @@ executors:
         result=""
         while IFS= read -r line; do
           case "$line" in
-            'Optionally write the final Markdown result '*) result="${line##* to }" ;;
+            'Result file: '*) result="${line#Result file: }" ;;
           esac
         done
         sleep 2

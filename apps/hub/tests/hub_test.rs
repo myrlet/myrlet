@@ -307,7 +307,11 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
         .claim_one(&mut socket, &credential, &connection, "flow")
         .await;
 
-    let progress = json!({ "observedAtMs": 1_000, "text": "started" });
+    let progress = json!({
+        "observedAtMs": 1_000,
+        "progress": [{ "index": 1, "title": "Run the build", "status": "running" }],
+        "estimatedRemainingMs": 30_000
+    });
     let path = format!("/v1/worker/tasks/{task_id}/progress");
     let reported = hub
         .post_worker(&path, &credential, &connection, &progress.to_string())
@@ -318,6 +322,8 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
     let task_path = format!("/v1/tasks/{task_id}");
     let detail = hub.get_admin(&task_path).await;
     assert_eq!(detail.1["task"]["status"], "dispatched");
+    assert_eq!(detail.1["task"]["progress"][0]["title"], "Run the build");
+    assert_eq!(detail.1["task"]["progress"][0]["status"], "running");
     let summary = hub.get_admin("/v1/tasks").await;
     let listed = summary.1["tasks"]
         .as_array()
@@ -325,7 +331,14 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
         .iter()
         .find(|task| task["id"] == task_id.as_str())
         .expect("the task summary");
-    assert_eq!(listed["progress"]["text"], "started");
+    assert_eq!(listed["progressSummary"]["resolvedSteps"], 0);
+    assert_eq!(listed["progressSummary"]["totalSteps"], 1);
+    assert_eq!(listed["progressSummary"]["percentage"], 0);
+    assert_eq!(listed["progressSummary"]["estimatedRemainingMs"], 30_000);
+    assert!(
+        listed.get("progress").is_none(),
+        "a list summary carries only progressSummary"
+    );
 
     let finished = hub
         .post_worker(
