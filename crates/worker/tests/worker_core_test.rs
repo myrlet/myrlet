@@ -243,6 +243,91 @@ fn result_read_is_bounded_utf8_and_never_creates_the_file() {
     );
 }
 
+/// A file that grows while it is being read is still being written, so its current text is
+/// a prefix and must never be relayed. A writer appends steadily across many reads; each
+/// read that catches an append mid-flight must be `Unreadable`, and once the writer stops
+/// the complete text is relayed. A single snapshot taken mid-write would return the prefix
+/// as `Content`, which the old implementation did.
+#[test]
+fn result_read_refuses_a_file_still_being_written() {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("results");
+    myrlet_protocol::ensure_private_dir(&dir).unwrap();
+    let path = dir.join("delivery_01.md");
+
+    // A settled file is relayed immediately and in full.
+    myrlet_protocol::paths::write_private_file_atomic(&path, b"# Findings\n\n- one\n").unwrap();
+    assert_eq!(
+        read_result(&path),
+        LocalResult::Content("# Findings\n\n- one\n".to_string()),
+        "a quiet file is a complete Result"
+    );
+
+    // Keep appending in another thread so a read is very likely to span an append. The
+    // check is probabilistic by nature (it depends on a write landing inside one read), so
+    // write steadily for the whole sampling window and require every read to be either the
+    // full text or `Unreadable` -- never a partial prefix. Appends are paced and capped
+    // below the 64 KiB Result cap so the file is still growing while the reads run and the
+    // settled file is a legitimate Result rather than an oversized `Unreadable` (which
+    // would make the final assertion vacuous).
+    let cap = myrlet_protocol::result::MAX_RESULT_BYTES / 2;
+    let stop = Arc::new(AtomicBool::new(false));
+    let writer = {
+        let path = path.clone();
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            let mut written = 0;
+            while !stop.load(Ordering::Relaxed) && written + 7 <= cap {
+                file.write_all(b"- more\n").unwrap();
+                written += 7;
+                // Pace the writer so its growth outlives the read loop below instead of
+                // finishing in a few milliseconds before the first read samples it.
+                std::thread::sleep(std::time::Duration::from_micros(50));
+            }
+        })
+    };
+
+    let mut saw_unreadable = false;
+    for _ in 0..200 {
+        match read_result(&path) {
+            LocalResult::Unreadable => saw_unreadable = true,
+            // A fully settled read is impossible while the size keeps changing, but a read
+            // that lands between two appends may legitimately observe and return the whole
+            // current text; it must be the complete current file, never a torn prefix.
+            LocalResult::Content(text) => {
+                let on_disk = std::fs::read_to_string(&path).unwrap();
+                assert!(
+                    on_disk.starts_with(&text),
+                    "a relayed Result must be a whole-file snapshot, not a torn prefix"
+                );
+            }
+            other => panic!("a growing file is never Absent/Empty: {other:?}"),
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    writer.join().unwrap();
+    assert!(
+        saw_unreadable,
+        "a steadily growing file must be classified Unreadable during a write"
+    );
+
+    // Once the writer has stopped, the complete text is relayed.
+    let settled = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        read_result(&path),
+        LocalResult::Content(settled),
+        "the settled file relays its complete text"
+    );
+}
+
 #[test]
 fn startup_prompt_names_the_task_directory_and_the_done_command() {
     let task_dir = Path::new("/var/lib/myrlet/worker/tasks/task_01");

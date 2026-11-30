@@ -222,6 +222,8 @@ async fn read_hello(socket: &mut WebSocket, expected: &WorkerId) -> Option<Worke
             {
                 return None;
             }
+            // The payload cap is measured on the encoded inventory, not on the frame:
+            // `validate` enforces both the 256 KiB inventory bound and the Slot bound.
             frame.payload.inventory.validate().ok()?;
             return Some(frame.payload);
         }
