@@ -492,6 +492,14 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
             .exists(),
         "the Worker never rewrites or removes the Harness-owned file"
     );
+    let stored = myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .get(&TaskId::new("task_one"))
+        .expect("record");
+    assert!(
+        stored.progress_pending.is_some(),
+        "a disconnected sync keeps the durable intent for recovery"
+    );
 
     stop_worker(worker, shutdown).await;
 }
