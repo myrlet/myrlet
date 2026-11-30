@@ -75,12 +75,18 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
     // The stub commits the Task but answers with a server error, so the Worker treats the
     // outcome as unknown and replays the same claim.
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    reconnect_with_new_token(&mut hub, &format!("conn-{}", 1)).await;
+    // Report::Claim signals receipt, not commit. A new hello proves the Worker has
+    // processed the lost reply; rotating earlier could reject the first claim as stale.
+    hub.expect_authorized().await;
+    while hub.next_frame().await["kind"] != "worker.hello" {}
+    hub.rotate_connection("conn_replay");
+    hub.send_welcome(5_000, 20_000);
 
     let replay = hub.next_report().await;
     assert!(
-        matches!(&replay, Report::Claim { task_id, .. } if task_id == "task_lost"),
-        "the lost claim is replayed: {replay:?}"
+        matches!(&replay, Report::Claim { task_id, connection_id, .. }
+            if task_id == "task_lost" && connection_id.as_deref() == Some("conn_replay")),
+        "the lost claim is replayed on the new connection: {replay:?}"
     );
     let registered = home.worker_tasks_dir().join("task_lost/task.json");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
