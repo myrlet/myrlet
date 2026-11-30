@@ -48,7 +48,19 @@ Task coordination (Owner or Admin):
   tasks retry <id> [--idempotency-key <k>]
                Resubmit <id>'s definition as a new Task linked by sourceTaskId
   tasks import --file <bundle.json> [--idempotency-key <k>]
-  tasks update <id> [--depends-on <id>]... [--title <t>] [--prompt <p>] [--file <update.json>] [--idempotency-key <k>]
+  tasks update <id> [options]             Edit an unclaimed Task; omitted fields stay unchanged
+      Content:  [--title <t>] [--prompt <p>] [--depends-on <id>]... [--file <update.json>]
+      Routing:  [--capability <name>]...       Replace requiredCapabilities
+                [--clear-capabilities]          Clear requiredCapabilities
+                [--preferred-worker-id <wkr_…>] Set preferred Worker
+                [--clear-preferred-worker]      Clear preferred Worker
+                [--preferred-role <role>]       Set preferred role
+                [--clear-preferred-role]        Clear preferred role
+                [--preferred-executor-kind claude|codex|pi|process]
+                [--clear-preferred-executor-kind]
+                                           At least one option is required; a value flag and
+                                           its --clear-… flag cannot be combined
+      [--idempotency-key <k>]
   tasks cancel <id> [--reason <text>] [--idempotency-key <k>]
   tasks finish <id> [--idempotency-key <k>]   Coordination-only Task that was never claimed
   tasks take <id> [--idempotency-key <k>]     Take ownership of a Task

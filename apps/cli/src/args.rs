@@ -8,10 +8,19 @@ use crate::CliError;
 
 mod tasks;
 
+pub use tasks::TaskRoutingUpdate;
+
 /// Default Hub base URL when `MYRLET_HUB_URL` is unset.
 pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 
-const BOOLEAN_FLAGS: &[&str] = &["--json"];
+/// Flags that take no value. Routing "clear" flags belong to `tasks update`.
+const BOOLEAN_FLAGS: &[&str] = &[
+    "--json",
+    "--clear-capabilities",
+    "--clear-preferred-worker",
+    "--clear-preferred-role",
+    "--clear-preferred-executor-kind",
+];
 
 /// Parsed command line: the global `--json` flag plus the selected command.
 pub struct ParsedCli {
@@ -60,6 +69,7 @@ pub enum Command {
         dependencies: Option<Vec<String>>,
         title: Option<String>,
         prompt: Option<String>,
+        routing: TaskRoutingUpdate,
         file: Option<String>,
     },
     TasksCancel {
@@ -230,6 +240,11 @@ impl RawArgs {
 
     fn present(&self, flag: &str) -> bool {
         self.values.contains_key(flag)
+    }
+
+    /// Consume a value-less flag, reporting whether it was present.
+    fn flag(&mut self, flag: &str) -> bool {
+        self.bools.remove(flag)
     }
 
     fn boolean(&mut self, flag: &str) -> Result<Option<bool>, CliError> {

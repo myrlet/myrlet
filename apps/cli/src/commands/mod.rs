@@ -135,6 +135,7 @@ pub async fn execute<W: Write>(
             dependencies,
             title,
             prompt,
+            routing,
             file,
         } => {
             let task_id = TaskId::new(id);
@@ -152,6 +153,21 @@ pub async fn execute<W: Write>(
             }
             if prompt.is_some() {
                 update.prompt = prompt;
+            }
+            // A routing edit is partial on the command line but the Hub replaces the stored
+            // routing wholesale, so merge it onto the Task's current routing first. Read the
+            // Task only when a routing flag was actually supplied.
+            if !routing.is_empty() {
+                let read = client.get_task(&task_id).await.map_err(runtime)?;
+                let record = read.task.ok_or_else(|| {
+                    CliError::Runtime(
+                        "the Task is not readable in full; a routing edit needs its current \
+                         routing"
+                            .to_string(),
+                    )
+                })?;
+                let current = update.routing.clone().unwrap_or(record.task.routing);
+                update.routing = Some(routing.apply_to(&current));
             }
             let request = UpdateTaskRequest { update };
             let key = idempotency_key.unwrap_or_else(new_key);
