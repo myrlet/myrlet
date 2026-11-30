@@ -7,15 +7,16 @@ use std::sync::{Arc, PoisonError};
 use myrlet_protocol::activity::{ActivityUploadRequest, RunRecord, Usage};
 use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_worker::activity::tail::ActivityCheckpoint;
+use myrlet_worker::read_local_progress;
 
-use myrlet_protocol::{result_sha256, CancelState, ProgressReportRequest, TaskId};
+use myrlet_protocol::{CancelState, TaskId};
 use myrlet_worker::activity::RunFacts;
 use myrlet_worker::process_group::Probe;
-use myrlet_worker::{read_progress_if_changed, LocalTaskRecord};
+use myrlet_worker::LocalTaskRecord;
 use tokio::task::JoinHandle;
 
 use super::activity::ActivityTracker;
-use super::{RuntimeCore, RuntimeError, REPORT_POLL};
+use super::{RuntimeCore, RuntimeError, PROGRESS_FALLBACK_POLL, REPORT_POLL};
 use crate::reporting::ReportError;
 use crate::wss::HubSink;
 
@@ -76,17 +77,40 @@ impl RuntimeCore {
         }
     }
 
-    /// Poll every retained Task for changed Progress, Result, and new Activity.
+    /// Poll every retained Task for changed Result and new Activity, and reconcile Progress
+    /// on the low-frequency fallback tick (a missed notification recovers from the file).
     async fn run_report_loop(self: Arc<Self>) {
         let mut ticker = tokio::time::interval(REPORT_POLL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut progress_ticker = tokio::time::interval(PROGRESS_FALLBACK_POLL);
+        progress_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // The first interval tick is immediate; keep Progress on its own slower cadence.
+        progress_ticker.tick().await;
         loop {
-            ticker.tick().await;
-            if self.connection_id().is_none() {
-                continue;
-            }
-            for record in self.store.load_all() {
-                self.reconcile(&record.task_id).await;
+            tokio::select! {
+                _ = ticker.tick() => {
+                    if self.connection_id().is_none() {
+                        continue;
+                    }
+                    for record in self.store.load_all() {
+                        self.reconcile_reports(&record.task_id).await;
+                    }
+                }
+                _ = progress_ticker.tick() => {
+                    if self.connection_id().is_none() {
+                        continue;
+                    }
+                    for record in self.store.load_all() {
+                        // Reconcile when a notification or durable intent is outstanding, or
+                        // when a valid snapshot exists to compare (a missed command).
+                        let wanted = record.progress_pending.is_some()
+                            || record.progress_sync_requested
+                            || read_local_progress(&record.progress_path()).has_report();
+                        if wanted {
+                            self.reconcile_progress(&record.task_id).await;
+                        }
+                    }
+                }
             }
         }
     }
@@ -139,9 +163,29 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return;
         };
-        // Activity and Progress converge before Finish, so the final flush is never late.
+        // Activity and Result converge before Finish, so the final flush is never late.
+        // Progress runs last on this finish path so a slow Progress write can never delay the
+        // Finish (or Result); the Hub still accepts Progress after `finished`/`cancelled`, and
+        // an unacknowledged snapshot keeps replaying from its durable intent on later polls.
         self.upload_activity(&record, &connection_id).await;
-        self.sync_progress(&record, &connection_id).await;
+        if record.finish_pending && !record.finish_acked {
+            self.post_finish_if_pending(task_id, &connection_id).await;
+        }
+        self.sync_result(&record, &connection_id).await;
+        self.reconcile_progress_locked(task_id).await;
+    }
+
+    /// Reconcile Result and Activity only; Progress has its own low-frequency fallback.
+    async fn reconcile_reports(&self, task_id: &TaskId) {
+        let lock = self.reconciliation_lock(task_id);
+        let _guard = lock.lock().await;
+        let Some(connection_id) = self.connection_id() else {
+            return;
+        };
+        let Some(record) = self.store.get(task_id) else {
+            return;
+        };
+        self.upload_activity(&record, &connection_id).await;
         if record.finish_pending && !record.finish_acked {
             self.post_finish_if_pending(task_id, &connection_id).await;
         }
@@ -174,36 +218,6 @@ impl RuntimeCore {
                 // down a live control socket (it may be carrying the cancellation ACK).
                 tracing::debug!(%task_id, %error, "finish deferred until the next poll");
             }
-        }
-    }
-
-    /// Relay Progress only when the file's text differs from what the Hub last confirmed.
-    async fn sync_progress(&self, record: &LocalTaskRecord, connection_id: &str) {
-        let mut last_hash = record.progress_acked_sha256.as_deref().and_then(hex_hash);
-        let Some(observed) = read_progress_if_changed(
-            &record.progress_path(),
-            &mut last_hash,
-            record.last_progress_observed_ms.unwrap_or(0),
-        ) else {
-            return;
-        };
-        let observed_at_ms = observed.observed_at_ms;
-        let request = ProgressReportRequest {
-            observed_at_ms,
-            text: observed.text.clone(),
-        };
-        match self
-            .reporter
-            .post_progress(connection_id, &record.task_id, &request)
-            .await
-        {
-            Ok(_) => {
-                self.store.update(&record.task_id, |record| {
-                    record.last_progress_observed_ms = Some(observed_at_ms);
-                    record.progress_acked_sha256 = Some(result_sha256(&request.text));
-                });
-            }
-            Err(error) => self.on_write_error(&record.task_id, connection_id, &error, "progress"),
         }
     }
 
@@ -304,17 +318,4 @@ impl RuntimeCore {
 struct Prepared {
     request: ActivityUploadRequest,
     checkpoint: ActivityCheckpoint,
-}
-
-/// Parse a stored lowercase hex digest back into the byte array the watcher tracks.
-fn hex_hash(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 {
-        return None;
-    }
-    let mut bytes = [0u8; 32];
-    for (index, chunk) in hex.as_bytes().chunks(2).enumerate() {
-        let text = std::str::from_utf8(chunk).ok()?;
-        bytes[index] = u8::from_str_radix(text, 16).ok()?;
-    }
-    Some(bytes)
 }

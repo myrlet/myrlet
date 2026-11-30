@@ -8,6 +8,7 @@
 //! never writes them. There is no separate state, progress, results, or inventory directory.
 
 use crate::activity::tail::ActivityCheckpoint;
+use crate::progress_watch::ProgressSnapshot;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{PoisonError, RwLock};
@@ -17,11 +18,47 @@ use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_protocol::paths::{
     ensure_private_dir, verify_private_file, write_private_file_atomic, PathError,
 };
+use myrlet_protocol::progress::{ProgressFileDocument, ProgressReportRequest};
 use myrlet_protocol::task::CancelState;
 use serde::{Deserialize, Serialize};
 
 /// Name of the Worker-private record inside each Task directory.
 const TASK_RECORD: &str = "task.json";
+
+/// One Progress write the Worker has decided to send and not yet had acknowledged.
+///
+/// The snapshot is stored as its canonical wire bytes, so a replay after a lost
+/// acknowledgement or a Worker restart sends exactly the same report under the same
+/// `observedAtMs`. A newer valid snapshot replaces it with a newer stamp.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingProgress {
+    pub observed_at_ms: i64,
+    /// Lowercase hex SHA-256 of `canonical`.
+    pub sha256: String,
+    /// Canonical known-field JSON encoding of the normalized report.
+    pub canonical: Vec<u8>,
+}
+
+impl PendingProgress {
+    /// Build the durable intent for one validated snapshot at a fixed stamp.
+    pub fn new(observed_at_ms: i64, snapshot: &ProgressSnapshot) -> Self {
+        Self {
+            observed_at_ms,
+            sha256: snapshot.sha256.clone(),
+            canonical: snapshot.canonical.clone(),
+        }
+    }
+
+    /// The flattened HTTP report this intent sends.
+    pub fn report(&self) -> Option<ProgressReportRequest> {
+        let report: ProgressFileDocument = serde_json::from_slice(&self.canonical).ok()?;
+        Some(ProgressReportRequest {
+            observed_at_ms: self.observed_at_ms,
+            report,
+        })
+    }
+}
 
 /// One locally retained Task: durable correlation, pending report intent, and the last
 /// content hashes and Activity offset reconciled with the Hub.
@@ -53,12 +90,20 @@ pub struct LocalTaskRecord {
     /// An unconfirmed Result write invalidated the cached Hub hash.
     #[serde(default)]
     pub result_recovery_incomplete: bool,
-    /// Highest `observedAtMs` already used for a Progress report.
-    #[serde(default)]
-    pub last_progress_observed_ms: Option<i64>,
-    /// SHA-256 of the Progress text the Hub confirmed.
+    /// SHA-256 of the Progress snapshot the Hub confirmed.
     #[serde(default)]
     pub progress_acked_sha256: Option<String>,
+    /// Durable intent for one unconsumed Progress notification: a local `progress sync`
+    /// request (or fallback tick) that still needs a reconciliation attempt.
+    #[serde(default)]
+    pub progress_sync_requested: bool,
+    /// The exact normalized snapshot and observation stamp persisted **before** sending, so
+    /// a lost acknowledgement replays byte-identically. Advanced only on a newer snapshot.
+    #[serde(default)]
+    pub progress_pending: Option<PendingProgress>,
+    /// Highest `observedAtMs` already persisted for a Progress write.
+    #[serde(default)]
+    pub last_progress_observed_ms: Option<i64>,
     /// Highest `observedAtMs` already used for a Result report; the Hub rejects regressions.
     #[serde(default)]
     pub last_result_observed_ms: Option<i64>,
@@ -96,8 +141,10 @@ impl LocalTaskRecord {
             group_observed_gone: false,
             result_acked_sha256: None,
             result_recovery_incomplete: false,
-            last_progress_observed_ms: None,
             progress_acked_sha256: None,
+            progress_sync_requested: false,
+            progress_pending: None,
+            last_progress_observed_ms: None,
             last_result_observed_ms: None,
             cancel_report: None,
             cancel_acked: false,

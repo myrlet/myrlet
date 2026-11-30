@@ -192,7 +192,7 @@ executors:
         while IFS= read -r line; do
           case "$line" in
             'Progress file: '*) progress="${line#Progress file: }" ;;
-            'Result file: '*) result="${line#Result file: }" ;;
+            'Optionally write the final Markdown result '*) result="$(printf '%s\n' "${line##* to }" | sed 's/,.*//')" ;;
           esac
         done
         printf '{"progress":[{"index":1,"title":"e2e progress ok","status":"done"}]}' > "$progress"

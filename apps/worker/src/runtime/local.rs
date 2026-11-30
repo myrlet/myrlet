@@ -14,6 +14,7 @@ use myrlet_worker::{read_result, LocalResult, LocalTaskRecord};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
+use super::progress::ProgressOutcome;
 use super::RuntimeCore;
 use crate::reporting::ReportError;
 
@@ -76,6 +77,7 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
         );
     };
     match command {
+        LocalCommand::ProgressSync { .. } => progress_sync(core, &command, &task_id).await,
         LocalCommand::Done { .. } => {
             if core.connection_id().is_none() {
                 return LocalReply::rejected(&command, "no live Hub connection; sync will resume");
@@ -136,6 +138,66 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             }
         }
         LocalCommand::ResultStatus { .. } => status(core, &command, &record).await,
+    }
+}
+
+/// Reconcile one `progress sync` request and answer honestly about local handling versus
+/// Hub confirmation.
+///
+/// The notification is durable: with no live connection the request is recorded so the next
+/// flush reconciles the current file. A missing or invalid file is deferred, leaving any
+/// pending intent and the last accepted Hub value untouched.
+async fn progress_sync(
+    core: &Arc<RuntimeCore>,
+    command: &LocalCommand,
+    task_id: &TaskId,
+) -> LocalReply {
+    if core.connection_id().is_none() {
+        core.store.update(task_id, |record| {
+            record.progress_sync_requested = true;
+        });
+        return LocalReply {
+            hub_confirmed: Some(false),
+            outcome: "recorded locally; no live Hub connection, sync will resume".into(),
+            ..LocalReply::accepted(command, "")
+        };
+    }
+    match core.reconcile_progress(task_id).await {
+        ProgressOutcome::Confirmed => LocalReply {
+            hub_confirmed: Some(true),
+            outcome: "the Hub holds the current progress".into(),
+            ..LocalReply::accepted(command, "")
+        },
+        ProgressOutcome::Unchanged => LocalReply {
+            hub_confirmed: Some(true),
+            outcome: "the Hub already held this progress".into(),
+            ..LocalReply::accepted(command, "")
+        },
+        ProgressOutcome::Missing => LocalReply {
+            hub_confirmed: Some(false),
+            outcome: "no progress file to sync; nothing was sent".into(),
+            ..LocalReply::accepted(command, "")
+        },
+        ProgressOutcome::Invalid(reason) => LocalReply {
+            hub_confirmed: Some(false),
+            outcome: format!("progress file is not valid; nothing was sent: {reason}"),
+            ..LocalReply::accepted(command, "")
+        },
+        ProgressOutcome::Pending => LocalReply {
+            hub_confirmed: Some(false),
+            outcome: "progress is valid but delivery is pending".into(),
+            ..LocalReply::accepted(command, "")
+        },
+        ProgressOutcome::Disconnected => {
+            core.store.update(task_id, |record| {
+                record.progress_sync_requested = true;
+            });
+            LocalReply {
+                hub_confirmed: Some(false),
+                outcome: "recorded locally; the Hub did not confirm yet, sync will resume".into(),
+                ..LocalReply::accepted(command, "")
+            }
+        }
     }
 }
 

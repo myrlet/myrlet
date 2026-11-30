@@ -8,7 +8,7 @@ mod support;
 use std::os::unix::fs::PermissionsExt;
 
 use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
-use myrlet_protocol::{ProgressReportRequest, TaskId};
+use myrlet_protocol::TaskId;
 use myrlet_worker_daemon::credentials::{load_credentials, save_credentials};
 use myrlet_worker_daemon::reporting::{HubReporter, ReportError};
 use myrlet_worker_daemon::tls::{build_http_client, build_tls_config, hub_ws_url};
@@ -240,10 +240,7 @@ async fn reporter_sends_the_connection_token_and_dedupes_finish() {
     let http = build_http_client(None).expect("http client");
     let reporter = HubReporter::new(hub.url.clone(), CREDENTIAL, http.clone());
     let task_id = TaskId::new("task_report");
-    let progress = ProgressReportRequest {
-        observed_at_ms: 10,
-        text: "step one".to_owned(),
-    };
+    let progress = support::progress_report(10, 1, "step one", Some(8_000));
 
     let receipt = reporter
         .post_progress(CONNECTION_ID, &task_id, &progress)
@@ -255,7 +252,7 @@ async fn reporter_sends_the_connection_token_and_dedupes_finish() {
         Report::Progress {
             task_id: "task_report".to_owned(),
             connection_id: Some(CONNECTION_ID.to_owned()),
-            text: "step one".to_owned(),
+            report: progress.report.clone(),
         }
     );
 

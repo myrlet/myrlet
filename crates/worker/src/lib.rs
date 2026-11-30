@@ -16,6 +16,8 @@ pub use adapter::{
     build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, SubmitRequest,
 };
 pub use myrlet_protocol::WORKER_PROTOCOL_VERSION;
-pub use progress_watch::{read_progress_if_changed, ObservedProgress};
+pub use progress_watch::{
+    hex_digest, read_local_progress, LocalProgress, ProgressReadError, ProgressSnapshot,
+};
 pub use result_watch::{read_result, LocalResult, LocalResultError};
-pub use task_store::{LocalTaskRecord, StoreError, TaskStore};
+pub use task_store::{LocalTaskRecord, PendingProgress, StoreError, TaskStore};

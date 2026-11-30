@@ -12,8 +12,8 @@ use myrlet_protocol::result::MAX_RESULT_BYTES;
 use myrlet_protocol::task::{CancelState, TaskDefinition};
 use myrlet_worker::adapter::ExecutorAdapter as _;
 use myrlet_worker::{
-    build_startup_prompt, read_progress_if_changed, read_result, ActivityCheckpoint,
-    ActivityTailer, HarnessCliAdapter, HarnessKind, LocalResult, LocalTaskRecord, ProcessAdapter,
+    build_startup_prompt, read_local_progress, read_result, ActivityCheckpoint, ActivityTailer,
+    HarnessCliAdapter, HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter,
     SubmitRequest, TaskStore,
 };
 use tokio::sync::mpsc;
@@ -141,43 +141,106 @@ fn a_slot_stays_occupied_until_finish_is_acked_or_the_group_is_gone() {
 }
 
 #[test]
-fn progress_watch_reports_only_valid_changes() {
+fn progress_watch_validates_normalizes_and_never_creates_the_file() {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("progress.json");
-    let mut hash = None;
+    let dir = temp.path().join("tasks");
+    myrlet_protocol::ensure_private_dir(&dir).unwrap();
+    let path = dir.join("progress.json");
+    // A Harness writes its own private file; the test does the same rather than widening it.
+    let write = |bytes: &[u8]| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        file.write_all(bytes).unwrap();
+    };
 
-    assert!(read_progress_if_changed(&path, &mut hash, 0).is_none());
+    assert_eq!(
+        read_local_progress(&path),
+        LocalProgress::Absent,
+        "a missing file is not Progress"
+    );
     assert!(
         !path.exists(),
         "the Worker must never create the Progress file"
     );
 
-    std::fs::write(&path, b"{\"text\":").unwrap();
+    write(b"{\"progress\":[{\"index\":1,");
     assert!(
-        read_progress_if_changed(&path, &mut hash, 0).is_none(),
-        "partial JSON is ignored"
+        matches!(read_local_progress(&path), LocalProgress::Invalid(_)),
+        "partial JSON is invalid, never relayed"
     );
 
-    std::fs::write(&path, br#"{"text":"starting"}"#).unwrap();
-    let first = read_progress_if_changed(&path, &mut hash, 0).unwrap();
-    assert_eq!(first.text, "starting");
-    assert!(first.observed_at_ms > 0);
-    assert!(
-        read_progress_if_changed(&path, &mut hash, 0).is_none(),
-        "duplicate suppressed"
+    write(
+        br#"{"progress":[{"index":1,"title":"starting","status":"running"}],"estimatedRemainingMs":0}"#,
+    );
+    let first = match read_local_progress(&path) {
+        LocalProgress::Report(snapshot) => snapshot,
+        other => panic!("a valid report reads: {other:?}"),
+    };
+    assert_eq!(first.sha256.len(), 64);
+    assert_eq!(
+        first.document.estimated_remaining_ms,
+        Some(0),
+        "zero is valid"
     );
 
-    std::fs::write(&path, br#"{"text":"halfway","unknown":true}"#).unwrap();
-    let second = read_progress_if_changed(&path, &mut hash, first.observed_at_ms).unwrap();
-    assert_eq!(second.text, "halfway");
-    assert!(
-        second.observed_at_ms > first.observed_at_ms,
-        "timestamps stay monotonic"
+    // Formatting, member order, and unknown fields never change the digest.
+    write(
+        br#"{"unknown":true,"estimatedRemainingMs":0,"progress":[{"status":"running","title":"starting","index":1,"extra":null}]}"#,
     );
+    let same = match read_local_progress(&path) {
+        LocalProgress::Report(snapshot) => snapshot,
+        other => panic!("a valid report reads: {other:?}"),
+    };
+    assert_eq!(same.sha256, first.sha256, "the normalized digest is stable");
 
+    write(br#"{"progress":[{"index":2,"title":"later","status":"pending"}]}"#);
+    let changed = match read_local_progress(&path) {
+        LocalProgress::Report(snapshot) => snapshot,
+        other => panic!("a valid report reads: {other:?}"),
+    };
+    assert_ne!(changed.sha256, first.sha256, "different content changes it");
+
+    // Oversized input is refused, never partially relayed.
     let oversized = vec![b'x'; MAX_PROGRESS_FILE_BYTES + 1];
-    std::fs::write(&path, oversized).unwrap();
-    assert!(read_progress_if_changed(&path, &mut hash, second.observed_at_ms).is_none());
+    write(&oversized);
+    assert!(matches!(
+        read_local_progress(&path),
+        LocalProgress::Invalid(_)
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn progress_watch_refuses_symlinks_and_wide_modes() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("tasks");
+    myrlet_protocol::ensure_private_dir(&dir).unwrap();
+    let path = dir.join("progress.json");
+    std::fs::write(&path, br#"{"progress":[]}"#).unwrap();
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        matches!(read_local_progress(&path), LocalProgress::Invalid(_)),
+        "a group/world-readable file is refused, not cleared"
+    );
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let target = temp.path().join("elsewhere.json");
+    std::fs::write(&target, br#"{"progress":[]}"#).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    assert!(
+        matches!(read_local_progress(&path), LocalProgress::Invalid(_)),
+        "a symlinked Progress file is never read"
+    );
 }
 
 #[test]
@@ -339,6 +402,12 @@ fn startup_prompt_names_the_task_directory_and_the_done_command() {
     assert!(prompt.contains("/var/lib/myrlet/worker/tasks/task_01/result.md"));
     assert!(prompt.contains("myrlet done task_01"));
     assert!(prompt.contains("Run the test suite."));
+    // The Progress portion is self-contained and names both the file and the sync command.
+    assert!(prompt.contains("Progress file: /var/lib/myrlet/worker/tasks/task_01/progress.json\n"));
+    assert!(prompt.contains("myrlet progress sync task_01"));
+    assert!(prompt.contains("estimatedRemainingMs"));
+    assert!(prompt.contains("skipped"));
+    assert!(prompt.contains(r#"{"progress":[]}"#));
     for forbidden in [
         "--mcp",
         "CLAUDE.md",
