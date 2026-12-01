@@ -99,14 +99,12 @@ pub(super) struct RuntimeCore {
     /// Drain mode: no new wakeup is accepted and no new claim is admitted, while the
     /// session, heartbeats, cancellations, and in-flight reports continue normally. Set by
     /// `SIGUSR1`; never persisted, so a restart clears it.
+    ///
+    /// The ordering between drain and claim send is established by `pending_claim`'s own
+    /// lock, not by this atomic: a claim is *decided* under that lock (see
+    /// `retry_pending_claim`), and `begin_drain` flips this flag under the same lock, so the
+    /// check "is draining?" and "send this claim" are one atomic step.
     pub(super) draining: AtomicBool,
-    /// Serializes the drain transition against sending a new claim. `retry_pending_claim`
-    /// holds it across the claim HTTP call and `begin_drain` takes it before setting the
-    /// flag, so either the claim is already in flight (it completes and, if it wins, is
-    /// adopted — a committed claim is never abandoned) or drain lands first and the claim is
-    /// never sent. An already-sent but unresolved claim keeps its pending intent, so its
-    /// uncertain delivery is still replayed per the normal recovery rule.
-    pub(super) claim_gate: tokio::sync::Mutex<()>,
     /// One async lock per Task, so a poll, exit, flush, or manual sync never overtakes
     /// another for the same Task. In memory only; a restart re-reads the store.
     pub(super) reconciliation: Mutex<HashMap<TaskId, Arc<tokio::sync::Mutex<()>>>>,
@@ -162,7 +160,6 @@ impl WorkerRuntime {
                 reconnect: Notify::new(),
                 shutting_down: AtomicBool::new(false),
                 draining: AtomicBool::new(false),
-                claim_gate: tokio::sync::Mutex::new(()),
                 reconciliation: Mutex::new(HashMap::new()),
                 task_adapters: Mutex::new(HashMap::new()),
                 activity: Mutex::new(HashMap::new()),
@@ -328,10 +325,16 @@ impl RuntimeCore {
 
     /// Enter drain mode: stop taking new work, keep serving existing work.
     ///
-    /// `retry_pending_claim` re-reads the flag under `claim_gate` right before sending, so a
-    /// claim that has not left yet observes drain and is never sent. A claim already in
-    /// flight finishes and, if it wins, is adopted as usual.
+    /// The flag is set while holding the `pending_claim` lock — the same lock
+    /// `retry_pending_claim` uses to *decide* whether a claim may be sent. That makes "drain
+    /// is set" and "this claim was chosen to be sent" mutually ordered: either the decision
+    /// happened first (the claim is sent and, if it wins, adopted), or drain happened first
+    /// (the decision observes it and no new claim leaves).
     pub(super) fn begin_drain(&self) {
+        let _pending = self
+            .pending_claim
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if !self
             .draining
             .swap(true, std::sync::atomic::Ordering::SeqCst)

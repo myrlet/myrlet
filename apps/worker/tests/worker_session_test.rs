@@ -27,6 +27,18 @@ fn write_config(home: &MyrletHome, yaml: &str) {
         .expect("write config");
 }
 
+/// Poll `probe` until it is true or `limit` elapses; returns the final value.
+async fn eventually(mut probe: impl FnMut() -> bool, limit: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + limit;
+    while tokio::time::Instant::now() < deadline {
+        if probe() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    probe()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_result() {
     let mut hub = support::start().await;
@@ -509,13 +521,9 @@ async fn a_draining_worker_ignores_wakeups_and_keeps_its_session() {
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }
 
-/// Drain started while a claim is in flight is not abandoned: the in-flight claim completes
-/// and is adopted, but no *new* wakeup after drain produces a claim.
-///
-/// The held-claim stub keeps the claim response outstanding, so drain is entered while the
-/// claim is genuinely in flight; then the response is released and the committed Task is
-/// adopted — a display of "a committed claim is never dropped", followed by "no new claim in
-/// drain".
+/// Case 2 + 4: a claim already sent when drain begins is still adopted, and no subsequent
+/// new claim is initiated. The held-claim stub keeps the response outstanding, so drain is
+/// entered while the claim is genuinely in flight.
 #[tokio::test(flavor = "multi_thread")]
 async fn drain_during_an_in_flight_claim_adopts_it_but_sends_no_new_claim() {
     let mut hub = support::start_with_held_claim().await;
@@ -535,15 +543,14 @@ async fn drain_during_an_in_flight_claim_adopts_it_but_sends_no_new_claim() {
     // A wakeup sends a claim that the stub holds open; it is in flight with `sent = true`.
     hub.send_frame(support::wakeup_frame("task_held"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    let sent = tokio::time::timeout(Duration::from_secs(2), async {
-        loop {
-            if handle.pending_claim_sent() == Some(true) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    });
-    assert!(sent.await.is_ok(), "the in-flight claim is marked sent");
+    assert!(
+        eventually(
+            || handle.pending_claim_sent() == Some(true),
+            Duration::from_secs(2)
+        )
+        .await,
+        "the in-flight claim is marked sent"
+    );
 
     // Drain while the claim is still outstanding.
     handle.begin_drain();
@@ -552,16 +559,11 @@ async fn drain_during_an_in_flight_claim_adopts_it_but_sends_no_new_claim() {
     // Release the committed response: the in-flight claim is adopted, not dropped.
     hub.release_claim();
     assert!(
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if home.worker_tasks_dir().join("task_held").exists() {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-        })
-        .await
-        .is_ok(),
+        eventually(
+            || home.worker_tasks_dir().join("task_held").exists(),
+            Duration::from_secs(5)
+        )
+        .await,
         "a claim committed before drain is adopted"
     );
 
@@ -612,6 +614,73 @@ async fn drain_before_a_claim_is_sent_suppresses_it() {
         "a suppressed claim is never left pending"
     );
     assert!(!home.worker_tasks_dir().join("task_suppressed").exists());
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+/// Case 3: an uncertain claim delivery (the Hub committed but the reply was lost) keeps its
+/// retry/recovery behavior even when drain begins after the claim was sent. Drain must not
+/// discard an already-sent delivery whose outcome is unknown.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_uncertain_claim_still_replays_after_drain() {
+    let mut hub = support::start_with_lost_claim_reply().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let handle = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    // The stub commits the Task but answers with a server error, so the outcome is unknown.
+    hub.send_frame(support::wakeup_frame("task_uncertain"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    assert!(
+        eventually(
+            || handle.pending_claim_sent() == Some(true),
+            Duration::from_secs(2)
+        )
+        .await,
+        "the uncertain claim is marked sent"
+    );
+
+    // Drain begins after the claim was sent. The pending claim must survive: it may have
+    // committed, so drain does not discard it.
+    handle.begin_drain();
+    assert!(handle.is_draining());
+    assert_eq!(
+        handle.pending_claim_sent(),
+        Some(true),
+        "drain does not clear an already-sent pending claim"
+    );
+
+    // The reconnecting session replays the claim and adopts the committed Task, even though
+    // the Worker is draining. This is the existing uncertain-recovery path, unchanged.
+    hub.expect_authorized().await;
+    while hub.next_frame().await["kind"] != "worker.hello" {}
+    hub.rotate_connection("conn_replay_drain");
+    hub.send_welcome(5_000, 20_000);
+
+    let replay = hub.next_report().await;
+    assert!(
+        matches!(&replay, Report::Claim { task_id, connection_id, .. }
+            if task_id == "task_uncertain" && connection_id.as_deref() == Some("conn_replay_drain")),
+        "the uncertain claim is replayed on the new connection while draining: {replay:?}"
+    );
+    assert!(
+        eventually(
+            || home.worker_tasks_dir().join("task_uncertain").exists(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the replayed claim is adopted even though the Worker is draining"
+    );
 
     shutdown.send(true).expect("signal shutdown");
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
