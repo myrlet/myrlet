@@ -1,7 +1,7 @@
 //! The Security & Trust policy matrix: approval can be defaulted off, and a policy change
 //! never acts retroactively on an existing decision.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use myrlet_protocol::WorkerApprovalStatus;
 use myrlet_store::HubStore;
@@ -13,7 +13,7 @@ async fn disabling_approval_admits_a_new_pairing_immediately() {
     let store = HubStore::open_in_memory().unwrap();
     set_policy(&store, false).await;
     pair(&store).await;
-    let snapshot = store.list_workers(HashMap::new()).await.unwrap();
+    let snapshot = store.list_workers(HashSet::new()).await.unwrap();
     assert_eq!(snapshot[0].approval, WorkerApprovalStatus::Approved);
 }
 
@@ -22,14 +22,14 @@ async fn toggling_approval_never_changes_an_existing_decision() {
     let store = HubStore::open_in_memory().unwrap();
     pair(&store).await;
     assert_eq!(
-        store.list_workers(HashMap::new()).await.unwrap()[0].approval,
+        store.list_workers(HashSet::new()).await.unwrap()[0].approval,
         WorkerApprovalStatus::Pending
     );
 
     // Enabling or disabling the policy leaves the already-paired Worker untouched.
     set_policy(&store, false).await;
     assert_eq!(
-        store.list_workers(HashMap::new()).await.unwrap()[0].approval,
+        store.list_workers(HashSet::new()).await.unwrap()[0].approval,
         WorkerApprovalStatus::Pending
     );
     store
@@ -38,7 +38,7 @@ async fn toggling_approval_never_changes_an_existing_decision() {
         .unwrap();
     set_policy(&store, true).await;
     assert_eq!(
-        store.list_workers(HashMap::new()).await.unwrap()[0].approval,
+        store.list_workers(HashSet::new()).await.unwrap()[0].approval,
         WorkerApprovalStatus::Approved
     );
 }

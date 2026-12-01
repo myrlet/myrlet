@@ -37,11 +37,11 @@ fn snapshot_statement_count_is_independent_of_task_count_within_a_chunk() {
     schema::initialize(&conn).unwrap();
     seed(&conn, 0, 5, 1);
     let (small, small_count) =
-        count_statements(&conn, |conn| list_snapshot(conn, &HashMap::new(), 1_000, 1)).unwrap();
+        count_statements(&conn, |conn| list_snapshot(conn, &HashSet::new(), 1_000, 1)).unwrap();
     assert_eq!(small.tasks.len(), 5);
     seed(&conn, 1, 200, 2);
     let (large, large_count) =
-        count_statements(&conn, |conn| list_snapshot(conn, &HashMap::new(), 1_000, 1)).unwrap();
+        count_statements(&conn, |conn| list_snapshot(conn, &HashSet::new(), 1_000, 1)).unwrap();
     assert_eq!(large.tasks.len(), 205);
     assert_eq!(
         small_count, large_count,

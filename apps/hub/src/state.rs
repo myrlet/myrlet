@@ -1,6 +1,6 @@
 //! Shared Hub state: store handle, credentials, live Worker connections, and event fan-out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use myrlet_protocol::WorkerId;
@@ -80,10 +80,10 @@ impl HubState {
     }
 
     /// Live Worker IDs, used to derive connectivity.
-    pub fn online_map(&self) -> HashMap<WorkerId, u64> {
+    pub fn online_map(&self) -> HashSet<WorkerId> {
         match self.connections.read() {
-            Ok(guard) => guard.keys().map(|id| (id.clone(), 0)).collect(),
-            Err(_) => HashMap::new(),
+            Ok(guard) => guard.keys().cloned().collect(),
+            Err(_) => HashSet::new(),
         }
     }
 

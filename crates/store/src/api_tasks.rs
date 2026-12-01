@@ -1,6 +1,6 @@
 //! Async `HubStore` facade for Task, bundle, claim, read, and event operations.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use myrlet_protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, CancelTaskRequest,
@@ -216,7 +216,7 @@ impl HubStore {
     /// Read-only Hub operations overview for `GET /v1/stats`.
     pub async fn stats(
         &self,
-        online_map: HashMap<WorkerId, u64>,
+        online_map: HashSet<WorkerId>,
         now_ms: i64,
     ) -> Result<StatsResponse, StoreError> {
         self.db
@@ -238,7 +238,7 @@ impl HubStore {
 
     pub async fn list_snapshot(
         &self,
-        online_map: HashMap<WorkerId, u64>,
+        online_map: HashSet<WorkerId>,
         max_tasks: usize,
         now_ms: i64,
     ) -> Result<GlobalSnapshot, StoreError> {
@@ -341,7 +341,7 @@ impl HubStore {
     pub async fn task_eligibility_diagnostics(
         &self,
         task_id: TaskId,
-        online_map: HashMap<WorkerId, u64>,
+        online_map: HashSet<WorkerId>,
         now_ms: i64,
     ) -> Result<TaskEligibility, StoreError> {
         self.db
@@ -354,7 +354,7 @@ impl HubStore {
         &self,
         worker_id: WorkerId,
         limit: usize,
-        online_map: HashMap<WorkerId, u64>,
+        online_map: HashSet<WorkerId>,
     ) -> Result<Vec<TaskId>, StoreError> {
         self.db
             .call(move |conn| {

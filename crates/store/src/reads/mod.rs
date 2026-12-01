@@ -6,7 +6,7 @@
 
 mod batch;
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use rusqlite::{params, Connection};
 
@@ -150,7 +150,7 @@ pub fn get_task_tree(
 /// Consistent cluster read: Workers plus a bounded page of newest Tasks and the event cursor.
 pub fn list_snapshot(
     conn: &Connection,
-    online_map: &HashMap<WorkerId, u64>,
+    online_map: &HashSet<WorkerId>,
     max_tasks: usize,
     now_ms: i64,
 ) -> Result<GlobalSnapshot, StoreError> {

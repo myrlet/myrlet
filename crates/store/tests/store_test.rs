@@ -1,6 +1,6 @@
 //! End-to-end store tests over an in-memory Hub database.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use myrlet_protocol::{
     ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest, CancelTaskRequest,
@@ -608,7 +608,7 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
         .import_bundle("bundle-bad".into(), bad, None, T0)
         .await;
     assert!(matches!(failed, Err(StoreError::NotFound)));
-    let snapshot = store.list_snapshot(HashMap::new(), 100, T0).await.unwrap();
+    let snapshot = store.list_snapshot(HashSet::new(), 100, T0).await.unwrap();
     assert_eq!((snapshot.total_tasks, snapshot.tasks.len() as u64), (3, 3));
 }
 
@@ -659,7 +659,7 @@ async fn pairing_rotation_and_revocation_fence_credentials() {
     );
     let revoked = store.authenticate_worker(rotated.credential).await;
     assert!(matches!(revoked, Err(StoreError::Unauthorized)));
-    let workers = store.list_workers(HashMap::new()).await.unwrap();
+    let workers = store.list_workers(HashSet::new()).await.unwrap();
     assert!(workers[0].revoked && !workers[0].online);
 }
 
@@ -1644,7 +1644,7 @@ async fn eligibility_diagnostics_explain_why_a_queued_task_is_unclaimed() {
     let record = submit(&store, "diag", definition("diagnosed")).await;
 
     // The online, capable Worker count reflects the live connection map.
-    let online: HashMap<WorkerId, u64> = [(worker(), 0)].into_iter().collect();
+    let online: HashSet<WorkerId> = [worker()].into_iter().collect();
     let eased = store
         .task_eligibility_diagnostics(record.id.clone(), online.clone(), T0)
         .await
@@ -1662,7 +1662,7 @@ async fn eligibility_diagnostics_explain_why_a_queued_task_is_unclaimed() {
 
     // No Worker connected: nothing can claim it.
     let lonely = store
-        .task_eligibility_diagnostics(record.id.clone(), HashMap::new(), T0 + 5_000)
+        .task_eligibility_diagnostics(record.id.clone(), HashSet::new(), T0 + 5_000)
         .await
         .unwrap();
     assert_eq!(lonely.diagnostics.online_eligible_worker_count, 0);
@@ -1786,9 +1786,9 @@ async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match()
         .unwrap()
         .0;
 
-    let online: HashMap<WorkerId, u64> = [
-        (WorkerId::new("wkr_00000000000A"), 0),
-        (WorkerId::new("wkr_00000000000B"), 0),
+    let online: HashSet<WorkerId> = [
+        WorkerId::new("wkr_00000000000A"),
+        WorkerId::new("wkr_00000000000B"),
     ]
     .into_iter()
     .collect();

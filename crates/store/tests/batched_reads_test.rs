@@ -4,7 +4,7 @@
 //! number of statements per Task-ID chunk, that claimable hints are limited after capability
 //! filtering, and that an identical Result report with a newer stamp advances the watermark.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use myrlet_protocol::{
     ActivityItem, ActivityKind, ActivityUploadRequest, ClaimTaskRequest, ProgressReportRequest,
@@ -197,7 +197,7 @@ async fn snapshot_list_and_tree_derived_fields_are_batched_and_complete() {
     let graph = build_graph(&store).await;
 
     // Snapshot: every derived field is populated for every row.
-    let snapshot = store.list_snapshot(HashMap::new(), 100, T0).await.unwrap();
+    let snapshot = store.list_snapshot(HashSet::new(), 100, T0).await.unwrap();
     assert_eq!(snapshot.tasks.len(), 4);
     let claimed = snapshot
         .tasks
@@ -297,7 +297,7 @@ async fn nested_selected_roots_report_overlapping_subtree_counts_once() {
 
     // The Snapshot selects the root, its claimed child, and the grandchild in one page;
     // their subtree aggregates overlap and must each be counted for their own root only.
-    let snapshot = store.list_snapshot(HashMap::new(), 100, T0).await.unwrap();
+    let snapshot = store.list_snapshot(HashSet::new(), 100, T0).await.unwrap();
     let subtree = |id: &TaskId| {
         snapshot
             .tasks
@@ -354,7 +354,7 @@ async fn reads_are_correct_across_more_than_one_parameter_chunk() {
     assert_eq!(unique.len(), count, "no Task repeats across chunks");
 
     let snapshot = store
-        .list_snapshot(HashMap::new(), count + 10, T0)
+        .list_snapshot(HashSet::new(), count + 10, T0)
         .await
         .unwrap();
     assert_eq!(snapshot.tasks.len(), count);
@@ -395,14 +395,14 @@ async fn claimable_hints_filter_capabilities_before_the_limit() {
     // A two-ID limit must skip the entire ineligible prefix and return the oldest eligible
     // Tasks, not the two oldest SQL rows.
     let hints = store
-        .claimable_for_worker(worker(), 2, HashMap::new())
+        .claimable_for_worker(worker(), 2, HashSet::new())
         .await
         .unwrap();
     assert_eq!(hints, vec![first.clone(), second.clone()]);
 
     // A larger limit returns every eligible Task, still oldest-first, capped at the limit.
     let all = store
-        .claimable_for_worker(worker(), 10, HashMap::new())
+        .claimable_for_worker(worker(), 10, HashSet::new())
         .await
         .unwrap();
     assert_eq!(all, vec![first, second, third]);
