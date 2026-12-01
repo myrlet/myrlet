@@ -4,9 +4,11 @@ use std::io::Write;
 
 use myrlet_client::ClientError;
 
-use super::{render, runtime, NativeClient};
+use super::{render, runtime};
 use crate::output;
 use crate::CliError;
+
+type NativeClient = myrlet_client::Client<myrlet_client::NativeTransport>;
 
 pub(super) async fn watch<W: Write>(
     client: &NativeClient,
