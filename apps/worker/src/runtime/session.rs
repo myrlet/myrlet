@@ -107,6 +107,11 @@ impl RuntimeCore {
                     }
                     self.shutting_down
                         .store(true, std::sync::atomic::Ordering::SeqCst);
+                    // The session is over, so no HTTP write can be authenticated with this
+                    // connection token. Dropping it first makes "shutdown never fabricates a
+                    // Finish" hold even for an in-flight reconciliation that already passed
+                    // the shutdown check before the socket closed.
+                    self.clear_connection();
                     self.send_bye(&mut sink).await;
                     let _ = sink.close().await;
                     return Ok(Outcome::Shutdown);
