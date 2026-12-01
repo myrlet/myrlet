@@ -1,0 +1,127 @@
+/**
+ * Shared Activity facts: filtering buckets, tool icons, previews, and the labels
+ * that keep the timeline honest about what the Harness actually reported.
+ *
+ * Pure helpers only, so the views stay small and each rule is stated once.
+ */
+
+import type { LucideIcon } from "lucide-react";
+import { FileText, PenLine, Search, Terminal, Wrench } from "lucide-react";
+
+import type { ActivityItem } from "../../api/types";
+import { ACTIVITY_STATUS_LABELS } from "../../format";
+
+export type ActivityFilter = "all" | "errors" | "toolCalls";
+
+export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "errors", label: "Errors only" },
+  { id: "toolCalls", label: "Tool calls" },
+];
+
+export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "errors":
+      // The Harness's own `isError` report; never inferred from the Task state.
+      return item.isError === true;
+    case "toolCalls":
+      return item.kind === "toolCall";
+  }
+}
+
+/** The tool icon that names a call's kind at a glance. */
+export function toolIcon(name: string | null | undefined): LucideIcon {
+  switch ((name ?? "").toLowerCase()) {
+    case "bash":
+    case "shell":
+      return Terminal;
+    case "read":
+      return FileText;
+    case "edit":
+    case "write":
+    case "multiedit":
+      return PenLine;
+    case "grep":
+    case "glob":
+      return Search;
+    default:
+      return Wrench;
+  }
+}
+
+/** Longest prompt/message preview kept inline; the full value is in the title. */
+const PREVIEW_CHARS = 400;
+/** Longest single-line preview for a collapsed tool-call row. */
+const ROW_PREVIEW_CHARS = 90;
+
+export function preview(text: string | null | undefined): string | null {
+  if (text == null || text === "") {
+    return null;
+  }
+  return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS)}…` : text;
+}
+
+/** First non-empty line of a tool input/output, trimmed for the compact row. */
+export function firstLine(text: string | null | undefined): string | null {
+  if (text == null) {
+    return null;
+  }
+  const line = text
+    .split(/\r?\n/)
+    .map((part) => part.trim())
+    .find((part) => part !== "");
+  if (line === undefined) {
+    return null;
+  }
+  return line.length > ROW_PREVIEW_CHARS ? `${line.slice(0, ROW_PREVIEW_CHARS)}…` : line;
+}
+
+export function activityLabel(item: ActivityItem): string {
+  switch (item.kind) {
+    case "prompt":
+      return "Startup prompt";
+    case "message":
+      return "Message";
+    case "toolCall":
+      return item.name ?? "Tool call";
+  }
+}
+
+/** What the compact row says about a call whose output is not there. */
+export function missingOutputNote(item: ActivityItem): string | null {
+  if (item.kind !== "toolCall" || item.output != null) {
+    return null;
+  }
+  switch (item.status) {
+    case "running":
+      return "No output yet: the Harness has not finished this call.";
+    case "completed":
+      return "The Harness reported this call ended without output.";
+    default:
+      return "No output was captured for this call.";
+  }
+}
+
+export function toolStatusLabel(item: ActivityItem): string | null {
+  if (item.kind !== "toolCall" || item.status == null) {
+    return null;
+  }
+  return ACTIVITY_STATUS_LABELS[item.status];
+}
+
+export function reportedError(item: ActivityItem): boolean {
+  return item.kind === "toolCall" && item.isError === true;
+}
+
+/** Case-insensitive match over the captured text and tool name only. */
+export function matchesSearch(item: ActivityItem, query: string): boolean {
+  if (query === "") {
+    return true;
+  }
+  const needle = query.toLowerCase();
+  return [item.name, item.text, item.input, item.output].some(
+    (value) => typeof value === "string" && value.toLowerCase().includes(needle),
+  );
+}

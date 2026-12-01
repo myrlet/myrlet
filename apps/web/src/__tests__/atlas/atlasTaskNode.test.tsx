@@ -1,11 +1,11 @@
 /**
- * Board Task card: a fixed three-layer skeleton.
+ * Board Task card: a fixed four-part rhythm at a fixed footprint.
  *
- * Every card states the same three things in the same places — identity (title
- * plus subtree badge), exactly one line of the core signal for its state, and
- * the labelled status with the claim identity and last Hub write — so scanning
- * the board never jumps. These tests pin that structure, the per-state facts,
- * and the meter rule: only a dispatched claim with a real report draws a bar.
+ * Every card states the same four things in the same places — micro-meta (one
+ * semantic state indicator, compact relation chips, the last Hub write), a
+ * two-line title, one no-wrap signal row for its state, and a claim footer —
+ * so scanning the board never jumps. These tests pin that structure, the
+ * single-indicator rule, the per-state facts, and the segmented meter rule.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -19,13 +19,11 @@ import type {
   ProgressSummary,
   SnapshotTaskSummary,
   TaskRecord,
-  TaskStatus,
   WorkerRecord,
 } from "../../api/types";
 import { AtlasTaskNode } from "../../components/atlas/AtlasTaskNode";
 import type { AtlasDensity } from "../../components/atlas/atlasViewport";
-import { resolvedPercent } from "../../components/ProgressMeter";
-import { NODE_WIDTH } from "../../components/workAtlasLayout";
+import { NODE_HEIGHT, NODE_WIDTH } from "../../components/workAtlasLayout";
 
 const CREATED_MS = 1_700_000_000_000;
 const nodesCss = readFileSync("src/styles/work-atlas-nodes.css", "utf8");
@@ -53,7 +51,7 @@ function progressSummary(overrides: Partial<ProgressSummary> = {}): ProgressSumm
 }
 
 /** Exactly what the card states for `progressSummary()`. */
-const PROGRESS_TEXT = "1/3 · 33% · 15s left";
+const PROGRESS_TEXT = "1/3 · 15s left";
 
 function summary(
   overrides: Partial<SnapshotTaskSummary> & Pick<SnapshotTaskSummary, "id" | "title">,
@@ -130,10 +128,7 @@ function detail(record: SnapshotTaskSummary, overrides: Partial<TaskRecord> = {}
   };
 }
 
-const blocker = (taskId: string, status: TaskStatus = "queued"): BlockingDependency => ({
-  taskId,
-  status,
-});
+const blocker = (taskId: string): BlockingDependency => ({ taskId, status: "queued" });
 
 const WORKER: WorkerRecord = {
   workerId: "wkr_00000000000a",
@@ -206,22 +201,23 @@ function renderCards(tasks: readonly SnapshotTaskSummary[]): HTMLElement[] {
   return Array.from(container.querySelectorAll(".atlas-node")) as HTMLElement[];
 }
 
+const signalRow = (node: HTMLElement): HTMLElement | null =>
+  node.querySelector(".atlas-node-signal-row");
 const signal = (node: HTMLElement): string | null =>
   node.querySelector(".atlas-node-signal-text")?.textContent ?? null;
 const signalTone = (node: HTMLElement): string | null =>
-  node.querySelector(".atlas-node-signal")?.getAttribute("data-tone") ?? null;
-const meter = (node: HTMLElement): HTMLElement | null =>
+  signalRow(node)?.getAttribute("data-tone") ?? null;
+const segments = (node: HTMLElement): HTMLElement[] =>
+  Array.from(node.querySelectorAll(".atlas-node-step")) as HTMLElement[];
+const progressbar = (node: HTMLElement): HTMLElement | null =>
   node.querySelector('[role="progressbar"]') as HTMLElement | null;
-const requiredMeter = (node: HTMLElement): HTMLElement => {
-  const bar = meter(node);
-  expect(bar).not.toBeNull();
-  return bar as HTMLElement;
-};
+const indicators = (node: HTMLElement): HTMLElement[] =>
+  Array.from(node.querySelectorAll(".atlas-node-indicator")) as HTMLElement[];
 
 afterEach(cleanup);
 
 describe("Board Task card skeleton", () => {
-  it("renders the same fixed three-layer structure for every state and at equal height", () => {
+  it("renders the same fixed four-part structure for every state at equal size", () => {
     const cards = renderCards([
       summary({ id: "s-held", title: "Held task", status: "held" }),
       summary({ id: "s-queued", title: "Queued task", status: "queued" }),
@@ -237,59 +233,95 @@ describe("Board Task card skeleton", () => {
     expect(cards).toHaveLength(5);
 
     for (const node of cards) {
-      // Identity, one core-signal line, then status + claim meta.
-      expect(node.querySelectorAll(".atlas-node-head")).toHaveLength(1);
-      expect(node.querySelectorAll(".atlas-node-title")).toHaveLength(1);
-      expect(node.querySelectorAll(".atlas-node-signal")).toHaveLength(1);
-      expect(node.querySelectorAll(".atlas-node-signal-text")).toHaveLength(1);
-      expect(node.querySelectorAll(".atlas-node-status")).toHaveLength(1);
-      // Direct children are exactly the three layers, in order.
+      // Micro-meta, title, one signal line, then the footer — in that order.
       expect(Array.from(node.children).map((child) => child.className)).toEqual([
-        "atlas-node-head",
-        "atlas-node-signal",
-        "atlas-node-status",
+        "atlas-node-meta-row",
+        "atlas-node-title",
+        "atlas-node-signal-row",
+        "atlas-node-footer",
       ]);
       // The footprint never changes between states.
       expect(node.style.width).toBe(`${NODE_WIDTH}px`);
-      expect(node.style.height).toBe("140px");
+      expect(node.style.height).toBe(`${NODE_HEIGHT}px`);
+    }
+  });
+
+  it("carries exactly one status indicator per card and no status-badge pill", () => {
+    const cards = renderCards([
+      summary({ id: "i-held", title: "Held", status: "held" }),
+      summary({ id: "i-queued", title: "Queued", status: "queued" }),
+      summary({
+        id: "i-dispatched",
+        title: "Dispatched",
+        status: "dispatched",
+        progressSummary: progressSummary(),
+      }),
+      summary({ id: "i-finished", title: "Ended", status: "finished" }),
+      summary({ id: "i-cancelled", title: "Cancelled", status: "cancelled" }),
+    ]);
+
+    for (const node of cards) {
+      expect(indicators(node)).toHaveLength(1);
+      expect(indicatorStatus(node)).toBe(node.getAttribute("data-status"));
+      // The old bordered status pill (and the status rail) never render.
+      expect(node.querySelector(".status-badge")).toBeNull();
     }
   });
 
   it("clamps the title to two lines and keeps the full title in its tooltip", () => {
     const titleRule = ruleBody("\n.atlas-node-title {");
-    expect(titleRule).toContain("flex: 1 1 auto");
     expect(titleRule).toContain("-webkit-line-clamp: 2");
 
     const long = "A very long title ".repeat(8).trim();
     const node = card(
       summary({ id: "long", title: long, status: "dispatched", progressSummary: progressSummary() }),
     );
-    expect(node.style.width).toBe(`${NODE_WIDTH}px`);
-    expect(node.style.height).toBe("140px");
+    expect(node.querySelector(".atlas-node-title")).toHaveTextContent(long);
     expect(node.querySelector(".atlas-node-title")).toHaveAttribute("title", long);
   });
 
-  it("shows a compact descendant badge only when the Task owns a subtree", () => {
+  it("shows compact relation chips for a subtree and sibling dependencies", () => {
     const parent = card(
       summary({
         id: "p1",
         title: "Parent",
+        dependencies: ["d1", "d2"],
         subtree: { total: 4, held: 1, queued: 1, dispatched: 1, finished: 1, cancelled: 0 },
+        blockedBy: [],
       }),
     );
-    const badge = parent.querySelector(".atlas-node-descendants") as HTMLElement;
-    expect(badge).not.toBeNull();
-    expect(badge.textContent).toContain("⑂");
-    expect(badge.textContent).toContain("3");
+    const subtreeBadge = parent.querySelector(".atlas-node-descendants") as HTMLElement;
+    expect(subtreeBadge).not.toBeNull();
+    expect(subtreeBadge.textContent).toContain("3");
+    // The GitBranch glyph, not an ambiguous text character.
+    expect(subtreeBadge.querySelector("svg")).not.toBeNull();
+    const deps = parent.querySelector(".atlas-node-deps") as HTMLElement;
+    expect(deps.textContent).toContain("dep");
+    expect(deps.textContent).toContain("2");
     expect(parent.getAttribute("aria-label")).toContain("3 descendants");
+    expect(parent.getAttribute("aria-label")).toContain("2 dependencies");
 
     const leaf = card(summary({ id: "l1", title: "Leaf" }));
     expect(leaf.querySelector(".atlas-node-descendants")).toBeNull();
+    expect(leaf.querySelector(".atlas-node-deps")).toBeNull();
+  });
+
+  it("states the last Hub write as a tabular relative age in the micro-meta row", () => {
+    const node = card(summary({ id: "t1", title: "Recent", updatedAtMs: Date.now() - 240_000 }));
+    const time = node.querySelector(".atlas-node-time") as HTMLElement;
+    expect(time).not.toBeNull();
+    expect(time.textContent).toContain("4m ago");
+    expect(time).toHaveClass("tabular");
   });
 });
 
-describe("Board Task card core signal", () => {
-  it("states the dispatched Progress report verbatim and draws its meter", () => {
+/** The status the single indicator is keyed to (via its data-status hook). */
+function indicatorStatus(node: HTMLElement): string | null {
+  return indicators(node)[0]?.getAttribute("data-status") ?? null;
+}
+
+describe("Board Task card signal row", () => {
+  it("draws a segmented bar with one segment per reported step for a dispatched claim", () => {
     const node = card(
       summary({
         id: "d1",
@@ -305,22 +337,34 @@ describe("Board Task card core signal", () => {
 
     expect(signal(node)).toBe(PROGRESS_TEXT);
     expect(signalTone(node)).toBe("progress");
-    expect(node.getAttribute("aria-label")).toContain(PROGRESS_TEXT);
 
-    const bar = requiredMeter(node);
+    const cells = segments(node);
+    expect(cells).toHaveLength(3);
+    expect(cells.map((cell) => cell.getAttribute("data-state"))).toEqual([
+      "filled",
+      "next",
+      "pending",
+    ]);
+
+    const bar = progressbar(node);
+    expect(bar).not.toBeNull();
     expect(bar).toHaveAttribute("aria-valuemax", "3");
     expect(bar).toHaveAttribute("aria-valuenow", "1");
-    expect(bar.getAttribute("aria-valuetext")).toContain("1 of 3 steps resolved");
-    expect(bar.style.getPropertyValue("--progress-value")).toBe("33%");
-    // The meter visualises the report text that follows it, before the status row.
-    const barEl = requiredMeter(node);
+    expect(bar?.getAttribute("aria-valuetext")).toContain("1 of 3 steps resolved");
+
+    // Indicator → segmented bar → counts text, all on the signal line.
+    const indicator = indicators(node)[0];
     const textEl = node.querySelector(".atlas-node-signal-text") as HTMLElement;
-    const statusEl = node.querySelector(".atlas-node-status") as HTMLElement;
-    expect(barEl.compareDocumentPosition(textEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(textEl.compareDocumentPosition(statusEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      indicator.compareDocumentPosition(node.querySelector(".atlas-node-signal-row") as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      (bar as HTMLElement).compareDocumentPosition(textEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
-  it("states a missing report for a dispatched claim and draws no meter", () => {
+  it("pulses the dispatched indicator and mentions no progress-report bar when unreported", () => {
     const node = card(
       summary({
         id: "d2",
@@ -332,10 +376,45 @@ describe("Board Task card core signal", () => {
     );
     expect(signal(node)).toBe("No progress reported");
     expect(signalTone(node)).toBe("missing");
-    expect(meter(node)).toBeNull();
+    expect(node.querySelector(".atlas-node-indicator-pulse")).not.toBeNull();
+    // No report means no segmented bar at all.
+    expect(progressbar(node)).toBeNull();
+    expect(segments(node)).toHaveLength(0);
   });
 
-  it("states the blocking count while held, or readiness when nothing blocks", () => {
+  it("draws an empty track and no segments for an accepted empty plan", () => {
+    const node = card(
+      summary({
+        id: "d3",
+        title: "Empty plan",
+        status: "dispatched",
+        progressSummary: progressSummary({
+          resolvedSteps: 0,
+          totalSteps: 0,
+          percentage: null,
+          estimatedRemainingMs: null,
+        }),
+      }),
+    );
+    expect(segments(node)).toHaveLength(0);
+    expect(progressbar(node)).toHaveAttribute("data-empty", "true");
+    expect(progressbar(node)).toHaveAttribute("aria-valuetext", "Empty plan");
+    expect(signal(node)).toBe("0/0 · —");
+  });
+
+  it("keeps an unreported estimate out of the line, never a fabricated countdown", () => {
+    const node = card(
+      summary({
+        id: "d4",
+        title: "No estimate",
+        status: "dispatched",
+        progressSummary: progressSummary({ estimatedRemainingMs: null }),
+      }),
+    );
+    expect(signal(node)).toBe("1/3 · —");
+  });
+
+  it("states the blocking count while held in an amber callout", () => {
     const two = card(
       summary({
         id: "h1",
@@ -344,84 +423,83 @@ describe("Board Task card core signal", () => {
         blockedBy: [blocker("d1"), blocker("d2")],
       }),
     );
-    expect(signal(two)).toBe("Held · waiting on 2 tasks");
+    expect(signal(two)).toBe("Waiting on 2 tasks");
     expect(signalTone(two)).toBe("held");
-    expect(meter(two)).toBeNull();
+    expect(two.querySelector(".atlas-node-held-pill")).not.toBeNull();
+    expect(two.querySelector(".atlas-node-held-pill svg")).not.toBeNull();
+    expect(progressbar(two)).toBeNull();
 
     const one = card(
       summary({ id: "h2", title: "Held on one", status: "held", blockedBy: [blocker("d1")] }),
     );
-    expect(signal(one)).toBe("Held · waiting on 1 task");
+    expect(signal(one)).toBe("Waiting on 1 task");
 
     const ready = card(summary({ id: "h3", title: "Held, unblocked", status: "held" }));
-    expect(signal(ready)).toBe("Held · ready to run");
+    expect(signal(ready)).toBe("Ready to run");
   });
 
   it("states the slot wait while queued", () => {
     const node = card(summary({ id: "q1", title: "Queued", status: "queued" }));
-    expect(signal(node)).toBe("Queued · waiting for a slot");
+    expect(signal(node)).toBe("Waiting for eligible slot");
     expect(signalTone(node)).toBe("queued");
-    expect(meter(node)).toBeNull();
+    expect(progressbar(node)).toBeNull();
   });
 
-  it("states compact final counts for a finished Task and draws no meter", () => {
-    const reported = card(
+  it("states final counts and the Task's own duration for a finished Task, with no bar", () => {
+    const node = card(
       summary({
         id: "f1",
         title: "Finished, reported",
         status: "finished",
-        finishedAtMs: CREATED_MS,
-        progressSummary: progressSummary({ estimatedRemainingMs: 0 }),
+        finishedAtMs: CREATED_MS + 300_000,
+        progressSummary: progressSummary(),
       }),
     );
-    expect(signal(reported)).toBe("1/3 done · 0s");
-    expect(signalTone(reported)).toBe("finished");
-    // No bar without the explicit report label the card no longer draws.
-    expect(meter(reported)).toBeNull();
+    expect(signal(node)).toBe("1/3 steps · 5m 00s");
+    expect(signalTone(node)).toBe("finished");
+    expect(progressbar(node)).toBeNull();
+    expect(segments(node)).toHaveLength(0);
 
+    // No terminal stamp and no report: only the honest wording.
     const bare = card(
-      summary({ id: "f2", title: "Finished, no report", status: "finished", finishedAtMs: CREATED_MS }),
+      summary({ id: "f2", title: "Finished, no report", status: "finished" }),
     );
     expect(signal(bare)).toBe("Handling ended");
-    expect(meter(bare)).toBeNull();
+    expect(progressbar(bare)).toBeNull();
   });
 
-  it("states Result availability for a finished Task with verified information", () => {
-    const task = summary({ id: "f3", title: "Finished with a result", status: "finished" });
-    const node = card(task, {
-      taskDetail: detail(task, { resultMarkdown: "# Done", resultSha256: "abc" }),
-    });
-    expect(signal(node)).toBe("Result available");
-    expect(signalTone(node)).toBe("result");
+  it("omits the finished duration entirely when the Task has no terminal timestamp", () => {
+    const node = card(
+      summary({
+        id: "f3",
+        title: "Finished, no timestamp",
+        status: "finished",
+        progressSummary: progressSummary(),
+      }),
+    );
+    expect(signal(node)).toBe("1/3 steps");
+    expect(signal(node)).not.toContain("·");
   });
 
-  it("states the cancellation answer and the same counts the List shows, with no meter", () => {
-    const task = summary({
-      id: "c1",
-      title: "Cancelled",
-      status: "cancelled",
-      claimedWorkerId: WORKER.workerId,
-      progressSummary: progressSummary(),
-    });
-
-    const confirmed = card(task, {
-      worker: WORKER,
-      taskDetail: detail(task, { cancelState: "confirmed" }),
-    });
-    expect(signal(confirmed)).toBe("Cancel confirmed · 1/3");
-    expect(signalTone(confirmed)).toBe("cancel");
-    // A stale report must never turn into an unattributed bar.
-    expect(meter(confirmed)).toBeNull();
-
-    // Without an authoritative answer the status itself still states the fact,
-    // and the counts are still the Hub's own report.
-    const stale = card(task, { worker: WORKER });
-    expect(signal(stale)).toBe("Cancelled · 1/3");
-    expect(meter(stale)).toBeNull();
+  it("states the cancellation counts and Task-local duration for a cancelled Task, no bar", () => {
+    const node = card(
+      summary({
+        id: "c1",
+        title: "Cancelled",
+        status: "cancelled",
+        updatedAtMs: CREATED_MS + 65_000,
+        progressSummary: progressSummary(),
+      }),
+    );
+    expect(signal(node)).toBe("Cancelled at step 1/3 · 1m 05s");
+    expect(signalTone(node)).toBe("cancel");
+    // A stale report never turns into an unattributed bar.
+    expect(progressbar(node)).toBeNull();
+    expect(segments(node)).toHaveLength(0);
   });
 
   it("never renders a Harness line on any card", () => {
-    const statuses: readonly TaskStatus[] = ["held", "queued", "dispatched", "finished", "cancelled"];
+    const statuses = ["held", "queued", "dispatched", "finished", "cancelled"] as const;
     for (const status of statuses) {
       const node = card(
         summary({
@@ -438,73 +516,10 @@ describe("Board Task card core signal", () => {
       expect(node.getAttribute("aria-label") ?? "").not.toMatch(/harness/i);
     }
   });
-
-  it("states derived counts only, never a current step or a fabricated estimate", () => {
-    const node = card(
-      summary({
-        id: "d3",
-        title: "No invented facts",
-        status: "dispatched",
-        claimedWorkerId: WORKER.workerId,
-        progressSummary: progressSummary(),
-      }),
-      { worker: WORKER },
-    );
-    expect(signal(node)).toBe(PROGRESS_TEXT);
-    expect(node.querySelector("[data-step]")).toBeNull();
-    expect(node.querySelector("[data-eta]")).toBeNull();
-    expect(node.textContent).not.toMatch(/\bETA\b/i);
-    expect(node.textContent).not.toMatch(/step/i);
-  });
-
-  it("keeps an unreported estimate out of the line, never a dash or countdown", () => {
-    const base = {
-      id: "d4",
-      title: "Report variants",
-      status: "dispatched" as const,
-      claimedWorkerId: WORKER.workerId,
-    };
-    expect(
-      signal(card(summary({ ...base, progressSummary: progressSummary({ estimatedRemainingMs: null }) }))),
-    ).toBe("1/3 · 33%");
-    expect(
-      signal(
-        card(
-          summary({
-            ...base,
-            progressSummary: progressSummary({
-              resolvedSteps: 0,
-              totalSteps: 0,
-              percentage: null,
-              estimatedRemainingMs: null,
-            }),
-          }),
-        ),
-      ),
-    ).toBe("0/0");
-  });
-
-  it("clamps a malformed summary to a valid meter width", () => {
-    expect(resolvedPercent(null)).toBe(0);
-    expect(resolvedPercent(progressSummary({ percentage: 140 }))).toBe(100);
-    expect(resolvedPercent(progressSummary({ percentage: -20 }))).toBe(0);
-    const fallback = card(
-      summary({
-        id: "d5",
-        title: "No percentage",
-        status: "dispatched",
-        progressSummary: progressSummary({ resolvedSteps: 1, totalSteps: 4, percentage: null }),
-      }),
-    );
-    const bar = requiredMeter(fallback);
-    expect(bar.style.getPropertyValue("--progress-value")).toBe("25%");
-    expect(bar).toHaveAttribute("aria-valuemax", "4");
-  });
 });
 
-describe("Board Task card status line", () => {
-  it("closes with the status badge, the claim identity, and the last Hub write", () => {
-    const updatedAtMs = Date.now() - 42_000;
+describe("Board Task card footer", () => {
+  it("states the executor mark, the claim identity, and its presence", () => {
     const node = card(
       summary({
         id: "m1",
@@ -512,29 +527,27 @@ describe("Board Task card status line", () => {
         status: "dispatched",
         claimedWorkerId: WORKER.workerId,
         slotId: "slot-1",
-        updatedAtMs,
+        executorKind: "claude",
         progressSummary: progressSummary(),
       }),
       { worker: WORKER },
     );
 
-    expect(node.querySelector(".status-badge")).not.toBeNull();
-    const workerEl = node.querySelector(".atlas-node-meta-worker") as HTMLElement;
-    expect(workerEl.textContent).toBe("alpha");
-    expect(node.querySelector(".atlas-node-meta-time")?.textContent).toBe("42s ago");
-    expect(node.querySelector(".atlas-node-meta")?.textContent).toContain("•");
-    expect(node.querySelector(".atlas-node-meta")?.textContent).toContain("·");
+    const footer = node.querySelector(".atlas-node-footer") as HTMLElement;
+    expect(footer).not.toBeNull();
+    expect(footer.querySelector(".atlas-node-executor")).not.toBeNull();
+    expect(footer.querySelector(".atlas-node-worker-name")?.textContent).toBe("alpha");
+    const dot = footer.querySelector(".connection-dot") as HTMLElement;
+    expect(dot).toHaveAttribute("data-state", "online");
 
     // Full identity stays reachable in the title and accessible name.
-    const metaEl = node.querySelector(".atlas-node-meta") as HTMLElement;
-    expect(metaEl.getAttribute("title")).toContain("Worker alpha — online");
-    expect(metaEl.getAttribute("title")).toContain("slot-1");
-    expect(metaEl.getAttribute("title")).toContain("updated");
+    const claim = footer.querySelector(".atlas-node-claim") as HTMLElement;
+    expect(claim.getAttribute("title")).toContain("Worker alpha — online");
+    expect(claim.getAttribute("title")).toContain("slot-1");
     expect(node.getAttribute("aria-label")).toContain("Worker alpha — online");
-    expect(node.getAttribute("aria-label")).toContain("Updated 42s ago");
   });
 
-  it("keeps the full Worker ID in the accessible title when no display name exists", () => {
+  it("keeps the full Worker ID in the accessible name when no display name exists", () => {
     const task = summary({
       id: "m2",
       title: "Anonymous worker",
@@ -543,36 +556,48 @@ describe("Board Task card status line", () => {
     });
     const unnamed: WorkerRecord = { ...WORKER, name: null };
     const node = card(task, { worker: unnamed });
-    expect(node.querySelector(".atlas-node-meta-worker")?.textContent).toBe("Worker 0000a");
-    const metaEl = node.querySelector(".atlas-node-meta") as HTMLElement;
-    expect(metaEl.getAttribute("title")).toContain(`Worker ${WORKER.workerId}`);
+    expect(node.querySelector(".atlas-node-worker-name")?.textContent).toBe("Worker 0000a");
     expect(node.getAttribute("aria-label")).toContain(`Worker ${WORKER.workerId}`);
   });
 
-  it("shows a Worker name untruncated in the DOM text rather than a fixed fraction", () => {
-    const name = "a-reasonably-long-worker-name";
-    const task = summary({
-      id: "m3",
-      title: "Long worker",
-      status: "dispatched",
-      claimedWorkerId: WORKER.workerId,
-    });
-    const node = card(task, { worker: { ...WORKER, name } });
-    expect(node.querySelector(".atlas-node-meta-worker")?.textContent).toBe(name);
-    // The meta line shrinks its Worker chip only when it genuinely cannot fit.
-    const metaRule = ruleBody("\n.atlas-node-meta {");
-    expect(metaRule).toContain("min-width: 0");
+  it("shows an offline dot for a claimed Worker whose records say offline", () => {
+    const node = card(
+      summary({
+        id: "m3",
+        title: "Offline worker",
+        status: "dispatched",
+        claimedWorkerId: WORKER.workerId,
+      }),
+      { worker: { ...WORKER, online: false } },
+    );
+    expect(node.querySelector(".connection-dot")).toHaveAttribute("data-state", "offline");
+    expect(node.getAttribute("aria-label")).toContain("Worker alpha — offline");
   });
 
-  it("omits the Worker bullet for an unclaimed Task but still states the update time", () => {
-    const node = card(summary({ id: "m4", title: "Unclaimed", status: "queued" }));
-    expect(node.querySelector(".atlas-node-meta-worker")).toBeNull();
-    expect(node.querySelector(".atlas-node-meta-bullet")).toBeNull();
-    expect(node.querySelector(".atlas-node-meta-time")?.textContent).not.toBe("");
+  it("hides the open affordance until hover, selection, or focus", () => {
+    const node = card(summary({ id: "m4", title: "Arrow", status: "queued" }));
+    expect(node.querySelector(".atlas-node-arrow")).not.toBeNull();
+    // The reveal is CSS-driven: opacity 0 at rest, 1 on contact.
+    const restRule = ruleBody("\n.atlas-node-arrow {");
+    expect(restRule).toContain("opacity: 0");
+    const hoverRule = ruleBody(".atlas-node:hover .atlas-node-arrow,");
+    expect(hoverRule).toContain("opacity: 1");
   });
 });
 
-describe("Board Task card filter state and density", () => {
+describe("Board Task card hierarchy", () => {
+  it("renders terminal states at reduced strength, restoring on contact", () => {
+    const terminal = card(summary({ id: "e1", title: "Ended", status: "finished" }));
+    expect(terminal).toHaveAttribute("data-terminal", "true");
+
+    const active = card(summary({ id: "e2", title: "Active", status: "dispatched" }));
+    expect(active).not.toHaveAttribute("data-terminal");
+
+    // The dimming is a data hook, so tests never assert computed styles.
+    expect(nodesCss).toContain('.atlas-node[data-terminal="true"]');
+    expect(nodesCss).toContain("opacity: 0.75");
+  });
+
   it("marks a filtered-out card as muted without hiding its title", () => {
     const node = card(summary({ id: "f-out", title: "Other task", status: "held" }), {
       filteredOut: true,
@@ -587,7 +612,7 @@ describe("Board Task card filter state and density", () => {
     expect(rule).toContain("pointer-events: none");
   });
 
-  it("keeps the same three layers and the dispatched meter at compact density", () => {
+  it("keeps the fixed four-part structure and the segmented bar at compact density", () => {
     const node = card(
       summary({
         id: "z1",
@@ -598,12 +623,61 @@ describe("Board Task card filter state and density", () => {
       { density: "compact" },
     );
     expect(node).toHaveAttribute("data-density", "compact");
-    expect(node.querySelector(".atlas-node-head")).not.toBeNull();
-    expect(node.querySelector(".atlas-node-signal-text")?.textContent).toBe(PROGRESS_TEXT);
-    expect(node.querySelector(".atlas-node-status")).not.toBeNull();
-    expect(meter(node)).not.toBeNull();
+    expect(node.querySelector(".atlas-node-meta-row")).not.toBeNull();
+    expect(node.querySelector(".atlas-node-title")).not.toBeNull();
+    expect(node.querySelector(".atlas-node-signal-row")).not.toBeNull();
+    expect(node.querySelector(".atlas-node-footer")).not.toBeNull();
+    expect(signal(node)).toBe(PROGRESS_TEXT);
+    expect(segments(node)).toHaveLength(3);
 
     const compactTitle = ruleBody('.atlas-node[data-density="compact"] .atlas-node-title {');
     expect(compactTitle).toContain("-webkit-line-clamp: 1");
+  });
+});
+
+describe("Board Task card accessible name", () => {
+  it("keeps 'Handling ended' for a finished Task, never a success verdict", () => {
+    const node = card(summary({ id: "a1", title: "Ended task", status: "finished" }));
+    const label = node.getAttribute("aria-label") ?? "";
+    expect(label).toContain("Handling ended");
+    expect(label).not.toMatch(/succeed|success|complete|done\./i);
+    // The card may keep the full wording visible on its own signal line.
+    expect(node.textContent).toContain("Handling ended");
+  });
+
+  it("states Result availability on the outcome line for a finished Task", () => {
+    const task = summary({ id: "a2", title: "Ended with result", status: "finished" });
+    const node = card(task, {
+      taskDetail: detail(task, { resultMarkdown: "# Done", resultSha256: "abc" }),
+    });
+    expect(signal(node)).toContain("Result available");
+    expect(node.getAttribute("aria-label")).toContain("Result available");
+    // Still no bar: a Result is a fact, not progress.
+    expect(progressbar(node)).toBeNull();
+  });
+
+  it("states the cancellation answer in the accessible name from the detail", () => {
+    const task = summary({ id: "a3", title: "Cancelled", status: "cancelled" });
+    const node = card(task, { taskDetail: detail(task, { cancelState: "confirmed" }) });
+    expect(node.getAttribute("aria-label")).toContain("Cancel confirmed");
+  });
+
+  it("keeps role, keyboard selection hooks, and the full status label", () => {
+    const node = card(
+      summary({
+        id: "a4",
+        title: "Interactive",
+        status: "dispatched",
+        claimedWorkerId: WORKER.workerId,
+        progressSummary: progressSummary(),
+      }),
+      { worker: WORKER },
+    );
+    expect(node).toHaveAttribute("role", "button");
+    expect(node).toHaveAttribute("tabindex", "0");
+    expect(node.getAttribute("aria-label")).toContain("— Dispatched");
+    expect(node.getAttribute("aria-label")).toContain("Worker alpha — online");
+    expect(node).toHaveAttribute("data-task-id", "a4");
+    expect(node).toHaveAttribute("data-status", "dispatched");
   });
 });

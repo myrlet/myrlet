@@ -24,7 +24,7 @@
 .list-columns,
 .list-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 120px 130px 160px 30px;
+  grid-template-columns: minmax(200px, 1fr) 120px 130px 160px 30px;
   align-items: center;
   column-gap: 14px;
   padding: 0 12px 0 14px;
@@ -36,19 +36,19 @@
   /* CATEGORY only in the All Tasks scope. */
   .list-outline[data-show-category="true"] .list-columns,
   .list-outline[data-show-category="true"] .list-row {
-    grid-template-columns: minmax(0, 1fr) 120px 130px 160px 110px 30px;
+    grid-template-columns: minmax(200px, 1fr) 120px 130px 160px 110px 30px;
   }
 
   /* UPDATED is present unless the Inspector collapses it. */
   .list-outline[data-show-updated="true"] .list-columns,
   .list-outline[data-show-updated="true"] .list-row {
-    grid-template-columns: minmax(0, 1fr) 120px 130px 160px 90px 30px;
+    grid-template-columns: minmax(200px, 1fr) 120px 130px 160px 90px 30px;
   }
 
   /* Both optional columns: the full ops table. */
   .list-outline[data-show-category="true"][data-show-updated="true"] .list-columns,
   .list-outline[data-show-category="true"][data-show-updated="true"] .list-row {
-    grid-template-columns: minmax(0, 1fr) 120px 130px 160px 110px 90px 30px;
+    grid-template-columns: minmax(200px, 1fr) 120px 130px 160px 110px 90px 30px;
   }
 }
 

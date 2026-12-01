@@ -1,13 +1,20 @@
-/* A card is a fixed three-layer skeleton, so scanning the board never jumps:
-   1. identity — the Task title and a descendant badge;
-   2. one bounded line of the core signal for its state;
-   3. the labelled status badge plus the claim identity and the last Hub write.
+/* A card is a fixed four-part rhythm, so scanning the board never jumps:
+   1. micro-meta — one semantic state indicator, compact relation chips, and the
+      last Hub write;
+   2. the Task title, clamped to two lines;
+   3. one no-wrap line of the core signal for the state (a segmented Progress
+      bar plus its reported counts, the blocking count, the slot wait, or the
+      final counts once handling ended / was cancelled);
+   4. the claim identity with its presence and a hover-revealed open affordance.
+   The card carries exactly ONE status indicator: no rail, no second badge.
    IDs are not repeated here — Task Detail owns them. */
+
 .atlas-node {
+  --atlas-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   position: absolute;
   display: flex;
   flex-direction: column;
-  padding: 12px 13px 11px 16px;
+  padding: 10px 12px 9px;
   border: 1px solid var(--border-default);
   border-radius: 12px;
   background: var(--bg-surface);
@@ -15,29 +22,9 @@
   overflow: hidden;
   text-align: left;
   cursor: grab;
-  transition: border-color 120ms var(--ease-out), box-shadow 120ms var(--ease-out),
-    opacity 120ms var(--ease-out);
+  transition: border-color 180ms var(--atlas-ease), box-shadow 180ms var(--atlas-ease),
+    opacity 180ms var(--atlas-ease);
 }
-
-/* Status rail: a 3px edge tint keyed to the honest state tokens. Purely
-   redundant with the labelled badge, so it never carries meaning alone. */
-.atlas-node::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 12px;
-  bottom: 12px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--border-strong);
-  opacity: 0.75;
-}
-
-.atlas-node[data-status="held"]::before { background: var(--status-held-fg); }
-.atlas-node[data-status="queued"]::before { background: var(--status-queued-fg); }
-.atlas-node[data-status="dispatched"]::before { background: var(--status-dispatched-fg); }
-.atlas-node[data-status="finished"]::before { background: var(--status-finished-fg); opacity: 0.6; }
-.atlas-node[data-status="cancelled"]::before { background: var(--status-cancelled-fg); opacity: 0.6; }
 
 .atlas-node:hover,
 .atlas-node[data-hovered="true"] {
@@ -57,6 +44,27 @@
   z-index: 10;
 }
 
+/* Terminal states recede, so live work leads the eye. Any deliberate contact
+   (hover, selection, keyboard focus) restores the card to full strength. The
+   open affordance keeps its own hover-only reveal, so it is not dimmed here. */
+.atlas-node[data-terminal="true"] .atlas-node-meta-row,
+.atlas-node[data-terminal="true"] .atlas-node-title,
+.atlas-node[data-terminal="true"] .atlas-node-signal-row,
+.atlas-node[data-terminal="true"] .atlas-node-claim {
+  transition: opacity 180ms var(--atlas-ease);
+}
+
+.atlas-node[data-terminal="true"]:not([data-filtered="out"]):not(:hover):not([data-selected="true"]):not(:focus-visible)
+  .atlas-node-meta-row,
+.atlas-node[data-terminal="true"]:not([data-filtered="out"]):not(:hover):not([data-selected="true"]):not(:focus-visible)
+  .atlas-node-title,
+.atlas-node[data-terminal="true"]:not([data-filtered="out"]):not(:hover):not([data-selected="true"]):not(:focus-visible)
+  .atlas-node-signal-row,
+.atlas-node[data-terminal="true"]:not([data-filtered="out"]):not(:hover):not([data-selected="true"]):not(:focus-visible)
+  .atlas-node-claim {
+  opacity: 0.75;
+}
+
 /* Dim-mode filter: a card outside the active filter keeps its layout position
    but recedes, and it never receives pointer events until the filter clears.
    This is separate from selection focus (`data-dimmed`). */
@@ -74,43 +82,105 @@
   box-shadow: none;
 }
 
-/* Relationship focus mutes the surround, but the title and the honest state
-   stay fully readable: only the peripheral card details fade. */
+/* Relationship focus mutes the surround, but the title and the one honest
+   indicator stay fully readable: only the peripheral details fade. */
 .atlas-node[data-dimmed="true"] {
   border-color: var(--border-subtle);
   box-shadow: none;
 }
 
-.atlas-node[data-dimmed="true"] .atlas-node-meta,
-.atlas-node[data-dimmed="true"] .atlas-node-signal {
+.atlas-node[data-dimmed="true"] .atlas-node-meta-row,
+.atlas-node[data-dimmed="true"] .atlas-node-signal-row,
+.atlas-node[data-dimmed="true"] .atlas-node-footer {
   opacity: 0.45;
-}
-
-.atlas-node[data-dimmed="true"] .status-badge {
-  opacity: 0.8;
-}
-
-.atlas-node[data-dimmed="true"]::before {
-  opacity: 0.25;
 }
 
 .atlas-node[data-dimmed="true"] .atlas-node-title {
   color: var(--text-secondary);
 }
 
-/* Layer 1 — identity. The title yields to the descendant badge, never the
-   other way round, and clamps to two lines. */
-.atlas-node-head {
+/* 1 — micro-meta. One state indicator on the left, compact relation chips and
+   the last Hub write pushed to the right. */
+.atlas-node-meta-row {
   flex: none;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   min-width: 0;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-muted);
 }
 
-.atlas-node-title {
-  flex: 1 1 auto;
+.atlas-node-indicator {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  color: var(--text-muted);
+}
+
+.atlas-node-indicator[data-status="held"] { color: var(--status-held-fg); }
+.atlas-node-indicator[data-status="queued"] { color: var(--status-queued-fg); }
+.atlas-node-indicator[data-status="dispatched"] { color: var(--status-dispatched-fg); }
+.atlas-node-indicator[data-status="finished"] { color: var(--status-finished-fg); }
+.atlas-node-indicator[data-status="cancelled"] { color: var(--status-cancelled-fg); }
+
+/* A dispatched claim is the only live state: a gently pulsing dot. */
+.atlas-node-indicator-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: atlas-node-pulse 1.8s var(--atlas-ease) infinite;
+}
+
+@keyframes atlas-node-pulse {
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.atlas-node-relations {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+/* Compact relation chips: `⑂ n` for a subtree and `dep n` for sibling
+   dependencies; both are facts from the Snapshot, never derived. */
+.atlas-node-descendants,
+.atlas-node-deps {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 550;
+}
+
+.atlas-node-time {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+/* 2 — identity. The full title stays in the tooltip; the face clamps to two
+   lines so the footprint never grows. */
+.atlas-node-title {
+  flex: none;
+  min-width: 0;
+  margin-top: 5px;
   font-size: 13.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -121,178 +191,259 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
-  margin: 0;
 }
 
-/* The compact `⑂ n` badge states a subtree without spending a line on it. */
-.atlas-node-descendants {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-subtle);
-  color: var(--text-muted);
-  font-size: 10.5px;
-  font-weight: 550;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-/* Layer 2 — exactly one bounded row of the core signal, never wrapping. A
-   dispatched claim with a real report adds the supplemental meter above it. */
-.atlas-node-signal {
+/* 3 — exactly one bounded, no-wrap signal line per state. */
+.atlas-node-signal-row {
   flex: none;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
   margin-top: 7px;
-}
-
-.atlas-node-meter {
-  margin: 0;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.3;
 }
 
 .atlas-node-signal-text {
   display: block;
-  width: 100%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11.5px;
-  line-height: 1.35;
+  font-size: 11px;
   color: var(--text-secondary);
 }
 
-.atlas-node-signal[data-tone="missing"] .atlas-node-signal-text {
+/* Dispatched: one pill per reported step. Filled = resolved, `next` = the one
+   step a partial plan is working toward, pending = still muted. The segments
+   carry no step identity and never imply a verdict. */
+.atlas-node-steps {
+  flex: none;
+  display: flex;
+  gap: 3px;
+  width: 92px;
+  height: 6px;
+}
+
+.atlas-node-steps[data-empty="true"] {
+  display: block;
+  border-radius: 3px;
+  background: var(--border-subtle);
+}
+
+.atlas-node-step {
+  flex: 1 1 0;
+  min-width: 2px;
+  border-radius: 3px;
+  background: var(--border-subtle);
+  transition: background-color 180ms var(--atlas-ease), opacity 180ms var(--atlas-ease);
+}
+
+.atlas-node-step[data-state="filled"] {
+  background: var(--accent);
+}
+
+.atlas-node-step[data-state="next"] {
+  background: color-mix(in srgb, var(--accent) 45%, var(--border-subtle));
+  animation: atlas-node-next-pulse 1.6s var(--atlas-ease) infinite;
+}
+
+@keyframes atlas-node-next-pulse {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.atlas-node-signal-row[data-tone="missing"] .atlas-node-signal-text {
   font-style: italic;
   color: var(--text-muted);
 }
 
-.atlas-node-signal[data-tone="held"] .atlas-node-signal-text,
-.atlas-node-signal[data-tone="queued"] .atlas-node-signal-text {
+.atlas-node-signal-row[data-tone="queued"] .atlas-node-signal-text {
   color: var(--text-muted);
 }
 
-.atlas-node[data-dimmed="true"] .atlas-node-meter {
-  opacity: 0.5;
+/* The held callout: an amber pill that names the blocking count (or readiness)
+   and carries a shape so the meaning survives without colour. */
+.atlas-node-held-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 7px 0 5px;
+  border: 1px solid var(--status-queued-border);
+  border-radius: var(--radius-pill);
+  background: var(--status-queued-bg);
+  color: var(--status-queued-fg);
 }
 
-/* Layer 3 — honest status closes the card on one baseline, so state is the last
-   thing the eye leaves. The claim identity and the last Hub write sit opposite. */
-.atlas-node-status {
+.atlas-node-held-pill svg {
+  flex: none;
+}
+
+.atlas-node-held-pill .atlas-node-signal-text {
+  color: inherit;
+  font-size: 10.5px;
+  font-weight: 550;
+}
+
+/* Terminal outcomes are facts, not progress: one monospace line, no bar. */
+.atlas-node-signal-row[data-tone="finished"] .atlas-node-signal-text,
+.atlas-node-signal-row[data-tone="cancel"] .atlas-node-signal-text {
+  flex: 1 1 auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+/* 4 — footer: the claim identity on the left, the open affordance on the right. */
+.atlas-node-footer {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   margin-top: auto;
-  padding-top: 6px;
+  padding-top: 8px;
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--text-muted);
 }
 
-.atlas-node .status-badge {
-  height: 20px;
-  /* Tighter than the generic pill: the closing line also carries the Worker
-     identity and the update time, and "Handling ended" must not be ellipsised. */
-  padding: 0 5px;
-  font-size: 10px;
-  font-weight: 550;
-  gap: 3px;
-  flex: none;
-  max-width: 100%;
-}
-
-.atlas-node .status-glyph {
-  width: 7px;
-  height: 7px;
-}
-
-/* `• workerName · relativeTime`, right-aligned. The Worker name only shrinks
-   when the line genuinely cannot fit it; the full identity stays in the title
-   and accessible name. */
-.atlas-node-meta {
-  /* The meta column takes the remaining line and shrinks its Worker name before
-     the badge does; the time is fixed, so `· 5h ago` never disappears. */
-  flex: 1 1 auto;
+.atlas-node-claim {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 3px;
+  gap: 5px;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  font-size: 10px;
-  color: var(--text-muted);
 }
 
-.atlas-node-meta-bullet,
-.atlas-node-meta-sep {
+.atlas-node-executor {
   flex: none;
-  color: var(--text-muted);
-  opacity: 0.7;
-}
-
-.atlas-node-meta-worker {
-  /* Give the Worker name the room the time does not need; it still truncates
-     first when the card is genuinely narrow. */
-  flex: 1 1 auto;
-  min-width: 3.5em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.atlas-node-meta-time {
-  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
   color: var(--text-secondary);
 }
 
-/* Zoomed-out LOD: the card reads as title + signal + status. Type is sized in
-   world units, so it grows at low zoom to stay legible once the transform
-   shrinks it. */
-.atlas-node[data-density="compact"] {
-  padding: 14px 14px 12px 18px;
+.atlas-node-executor img,
+.atlas-node-executor svg {
+  width: 13px;
+  height: 13px;
 }
 
-/* At thumbnail scale the card guarantees exactly one full title line; a second
-   would push the signal and the status row past the fixed card. */
+.atlas-node-worker-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+.atlas-node-arrow {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-muted);
+  opacity: 0;
+  transition: opacity 180ms var(--atlas-ease);
+}
+
+.atlas-node:hover .atlas-node-arrow,
+.atlas-node[data-hovered="true"] .atlas-node-arrow,
+.atlas-node[data-selected="true"] .atlas-node-arrow,
+.atlas-node:focus-visible .atlas-node-arrow {
+  opacity: 1;
+}
+
+/* Zoomed-out LOD: the card reads as indicator + title + signal only. Type is
+   sized in world units, so it grows at low zoom to stay legible once the
+   transform shrinks it. */
+.atlas-node[data-density="compact"] {
+  padding: 14px 15px 12px;
+}
+
+.atlas-node[data-density="compact"] .atlas-node-meta-row {
+  font-size: 13px;
+}
+
+.atlas-node[data-density="compact"] .atlas-node-indicator {
+  width: 17px;
+  height: 17px;
+}
+
+.atlas-node[data-density="compact"] .atlas-node-indicator svg {
+  width: 17px;
+  height: 17px;
+}
+
+.atlas-node[data-density="compact"] .atlas-node-indicator-pulse {
+  width: 11px;
+  height: 11px;
+}
+
+/* At compact scale the relations and the footer give way to the one thing that
+   matters: the status indicator, the title, and the signal. */
+.atlas-node[data-density="compact"] .atlas-node-relations,
+.atlas-node[data-density="compact"] .atlas-node-footer {
+  display: none;
+}
+
 .atlas-node[data-density="compact"] .atlas-node-title {
   font-size: 19px;
   line-height: 1.25;
   -webkit-line-clamp: 1;
 }
 
-.atlas-node[data-density="compact"] .atlas-node-descendants {
-  height: 24px;
-  padding: 0 8px;
-  font-size: 13px;
-}
-
-.atlas-node[data-density="compact"] .atlas-node-signal {
-  margin-top: 6px;
-  gap: 3px;
+.atlas-node[data-density="compact"] .atlas-node-signal-row {
+  margin-top: 8px;
 }
 
 .atlas-node[data-density="compact"] .atlas-node-signal-text {
   font-size: 14px;
-  line-height: 1.3;
 }
 
-.atlas-node[data-density="compact"] .status-badge {
-  height: 25px;
-  padding: 0 9px;
+.atlas-node[data-density="compact"] .atlas-node-steps {
+  width: 104px;
+  height: 8px;
+}
+
+.atlas-node[data-density="compact"] .atlas-node-held-pill {
+  height: 26px;
+  padding: 0 9px 0 7px;
+}
+
+.atlas-node[data-density="compact"] .atlas-node-held-pill .atlas-node-signal-text,
+.atlas-node[data-density="compact"] .atlas-node-signal-row[data-tone="finished"] .atlas-node-signal-text,
+.atlas-node[data-density="compact"] .atlas-node-signal-row[data-tone="cancel"] .atlas-node-signal-text {
   font-size: 13px;
-  gap: 5px;
 }
 
-.atlas-node[data-density="compact"] .status-glyph {
-  font-size: 11px;
-}
+/* Reduced motion: no pulse anywhere, and the decorative open affordance never
+   appears on hover. */
+@media (prefers-reduced-motion: reduce) {
+  .atlas-node-indicator-pulse {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
 
-.atlas-node[data-density="compact"] .atlas-node-meta {
-  font-size: 12px;
+  .atlas-node-step[data-state="next"] {
+    animation: none;
+    opacity: 0.7;
+  }
+
+  .atlas-node-arrow {
+    display: none;
+  }
 }

@@ -1,93 +1,56 @@
 /* ===================================================================== */
-/* 12. Workers & Pairing Drawer                                          */
+/* 12. Workers & Pairing — centered master–detail overlay                */
 /* ===================================================================== */
 
-.workers-drawer-backdrop {
+.workers-backdrop {
   position: fixed;
-  /* Same frame as the Inspector's scrim: the app bar and the status bar stay
-     live chrome, so the two overlays do not dim different regions. */
-  inset: var(--app-bar-height) 0 var(--status-bar-height) 0;
+  inset: 0;
   z-index: var(--z-overlay);
-  display: flex;
-  justify-content: flex-end;
+  display: grid;
+  place-items: center;
+  padding: 16px;
   background: var(--bg-overlay);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   animation: fade-in var(--duration-fast) var(--ease-out);
 }
 
-.workers-drawer-panel {
+.workers-panel {
   display: flex;
   flex-direction: column;
-  width: min(640px, 94vw);
-  height: 100%;
-  min-height: 0;
-  border-left: 1px solid var(--border-default);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-overlay);
-  animation: drawer-enter var(--duration-base) var(--ease-drawer);
-}
-
-.workers-drawer-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-  padding: 12px 16px 12px 20px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-}
-
-.workers-drawer-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.workers-drawer-title {
-  color: var(--text-primary);
-  font-size: 14.5px;
-  font-weight: 650;
-  letter-spacing: -0.012em;
-  line-height: 1.25;
-}
-
-.workers-drawer-body {
-  flex: 1 1 auto;
+  width: min(860px, 94vw);
+  height: min(660px, 86vh);
   min-height: 0;
   overflow: hidden;
+  border: 1px solid var(--border-default);
+  border-radius: 16px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text-primary);
+  animation: workers-panel-enter 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.workers-drawer-body .workers-view {
-  height: 100%;
-  overflow: auto;
+@keyframes workers-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
-.workers-drawer-body .workers-scroll {
-  max-width: none;
-  padding: 0 20px 24px;
-  gap: 0;
+@media (prefers-reduced-motion: reduce) {
+  .workers-backdrop,
+  .workers-panel {
+    animation: none;
+  }
 }
 
-.workers-drawer-panel[data-docked="true"] {
-  flex: 0 0 min(536px, 46vw);
-  width: min(536px, 46vw);
-  min-width: 0;
-  box-shadow: none;
-  animation: none;
-}
-.workers-drawer-panel { color: var(--text-primary); }
-.worker-fleet-counts { list-style: none; margin: 0; padding: 0; }
-.worker-fleet-counts, .worker-pair-trigger { display: flex; align-items: center; gap: 5px; }
-.worker-fleet-counts { flex-wrap: wrap; gap: 2px 8px; color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
-.worker-fleet-counts [data-tone="online"] { color: var(--status-online-fg); }
-.worker-fleet-counts [data-tone="revoked"] { color: var(--status-revoked-fg); }
-.worker-fleet-counts [data-tone="pending"] { color: var(--status-pending-fg); }
-.worker-refresh[aria-busy="true"] { opacity: .6; }
-.workers-toolbar { padding: 12px 0; border-bottom: 1px solid var(--border-subtle); }
-
+/* Pairing dialog: a native modal inside the overlay. */
 .worker-pair-dialog { margin: auto; padding: 0; width: min(420px, 90vw); max-height: 85vh; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-surface); color: var(--text-primary); }
-.worker-pair-dialog::backdrop { background: rgba(7, 10, 15, .60); }
+.worker-pair-dialog::backdrop { background: var(--bg-overlay); }
 .worker-pair-dialog .pairing-card { position: relative; border: 0; margin: 0; padding: 22px; border-radius: 0; background: transparent; }
 .worker-pair-dialog .pairing-controls { grid-template-columns: 1fr; gap: 14px; }
 .worker-pair-dialog .pairing-action { justify-content: flex-end; }

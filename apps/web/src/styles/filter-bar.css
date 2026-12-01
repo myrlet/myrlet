@@ -5,11 +5,17 @@
 .filter-bar {
   display: flex;
   align-items: center;
+  /* A narrow stage wraps the bar instead of truncating a control: the search
+     field and the pills keep usable widths, and the toolbar below never
+     overlaps the List headers. */
+  flex-wrap: wrap;
+  row-gap: 6px;
   gap: 8px;
   flex: none;
   min-width: 0;
-  height: 44px;
-  padding: 0 12px;
+  min-height: var(--filter-bar-height, 44px);
+  height: auto;
+  padding: 5px 12px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
 }
@@ -23,8 +29,12 @@
 }
 
 .filter-bar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 6px;
   flex: 1 1 auto;
-  overflow: hidden;
+  min-width: 0;
 }
 
 .filter-bar-right {
@@ -211,8 +221,10 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: 0 1 220px;
-  min-width: 120px;
+  flex: 1 1 200px;
+  /* Never collapse into a sliver: the placeholder must stay readable. */
+  min-width: 168px;
+  max-width: 320px;
   height: 26px;
   padding: 0 8px;
   border: 1px solid var(--border-default);
@@ -314,7 +326,7 @@
   gap: 10px;
   flex: none;
   min-width: 0;
-  height: 38px;
+  height: var(--atlas-toolbar-height, 38px);
   padding: 0 14px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-canvas);

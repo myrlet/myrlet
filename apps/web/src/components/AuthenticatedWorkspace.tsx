@@ -83,7 +83,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [atlasMeta, setAtlasMeta] = useState<AtlasBoardMeta>(INITIAL_ATLAS_META);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [dockWorkers, setDockWorkers] = useState(false);
+  /* The Workers surface is an overlay at every width: it must never squeeze
+     the Board or List it is inspecting. */
+  const dockWorkers = false;
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const atlasRef = useRef<TaskGraphControls | null>(null);
@@ -155,26 +157,42 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   /* ------------------------------ Selection ---------------------------- */
 
-  /** Selecting a Task always reveals its detail in the Inspector. */
-  const selectTaskAndReveal = useCallback(
+  /**
+   * Selecting a Task reveals its detail in the Inspector and never moves the
+   * category scope: an operator browsing `All Tasks` keeps that context.
+   */
+  const revealTask = useCallback(
     (taskId: string) => {
-      const category = effectiveCategoryByTaskId.get(taskId);
-      if (category !== undefined && category !== currentCategory) {
-        changeCategory(category);
-      }
-      if (dockWorkers) setWorkersOpen(false);
       inspector.reveal();
       void hub.selectTask(taskId);
     },
-    [currentCategory, dockWorkers, effectiveCategoryByTaskId, hub.selectTask, inspector.reveal, changeCategory],
+    [hub.selectTask, inspector.reveal],
+  );
+
+  /**
+   * A jump from outside the current scope (⌘K, a Worker slot, a related Task)
+   * has to widen the scope first, or the Task would open hidden. In `All Tasks`
+   * that is already true, so nothing changes.
+   */
+  const jumpToTask = useCallback(
+    (taskId: string) => {
+      const category = effectiveCategoryByTaskId.get(taskId);
+      if (category !== undefined && currentCategory !== ALL_TASKS && category !== currentCategory) {
+        changeCategory(category);
+      }
+      if (focusWorkerId !== null) setFocusWorkerId(null);
+      if (dockWorkers) setWorkersOpen(false);
+      revealTask(taskId);
+    },
+    [currentCategory, dockWorkers, effectiveCategoryByTaskId, focusWorkerId, changeCategory, revealTask],
   );
 
   const selectWorkerTask = useCallback(
     (taskId: string) => {
       setWorkersOpen(false);
-      selectTaskAndReveal(taskId);
+      jumpToTask(taskId);
     },
-    [selectTaskAndReveal],
+    [jumpToTask],
   );
 
   /** Clearing the selection retracts the Inspector, restoring full-bleed canvas. */
@@ -227,19 +245,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     settingsError,
   } = useWorkerCommandNotices(hub, notify);
 
-  /* ---------------------------- Responsiveness ------------------------- */
-
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") {
-      return;
-    }
-    const desktop = window.matchMedia("(min-width: 1025px)");
-    const syncDock = (): void => setDockWorkers(desktop.matches);
-    syncDock();
-    desktop.addEventListener("change", syncDock);
-    return () => desktop.removeEventListener("change", syncDock);
-  }, []);
-
   /* ------------------------------ Keyboard ----------------------------- */
 
   const moveSelection = useCallback(
@@ -256,10 +261,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           : Math.min(rows.length - 1, Math.max(0, currentIndex + direction));
       const row = rows[nextIndex];
       if (row !== undefined && row.id !== hub.selectedTaskId) {
-        selectTaskAndReveal(row.id);
+        revealTask(row.id);
       }
     },
-    [rows, hub.selectedTaskId, selectTaskAndReveal],
+    [rows, hub.selectedTaskId, revealTask],
   );
 
   const togglePalette = useCallback(() => setPaletteOpen((current) => !current), []);
@@ -336,6 +341,15 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     [focusFilteredTasks, focusWorkerId],
   );
   const focusWorkerLabel = focusWorker?.name?.trim() || focusWorkerId;
+  /* A Worker's display name wherever a Task fact names it; the raw id stays in
+     the tooltip so it is always recoverable. */
+  const workerLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const worker of workers) {
+      labels.set(worker.workerId, worker.name?.trim() || worker.workerId);
+    }
+    return labels;
+  }, [workers]);
   const displayedTasks = useMemo(
     () =>
       focusWorkerId === null
@@ -464,7 +478,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               onFit={fitBoard}
               onArrange={() => atlasRef.current?.arrange()}
               onRestore={() => atlasRef.current?.restore()}
-              onSelectTask={selectTaskAndReveal}
+              onSelectTask={revealTask}
               onClearSelection={clearSelection}
               onClearFilter={clearFilter}
               onBoardMetaChange={setAtlasMeta}
@@ -488,7 +502,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               sort={sort}
               onSort={sortByColumn}
               showCategory={currentCategory === null || currentCategory === ""}
-              onSelectTask={selectTaskAndReveal}
+              onSelectTask={revealTask}
               onToggleExpand={toggleExpand}
               onToggleExpandAll={toggleExpandAll}
               onToggleInspector={toggleInspector}
@@ -508,7 +522,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           error={hub.detailError}
           tasks={scopedTasks}
           workers={workers}
-          onSelectTask={selectTaskAndReveal}
+          onSelectTask={jumpToTask}
           onClearSelection={clearSelection}
           onCopyText={copyText}
           onRetrySelected={() => {
@@ -518,6 +532,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           onOpenWorkers={openWorkers}
           clientRef={hub.clientRef}
           activityHint={hub.activityHint}
+          workerLabels={workerLabels}
+          onOpenWorker={(workerId) => {
+            setFocusWorkerId(workerId);
+            setWorkersOpen(true);
+          }}
         />}
       </div>
 
@@ -534,6 +553,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             ? null
             : `Worker ${focusWorker?.name?.trim() || focusWorkerId}`
         }
+        queryActive={query.trim() !== ""}
         relationCount={relationCount}
         zoomPercent={boardMode ? atlasMeta.zoomPercent : null}
         onZoomIn={() => atlasRef.current?.zoomIn()}
@@ -562,7 +582,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         selectedTask={hub.selectedTask}
         theme={theme}
         onClose={() => setPaletteOpen(false)}
-        onSelectTask={selectTaskAndReveal}
+        onSelectTask={jumpToTask}
         onSelectMode={setMode}
         onSelectCategory={changeCategory}
         onOpenWorkers={openWorkers}

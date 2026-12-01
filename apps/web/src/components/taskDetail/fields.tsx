@@ -1,5 +1,5 @@
 /**
- * Small factual value cells shared by the Overview and Claim & Run views.
+ * Small factual value cells used by the Overview metadata grid.
  *
  * Each one states a Hub fact or an explicit empty value; none of them guesses,
  * rounds, or derives a verdict.
@@ -29,10 +29,22 @@ export function IdValue({ id, empty = "—" }: { id: string | null; empty?: stri
   return <span className="detail-value mono">{id}</span>;
 }
 
-export function MetaCell({ label, children }: { label: string; children: ReactNode }) {
+export function MetaCell({
+  label,
+  icon,
+  children,
+}: {
+  label: string;
+  /** A decorative 12px glyph beside the label; the label still carries the meaning. */
+  icon?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div className="meta-cell">
-      <span className="meta-label">{label}</span>
+      <span className="meta-label">
+        {icon}
+        {label}
+      </span>
       <span className="meta-value">{children}</span>
     </div>
   );

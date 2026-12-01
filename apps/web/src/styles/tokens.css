@@ -47,6 +47,10 @@
 
   /* Layout ------------------------------------------------------------ */
   --view-header-height: 52px;
+  /* The unified filter bar and the Board toolbar stack under the app bar; the
+     floating Inspector starts below both so it never covers a filter control. */
+  --filter-bar-height: 44px;
+  --atlas-toolbar-height: 38px;
   --header-height: 52px;
   --status-bar-height: 26px;
   --row-height: 38px;

@@ -392,7 +392,7 @@ export function FilterBar(props: FilterBarProps) {
           <Search size={12} aria-hidden="true" />
           <input
             ref={searchRef}
-            type="search"
+            type="text"
             className="filter-search-input"
             placeholder="Search tasks…"
             aria-label="Search tasks"

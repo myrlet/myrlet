@@ -5,7 +5,7 @@
 
 import "@testing-library/jest-dom/vitest";
 
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { stubColorScheme } from "../support/appearance";
@@ -14,6 +14,7 @@ import {
   boardFloatingBar,
   connectWorkspace,
   installWorkspaceHub,
+  openList,
   resetWorkspaceTest,
 } from "../support/workspace";
 
@@ -29,6 +30,32 @@ describe("Workspace shortcuts", () => {
     fireEvent.click(document.querySelector('.atlas-node[data-task-id="t4"]') as HTMLElement);
     expect(fireEvent.keyDown(document, { key: "F", shiftKey: true })).toBe(false);
     await screen.findByText("Work on Publish.");
+  });
+
+  it("moves the List selection with the arrow keys and keeps the scope", async () => {
+    await connectWorkspace();
+    fireEvent.click(screen.getByRole("button", { name: /^all\b/i }));
+    openList();
+    const rows = await screen.findAllByRole("row");
+    // Row 0 is the sticky column header.
+    const first = rows[1];
+    first.focus();
+    fireEvent.keyDown(document, { key: "ArrowDown" });
+    await waitFor(() => {
+      expect(document.querySelector('.list-row[aria-selected="true"]')).not.toBeNull();
+    });
+    const selectedOnce = document
+      .querySelector('.list-row[aria-selected="true"]')
+      ?.getAttribute("data-task-id");
+    fireEvent.keyDown(document, { key: "ArrowDown" });
+    await waitFor(() => {
+      const next = document
+        .querySelector('.list-row[aria-selected="true"]')
+        ?.getAttribute("data-task-id");
+      expect(next).not.toBe(selectedOnce);
+    });
+    // Keyboard movement opens the Inspector and never changes the category.
+    expect(document.querySelector(".detail-pane")).not.toBeNull();
   });
 
   it("only resets Board zoom when the workspace owns the shortcut", async () => {

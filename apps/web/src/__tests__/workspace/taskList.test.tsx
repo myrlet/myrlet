@@ -152,6 +152,25 @@ describe("List and status filtering", () => {
     expect(document.querySelector('.list-row[data-task-id="t2"]')).not.toBeNull();
   });
 
+  it("syncs the footer total for a pure inline search, and offers one clear control", async () => {
+    await connectWorkspace();
+    fireEvent.click(screen.getByRole("button", { name: /^all\b/i }));
+    openList();
+
+    const search = screen.getByRole("textbox", { name: /search tasks/i });
+    expect(search).toHaveAttribute("type", "text");
+    fireEvent.change(search, { target: { value: "Run tests" } });
+
+    const statusBar = document.querySelector(".status-bar") as HTMLElement;
+    await waitFor(() => {
+      expect(statusBar.textContent ?? "").toMatch(/1 \/ \d+ tasks/);
+    });
+    // Our own single clear control, never a native search cancel button.
+    expect(
+      within(document.querySelector(".filter-search") as HTMLElement).getAllByRole("button"),
+    ).toHaveLength(1);
+  });
+
   it("clears the active status filter before closing an open Inspector", async () => {
     await connectWorkspace();
     openList();

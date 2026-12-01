@@ -1,6 +1,7 @@
 /**
- * Workers drawer: opened from the App Bar and from the Command Palette, laid
- * over the still-mounted workspace, with the flat reported inventory.
+ * Workers overlay: opened from the App Bar and from the Command Palette, laid
+ * over the still-mounted workspace, with the flat reported inventory in the
+ * master–detail layout.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -20,7 +21,7 @@ beforeEach(installWorkspaceHub);
 afterEach(resetWorkspaceTest);
 
 describe("Workers drawer", () => {
-  it("opens the Workers drawer over the List with the flat reported inventory", async () => {
+  it("opens the Workers overlay over the List with the flat reported inventory", async () => {
     await connectWorkspace();
     openList();
 
@@ -31,24 +32,24 @@ describe("Workers drawer", () => {
     );
 
     const drawer = await screen.findByRole("dialog", { name: /workers and pairing/i });
-    expect(drawer).toHaveClass("workers-drawer-panel");
-    expect(within(drawer).getByText(/^1 Online$/)).toBeInTheDocument();
+    expect(drawer).toHaveClass("workers-panel");
+    expect(drawer.parentElement).toHaveClass("workers-backdrop");
+    // The telemetry header states the fleet facts in one pill.
+    expect(within(drawer).getByLabelText("Worker telemetry")).toHaveTextContent(/Online/);
 
-    // The workspace stays mounted underneath: this is a drawer, not a page.
+    // The workspace stays mounted underneath: this is an overlay, not a page.
     expect(document.querySelector('.view-body[data-view="list"]')).not.toBeNull();
 
-    const card = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
-    expect(card).not.toBeNull();
-    // The flat inventory is copied from the Snapshot: Slots, capabilities, and kinds.
-    expect(card?.querySelector('[data-inventory="slots"]')?.textContent).toMatch(
-      /2 · slot-1…slot-2/,
-    );
-    expect(card?.textContent ?? "").toMatch(/docker/);
-    expect(card?.textContent ?? "").toMatch(/Claude Code/);
+    const row = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
+    expect(row).not.toBeNull();
+    // The detail canvas copies the flat inventory from the Snapshot.
+    const detail = within(drawer).getByRole("article", { name: /details$/i });
+    expect(detail.textContent ?? "").toMatch(/docker/);
+    expect(detail.textContent ?? "").toMatch(/Claude Code/);
     // No advisory capacity, configuration revision, or Delivery epoch survives.
-    expect(card?.textContent ?? "").not.toMatch(/advisory/i);
-    expect(card?.textContent ?? "").not.toMatch(/epoch/i);
-    expect(card?.textContent ?? "").not.toMatch(/revision/i);
+    expect(drawer.textContent ?? "").not.toMatch(/advisory/i);
+    expect(drawer.textContent ?? "").not.toMatch(/epoch/i);
+    expect(drawer.textContent ?? "").not.toMatch(/revision/i);
 
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => {
@@ -56,7 +57,7 @@ describe("Workers drawer", () => {
     });
   });
 
-  it("opens the Workers drawer from the Command Palette action", async () => {
+  it("opens the Workers overlay from the Command Palette action", async () => {
     await connectWorkspace();
 
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });

@@ -1,8 +1,9 @@
 /**
- * Task Detail's Activity wiring: the tab reads when it opens, re-reads the
- * loaded range when a hint for this Task arrives (including an item corrected
- * at the same `seq` with no count change), keeps the expanded row open, and
- * surfaces a failed read with a Retry that repeats the read instead of a write.
+ * Task Detail's Activity wiring: the tab reads when it opens (and in workbench
+ * mode, where both columns mount at once), re-reads the loaded range when a
+ * hint for this Task arrives (including an item corrected at the same `seq`
+ * with no count change), keeps the expanded row open, and surfaces a failed
+ * read with a Retry that repeats the read instead of a write.
  *
  * The panel is rendered on its own with a real `HubClient`; only its two read
  * calls are stubbed, so the assertions are about the Activity path, not the
@@ -189,7 +190,12 @@ async function openPanel(
   }
   const clientRef = { current: client as HubClient | null };
   const merged = props(task, { clientRef, ...options.overrides });
-  const rendered = render(<TaskDetailPanel {...merged} />);
+  // Workbench mode starts its Activity read on mount, so the first render is
+  // flushed inside act like every later flush.
+  let rendered!: ReturnType<typeof render>;
+  await act(async () => {
+    rendered = render(<TaskDetailPanel {...merged} />);
+  });
   /** Re-render, flushing the Activity read a new hint starts. */
   const rerenderWith = async (
     overrides: Partial<TaskDetailPanelProps> = {},
@@ -198,9 +204,12 @@ async function openPanel(
       rendered.rerender(<TaskDetailPanel {...props(task, { clientRef, ...overrides })} />);
     });
   };
-  await act(async () => {
-    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
-  });
+  // Workbench mode mounts both columns at once; otherwise the tab opens it.
+  if (options.overrides?.expanded !== true) {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("tab", { name: /^activity/i }));
+    });
+  }
   return { ...rendered, rerenderWith, client, clientRef, getActivity, task };
 }
 
@@ -278,6 +287,25 @@ describe("TaskDetailPanel Activity wiring", () => {
       ),
     );
     expect(screen.getByRole("list", { name: /activity timeline/i }).scrollTop).toBe(120);
+  });
+
+  it("reads Activity without a tab when the workbench renders both columns", async () => {
+    const { rerenderWith } = await openPanel(record(), {
+      pages: [[completedTool]],
+      overrides: { expanded: true, onToggleExpanded: noop },
+    });
+
+    // The tab bar is gone, but the Activity column read its first page.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /bash/i })).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("tablist")).toBeNull();
+
+    // Leaving workbench mode falls back to the Overview tab; Activity is not
+    // read again until its tab is opened.
+    await rerenderWith({ expanded: false });
+    await act(async () => {});
+    expect(screen.getByRole("tablist")).toBeInTheDocument();
   });
 
   it("surfaces a failed read and Retries the read, never a Task command", async () => {

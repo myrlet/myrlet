@@ -56,12 +56,14 @@ describe("Workspace Inspector", () => {
     const handle = screen.getByRole("separator", { name: /resize inspector/i });
     const pointer = (type: string, clientX: number) =>
       new MouseEvent(type, { bubbles: true, clientX });
+    const start = Number(handle.getAttribute("aria-valuenow"));
     fireEvent(handle, pointer("pointerdown", 800));
     fireEvent(window, pointer("pointermove", 760));
-    expect(handle).toHaveAttribute("aria-valuenow", "454");
+    // A 40px leftward drag widens the peek panel by 40px.
+    expect(handle).toHaveAttribute("aria-valuenow", String(start + 40));
     fireEvent(window, pointer("pointercancel", 760));
     fireEvent(window, pointer("pointermove", 720));
-    expect(handle).toHaveAttribute("aria-valuenow", "454");
+    expect(handle).toHaveAttribute("aria-valuenow", String(start + 40));
   });
 
   it("uses one sibling scrim, inert background, and focus return for both Inspector modes", async () => {

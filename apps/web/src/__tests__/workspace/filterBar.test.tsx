@@ -91,13 +91,13 @@ describe("FilterBar", () => {
 
   it("reports inline query edits and Escape clears them", () => {
     const handlers = mount();
-    const input = screen.getByRole("searchbox", { name: /search tasks/i });
+    const input = screen.getByRole("textbox", { name: /search tasks/i });
     fireEvent.change(input, { target: { value: "build" } });
     expect(handlers.onChangeQuery).toHaveBeenCalledWith("build");
 
     const withQuery = mount({ query: "build" });
     expect(withQuery.onChangeQuery).not.toHaveBeenCalled();
-    const activeInput = screen.getAllByRole("searchbox", { name: /search tasks/i })[1];
+    const activeInput = screen.getAllByRole("textbox", { name: /search tasks/i })[1];
     fireEvent.keyDown(activeInput, { key: "Escape" });
     expect(withQuery.onChangeQuery).toHaveBeenCalledWith("");
   });

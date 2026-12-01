@@ -1,10 +1,14 @@
 /**
  * Inspector lifecycle for the Work Atlas workspace.
  *
- * Owns whether the right Inspector is open, its desktop width, and the narrow
- * sheet behavior: a sibling scrim, an inert background, and returning focus to
- * the element that opened the sheet. Pointer and keyboard resizing live here
- * too, including cleanup when a drag is cancelled or the workspace unmounts.
+ * Owns whether the Inspector is open, its peek width, its expanded workbench
+ * mode, and the narrow-sheet behaviour (sibling scrim, inert background, focus
+ * return). Pointer and keyboard resizing live here too, including cleanup when
+ * a drag is cancelled or the workspace unmounts.
+ *
+ * The panel is an overlay at every width: it never squeezes the Board or List
+ * it is inspecting, and it sits below the unified filter bar so the filter
+ * controls stay clickable.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -14,9 +18,9 @@ import type {
   RefObject,
 } from "react";
 
-export const INSPECTOR_MIN_WIDTH = 320;
-export const INSPECTOR_MAX_WIDTH = 540;
-const DEFAULT_INSPECTOR_WIDTH = 414;
+export const INSPECTOR_MIN_WIDTH = 380;
+export const INSPECTOR_MAX_WIDTH = 680;
+const DEFAULT_INSPECTOR_WIDTH = 460;
 
 interface UseInspectorPanelOptions {
   /** The workspace body that goes inert behind the narrow sheet. */
@@ -27,13 +31,28 @@ export function useInspectorPanel({ backgroundRef }: UseInspectorPanelOptions) {
   const [open, setOpen] = useState(false);
   const [width, setWidth] = useState(DEFAULT_INSPECTOR_WIDTH);
   const [narrow, setNarrow] = useState(false);
+  /** Workbench mode: a centered dual-column modal instead of the peek drawer. */
+  const [expanded, setExpanded] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const stopResizeRef = useRef<(() => void) | null>(null);
 
   const reveal = useCallback(() => setOpen(true), []);
-  const close = useCallback(() => setOpen(false), []);
-  const toggle = useCallback(() => setOpen((current) => !current), []);
+  const close = useCallback(() => {
+    setExpanded(false);
+    setOpen(false);
+  }, []);
+  const toggle = useCallback(() => {
+    setOpen((current) => {
+      if (current) {
+        setExpanded(false);
+      }
+      return !current;
+    });
+  }, []);
+  const expand = useCallback(() => setExpanded(true), []);
+  const collapse = useCallback(() => setExpanded(false), []);
+  const toggleExpanded = useCallback(() => setExpanded((current) => !current), []);
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") {
@@ -51,7 +70,7 @@ export function useInspectorPanel({ backgroundRef }: UseInspectorPanelOptions) {
     if (!background) {
       return;
     }
-    if (narrow && open) {
+    if (narrow && open && !expanded) {
       // Record the real opener (row, Board card, toolbar button) once, before
       // the background goes inert and focus moves into the sheet.
       if (returnFocusRef.current === null) {
@@ -79,7 +98,7 @@ export function useInspectorPanel({ backgroundRef }: UseInspectorPanelOptions) {
     if (target?.isConnected) {
       target.focus();
     }
-  }, [backgroundRef, narrow, open]);
+  }, [backgroundRef, expanded, narrow, open]);
 
   const endResize = useCallback(() => {
     stopResizeRef.current?.();
@@ -135,10 +154,14 @@ export function useInspectorPanel({ backgroundRef }: UseInspectorPanelOptions) {
   return {
     open,
     width,
+    expanded,
     panelRef,
     reveal,
     close,
     toggle,
+    expand,
+    collapse,
+    toggleExpanded,
     beginResize,
     resizeKeyDown,
   };

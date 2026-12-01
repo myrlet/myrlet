@@ -1,14 +1,16 @@
 /**
  * Task Detail headers: the pending header (Snapshot facts only, while the full
- * read loads or after it failed) and the loaded header with the ancestry
- * breadcrumb.
+ * read loads or after it failed) and the loaded header.
  *
- * Neither header decides anything about the Task; they only present the facts
- * the panel was handed.
+ * The loaded header is one sticky block of three rows: the ancestry breadcrumb
+ * with the copyable Task ID and the view controls, the two-line title, and the
+ * status plus the state-driven CLI command chips. Neither header decides
+ * anything about the Task; they only present the facts the panel was handed,
+ * and every chip only copies text — the Web UI never writes.
  */
 
-import { useMemo } from "react";
-import { Copy, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Braces, Check, Copy, Maximize2, Minimize2, X } from "lucide-react";
 
 import type { TaskRecord, TaskTreeResponse, TaskStatus } from "../../api/types";
 import { TaskStatusBadge } from "../StatusBadge";
@@ -18,6 +20,9 @@ import { buildAncestry } from "./projections";
 function middleTruncateId(id: string): string {
   return id.length > 18 ? `${id.slice(0, 10)}…${id.slice(-4)}` : id;
 }
+
+/** How long the copied chip shows its confirmation check. */
+const COPY_CONFIRM_MS = 1_500;
 
 function CloseButton({ onClose }: { onClose: () => void }) {
   return (
@@ -29,6 +34,52 @@ function CloseButton({ onClose }: { onClose: () => void }) {
       title="Close task detail"
     >
       <X size={15} aria-hidden="true" />
+    </button>
+  );
+}
+
+/** The Task ID, clickable to copy, with the icon morphing into a check. */
+function CopyIdChip({ taskId, copyId }: { taskId: string; copyId: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    },
+    [],
+  );
+
+  const copy = useCallback(() => {
+    copyId();
+    setCopied(true);
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setCopied(false);
+    }, COPY_CONFIRM_MS);
+  }, [copyId]);
+
+  return (
+    <button
+      type="button"
+      className="detail-id-chip"
+      data-copied={copied ? "true" : undefined}
+      onClick={copy}
+      aria-label="Copy Task ID"
+      title={copied ? "Copied" : `Copy Task ID ${taskId}`}
+    >
+      <span className="mono detail-id-chip-text">{middleTruncateId(taskId)}</span>
+      <span className="detail-id-chip-icon" aria-hidden="true">
+        {copied ? <Check size={12} strokeWidth={2} /> : <Copy size={12} strokeWidth={1.75} />}
+      </span>
+      <span className="visually-hidden" role="status">
+        {copied ? "Task ID copied" : ""}
+      </span>
     </button>
   );
 }
@@ -104,8 +155,8 @@ export function PendingDetailHeader({
         <nav className="detail-breadcrumb" aria-label="Task ancestry">
           <span className="detail-breadcrumb-current">Task</span>
         </nav>
-        <h2 className="detail-title">{title}</h2>
-        <div className="detail-subtitle" style={{ flexWrap: "nowrap" }}>
+        <h2 className="detail-title detail-title-clamp">{title}</h2>
+        <div className="detail-subtitle">
           {status === null ? null : <TaskStatusBadge status={status} />}
           <span className="detail-id-short mono" title={taskId}>
             {middleTruncateId(taskId)}
@@ -130,6 +181,12 @@ export interface LoadedDetailHeaderProps {
   readonly onCopyText: (label: string, text: string) => void;
   readonly onSelectTask: (id: string) => void;
   readonly onClose: () => void;
+  /** JSON mode replaces the body with the raw record; the toggle lives here. */
+  readonly jsonMode: boolean;
+  readonly onToggleJson: () => void;
+  /** Workbench mode renders both columns; the toggle lives here. */
+  readonly expanded: boolean;
+  readonly onToggleExpanded: () => void;
 }
 
 interface CliCommand {
@@ -190,7 +247,7 @@ function cliCommands(taskId: string, status: TaskStatus): CliCommand[] {
   }
 }
 
-/** State-driven read-only command row under the title; each button copies a CLI verb. */
+/** State-driven read-only command chips; each button copies a CLI verb. */
 function DetailActionBar({
   taskId,
   status,
@@ -211,12 +268,13 @@ function DetailActionBar({
         <button
           key={entry.key}
           type="button"
-          className="button button-sm button-ghost"
+          className="detail-cli-chip"
+          data-kind={entry.key}
           aria-label={entry.ariaLabel}
           title={entry.title}
           onClick={() => onCopyText("CLI command", entry.command)}
         >
-          <Copy size={11} aria-hidden="true" />
+          <Copy size={11} strokeWidth={1.75} aria-hidden="true" />
           <span>{entry.label}</span>
         </button>
       ))}
@@ -226,36 +284,64 @@ function DetailActionBar({
 
 /** Header for the authoritative Task record. */
 export function LoadedDetailHeader({
-  task, tree, loading, copyId, onCopyText, onSelectTask, onClose,
+  task,
+  tree,
+  loading,
+  copyId,
+  onCopyText,
+  onSelectTask,
+  onClose,
+  jsonMode,
+  onToggleJson,
+  expanded,
+  onToggleExpanded,
 }: LoadedDetailHeaderProps) {
   const ancestry = useMemo(() => buildAncestry(task, tree), [task, tree]);
   const { id: taskId, status } = task;
+  const ExpandIcon = expanded ? Minimize2 : Maximize2;
+
   return (
     <header className="detail-header">
       <div className="detail-heading">
-        <nav className="detail-breadcrumb" aria-label="Task ancestry">
-          <AncestryBreadcrumb ancestry={ancestry} onSelectTask={onSelectTask} />
-        </nav>
-        <h2 className="detail-title">{task.task.title}</h2>
-        <div className="detail-subtitle" style={{ flexWrap: "nowrap" }}>
-          <TaskStatusBadge status={status} />
-          <span className="detail-id-short mono" title={taskId}>
-            {middleTruncateId(taskId)}
-          </span>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={copyId}
-            aria-label="Copy Task ID"
-            title="Copy Task ID"
-          >
-            <Copy size={12} aria-hidden="true" />
-          </button>
+        <div className="detail-header-top">
+          <nav className="detail-breadcrumb" aria-label="Task ancestry">
+            <AncestryBreadcrumb ancestry={ancestry} onSelectTask={onSelectTask} />
+          </nav>
+          <CopyIdChip taskId={taskId} copyId={copyId} />
           {loading ? <span className="detail-refreshing">Refreshing…</span> : null}
+          <div className="detail-header-actions" role="group" aria-label="Task detail view">
+            <button
+              type="button"
+              className="icon-button"
+              data-active={jsonMode ? "true" : undefined}
+              aria-pressed={jsonMode}
+              onClick={onToggleJson}
+              aria-label={jsonMode ? "Hide Task JSON" : "Show Task JSON"}
+              title={jsonMode ? "Show the Task tabs" : "Show the raw Task JSON"}
+            >
+              <Braces size={15} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-pressed={expanded}
+              onClick={onToggleExpanded}
+              aria-label={expanded ? "Collapse task detail" : "Expand task detail"}
+              title={expanded ? "Collapse to the side panel" : "Expand into the workbench"}
+            >
+              <ExpandIcon size={15} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <CloseButton onClose={onClose} />
+          </div>
         </div>
-        <DetailActionBar taskId={taskId} status={status} onCopyText={onCopyText} />
+        <h2 className="detail-title detail-title-clamp" title={task.task.title}>
+          {task.task.title}
+        </h2>
+        <div className="detail-subtitle">
+          <TaskStatusBadge status={status} />
+          <DetailActionBar taskId={taskId} status={status} onCopyText={onCopyText} />
+        </div>
       </div>
-      <CloseButton onClose={onClose} />
     </header>
   );
 }

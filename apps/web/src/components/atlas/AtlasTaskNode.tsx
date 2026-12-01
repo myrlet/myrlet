@@ -1,27 +1,47 @@
 /**
- * One Board card: a fixed three-layer skeleton.
+ * One Board card: a fixed four-part rhythm at a fixed footprint.
  *
- * Every card states exactly three things, in the same places, so scanning the
+ * Every card states the same four things, in the same places, so scanning the
  * board never jumps:
  *
- * 1. identity — the Task title (at most two lines) and a compact descendant
- *    badge when the Task owns a subtree;
- * 2. one bounded line of the core signal for its state (a Harness Progress
- *    report and meter for a dispatched claim, the blocking count while held,
- *    the slot wait while queued, the final counts when handling ended, the
- *    cancellation answer plus counts when cancelled);
- * 3. the labelled status badge and the claim identity with the last Hub write.
+ * 1. micro-meta — exactly one semantic state indicator (a pulsing dot for
+ *    `dispatched`, an icon for the other four states), the compact relationship
+ *    chips (`⑂` subtree, `dep` dependencies), and the last Hub write;
+ * 2. title — at most two lines, full text in the tooltip;
+ * 3. one no-wrap signal row for the state: a segmented Progress bar plus its
+ *    reported counts for a dispatched claim, the blocking count while held, the
+ *    slot wait while queued, or the final counts and Task-local duration once
+ *    handling ended / was cancelled;
+ * 4. footer — the executor mark, the claim identity with its presence, and a
+ *    hover-revealed open affordance.
  *
  * The card never invents a count, an estimate, a cancel answer, or a Result.
- * Only an authoritative detail record for this card's own Task may confirm a
- * cancellation or a Result. The Harness kind itself belongs to the Inspector,
- * not the card. In dim mode the card stays in its layout position but renders
- * muted and never takes pointer events.
+ * `finished` means only "Handling ended": the icon is paired with the full
+ * wording in the accessible name, never a success verdict. Terminal cards
+ * recede (`data-terminal`) until hover, selection, or focus. In dim mode the
+ * card stays in its layout position but renders muted and never takes pointer
+ * events.
  */
+
+import {
+  AlertTriangle,
+  ArrowRight,
+  CircleCheck,
+  Clock,
+  GitBranch,
+  PauseCircle,
+  XCircle,
+} from "lucide-react";
 
 import { shortId } from "../../model/shortId";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
-import type { ProgressSummary, SnapshotTaskSummary, TaskRecord, WorkerRecord } from "../../api/types";
+import type {
+  ProgressSummary,
+  SnapshotTaskSummary,
+  TaskRecord,
+  TaskStatus,
+  WorkerRecord,
+} from "../../api/types";
 import {
   CANCEL_STATE_LABELS,
   TASK_STATUS_META,
@@ -32,8 +52,7 @@ import {
 } from "../../format";
 import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
 import type { AtlasDensity } from "./atlasViewport";
-import { ProgressMeter } from "../ProgressMeter";
-import { TaskStatusBadge } from "../StatusBadge";
+import { HarnessGlyph } from "../workers/WorkerInventory";
 
 interface AtlasTaskNodeProps {
   readonly task: SnapshotTaskSummary;
@@ -55,51 +74,77 @@ interface AtlasTaskNodeProps {
 
 const NODE_STYLE = { width: NODE_WIDTH, height: NODE_HEIGHT } as const;
 
-/** Which fact the one core-signal line states; drives tone styling only. */
-type SignalTone = "progress" | "missing" | "held" | "queued" | "finished" | "cancel" | "result";
+/** Which fact the one signal row states; drives tone styling only. */
+type SignalTone = "progress" | "missing" | "held" | "queued" | "finished" | "cancel";
 
 interface SignalFact {
   readonly text: string;
   /** Bounded accessible wording; never the whole report. */
   readonly ariaText: string;
   readonly tone: SignalTone;
-  /** Only a dispatched claim with a real report draws the supplemental meter. */
-  readonly meter: ProgressSummary | null;
+  /** Present only for a dispatched claim with a real report: drives the segments. */
+  readonly summary: ProgressSummary | null;
 }
 
-/** `resolved/total · pct% · estimate left`, exactly as the Harness reported it. */
+/** `resolved/total · estimate left`; an unreported estimate stays `—`. */
 function progressText(summary: ProgressSummary): string {
-  const parts = [formatProgressCounts(summary)];
-  if (summary.percentage !== null) {
-    parts.push(`${summary.percentage}%`);
-  }
-  if (summary.estimatedRemainingMs !== null) {
-    parts.push(`${formatEstimate(summary.estimatedRemainingMs)} left`);
-  }
-  return parts.join(" · ");
+  const estimate =
+    summary.estimatedRemainingMs === null
+      ? "—"
+      : `${formatEstimate(summary.estimatedRemainingMs)} left`;
+  return `${formatProgressCounts(summary)} · ${estimate}`;
 }
 
-function signalFact(
-  task: SnapshotTaskSummary,
-  taskDetail: TaskRecord | null | undefined,
-): SignalFact {
-  const detail = taskDetail && taskDetail.id === task.id ? taskDetail : null;
+/**
+ * Monospace outcome duration from the Task's own stamps. Same facts and unit
+ * rules as `formatDuration`, but seconds and minutes are zero-padded so the
+ * card's single outcome line stays aligned under `font-mono`.
+ */
+function formatOutcomeDuration(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.round(elapsedMs / 1_000));
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
+  }
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) {
+    return `${minutes}m ${pad(seconds)}s`;
+  }
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${pad(minutes % 60)}m`;
+}
 
+/**
+ * The Task's own elapsed time, from its creation to the terminal write. Both
+ * facts must exist; otherwise the duration is omitted entirely rather than
+ * invented. `finished` uses its own `finishedAtMs`; a cancellation has no such
+ * stamp, so its last Hub write (`updatedAtMs`, the cancellation) is the
+ * terminal fact.
+ */
+function taskDuration(task: SnapshotTaskSummary): string | null {
+  const endedAtMs = task.finishedAtMs ?? task.updatedAtMs;
+  if (!Number.isFinite(task.createdAtMs) || !Number.isFinite(endedAtMs)) {
+    return null;
+  }
+  return formatOutcomeDuration(endedAtMs - task.createdAtMs);
+}
+
+function signalFact(task: SnapshotTaskSummary, resultAvailable: boolean): SignalFact {
   switch (task.status) {
     case "held": {
       const blockedCount = task.blockedBy.length;
-      const label = TASK_STATUS_META.held.label;
       const text =
         blockedCount === 0
-          ? `${label} · ready to run`
-          : `${label} · waiting on ${formatCount(blockedCount)} ${
+          ? "Ready to run"
+          : `Waiting on ${formatCount(blockedCount)} ${
               blockedCount === 1 ? "task" : "tasks"
             }`;
-      return { text, ariaText: text, tone: "held", meter: null };
+      return { text, ariaText: text, tone: "held", summary: null };
     }
     case "queued": {
-      const text = `${TASK_STATUS_META.queued.label} · waiting for a slot`;
-      return { text, ariaText: text, tone: "queued", meter: null };
+      const text = "Waiting for eligible slot";
+      return { text, ariaText: text, tone: "queued", summary: null };
     }
     case "dispatched": {
       const summary = task.progressSummary;
@@ -108,7 +153,7 @@ function signalFact(
           text: "No progress reported",
           ariaText: "No progress reported",
           tone: "missing",
-          meter: null,
+          summary: null,
         };
       }
       const text = progressText(summary);
@@ -116,43 +161,125 @@ function signalFact(
         text,
         ariaText: `Progress reported ${text}`,
         tone: "progress",
-        meter: summary,
+        summary,
       };
     }
     case "finished": {
-      // A verified Result outranks a stale report, exactly as before.
-      if (
-        detail !== null &&
-        ((detail.resultMarkdown !== null && detail.resultMarkdown !== "") ||
-          detail.resultSha256 !== null ||
-          detail.resultRecordedAtMs !== null)
-      ) {
-        return { text: "Result available", ariaText: "Result available", tone: "result", meter: null };
-      }
       const summary = task.progressSummary;
-      if (summary !== null) {
-        const text =
-          summary.estimatedRemainingMs === null
-            ? `${formatProgressCounts(summary)} done`
-            : `${formatProgressCounts(summary)} done · ${formatEstimate(
-                summary.estimatedRemainingMs,
-              )}`;
-        return { text, ariaText: `Progress reported ${formatProgressCounts(summary)} done`, tone: "finished", meter: null };
+      /* A finished Task's duration exists only when Hub stamped it; never fall
+         back to another timestamp for it. A verified Result outranks the raw
+         counts, exactly as before. */
+      const duration =
+        task.finishedAtMs === null ? null : taskDuration(task);
+      if (resultAvailable) {
+        const text = `Result available${duration === null ? "" : ` · ${duration}`}`;
+        return { text, ariaText: text, tone: "finished", summary: null };
       }
-      return { text: "Handling ended", ariaText: "Handling ended", tone: "finished", meter: null };
+      if (summary === null) {
+        const text = `${TASK_STATUS_META.finished.label}${
+          duration === null ? "" : ` · ${duration}`
+        }`;
+        return {
+          text,
+          ariaText: text,
+          tone: "finished",
+          summary: null,
+        };
+      }
+      const text = `${formatProgressCounts(summary)} steps${
+        duration === null ? "" : ` · ${duration}`
+      }`;
+      return { text, ariaText: text, tone: "finished", summary: null };
     }
     case "cancelled": {
-      // Without a confirmed answer the status itself is still a fact; the
-      // counts come from the same summary the List shows, `—` when unreported.
-      const cancelState = detail?.cancelState ?? task.cancelState;
-      const label =
-        cancelState !== null && cancelState !== undefined
-          ? CANCEL_STATE_LABELS[cancelState]
-          : TASK_STATUS_META.cancelled.label;
-      const text = `${label} · ${formatProgressCounts(task.progressSummary)}`;
-      return { text, ariaText: text, tone: "cancel", meter: null };
+      const summary = task.progressSummary;
+      if (summary === null) {
+        return {
+          text: TASK_STATUS_META.cancelled.label,
+          ariaText: TASK_STATUS_META.cancelled.label,
+          tone: "cancel",
+          summary: null,
+        };
+      }
+      // The same counts the List shows; without a terminal timing fact the
+      // duration is omitted rather than invented.
+      const duration = taskDuration(task);
+      const text = `${TASK_STATUS_META.cancelled.label} at step ${formatProgressCounts(summary)}${
+        duration === null ? "" : ` · ${duration}`
+      }`;
+      return { text, ariaText: text, tone: "cancel", summary: null };
     }
   }
+}
+
+/** The single semantic indicator for this card's state. */
+function StatusIndicator({ status }: { readonly status: TaskStatus }) {
+  if (status === "dispatched") {
+    return (
+      <span className="atlas-node-indicator" data-status={status} aria-hidden="true">
+        <span className="atlas-node-indicator-pulse" />
+      </span>
+    );
+  }
+  const Icon =
+    status === "held"
+      ? PauseCircle
+      : status === "queued"
+        ? Clock
+        : status === "finished"
+          ? CircleCheck
+          : XCircle;
+  return (
+    <span className="atlas-node-indicator" data-status={status} aria-hidden="true">
+      <Icon size={13} strokeWidth={1.75} />
+    </span>
+  );
+}
+
+/**
+ * One pill per reported step: filled for resolved steps, a single pulsing
+ * "next" segment for a partial plan, and a muted track for the rest. An empty
+ * plan draws just the empty track. Segments carry no step identity.
+ */
+function StepSegments({ summary }: { readonly summary: ProgressSummary }) {
+  const total = Math.max(0, Math.floor(summary.totalSteps));
+  const resolved = Math.min(total, Math.max(0, Math.floor(summary.resolvedSteps)));
+  if (total === 0) {
+    return (
+      <span
+        className="atlas-node-steps"
+        data-empty="true"
+        role="progressbar"
+        aria-label="Progress"
+        aria-valuemin={0}
+        aria-valuemax={0}
+        aria-valuenow={0}
+        aria-valuetext="Empty plan"
+      />
+    );
+  }
+  const partial = resolved < total;
+  return (
+    <span
+      className="atlas-node-steps"
+      role="progressbar"
+      aria-label="Progress"
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={resolved}
+      aria-valuetext={`${resolved} of ${total} steps resolved`}
+    >
+      {Array.from({ length: total }, (_, index) => (
+        <span
+          key={index}
+          className="atlas-node-step"
+          data-state={
+            index < resolved ? "filled" : index === resolved && partial ? "next" : "pending"
+          }
+        />
+      ))}
+    </span>
+  );
 }
 
 export function AtlasTaskNode(props: AtlasTaskNodeProps) {
@@ -162,10 +289,19 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
   } = props;
   const online = isWorkerOnline(worker);
   const title = task.title || task.id;
-  const statusLabel = TASK_STATUS_META[task.status].label;
+  const meta = TASK_STATUS_META[task.status];
   const descendantCount = Math.max(0, task.subtree.total - 1);
+  const dependencyCount = task.dependencies.length;
   const detailForTask = taskDetail && taskDetail.id === task.id ? taskDetail : null;
-  const signal = signalFact(task, detailForTask);
+  /* Detail-only facts colour the visible outcome line while the card keeps its
+     prescribed rhythm: a verified Result, and the cancellation answer. */
+  const resultAvailable =
+    detailForTask !== null &&
+    ((detailForTask.resultMarkdown !== null && detailForTask.resultMarkdown !== "") ||
+      detailForTask.resultSha256 !== null ||
+      detailForTask.resultRecordedAtMs !== null);
+  const cancelState = detailForTask?.cancelState ?? task.cancelState;
+  const signal = signalFact(task, resultAvailable);
   const updatedText = formatRelativeTime(task.updatedAtMs);
   const workerName =
     task.claimedWorkerId === null
@@ -188,13 +324,25 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
   const metaTitle =
     workerTitle === "" ? `Updated ${updatedText}` : `${workerTitle} · updated ${updatedText}`;
 
-  const accessibleParts = [`${title} — ${statusLabel}`];
+  const accessibleParts = [`${title} — ${meta.label}`];
   if (descendantCount > 0) {
     accessibleParts.push(
       `${formatCount(descendantCount)} ${descendantCount === 1 ? "descendant" : "descendants"}`,
     );
   }
-  accessibleParts.push(signal.ariaText);
+  if (dependencyCount > 0) {
+    accessibleParts.push(
+      `${formatCount(dependencyCount)} ${
+        dependencyCount === 1 ? "dependency" : "dependencies"
+      }`,
+    );
+  }
+  if (signal.ariaText !== meta.label) {
+    accessibleParts.push(signal.ariaText);
+  }
+  if (task.status === "cancelled" && cancelState !== null) {
+    accessibleParts.push(CANCEL_STATE_LABELS[cancelState]);
+  }
   if (workerTitle !== "") {
     accessibleParts.push(workerTitle);
   }
@@ -206,6 +354,7 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
          can tab into and no press can select while the filter is active. */
       role="button" tabIndex={filteredOut ? -1 : 0} className="atlas-node" data-task-id={task.id}
       data-status={task.status}
+      data-terminal={meta.terminal ? "true" : undefined}
       data-selected={selected} data-hovered={hovered} data-dragging={dragging} data-density={density}
       data-dimmed={dimmed ? "true" : undefined}
       data-filtered={filteredOut ? "out" : undefined}
@@ -227,42 +376,73 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
         }
       }}
     >
-      {/* Layer 1 — identity: title plus the subtree badge. */}
-      <div className="atlas-node-head">
-        <div className="atlas-node-title" title={title}>{title}</div>
-        {descendantCount === 0 ? null : (
-          <span
-            className="atlas-node-descendants"
-            title={`${formatCount(descendantCount)} ${
-              descendantCount === 1 ? "descendant Task" : "descendant Tasks"
-            }`}
-          >
-            <span aria-hidden="true">⑂</span>
-            <span className="tabular">{formatCount(descendantCount)}</span>
+      {/* 1 — micro-meta: one state indicator, compact relations, last write. */}
+      <div className="atlas-node-meta-row">
+        <StatusIndicator status={task.status} />
+        <span className="atlas-node-relations">
+          {descendantCount === 0 ? null : (
+            <span
+              className="atlas-node-descendants"
+              title={`${formatCount(descendantCount)} ${
+                descendantCount === 1 ? "descendant Task" : "descendant Tasks"
+              }`}
+            >
+              <GitBranch size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span className="tabular">{formatCount(descendantCount)}</span>
+            </span>
+          )}
+          {dependencyCount === 0 ? null : (
+            <span
+              className="atlas-node-deps"
+              title={`${formatCount(dependencyCount)} sibling ${
+                dependencyCount === 1 ? "dependency" : "dependencies"
+              }`}
+            >
+              <span>dep</span>
+              <span className="tabular">{formatCount(dependencyCount)}</span>
+            </span>
+          )}
+          <span className="atlas-node-time tabular" title={`Updated ${updatedText}`}>
+            <span aria-hidden="true">·</span> {updatedText}
+          </span>
+        </span>
+      </div>
+
+      {/* 2 — identity: the Task title, clamped to two lines. */}
+      <div className="atlas-node-title" title={title}>{title}</div>
+
+      {/* 3 — exactly one no-wrap line of the signal for this state. */}
+      <div className="atlas-node-signal-row" data-tone={signal.tone}>
+        {signal.summary === null ? null : <StepSegments summary={signal.summary} />}
+        {signal.tone === "held" ? (
+          <span className="atlas-node-held-pill">
+            <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span className="atlas-node-signal-text">{signal.text}</span>
+          </span>
+        ) : (
+          <span className="atlas-node-signal-text">{signal.text}</span>
+        )}
+      </div>
+
+      {/* 4 — footer: the claim identity and a hover-revealed open affordance. */}
+      <div className="atlas-node-footer">
+        {claimedWorkerId === null ? null : (
+          <span className="atlas-node-claim" title={metaTitle}>
+            {task.executorKind === null ? null : (
+              <span className="atlas-node-executor" aria-hidden="true">
+                <HarnessGlyph kind={task.executorKind} />
+              </span>
+            )}
+            <span className="atlas-node-worker-name">{workerName}</span>
+            <span
+              className="connection-dot"
+              data-state={online ? "online" : "offline"}
+              aria-hidden="true"
+            />
           </span>
         )}
-      </div>
-
-      {/* Layer 2 — exactly one line of the core signal for this state. */}
-      <div className="atlas-node-signal" data-tone={signal.tone}>
-        {signal.meter === null ? null : (
-          <ProgressMeter summary={signal.meter} className="atlas-node-meter" />
-        )}
-        <span className="atlas-node-signal-text">{signal.text}</span>
-      </div>
-
-      {/* Layer 3 — honest status plus claim identity and the last Hub write. */}
-      <div className="atlas-node-status">
-        <TaskStatusBadge status={task.status} />
-        <span className="atlas-node-meta" title={metaTitle}>
-          {workerName === null ? null : (
-            <>
-              <span className="atlas-node-meta-bullet" aria-hidden="true">•</span>
-              <span className="atlas-node-meta-worker mono">{workerName}</span>
-              <span className="atlas-node-meta-sep" aria-hidden="true">·</span>
-            </>
-          )}
-          <span className="atlas-node-meta-time tabular">{updatedText}</span>
+        <span className="atlas-node-arrow" aria-hidden="true">
+          <ArrowRight size={14} strokeWidth={1.75} />
         </span>
       </div>
     </div>

@@ -1,25 +1,44 @@
-/* Workers & Pairing drawer layout keyed to the drawer's own width, not the
-   viewport: the drawer is at most 640px wide even on a desktop, so viewport
-   breakpoints cannot tell when its content runs out of room. */
+/* Workers overlay layout keyed to the panel's own width, not the viewport.
+   The panel is at most 860px wide; when it collapses, the master list moves
+   above the detail canvas instead of squeezing both columns. */
 
-.workers-drawer-body {
-  container: workers-drawer / inline-size;
+.workers-panel {
+  container: workers-panel / inline-size;
 }
 
-@container workers-drawer (max-width: 560px) {
-  .workers-drawer-body .workers-scroll {
-    padding: 0 16px 24px;
+@container workers-panel (max-width: 700px) {
+  .workers-master-detail {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 34%) minmax(0, 1fr);
   }
 
-  /* Status filter keeps every option visible; search takes its own line. */
-  .workers-toolbar {
+  .workers-master {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .workers-master-list {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  .workers-master-list > li {
+    flex: 0 0 220px;
+  }
+}
+
+@container workers-panel (max-width: 560px) {
+  .workers-telemetry {
     flex-wrap: wrap;
-    gap: 8px;
+    padding-block: 8px;
+    row-gap: 8px;
   }
 
-  .workers-toolbar .view-search {
-    flex: 1 1 100%;
-    width: auto;
+  .workers-telemetry .view-header-spacer {
+    display: none;
   }
 
+  .workers-detail {
+    padding: 16px 16px 20px;
+  }
 }

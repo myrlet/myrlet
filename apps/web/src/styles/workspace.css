@@ -73,6 +73,12 @@
   overflow: hidden;
 }
 
+/* The Board draws a toolbar under the filter bar; the List does not, so the
+   floating Inspector starts one row higher there. */
+.view-body[data-view="list"] {
+  --atlas-toolbar-height: 0px;
+}
+
 .view-body {
   display: flex;
   flex-direction: column;

@@ -184,3 +184,98 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* --------------------------------------------------------------------- */
+/* Inspector geometry: an overlay at every width                          */
+/*                                                                        */
+/* The panel floats over the workspace instead of shrinking it, and its   */
+/* top edge sits below the unified filter bar (+ the Board toolbar when    */
+/* the Board is open) so the filter controls are never covered.           */
+/* --------------------------------------------------------------------- */
+
+.inspector-slot {
+  position: fixed;
+  top: calc(var(--app-bar-height) + var(--filter-bar-height) + var(--atlas-toolbar-height));
+  right: 0;
+  bottom: var(--status-bar-height);
+  z-index: var(--z-inspector);
+  width: min(var(--inspector-width, 460px), 92vw);
+  border-left: 1px solid var(--border-default);
+  box-shadow: var(--shadow-overlay);
+  animation: panel-slide var(--duration-base) var(--ease-drawer);
+}
+
+/* The Peek drawer floats, so the resize handle must float with it. */
+.inspector-slot ~ .resize-handle,
+.resize-handle[data-floating="true"] {
+  position: fixed;
+  top: calc(var(--app-bar-height) + var(--filter-bar-height) + var(--atlas-toolbar-height));
+  bottom: var(--status-bar-height);
+  right: min(var(--inspector-width, 460px), 92vw);
+  z-index: calc(var(--z-inspector) + 1);
+}
+
+/* Workbench: a centered dual-column modal over a blurred backdrop. */
+.workbench-scrim {
+  position: fixed;
+  inset: var(--app-bar-height) 0 var(--status-bar-height) 0;
+  z-index: calc(var(--z-inspector) - 1);
+  padding: 0;
+  border: 0;
+  background: var(--bg-overlay);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  animation: fade-in var(--duration-fast) var(--ease-out);
+}
+
+.inspector-slot-workbench {
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  left: 50%;
+  width: min(1180px, 94vw);
+  height: auto;
+  max-height: 88vh;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-overlay);
+  animation: workbench-enter var(--duration-base) var(--ease-out);
+}
+
+@keyframes workbench-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inspector-slot,
+  .inspector-slot-workbench,
+  .workbench-scrim {
+    animation: none;
+  }
+}
+
+/* Phones keep the sheet below the app bar; the filter bar scrolls with the
+   workspace there. */
+@media (max-width: 1024px) {
+  .inspector-slot {
+    top: var(--app-bar-height);
+  }
+
+  .resize-handle[data-floating="true"] {
+    display: none;
+  }
+
+  .inspector-slot-workbench {
+    top: 50%;
+    width: 94vw;
+    max-height: 86vh;
+  }
+}
