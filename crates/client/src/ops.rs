@@ -3,11 +3,11 @@
 use std::fmt;
 
 use myrlet_protocol::{
-    ActivityPage, CancelTaskRequest, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest,
-    GlobalSnapshot, HealthResponse, StatsResponse, TakeOwnershipRequest, TaskBundleImportRequest,
-    TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskStatus, TaskTreeDirection,
-    TaskTreeResponse, UpdateTaskRequest, SNAPSHOT_SCHEMA_VERSION,
+    ActivityPage, CancelTaskRequest, FinishTaskRequest, GlobalSnapshot, HealthResponse,
+    StatsResponse, TakeOwnershipRequest, TaskBundleImportRequest, TaskBundleImportResponse,
+    TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
+    TaskRecord, TaskStatus, TaskTreeDirection, TaskTreeResponse, UpdateTaskRequest,
+    SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 
@@ -268,17 +268,6 @@ impl<T: Transport> Client<T> {
             path.push_str(&format!("{separator}limit={limit}"));
         }
         decode_direct(&self.get(&path).await?)
-    }
-
-    /// Claim one queued Task for this Worker (`POST /v1/workers/claim`).
-    pub async fn claim_task(
-        &self,
-        req: &ClaimTaskRequest,
-    ) -> Result<ClaimTaskResponse, ClientError> {
-        let body = self
-            .post("/v1/workers/claim", None, encode_json(req)?)
-            .await?;
-        decode_direct(&body)
     }
 
     /// Authenticated `GET` returning the raw body on a 2xx status.
