@@ -32,6 +32,16 @@ impl ApiError {
         }
     }
 
+    /// HTTP status this error maps to.
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    /// Stable machine code carried in the error body (for tests and diagnostics).
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+
     pub fn unauthorized() -> Self {
         Self::new(StatusCode::UNAUTHORIZED, "Unauthorized", UNAUTHORIZED)
     }

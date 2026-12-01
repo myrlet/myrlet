@@ -3,13 +3,14 @@
 use rusqlite::{params, Connection, Transaction};
 
 use myrlet_protocol::{
-    CancelTaskRequest, FinishTaskRequest, TaskId, TaskRecord, TaskStatus, WorkerId,
+    CancelTaskRequest, FinishTaskRequest, HubEventEnvelope, TaskId, TaskRecord, TaskStatus,
+    WorkerId,
 };
 
 use super::queue_event;
 use crate::error::StoreError;
 use crate::events::insert_event;
-use crate::idempotency::{check_idempotency, digest_request, record_idempotency};
+use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
     are_dependencies_satisfied, build_record, force_task_state, require_authority, status_str,
@@ -37,7 +38,11 @@ pub fn cancel_task(
         "request": request,
     }))?;
     let tx = conn.transaction()?;
-    if let Some(hit) = check_idempotency(&tx, OP_CANCEL, idempotency_key, &digest)? {
+    if let Some(hit) = check_idempotency(
+        &tx,
+        IdempotencyScope::new(OP_CANCEL, caller, idempotency_key),
+        &digest,
+    )? {
         let record: TaskRecord = serde_json::from_str(&hit.response_json)?;
         return Ok((record, None, None, true));
     }
@@ -67,8 +72,7 @@ pub fn cancel_task(
     let record = build_record(&tx, &load_task(&tx, task_id)?)?;
     record_idempotency(
         &tx,
-        OP_CANCEL,
-        idempotency_key,
+        IdempotencyScope::new(OP_CANCEL, caller, idempotency_key),
         &digest,
         200,
         &serde_json::to_string(&record)?,
@@ -92,9 +96,13 @@ pub fn finish_coordination_task(
         "request": request,
     }))?;
     let tx = conn.transaction()?;
-    if let Some(hit) = check_idempotency(&tx, OP_FINISH, idempotency_key, &digest)? {
+    if let Some(hit) = check_idempotency(
+        &tx,
+        IdempotencyScope::new(OP_FINISH, caller, idempotency_key),
+        &digest,
+    )? {
         let record: TaskRecord = serde_json::from_str(&hit.response_json)?;
-        return Ok((record, None, true));
+        return Ok((record, Vec::new(), true));
     }
     require_authority(&tx, task_id, caller)?;
     let row = load_task(&tx, task_id)?;
@@ -104,7 +112,7 @@ pub fn finish_coordination_task(
     // A coordination-only Task may still be waiting (`held`) or already authorized
     // (`queued`); either way it was never claimed, so the owner closes it directly.
     force_task_state(&tx, &row, TaskStatus::Finished, now_ms)?;
-    let event = insert_event(
+    let mut events = vec![insert_event(
         &tx,
         EVENT_TASK_FINISHED,
         &serde_json::json!({
@@ -113,23 +121,23 @@ pub fn finish_coordination_task(
             "coordination": true,
         }),
         now_ms,
-    )?;
-    promote_siblings(&tx, &row, now_ms)?;
+    )?];
+    events.extend(promote_siblings(&tx, &row, now_ms)?);
     let record = build_record(&tx, &load_task(&tx, task_id)?)?;
     record_idempotency(
         &tx,
-        OP_FINISH,
-        idempotency_key,
+        IdempotencyScope::new(OP_FINISH, caller, idempotency_key),
         &digest,
         200,
         &serde_json::to_string(&record)?,
         now_ms,
     )?;
     tx.commit()?;
-    Ok((record, Some(event), false))
+    Ok((record, events, false))
 }
 
-/// Promote every waiting sibling of `row` whose dependencies all finished.
+/// Promote every waiting sibling of `row` whose dependencies all finished, returning the
+/// committed `task.queued` events in durable sequence order.
 ///
 /// Only a `finished` Task releases its dependents; a `cancelled` prerequisite keeps them
 /// `held` until the Owner edits dependencies or cancels them explicitly.
@@ -137,7 +145,7 @@ pub fn promote_siblings(
     tx: &Transaction<'_>,
     row: &crate::task_row::TaskRow,
     now_ms: i64,
-) -> Result<Vec<TaskId>, StoreError> {
+) -> Result<Vec<HubEventEnvelope>, StoreError> {
     let candidates: Vec<String> = match &row.parent_task_id {
         Some(parent) => {
             let mut stmt = tx.prepare(
@@ -156,7 +164,7 @@ pub fn promote_siblings(
             rows.collect::<Result<Vec<_>, _>>()?
         }
     };
-    let mut promoted = Vec::new();
+    let mut events = Vec::new();
     for raw_id in candidates {
         let task_id = TaskId::new(raw_id);
         if !are_dependencies_satisfied(tx, &task_id)? {
@@ -164,8 +172,7 @@ pub fn promote_siblings(
         }
         let waiting = load_task(tx, &task_id)?;
         transition_task(tx, &waiting, TaskStatus::Queued, now_ms)?;
-        queue_event(tx, &task_id, now_ms)?;
-        promoted.push(task_id);
+        events.push(queue_event(tx, &task_id, now_ms)?);
     }
-    Ok(promoted)
+    Ok(events)
 }

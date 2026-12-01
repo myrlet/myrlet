@@ -1,0 +1,121 @@
+//! Process-group lifecycle: a leader exiting must not be mistaken for the whole group
+//! ending. A descendant that inherited the original process group keeps handling alive and
+//! the Slot occupied until the group is confirmed gone (issue #72).
+
+#![cfg(unix)]
+
+use std::time::Duration;
+
+use myrlet_protocol::id::{ExecutionRef, TaskId};
+use myrlet_worker::process_group::ProcessIdentity;
+use myrlet_worker::{HandlingEnded, ProcessRunner, SpawnSpec};
+use tokio::sync::mpsc;
+
+/// Spawn a leader that immediately exits after starting a descendant, so the descendant
+/// survives in the leader's original process group.
+fn surviving_child_script() -> &'static str {
+    // `&` puts the sleep in the same process group; the shell then exits.
+    "/bin/sh"
+}
+
+fn spec<'a>(
+    program: &'a str,
+    args: &'a [String],
+    events: &'a std::path::Path,
+    stderr: &'a std::path::Path,
+) -> SpawnSpec<'a> {
+    SpawnSpec {
+        program,
+        args,
+        stdin_prompt: None,
+        stdout_path: events,
+        stderr_path: stderr,
+        timeout: None,
+    }
+}
+
+fn pgid_of(execution_ref: &ExecutionRef) -> i32 {
+    ProcessIdentity::parse(execution_ref.as_str())
+        .expect("the spawned execution has a provable identity")
+        .pgid
+}
+
+fn kill_group(pgid: i32) {
+    // SAFETY: a negative pid targets the process group this execution leads; `kill` takes
+    // two integers and has no memory-safety preconditions.
+    unsafe { libc::kill(-pgid, libc::SIGKILL) };
+}
+
+/// The leader exits while a same-group descendant stays alive: no end of handling is
+/// reported, and the group (and therefore the Slot) is retained until it disappears.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_surviving_same_group_child_keeps_handling_open_after_the_leader_exits() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let events = directory.path().join("events.jsonl");
+    let stderr = directory.path().join("stderr.log");
+    let args = vec!["-c".to_owned(), "sleep 30 & exit 0".to_owned()];
+
+    let (tx, mut rx) = mpsc::channel::<HandlingEnded>(4);
+    let runner = ProcessRunner::new();
+    let execution_ref = runner
+        .spawn(
+            "process",
+            &TaskId::new("task_surviving_group"),
+            spec(
+                surviving_child_script(),
+                &args,
+                events.as_path(),
+                stderr.as_path(),
+            ),
+            tx,
+        )
+        .expect("spawn the leader");
+    let pgid = pgid_of(&execution_ref);
+
+    // The leader exits almost immediately; the descendant keeps the group alive. Give the
+    // watcher ample time to observe the leader exit before asserting nothing was reported.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(
+        rx.try_recv().is_err(),
+        "no end of handling may be reported while a same-group descendant is alive"
+    );
+    assert!(
+        myrlet_worker::process_group::group_alive(Some(pgid as u32)),
+        "the original process group is still alive"
+    );
+
+    // Confirming the original group gone is what releases handling.
+    kill_group(pgid);
+    let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("end of handling is reported once the group is gone")
+        .expect("end-of-handling channel stays open");
+    assert_eq!(ended.task_id, TaskId::new("task_surviving_group"));
+    assert_eq!(ended.execution_ref, execution_ref);
+}
+
+/// The ordinary path is unchanged: with no descendant, the leader exit is the group ending.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_leader_exit_with_no_descendants_reports_handling_ended() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let events = directory.path().join("events.jsonl");
+    let stderr = directory.path().join("stderr.log");
+    let args = vec!["-c".to_owned(), "exit 0".to_owned()];
+
+    let (tx, mut rx) = mpsc::channel::<HandlingEnded>(4);
+    let runner = ProcessRunner::new();
+    let execution_ref = runner
+        .spawn(
+            "process",
+            &TaskId::new("task_plain_exit"),
+            spec("/bin/sh", &args, events.as_path(), stderr.as_path()),
+            tx,
+        )
+        .expect("spawn the leader");
+
+    let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("end of handling is reported")
+        .expect("end-of-handling channel stays open");
+    assert_eq!(ended.execution_ref, execution_ref);
+}

@@ -5,6 +5,12 @@
 //! then a Worker whose reported inventory includes `preferredExecutorKind`, then plain
 //! Worker-ID order. A preference never blocks a claim: an unanswered hint rotates to the
 //! next eligible Worker in ID order and wraps around while the Task stays queued.
+//!
+//! The bounded scan itself also advances: each pass reads the next page of queued Tasks in
+//! stable `(created_at_ms, id)` order, starting after the last Task the previous pass
+//! reached, and wraps to the oldest page once the queue is exhausted. A Task beyond the first
+//! page is therefore reached by later passes instead of being starved behind an ineligible
+//! prefix. Per-Scan work stays bounded to [`WAKEUP_SCAN_LIMIT`] Tasks.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -23,15 +29,40 @@ const HINT_INTERVAL: Duration = Duration::from_secs(1);
 /// One in-memory cursor per scanned Task. The lock also serializes wakeup passes.
 pub(crate) type WakeupRotation = tokio::sync::Mutex<HashMap<TaskId, (WorkerId, Instant)>>;
 
+/// The bounded scan's position in `(created_at_ms, id)` order, held in memory (never
+/// persisted) so successive passes walk the whole queue instead of the same first page.
+#[derive(Debug, Default)]
+pub(crate) struct WakeupScanCursor {
+    /// Resume strictly after this Task; `None` starts at the oldest queued Task.
+    after: Option<(i64, String)>,
+}
+
+impl WakeupScanCursor {
+    /// The cursor for the next pass, or wrap to the oldest page once a pass exhausted the
+    /// queue. A page that yielded no tasks also wraps, so a drained queue never parks the
+    /// scan on a stale cursor.
+    fn advance(&mut self, page_after: Option<(i64, String)>, scanned_any: bool) {
+        self.after = if scanned_any { page_after } else { None };
+    }
+}
+
 async fn wake_eligible(state: &HubState) {
+    let mut cursor = state.wakeup_cursor.lock().await;
     let mut rotation = state.wakeup_rotation.lock().await;
-    let queued = match state.store.list_queued_tasks(WAKEUP_SCAN_LIMIT).await {
-        Ok(queued) => queued,
+    let page = match state
+        .store
+        .list_queued_tasks(cursor.after.clone(), WAKEUP_SCAN_LIMIT)
+        .await
+    {
+        Ok(page) => page,
         Err(error) => {
             tracing::warn!(%error, "could not scan queued tasks");
             return;
         }
     };
+    // Remember where this pass stopped before iterating, so an early return still advances.
+    cursor.advance(page.next.clone(), !page.tasks.is_empty());
+    let queued = page.tasks;
     rotation.retain(|id, _| queued.iter().any(|(queued_id, _)| queued_id == id));
     if queued.is_empty() {
         return;
@@ -132,6 +163,12 @@ fn next_in_rotation(eligible: &[&SnapshotWorker], previous: &WorkerId) -> Option
 pub(crate) fn spawn_wakeup(state: &HubState) {
     let state = state.clone();
     tokio::spawn(async move { wake_eligible(&state).await });
+}
+
+/// One bounded wakeup pass, for deterministic tests of scan progress.
+#[doc(hidden)]
+pub async fn wake_once(state: &HubState) {
+    wake_eligible(state).await;
 }
 
 /// Retry unanswered hints while their Tasks remain queued.

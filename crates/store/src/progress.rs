@@ -205,13 +205,16 @@ fn claimed_task(
 }
 
 /// Record the end of Worker handling; `cancelled` is never overwritten and replay is a no-op.
+///
+/// Returns every event the transaction committed in durable sequence order: the
+/// `task.finished` transition followed by one `task.queued` per promoted dependent.
 pub fn record_finish(
     conn: &mut Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,
     _request: &FinishReportRequest,
     now_ms: i64,
-) -> Result<(FinishReceipt, Option<HubEventEnvelope>), StoreError> {
+) -> Result<(FinishReceipt, Vec<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
     let task = claimed_task(&tx, worker_id, task_id)?;
     if task.status == TaskStatus::Cancelled {
@@ -221,7 +224,7 @@ pub fn record_finish(
                 task_status: TaskStatus::Cancelled,
                 changed: false,
             },
-            None,
+            Vec::new(),
         ));
     }
     if task.status == TaskStatus::Finished {
@@ -231,14 +234,14 @@ pub fn record_finish(
                 task_status: task.status,
                 changed: false,
             },
-            None,
+            Vec::new(),
         ));
     }
     if task.status != TaskStatus::Dispatched {
         return Err(StoreError::InvalidTransition);
     }
     tasks::transition_task(&tx, &task, TaskStatus::Finished, now_ms)?;
-    let event = insert_event(
+    let mut events = vec![insert_event(
         &tx,
         EVENT_TASK_FINISHED,
         &serde_json::json!({
@@ -246,8 +249,8 @@ pub fn record_finish(
             "status": status_str(TaskStatus::Finished),
         }),
         now_ms,
-    )?;
-    crate::commands::promote_siblings(&tx, &task, now_ms)?;
+    )?];
+    events.extend(crate::commands::promote_siblings(&tx, &task, now_ms)?);
     tx.commit()?;
     Ok((
         FinishReceipt {
@@ -255,6 +258,6 @@ pub fn record_finish(
             task_status: TaskStatus::Finished,
             changed: true,
         },
-        Some(event),
+        events,
     ))
 }

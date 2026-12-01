@@ -56,6 +56,35 @@ fn snapshot_statement_count_is_independent_of_task_count_within_a_chunk() {
     );
 }
 
+/// A panic inside the traced closure still unregisters the trace callback before the
+/// counter is dropped, so the connection can be reused without a dangling callback.
+#[test]
+fn statement_trace_is_unregistered_when_the_closure_panics() {
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn).unwrap();
+    seed(&conn, 0, 1, 1);
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = count_statements(&conn, |_conn| -> Result<(), StoreError> {
+            panic!("boom");
+        });
+    }));
+    assert!(panicked.is_err(), "the closure panic propagates");
+
+    // The connection is reusable and no trace callback still points at the freed counter:
+    // if it did, this statement (and everything after) would dereference freed memory.
+    let (_, statements) = count_statements(&conn, |conn| {
+        conn.query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get::<_, i64>(0))
+            .map_err(StoreError::from)
+    })
+    .unwrap();
+    assert_eq!(statements, 1, "the re-armed trace counts this query");
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 1, "the connection remains usable after the panic");
+}
+
 fn inventory(capabilities: &[&str]) -> myrlet_protocol::WorkerInventory {
     serde_json::from_value(serde_json::json!({
         "slots": 1,

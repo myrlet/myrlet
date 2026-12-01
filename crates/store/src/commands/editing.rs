@@ -10,7 +10,7 @@ use super::queue_event;
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::events::insert_event;
-use crate::idempotency::{check_idempotency, digest_request, record_idempotency};
+use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
     build_record, generate_task_id, insert_task, recompute_readiness, require_authority,
@@ -36,9 +36,13 @@ pub fn create_task(
     validate_definition(def)?;
     let digest = digest_request(def)?;
     let tx = conn.transaction()?;
-    if let Some(hit) = check_idempotency(&tx, OP_CREATE, idempotency_key, &digest)? {
+    if let Some(hit) = check_idempotency(
+        &tx,
+        IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
+        &digest,
+    )? {
         let response: SubmitTaskResponse = serde_json::from_str(&hit.response_json)?;
-        return Ok((response.task, None, true));
+        return Ok((response.task, Vec::new(), true));
     }
     let id = generate_task_id();
     validate_source_task(&tx, def)?;
@@ -77,7 +81,7 @@ pub fn create_task(
     )?;
     // Submission itself authorizes execution: the new rows decide `held` vs `queued`.
     let row = recompute_readiness(&tx, &load_task(&tx, &id)?, now_ms)?;
-    let mut event = insert_event(
+    let mut events = vec![insert_event(
         &tx,
         EVENT_TASK_CREATED,
         &serde_json::json!({
@@ -88,9 +92,9 @@ pub fn create_task(
             "status": status_str(row.status),
         }),
         now_ms,
-    )?;
+    )?];
     if row.status == TaskStatus::Queued {
-        event = queue_event(&tx, &id, now_ms)?;
+        events.push(queue_event(&tx, &id, now_ms)?);
     }
     let record = build_record(&tx, &load_task(&tx, &id)?)?;
     let response = SubmitTaskResponse {
@@ -99,15 +103,14 @@ pub fn create_task(
     };
     record_idempotency(
         &tx,
-        OP_CREATE,
-        idempotency_key,
+        IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
         &digest,
         201,
         &serde_json::to_string(&response)?,
         now_ms,
     )?;
     tx.commit()?;
-    Ok((response.task, Some(event), false))
+    Ok((response.task, events, false))
 }
 
 /// Apply pending edits to an unclaimed Task that the caller has authority over.
@@ -127,9 +130,13 @@ pub fn update_task(
         "request": request,
     }))?;
     let tx = conn.transaction()?;
-    if let Some(hit) = check_idempotency(&tx, OP_UPDATE, idempotency_key, &digest)? {
+    if let Some(hit) = check_idempotency(
+        &tx,
+        IdempotencyScope::new(OP_UPDATE, caller, idempotency_key),
+        &digest,
+    )? {
         let record: TaskRecord = serde_json::from_str(&hit.response_json)?;
-        return Ok((record, None, true));
+        return Ok((record, Vec::new(), true));
     }
     require_authority(&tx, task_id, caller)?;
     let row = load_task(&tx, task_id)?;
@@ -155,7 +162,7 @@ pub fn update_task(
         ],
     )?;
     let row = recompute_readiness(&tx, &load_task(&tx, task_id)?, now_ms)?;
-    let mut event = insert_event(
+    let mut events = vec![insert_event(
         &tx,
         EVENT_TASK_UPDATED,
         &serde_json::json!({
@@ -163,22 +170,21 @@ pub fn update_task(
             "status": status_str(row.status),
         }),
         now_ms,
-    )?;
+    )?];
     if row.status == TaskStatus::Queued {
-        event = queue_event(&tx, task_id, now_ms)?;
+        events.push(queue_event(&tx, task_id, now_ms)?);
     }
     let record = build_record(&tx, &row)?;
     record_idempotency(
         &tx,
-        OP_UPDATE,
-        idempotency_key,
+        IdempotencyScope::new(OP_UPDATE, caller, idempotency_key),
         &digest,
         200,
         &serde_json::to_string(&record)?,
         now_ms,
     )?;
     tx.commit()?;
-    Ok((record, Some(event), false))
+    Ok((record, events, false))
 }
 
 fn apply_pending_update(def: &mut TaskDefinition, request: &UpdateTaskRequest) {

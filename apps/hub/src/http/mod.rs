@@ -136,6 +136,30 @@ pub(crate) fn connection_id(headers: &HeaderMap) -> Result<String, ApiError> {
     Ok(value)
 }
 
+/// Run one Worker HTTP write's Store mutation under the per-Worker connection fence.
+///
+/// The fence is the same lock `HubState::register_connection` takes, so this check and the
+/// mutation it guards are ordered atomically against a newer connection installing itself:
+/// a request that passed an earlier, unfenced check cannot commit after it was superseded.
+/// The caller must have read and decoded its request body **before** calling this, so the
+/// fence never covers body reading.
+pub(crate) async fn fenced_write<T, F, Fut>(
+    state: &HubState,
+    worker_id: &WorkerId,
+    presented_connection_id: &str,
+    mutate: F,
+) -> Result<T, ApiError>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<T, ApiError>>,
+{
+    let _fence = state.fence(worker_id).await;
+    if !state.is_current_connection(worker_id, presented_connection_id) {
+        return Err(myrlet_store::StoreError::StaleWrite.into());
+    }
+    mutate().await
+}
+
 /// Buffer and decode one bounded JSON body. Callers authenticate **before** calling this.
 pub(crate) async fn read_bounded_json<T: DeserializeOwned>(
     body: Body,
@@ -176,3 +200,127 @@ pub(crate) async fn run_bounded<T>(
 
 /// Global read caller: the Admin principal or an `owner`-tier Worker.
 pub(crate) use crate::auth::require_global_reader;
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use myrlet_protocol::{MyrletHome, WorkerId};
+    use tokio::sync::{mpsc, oneshot};
+
+    use super::*;
+    use crate::config::HubConfig;
+    use crate::state::{HubState, LiveWorker};
+
+    fn state() -> HubState {
+        let home = tempfile::tempdir().unwrap();
+        let config = HubConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            admin_token: "admin".into(),
+            home: MyrletHome::resolve(Some(home.path())).unwrap(),
+            shutdown_timeout_ms: 1_000,
+            ui_enabled: false,
+        };
+        HubState::new(
+            config,
+            Arc::new(myrlet_store::HubStore::open_in_memory().unwrap()),
+            "hub_test".into(),
+        )
+    }
+
+    fn live(connection_id: &str) -> LiveWorker {
+        let (tx, _rx) = mpsc::channel(1);
+        LiveWorker {
+            connection_id: connection_id.to_owned(),
+            tx,
+        }
+    }
+
+    /// Whether an `ApiError` is the `409 StaleWrite` a superseded connection receives.
+    fn is_stale_write<T>(result: Result<T, ApiError>) -> bool {
+        matches!(
+            result,
+            Err(ref error)
+                if error.status() == axum::http::StatusCode::CONFLICT
+                    && error.code() == "StaleWrite"
+        )
+    }
+
+    /// A request whose connection was superseded before its mutation is rejected at the
+    /// mutation boundary, even though it passed the earlier, unfenced check.
+    #[tokio::test]
+    async fn a_superseded_connection_cannot_commit_under_the_fence() {
+        let state = state();
+        let worker = WorkerId::new("wkr_000000000000");
+        state
+            .register_connection(worker.clone(), live("conn_old"))
+            .await;
+        // The handler's early check passes for the old token.
+        assert!(state.is_current_connection(&worker, "conn_old"));
+        // A newer session installs itself before the old request reaches its mutation.
+        state
+            .register_connection(worker.clone(), live("conn_new"))
+            .await;
+
+        let result = fenced_write(&state, &worker, "conn_old", || async {
+            Ok::<_, ApiError>("committed")
+        })
+        .await;
+        assert!(
+            is_stale_write(result),
+            "the superseded request commits nothing"
+        );
+    }
+
+    /// The fence is held across the mutation, so connection replacement cannot interleave
+    /// between the token check and the Store write.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn connection_replacement_cannot_interleave_inside_the_fenced_mutation() {
+        let state = state();
+        let worker = WorkerId::new("wkr_000000000000");
+        state
+            .register_connection(worker.clone(), live("conn_current"))
+            .await;
+
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let mutation = tokio::spawn({
+            let state = state.clone();
+            let worker = worker.clone();
+            async move {
+                fenced_write(&state, &worker, "conn_current", || async move {
+                    // The mutation has begun while the fence is held.
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.await;
+                    Ok::<_, ApiError>("committed")
+                })
+                .await
+            }
+        });
+        entered_rx.await.expect("the mutation started");
+
+        // Replacement must block on the same fence, not slip between check and write.
+        let mut replacement = tokio::spawn({
+            let state = state.clone();
+            let worker = worker.clone();
+            async move { state.register_connection(worker, live("conn_newer")).await }
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut replacement)
+                .await
+                .is_err(),
+            "connection replacement waits for the in-flight fenced mutation"
+        );
+
+        release_tx.send(()).expect("release the mutation");
+        assert_eq!(
+            mutation.await.unwrap().unwrap(),
+            "committed",
+            "the current connection's mutation commits"
+        );
+        // Only after the mutation releases the fence does replacement install the new one.
+        replacement.await.expect("replacement completes");
+        assert!(state.is_current_connection(&worker, "conn_newer"));
+    }
+}
