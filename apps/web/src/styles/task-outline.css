@@ -1,7 +1,7 @@
 /*
  * Dense desktop outline: one scroll container, a sticky column header, and a
  * direct Task tree instead of repeated cards. Title leads; status, latest
- * Progress, and Worker share one aligned line per row.
+ * Progress, Worker, category, and last-write age align on one row.
  */
 .list-outline {
   display: flex;
@@ -10,20 +10,46 @@
   width: 100%;
 }
 
+/* The List scrolls vertically only: columns are sized so the row never has to
+   scroll sideways, and hiding overflow-x guarantees no horizontal scrollbar. */
+.list-outline-scroll {
+  overflow-x: hidden;
+}
+
+/*
+ * Columns: TASK flex | STATUS 120 | PROGRESS 130 | WORKER 160 | CATEGORY 110 |
+ * UPDATED 90 | ACTIONS 30. Optional columns drop out by variant so no empty
+ * track is left behind and the table never overflows horizontally.
+ */
 .list-columns,
 .list-row {
   display: grid;
-  grid-template-columns:
-    minmax(260px, 2.4fr)
-    /* Wide enough for the longest honest label, "Handling ended". */
-    136px
-    minmax(170px, 1.4fr)
-    /* Worker name plus its Harness: two short tokens before either truncates. */
-    minmax(190px, 250px)
-    30px;
+  grid-template-columns: minmax(0, 1fr) 120px 130px 160px 30px;
   align-items: center;
   column-gap: 14px;
   padding: 0 12px 0 14px;
+}
+
+/* Variant tracks are desktop-only: phones stack in named areas, and this rule
+   would otherwise win on specificity over the responsive layout. */
+@media (min-width: 821px) {
+  /* CATEGORY only in the All Tasks scope. */
+  .list-outline[data-show-category="true"] .list-columns,
+  .list-outline[data-show-category="true"] .list-row {
+    grid-template-columns: minmax(0, 1fr) 120px 130px 160px 110px 30px;
+  }
+
+  /* UPDATED is present unless the Inspector collapses it. */
+  .list-outline[data-show-updated="true"] .list-columns,
+  .list-outline[data-show-updated="true"] .list-row {
+    grid-template-columns: minmax(0, 1fr) 120px 130px 160px 90px 30px;
+  }
+
+  /* Both optional columns: the full ops table. */
+  .list-outline[data-show-category="true"][data-show-updated="true"] .list-columns,
+  .list-outline[data-show-category="true"][data-show-updated="true"] .list-row {
+    grid-template-columns: minmax(0, 1fr) 120px 130px 160px 110px 90px 30px;
+  }
 }
 
 .list-columns {
@@ -48,6 +74,36 @@
 
 .list-col-actions {
   text-align: right;
+}
+
+/* Sortable headers: a real button so the column owns its ordering, with the
+   direction stated by the arrow and by `aria-sort` on the header itself. */
+.list-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.list-sort-btn:hover {
+  color: var(--text-primary);
+}
+
+.list-sort-btn[data-active="true"] {
+  color: var(--text-primary);
+}
+
+.list-sort-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: 2px;
 }
 
 .list-tree-rows {
@@ -122,10 +178,30 @@
   overflow: hidden;
 }
 
-/* Worker and Executor/Slot are secondary facts: they truncate rather than
-   pushing the status column's longest label out of view. */
+/* Worker is a dot plus its name; the executor kind and slot live in the hover
+   title. The name truncates rather than pushing later columns out of view. */
 .list-cell-worker {
   overflow: hidden;
+}
+
+.list-cell-category,
+.list-cell-updated {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.list-category-text {
+  color: var(--text-secondary);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-updated-text {
+  color: var(--text-muted);
+  font-size: 10px;
+  white-space: nowrap;
 }
 
 .list-cell-progress[data-empty="true"],
@@ -283,8 +359,8 @@
   overflow: hidden;
 }
 
-/* The Worker name yields before the Harness label does, so the row never cuts a
-   long name down to `Cla…` while the kind next to it stays whole. */
+/* The Worker name yields before the row does, so a long name never widens the
+   column past its track. */
 .list-worker-id {
   min-width: 0;
   color: var(--text-primary);
@@ -293,13 +369,6 @@
   flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.list-worker-slot {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 10px;
   white-space: nowrap;
 }
 

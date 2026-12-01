@@ -127,13 +127,106 @@ export interface LoadedDetailHeaderProps {
   readonly tree: TaskTreeResponse | null;
   readonly loading: boolean;
   readonly copyId: () => void;
+  readonly onCopyText: (label: string, text: string) => void;
   readonly onSelectTask: (id: string) => void;
   readonly onClose: () => void;
 }
 
+interface CliCommand {
+  readonly key: string;
+  readonly label: string;
+  readonly ariaLabel: string;
+  readonly command: string;
+  readonly title: string;
+}
+
+/**
+ * The CLI verb that fits the Task's state. Every entry only copies text: the Web
+ * UI is a reader, so this row never cancels, releases, finishes, or retries a
+ * Task itself.
+ *
+ * Dependency release is an edit (`myrlet tasks update ... --depends-on ...`), and
+ * that flag always takes at least one sibling ID; `--dependencies ''` does not
+ * exist. A `held` Task therefore offers Cancel plus an explicit "Inspect in CLI"
+ * hint that copies `myrlet tasks show` instead of pretending to release.
+ */
+function cliCommands(taskId: string, status: TaskStatus): CliCommand[] {
+  const short = shortId(taskId);
+  const cancel: CliCommand = {
+    key: "cancel",
+    label: "Cancel",
+    ariaLabel: `Copy cancel command for ${short}`,
+    command: `myrlet tasks cancel ${taskId}`,
+    title: "Copy the CLI command that cancels this Task; nothing is written from here",
+  };
+
+  switch (status) {
+    case "queued":
+    case "dispatched":
+      return [cancel];
+    case "held":
+      return [
+        cancel,
+        {
+          key: "inspect",
+          label: "Inspect in CLI",
+          ariaLabel: `Copy inspect command for ${short}`,
+          command: `myrlet tasks show ${taskId}`,
+          title:
+            "Releasing a dependency is an edit; copy the CLI command that inspects this Task instead",
+        },
+      ];
+    case "cancelled":
+    case "finished":
+      return [
+        {
+          key: "retry",
+          label: "Retry",
+          ariaLabel: `Copy retry command for ${short}`,
+          command: `myrlet tasks retry ${taskId}`,
+          title: "Copy the CLI command that repeats this Task as a new one",
+        },
+      ];
+  }
+}
+
+/** State-driven read-only command row under the title; each button copies a CLI verb. */
+function DetailActionBar({
+  taskId,
+  status,
+  onCopyText,
+}: {
+  taskId: string;
+  status: TaskStatus;
+  onCopyText: (label: string, text: string) => void;
+}) {
+  const commands = cliCommands(taskId, status);
+  if (commands.length === 0) {
+    return null;
+  }
+  return (
+    <div className="detail-action-bar" role="group" aria-label="Task CLI commands">
+      <span className="detail-action-kicker">CLI</span>
+      {commands.map((entry) => (
+        <button
+          key={entry.key}
+          type="button"
+          className="button button-sm button-ghost"
+          aria-label={entry.ariaLabel}
+          title={entry.title}
+          onClick={() => onCopyText("CLI command", entry.command)}
+        >
+          <Copy size={11} aria-hidden="true" />
+          <span>{entry.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Header for the authoritative Task record. */
 export function LoadedDetailHeader({
-  task, tree, loading, copyId, onSelectTask, onClose,
+  task, tree, loading, copyId, onCopyText, onSelectTask, onClose,
 }: LoadedDetailHeaderProps) {
   const ancestry = useMemo(() => buildAncestry(task, tree), [task, tree]);
   const { id: taskId, status } = task;
@@ -160,6 +253,7 @@ export function LoadedDetailHeader({
           </button>
           {loading ? <span className="detail-refreshing">Refreshing…</span> : null}
         </div>
+        <DetailActionBar taskId={taskId} status={status} onCopyText={onCopyText} />
       </div>
       <CloseButton onClose={onClose} />
     </header>

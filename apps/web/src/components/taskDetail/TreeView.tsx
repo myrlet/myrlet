@@ -22,8 +22,17 @@ export interface TreeViewProps {
 
 export function TreeView({ task, tree, onSelectTask }: TreeViewProps) {
   const sourceTaskId = task.task.sourceTaskId;
+  /*
+   * A dependency outside the loaded tree is usually still in the bounded
+   * `related` read (identifier, title, status). Resolve it from either so the row
+   * carries real facts instead of a dead label; neither source fabricates one.
+   */
   const taskById = useMemo(
     () => new Map((tree?.tasks ?? []).map((candidate) => [candidate.id, candidate])),
+    [tree],
+  );
+  const relatedById = useMemo(
+    () => new Map((tree?.related ?? []).map((candidate) => [candidate.id, candidate])),
     [tree],
   );
   const miniRows = useMemo(() => (tree === null ? [] : miniTreeRows(tree)), [tree]);
@@ -55,9 +64,17 @@ export function TreeView({ task, tree, onSelectTask }: TreeViewProps) {
           <ul className="dep-list">
             {task.task.dependencies.map((dependencyId) => {
               const resolved = taskById.get(dependencyId) ?? null;
+              // Not in the tree read, but the bounded related read may know its
+              // title and status; prefer those facts over a placeholder.
+              const related = relatedById.get(dependencyId) ?? null;
+              const title =
+                resolved !== null
+                  ? resolved.task.title || resolved.id
+                  : related?.title ?? null;
+              const status = resolved !== null ? resolved.status : related?.status ?? null;
               return (
                 <li key={dependencyId}>
-                  <div className="dep-card" data-resolved={resolved !== null}>
+                  <div className="dep-card" data-resolved={status !== null}>
                     <button
                       type="button"
                       className="dep-card-main"
@@ -65,18 +82,18 @@ export function TreeView({ task, tree, onSelectTask }: TreeViewProps) {
                       title={`Open dependency ${dependencyId}`}
                     >
                       <span className="dep-card-title truncate">
-                        {resolved === null
+                        {title === null || title === ""
                           ? "Not in the loaded Task tree"
-                          : resolved.task.title || resolved.id}
+                          : title}
                       </span>
                       <span className="dep-card-id mono" title={dependencyId}>
                         {shortId(dependencyId)}
                       </span>
                     </button>
-                    {resolved === null ? (
+                    {status === null ? (
                       <span className="cell-empty">—</span>
                     ) : (
-                      <TaskStatusBadge status={resolved.status} compact />
+                      <TaskStatusBadge status={status} compact />
                     )}
                   </div>
                 </li>

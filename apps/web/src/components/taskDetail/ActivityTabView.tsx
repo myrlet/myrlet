@@ -4,6 +4,10 @@
  * `seq 0` is the exact startup prompt; `message` items are intermediate assistant
  * text; `toolCall` items carry a name, an input, an output, and a status.
  *
+ * A local filter row narrows what is rendered (`All`, `Errors only`, `Tool
+ * calls`) without changing what Activity means or how much was captured: it is a
+ * pure view over the already-read items.
+ *
  * A tool call starts as one compact row: sequence, tool name, its status, and a
  * one-line preview. Expanding the row (button, `aria-expanded`) reveals the
  * complete input and output as stored, with Copy actions for each. Expansion is
@@ -24,6 +28,26 @@ import { ChevronRight, Copy } from "lucide-react";
 import type { ActivityItem, TaskRecord } from "../../api/types";
 import { ACTIVITY_STATUS_LABELS } from "../../format";
 import type { TaskActivityState } from "../../state/useTaskActivity";
+
+type ActivityFilter = "all" | "errors" | "toolCalls";
+
+const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "errors", label: "Errors only" },
+  { id: "toolCalls", label: "Tool calls" },
+];
+
+function matchesFilter(item: ActivityItem, filter: ActivityFilter): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "errors":
+      // The Harness's own `isError` report; never inferred from the Task state.
+      return item.isError === true;
+    case "toolCalls":
+      return item.kind === "toolCall";
+  }
+}
 
 /** Longest prompt/message preview kept inline; the full value is in the title. */
 const PREVIEW_CHARS = 400;
@@ -244,12 +268,17 @@ export function ActivityTabView({ task, activity, onCopyText }: ActivityTabViewP
   // Expansion is keyed by `seq`, so a refresh that replaces an item in place
   // keeps the row open instead of resetting the reader's view.
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
+  // A local view filter over the already-read items; it never changes what
+  // Activity means, only which captured rows are painted.
+  const [filter, setFilter] = useState<ActivityFilter>("all");
 
-  // A new Task is a new timeline: drop expansion from the previous selection.
+  // A new Task is a new timeline: drop expansion and the filter from the
+  // previous selection.
   const [shownTaskId, setShownTaskId] = useState(task.id);
   if (shownTaskId !== task.id) {
     setShownTaskId(task.id);
     setExpanded(new Set());
+    setFilter("all");
   }
 
   const toggle = useCallback((seq: number) => {
@@ -263,6 +292,9 @@ export function ActivityTabView({ task, activity, onCopyText }: ActivityTabViewP
       return next;
     });
   }, []);
+
+  const reportedErrorCount = activity.items.filter((item) => item.isError === true).length;
+  const shownItems = activity.items.filter((item) => matchesFilter(item, filter));
 
   return (
     <>
@@ -301,17 +333,46 @@ export function ActivityTabView({ task, activity, onCopyText }: ActivityTabViewP
             {pending ? "Loading Activity…" : "Activity is not loaded yet."}
           </p>
         ) : (
-          <ul className="activity-list" aria-label="Harness Activity timeline">
-            {activity.items.map((item) => (
-              <ActivityRow
-                key={item.seq}
-                item={item}
-                expanded={expanded.has(item.seq)}
-                onToggle={toggle}
-                onCopyText={onCopyText}
-              />
-            ))}
-          </ul>
+          <>
+            <div className="activity-filter" role="group" aria-label="Filter Activity">
+              {ACTIVITY_FILTERS.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className="activity-filter-btn"
+                  data-active={filter === entry.id}
+                  aria-pressed={filter === entry.id}
+                  onClick={() => setFilter(entry.id)}
+                >
+                  {entry.label}
+                  {entry.id === "errors" ? (
+                    <span className="activity-filter-count tabular">
+                      {reportedErrorCount}
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+            {shownItems.length === 0 ? (
+              <p className="detail-empty">
+                {filter === "errors"
+                  ? "No tool call was reported as an error."
+                  : "No Activity of this kind was captured."}
+              </p>
+            ) : (
+              <ul className="activity-list" aria-label="Harness Activity timeline">
+                {shownItems.map((item) => (
+                  <ActivityRow
+                    key={item.seq}
+                    item={item}
+                    expanded={expanded.has(item.seq)}
+                    onToggle={toggle}
+                    onCopyText={onCopyText}
+                  />
+                ))}
+              </ul>
+            )}
+          </>
         )}
 
         {activity.hasMore ? (

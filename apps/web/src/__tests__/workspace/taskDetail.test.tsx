@@ -5,7 +5,7 @@
 
 import "@testing-library/jest-dom/vitest";
 
-import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { buildSnapshot, taskRecord, trustSettings, workerRecord } from "../support/fixtures";
@@ -155,7 +155,9 @@ describe("Task Detail reads", () => {
       "No Task selected",
     );
 
-    // Switch to another Task before the first response arrives.
+    // Switch to another Task before the first response arrives. t1 is terminal,
+    // so widen the scope to All Tasks before its row can exist.
+    fireEvent.click(screen.getByRole("button", { name: /^all\b/i }));
     fireEvent.click(document.querySelector('.list-row[data-task-id="t1"]') as HTMLElement);
     await waitFor(() => {
       const pane = document.querySelector(".detail-pane") as HTMLElement;

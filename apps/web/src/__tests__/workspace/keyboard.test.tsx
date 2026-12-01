@@ -25,15 +25,16 @@ describe("Workspace shortcuts", () => {
     await connectWorkspace();
     fireEvent.click(within(boardFloatingBar()).getByRole("button", { name: /inspector/i }));
     expect(fireEvent.keyDown(document, { key: "F", shiftKey: true })).toBe(true);
-    fireEvent.click(document.querySelector('.atlas-node[data-task-id="t1"]') as HTMLElement);
+    /* t4 (Dispatched) is in the default Active perspective; t1 is finished. */
+    fireEvent.click(document.querySelector('.atlas-node[data-task-id="t4"]') as HTMLElement);
     expect(fireEvent.keyDown(document, { key: "F", shiftKey: true })).toBe(false);
-    await screen.findByText("Work on Ship release.");
+    await screen.findByText("Work on Publish.");
   });
 
   it("only resets Board zoom when the workspace owns the shortcut", async () => {
     await connectWorkspace();
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-    const zoom = screen.getByRole("button", { name: /reset to 100%/i });
+    const zoom = screen.getByRole("button", { name: /reset zoom to 100%/i });
     const previous = zoom.textContent;
     expect(previous).not.toBe("100%");
     fireEvent.click(within(appBar()).getByRole("button", { name: /workers/i }));
@@ -44,11 +45,14 @@ describe("Workspace shortcuts", () => {
     expect(zoom.textContent).toBe("100%");
   });
 
-  it("releases the phone status menu shortcuts when the desktop counters appear", async () => {
+  it("keeps the global shortcuts working once a narrow viewport widens", async () => {
     const media = stubColorScheme(false, true);
     await connectWorkspace();
-    fireEvent.click(await screen.findByRole("button", { name: /filter by status/i }));
+    /* The unified filter bar serves both widths, so the status narrowing is
+       always the same control; widening the viewport must not swallow `i`. */
+    fireEvent.click(await screen.findByRole("button", { name: /^status$/i }));
     expect(screen.getByRole("menu", { name: /filter by status/i })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
     act(() => media.setNarrow(false));
     fireEvent.keyDown(document, { key: "i" });
     expect(document.querySelector(".inspector-slot")).toBeInTheDocument();

@@ -30,6 +30,7 @@
 @import "./task-detail-relations.css";
 @import "./result-markdown.css";
 @import "./json-viewer.css";
+@import "./filter-bar.css";
 @import "./work-atlas.css";
 @import "./work-atlas-nodes.css";
 @import "./work-atlas-controls.css";

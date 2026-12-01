@@ -118,6 +118,13 @@
     display: none;
   }
 
+  /* Category and last-write age are desktop facts; a phone row keeps its
+     title, state, Worker, and reported Progress only. */
+  .list-cell-category,
+  .list-cell-updated {
+    display: none;
+  }
+
   .list-cell-worker {
     grid-area: worker;
     justify-self: end;
@@ -160,16 +167,6 @@
     flex: 1 1 100%;
   }
 
-  .atlas-dock {
-    height: 40px;
-    padding: 0 8px;
-    gap: 6px;
-  }
-
-  .atlas-dock-label {
-    display: none;
-  }
-
   /* The legend is the first thing to go: Fit, Arrange, and Inspector are
      actions, and a phone must not scroll to reach them. */
   .atlas-legend {
@@ -190,12 +187,6 @@
 /* Very narrow phones: the dock buttons go icon-only so all of them fit on one
    row instead of hiding Inspector past the edge. */
 @media (max-width: 480px) {
-  .atlas-dock {
-    padding: 0 6px;
-    gap: 4px;
-    overflow: visible;
-  }
-
   .atlas-floating-btn {
     width: 30px;
     padding: 0;

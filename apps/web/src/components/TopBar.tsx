@@ -41,6 +41,8 @@ export interface TopBarProps {
   readonly eventCursor: number;
   readonly onlineWorkerCount: number;
   readonly workerCount: number;
+  /** Workers waiting for Admin approval; a nonzero count raises an alert dot. */
+  readonly pendingWorkerCount?: number;
   readonly workersOpen: boolean;
   readonly onToggleWorkers: () => void;
   /** The real Workers pill, so the drawer can restore focus to it on close. */
@@ -97,6 +99,7 @@ export function TopBar(props: TopBarProps) {
     eventCursor,
     onlineWorkerCount,
     workerCount,
+    pendingWorkerCount = 0,
     workersOpen,
     onToggleWorkers,
     workersTriggerRef,
@@ -199,8 +202,13 @@ export function TopBar(props: TopBarProps) {
           className="app-bar-workers-btn"
           data-open={workersOpen}
           aria-expanded={workersOpen}
-          aria-label={`Workers ${onlineWorkerCount}/${workerCount}`}
-          title={`Workers — ${onlineWorkerCount} of ${workerCount} online. Open Workers & Pairing.`}
+          aria-label={`Workers ${onlineWorkerCount}/${workerCount}${
+            pendingWorkerCount > 0 ? `, ${pendingWorkerCount} awaiting approval` : ""
+          }`}
+          title={`Workers — ${onlineWorkerCount} of ${workerCount} online${
+            pendingWorkerCount > 0 ? `, ${pendingWorkerCount} awaiting approval` : ""
+          }. Open Workers & Pairing.`}
+          data-alert={pendingWorkerCount > 0}
           onClick={onToggleWorkers}
         >
           <span className="connection-dot" data-state="offline" aria-hidden="true" />
@@ -208,6 +216,9 @@ export function TopBar(props: TopBarProps) {
           <span className="app-bar-workers-count tabular">
             {onlineWorkerCount}/{workerCount}
           </span>
+          {pendingWorkerCount > 0 ? (
+            <span className="app-bar-workers-alert" aria-hidden="true" />
+          ) : null}
         </button>
 
         <div className="settings-menu-wrap" ref={settingsRef}>

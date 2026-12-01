@@ -28,6 +28,8 @@ interface AtlasModelView {
   readonly edges: readonly AtlasEdge[];
   readonly workerById: ReadonlyMap<string, WorkerRecord>;
   readonly density: AtlasDensity;
+  /** Cards that match no active filter, muted in place (`dim` mode). */
+  readonly filteredOutIds: ReadonlySet<string> | null;
 }
 
 /** Hover, selection, and the highlighted relationship path. */
@@ -68,7 +70,7 @@ export function AtlasCanvas({
   children,
 }: AtlasCanvasProps) {
   const { view, panning } = frame;
-  const { layout, positions, edges, workerById, density } = model;
+  const { layout, positions, edges, workerById, density, filteredOutIds } = model;
   return (
     <section
       ref={stageRef} className="atlas-stage" aria-label="Task graph canvas" data-panning={panning}
@@ -95,6 +97,7 @@ export function AtlasCanvas({
             hoveredTaskId={focus.hoveredTaskId}
             draggingTaskId={interaction.draggingTaskId}
             dimmedIds={focus.subgraph?.nodeIds ?? null}
+            filteredOutIds={filteredOutIds}
             workerByWorkerId={workerById}
             density={density}
             onHover={focus.onHover}

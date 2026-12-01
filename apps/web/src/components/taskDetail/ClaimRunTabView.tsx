@@ -1,37 +1,33 @@
 /**
- * Claim & Run tab: the claim committed by one Worker, the run record, and the latest
- * Harness Progress steps.
+ * Claim & Run tab: the claim committed by one Worker, the run record, and the
+ * full ordered Harness Progress steps with the Harness's own times.
+ *
+ * The report-level summary (resolved counts, floor percentage, reported
+ * remaining estimate) belongs to the Overview's `Latest Harness progress` card;
+ * it is not repeated here. This tab keeps what the Overview does not show: the
+ * claim facts, the run record (model, session, duration, token usage), and each
+ * step's detail and reported start/end/estimate times.
  *
  * A missing claim, run record, or Progress is stated explicitly. Cancellation is
  * relayed as the Worker reported it — `uncertain` and `unsupported` stay visible.
  * The run record's duration comes only from the Harness process's own timestamps;
  * an unfinished run states `—`, never an estimate. Step times are the Harness's
- * own values, and an unknown one states `—`. The report-level estimate is passed
- * through from the Hub summary exactly as reported.
+ * own values, and an unknown one states `—`.
  */
 
-import type { ProgressStep, ProgressSummary, TaskRecord } from "../../api/types";
+import type { ProgressStep, TaskRecord } from "../../api/types";
 import {
   CANCEL_STATE_LABELS,
   EXECUTOR_KIND_LABELS,
   STEP_STATUS_LABELS,
-  formatCount,
   formatDuration,
-  formatEstimate,
   formatRelativeTime,
   formatTimestamp,
 } from "../../format";
-import { stepCounts } from "../../model/progress";
-import { ProgressMeter } from "../ProgressMeter";
 import { IdValue } from "./fields";
 
 export interface ClaimRunViewProps {
   readonly task: TaskRecord;
-  /**
-   * The Hub's derived summary from the same latest report. Full Task detail
-   * carries only the steps, so this is where the report-level estimate lives.
-   */
-  readonly progressSummary?: ProgressSummary | null;
 }
 
 function TokenUsage({ task }: { readonly task: TaskRecord }) {
@@ -72,14 +68,10 @@ function ProgressTimes({ step }: { readonly step: ProgressStep }) {
   );
 }
 
-export function ClaimRunTabView({ task, progressSummary = null }: ClaimRunViewProps) {
+export function ClaimRunTabView({ task }: ClaimRunViewProps) {
   const progress = task.progress;
   const claimed = task.claimedWorkerId !== null;
   const run = task.run;
-  const counts = progress === null ? null : stepCounts(progress);
-  // The estimate is the Harness's own value from the same latest report; a
-  // missing summary or estimate stays `—` and is never predicted from the steps.
-  const estimate = progressSummary?.estimatedRemainingMs ?? null;
 
   return (
     <>
@@ -185,34 +177,14 @@ export function ClaimRunTabView({ task, progressSummary = null }: ClaimRunViewPr
       </section>
 
       <section className="detail-section">
-        <h3 className="detail-section-title">Latest Progress</h3>
+        <h3 className="detail-section-title">Progress steps</h3>
         {progress == null ? (
           <p className="detail-empty">No Harness Progress reported yet.</p>
         ) : (
           <div className="progress-block">
-            <div className="progress-block-meta">
-              <span>
-                {formatCount(counts?.resolvedSteps ?? 0)} of{" "}
-                {formatCount(counts?.totalSteps ?? 0)} steps resolved
-                {counts?.percentage == null ? null : ` · ${counts.percentage}%`}
-              </span>
-              <span title="Harness estimate of remaining Task time, as reported">
-                Estimated remaining: {formatEstimate(estimate)}
-              </span>
-            </div>
-            {/* The meter restates the counts above as a visual; the summary's
-                absent or empty plan still draws an empty, visible track. */}
-            <ProgressMeter
-              summary={
-                progressSummary ?? {
-                  resolvedSteps: counts?.resolvedSteps ?? 0,
-                  totalSteps: counts?.totalSteps ?? 0,
-                  percentage: counts?.percentage ?? null,
-                  estimatedRemainingMs: null,
-                }
-              }
-              className="progress-block-meter"
-            />
+            {/* The report-level counts and estimate are the Overview's
+                `Latest Harness progress` card; this tab keeps the steps and
+                their Harness-reported times only. */}
             {progress.length === 0 ? (
               <p className="progress-block-text">The Harness reported an empty plan.</p>
             ) : (

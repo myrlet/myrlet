@@ -1,34 +1,34 @@
 /**
- * Bottom status bar for the Work Atlas.
+ * Bottom status bar: pure state and canvas control.
  *
- * Desktop: five honest status counters plus Snapshot totals, Board zoom, and
- * the shortcut hint. Phones: the counters collapse into one accessible filter
- * menu. The menu closes on an outside press; selecting a state or pressing
- * Escape returns focus to its trigger. Escape priority stays with the workspace
- * keyboard handler, which calls back through `menuOpen`.
+ * Left: the five honest status counters that double as quick filters (they stay
+ * in sync with the control bar's status menu). Right: the honest `visible /
+ * total` hit count, relations, Board zoom, and the shortcut entry points.
+ *
+ * The counters never claim a verdict: `Handling ended` is a Worker observation,
+ * not success, and a count is always a plain Hub fact.
  */
 
-import { useEffect, useRef } from "react";
-import type { RefObject } from "react";
-import { Check, ChevronDown, Filter } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import type { TaskStatus } from "../api/types";
-import { TASK_STATUSES, TASK_STATUS_META } from "../format";
+import { TASK_STATUSES, TASK_STATUS_META, formatCount } from "../format";
 
 export interface StatusBarProps {
-  readonly compact: boolean;
-  readonly statusFilter: TaskStatus | null;
-  readonly statusCounts: Readonly<Record<TaskStatus, number>>;
+  /** Counts inside the current perspective, before the status narrowing. */
+  readonly perspectiveCounts: Readonly<Record<TaskStatus, number>>;
+  readonly statuses: ReadonlySet<TaskStatus>;
+  readonly onToggleStatus: (status: TaskStatus) => void;
   readonly totalTasks: number;
-  /** Tasks left after the status filter; equals `totalTasks` when none is set. */
+  /** Tasks left after the narrowing; equals `totalTasks` when none is set. */
   readonly visibleTasks: number;
+  /** A Worker focus narrows both views; it is not a status narrowing. */
+  readonly focusLabel?: string | null;
   readonly relationCount: number;
   readonly zoomPercent: number | null;
-  readonly menuOpen: boolean;
-  readonly triggerRef: RefObject<HTMLButtonElement | null>;
-  readonly onMenuOpenChange: (open: boolean) => void;
-  readonly onSelectStatus: (status: TaskStatus | null) => void;
-  /* The hinted shortcuts are real buttons, so the hint is not a dead caption. */
+  readonly onZoomIn: () => void;
+  readonly onZoomOut: () => void;
+  readonly onZoomReset: () => void;
   readonly onOpenPalette: () => void;
   readonly onOpenShortcuts: () => void;
   readonly onToggleInspector: () => void;
@@ -36,29 +36,45 @@ export interface StatusBarProps {
 
 export function StatusBar(props: StatusBarProps) {
   const {
-    compact,
-    statusFilter,
-    statusCounts,
+    perspectiveCounts,
+    statuses,
+    onToggleStatus,
     totalTasks,
     visibleTasks,
+    focusLabel = null,
     relationCount,
     zoomPercent,
-    menuOpen,
-    triggerRef,
-    onMenuOpenChange,
-    onSelectStatus,
+    onZoomIn,
+    onZoomOut,
+    onZoomReset,
     onOpenPalette,
     onOpenShortcuts,
     onToggleInspector,
   } = props;
 
-  /* A filter narrows the set, so the totals say how much is left instead of
-     repeating the unfiltered count. */
-  const filtering = statusFilter !== null;
+  const filtering = statuses.size > 0 || focusLabel !== null;
 
+  /* Phones cannot hold five counters beside the totals: they collapse into one
+     menu that names the current narrowing. Escape closes it first. */
+  const [compact, setCompact] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const activeStatusLabel =
-    statusFilter === null ? null : TASK_STATUS_META[statusFilter].label;
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") {
+      return;
+    }
+    const media = window.matchMedia("(max-width: 820px)");
+    const sync = (): void => {
+      setCompact(media.matches);
+      if (!media.matches) {
+        setMenuOpen(false);
+      }
+    };
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) {
@@ -69,18 +85,35 @@ export function StatusBar(props: StatusBarProps) {
       if (target instanceof Node && menuRef.current?.contains(target)) {
         return;
       }
-      onMenuOpenChange(false);
+      setMenuOpen(false);
     };
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [menuOpen, onMenuOpenChange]);
+  }, [menuOpen]);
 
-  /** Close after a real choice and put focus back on the trigger. */
-  const chooseStatus = (status: TaskStatus | null): void => {
-    onSelectStatus(status);
-    onMenuOpenChange(false);
-    triggerRef.current?.focus();
-  };
+  const activeLabel =
+    statuses.size === 0
+      ? "All statuses"
+      : statuses.size === 1
+        ? TASK_STATUS_META[[...statuses][0]].label
+        : `${statuses.size} statuses`;
+
+  const counter = (status: TaskStatus) => (
+    <button
+      key={status}
+      type="button"
+      className="status-counter"
+      data-tone={status}
+      data-active={statuses.has(status)}
+      aria-pressed={statuses.has(status)}
+      disabled={perspectiveCounts[status] === 0 && !statuses.has(status)}
+      onClick={() => onToggleStatus(status)}
+    >
+      <span className="state-dot" data-state={status} aria-hidden="true" />
+      <span>{TASK_STATUS_META[status].label}</span>
+      <span className="tabular">{formatCount(perspectiveCounts[status])}</span>
+    </button>
+  );
 
   return (
     <footer className="status-bar">
@@ -88,102 +121,87 @@ export function StatusBar(props: StatusBarProps) {
         {compact ? (
           <div className="status-filter" ref={menuRef}>
             <button
-              ref={triggerRef}
               type="button"
               className="status-filter-trigger"
-              data-active={statusFilter !== null}
+              data-active={statuses.size > 0}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
-              aria-label={
-                activeStatusLabel === null
-                  ? "Filter by status — all statuses"
-                  : `Filter by status — ${activeStatusLabel}`
-              }
-              onClick={() => onMenuOpenChange(!menuOpen)}
+              aria-label={`Filter by status — ${activeLabel}`}
+              onClick={() => setMenuOpen((current) => !current)}
             >
-              <Filter size={12} aria-hidden="true" />
-              <span className="status-filter-label">
-                {activeStatusLabel ?? "All statuses"}
-              </span>
-              <span className="status-filter-count tabular">
-                {statusFilter === null ? totalTasks : statusCounts[statusFilter]}
-              </span>
-              <ChevronDown size={12} aria-hidden="true" />
+              <span className="status-filter-label">{activeLabel}</span>
+              <span className="tabular muted">{visibleTasks}</span>
             </button>
             {menuOpen ? (
               <div className="status-filter-menu" role="menu" aria-label="Filter by status">
-                <button
-                  type="button"
-                  className="status-filter-option"
-                  role="menuitemradio"
-                  aria-checked={statusFilter === null}
-                  data-active={statusFilter === null}
-                  onClick={() => chooseStatus(null)}
-                >
-                  <span className="status-filter-check" aria-hidden="true">
-                    {statusFilter === null ? <Check size={12} /> : null}
-                  </span>
-                  <span aria-hidden="true" />
-                  <span className="status-filter-option-label">All statuses</span>
-                  <span className="tabular muted">{totalTasks}</span>
-                </button>
                 {TASK_STATUSES.map((status) => (
                   <button
                     key={status}
                     type="button"
                     className="status-filter-option"
-                    role="menuitemradio"
-                    aria-checked={statusFilter === status}
-                    data-active={statusFilter === status}
-                    onClick={() => chooseStatus(status)}
+                    role="menuitemcheckbox"
+                    aria-checked={statuses.has(status)}
+                    data-active={statuses.has(status)}
+                    disabled={perspectiveCounts[status] === 0 && !statuses.has(status)}
+                    onClick={() => onToggleStatus(status)}
                   >
-                    <span className="status-filter-check" aria-hidden="true">
-                      {statusFilter === status ? <Check size={12} /> : null}
-                    </span>
                     <span className="state-dot" data-state={status} aria-hidden="true" />
                     <span className="status-filter-option-label">
                       {TASK_STATUS_META[status].label}
                     </span>
-                    <span className="tabular muted">{statusCounts[status]}</span>
+                    <span className="tabular muted">{formatCount(perspectiveCounts[status])}</span>
                   </button>
                 ))}
               </div>
             ) : null}
           </div>
         ) : (
-          TASK_STATUSES.map((status) => (
-            <button
-              key={status}
-              type="button"
-              className="status-counter"
-              data-tone={status}
-              data-active={statusFilter === status}
-              aria-pressed={statusFilter === status}
-              onClick={() =>
-                onSelectStatus(statusFilter === status ? null : status)
-              }
-            >
-              <span className="state-dot" data-state={status} aria-hidden="true" />
-              <span>{TASK_STATUS_META[status].label}</span>
-              <span className="tabular">{statusCounts[status]}</span>
-            </button>
-          ))
+          TASK_STATUSES.map(counter)
         )}
       </div>
+
       <div className="status-bar-right">
-        <span
-          className="mono"
-          title="Tasks and relationships in the current scope and filter"
-        >
+        <span className="mono" title="Tasks and relationships in the current scope and filter">
           {filtering ? `${visibleTasks} / ${totalTasks} tasks` : `${totalTasks} tasks`}
           {" · "}
           {relationCount} relations
         </span>
-        {zoomPercent !== null ? (
-          <span className="mono" title="Board zoom">
-            {zoomPercent}%
+        {focusLabel === null ? null : (
+          <span className="status-focus mono" title="Worker focus narrows both views">
+            {focusLabel}
           </span>
-        ) : null}
+        )}
+        {zoomPercent === null ? null : (
+          <span className="status-zoom" aria-label="Board zoom">
+            <button
+              type="button"
+              className="status-zoom-btn"
+              aria-label="Zoom out"
+              title="Zoom out"
+              onClick={onZoomOut}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="status-zoom-value mono tabular"
+              aria-label="Reset zoom to 100%"
+              title="Reset zoom to 100%"
+              onClick={onZoomReset}
+            >
+              {zoomPercent}%
+            </button>
+            <button
+              type="button"
+              className="status-zoom-btn"
+              aria-label="Zoom in"
+              title="Zoom in"
+              onClick={onZoomIn}
+            >
+              +
+            </button>
+          </span>
+        )}
         <span className="status-hints">
           <button
             type="button"

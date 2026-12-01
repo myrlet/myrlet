@@ -14,7 +14,10 @@ import type { TaskTreeSource } from "./taskIndex";
 export interface TaskFilter {
   /** Free-text match against id, title, category, and the claimed worker id. */
   readonly query?: string;
+  /** One exact status (legacy single-select). */
   readonly status?: TaskStatus | "all" | null;
+  /** A multi-select status set; empty or absent means no status narrowing. */
+  readonly statuses?: ReadonlySet<TaskStatus>;
   readonly workerId?: string | "all" | null;
   readonly executorKind?: ExecutorKind | "all" | null;
 }
@@ -83,11 +86,15 @@ export function buildTaskTreeRows(
 
   const query = (filter.query ?? "").trim().toLowerCase();
   const statusFilter = activeStatus(filter);
+  const statusSet = filter.statuses !== undefined && filter.statuses.size > 0
+    ? filter.statuses
+    : null;
   const workerFilter = activeString(filter.workerId);
   const executorFilter = activeString(filter.executorKind);
   const filterActive =
     query !== "" ||
     statusFilter !== null ||
+    statusSet !== null ||
     workerFilter !== null ||
     executorFilter !== null;
 
@@ -95,6 +102,9 @@ export function buildTaskTreeRows(
   if (filterActive) {
     for (const task of tasks) {
       if (statusFilter !== null && task.status !== statusFilter) {
+        continue;
+      }
+      if (statusSet !== null && !statusSet.has(task.status)) {
         continue;
       }
       if (workerFilter !== null && task.claimedWorkerId !== workerFilter) {

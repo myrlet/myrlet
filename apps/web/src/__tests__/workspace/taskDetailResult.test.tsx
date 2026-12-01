@@ -80,6 +80,8 @@ describe("Result in Task Detail", () => {
     });
 
     await connectWorkspace();
+    /* t1 is finished; the Active perspective hides it, so widen to All Tasks. */
+    fireEvent.click(screen.getByRole("button", { name: /^all\b/i }));
     const card = document.querySelector('.atlas-node[data-task-id="t1"]') as HTMLElement;
     expect(within(card).queryByText(/result available/i)).toBeNull();
     fireEvent.click(card);

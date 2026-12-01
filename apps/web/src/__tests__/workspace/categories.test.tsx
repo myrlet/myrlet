@@ -109,7 +109,11 @@ function stubCategorySnapshot(
 }
 
 function categoryTrigger(label: RegExp = /category:/i): HTMLElement {
-  return screen.getByRole("button", { name: label });
+  /* One unified control bar now owns the only CategoryPicker. */
+  return within(screen.getByRole("toolbar", { name: /filters and view controls/i })).getByRole(
+    "button",
+    { name: label },
+  );
 }
 
 async function chooseCategory(name: string): Promise<void> {
@@ -237,6 +241,9 @@ describe("Category workspace scope", () => {
   it("adds an All Tasks scope that spans every category", async () => {
     stubCategorySnapshot([G1, GC1, R1, RC1]);
     await connectWorkspace();
+    /* The default Active perspective hides terminal Tasks; widen it so every
+       fixture is loaded before asserting on category scoping. */
+    fireEvent.click(screen.getByRole("button", { name: /^all\b/i }));
     await chooseCategory("release");
     expect(document.querySelector(".atlas-node[data-task-id=\"g1\"]")).toBeNull();
 
@@ -313,10 +320,15 @@ describe("Category workspace scope", () => {
   it("keeps multi-root parent edges and auto-expands each category's roots", async () => {
     stubCategorySnapshot([G1, GC1, G2, GC2, R1, RC1]);
     await connectWorkspace();
+    /* G2 is finished, so the Active default hides it; widen to All Tasks. */
+    fireEvent.click(screen.getByRole("button", { name: /^all\b/i }));
 
     expect(document.querySelectorAll(".atlas-node")).toHaveLength(4);
     expect(document.querySelectorAll('.atlas-edge[data-kind="parent"]')).toHaveLength(2);
     openList();
+    /* G2 was hidden while the scope was Active, so its branch starts collapsed;
+       Expand all states the whole general tree without depending on that. */
+    fireEvent.click(screen.getByRole("button", { name: /expand all task trees/i }));
     expect(document.querySelectorAll(".list-row")).toHaveLength(4);
 
     await openBoard();

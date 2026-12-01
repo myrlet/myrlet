@@ -12,14 +12,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { TASK_STATUS_META } from "../format";
 import { isWorkerOnline } from "../model/workerPresence";
+import { useTaskFilters } from "../state/useTaskFilters";
 import { countTaskRelations } from "./workAtlasLayout";
 import type { Theme } from "../state/useAppearance";
 import { useInspectorPanel } from "../state/useInspectorPanel";
 import type { useHub } from "../state/useHub";
+import { ALL_TASKS } from "../model/taskCategories";
 import { useTaskCategories } from "../state/useTaskCategories";
 import { useWorkspaceOutline } from "../state/useWorkspaceOutline";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { CommandPalette } from "./CommandPalette";
+import { BoardFilterMode, FilterBar, FilterToken } from "./FilterBar";
 import { CapabilitiesPanel } from "./CapabilitiesPanel";
 import { InspectorSlot } from "./InspectorSlot";
 import { ShortcutsModal } from "./ShortcutsModal";
@@ -72,50 +75,77 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   /* The Board opens first; List provides a compact task outline. */
   const [mode, setMode] = useState<WorkspaceMode>("board");
-  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
+  /* Board-only: when a status filter is active, keep every card in place and
+     mute the non-matching ones (`dim`), or show only matches (`hide`). */
+  const [boardFilterMode, setBoardFilterMode] = useState<"dim" | "hide">("dim");
   const [workersOpen, setWorkersOpen] = useState(false);
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [atlasMeta, setAtlasMeta] = useState<AtlasBoardMeta>(INITIAL_ATLAS_META);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  /* Phone layout: the five status counters collapse into one filter menu. */
-  const [compactStatusBar, setCompactStatusBar] = useState(false);
   const [dockWorkers, setDockWorkers] = useState(false);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const atlasRef = useRef<TaskGraphControls | null>(null);
-  const statusTriggerRef = useRef<HTMLButtonElement | null>(null);
   /* The real Workers trigger, so a drawer opened from ⌘K still returns focus
      to a mounted control rather than to the vanished palette option. */
   const workersTriggerRef = useRef<HTMLButtonElement | null>(null);
   const inspector = useInspectorPanel({ backgroundRef: workspaceRef });
 
+  const filters = useTaskFilters(scopedTasks);
   const {
-    statusFilter,
-    setStatusFilter,
-    clearFilter,
-    rows,
-    allExpanded,
-    statusCounts,
+    perspective,
+    setPerspective,
+    statuses,
+    toggleStatus,
+    clearStatuses,
+    query,
+    setQuery,
+    sort,
+    sortByColumn,
+    selection,
     visibleTasks,
-    toggleExpand,
-    toggleExpandAll,
-  } = useWorkspaceOutline(scopedTasks, currentCategory);
+    perspectiveTasks,
+    sortedTasks,
+    perspectiveCounts,
+    activeCount,
+  } = filters;
+  const filterActive = statuses.size > 0 || query.trim() !== "" || perspective === "active";
 
-  /* Switching scope clears the status filter: the new set is a fresh view, not
-     the old category's filter applied to unfamiliar Tasks. */
+  /* A Worker focus narrows both views, so the List rows are built from the
+     focused set while the outline's own filter stays the status/query set. */
+  const [focusWorkerId, setFocusWorkerId] = useState<string | null>(null);
+  const focusFilteredTasks = useMemo(
+    () =>
+      focusWorkerId === null
+        ? sortedTasks
+        : sortedTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
+    [focusWorkerId, sortedTasks],
+  );
+  const { rows, allExpanded, hasTreeRows, toggleExpand, toggleExpandAll } =
+    useWorkspaceOutline(focusFilteredTasks, currentCategory, selection, perspectiveCounts);
+
+  /* Switching scope clears the status narrowing: the new set is a fresh view,
+     not the old category's filter applied to unfamiliar Tasks. */
   const changeCategory = useCallback(
     (category: string) => {
-      clearFilter();
+      clearStatuses();
+      setQuery("");
       setCategory(category);
     },
-    [clearFilter, setCategory],
+    [clearStatuses, setCategory, setQuery],
+  );
+  const clearFilter = useCallback(() => {
+    clearStatuses();
+    setQuery("");
+  }, [clearStatuses, setQuery]);
+
+  /* A Task hidden by the current view can never stay selected. */
+  const visibleTaskIds = useMemo(
+    () => new Set(visibleTasks.map((task) => task.id)),
+    [visibleTasks],
   );
 
-  const scopedTaskIds = useMemo(
-    () => new Set(scopedTasks.map((task) => task.id)),
-    [scopedTasks],
-  );
 
   /** Snapshot facts for the selected Task, used while its detail read is pending. */
   const selectedSummary = useMemo(
@@ -153,14 +183,14 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     void hub.selectTask(null);
   }, [inspector.close, hub.selectTask]);
 
-  /** A category switch never leaves an Inspector open for a hidden Task. */
+  /** A category switch or filter never leaves an Inspector open for a hidden Task. */
   useEffect(() => {
-    if (hub.selectedTaskId === null || scopedTaskIds.has(hub.selectedTaskId)) {
+    if (hub.selectedTaskId === null || visibleTaskIds.has(hub.selectedTaskId)) {
       return;
     }
     inspector.close();
     void hub.selectTask(null);
-  }, [hub.selectedTaskId, hub.selectTask, inspector.close, scopedTaskIds]);
+  }, [hub.selectedTaskId, hub.selectTask, inspector.close, visibleTaskIds]);
 
   /* ------------------------------ Notices ------------------------------ */
 
@@ -203,21 +233,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     if (typeof window.matchMedia !== "function") {
       return;
     }
-    const media = window.matchMedia("(max-width: 820px)");
     const desktop = window.matchMedia("(min-width: 1025px)");
-    const sync = (): void => {
-      setCompactStatusBar(media.matches);
-      if (!media.matches) setStatusMenuOpen(false);
-    };
-    sync();
     const syncDock = (): void => setDockWorkers(desktop.matches);
     syncDock();
-    media.addEventListener("change", sync);
     desktop.addEventListener("change", syncDock);
-    return () => {
-      media.removeEventListener("change", sync);
-      desktop.removeEventListener("change", syncDock);
-    };
+    return () => desktop.removeEventListener("change", syncDock);
   }, []);
 
   /* ------------------------------ Keyboard ----------------------------- */
@@ -241,12 +261,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     },
     [rows, hub.selectedTaskId, selectTaskAndReveal],
   );
-
-  /** Close the phone status menu and put focus back on its trigger. */
-  const closeStatusMenu = useCallback(() => {
-    setStatusMenuOpen(false);
-    statusTriggerRef.current?.focus();
-  }, []);
 
   const togglePalette = useCallback(() => setPaletteOpen((current) => !current), []);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
@@ -272,8 +286,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     shortcutsOpen,
     workersOpen,
     workersDocked: dockWorkers,
-    statusMenuOpen,
-    filterApplied: statusFilter !== null,
+    statusMenuOpen: false,
+    filterApplied: statuses.size > 0 || query.trim() !== "",
     selectionActive: hub.selectedTaskId !== null || inspector.open,
     hasSelectedTask: hub.selectedTaskId !== null,
     togglePalette,
@@ -281,7 +295,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     openShortcuts,
     closeShortcuts,
     closeWorkers,
-    closeStatusMenu,
+    closeStatusMenu: () => undefined,
     clearFilter,
     clearWorkspace: clearSelection,
     toggleInspector,
@@ -294,13 +308,41 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   /* ------------------------------ Render ------------------------------- */
 
   const onlineWorkerCount = workers.filter(isWorkerOnline).length;
+  const pendingWorkerCount = workers.filter(
+    (worker) => !worker.revoked && worker.approval === "pending",
+  ).length;
   const boardMode = mode === "board";
   /* One honest relationship count for both views: the same three Hub relations
      the Board draws, restricted to the filtered set. Board ownership of it ended
      the state where leaving the Board froze the List on a stale number. */
   const relationCount = countTaskRelations(visibleTasks);
   const activeStatusLabel =
-    statusFilter === null ? null : TASK_STATUS_META[statusFilter].label;
+    statuses.size === 0
+      ? null
+      : [...statuses].map((status) => TASK_STATUS_META[status].label).join(", ");
+  /* A Worker's tasks are one quick filter away from the Workers drawer. */
+  const focusWorker = useMemo(
+    () =>
+      focusWorkerId === null
+        ? null
+        : workers.find((worker) => worker.workerId === focusWorkerId) ?? null,
+    [focusWorkerId, workers],
+  );
+  const focusWorkerTaskCount = useMemo(
+    () =>
+      focusWorkerId === null
+        ? 0
+        : focusFilteredTasks.length,
+    [focusFilteredTasks, focusWorkerId],
+  );
+  const focusWorkerLabel = focusWorker?.name?.trim() || focusWorkerId;
+  const displayedTasks = useMemo(
+    () =>
+      focusWorkerId === null
+        ? visibleTasks
+        : visibleTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
+    [focusWorkerId, visibleTasks],
+  );
   const workersPanel = workersOpen ? (
     <WorkersDrawer
       docked={dockWorkers}
@@ -322,6 +364,18 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       onUpdateWorker={updateWorker}
       onFetchWorkerDetail={hub.fetchWorkerDetail}
       onSelectTask={selectWorkerTask}
+      onFocusWorker={(workerId) => {
+        /* A Worker's claims cross categories and statuses, so this jump widens
+           to All Tasks + All perspective and drops the status narrowing: the
+           focus token then states exactly how many of those Tasks it found. */
+        clearStatuses();
+        setQuery("");
+        setPerspective("all");
+        setCategory(ALL_TASKS);
+        setFocusWorkerId(workerId);
+        setWorkersOpen(false);
+      }}
+      focusWorkerId={focusWorkerId}
       onOpenPairing={openWorkers}
       onCopyText={copyText}
     />
@@ -337,6 +391,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         eventCursor={hub.eventCursor}
         onlineWorkerCount={onlineWorkerCount}
         workerCount={workers.length}
+        pendingWorkerCount={pendingWorkerCount}
         workersOpen={workersOpen}
         onToggleWorkers={toggleWorkers}
         workersTriggerRef={workersTriggerRef}
@@ -354,22 +409,64 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
       <div className="workspace-split">
         <div className="view-body" data-view={mode} ref={workspaceRef}>
+          <FilterBar
+            perspective={perspective}
+            activeCount={activeCount}
+            totalCount={totalTasks}
+            allTasksCount={allTasksCount}
+            onSelectPerspective={setPerspective}
+            statuses={statuses}
+            statusCounts={perspectiveCounts}
+            onToggleStatus={toggleStatus}
+            onClearStatuses={clearStatuses}
+            query={query}
+            onChangeQuery={setQuery}
+            categories={categories}
+            currentCategory={currentCategory}
+            onSelectCategory={changeCategory}
+            sort={boardMode ? null : sort}
+            onSort={boardMode ? undefined : sortByColumn}
+          >
+            {boardMode ? (
+              <BoardFilterMode
+                mode={boardFilterMode}
+                onChange={setBoardFilterMode}
+                disabled={statuses.size === 0 && query.trim() === ""}
+              />
+            ) : null}
+            {focusWorkerId === null ? null : (
+              <FilterToken
+                label={`Worker ${focusWorkerLabel} · ${focusWorkerTaskCount}`}
+                onClear={() => setFocusWorkerId(null)}
+              />
+            )}
+          </FilterBar>
+
           {boardMode ? (
             <TaskGraphView
-              tasks={visibleTasks}
+              tasks={displayedTasks}
+              allTasks={
+                focusWorkerId === null
+                  ? perspectiveTasks
+                  : perspectiveTasks.filter((task) => task.claimedWorkerId === focusWorkerId)
+              }
+              filterMode={boardFilterMode}
+              filterActive={statuses.size > 0 || query.trim() !== ""}
               workers={workers}
-              categories={categories}
-              currentCategory={currentCategory}
-              totalTaskCount={allTasksCount}
               selectedTaskId={hub.selectedTaskId}
               selectedDetail={hub.selectedTask}
               inspectorOpen={inspector.open && !(dockWorkers && workersOpen)}
               activeStatusLabel={activeStatusLabel}
+              scopeKey={`${currentCategory ?? "none"}::${perspective}::${boardFilterMode}::${
+                activeStatusLabel ?? "all"
+              }::${focusWorkerId ?? "any"}`}
               onToggleInspector={toggleInspector}
-              onSelectCategory={changeCategory}
-              onClearFilter={clearFilter}
+              onFit={fitBoard}
+              onArrange={() => atlasRef.current?.arrange()}
+              onRestore={() => atlasRef.current?.restore()}
               onSelectTask={selectTaskAndReveal}
               onClearSelection={clearSelection}
+              onClearFilter={clearFilter}
               onBoardMetaChange={setAtlasMeta}
               controlsRef={atlasRef}
             />
@@ -384,16 +481,19 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               tasksTruncated={tasksTruncated}
               selectedTaskId={hub.selectedTaskId}
               allExpanded={allExpanded}
+              hasTreeRows={hasTreeRows}
               inspectorOpen={inspector.open && !(dockWorkers && workersOpen)}
               activeStatusLabel={activeStatusLabel}
+              filterActive={filterActive}
+              sort={sort}
+              onSort={sortByColumn}
+              showCategory={currentCategory === null || currentCategory === ""}
               onSelectTask={selectTaskAndReveal}
               onToggleExpand={toggleExpand}
               onToggleExpandAll={toggleExpandAll}
               onToggleInspector={toggleInspector}
               onCopyId={(taskId: string) => copyText("task id", taskId)}
-              hasActiveFilter={statusFilter !== null}
               onClearFilters={clearFilter}
-              compact={compactStatusBar}
             />
           )}
         </div>
@@ -422,17 +522,23 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       </div>
 
       <StatusBar
-        compact={compactStatusBar}
-        statusFilter={statusFilter}
-        statusCounts={statusCounts}
+        perspectiveCounts={perspectiveCounts}
+        statuses={statuses}
+        onToggleStatus={toggleStatus}
         totalTasks={totalTasks}
-        visibleTasks={visibleTasks.length}
+        visibleTasks={
+          focusWorkerId === null ? visibleTasks.length : focusFilteredTasks.length
+        }
+        focusLabel={
+          focusWorkerId === null
+            ? null
+            : `Worker ${focusWorker?.name?.trim() || focusWorkerId}`
+        }
         relationCount={relationCount}
         zoomPercent={boardMode ? atlasMeta.zoomPercent : null}
-        menuOpen={statusMenuOpen}
-        triggerRef={statusTriggerRef}
-        onMenuOpenChange={setStatusMenuOpen}
-        onSelectStatus={setStatusFilter}
+        onZoomIn={() => atlasRef.current?.zoomIn()}
+        onZoomOut={() => atlasRef.current?.zoomOut()}
+        onZoomReset={() => atlasRef.current?.resetZoom()}
         onOpenPalette={togglePalette}
         onOpenShortcuts={openShortcuts}
         onToggleInspector={toggleInspector}

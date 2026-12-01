@@ -14,33 +14,6 @@
   background: var(--bg-canvas);
 }
 
-.atlas-dock {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-  min-width: 0;
-  height: 42px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.atlas-dock::-webkit-scrollbar {
-  display: none;
-}
-
-.atlas-dock-label {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 /* The relationship legend states the three real line styles the canvas draws. */
 .atlas-legend {
   display: inline-flex;
@@ -77,13 +50,7 @@
   border-top: 1.2px dotted var(--text-muted);
 }
 
-.atlas-dock-divider {
-  flex: none;
-  width: 1px;
-  height: 18px;
-  background: var(--border-subtle);
-}
-
+/* The toolbar uses these two layout helpers; the old dock wrapper is gone. */
 .atlas-dock-spacer {
   flex: 1 1 auto;
   min-width: 4px;

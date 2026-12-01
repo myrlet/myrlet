@@ -2,23 +2,25 @@
  * Board/List outline state for the authenticated workspace.
  *
  * Owns tree expansion (initialized from the first Snapshot and reinitialized
- * when the category scope changes), the shared status filter projection, and
- * the derived rows, parent set, and per-status counts both views render. It
- * mounts with the workspace, so a new session starts from a fresh expansion and
- * filter.
+ * when the scope changes) and projects the filtered Task set into rows. The
+ * filter itself lives in `useTaskFilters`; this hook only decides which
+ * branches are open and which rows the List draws.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
+import type { TaskStatus } from "../api/types";
+import type { TaskFilterSelection } from "../model/taskFilters";
 import { buildTaskTreeRows } from "../model/taskTree";
 import type { TaskFilter } from "../model/taskTree";
+import type { TaskTreeSource } from "../model/taskIndex";
 
 export function useWorkspaceOutline(
-  tasks: readonly SnapshotTaskSummary[],
+  tasks: readonly TaskTreeSource[],
   scopeKey: string | null,
+  selection?: TaskFilterSelection,
+  statusCounts?: Readonly<Record<TaskStatus, number>>,
 ) {
-  const [statusFilter, setStatusFilter] = useState<TaskStatus | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
   const expandInitialized = useRef(false);
   const previousScopeKey = useRef(scopeKey);
@@ -26,15 +28,16 @@ export function useWorkspaceOutline(
   const parentIds = useMemo(() => {
     const parents = new Set<string>();
     for (const task of tasks) {
-      if (task.parentTaskId !== null) {
-        parents.add(task.parentTaskId);
+      const parent = "task" in task ? task.task.parentTaskId : task.parentTaskId;
+      if (parent !== null) {
+        parents.add(parent);
       }
     }
     return parents;
   }, [tasks]);
 
-  // First load and category changes: open every root Task that has children so
-  // the new List is readable without clicking. Later snapshots within one scope
+  // First load and scope changes: open every root Task that has children so the
+  // new List is readable without clicking. Later snapshots within one scope
   // never override the operator's choices.
   useEffect(() => {
     if (previousScopeKey.current !== scopeKey) {
@@ -48,7 +51,8 @@ export function useWorkspaceOutline(
     expandInitialized.current = true;
     const next = new Set<string>();
     for (const task of tasks) {
-      if (task.parentTaskId === null && parentIds.has(task.id)) {
+      const parent = "task" in task ? task.task.parentTaskId : task.parentTaskId;
+      if (parent === null && parentIds.has(task.id)) {
         next.add(task.id);
       }
     }
@@ -58,8 +62,11 @@ export function useWorkspaceOutline(
   }, [parentIds, scopeKey, tasks]);
 
   const filter = useMemo<TaskFilter>(
-    () => (statusFilter === null ? {} : { status: statusFilter }),
-    [statusFilter],
+    () =>
+      selection === undefined
+        ? {}
+        : { statuses: selection.statuses, query: selection.query },
+    [selection],
   );
 
   const rows = useMemo(
@@ -70,8 +77,11 @@ export function useWorkspaceOutline(
   const allExpanded =
     parentIds.size > 0 && Array.from(parentIds).every((taskId) => expanded.has(taskId));
 
-  const statusCounts = useMemo<Record<TaskStatus, number>>(() => {
-    const counts: Record<TaskStatus, number> = {
+  const counts = useMemo<Record<TaskStatus, number>>(() => {
+    if (statusCounts !== undefined) {
+      return { ...statusCounts };
+    }
+    const next: Record<TaskStatus, number> = {
       held: 0,
       queued: 0,
       dispatched: 0,
@@ -79,17 +89,10 @@ export function useWorkspaceOutline(
       cancelled: 0,
     };
     for (const task of tasks) {
-      counts[task.status] += 1;
+      next[task.status] = (next[task.status] ?? 0) + 1;
     }
-    return counts;
-  }, [tasks]);
-
-  /* The Board takes Tasks directly; the shared status filter applies here too. */
-  const visibleTasks = useMemo(
-    () =>
-      statusFilter === null ? tasks : tasks.filter((task) => task.status === statusFilter),
-    [tasks, statusFilter],
-  );
+    return next;
+  }, [statusCounts, tasks]);
 
   const toggleExpand = useCallback((taskId: string) => {
     setExpanded((current) => {
@@ -111,19 +114,12 @@ export function useWorkspaceOutline(
     });
   }, [parentIds]);
 
-  const clearFilter = useCallback(() => {
-    setStatusFilter(null);
-  }, []);
-
   return {
-    statusFilter,
-    setStatusFilter,
-    clearFilter,
     rows,
     allExpanded,
-    statusCounts,
-    visibleTasks,
+    statusCounts: counts,
     toggleExpand,
     toggleExpandAll,
+    hasTreeRows: parentIds.size > 0,
   };
 }
