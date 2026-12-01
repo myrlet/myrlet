@@ -21,7 +21,12 @@ use super::{PendingClaim, RuntimeCore, RuntimeError};
 
 impl RuntimeCore {
     pub(super) async fn handle_wakeup(&self, wakeup: HubWakeupPayload) -> Result<(), RuntimeError> {
-        if self.shutting_down.load(Ordering::SeqCst) || self.connection_id().is_none() {
+        // A draining Worker takes no new work: the wakeup hint reserves nothing, so
+        // ignoring it simply lets another eligible Worker claim the Task.
+        if self.shutting_down.load(Ordering::SeqCst) || self.is_draining() {
+            return Ok(());
+        }
+        if self.connection_id().is_none() {
             return Ok(());
         }
         if self

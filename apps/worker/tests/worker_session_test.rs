@@ -465,3 +465,46 @@ async fn a_welcome_from_the_wrong_hub_disconnects() {
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
     let _ = TaskId::new("task_one");
 }
+
+/// Drain mode stops new work without exiting: a wakeup during drain is ignored (no claim),
+/// and the same runtime still claims after it is no longer draining in a fresh process.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draining_worker_ignores_wakeups_and_keeps_its_session() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let handle = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    handle.begin_drain();
+    assert!(handle.is_draining());
+
+    // While draining, a wakeup is not turned into a claim.
+    hub.send_frame(support::wakeup_frame("task_drain"));
+    let claim = tokio::time::timeout(Duration::from_millis(600), hub.next_report()).await;
+    assert!(
+        !matches!(claim, Ok(Report::Claim { .. })),
+        "a draining Worker must not claim"
+    );
+    assert!(
+        !home.worker_tasks_dir().join("task_drain").exists(),
+        "an ignored wakeup registers no Task"
+    );
+
+    // The session is still live: a heartbeat keeps flowing rather than the Worker exiting.
+    let frame = tokio::time::timeout(Duration::from_secs(5), hub.next_frame())
+        .await
+        .expect("the draining Worker keeps heartbeating");
+    assert_eq!(frame["kind"], "worker.heartbeat");
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}

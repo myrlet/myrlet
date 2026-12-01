@@ -113,6 +113,7 @@ pub fn build_startup_prompt(req: &SubmitRequest) -> String {
     let progress = req.progress_path().display().to_string();
     let result_path = req.result_path();
     let result = result_path.display();
+    let context = structured_context(req);
     format!(
         "Myrlet Task ID: {task}\n\
 Task directory: {dir}\n\
@@ -143,8 +144,39 @@ file at or below 64 KiB and the compact report at or below 16 KiB.\n\
 \n\
 Optionally write the final Markdown result (private mode 0600, up to 64 KiB) to {result}\n\
 Before exiting, run: myrlet done {task}\n\
+{context}\
 \n\
 {prompt}",
         prompt = req.task.prompt,
+    )
+}
+
+/// The structured-context block appended before the Task prompt.
+///
+/// Myrlet never inlines or reformats `input`, `expectedOutput`, or `externalReferences`.
+/// When any is present it lists only those present field names, in a fixed order, and
+/// points the Harness at `myrlet tasks show <task-id>` for the exact stored values. An
+/// empty Task context adds nothing, so the prompt is unchanged for a definition without it.
+fn structured_context(req: &SubmitRequest) -> String {
+    let mut present = Vec::new();
+    if req.task.input.is_some() {
+        present.push("input");
+    }
+    if req.task.expected_output.is_some() {
+        present.push("expectedOutput");
+    }
+    if !req.task.external_references.is_empty() {
+        present.push("externalReferences");
+    }
+    if present.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\
+This Task also carries structured context: {fields}.\n\
+Fetch the complete, authoritative fields with:\n\
+  myrlet tasks show {task}\n",
+        fields = present.join(", "),
+        task = req.task_id,
     )
 }

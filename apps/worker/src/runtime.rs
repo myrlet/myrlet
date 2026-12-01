@@ -93,6 +93,10 @@ pub(super) struct RuntimeCore {
     connection: Mutex<Option<String>>,
     pub(super) reconnect: Notify,
     pub(super) shutting_down: AtomicBool,
+    /// Drain mode: no new wakeup is accepted and no new claim is admitted, while the
+    /// session, heartbeats, cancellations, and in-flight reports continue normally. Set by
+    /// `SIGUSR1`; never persisted, so a restart clears it.
+    pub(super) draining: AtomicBool,
     /// One async lock per Task, so a poll, exit, flush, or manual sync never overtakes
     /// another for the same Task. In memory only; a restart re-reads the store.
     pub(super) reconciliation: Mutex<HashMap<TaskId, Arc<tokio::sync::Mutex<()>>>>,
@@ -147,6 +151,7 @@ impl WorkerRuntime {
                 connection: Mutex::new(None),
                 reconnect: Notify::new(),
                 shutting_down: AtomicBool::new(false),
+                draining: AtomicBool::new(false),
                 reconciliation: Mutex::new(HashMap::new()),
                 task_adapters: Mutex::new(HashMap::new()),
                 activity: Mutex::new(HashMap::new()),
@@ -175,12 +180,17 @@ impl WorkerRuntime {
             let core = Arc::clone(&self.core);
             async move { core.watch_config().await }
         });
+        let drain_signal = tokio::spawn({
+            let core = Arc::clone(&self.core);
+            async move { core.watch_drain_signal().await }
+        });
         Arc::clone(&self.core).recover().await;
         let result = self.core.connect_loop(&mut shutdown).await;
         if result.is_ok() {
             self.core.drain().await;
         }
         watcher.abort();
+        drain_signal.abort();
         control.abort();
         exit_task.abort();
         report_task.abort();
@@ -198,6 +208,18 @@ impl WorkerRuntime {
     #[doc(hidden)]
     pub fn retained_task_count(&self) -> usize {
         self.core.store.load_all().len()
+    }
+
+    /// Put the Worker into drain mode without exiting it (observability + tests).
+    #[doc(hidden)]
+    pub fn begin_drain(&self) {
+        self.core.begin_drain();
+    }
+
+    /// Whether the Worker is currently draining (observability + tests).
+    #[doc(hidden)]
+    pub fn is_draining(&self) -> bool {
+        self.core.draining.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Occupied Slots (observability + tests).
@@ -279,6 +301,44 @@ impl RuntimeCore {
             .connection
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Enter drain mode: stop taking new work, keep serving existing work.
+    pub(super) fn begin_drain(&self) {
+        if !self
+            .draining
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            tracing::info!("worker is draining: no new wakeup or claim, in-flight work continues");
+        }
+    }
+
+    /// Whether the Worker is draining new work.
+    pub(super) fn is_draining(&self) -> bool {
+        self.draining.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Put the Worker into drain mode when the process receives `SIGUSR1`.
+    ///
+    /// Drain is a lighter step than shutdown: the Worker stays connected and finishes its
+    /// in-flight Tasks, but takes no new ones. `SIGTERM` / `SIGINT` still ends the process.
+    pub(super) async fn watch_drain_signal(self: Arc<Self>) {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            match signal(SignalKind::user_defined1()) {
+                Ok(mut drain) => {
+                    while drain.recv().await.is_some() {
+                        self.begin_drain();
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "SIGUSR1 listener unavailable"),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            std::future::pending::<()>().await;
+        }
     }
 
     /// A write was rejected with `409 StaleWrite` for `used`: if that token is still the
