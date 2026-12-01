@@ -11,6 +11,14 @@ use myrlet_protocol::{
 };
 use myrlet_store::{HubStore, StoreError};
 
+/// A no-filter list query bounded to `limit` summaries.
+fn list_limit(limit: usize) -> myrlet_protocol::TaskListQuery {
+    myrlet_protocol::TaskListQuery {
+        limit: Some(limit),
+        ..Default::default()
+    }
+}
+
 const T0: i64 = 1_764_070_000_000;
 const WORKER: &str = "wkr_000000000000";
 const OTHER: &str = "wkr_111111111111";
@@ -828,7 +836,7 @@ async fn progress_distinguishes_unreported_empty_and_skipped_plans() {
     let unreported = store.get_task(record.id.clone()).await.unwrap();
     assert!(unreported.progress.is_none());
     let listed = store
-        .list_tasks(10)
+        .list_tasks(list_limit(10))
         .await
         .unwrap()
         .tasks
@@ -860,7 +868,7 @@ async fn progress_distinguishes_unreported_empty_and_skipped_plans() {
         "detail keeps every distinct status in index order"
     );
     let summary = store
-        .list_tasks(10)
+        .list_tasks(list_limit(10))
         .await
         .unwrap()
         .tasks
@@ -891,7 +899,7 @@ async fn progress_distinguishes_unreported_empty_and_skipped_plans() {
     let detail = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(detail.progress.as_deref(), Some(&[][..]));
     let summary = store
-        .list_tasks(10)
+        .list_tasks(list_limit(10))
         .await
         .unwrap()
         .tasks
@@ -933,7 +941,7 @@ async fn progress_estimate_updates_alone_and_leaves_steps_untouched() {
     assert!(!receipt.duplicate, "a changed estimate is forwarded");
     let detail = store.get_task(record.id).await.unwrap();
     assert_eq!(detail.progress.as_ref().map(Vec::len), Some(1));
-    let summary = store.list_tasks(10).await.unwrap().tasks;
+    let summary = store.list_tasks(list_limit(10)).await.unwrap().tasks;
     let summary = summary
         .iter()
         .find(|task| task.id == detail.id)
@@ -965,7 +973,7 @@ async fn progress_estimate_round_trips_the_full_u64_range() {
         .await
         .expect("u64::MAX is a valid estimate");
     let summary = store
-        .list_tasks(10)
+        .list_tasks(list_limit(10))
         .await
         .unwrap()
         .tasks
@@ -1174,7 +1182,7 @@ async fn reads_expose_blockers_and_claimability() {
     assert!(!waiting.claimable);
     assert_eq!(waiting.blocked_by[0].task_id, first.id);
 
-    let page = store.list_tasks(100).await.unwrap();
+    let page = store.list_tasks(list_limit(100)).await.unwrap();
     assert_eq!(page.tasks.len(), 3);
     assert!(page.tasks.iter().any(|task| !task.blocked_by.is_empty()));
 }
@@ -1203,7 +1211,7 @@ async fn progress_and_result_are_independent_latest_values() {
         .await
         .unwrap();
     let summary = store
-        .list_tasks(10)
+        .list_tasks(list_limit(10))
         .await
         .unwrap()
         .tasks
@@ -1627,4 +1635,62 @@ async fn capabilities_add_remove_and_guard_live_tasks() {
         .unwrap()
         .capabilities
         .is_empty());
+}
+
+#[tokio::test]
+async fn eligibility_diagnostics_explain_why_a_queued_task_is_unclaimed() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = submit(&store, "diag", definition("diagnosed")).await;
+
+    // The online, capable Worker count reflects the live connection map.
+    let online: HashMap<WorkerId, u64> = [(worker(), 0)].into_iter().collect();
+    let eased = store
+        .task_eligibility_diagnostics(record.id.clone(), online.clone(), T0)
+        .await
+        .unwrap();
+    assert!(eased.claimable);
+    assert_eq!(eased.diagnostics.online_eligible_worker_count, 1);
+    assert!(eased.diagnostics.missing_capabilities.is_empty());
+    assert_eq!(eased.diagnostics.queued_for_ms, Some(0));
+    // No soft preference is set, so both preference hints are absent.
+    assert_eq!(eased.diagnostics.worker_with_preferred_role_online, None);
+    assert_eq!(
+        eased.diagnostics.worker_with_preferred_executor_kind_online,
+        None
+    );
+
+    // No Worker connected: nothing can claim it.
+    let lonely = store
+        .task_eligibility_diagnostics(record.id.clone(), HashMap::new(), T0 + 5_000)
+        .await
+        .unwrap();
+    assert_eq!(lonely.diagnostics.online_eligible_worker_count, 0);
+    assert_eq!(lonely.diagnostics.queued_for_ms, Some(5_000));
+
+    // A soft preference reports whether an eligible Worker matches it.
+    let mut preferred = definition("preferred");
+    preferred.routing.preferred_role = Some("builder".into());
+    preferred.routing.preferred_executor_kind = Some(myrlet_protocol::ExecutorKind::Claude);
+    let with_pref = store
+        .create_task("pref".into(), preferred, None, T0)
+        .await
+        .unwrap()
+        .0;
+    let hinted = store
+        .task_eligibility_diagnostics(with_pref.id.clone(), online, T0)
+        .await
+        .unwrap();
+    assert_eq!(
+        hinted.diagnostics.worker_with_preferred_role_online,
+        Some(false),
+        "the enrolled Worker has no builder role"
+    );
+    assert_eq!(
+        hinted
+            .diagnostics
+            .worker_with_preferred_executor_kind_online,
+        Some(true),
+        "the enrolled Worker reports the claude kind"
+    );
 }

@@ -827,3 +827,90 @@ async fn socket_send(socket: &mut common::Socket, frame: &serde_json::Value) {
         .await
         .expect("send frame");
 }
+
+#[tokio::test]
+async fn task_list_filters_paginates_and_validates_input() {
+    let hub = start().await;
+    for (key, category) in [("a", "build"), ("b", "build"), ("c", "deploy")] {
+        let body = json!({ "title": key, "prompt": "p", "category": category }).to_string();
+        assert_eq!(
+            hub.post_admin("/v1/tasks", Some(key), Some(&body)).await.0,
+            201
+        );
+    }
+
+    // A category filter narrows the page and reports the filtered total.
+    let filtered = hub.get_admin("/v1/tasks?category=build").await;
+    assert_eq!(filtered.0, 200, "{}", filtered.1);
+    assert_eq!(filtered.1["totalTasks"], 2);
+    assert!(filtered.1["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|task| task["category"] == "build"));
+
+    // Paging with `limit` yields a `nextCursor` that continues without repeating a Task.
+    let first = hub.get_admin("/v1/tasks?limit=1").await;
+    assert_eq!(first.1["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(first.1["truncated"], true);
+    let cursor = first.1["nextCursor"].as_str().expect("nextCursor");
+    let second = hub
+        .get_admin(&format!("/v1/tasks?limit=10&cursor={}", url_escape(cursor)))
+        .await;
+    assert_eq!(second.0, 200, "{}", second.1);
+    let seen: Vec<&str> = first.1["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(second.1["tasks"].as_array().unwrap())
+        .map(|task| task["id"].as_str().unwrap())
+        .collect();
+    let unique: std::collections::HashSet<&str> = seen.iter().copied().collect();
+    assert_eq!(seen.len(), unique.len(), "pages never repeat a Task");
+    assert_eq!(second.1["nextCursor"], serde_json::Value::Null);
+    assert_eq!(second.1["truncated"], false);
+
+    // An unknown status and a malformed cursor are bad requests, not empty pages.
+    assert_eq!(hub.get_admin("/v1/tasks?status=bogus").await.0, 400);
+    assert_eq!(hub.get_admin("/v1/tasks?cursor=nope").await.0, 400);
+}
+
+/// Percent-encode a cursor for use in a query string.
+fn url_escape(raw: &str) -> String {
+    raw.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn stats_report_worker_and_task_counts() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let _dispatched = hub
+        .claim_one(&mut socket, &credential, &connection, "stats")
+        .await;
+    // Also queue one Task nobody has claimed.
+    let queued = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("queued-stats"),
+            Some(r#"{"title":"Queued","prompt":"p"}"#),
+        )
+        .await;
+    assert_eq!(queued.0, 201);
+
+    let stats = hub.get_admin("/v1/stats").await;
+    assert_eq!(stats.0, 200, "{}", stats.1);
+    assert_eq!(stats.1["workers"]["online"], 1);
+    assert_eq!(stats.1["workers"]["pendingApproval"], 0);
+    assert_eq!(stats.1["tasks"]["dispatched"], 1);
+    assert_eq!(stats.1["tasks"]["queued"], 1);
+    assert_eq!(stats.1["queued"]["count"], 1);
+    assert_eq!(stats.1["totals"]["tasks"], 2);
+}

@@ -113,6 +113,16 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
 - **Local control socket** (`worker/control.sock`, mode `0600`): the `myrlet progress sync`, `myrlet done`, and `myrlet result check/sync/status` commands write one JSON request line here and read one `LocalReply`. Every such operation names its actual Task ID; the Worker resolves its own recorded paths and rejects an ID it never registered. A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot.
 - On `SIGTERM` / `SIGINT`, Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs` in `worker.yaml` (default 30 s per [Configuration — Overridable Defaults](configuration.md#overridable-defaults)), reaps owned Unix process groups where applicable, and exits without fabricating `finished` reports.
 
+### Drain mode
+
+`SIGUSR1` puts a running Worker into **drain** without exiting it. In drain the Worker:
+
+- ignores every incoming `hub.wakeup` and admits no new claim, so it takes no new work;
+- keeps its WSS session, heartbeats, and cancellation handling, so it stays online and reachable for its already-claimed Tasks;
+- lets every currently running Slot finish its execution and converge its Progress, Result, Activity, and Finish reports normally.
+
+Drain is in-memory and process-lifetime only: it is never persisted, never reported in `worker.hello`, and a restart clears it. It is a lighter operator step than shutdown for retiring a Worker from rotation while its in-flight work completes. An operator who wants the Worker to stop entirely still sends `SIGTERM` / `SIGINT`.
+
 ### Progress sync
 
 `myrlet progress sync <task-id>` sends one JSON line, for example `{"operation":"progress_sync","taskId":"task_01"}`, through the local control socket. The CLI supplies neither a file path nor a report body. The Worker reads its recorded Progress path, applies the [Progress validation and normalization rules](harness-integration.md#progress-steps), compares the normalized value, and sends a changed snapshot through the existing [Worker HTTP endpoint](hub-api.md#worker-progress-result-finish-and-activity-reporting-http). The command, fallback poll, reconnect flush, and restart recovery all enter the same serialized per-Task reconciliation. A low-frequency fallback poll covers missed commands and unavailable sockets.

@@ -5,16 +5,18 @@ use std::collections::HashMap;
 use rusqlite::{params, Connection};
 
 use myrlet_protocol::{
-    BlockingDependency, GlobalSnapshot, SnapshotTaskSummary, SubtreeCounts, TaskEligibility,
-    TaskId, TaskListResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse, WorkerId,
-    SNAPSHOT_SCHEMA_VERSION,
+    BlockingDependency, EligibilityDiagnostics, GlobalSnapshot, SnapshotTaskSummary, SubtreeCounts,
+    TaskCursor, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskRecord, TaskStatus,
+    TaskTreeDirection, TaskTreeResponse, WorkerId, SNAPSHOT_SCHEMA_VERSION,
 };
 
 use crate::error::StoreError;
 use crate::events::latest_seq;
 use crate::inventory;
 use crate::progress;
-use crate::task_row::{list_task_rows, load_task, TaskRow};
+use crate::task_row::{
+    count_filtered_tasks, list_filtered_task_rows, list_task_rows, load_task, TaskRow,
+};
 use crate::tasks::{blocked_dependencies, build_record};
 
 /// Derived per-status counts for the subtree rooted at `task_id` (inclusive).
@@ -203,32 +205,54 @@ pub fn list_snapshot(
     })
 }
 
-/// Bounded newest-first Task summaries for `GET /v1/tasks` (no Worker inventory).
-pub fn list_tasks(conn: &Connection, limit: usize) -> Result<TaskListResponse, StoreError> {
-    let total: i64 = conn.query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))?;
-    let total_tasks = u64::try_from(total).unwrap_or(0);
-    let rows = list_task_rows(conn, limit)?;
+/// Bounded, filtered, keyset-paginated Task summaries for `GET /v1/tasks`.
+///
+/// `total_tasks` counts every Task matching the filters, `truncated` says whether more
+/// matches remain past this page, and `nextCursor` continues strictly after the last
+/// returned Task by `(createdAtMs, id)`.
+pub fn list_tasks(
+    conn: &Connection,
+    query: &TaskListQuery,
+) -> Result<TaskListResponse, StoreError> {
+    let total_tasks = count_filtered_tasks(conn, query)?;
+    let (rows, truncated) = list_filtered_task_rows(conn, query)?;
+    let next_cursor = truncated
+        .then(|| {
+            rows.last().map(|row| {
+                TaskCursor {
+                    created_at_ms: row.created_at_ms,
+                    id: row.id.clone(),
+                }
+                .encode()
+            })
+        })
+        .flatten();
     let mut tasks = Vec::with_capacity(rows.len());
     for row in &rows {
         tasks.push(summary(conn, row)?);
     }
     Ok(TaskListResponse {
-        truncated: total_tasks > tasks.len() as u64,
+        truncated,
         total_tasks,
+        next_cursor,
         event_cursor: latest_seq(conn)?,
         tasks,
     })
 }
 
 /// Whether one Task is claimable right now, and which prerequisites still block it.
+///
+/// Diagnostics are filled only by [`crate::eligibility::diagnose`]; this base read leaves
+/// them at their defaults.
 pub fn eligibility(conn: &Connection, task_id: &TaskId) -> Result<TaskEligibility, StoreError> {
     let row = load_task(conn, task_id)?;
     let blocked_by: Vec<BlockingDependency> = blocked_dependencies(conn, task_id)?;
-    let claimable = row.status == myrlet_protocol::TaskStatus::Queued && blocked_by.is_empty();
+    let claimable = row.status == TaskStatus::Queued && blocked_by.is_empty();
     Ok(TaskEligibility {
         task_id: task_id.clone(),
         claimable,
         blocked_by,
+        diagnostics: EligibilityDiagnostics::default(),
     })
 }
 

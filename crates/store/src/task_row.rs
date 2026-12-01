@@ -6,11 +6,12 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use myrlet_protocol::{
-    CancelState, ExecutorKind, RunRecord, SlotId, TaskDefinition, TaskId, TaskStatus, Usage,
-    WorkerId,
+    CancelState, ExecutorKind, RunRecord, SlotId, TaskCursor, TaskDefinition, TaskId,
+    TaskListQuery, TaskStatus, Usage, WorkerId,
 };
 
 use crate::error::StoreError;
+use crate::tasks::status_str;
 
 /// Stored free text; an absent column reads as `None`.
 pub type Text = String;
@@ -274,4 +275,121 @@ pub fn list_task_rows(conn: &Connection, limit: usize) -> Result<Vec<TaskRow>, S
         tasks.push(to_task_row(row?)?);
     }
     Ok(tasks)
+}
+
+/// Optional filters over the `tasks` alias `t`, and an optional keyset continuation.
+///
+/// Every present filter becomes an `AND` predicate with one bound value; `cursor`, when
+/// present, continues strictly after the last returned `(createdAtMs, id)`.
+struct TaskFilter {
+    predicates: Vec<(&'static str, rusqlite::types::Value)>,
+    cursor: Option<TaskCursor>,
+}
+
+impl TaskFilter {
+    fn from(query: &TaskListQuery) -> Self {
+        let mut predicates = Vec::new();
+        if let Some(status) = query.status {
+            predicates.push((
+                "t.status = ?",
+                rusqlite::types::Value::Text(status_str(status).to_owned()),
+            ));
+        }
+        if let Some(parent) = &query.parent_task_id {
+            predicates.push((
+                "t.parent_task_id = ?",
+                rusqlite::types::Value::Text(parent.as_str().to_owned()),
+            ));
+        }
+        if let Some(category) = &query.category {
+            predicates.push((
+                "t.category = ?",
+                rusqlite::types::Value::Text(category.clone()),
+            ));
+        }
+        if let Some(worker) = &query.claimed_worker_id {
+            predicates.push((
+                "t.claimed_worker_id = ?",
+                rusqlite::types::Value::Text(worker.as_str().to_owned()),
+            ));
+        }
+        if let Some(worker) = &query.owner_worker_id {
+            predicates.push((
+                "t.owner_worker_id = ?",
+                rusqlite::types::Value::Text(worker.as_str().to_owned()),
+            ));
+        }
+        Self {
+            predicates,
+            cursor: query.cursor.as_deref().and_then(TaskCursor::decode),
+        }
+    }
+
+    /// The `WHERE` clause, `""` when nothing filters.
+    fn where_clause(&self) -> String {
+        let mut clauses: Vec<&str> = self.predicates.iter().map(|(clause, _)| *clause).collect();
+        if self.cursor.is_some() {
+            clauses.push("(t.created_at_ms < ? OR (t.created_at_ms = ? AND t.id < ?))");
+        }
+        if clauses.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", clauses.join(" AND "))
+        }
+    }
+
+    /// The values to bind, in clause order: predicates, then cursor, then an optional limit.
+    fn values(&self, limit: Option<usize>) -> Vec<rusqlite::types::Value> {
+        let mut values: Vec<rusqlite::types::Value> = self
+            .predicates
+            .iter()
+            .map(|(_, value)| value.clone())
+            .collect();
+        if let Some(cursor) = &self.cursor {
+            values.push(cursor.created_at_ms.into());
+            values.push(cursor.created_at_ms.into());
+            values.push(rusqlite::types::Value::Text(cursor.id.as_str().to_owned()));
+        }
+        if let Some(limit) = limit {
+            values.push(i64::try_from(limit).unwrap_or(i64::MAX).into());
+        }
+        values
+    }
+}
+
+/// Filtered, keyset-paginated Task rows plus whether more matches remain.
+pub fn list_filtered_task_rows(
+    conn: &Connection,
+    query: &TaskListQuery,
+) -> Result<(Vec<TaskRow>, bool), StoreError> {
+    let limit = query.limit.unwrap_or(usize::MAX);
+    let filter = TaskFilter::from(query);
+    let sql = format!(
+        "SELECT {TASK_COLUMNS} FROM tasks t{} \
+         ORDER BY t.created_at_ms DESC, t.id DESC LIMIT ?",
+        filter.where_clause()
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(
+        rusqlite::params_from_iter(filter.values(Some(limit.saturating_add(1)))),
+        map_task,
+    )?;
+    let mut tasks = Vec::new();
+    for row in rows {
+        tasks.push(to_task_row(row?)?);
+    }
+    let truncated = tasks.len() > limit;
+    tasks.truncate(limit);
+    Ok((tasks, truncated))
+}
+
+/// Total Tasks matching `query`'s filters, ignoring pagination.
+pub fn count_filtered_tasks(conn: &Connection, query: &TaskListQuery) -> Result<u64, StoreError> {
+    let filter = TaskFilter::from(query);
+    let sql = format!("SELECT COUNT(*) FROM tasks t{}", filter.where_clause());
+    let mut stmt = conn.prepare(&sql)?;
+    let total: i64 = stmt.query_row(rusqlite::params_from_iter(filter.values(None)), |row| {
+        row.get(0)
+    })?;
+    Ok(u64::try_from(total).unwrap_or(0))
 }

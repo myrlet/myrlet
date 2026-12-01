@@ -32,7 +32,9 @@ Credentials:
                                token, Hub reads and Task coordination use this credential.
 
 Hub reads (Owner or Admin; Worker only for its own Task and direct related Tasks):
-  tasks list [--limit <n>]                 Bounded newest-first Task summaries
+  tasks list [--limit <n>] [--status <s>] [--parent-task-id <id>] [--category <c>]
+             [--claimed-worker-id <wkr_…>] [--owner-worker-id <wkr_…>] [--cursor <c>]
+                                           Filtered, keyset-paginated Task summaries
   tasks show <id>                          One Task with its claim, Result, run record, and Summary
   tasks tree <id> [--direction ancestors|descendants] [--max-depth <n>] [--limit <n>]
   tasks eligibility <id>                   Why a queued Task is or is not claimable right now
@@ -40,11 +42,13 @@ Hub reads (Owner or Admin; Worker only for its own Task and direct related Tasks
   workers list                             Enrolled Workers, approval, inventory, and roles
   workers show <id>                        One Worker with inventory, unknownCapabilities, and claimable Tasks
   capabilities list                        The Hub's Admin-managed capability list
+  stats                                    Hub operations overview: Workers, Task counts, queue backlog
   events watch [--cursor <seq>] [--limit <n>]
 
 Task coordination (Owner or Admin):
   tasks submit --file <def.json> | --title <t> --prompt <p> [--idempotency-key <k>]
                [--parent-task-id <id>] [--depends-on <id>]... [--capability <name>]...
+               [--input <json>] [--expected-output <json>] [--ref <string>]...
                [--preferred-executor-kind claude|codex|pi|process]
   tasks retry <id> [--idempotency-key <k>]
                Resubmit <id>'s definition as a new Task linked by sourceTaskId

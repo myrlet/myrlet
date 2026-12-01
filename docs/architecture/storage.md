@@ -61,10 +61,24 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 
 The `workers` row holds the server-controlled `permissionTier` (`worker` or `owner`), the Admin-set display `name` and `roles`, approval, and `inventory_json`, the Worker's latest reported `worker.hello` inventory. New pairing defaults to `worker`; only Admin can change the tier, `name`, or `roles`. Trust decisions, inventory reports, Admin updates, and their associated Pair or tier change are serialized by the existing SQLite writer. The `capabilities` table is owned by [Authorization — Capability list](authorization.md#capability-list). The authority rules for these facts live in [Authorization](authorization.md).
 
+### Retention
+
+Three tables are swept periodically by the single writer, so their growth is bounded without new tables or counters:
+
+- `hub_events` keeps the newest `EVENT_RETENTION_WINDOW` rows ([Configuration](configuration.md#fixed-constants)). Trimming only ever removes rows a backfill cursor could no longer replay, so the `410 CursorExpired` boundary is unchanged, and the `AUTOINCREMENT` key never reuses a `seq`.
+- `enrollment_codes` rows that expired or were consumed are deleted after the pairing-code retention period; a live unredeemed code is never touched.
+- `idempotency_keys` rows older than the idempotency retention period are deleted; no caller replays a key that old, so the same key re-applies as a fresh command rather than conflicting.
+
+Retention deletes only rows that can no longer be observed or replayed; it never rewrites Task, Worker, or capability facts.
+
 ## Worker Per-Task Directory and `task.json`
 
 The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, pending Progress/Finish/cancel/Result intent, the outstanding Progress stamp and hash, and confirmed content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory.
 
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. The file-ownership and size rules are owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files).
 
-`task.json` also records the `executionRef` that identifies one submitted Harness process (boot ID, process-group ID, and group-leader start time) so restart recovery can prove or disprove process identity. See [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery).
+`task.json` also records the `executionRef` that identifies one submitted Harness process (boot ID, process-group ID, and group-leader start time) so restart recovery can prove or disprove process identity. See [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery). It also records a local `submitError` observation when the Adapter could not start the Harness after registration, and a `terminalAtMs` stamp once handling reached its terminal report; the maintenance sweep uses that stamp for the retention below and never prunes by wall-clock guesswork.
+
+### Worker Task-directory retention
+
+The Worker periodically removes a `worker/tasks/<taskId>/` directory only when **all** of these hold: the Finish (or cancel answer) is acknowledged, no Progress intent or Result revision is outstanding, the in-memory Activity queue is drained, and the `terminalAtMs` stamp is older than the retention period ([Configuration](configuration.md#fixed-constants)). A Task that is running, re-adopting a recovered process, awaiting an acknowledgement, or still has anything to report is never pruned, so recovery and reporting are never stranded by cleanup.

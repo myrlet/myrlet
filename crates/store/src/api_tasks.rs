@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use myrlet_protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, CancelTaskRequest,
     CapabilityListResponse, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot,
-    HubEventEnvelope, TaskBundleImportRequest, TaskDefinition, TaskEligibility, TaskId,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
-    UpdateTaskRequest, WorkerId,
+    HubEventEnvelope, StatsResponse, TaskBundleImportRequest, TaskDefinition, TaskEligibility,
+    TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection,
+    TaskTreeResponse, UpdateTaskRequest, WorkerId,
 };
 
 use crate::{
@@ -206,9 +206,21 @@ impl HubStore {
             .await
     }
 
-    pub async fn list_tasks(&self, limit: usize) -> Result<TaskListResponse, StoreError> {
+    /// Filtered, keyset-paginated Task summaries for `GET /v1/tasks`.
+    pub async fn list_tasks(&self, query: TaskListQuery) -> Result<TaskListResponse, StoreError> {
         self.db
-            .call(move |conn| reads::list_tasks(conn, limit))
+            .call(move |conn| reads::list_tasks(conn, &query))
+            .await
+    }
+
+    /// Read-only Hub operations overview for `GET /v1/stats`.
+    pub async fn stats(
+        &self,
+        online_map: HashMap<WorkerId, u64>,
+        now_ms: i64,
+    ) -> Result<StatsResponse, StoreError> {
+        self.db
+            .call(move |conn| crate::stats::stats(conn, &online_map, now_ms))
             .await
     }
 
@@ -322,6 +334,18 @@ impl HubStore {
     pub async fn task_eligibility(&self, task_id: TaskId) -> Result<TaskEligibility, StoreError> {
         self.db
             .call(move |conn| reads::eligibility(conn, &task_id))
+            .await
+    }
+
+    /// Claimability of one Task with read-only diagnostics over the live fleet.
+    pub async fn task_eligibility_diagnostics(
+        &self,
+        task_id: TaskId,
+        online_map: HashMap<WorkerId, u64>,
+        now_ms: i64,
+    ) -> Result<TaskEligibility, StoreError> {
+        self.db
+            .call(move |conn| crate::eligibility::diagnose(conn, &task_id, &online_map, now_ms))
             .await
     }
 

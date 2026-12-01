@@ -400,3 +400,70 @@ async fn worker_update_and_capabilities_use_the_contract_routes() {
     assert_eq!(removed.name, "xcode");
     assert!(removed.removed);
 }
+
+#[tokio::test]
+async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
+    let seen = SeenPaths::default();
+    let app = Router::new()
+        .route(
+            "/v1/tasks",
+            get(
+                |State(seen): State<SeenPaths>, uri: axum::http::Uri| async move {
+                    seen.0
+                        .lock()
+                        .unwrap()
+                        .push(("GET".to_string(), uri.to_string(), None));
+                    Json(json!({
+                        "tasks": [],
+                        "totalTasks": 0,
+                        "truncated": false,
+                        "nextCursor": null,
+                        "eventCursor": 7
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/stats",
+            get(|| async {
+                Json(json!({
+                    "generatedAtMs": 1,
+                    "workers": { "online": 1, "offline": 0, "pendingApproval": 0 },
+                    "tasks": { "held": 0, "queued": 1, "dispatched": 0, "finished": 0, "cancelled": 0 },
+                    "totals": { "tasks": 1 },
+                    "queued": { "count": 1, "oldestQueuedForMs": 100, "claimableNow": 1 }
+                }))
+            }),
+        )
+        .with_state(seen.clone());
+    let client = Client::new(spawn(app).await, "admin-token").unwrap();
+
+    let query = myrlet_protocol::TaskListQuery {
+        status: Some(myrlet_protocol::TaskStatus::Queued),
+        category: Some("build stuff".into()),
+        claimed_worker_id: Some(WorkerId::new("wkr_000000000000")),
+        limit: Some(25),
+        cursor: Some("1764070000000:task_01".into()),
+        ..Default::default()
+    };
+    let page = client.list_tasks(&query).await.unwrap();
+    assert_eq!(page.event_cursor, 7);
+    assert!(page.next_cursor.is_none());
+    let recorded = seen.0.lock().unwrap().pop().unwrap();
+    assert_eq!(recorded.0, "GET");
+    assert!(recorded.1.starts_with("/v1/tasks?"), "{}", recorded.1);
+    assert!(recorded.1.contains("status=queued"), "{}", recorded.1);
+    assert!(
+        recorded.1.contains("category=build%20stuff"),
+        "a value with a space is percent-encoded: {}",
+        recorded.1
+    );
+    assert!(recorded.1.contains("claimedWorkerId=wkr_000000000000"));
+    assert!(recorded.1.contains("cursor=1764070000000%3Atask_01"));
+    assert!(recorded.1.contains("limit=25"));
+
+    let overview = client.stats().await.unwrap();
+    assert_eq!(overview.workers.online, 1);
+    assert_eq!(overview.tasks.queued, 1);
+    assert_eq!(overview.queued.claimable_now, 1);
+}

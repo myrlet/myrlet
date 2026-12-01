@@ -1,0 +1,112 @@
+//! Read-only Hub operations statistics for `GET /v1/stats`.
+//!
+//! Every field is computed from the existing `tasks` and `workers` rows plus the in-memory
+//! live-connection map. No counter is stored, so the overview can never drift from the
+//! authoritative store, and it reserves no capacity.
+
+use std::collections::HashMap;
+
+use rusqlite::Connection;
+
+use myrlet_protocol::{
+    QueuedStats, StatsResponse, StatsTotals, TaskStatusCounts, WorkerId, WorkerStats,
+};
+
+use crate::error::StoreError;
+use crate::tasks::status_str;
+
+/// Build the operations overview as of `now_ms`.
+pub fn stats(
+    conn: &Connection,
+    online_map: &HashMap<WorkerId, u64>,
+    now_ms: i64,
+) -> Result<StatsResponse, StoreError> {
+    let tasks = task_status_counts(conn)?;
+    let workers = worker_stats(conn, online_map)?;
+    let queued = queued_stats(conn, now_ms)?;
+    Ok(StatsResponse {
+        generated_at_ms: now_ms,
+        workers,
+        totals: StatsTotals {
+            tasks: tasks.held + tasks.queued + tasks.dispatched + tasks.finished + tasks.cancelled,
+        },
+        tasks,
+        queued,
+    })
+}
+
+fn count_where(conn: &Connection, sql: &str) -> Result<u64, StoreError> {
+    let count: i64 = conn.query_row(sql, [], |row| row.get(0))?;
+    Ok(u64::try_from(count).unwrap_or(0))
+}
+
+fn task_status_counts(conn: &Connection) -> Result<TaskStatusCounts, StoreError> {
+    let mut counts = TaskStatusCounts::default();
+    let mut stmt = conn.prepare("SELECT status, COUNT(*) FROM tasks GROUP BY status")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    for row in rows {
+        let (status, count) = row?;
+        let count = u64::try_from(count).unwrap_or(0);
+        match status.as_str() {
+            "held" => counts.held = count,
+            "queued" => counts.queued = count,
+            "dispatched" => counts.dispatched = count,
+            "finished" => counts.finished = count,
+            "cancelled" => counts.cancelled = count,
+            other => {
+                return Err(StoreError::invalid(format!(
+                    "unknown stored task status {other}"
+                )))
+            }
+        }
+    }
+    Ok(counts)
+}
+
+fn worker_stats(
+    conn: &Connection,
+    online_map: &HashMap<WorkerId, u64>,
+) -> Result<WorkerStats, StoreError> {
+    let enrolled = count_where(conn, "SELECT COUNT(*) FROM workers")?;
+    let pending = count_where(
+        conn,
+        "SELECT COUNT(*) FROM workers WHERE approval = 'pending' AND revoked = 0",
+    )?;
+    let online = u64::try_from(online_map.len()).unwrap_or(u64::MAX);
+    Ok(WorkerStats {
+        online,
+        offline: enrolled.saturating_sub(online),
+        pending_approval: pending,
+    })
+}
+
+fn queued_stats(conn: &Connection, now_ms: i64) -> Result<QueuedStats, StoreError> {
+    let count = count_where(
+        conn,
+        &format!(
+            "SELECT COUNT(*) FROM tasks WHERE status = '{}'",
+            status_str(myrlet_protocol::TaskStatus::Queued)
+        ),
+    )?;
+    let oldest_created: Option<i64> = conn.query_row(
+        "SELECT MIN(created_at_ms) FROM tasks WHERE status = 'queued'",
+        [],
+        |row| row.get(0),
+    )?;
+    // A queued Task is claimable when every declared dependency is already `finished`.
+    let claimable_now = count_where(
+        conn,
+        "SELECT COUNT(*) FROM tasks t WHERE t.status = 'queued' AND NOT EXISTS ( \
+             SELECT 1 FROM task_deps d JOIN tasks dep ON dep.id = d.depends_on_task_id \
+             WHERE d.task_id = t.id AND dep.status != 'finished' \
+         )",
+    )?;
+    Ok(QueuedStats {
+        count,
+        oldest_queued_for_ms: oldest_created
+            .map(|created| u64::try_from(now_ms.saturating_sub(created).max(0)).unwrap_or(0)),
+        claimable_now,
+    })
+}

@@ -462,11 +462,13 @@ export interface BlockingDependency {
   status: TaskStatus;
 }
 
-/** Bounded newest-first Task summary page returned by `GET /v1/tasks`. */
+/** Bounded Task summary page returned by `GET /v1/tasks`. */
 export interface TaskListResponse {
   tasks: SnapshotTaskSummary[];
   totalTasks: number;
   truncated: boolean;
+  /** Opaque cursor for the next page; `null` on the last page. */
+  nextCursor?: string | null;
   eventCursor: number;
 }
 
@@ -481,6 +483,17 @@ export interface TaskEligibility {
   taskId: TaskId;
   claimable: boolean;
   blockedBy: BlockingDependency[];
+  /** Read-only fleet hints explaining why a queued Task is unclaimed (Owner/Admin). */
+  diagnostics?: EligibilityDiagnostics;
+}
+
+/** Read-only claimability hints accompanying `TaskEligibility`. */
+export interface EligibilityDiagnostics {
+  onlineEligibleWorkerCount: number;
+  missingCapabilities: string[];
+  workerWithPreferredRoleOnline: boolean | null;
+  workerWithPreferredExecutorKindOnline: boolean | null;
+  queuedForMs: number | null;
 }
 
 /* --------------------------------------------------------------------- */

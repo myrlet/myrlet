@@ -13,7 +13,7 @@ mod workers;
 
 pub use workers::{
     approved, capability_added, capability_list, capability_removed, enrollment, policy, revoked,
-    rotate, worker_detail, worker_list, worker_updated,
+    rotate, stats, worker_detail, worker_list, worker_updated,
 };
 
 fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {

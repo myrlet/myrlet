@@ -59,7 +59,11 @@ async fn capture(
     };
     hub.push(Recorded {
         method: parts.method.to_string(),
-        path: parts.uri.path().to_string(),
+        path: parts
+            .uri
+            .path_and_query()
+            .map(std::string::ToString::to_string)
+            .unwrap_or_default(),
         key,
         authorization,
         body,
@@ -71,6 +75,7 @@ async fn capture(
 fn router(hub: Hub) -> Router {
     Router::new()
         .route("/v1/snapshot", get(|| async { Json(snapshot_value()) }))
+        .route("/v1/stats", get(|| async { Json(stats_value()) }))
         .route(
             "/v1/tasks",
             get(|| async { Json(task_list()) }).post(|| async {
@@ -320,6 +325,16 @@ fn task_read(status: &str, claim: Value) -> Value {
     json!({ "task": task(status, claim), "summary": null, "related": [] })
 }
 
+fn stats_value() -> Value {
+    json!({
+        "generatedAtMs":100,
+        "workers":{"online":1,"offline":0,"pendingApproval":0},
+        "tasks":{"held":0,"queued":1,"dispatched":0,"finished":0,"cancelled":0},
+        "totals":{"tasks":1},
+        "queued":{"count":1,"oldestQueuedForMs":100,"claimableNow":1}
+    })
+}
+
 fn task_list() -> Value {
     json!({
         "tasks":[{
@@ -332,7 +347,7 @@ fn task_list() -> Value {
                                "estimatedRemainingMs":15000},"activityCount":2,
             "subtree":{"total":1,"held":1,"queued":0,"dispatched":0,"finished":0,"cancelled":0}
         }],
-        "totalTasks":1,"truncated":false,"eventCursor":41
+        "totalTasks":1,"truncated":false,"nextCursor":null,"eventCursor":41
     })
 }
 
@@ -1468,4 +1483,98 @@ async fn tasks_eligibility_reads_claimability_and_blockers() {
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "GET");
     assert_eq!(recorded.path, "/v1/tasks/task_01/eligibility");
+}
+
+#[tokio::test]
+async fn tasks_list_filters_and_stats_render() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (raw, _) = ok(
+        &[
+            "--json",
+            "tasks",
+            "list",
+            "--status",
+            "queued",
+            "--category",
+            "build",
+            "--limit",
+            "5",
+        ],
+        &url,
+    )
+    .await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["tasks"][0]["id"], "task_01");
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "GET");
+    assert!(recorded.path.starts_with("/v1/tasks?"), "{}", recorded.path);
+    assert!(recorded.path.contains("status=queued"), "{}", recorded.path);
+    assert!(
+        recorded.path.contains("category=build"),
+        "{}",
+        recorded.path
+    );
+    assert!(recorded.path.contains("limit=5"), "{}", recorded.path);
+
+    // An unknown status is a usage error, before any Hub call.
+    let (code, _, err) = run(
+        &["tasks", "list", "--status", "bogus"],
+        Some(&url),
+        Some("t"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("--status"), "{err}");
+
+    let (human, _) = ok(&["stats"], &url).await;
+    assert!(human.contains("Workers: 1 online"), "{human}");
+    assert!(human.contains("claimable now 1"), "{human}");
+}
+
+#[tokio::test]
+async fn tasks_submit_passes_structured_context_flags() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (_, _) = ok(
+        &[
+            "tasks",
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--input",
+            r#"{"path":"src/lib.rs"}"#,
+            "--expected-output",
+            r#"{"ok":true}"#,
+            "--ref",
+            "https://example.test/spec",
+            "--ref",
+            "https://example.test/other",
+        ],
+        &url,
+    )
+    .await;
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "POST");
+    assert_eq!(recorded.path, "/v1/tasks");
+    assert_eq!(recorded.body["input"], json!({ "path": "src/lib.rs" }));
+    assert_eq!(recorded.body["expectedOutput"], json!({ "ok": true }));
+    assert_eq!(
+        recorded.body["externalReferences"],
+        json!(["https://example.test/spec", "https://example.test/other"])
+    );
+
+    // A non-JSON --input is a usage error rather than a silent string coercion.
+    let (code, _, err) = run(
+        &[
+            "tasks", "submit", "--title", "T", "--prompt", "P", "--input", "not-json",
+        ],
+        Some(&url),
+        Some("t"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("--input"), "{err}");
 }

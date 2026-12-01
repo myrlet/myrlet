@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::{TaskId, WorkerId};
 use crate::snapshot::{SnapshotTaskSummary, SnapshotWorker};
-use crate::task::{RelatedTaskSummary, TaskExecution, TaskRecord, TaskRouting};
+use crate::task::{RelatedTaskSummary, TaskExecution, TaskRecord, TaskRouting, TaskStatus};
 
 /// Stable error body; never leaks internal SQLite causes.
 ///
@@ -205,6 +205,48 @@ pub struct TaskTreeResponse {
     pub truncated: bool,
 }
 
+/// `GET /v1/tasks` filters and keyset pagination.
+///
+/// Every field is optional: an absent filter is not applied, an absent `limit` uses the
+/// default page bound, and an absent `cursor` starts from the newest Task. The cursor is
+/// the opaque `nextCursor` a previous page returned, so paging continues strictly after
+/// the last returned Task by `(createdAtMs, id)`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskListQuery {
+    pub status: Option<TaskStatus>,
+    pub parent_task_id: Option<TaskId>,
+    pub category: Option<String>,
+    pub claimed_worker_id: Option<WorkerId>,
+    pub owner_worker_id: Option<WorkerId>,
+    pub limit: Option<usize>,
+    pub cursor: Option<String>,
+}
+
+/// One decoded keyset cursor: the last returned Task's position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskCursor {
+    pub created_at_ms: i64,
+    pub id: TaskId,
+}
+
+impl TaskCursor {
+    /// Opaque wire form; clients never parse it.
+    pub fn encode(&self) -> String {
+        format!("{}:{}", self.created_at_ms, self.id.as_str())
+    }
+
+    /// Decode a cursor previously produced by [`TaskCursor::encode`]; `None` when malformed.
+    pub fn decode(raw: &str) -> Option<Self> {
+        let (created, id) = raw.split_once(':')?;
+        let created_at_ms = created.parse::<i64>().ok()?;
+        let id = TaskId::new(id);
+        if !id.is_valid_segment() {
+            return None;
+        }
+        Some(Self { created_at_ms, id })
+    }
+}
+
 /// `GET /v1/tasks` response: bounded Task summaries plus the Snapshot event cursor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -212,6 +254,9 @@ pub struct TaskListResponse {
     pub tasks: Vec<SnapshotTaskSummary>,
     pub total_tasks: u64,
     pub truncated: bool,
+    /// Opaque cursor for the next page; `null` on the last page.
+    #[serde(default)]
+    pub next_cursor: Option<String>,
     pub event_cursor: u64,
 }
 
@@ -220,6 +265,58 @@ pub struct TaskListResponse {
 #[serde(rename_all = "camelCase")]
 pub struct WorkerListResponse {
     pub workers: Vec<SnapshotWorker>,
+}
+
+/// `GET /v1/stats` response: a read-only Hub operations overview.
+///
+/// Every field is computed from existing Task and Worker rows plus the live-connection
+/// map; it holds no counter state and never drifts from the authoritative store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsResponse {
+    pub generated_at_ms: i64,
+    pub workers: WorkerStats,
+    pub tasks: TaskStatusCounts,
+    pub totals: StatsTotals,
+    pub queued: QueuedStats,
+}
+
+/// Worker connectivity and approval counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerStats {
+    pub online: u64,
+    pub offline: u64,
+    pub pending_approval: u64,
+}
+
+/// Task counts per stored status.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskStatusCounts {
+    pub held: u64,
+    pub queued: u64,
+    pub dispatched: u64,
+    pub finished: u64,
+    pub cancelled: u64,
+}
+
+/// Whole-store totals.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsTotals {
+    pub tasks: u64,
+}
+
+/// The `queued` backlog, as an observation rather than a scheduling promise.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedStats {
+    pub count: u64,
+    /// Age of the oldest `queued` Task; `null` when none is queued.
+    pub oldest_queued_for_ms: Option<u64>,
+    /// Queued Tasks with every dependency `finished`.
+    pub claimable_now: u64,
 }
 
 #[cfg(test)]

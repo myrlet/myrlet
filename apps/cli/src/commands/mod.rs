@@ -44,8 +44,25 @@ pub async fn execute<W: Write>(
     let client = authorize(env, &command)?;
     match command {
         Command::Help => Ok(()),
-        Command::TasksList { limit } => {
-            let page = client.list_tasks(limit).await.map_err(runtime)?;
+        Command::TasksList {
+            limit,
+            status,
+            parent_task_id,
+            category,
+            claimed_worker_id,
+            owner_worker_id,
+            cursor,
+        } => {
+            let query = myrlet_protocol::TaskListQuery {
+                status,
+                parent_task_id,
+                category,
+                claimed_worker_id,
+                owner_worker_id,
+                limit,
+                cursor,
+            };
+            let page = client.list_tasks(&query).await.map_err(runtime)?;
             render(output::task_list(stdout, &page, json))
         }
         Command::TasksShow { id } => {
@@ -300,6 +317,10 @@ pub async fn execute<W: Write>(
             let list = client.list_capabilities().await.map_err(runtime)?;
             render(output::capability_list(stdout, &list, json))
         }
+        Command::Stats => {
+            let overview = client.stats().await.map_err(runtime)?;
+            render(output::stats(stdout, &overview, json))
+        }
         Command::CapabilitiesAdd { name, description } => {
             let request = myrlet_protocol::CreateCapabilityRequest { name, description };
             let response = client.create_capability(&request).await.map_err(runtime)?;
@@ -398,6 +419,7 @@ impl Command {
             Command::WorkersApprove { .. } => "workers approve",
             Command::WorkersUpdate { .. } => "workers update",
             Command::CapabilitiesList => "capabilities list",
+            Command::Stats => "stats",
             Command::CapabilitiesAdd { .. } => "capabilities add",
             Command::CapabilitiesRemove { .. } => "capabilities remove",
             Command::PolicyShow => "policy show",
