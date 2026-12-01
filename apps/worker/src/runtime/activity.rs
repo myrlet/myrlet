@@ -25,14 +25,15 @@ use myrlet_worker::activity::RunFacts;
 use myrlet_worker::ActivityTailer;
 use myrlet_worker::LocalTaskRecord;
 
-/// Marker prefix of the deterministic placeholder that replaces one Activity record whose own
-/// encoding exceeds the upload budget. It is durable so the Hub shows why text is absent.
-const OVERSIZED_MARKER: &str = "[record omitted by Worker:";
-
 /// One bounded upload: an ordered prefix of the queue and the checkpoint to persist once the
 /// whole queue is drained.
 pub(crate) struct ActivityUpload {
     pub(crate) items: Vec<ActivityItem>,
+    /// The run record, degraded to a bounded marker if its fields alone would exceed the
+    /// request budget.
+    pub(crate) run: Option<RunRecord>,
+    /// The latest Summary, degraded to a bounded marker if it alone would exceed the budget.
+    pub(crate) summary: Option<String>,
     /// Number of queued items this upload covers (the acknowledged prefix length).
     pub(crate) acknowledged: usize,
     /// This upload drains the queue, so `checkpoint` may become durable.
@@ -97,26 +98,29 @@ impl ActivityTracker {
         }
     }
 
-    /// The latest Summary the Hub should store, if this Task has one.
-    pub(crate) fn summary(&self) -> Option<String> {
-        self.summary.clone()
-    }
-
     /// The next bounded upload: an ordered queue prefix whose encoded request fits
     /// `max_bytes`, the latest Summary, and the checkpoint to persist once the queue drains.
     /// `None` when there is nothing left to send.
+    ///
+    /// The optional run record and Summary are part of the same request, so they are bounded
+    /// too: a Summary that alone would exceed the budget is replaced by a deterministic note,
+    /// and the envelope always leaves room for at least one item. A permanently oversized
+    /// POST would otherwise 413 forever and block Finish.
     pub(crate) fn take_batch(
         &self,
-        run: Option<&RunRecord>,
+        run: Option<RunRecord>,
         max_bytes: usize,
     ) -> Option<ActivityUpload> {
         if self.queue.is_empty() && run.is_none() && self.summary.is_none() {
             return None;
         }
-        let envelope = envelope_bytes(run, self.summary.as_deref());
+        let (run, summary) = fit_envelope(run, self.summary.clone(), max_bytes);
+        let envelope = envelope_bytes(run.as_ref(), summary.as_deref());
         let (acknowledged, items) = split_prefix(&self.queue, envelope, max_bytes);
         Some(ActivityUpload {
             items,
+            run,
+            summary,
             acknowledged,
             drained: acknowledged == self.queue.len(),
             checkpoint: self.tailer.checkpoint(),
@@ -184,6 +188,66 @@ fn envelope_bytes(run: Option<&RunRecord>, summary: Option<&str>) -> usize {
     .map_or(usize::MAX / 4, |bytes| bytes.len())
 }
 
+/// Room the envelope must leave for at least one item (a placeholder is far smaller). Without
+/// this, a Summary that fills the request budget would leave no room for any record.
+const MIN_ITEM_HEADROOM: usize = 4 * 1024;
+
+/// Bound the non-item payload so the whole request can never exceed `max_bytes`.
+///
+/// A Summary or `run` identifier larger than the budget is replaced by a deterministic note
+/// stating its encoded size, exactly like an individually oversized Activity record. The
+/// values stay explicit and diagnosable instead of producing a request the Hub rejects forever.
+fn fit_envelope(
+    run: Option<RunRecord>,
+    summary: Option<String>,
+    max_bytes: usize,
+) -> (Option<RunRecord>, Option<String>) {
+    let budget = max_bytes.saturating_sub(MIN_ITEM_HEADROOM);
+    if envelope_bytes(run.as_ref(), summary.as_deref()) <= budget {
+        return (run, summary);
+    }
+
+    // Degrade the Summary first: it is the largest optional field and least structured.
+    let summary = summary.map(|text| bounded_note("summary", text.len()));
+    if envelope_bytes(run.as_ref(), summary.as_deref()) <= budget {
+        tracing::warn!(
+            "Activity Summary exceeds the upload budget; uploading a deterministic placeholder"
+        );
+        return (run, summary);
+    }
+
+    // Then the run record's free-form identifiers; timestamps and usage are small integers.
+    let mut run = run;
+    if let Some(record) = &mut run {
+        record.model = record
+            .model
+            .take()
+            .map(|text| bounded_note("model", text.len()));
+        record.session_id = record
+            .session_id
+            .take()
+            .map(|text| bounded_note("sessionId", text.len()));
+    }
+    if envelope_bytes(run.as_ref(), summary.as_deref()) <= budget {
+        tracing::warn!(
+            "Activity run record exceeds the upload budget; uploading bounded identifiers"
+        );
+        return (run, summary);
+    }
+
+    // Last resort: the run record is optional Activity metadata. Dropping it keeps the
+    // timeline and Finish flowing; the omission is logged.
+    tracing::warn!(
+        "Activity run record cannot fit the upload budget; omitting it from this upload"
+    );
+    (None, summary)
+}
+
+/// A short deterministic note recording an omitted field and its original encoded size.
+fn bounded_note(field: &str, bytes: usize) -> String {
+    format!("[{field} omitted by Worker: {bytes} bytes exceeds the 2 MiB upload limit]")
+}
+
 /// The exact wire size of one item, or a large sentinel when it cannot be encoded.
 fn item_wire_len(item: &ActivityItem) -> usize {
     serde_json::to_vec(item).map_or(usize::MAX / 4, |bytes| bytes.len())
@@ -220,7 +284,7 @@ fn split_prefix(
             limit = max_bytes,
             "Activity record does not fit the upload budget; uploading a deterministic placeholder"
         );
-        let placeholder = oversized_placeholder(item, size);
+        let placeholder = fit_placeholder(item, size, max_bytes.saturating_sub(used));
         used = used.saturating_add(item_wire_len(&placeholder));
         batch.push(placeholder);
     }
@@ -230,7 +294,7 @@ fn split_prefix(
 /// The durable record that replaces one individually oversized item: same `seq` and kind, the
 /// same `name`/`status`, and exactly one short note where its content was.
 fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
-    let note = format!("{OVERSIZED_MARKER} {bytes} bytes exceeds the 2 MiB upload limit]");
+    let note = note_with_size("record", bytes);
     ActivityItem {
         seq: item.seq,
         kind: item.kind,
@@ -241,6 +305,25 @@ fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
         is_error: None,
         status: item.status,
     }
+}
+
+/// A placeholder that fits `budget`, shrinking its optional free-form fields if needed.
+fn fit_placeholder(item: &ActivityItem, bytes: usize, budget: usize) -> ActivityItem {
+    let mut placeholder = oversized_placeholder(item, bytes);
+    if item_wire_len(&placeholder) > budget {
+        placeholder.name = None;
+    }
+    if item_wire_len(&placeholder) > budget {
+        placeholder.text = Some(note_with_size("record", bytes));
+        placeholder.input = None;
+        placeholder.output = None;
+    }
+    placeholder
+}
+
+/// The deterministic omission note used for both records and envelope fields.
+fn note_with_size(field: &str, bytes: usize) -> String {
+    format!("[{field} omitted by Worker: {bytes} bytes exceeds the 2 MiB upload limit]")
 }
 
 #[cfg(test)]
@@ -331,6 +414,32 @@ mod tests {
             assert_eq!(next_count, 1);
             assert_eq!(next[0].seq, 8);
         }
+    }
+
+    #[test]
+    fn an_oversized_summary_is_bounded_and_never_gets_its_own_oversized_request() {
+        let mut tracker = tracker();
+        tracker.queue = vec![message(1, "kept".to_owned())];
+        tracker.summary = Some("s".repeat(16 * 1024));
+        let max = 8 * 1024;
+        let upload = tracker.take_batch(None, max).expect("an upload");
+        let summary = upload.summary.as_deref().expect("a Summary field");
+        assert!(
+            summary.contains("summary omitted by Worker"),
+            "the oversized Summary is replaced by an explicit note: {summary}"
+        );
+        assert!(!upload.items.is_empty(), "the record still uploads");
+        let encoded = serde_json::to_vec(&ActivityUploadRequest {
+            run: upload.run.clone(),
+            items: upload.items.clone(),
+            harness_summary: upload.summary.clone(),
+        })
+        .expect("encode the request");
+        assert!(
+            encoded.len() <= max,
+            "the whole request stays within the budget: {}",
+            encoded.len()
+        );
     }
 
     #[test]

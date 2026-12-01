@@ -384,3 +384,48 @@ async fn a_final_summary_and_run_record_are_uploaded_before_finish() {
     );
     stop_worker(worker, shutdown).await;
 }
+
+/// A final Summary larger than the Hub's request bound must not produce a permanently rejected
+/// POST. The Worker replaces it with an explicit note, keeps every request within the bound,
+/// and still converges Finish (review finding on #75).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_oversized_summary_is_bounded_and_finish_still_converges() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let huge = "s".repeat(3 * 1024 * 1024);
+    seed_finished_claude_task(
+        &home,
+        "task_huge_summary",
+        "startup prompt",
+        &[message_line("kept message"), result_line(&huge)],
+    );
+
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+    stop_worker(worker, shutdown).await;
+
+    let mut saw_summary_note = false;
+    for report in &reports {
+        if let Report::Activity {
+            body_bytes,
+            harness_summary,
+            ..
+        } = report
+        {
+            assert!(
+                *body_bytes <= support::MAX_BODY_BYTES,
+                "every Activity request stays within the Hub bound: {body_bytes}"
+            );
+            if harness_summary
+                .as_deref()
+                .is_some_and(|summary| summary.contains("summary omitted by Worker"))
+            {
+                saw_summary_note = true;
+            }
+        }
+    }
+    assert!(
+        saw_summary_note,
+        "the oversized Summary is replaced by an explicit, diagnosable note"
+    );
+}

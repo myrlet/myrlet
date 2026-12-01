@@ -315,12 +315,12 @@ impl RuntimeCore {
                     return None;
                 }
                 let run = tracker.run_record(record, started_at_ms);
-                let upload = tracker.take_batch(run.as_ref(), MAX_ACTIVITY_REQUEST_BYTES)?;
+                let upload = tracker.take_batch(run, MAX_ACTIVITY_REQUEST_BYTES)?;
                 Some(Prepared {
                     request: ActivityUploadRequest {
-                        run,
+                        run: upload.run,
                         items: upload.items,
-                        harness_summary: tracker.summary(),
+                        harness_summary: upload.summary,
                     },
                     acknowledged: upload.acknowledged,
                     checkpoint: upload.drained.then_some(upload.checkpoint),
