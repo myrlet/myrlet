@@ -87,9 +87,11 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let tasks = directory.path().join("tasks");
         myrlet_protocol::paths::ensure_private_dir(&tasks).expect("tasks dir");
-        let store = Arc::new(TaskStore::open(tasks).expect("store"));
+        let store = Arc::new(TaskStore::open(tasks.clone()).expect("store"));
         let task_id = TaskId::new("task_offload");
-        let dir = directory.path().join("task_offload");
+        // The record's `taskDir` must be the canonical `tasks/<taskId>` directory; the store
+        // now rejects a path outside that root.
+        let dir = tasks.join(task_id.as_str());
         myrlet_protocol::paths::ensure_private_dir(&dir).expect("task dir");
         store
             .register_if_absent(myrlet_worker::LocalTaskRecord::new(
