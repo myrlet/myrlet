@@ -291,8 +291,9 @@ fn split_prefix(
     (items.len(), batch)
 }
 
-/// The durable record that replaces one individually oversized item: same `seq` and kind, the
-/// same `name`/`status`, and exactly one short note where its content was.
+/// The durable record that replaces one individually oversized item: same `seq` and kind,
+/// the same `name`/`status` (the name may be dropped only when it itself cannot fit), and
+/// exactly one short note where its content was.
 fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
     let note = note_with_size("record", bytes);
     ActivityItem {
