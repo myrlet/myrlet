@@ -11,9 +11,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { TASK_STATUS_META } from "../format";
-import { isWorkerOnline } from "../model/workerPresence";
+import { workerLabel } from "../model/workerPresence";
 import { useTaskFilters } from "../state/useTaskFilters";
-import { countTaskRelations } from "./workAtlasLayout";
 import type { Theme } from "../state/useAppearance";
 import { useInspectorPanel } from "../state/useInspectorPanel";
 import type { useHub } from "../state/useHub";
@@ -22,23 +21,23 @@ import { useTaskCategories } from "../state/useTaskCategories";
 import { useWorkspaceOutline } from "../state/useWorkspaceOutline";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { CommandPalette } from "./CommandPalette";
-import { BoardFilterMode, FilterBar, FilterToken } from "./FilterBar";
+import { CenterIsland, LeftIsland, RightIsland } from "./CanvasIslands";
 import { CapabilitiesPanel } from "./CapabilitiesPanel";
 import { InspectorSlot } from "./InspectorSlot";
 import { ShortcutsModal } from "./ShortcutsModal";
-import { StatusBar } from "./StatusBar";
 
 import { TaskGraphView } from "./TaskGraphView";
 import type { AtlasBoardMeta, TaskGraphControls } from "./TaskGraphView";
 import { TaskTreeTable } from "./TaskTreeTable";
-import { TopBar } from "./TopBar";
-import type { WorkspaceMode } from "./TopBar";
+import type { WorkspaceMode } from "./CanvasIslands";
 import { WorkersDrawer } from "./WorkersDrawer";
 import { useWorkerCommandNotices } from "./useWorkerCommandNotices";
 
 const INITIAL_ATLAS_META: AtlasBoardMeta = {
   zoomPercent: 100,
   canRestore: false,
+  onCanvas: 0,
+  archived: 0,
 };
 
 type WorkspaceHub = Pick<ReturnType<typeof useHub>,
@@ -70,14 +69,15 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   } = useTaskCategories(tasks);
   /* Tasks in the current scope, and every Task loaded: the picker's `All Tasks`
      row states the second, the status bar the first. */
-  const totalTasks = scopedTasks.length;
   const allTasksCount = tasks.length;
 
-  /* The Board opens first; List provides a compact task outline. */
+  /* Canvas opens first; List stays the dense alternative. */
   const [mode, setMode] = useState<WorkspaceMode>("board");
+  /** One Task the canvas should fly to, consumed after the flight. */
+  const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
   /* Board-only: when a status filter is active, keep every card in place and
      mute the non-matching ones (`dim`), or show only matches (`hide`). */
-  const [boardFilterMode, setBoardFilterMode] = useState<"dim" | "hide">("dim");
+  const boardFilterMode = "dim" as const;
   const [workersOpen, setWorkersOpen] = useState(false);
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [atlasMeta, setAtlasMeta] = useState<AtlasBoardMeta>(INITIAL_ATLAS_META);
@@ -183,8 +183,17 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       if (focusWorkerId !== null) setFocusWorkerId(null);
       if (dockWorkers) setWorkersOpen(false);
       revealTask(taskId);
+      /* The canvas consumes this once and animates the camera to the card. */
+      setFlyToTaskId(taskId);
     },
-    [currentCategory, dockWorkers, effectiveCategoryByTaskId, focusWorkerId, changeCategory, revealTask],
+    [
+      currentCategory,
+      dockWorkers,
+      effectiveCategoryByTaskId,
+      focusWorkerId,
+      changeCategory,
+      revealTask,
+    ],
   );
 
   const selectWorkerTask = useCallback(
@@ -312,15 +321,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   /* ------------------------------ Render ------------------------------- */
 
-  const onlineWorkerCount = workers.filter(isWorkerOnline).length;
-  const pendingWorkerCount = workers.filter(
-    (worker) => !worker.revoked && worker.approval === "pending",
-  ).length;
   const boardMode = mode === "board";
-  /* One honest relationship count for both views: the same three Hub relations
-     the Board draws, restricted to the filtered set. Board ownership of it ended
-     the state where leaving the Board froze the List on a stale number. */
-  const relationCount = countTaskRelations(visibleTasks);
   const activeStatusLabel =
     statuses.size === 0
       ? null
@@ -340,7 +341,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         : focusFilteredTasks.length,
     [focusFilteredTasks, focusWorkerId],
   );
-  const focusWorkerLabel = focusWorker?.name?.trim() || focusWorkerId;
   /* A Worker's display name wherever a Task fact names it; the raw id stays in
      the tooltip so it is always recoverable. */
   const workerLabels = useMemo(() => {
@@ -357,6 +357,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         : visibleTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
     [focusWorkerId, visibleTasks],
   );
+  /* The canvas owns isolation; the island mirrors its on/off state. */
+  const [canvasIsolated, setCanvasIsolated] = useState(false);
+
   const workersPanel = workersOpen ? (
     <WorkersDrawer
       docked={dockWorkers}
@@ -395,67 +398,63 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     />
   ) : null;
 
+  /* The token states the Worker's readable name (workerLabel falls back to a
+     short id), never the raw identifier. */
+  const focusWorkerToken =
+    focusWorkerId === null || focusWorker === null
+      ? null
+      : `Worker ${workerLabel(focusWorker)} · ${focusWorkerTaskCount}`;
+
   return (
     <>
-      <TopBar
-        mode={mode}
-        onSelectMode={setMode}
-        baseUrl={baseUrl}
-        connection={hub.connection}
-        eventCursor={hub.eventCursor}
-        onlineWorkerCount={onlineWorkerCount}
-        workerCount={workers.length}
-        pendingWorkerCount={pendingWorkerCount}
-        workersOpen={workersOpen}
-        onToggleWorkers={toggleWorkers}
-        workersTriggerRef={workersTriggerRef}
-        onRefresh={refresh}
-        theme={theme}
-        onChangeTheme={onChangeTheme}
-        onDisconnect={hub.disconnect}
-        onOpenShortcuts={openShortcuts}
-        settings={hub.settings}
-        settingsBusy={settingsBusy}
-        settingsError={settingsError}
-        onChangeSecurityTrust={changeSecurityTrust}
-        onOpenCapabilities={() => setCapabilitiesOpen(true)}
-      />
+      <div className="island-layer">
+        <LeftIsland
+          baseUrl={baseUrl}
+          connection={hub.connection}
+          eventCursor={hub.eventCursor}
+          onRefresh={refresh}
+          mode={mode}
+          onSelectMode={setMode}
+          categories={categories}
+          currentCategory={currentCategory}
+          allTasksCount={allTasksCount}
+          onSelectCategory={changeCategory}
+        />
+        <CenterIsland
+          perspective={perspective}
+          activeCount={activeCount}
+          onSelectPerspective={setPerspective}
+          query={query}
+          onChangeQuery={setQuery}
+          statuses={statuses}
+          statusCounts={perspectiveCounts}
+          onToggleStatus={toggleStatus}
+          onClearStatuses={clearStatuses}
+          workerToken={focusWorkerToken}
+          onClearWorker={() => setFocusWorkerId(null)}
+          isolated={canvasIsolated}
+          onClearIsolation={() => atlasRef.current?.isolateSelected()}
+          onOpenPalette={togglePalette}
+        />
+        <RightIsland
+          workers={workers}
+          workersOpen={workersOpen}
+          onOpenWorkers={toggleWorkers}
+          workersTriggerRef={workersTriggerRef}
+          theme={theme}
+          onChangeTheme={onChangeTheme}
+          onDisconnect={hub.disconnect}
+          onOpenShortcuts={openShortcuts}
+          onOpenCapabilities={() => setCapabilitiesOpen(true)}
+          settings={hub.settings}
+          settingsBusy={settingsBusy}
+          settingsError={settingsError}
+          onChangeSecurityTrust={changeSecurityTrust}
+        />
+      </div>
 
       <div className="workspace-split">
         <div className="view-body" data-view={mode} ref={workspaceRef}>
-          <FilterBar
-            perspective={perspective}
-            activeCount={activeCount}
-            totalCount={totalTasks}
-            allTasksCount={allTasksCount}
-            onSelectPerspective={setPerspective}
-            statuses={statuses}
-            statusCounts={perspectiveCounts}
-            onToggleStatus={toggleStatus}
-            onClearStatuses={clearStatuses}
-            query={query}
-            onChangeQuery={setQuery}
-            categories={categories}
-            currentCategory={currentCategory}
-            onSelectCategory={changeCategory}
-            sort={boardMode ? null : sort}
-            onSort={boardMode ? undefined : sortByColumn}
-          >
-            {boardMode ? (
-              <BoardFilterMode
-                mode={boardFilterMode}
-                onChange={setBoardFilterMode}
-                disabled={statuses.size === 0 && query.trim() === ""}
-              />
-            ) : null}
-            {focusWorkerId === null ? null : (
-              <FilterToken
-                label={`Worker ${focusWorkerLabel} · ${focusWorkerTaskCount}`}
-                onClear={() => setFocusWorkerId(null)}
-              />
-            )}
-          </FilterBar>
-
           {boardMode ? (
             <TaskGraphView
               tasks={displayedTasks}
@@ -482,6 +481,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               onClearSelection={clearSelection}
               onClearFilter={clearFilter}
               onBoardMetaChange={setAtlasMeta}
+              flyToTaskId={flyToTaskId}
+              onFlightHandled={() => setFlyToTaskId(null)}
+              onIsolationChange={setCanvasIsolated}
               controlsRef={atlasRef}
             />
           ) : (
@@ -540,29 +542,22 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         />}
       </div>
 
-      <StatusBar
-        perspectiveCounts={perspectiveCounts}
-        statuses={statuses}
-        onToggleStatus={toggleStatus}
-        totalTasks={totalTasks}
-        visibleTasks={
-          focusWorkerId === null ? visibleTasks.length : focusFilteredTasks.length
-        }
-        focusLabel={
-          focusWorkerId === null
-            ? null
-            : `Worker ${focusWorker?.name?.trim() || focusWorkerId}`
-        }
-        queryActive={query.trim() !== ""}
-        relationCount={relationCount}
-        zoomPercent={boardMode ? atlasMeta.zoomPercent : null}
-        onZoomIn={() => atlasRef.current?.zoomIn()}
-        onZoomOut={() => atlasRef.current?.zoomOut()}
-        onZoomReset={() => atlasRef.current?.resetZoom()}
-        onOpenPalette={togglePalette}
-        onOpenShortcuts={openShortcuts}
-        onToggleInspector={toggleInspector}
-      />
+      {/* Bottom-right status pill: canvas counts, archive size, shortcuts. */}
+      <div className="status-pill-layer">
+        <button
+          type="button"
+          className="status-pill"
+          title="Tasks on the canvas and in the Completed Dock"
+          aria-label={`${atlasMeta.onCanvas} on canvas, ${atlasMeta.archived} archived`}
+          onClick={togglePalette}
+        >
+          <span className="tabular">{atlasMeta.onCanvas} on canvas</span>
+          <span className="status-pill-sep" aria-hidden="true">·</span>
+          <span className="tabular">{atlasMeta.archived} archived</span>
+          <span className="status-pill-sep" aria-hidden="true">|</span>
+          <span className="status-pill-key mono">?</span>
+        </button>
+      </div>
 
       {!dockWorkers && workersPanel}
 

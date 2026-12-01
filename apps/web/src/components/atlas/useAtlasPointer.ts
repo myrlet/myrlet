@@ -43,6 +43,8 @@ interface UseAtlasPointerArgs {
   readonly offsetsRef: { current: AtlasOffsets };
   readonly setOffsets: (next: AtlasOffsets) => void;
   readonly saveOffsets: (next: AtlasOffsets) => void;
+  /** Called once when a press becomes a real card drag. */
+  readonly onNodeDragStart?: () => void;
   readonly onClearSelection: () => void;
 }
 
@@ -62,6 +64,7 @@ export function useAtlasPointer({
   offsetsRef,
   setOffsets,
   saveOffsets,
+  onNodeDragStart,
   onClearSelection,
 }: UseAtlasPointerArgs): AtlasPointerState {
   const [panning, setPanning] = useState(false);
@@ -114,6 +117,7 @@ export function useAtlasPointer({
     if (!drag.active) {
       if (Math.hypot(rawX, rawY) <= DRAG_THRESHOLD) return;
       drag.active = true;
+      onNodeDragStart?.();
       setNodeDragId(drag.taskId);
       stageRef.current?.setPointerCapture(event.pointerId);
     }

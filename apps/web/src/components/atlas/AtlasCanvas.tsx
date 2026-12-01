@@ -57,6 +57,8 @@ interface AtlasCanvasProps {
   readonly focus: AtlasFocusView;
   readonly interaction: AtlasInteraction;
   readonly empty: ReactNode;
+  /** World-space decoration drawn under the cards (group frames). */
+  readonly overlays?: ReactNode;
   readonly children?: ReactNode;
 }
 
@@ -67,6 +69,7 @@ export function AtlasCanvas({
   focus,
   interaction,
   empty,
+  overlays,
   children,
 }: AtlasCanvasProps) {
   const { view, panning } = frame;
@@ -88,6 +91,7 @@ export function AtlasCanvas({
             transformOrigin: "0 0", transform: `translate(${view.panX}px, ${view.panY}px) scale(${view.scale})`,
           }}
         >
+          {overlays}
           <AtlasEdgeLayer width={layout.width} height={layout.height} edges={edges} subgraph={focus.subgraph} />
           <AtlasCardLayer
             nodes={layout.nodes}

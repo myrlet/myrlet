@@ -193,25 +193,56 @@
 /* the Board is open) so the filter controls are never covered.           */
 /* --------------------------------------------------------------------- */
 
+/* The peek drawer is a floating glass card: inset from every viewport edge so
+   it never touches the top islands, the dock, or the status pill. */
 .inspector-slot {
   position: fixed;
-  top: calc(var(--app-bar-height) + var(--filter-bar-height) + var(--atlas-toolbar-height));
-  right: 0;
-  bottom: var(--status-bar-height);
+  top: calc(var(--island-margin) + var(--top-island-height) + 10px);
+  right: var(--island-margin);
+  bottom: var(--island-margin);
   z-index: var(--z-inspector);
   width: min(var(--inspector-width, 460px), 92vw);
-  border-left: 1px solid var(--border-default);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
   box-shadow: var(--shadow-overlay);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
   animation: panel-slide var(--duration-base) var(--ease-drawer);
 }
 
-/* The Peek drawer floats, so the resize handle must float with it. */
-.inspector-slot ~ .resize-handle,
-.resize-handle[data-floating="true"] {
-  position: fixed;
-  top: calc(var(--app-bar-height) + var(--filter-bar-height) + var(--atlas-toolbar-height));
-  bottom: var(--status-bar-height);
-  right: min(var(--inspector-width, 460px), 92vw);
+/* A left gutter for the grab strip, so neither the handle nor its line can
+   ever overlap a Task title. Scoped to the peek drawer: the workbench modal
+   keeps its own geometry. */
+.inspector-slot:not(.inspector-slot-workbench) {
+  padding-left: 6px;
+}
+
+/* In a floating card the grab strip sits inside the rounded edge. */
+.inspector-slot:not(.inspector-slot-workbench) .resize-handle[data-floating="true"] {
+  top: 12px;
+  bottom: 12px;
+  border-radius: 4px;
+  background: linear-gradient(
+    to right,
+    transparent 1px,
+    var(--border-default) 1px,
+    var(--border-default) 2px,
+    transparent 2px
+  );
+  cursor: col-resize;
+}
+
+/* The Peek drawer floats, so the resize handle floats with it — but it is a
+   child pinned to the panel's own left edge, outside the content box. */
+.inspector-slot .resize-handle[data-floating="true"] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: auto;
+  width: 5px;
+  margin: 0;
   z-index: calc(var(--z-inspector) + 1);
 }
 

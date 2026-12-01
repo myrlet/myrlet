@@ -23,6 +23,8 @@ interface UseAtlasOffsetsResult {
   readonly setOffsets: (next: AtlasOffsets) => void;
   readonly restoreSnapshot: AtlasOffsets | null;
   readonly saveOffsets: (next: AtlasOffsets) => void;
+  /** Snapshot the pre-gesture layout so `Restore` can undo the first drag. */
+  readonly captureRestore: () => void;
   readonly arrange: () => void;
   readonly restore: () => void;
 }
@@ -48,6 +50,15 @@ export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
     setRestoreSnapshot(null);
   }, [storageKey]);
 
+  /**
+   * `Restore` needs the layout *before* a gesture, so the first drag captures it
+   * here. Capturing at drag end would snapshot the moved card and make Restore a
+   * no-op.
+   */
+  const captureRestore = useCallback(() => {
+    setRestoreSnapshot((current) => current ?? manualOffsets(offsetsRef.current));
+  }, []);
+
   const saveOffsets = useCallback((next: AtlasOffsets) => {
     setOffsets(next);
     writeStoredOffsets(storageKeyRef.current, next);
@@ -66,5 +77,14 @@ export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
     setRestoreSnapshot(null);
   }, [restoreSnapshot, saveOffsets]);
 
-  return { offsets, offsetsRef, setOffsets, saveOffsets, restoreSnapshot, arrange, restore };
+  return {
+    offsets,
+    offsetsRef,
+    setOffsets,
+    saveOffsets,
+    captureRestore,
+    restoreSnapshot,
+    arrange,
+    restore,
+  };
 }

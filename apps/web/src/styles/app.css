@@ -31,6 +31,7 @@
 @import "./result-markdown.css";
 @import "./json-viewer.css";
 @import "./filter-bar.css";
+@import "./spatial-canvas.css";
 @import "./work-atlas.css";
 @import "./work-atlas-nodes.css";
 @import "./work-atlas-controls.css";

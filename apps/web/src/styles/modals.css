@@ -133,9 +133,11 @@
   list-style: none;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  overflow: hidden;
-  /* Stable height whether the list is loading, empty, or filled. */
-  min-height: 176px;
+  /* Exact height for both the skeleton and the loaded list, so resolving the
+     read shifts nothing below it. A long list scrolls inside the frame. */
+  height: 176px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 /* Loading state: three quiet shimmer rows instead of an empty box that grows
@@ -175,7 +177,10 @@
 }
 
 .capability-rows-capability {
-  min-height: 176px;
+  /* Same fixed frame as the list, so the empty state shifts nothing. */
+  box-sizing: border-box;
+  height: 176px;
+  overflow-y: auto;
   margin: 0;
   padding: 16px 14px;
   border: 1px solid var(--border-subtle);

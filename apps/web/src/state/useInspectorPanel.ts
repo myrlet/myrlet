@@ -18,8 +18,8 @@ import type {
   RefObject,
 } from "react";
 
-export const INSPECTOR_MIN_WIDTH = 380;
-export const INSPECTOR_MAX_WIDTH = 680;
+export const INSPECTOR_MIN_WIDTH = 360;
+export const INSPECTOR_MAX_WIDTH = 620;
 const DEFAULT_INSPECTOR_WIDTH = 460;
 
 interface UseInspectorPanelOptions {

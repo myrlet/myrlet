@@ -4,12 +4,12 @@ import { createRoot } from "react-dom/client";
 import { ArrowLeft, ArrowRight, Check, Circle, CircleDot, RotateCcw } from "lucide-react";
 
 import { taskRecord, taskSummary, workerRecord } from "../__tests__/support/fixtures";
-import { TaskStatusBadge } from "../components/StatusBadge";
-import { HarnessGlyph, harnessName } from "../components/workers/WorkerInventory";
-import type { ExecutorKind } from "../api/types";
-import { BrandMark } from "../components/BrandMark";
-import { TaskDetailPanel } from "../components/TaskDetailPanel";
-import "../styles/app.css";
+import { TaskStatusBadge } from "../../src/components/StatusBadge";
+import { HarnessGlyph, harnessName } from "../../src/components/workers/WorkerInventory";
+import type { ExecutorKind } from "../../src/api/types";
+import { BrandMark } from "../../src/components/BrandMark";
+import { TaskDetailPanel } from "../../src/components/TaskDetailPanel";
+import "../../src/styles/app.css";
 import "./step-progress.css";
 
 const steps = [

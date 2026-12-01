@@ -1,24 +1,25 @@
 /**
- * Work Atlas — interactive spatial canvas for real Task relationships.
+ * Work Atlas — the spatial canvas.
  *
- * Composition only: the deterministic layout lives in `workAtlasLayout`, the
- * camera in `atlas/useAtlasViewport`, persisted offsets in
+ * The canvas is organised into three semantic zones (tree groups, standalone
+ * active Tasks, and a Completed Dock for terminal history) instead of one grid
+ * of every Task. Composition only: the deterministic layout lives in
+ * `spatialLayout`, the camera in `atlas/useAtlasViewport`, persisted offsets in
  * `atlas/useAtlasOffsets`, and pointer gestures in `atlas/useAtlasPointer`.
- * Everything shown is factual — five Task states, the current Delivery, and
- * Harness-reported Progress only. Positions are presentation state: dragging a
- * card never mutates Task data.
+ * Everything shown is factual — five Task states and Harness-reported Progress
+ * only. Positions are presentation state: dragging a card never mutates a Task.
  */
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 
 import type { SnapshotTaskSummary, TaskRecord, WorkerRecord } from "../api/types";
 import { DEFAULT_ATLAS_STORAGE_KEY } from "./atlas/atlasOffsets";
 import { AtlasCanvas } from "./atlas/AtlasCanvas";
-import { Crosshair, LayoutGrid, Maximize2, PanelRight, RotateCcw } from "lucide-react";
-
 import { AtlasEmptyBoard } from "./atlas/AtlasChrome";
+import { AtlasGroupFrames } from "./atlas/AtlasGroupFrames";
 import { AtlasMinimap } from "./atlas/AtlasMinimap";
+import { CompletedDock } from "./atlas/CompletedDock";
 import {
   ZOOM_FACTOR,
   centerOnWorldPoint,
@@ -26,10 +27,11 @@ import {
   visibleWorldRect,
 } from "./atlas/atlasViewport";
 import { useAtlasFocus } from "./atlas/useAtlasFocus";
-import { useAtlasModel } from "./atlas/useAtlasModel";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
 import { useAtlasPointer } from "./atlas/useAtlasPointer";
 import { useAtlasViewport } from "./atlas/useAtlasViewport";
+import { useSpatialModel } from "./atlas/useSpatialModel";
+import { NODE_HEIGHT, NODE_WIDTH } from "./workAtlasLayout";
 
 export interface TaskGraphControls {
   fit: () => void;
@@ -39,16 +41,24 @@ export interface TaskGraphControls {
   zoomOut: () => void;
   arrange: () => void;
   restore: () => void;
+  /** Smoothly center one Task's card (used by ⌘K, slots, and relations). */
+  flyToTask: (taskId: string) => void;
+  /** Toggle the panned-lineage isolation for the selected Task. */
+  isolateSelected: () => void;
 }
 
-/** Board-owned camera state only; Task counts belong to the workspace. */
+/** Camera state plus the canvas/archive split the layout actually produced. */
 export interface AtlasBoardMeta {
   zoomPercent: number;
   canRestore: boolean;
+  /** Cards drawn on the canvas. */
+  onCanvas: number;
+  /** Terminal Tasks the Completed Dock holds instead of a card. */
+  archived: number;
 }
 
 export interface TaskGraphViewProps {
-  /** Matching Tasks: the Board draws only these in `hide` mode. */
+  /** Matching Tasks: the canvas draws only these in `hide` mode. */
   readonly tasks: readonly SnapshotTaskSummary[];
   /**
    * Every Task in scope. In `dim` mode the layout still uses this set, so a
@@ -65,6 +75,10 @@ export interface TaskGraphViewProps {
   readonly activeStatusLabel: string | null;
   /** Everything that should re-frame the camera: scope, mode, and narrowing. */
   readonly scopeKey: string;
+  /** A Task the workspace wants the camera to fly to (⌘K, slots, relations). */
+  readonly flyToTaskId?: string | null;
+  /** Called once the requested flight has been consumed. */
+  readonly onFlightHandled?: () => void;
   readonly onToggleInspector: () => void;
   readonly onClearFilter: () => void;
   readonly onFit: () => void;
@@ -73,6 +87,8 @@ export interface TaskGraphViewProps {
   readonly onSelectTask: (taskId: string) => void;
   readonly onClearSelection: () => void;
   readonly onBoardMetaChange: (meta: AtlasBoardMeta) => void;
+  /** Mirrors lineage isolation so the center island can show a clear token. */
+  readonly onIsolationChange?: (isolated: boolean) => void;
   readonly controlsRef: MutableRefObject<TaskGraphControls | null>;
   readonly storageKey?: string;
 }
@@ -89,6 +105,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     inspectorOpen,
     activeStatusLabel,
     scopeKey,
+    flyToTaskId = null,
+    onFlightHandled,
     onToggleInspector,
     onClearFilter,
     onFit,
@@ -97,22 +115,50 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     onSelectTask,
     onClearSelection,
     onBoardMetaChange,
+    onIsolationChange,
     controlsRef,
   } = props;
   const storageKey = props.storageKey ?? DEFAULT_ATLAS_STORAGE_KEY;
 
   const stageRef = useRef<HTMLElement | null>(null);
-  const { offsets, offsetsRef, setOffsets, saveOffsets, restoreSnapshot, arrange, restore } =
-    useAtlasOffsets(storageKey);
+  const {
+    offsets,
+    offsetsRef,
+    setOffsets,
+    saveOffsets,
+    captureRestore,
+    restoreSnapshot,
+    arrange,
+    restore,
+  } = useAtlasOffsets(storageKey);
+
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  );
+  const [isolated, setIsolated] = useState(false);
+
   /* Dim keeps the full layout so nothing moves; Hide lays out only matches. */
   const layoutTasks = filterMode === "dim" ? allTasks : tasks;
-  const { layout, positions, edges, workerById, bounds } = useAtlasModel(layoutTasks, workers, offsets);
-  const matchingIds = new Set(tasks.map((task) => task.id));
+  const { spatial, positions, edges, workerById, bounds } = useSpatialModel(
+    layoutTasks,
+    workers,
+    offsets,
+    collapsedGroups,
+  );
+
+  const matchingIds = useMemo(() => new Set(tasks.map((task) => task.id)), [tasks]);
   const filteredOutIds =
     filterMode === "dim" && filterActive
-      ? new Set(layoutTasks.filter((task) => !matchingIds.has(task.id)).map((task) => task.id))
+      ? new Set(
+          layoutTasks.filter((task) => !matchingIds.has(task.id)).map((task) => task.id),
+        )
       : null;
+
   const { hoveredTaskId, setHoveredTaskId, subgraph } = useAtlasFocus(edges, selectedTaskId);
+  /* Isolation is the same lineage computation as hover, held for a selection. */
+  const isolateSubgraph = useAtlasFocus(edges, isolated ? selectedTaskId : null).subgraph;
+  const activeSubgraph = isolateSubgraph ?? subgraph;
+
   const {
     view,
     setView,
@@ -122,43 +168,119 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     focusSelected,
     resetZoom,
     zoomTo,
+    flyTo,
   } = useAtlasViewport({
     stageRef,
     bounds,
-    anchors: layout.anchors,
+    anchors: spatial.groups.map((group) => ({ rootId: group.rootId, x: group.x, y: group.y })),
     positions,
     selectedTaskId,
-    /* A scope or status-filter change reframes the visible set: no card may
-       start cropped, and a filtered board must not keep the unfiltered frame. */
-    scopeKey, 
+    scopeKey,
   });
+
   const pointer = useAtlasPointer({
     stageRef,
     view,
     setView,
-    basePositions: layout.positions,
+    basePositions: spatial.nodes.reduce(
+      (map, node) => map.set(node.task.id, { x: node.x, y: node.y }),
+      new Map<string, { x: number; y: number }>(),
+    ),
     offsetsRef,
     setOffsets,
     saveOffsets,
+    onNodeDragStart: captureRestore,
     onClearSelection,
   });
 
   const zoomIn = useCallback(() => zoomTo((scale) => scale * ZOOM_FACTOR), [zoomTo]);
   const zoomOut = useCallback(() => zoomTo((scale) => scale / ZOOM_FACTOR), [zoomTo]);
 
+  const flyToTask = useCallback(
+    (taskId: string) => {
+      const position = positions.get(taskId);
+      if (!position) return;
+      // Expand a collapsed group so the card is actually on screen.
+      const home = spatial.groups.find((group) =>
+        group.tasks.some((task) => task.id === taskId),
+      );
+      if (home?.collapsed) {
+        setCollapsedGroups((current) => {
+          const next = new Set(current);
+          next.delete(home.rootId);
+          return next;
+        });
+      }
+      flyTo(position.x + NODE_WIDTH / 2, position.y + NODE_HEIGHT / 2, Math.max(view.scale, 0.9));
+    },
+    [flyTo, positions, spatial.groups, view.scale],
+  );
+
+  const isolateSelected = useCallback(() => {
+    if (selectedTaskId === null) return;
+    setIsolated((current) => {
+      const next = !current;
+      if (next) {
+        const position = positions.get(selectedTaskId);
+        if (position) {
+          flyTo(position.x + NODE_WIDTH / 2, position.y + NODE_HEIGHT / 2, Math.max(view.scale, 0.9));
+        }
+      }
+      return next;
+    });
+  }, [flyTo, positions, selectedTaskId, view.scale]);
+
+  /* A requested flight is one-shot: consume it so a re-render cannot re-fly. */
   useEffect(() => {
-    controlsRef.current = { fit, focusSelected, resetZoom, zoomIn, zoomOut, arrange, restore };
+    if (flyToTaskId === null) return;
+    flyToTask(flyToTaskId);
+    onFlightHandled?.();
+  }, [flyToTask, flyToTaskId, onFlightHandled]);
+
+  useEffect(() => {
+    if (selectedTaskId === null) setIsolated(false);
+  }, [selectedTaskId]);
+
+  useEffect(() => {
+    onIsolationChange?.(isolated);
+  }, [isolated, onIsolationChange]);
+
+  useEffect(() => {
+    controlsRef.current = {
+      fit,
+      focusSelected,
+      resetZoom,
+      zoomIn,
+      zoomOut,
+      arrange,
+      restore,
+      flyToTask,
+      isolateSelected,
+    };
     return () => {
       controlsRef.current = null;
     };
-  }, [arrange, controlsRef, fit, focusSelected, resetZoom, zoomIn, zoomOut, restore]);
+  }, [
+    arrange,
+    controlsRef,
+    fit,
+    flyToTask,
+    focusSelected,
+    isolateSelected,
+    resetZoom,
+    restore,
+    zoomIn,
+    zoomOut,
+  ]);
 
   useEffect(() => {
     onBoardMetaChange({
       zoomPercent,
       canRestore: restoreSnapshot !== null,
+      onCanvas: spatial.nodes.length,
+      archived: spatial.archived.length,
     });
-  }, [onBoardMetaChange, restoreSnapshot, zoomPercent]);
+  }, [onBoardMetaChange, restoreSnapshot, spatial.archived.length, spatial.nodes.length, zoomPercent]);
 
   const panToWorldPoint = useCallback(
     (point: { x: number; y: number }) => {
@@ -169,78 +291,32 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     [setView, viewport.height, viewport.width],
   );
 
+  const toggleGroup = useCallback((rootId: string) => {
+    setCollapsedGroups((current) => {
+      const next = new Set(current);
+      if (next.has(rootId)) next.delete(rootId);
+      else next.add(rootId);
+      return next;
+    });
+  }, []);
+
   const viewWorld = visibleWorldRect(view, viewport);
   const density = densityFor(view.scale);
+  const empty = layoutTasks.length === 0;
 
   return (
     <div className="atlas-board">
-      {/* The legend explains the three real line styles and only appears when
-          the board actually draws a relation; the actions are always present
-          so the Inspector stays reachable on a flat board. */}
-      <div className="atlas-toolbar" role="toolbar" aria-label="Board controls">
-        {edges.length === 0 ? null : (
-          <ul className="atlas-legend" aria-label="Relationship line styles">
-            <li className="atlas-legend-item">
-              <span className="atlas-legend-line" data-kind="parent" aria-hidden="true" />
-              <span>Parent</span>
-            </li>
-            <li className="atlas-legend-item">
-              <span className="atlas-legend-line" data-kind="dependency" aria-hidden="true" />
-              <span>Dependency</span>
-            </li>
-            <li className="atlas-legend-item">
-              <span className="atlas-legend-line" data-kind="source" aria-hidden="true" />
-              <span>Retry</span>
-            </li>
-          </ul>
-        )}
-        <span className="atlas-dock-spacer" />
-        <div className="atlas-dock-actions">
-            <button type="button" className="atlas-floating-btn" title="Fit board (F)" onClick={onFit}>
-              <Maximize2 size={12} aria-hidden="true" />
-              <span>Fit</span>
-            </button>
-            {selectedTaskId === null ? null : (
-              <button
-                type="button"
-                className="atlas-floating-btn"
-                title="Center selected Task (Shift+F)"
-                onClick={focusSelected}
-              >
-                <Crosshair size={12} aria-hidden="true" />
-                <span>Focus</span>
-              </button>
-            )}
-            {restoreSnapshot === null ? null : (
-              <button type="button" className="atlas-floating-btn" title="Restore previous layout" onClick={onRestore}>
-                <RotateCcw size={12} aria-hidden="true" />
-                <span>Restore</span>
-              </button>
-            )}
-            <button type="button" className="atlas-floating-btn" title="Arrange board layout" onClick={onArrange}>
-              <LayoutGrid size={12} aria-hidden="true" />
-              <span>Arrange</span>
-            </button>
-            <span className="atlas-floating-divider" aria-hidden="true" />
-          <button
-            type="button"
-            className="atlas-floating-btn"
-            data-active={inspectorOpen}
-            aria-pressed={inspectorOpen}
-            title="Toggle Inspector (I)"
-            onClick={onToggleInspector}
-          >
-            <PanelRight size={12} aria-hidden="true" />
-            <span>Inspector</span>
-          </button>
-        </div>
-      </div>
-
       <AtlasCanvas
         stageRef={stageRef}
         frame={{ view, panning: pointer.panning }}
         model={{
-          layout,
+          layout: {
+            nodes: spatial.nodes,
+            anchors: [],
+            positions: new Map(),
+            width: spatial.width,
+            height: spatial.height,
+          },
           positions,
           edges,
           workerById,
@@ -251,7 +327,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           selectedTaskId,
           selectedDetail,
           hoveredTaskId,
-          subgraph,
+          subgraph: activeSubgraph,
           onHover: setHoveredTaskId,
           onSelectTask,
         }}
@@ -262,7 +338,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           onPointerUp: pointer.finishDrag,
         }}
         empty={
-          layoutTasks.length === 0 ? (
+          empty ? (
             <AtlasEmptyBoard
               activeStatusLabel={activeStatusLabel}
               filterActive={filterActive}
@@ -270,20 +346,97 @@ export function TaskGraphView(props: TaskGraphViewProps) {
             />
           ) : null
         }
+        overlays={<AtlasGroupFrames groups={spatial.groups} onToggleCollapse={toggleGroup} />}
       >
-        <AtlasMinimap
-          nodes={layout.nodes}
-          positions={positions}
-          bounds={bounds}
-          viewWorld={viewWorld}
-          onPanTo={panToWorldPoint}
-        />
-        {layoutTasks.length === 0 ? null : (
+        {empty ? null : (
           <>
-            <div className="atlas-hint">
-              Drag empty space or scroll to pan · Drag cards to move · ⌘/Ctrl +
-              scroll to zoom · F fits this category
+            <div className="atlas-cluster atlas-cluster-left" role="toolbar" aria-label="Canvas controls">
+              <AtlasMinimap
+                nodes={spatial.nodes}
+                positions={positions}
+                bounds={bounds}
+                viewWorld={viewWorld}
+                onPanTo={panToWorldPoint}
+              />
+              <div className="atlas-cluster-row">
+                <div className="atlas-zoom" aria-label="Zoom">
+                  <button
+                    type="button"
+                    className="atlas-zoom-btn"
+                    aria-label="Zoom out"
+                    onClick={zoomOut}
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className="atlas-zoom-value tabular"
+                    aria-label="Reset zoom to 100%"
+                    onClick={resetZoom}
+                  >
+                    {zoomPercent}%
+                  </button>
+                  <button
+                    type="button"
+                    className="atlas-zoom-btn"
+                    aria-label="Zoom in"
+                    onClick={zoomIn}
+                  >
+                    +
+                  </button>
+                </div>
+                <button type="button" className="atlas-floating-btn" title="Fit canvas (F)" onClick={onFit}>
+                  Fit
+                </button>
+                <button
+                  type="button"
+                  className="atlas-floating-btn"
+                  data-active={isolated}
+                  aria-pressed={isolated}
+                  disabled={selectedTaskId === null}
+                  title="Isolate the selected Task's lineage (F with a selection)"
+                  onClick={isolateSelected}
+                >
+                  Isolate
+                </button>
+                {restoreSnapshot === null ? null : (
+                  <button type="button" className="atlas-floating-btn" onClick={onRestore}>
+                    Restore
+                  </button>
+                )}
+                <button type="button" className="atlas-floating-btn" title="Arrange layout" onClick={onArrange}>
+                  Arrange
+                </button>
+                <button
+                  type="button"
+                  className="atlas-floating-btn"
+                  data-active={inspectorOpen}
+                  aria-pressed={inspectorOpen}
+                  title="Toggle Inspector (I)"
+                  onClick={onToggleInspector}
+                >
+                  Inspector
+                </button>
+              </div>
+              {edges.length === 0 ? null : (
+                <ul className="atlas-legend atlas-legend-floating" aria-label="Relationship line styles">
+                  <li className="atlas-legend-item">
+                    <span className="atlas-legend-line" data-kind="parent" aria-hidden="true" />
+                    <span>Parent</span>
+                  </li>
+                  <li className="atlas-legend-item">
+                    <span className="atlas-legend-line" data-kind="dependency" aria-hidden="true" />
+                    <span>Dep</span>
+                  </li>
+                </ul>
+              )}
             </div>
+
+            <CompletedDock
+              archived={spatial.archived}
+              selectedTaskId={selectedTaskId}
+              onSelectTask={onSelectTask}
+            />
           </>
         )}
       </AtlasCanvas>

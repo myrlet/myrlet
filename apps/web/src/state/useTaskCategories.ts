@@ -27,7 +27,9 @@ export function useTaskCategories(tasks: readonly SnapshotTaskSummary[]) {
     () => defaultTaskCategory(categories),
     [categories],
   );
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(fallbackCategory);
+  /* The spatial canvas opens on the whole loaded set; a category is a
+     narrowing the operator chooses, never a silent default. */
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(ALL_TASKS);
 
   useEffect(() => {
     setSelectedCategory((current) => {
