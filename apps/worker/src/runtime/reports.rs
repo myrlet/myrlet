@@ -5,6 +5,7 @@
 //! Per-Task state is reached through the registry: the Activity tracker and start stamp live
 //! in the Task's own entry, and only that Task's reconciliation lock is taken.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use myrlet_protocol::activity::ActivityUploadRequest;
@@ -194,6 +195,12 @@ impl RuntimeCore {
     /// Serialize all reconciliation of one Task behind its own lock, so the poll loop, the
     /// exit handler, the reconnect flush, and a manual command never overlap for one Task.
     async fn reconcile(&self, task_id: &TaskId) {
+        // A shutdown makes no new Hub report: the drain records what it observed locally and
+        // the process exits without fabricating a Finish, even if a connection token is still
+        // present while the socket closes.
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
         let entry = self.registry.entry(task_id);
         let _guard = entry.reconcile.lock().await;
         let Some(connection_id) = self.connection_id() else {
@@ -228,6 +235,9 @@ impl RuntimeCore {
 
     /// Reconcile Result and Activity only; Progress has its own low-frequency fallback.
     async fn reconcile_reports(&self, task_id: &TaskId) {
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
         let entry = self.registry.entry(task_id);
         let _guard = entry.reconcile.lock().await;
         let Some(connection_id) = self.connection_id() else {

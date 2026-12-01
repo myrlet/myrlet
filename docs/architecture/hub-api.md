@@ -287,7 +287,7 @@ Snapshot is purely observational and never reserves capacity.
 
 ## Event Log and SSE
 
-Hub writes one row to a single append-only `hub_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind, payload_json, created_at_ms)` table inside each committed state-transition transaction, then immediately publishes the event to an in-process `broadcast` channel after commit. There is no separate multi-table polling Outbox worker.
+Hub writes one row per committed event to a single append-only `hub_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind, payload_json, created_at_ms)` table inside each state-transition transaction, then immediately publishes **every** event that transaction committed — zero, one, or several, in durable sequence order — to an in-process `broadcast` channel after commit. A transaction that rolls back publishes nothing. There is no separate multi-table polling Outbox worker.
 
 - Kinds include Task lifecycle transitions, `task.result`, `task.activity`, `task.owner_changed`, `capability.changed { name, removed }`, and Worker trust changes including `worker.inventory_reported` and `worker.updated` (Admin change to `permissionTier`, display `name`, or `roles`).
 - `task.owner_changed` payload: `{ taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }`. It is written on every takeover. The fixed retention window and the single stored owner make this a bounded record, not a permanent audit trail.

@@ -35,14 +35,28 @@ pub(crate) type WakeupRotation = tokio::sync::Mutex<HashMap<TaskId, (WorkerId, I
 pub(crate) struct WakeupScanCursor {
     /// Resume strictly after this Task; `None` starts at the oldest queued Task.
     after: Option<(i64, String)>,
+    /// Task IDs seen since the last wrap, so rotation entries for Tasks that left the queue
+    /// can be pruned without dropping the rotation of off-page but still-queued Tasks.
+    seen: std::collections::HashSet<TaskId>,
 }
 
 impl WakeupScanCursor {
     /// The cursor for the next pass, or wrap to the oldest page once a pass exhausted the
     /// queue. A page that yielded no tasks also wraps, so a drained queue never parks the
-    /// scan on a stale cursor.
-    fn advance(&mut self, page_after: Option<(i64, String)>, scanned_any: bool) {
-        self.after = if scanned_any { page_after } else { None };
+    /// scan on a stale cursor. Returns the IDs to keep rotation for at a wrap.
+    fn advance(
+        &mut self,
+        page_after: Option<(i64, String)>,
+        scanned: impl IntoIterator<Item = TaskId>,
+    ) -> Option<std::collections::HashSet<TaskId>> {
+        self.seen.extend(scanned);
+        if page_after.is_none() {
+            self.after = None;
+            Some(std::mem::take(&mut self.seen))
+        } else {
+            self.after = page_after;
+            None
+        }
     }
 }
 
@@ -61,9 +75,16 @@ async fn wake_eligible(state: &HubState) {
         }
     };
     // Remember where this pass stopped before iterating, so an early return still advances.
-    cursor.advance(page.next.clone(), !page.tasks.is_empty());
+    let keep = cursor.advance(
+        page.next.clone(),
+        page.tasks.iter().map(|(id, _)| id.clone()),
+    );
+    if let Some(keep) = keep {
+        // A full scan wrapped: rotation state is retained for every Task the sweep found
+        // queued, including Tasks on pages other than this one.
+        rotation.retain(|id, _| keep.contains(id));
+    }
     let queued = page.tasks;
-    rotation.retain(|id, _| queued.iter().any(|(queued_id, _)| queued_id == id));
     if queued.is_empty() {
         return;
     }
