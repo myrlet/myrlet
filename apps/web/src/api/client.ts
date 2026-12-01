@@ -19,7 +19,6 @@ import type {
   GlobalSnapshot,
   HealthResponse,
   HubEventEnvelope,
-  ListWorkersResponse,
   RemoveCapabilityResponse,
   RotateWorkerResponse,
   SecurityTrustSettings,
@@ -50,26 +49,6 @@ export class HubApiError extends Error {
     this.name = "HubApiError";
     this.status = status;
     this.code = code;
-  }
-
-  get isUnauthorized(): boolean {
-    return this.status === 401;
-  }
-
-  get isCursorExpired(): boolean {
-    return this.status === 410;
-  }
-
-  get isConflict(): boolean {
-    return this.status === 409;
-  }
-
-  get isNotFound(): boolean {
-    return this.status === 404;
-  }
-
-  get isNetworkFailure(): boolean {
-    return this.status === 0;
   }
 }
 
@@ -273,11 +252,6 @@ export class HubClient {
 
   /* -------------------------------- Reads ------------------------------ */
 
-  /** Unauthenticated liveness probe. */
-  async health(): Promise<HealthResponse> {
-    return this.request<HealthResponse>("GET", "/v1/health");
-  }
-
   /** Primary read view: workers, bounded Task summaries, and `eventCursor`. */
   async getSnapshot(): Promise<GlobalSnapshot> {
     return this.request<GlobalSnapshot>("GET", "/v1/snapshot");
@@ -319,11 +293,6 @@ export class HubClient {
   }
 
   /* ------------------------------- Workers ----------------------------- */
-
-  /** Enrolled Workers with connectivity and reported inventory. */
-  async listWorkers(): Promise<ListWorkersResponse> {
-    return this.request<ListWorkersResponse>("GET", "/v1/workers");
-  }
 
   /** One Worker's detail, inventory, and the Task IDs it could claim next. */
   async getWorker(workerId: string): Promise<WorkerDetail> {

@@ -1,9 +1,9 @@
 /**
- * Board chrome that is not the toolbar: the empty-board state and the zoom
- * cluster. Pure presentation; every action arrives as a callback.
+ * Board chrome that is not the toolbar: the empty-board state. Pure
+ * presentation; every action arrives as a callback.
  */
 
-import { Minus, Plus, Waypoints } from "lucide-react";
+import { Waypoints } from "lucide-react";
 
 interface AtlasEmptyBoardProps {
   readonly activeStatusLabel: string | null;
@@ -39,49 +39,6 @@ export function AtlasEmptyBoard({
           </span>
         </>
       )}
-    </div>
-  );
-}
-
-interface AtlasZoomProps {
-  readonly scale: number;
-  readonly zoomPercent: number;
-  readonly minScale: number;
-  readonly maxScale: number;
-  readonly zoomFactor: number;
-  readonly onZoomTo: (resolve: (scale: number) => number) => void;
-  readonly onResetZoom: () => void;
-}
-
-export function AtlasZoom({
-  scale,
-  zoomPercent,
-  minScale,
-  maxScale,
-  zoomFactor,
-  onZoomTo,
-  onResetZoom,
-}: AtlasZoomProps) {
-  return (
-    <div className="atlas-zoom">
-      <button
-        type="button" className="atlas-zoom-btn" onClick={() => onZoomTo((current) => current / zoomFactor)}
-        disabled={scale <= minScale + 0.001} aria-label="Zoom out" title="Zoom out"
-      >
-        <Minus size={13} aria-hidden="true" />
-      </button>
-      <button
-        type="button" className="atlas-zoom-value tabular" onClick={onResetZoom}
-        aria-label={`Zoom ${zoomPercent}% — reset to 100%`} title="Reset zoom to 100%"
-      >
-        {zoomPercent}%
-      </button>
-      <button
-        type="button" className="atlas-zoom-btn" onClick={() => onZoomTo((current) => current * zoomFactor)}
-        disabled={scale >= maxScale - 0.001} aria-label="Zoom in" title="Zoom in"
-      >
-        <Plus size={13} aria-hidden="true" />
-      </button>
     </div>
   );
 }

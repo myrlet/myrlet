@@ -99,14 +99,6 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
     setSort((current) => nextSort(current, key));
   }, []);
 
-  const setSortState = useCallback((next: TaskSort | null) => setSort(next), []);
-
-  const clearAll = useCallback(() => {
-    setPerspectiveState("active");
-    setStatusesState(EMPTY_STATUSES);
-    setQuery("");
-  }, []);
-
   return {
     perspective,
     setPerspective,
@@ -118,13 +110,11 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
     setQuery,
     sort,
     sortByColumn,
-    setSort: setSortState,
     selection,
     visibleTasks,
     perspectiveTasks,
     sortedTasks,
     perspectiveCounts,
     activeCount,
-    clearAll,
   };
 }

@@ -16,7 +16,6 @@ import { useMemo } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, ChevronsUpDown, PanelRight } from "lucide-react";
 
 import type { WorkerRecord } from "../api/types";
-import type { TaskCategorySummary } from "../model/taskCategories";
 import type { TaskSort, TaskSortKey } from "../model/taskFilters";
 import type { TreeRow } from "../model/taskTree";
 import type { TaskWorkContext } from "../model/taskContext";
@@ -25,11 +24,6 @@ import { OutlineRow } from "./taskTree/OutlineRow";
 export interface TaskTreeTableProps {
   readonly rows: readonly TreeRow[];
   readonly workers: readonly WorkerRecord[];
-  readonly categories: readonly TaskCategorySummary[];
-  readonly currentCategory: string | null;
-  /** Every loaded Task, the honest count for the `All Tasks` scope. */
-  readonly totalTaskCount: number;
-  readonly onSelectCategory: (category: string) => void;
   readonly tasksTruncated: boolean;
   readonly selectedTaskId: string | null;
   readonly allExpanded: boolean;

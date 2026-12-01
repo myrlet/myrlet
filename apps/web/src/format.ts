@@ -12,7 +12,6 @@ import type {
   CancelState,
   ExecutorKind,
   ProgressSummary,
-  StepStatus,
   TaskStatus,
 } from "./api/types";
 
@@ -112,15 +111,6 @@ export const ACTIVITY_STATUS_LABELS: Readonly<Record<ActivityStatus, string>> = 
   running: "Running",
   completed: "Completed",
   unknown: "Unknown",
-};
-
-/** Plain labels for the five observed step statuses; `done` and `skipped` stay distinct. */
-export const STEP_STATUS_LABELS: Readonly<Record<StepStatus, string>> = {
-  pending: "Pending",
-  running: "Running",
-  blocked: "Blocked",
-  done: "Done",
-  skipped: "Skipped",
 };
 
 /**
