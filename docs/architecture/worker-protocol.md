@@ -31,7 +31,7 @@ Configuration changes arrive only by reconnect. There is no separate inventory f
 
 ## Wakeup and Claim
 
-1. For a `queued` Task whose dependencies are all `finished`, the Hub selects one online, approved, and unrevoked Worker with `slots > 0` whose reported capabilities include every Task `requiredCapabilities` entry. It sends `hub.wakeup { taskId }`. The first hint may honor `preferredWorkerId`. The bounded periodic scan rotates subsequent hints in Worker ID order while the Task remains queued. Rotation is held in memory.
+1. For a `queued` Task whose dependencies are all `finished`, the Hub selects one online, approved, and unrevoked Worker with `slots > 0` whose reported capabilities include every Task `requiredCapabilities` entry. It sends `hub.wakeup { taskId }`. The first hint honors the soft preferences in this order: `preferredWorkerId`, then a Worker whose Hub-stored `roles` include `preferredRole`, then a Worker whose reported inventory includes `preferredExecutorKind`, then Worker ID order. The bounded periodic scan rotates subsequent hints in Worker ID order while the Task remains queued. Rotation is held in memory.
 2. The hint leaves the Task queued and creates neither a reservation nor a claim. The Worker takes any locally free Slot and explicitly claims with the Task ID, Slot ID, and optional Executor kind (`POST /v1/workers/claim`).
 3. Before committing the claim the Hub atomically rechecks approval, a live Worker connection, readiness, Slot range (`slot-1`…`slot-N`), capability and Executor-kind fit, and claim uniqueness. Approving a Worker triggers a wakeup pass for queued Tasks. The Worker keeps an unanswered claim in memory and retries the same Task and Slot after reconnect. The Hub returns the same claimed Task to its original Worker and Slot.
 4. The winning Worker durably registers `taskId` in its per-Task directory before invoking the Harness. A replay for a registered Task does not invoke the Harness again. If the Worker process itself is lost before registration, the Hub retains the claim and exposes the outstanding Task.
@@ -90,7 +90,7 @@ Hub commits the claim ─> replies ClaimTaskResponse
 - **No offer to release**: because the Worker claims after it has already chosen a Slot, there is no pre-send rollback. A claim either commits or loses the race.
 - **Worker never reruns Hub policy**: the Worker checks only its authenticated connection, Task readiness, and presence of the requested Adapter—never capacity or Hub capability matching.
 - **No duplicate execution**: Worker durably writes the Task record **before** invoking `Adapter.submit()`. A replayed claim reply for an existing Task is ignored.
-- **Post-registration failure stays unreported**: A local submission/start failure *after* durable registration leaves the Task `dispatched`; Worker never fabricates a failure verdict or silently requeues/resubmits.
+- **Post-registration start failure converges as Finish**: If the local `Adapter.submit()` fails after durable registration (for example the Harness binary is missing or cannot start), the Worker keeps the claim, records the start failure as a local diagnostic on the per-Task record, and reports handling ended through the ordinary `/finish` path — never as a success/failure verdict and never by re-submitting. No Harness received the startup prompt, so no Activity timeline is uploaded for that Task, and the Slot is released once the group is observed gone or the Finish is acknowledged.
 - **No `offer_acceptance_overdue` timer fencing**: because Progress is optional, Hub must never fence a Task merely because no Progress arrived within a timeout.
 
 ## Restart Recovery
@@ -112,6 +112,16 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
 - Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` (atomic per-Task JSON, loaded into an in-memory index) for task correlation, pending Progress/Finish/cancel/Result intent, and the last content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory. See [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
 - **Local control socket** (`worker/control.sock`, mode `0600`): the `myrlet progress sync`, `myrlet done`, and `myrlet result check/sync/status` commands write one JSON request line here and read one `LocalReply`. Every such operation names its actual Task ID; the Worker resolves its own recorded paths and rejects an ID it never registered. A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot.
 - On `SIGTERM` / `SIGINT`, Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs` in `worker.yaml` (default 30 s per [Configuration — Overridable Defaults](configuration.md#overridable-defaults)), reaps owned Unix process groups where applicable, and exits without fabricating `finished` reports.
+
+### Drain mode
+
+`SIGUSR1` puts a running Worker into **drain** without exiting it. In drain the Worker:
+
+- ignores every incoming `hub.wakeup` and admits no new claim, so it takes no new work;
+- keeps its WSS session, heartbeats, and cancellation handling, so it stays online and reachable for its already-claimed Tasks;
+- lets every currently running Slot finish its execution and converge its Progress, Result, Activity, and Finish reports normally.
+
+Drain is in-memory and process-lifetime only: it is never persisted, never reported in `worker.hello`, and a restart clears it. It is a lighter operator step than shutdown for retiring a Worker from rotation while its in-flight work completes. An operator who wants the Worker to stop entirely still sends `SIGTERM` / `SIGINT`.
 
 ### Progress sync
 

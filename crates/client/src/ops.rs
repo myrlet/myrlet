@@ -4,9 +4,10 @@ use std::fmt;
 
 use myrlet_protocol::{
     ActivityPage, CancelTaskRequest, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest,
-    GlobalSnapshot, HealthResponse, TakeOwnershipRequest, TaskBundleImportRequest,
-    TaskBundleImportResponse, TaskDefinition, TaskId, TaskListResponse, TaskReadResponse,
-    TaskRecord, TaskTreeDirection, TaskTreeResponse, UpdateTaskRequest, SNAPSHOT_SCHEMA_VERSION,
+    GlobalSnapshot, HealthResponse, StatsResponse, TakeOwnershipRequest, TaskBundleImportRequest,
+    TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
+    TaskListResponse, TaskReadResponse, TaskRecord, TaskStatus, TaskTreeDirection,
+    TaskTreeResponse, UpdateTaskRequest, SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 
@@ -78,13 +79,48 @@ impl<T: Transport> Client<T> {
         Ok(snapshot)
     }
 
-    /// Bounded Task summary page (`GET /v1/tasks`); readable with either credential.
-    pub async fn list_tasks(&self, limit: Option<usize>) -> Result<TaskListResponse, ClientError> {
-        let path = match limit {
-            Some(limit) => format!("/v1/tasks?limit={limit}"),
-            None => "/v1/tasks".to_string(),
+    /// Bounded Task summary page (`GET /v1/tasks`) with optional filters and cursor.
+    ///
+    /// Readable with either credential. The path is built from the query so a filter value
+    /// is carried verbatim; server-side authorization still decides what it may return.
+    pub async fn list_tasks(&self, query: &TaskListQuery) -> Result<TaskListResponse, ClientError> {
+        let mut pairs: Vec<(&str, String)> = Vec::new();
+        if let Some(status) = query.status {
+            pairs.push(("status", status_token(status).to_owned()));
+        }
+        if let Some(parent) = &query.parent_task_id {
+            pairs.push(("parentTaskId", parent.as_str().to_owned()));
+        }
+        if let Some(category) = &query.category {
+            pairs.push(("category", category.clone()));
+        }
+        if let Some(worker) = &query.claimed_worker_id {
+            pairs.push(("claimedWorkerId", worker.as_str().to_owned()));
+        }
+        if let Some(worker) = &query.owner_worker_id {
+            pairs.push(("ownerWorkerId", worker.as_str().to_owned()));
+        }
+        if let Some(cursor) = &query.cursor {
+            pairs.push(("cursor", cursor.clone()));
+        }
+        if let Some(limit) = query.limit {
+            pairs.push(("limit", limit.to_string()));
+        }
+        let path = if pairs.is_empty() {
+            "/v1/tasks".to_string()
+        } else {
+            let encoded: Vec<String> = pairs
+                .iter()
+                .map(|(key, value)| format!("{key}={}", url_encode(value)))
+                .collect();
+            format!("/v1/tasks?{}", encoded.join("&"))
         };
         decode_direct(&self.get(&path).await?)
+    }
+
+    /// Read the Hub operations overview (`GET /v1/stats`).
+    pub async fn stats(&self) -> Result<StatsResponse, ClientError> {
+        decode_direct(&self.get("/v1/stats").await?)
     }
 
     /// Submit one Task, authorizing it for execution (`POST /v1/tasks`).
@@ -143,6 +179,12 @@ impl<T: Transport> Client<T> {
             path.push_str(&format!("&limit={limit}"));
         }
         decode_direct(&self.get(&path).await?)
+    }
+
+    /// Read one Task's claimability diagnostics (`GET /v1/tasks/{id}/eligibility`).
+    pub async fn get_task_eligibility(&self, id: &TaskId) -> Result<TaskEligibility, ClientError> {
+        ensure_path_segment(id.as_str())?;
+        decode_direct(&self.get(&format!("/v1/tasks/{id}/eligibility")).await?)
     }
 
     /// Apply edits to an unclaimed Task (`POST /v1/tasks/{id}`); no version fence.
@@ -315,6 +357,31 @@ pub(crate) fn ensure_path_segment(segment: &str) -> Result<(), ClientError> {
         )));
     }
     Ok(())
+}
+
+/// Canonical wire token for a Task status filter.
+fn status_token(status: TaskStatus) -> &'static str {
+    match status {
+        TaskStatus::Held => "held",
+        TaskStatus::Queued => "queued",
+        TaskStatus::Dispatched => "dispatched",
+        TaskStatus::Finished => "finished",
+        TaskStatus::Cancelled => "cancelled",
+    }
+}
+
+/// Percent-encode one query value so filters and cursors survive the URL unchanged.
+fn url_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 /// Require an absolute `http(s)` Hub URL with no query or fragment; trailing `/` is trimmed.

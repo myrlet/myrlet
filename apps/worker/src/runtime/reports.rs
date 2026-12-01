@@ -4,12 +4,10 @@
 
 use std::sync::{Arc, PoisonError};
 
-use myrlet_protocol::activity::{ActivityUploadRequest, RunRecord, Usage};
-use myrlet_protocol::inventory::ExecutorKind;
+use myrlet_protocol::activity::ActivityUploadRequest;
 use myrlet_worker::activity::tail::ActivityCheckpoint;
 
 use myrlet_protocol::{CancelState, TaskId};
-use myrlet_worker::activity::RunFacts;
 use myrlet_worker::process_group::Probe;
 use myrlet_worker::LocalTaskRecord;
 use tokio::task::JoinHandle;
@@ -235,10 +233,13 @@ impl RuntimeCore {
     async fn post_finish_if_pending(&self, task_id: &TaskId, connection_id: &str) {
         match self.reporter.post_finish(connection_id, task_id).await {
             Ok(Some(_)) => {
-                if let Err(error) = self
-                    .store
-                    .update(task_id, |record| record.finish_acked = true)
-                {
+                if let Err(error) = self.store.update(task_id, |record| {
+                    record.finish_acked = true;
+                    let now = crate::now_ms();
+                    if record.terminal_at_ms.is_none() {
+                        record.terminal_at_ms = Some(now);
+                    }
+                }) {
                     tracing::warn!(task = %task_id, %error, "acknowledged Finish was not saved");
                 }
                 self.release_finished_adapter(task_id);
@@ -255,6 +256,12 @@ impl RuntimeCore {
 
     /// Upload the run record plus any newly parsed or still-pending Activity items.
     async fn upload_activity(&self, record: &LocalTaskRecord, connection_id: &str) {
+        let started_at_ms = self
+            .started_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&record.task_id)
+            .copied();
         let prepared = {
             let mut trackers = self.activity.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(tracker) = trackers.get_mut(&record.task_id) else {
@@ -264,7 +271,7 @@ impl RuntimeCore {
             let (items, summary, checkpoint) = tracker.take();
             Prepared {
                 request: ActivityUploadRequest {
-                    run: self.run_record(record, tracker.facts()),
+                    run: tracker.run_record(record, started_at_ms),
                     items,
                     harness_summary: summary,
                 },
@@ -296,36 +303,6 @@ impl RuntimeCore {
             }
             Err(error) => self.on_write_error(&record.task_id, connection_id, &error, "activity"),
         }
-    }
-
-    /// The Task's one run record, for a Harness Executor.
-    fn run_record(&self, record: &LocalTaskRecord, facts: &RunFacts) -> Option<RunRecord> {
-        if !matches!(
-            record.executor_kind,
-            ExecutorKind::Claude | ExecutorKind::Codex | ExecutorKind::Pi
-        ) {
-            return None;
-        }
-        let started_at_ms = self
-            .started_at
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&record.task_id)
-            .copied();
-        Some(RunRecord {
-            executor_kind: record.executor_kind,
-            model: facts.model.clone(),
-            session_id: facts.session_id.clone(),
-            started_at_ms,
-            ended_at_ms: record.finish_pending.then(crate::now_ms),
-            usage: Some(Usage {
-                input_tokens: facts.usage.input_tokens,
-                output_tokens: facts.usage.output_tokens,
-                cache_read_tokens: facts.usage.cache_read_tokens,
-                cache_write_tokens: facts.usage.cache_write_tokens,
-                reasoning_tokens: facts.usage.reasoning_tokens,
-            }),
-        })
     }
 
     /// Log a non-fatal write failure and reconnect on a superseded or ambiguous token.

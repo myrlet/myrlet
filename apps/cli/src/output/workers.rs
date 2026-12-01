@@ -4,7 +4,7 @@ use std::io::{self, Write};
 
 use myrlet_protocol::{
     CapabilityListResponse, CreateCapabilityResponse, RemoveCapabilityResponse,
-    SecurityTrustSettings, WorkerApprovalStatus, WorkerDetailView, WorkerInventory,
+    SecurityTrustSettings, StatsResponse, WorkerApprovalStatus, WorkerDetailView, WorkerInventory,
     WorkerListResponse, WorkerUpdateResponse,
 };
 
@@ -209,6 +209,37 @@ pub fn policy<W: Write>(
         out,
         "AutoApproveWorkers: {}",
         !settings.require_worker_approval
+    )
+}
+
+/// Print the Hub operations overview.
+pub fn stats<W: Write>(out: &mut W, overview: &StatsResponse, as_json: bool) -> io::Result<()> {
+    if as_json {
+        return to_json(out, overview);
+    }
+    writeln!(
+        out,
+        "Workers: {} online, {} offline, {} pending approval",
+        overview.workers.online, overview.workers.offline, overview.workers.pending_approval
+    )?;
+    writeln!(
+        out,
+        "Tasks: {} total (held {} / queued {} / dispatched {} / finished {} / cancelled {})",
+        overview.totals.tasks,
+        overview.tasks.held,
+        overview.tasks.queued,
+        overview.tasks.dispatched,
+        overview.tasks.finished,
+        overview.tasks.cancelled
+    )?;
+    let oldest = overview
+        .queued
+        .oldest_queued_for_ms
+        .map_or_else(|| "none".to_string(), |ms| format!("{ms}ms"));
+    writeln!(
+        out,
+        "Queued: {} (backlog, dependency-ready {}), oldest {}",
+        overview.queued.count, overview.queued.dependency_ready, oldest
     )
 }
 

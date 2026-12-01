@@ -2,7 +2,7 @@
 
 use myrlet_protocol::{
     is_capability_name, ExecutorKind, TaskDefinition, TaskExecution, TaskId, TaskRouting,
-    TaskTreeDirection, WorkerId, MAX_REQUIRED_CAPABILITIES,
+    TaskStatus, TaskTreeDirection, WorkerId, MAX_REQUIRED_CAPABILITIES,
 };
 
 use crate::CliError;
@@ -61,8 +61,25 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<Command, CliError> {
         Some("list") => {
             let mut raw = RawArgs::parse(scanner)?;
             let limit = raw.number::<usize>("--limit")?;
+            let status = match raw.single("--status").as_deref() {
+                None => None,
+                Some(raw_status) => Some(parse_status(raw_status)?),
+            };
+            let parent_task_id = raw.single("--parent-task-id").map(TaskId::new);
+            let category = raw.single("--category");
+            let claimed_worker_id = raw.single("--claimed-worker-id").map(WorkerId::new);
+            let owner_worker_id = raw.single("--owner-worker-id").map(WorkerId::new);
+            let cursor = raw.single("--cursor");
             raw.finish("tasks list")?;
-            Ok(Command::TasksList { limit })
+            Ok(Command::TasksList {
+                limit,
+                status,
+                parent_task_id,
+                category,
+                claimed_worker_id,
+                owner_worker_id,
+                cursor,
+            })
         }
         Some("show") => {
             let mut raw = RawArgs::parse(scanner)?;
@@ -72,6 +89,12 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<Command, CliError> {
         }
         Some("tree") => parse_tree(scanner),
         Some("activity") => parse_activity(scanner),
+        Some("eligibility") => {
+            let mut raw = RawArgs::parse(scanner)?;
+            let id = raw.positional("tasks eligibility <id>")?;
+            raw.finish("tasks eligibility")?;
+            Ok(Command::TasksEligibility { id })
+        }
         Some("submit") => parse_submit(scanner),
         Some("retry") => {
             let mut raw = RawArgs::parse(scanner)?;
@@ -147,9 +170,12 @@ fn parse_submit(scanner: &mut Scanner) -> Result<Command, CliError> {
                 tags: raw.list("--tag"),
                 title,
                 prompt,
-                input: None,
-                expected_output: None,
-                external_references: Vec::new(),
+                input: parse_json_value(raw.single("--input"), "--input")?,
+                expected_output: parse_json_value(
+                    raw.single("--expected-output"),
+                    "--expected-output",
+                )?,
+                external_references: raw.list("--ref"),
                 routing: TaskRouting {
                     required_capabilities: raw.list("--capability"),
                     preferred_worker_id: raw.single("--preferred-worker-id").map(WorkerId::new),
@@ -333,6 +359,36 @@ fn parse_role_value(raw: &str) -> Result<String, CliError> {
         ));
     }
     Ok(raw.to_string())
+}
+
+/// Parse a JSON value flag (`--input`, `--expected-output`) into a `serde_json::Value`.
+///
+/// The value is a single JSON literal on the command line (for example `'{"path":"a"}'`);
+/// a non-JSON token is a usage error rather than being silently treated as a string.
+fn parse_json_value(
+    raw: Option<String>,
+    flag: &str,
+) -> Result<Option<serde_json::Value>, CliError> {
+    match raw {
+        None => Ok(None),
+        Some(text) => serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|error| usage(format!("{flag} must be a JSON value: {error}"))),
+    }
+}
+
+/// Parse a `--status` filter into one of the five Task states.
+fn parse_status(raw: &str) -> Result<TaskStatus, CliError> {
+    match raw {
+        "held" => Ok(TaskStatus::Held),
+        "queued" => Ok(TaskStatus::Queued),
+        "dispatched" => Ok(TaskStatus::Dispatched),
+        "finished" => Ok(TaskStatus::Finished),
+        "cancelled" => Ok(TaskStatus::Cancelled),
+        _ => Err(usage(format!(
+            "--status must be held, queued, dispatched, finished, or cancelled, got {raw:?}"
+        ))),
+    }
 }
 
 fn parse_cancel(scanner: &mut Scanner) -> Result<Command, CliError> {

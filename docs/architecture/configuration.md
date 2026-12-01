@@ -66,7 +66,10 @@ These bounds are fixed and are not configurable.
 | Bundle request body | 1 MiB | Maximum Bundle import request body. |
 | Request timeout | 30 s | Maximum command request duration (health, SSE, WSS excluded). |
 | Concurrent requests | 128 | Maximum concurrent commands (over-limit returns `413` / `408` / `503`). |
-| Event retention | 10,000 | Retained events for SSE backfill. |
+| Event retention | 10,000 | Retained events for SSE backfill; older rows are swept periodically. |
+| Pairing-code retention | 24 h | Redeemed or expired `enrollment_codes` rows are swept after this age. |
+| Idempotency-key retention | 7 d | `idempotency_keys` rows older than this are swept. |
+| Worker Task-directory retention | 24 h | A settled per-Task directory is pruned this long after its terminal report. |
 | Snapshot page | 500 Tasks | Maximum Task summaries in one Snapshot. |
 | Progress size | 64 KiB file / 16 KiB compact report | Worker bounds the raw `progress.json` and the compact UTF-8 encoding of its known fields (ordered steps and nullable Task estimate). The HTTP request body has its own bound above. |
 | Result text size | 64 KiB | Maximum `result.md` text. |

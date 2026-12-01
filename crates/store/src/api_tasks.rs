@@ -5,15 +5,23 @@ use std::collections::HashMap;
 use myrlet_protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, CancelTaskRequest,
     CapabilityListResponse, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot,
-    HubEventEnvelope, TaskBundleImportRequest, TaskDefinition, TaskEligibility, TaskId,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
-    UpdateTaskRequest, WorkerId,
+    HubEventEnvelope, StatsResponse, TaskBundleImportRequest, TaskDefinition, TaskEligibility,
+    TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection,
+    TaskTreeResponse, UpdateTaskRequest, WorkerId,
 };
 
 use crate::{
     activity, bundle, capability, claim, commands, events, reads, scoped, tasks, BundleOutcome,
     CancellationOutcome, HubStore, StoreError, TaskMutation,
 };
+
+/// Rows deleted by one [`HubStore::prune_retained`] sweep.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RetentionSweep {
+    pub events: usize,
+    pub pairing_codes: usize,
+    pub idempotency_keys: usize,
+}
 
 impl HubStore {
     pub async fn latest_seq(&self) -> Result<u64, StoreError> {
@@ -28,6 +36,33 @@ impl HubStore {
     ) -> Result<Vec<HubEventEnvelope>, StoreError> {
         self.db
             .call(move |conn| events::list_events_after(conn, after_seq, limit, retention_window))
+            .await
+    }
+
+    /// Trim the event log and expired bookkeeping rows; returns the per-table counts.
+    pub async fn prune_retained(
+        &self,
+        event_window: usize,
+        pairing_retention_ms: i64,
+        idempotency_retention_ms: i64,
+        now_ms: i64,
+    ) -> Result<RetentionSweep, StoreError> {
+        self.db
+            .call(move |conn| {
+                let events = events::prune_events(conn, event_window)?;
+                let pairing_codes =
+                    crate::enrollment::prune_enrollment_codes(conn, now_ms, pairing_retention_ms)?;
+                let idempotency_keys = crate::idempotency::prune_idempotency_keys(
+                    conn,
+                    now_ms,
+                    idempotency_retention_ms,
+                )?;
+                Ok(RetentionSweep {
+                    events,
+                    pairing_codes,
+                    idempotency_keys,
+                })
+            })
             .await
     }
 
@@ -171,9 +206,21 @@ impl HubStore {
             .await
     }
 
-    pub async fn list_tasks(&self, limit: usize) -> Result<TaskListResponse, StoreError> {
+    /// Filtered, keyset-paginated Task summaries for `GET /v1/tasks`.
+    pub async fn list_tasks(&self, query: TaskListQuery) -> Result<TaskListResponse, StoreError> {
         self.db
-            .call(move |conn| reads::list_tasks(conn, limit))
+            .call(move |conn| reads::list_tasks(conn, &query))
+            .await
+    }
+
+    /// Read-only Hub operations overview for `GET /v1/stats`.
+    pub async fn stats(
+        &self,
+        online_map: HashMap<WorkerId, u64>,
+        now_ms: i64,
+    ) -> Result<StatsResponse, StoreError> {
+        self.db
+            .call(move |conn| crate::stats::stats(conn, &online_map, now_ms))
             .await
     }
 
@@ -287,6 +334,18 @@ impl HubStore {
     pub async fn task_eligibility(&self, task_id: TaskId) -> Result<TaskEligibility, StoreError> {
         self.db
             .call(move |conn| reads::eligibility(conn, &task_id))
+            .await
+    }
+
+    /// Claimability of one Task with read-only diagnostics over the live fleet.
+    pub async fn task_eligibility_diagnostics(
+        &self,
+        task_id: TaskId,
+        online_map: HashMap<WorkerId, u64>,
+        now_ms: i64,
+    ) -> Result<TaskEligibility, StoreError> {
+        self.db
+            .call(move |conn| crate::eligibility::diagnose(conn, &task_id, &online_map, now_ms))
             .await
     }
 

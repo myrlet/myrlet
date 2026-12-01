@@ -1,4 +1,10 @@
 //! Notify one eligible Worker at a time about each scanned queued Task.
+//!
+//! The first hint for a Task honors the soft routing preferences in this order:
+//! `preferredWorkerId`, then a Worker whose Hub-stored `roles` include `preferredRole`,
+//! then a Worker whose reported inventory includes `preferredExecutorKind`, then plain
+//! Worker-ID order. A preference never blocks a claim: an unanswered hint rotates to the
+//! next eligible Worker in ID order and wraps around while the Task stays queued.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -52,14 +58,10 @@ async fn wake_eligible(state: &HubState) {
             .filter(|worker| can_run(worker, &definition))
             .collect();
         let next = match last {
-            Some((id, _)) => eligible
-                .iter()
-                .position(|worker| worker.worker_id.as_str() > id.as_str()),
-            None => eligible.iter().position(|worker| {
-                definition.routing.preferred_worker_id.as_ref() == Some(&worker.worker_id)
-            }),
+            Some((id, _)) => next_in_rotation(&eligible, id),
+            None => Some(first_choice(&eligible, &definition)),
         };
-        let Some(worker) = eligible.get(next.unwrap_or(0)) else {
+        let Some(worker) = next.and_then(|index| eligible.get(index)) else {
             continue;
         };
         let payload = HubWakeupPayload {
@@ -75,6 +77,56 @@ async fn wake_eligible(state: &HubState) {
             rotation.insert(task_id, (worker.worker_id.clone(), Instant::now()));
         }
     }
+}
+
+/// The first Worker to hint: an exact `preferredWorkerId`, else a `roles` match for
+/// `preferredRole`, else a reported-inventory match for `preferredExecutorKind`, else the
+/// first eligible Worker in ID order.
+fn first_choice(eligible: &[&SnapshotWorker], definition: &TaskDefinition) -> usize {
+    let routing = &definition.routing;
+    if let Some(preferred) = &routing.preferred_worker_id {
+        if let Some(index) = eligible
+            .iter()
+            .position(|worker| &worker.worker_id == preferred)
+        {
+            return index;
+        }
+    }
+    if let Some(role) = routing.preferred_role.as_deref() {
+        if let Some(index) = eligible
+            .iter()
+            .position(|worker| worker.roles.iter().any(|stored| stored == role))
+        {
+            return index;
+        }
+    }
+    if let Some(kind) = routing.preferred_executor_kind {
+        if let Some(index) = eligible.iter().position(|worker| {
+            worker
+                .inventory
+                .as_ref()
+                .is_some_and(|inventory| inventory.executor_kinds.contains(&kind))
+        }) {
+            return index;
+        }
+    }
+    0
+}
+
+/// The next eligible Worker after `previous` in ID order, wrapping to the first.
+///
+/// The eligible list is sorted by Worker ID, so a Task nobody claimed keeps rotating
+/// through every eligible Worker instead of parking on the last preference.
+fn next_in_rotation(eligible: &[&SnapshotWorker], previous: &WorkerId) -> Option<usize> {
+    if eligible.is_empty() {
+        return None;
+    }
+    Some(
+        eligible
+            .iter()
+            .position(|worker| worker.worker_id.as_str() > previous.as_str())
+            .unwrap_or(0),
+    )
 }
 
 pub(crate) fn spawn_wakeup(state: &HubState) {
@@ -105,4 +157,122 @@ fn can_run(worker: &SnapshotWorker, definition: &TaskDefinition) -> bool {
         return false;
     };
     inventory.slots > 0 && myrlet_store::claim::supports(&definition.routing, inventory)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myrlet_protocol::{ExecutorKind, PermissionTier, WorkerApprovalStatus, WorkerInventory};
+
+    fn worker(id: &str) -> SnapshotWorker {
+        SnapshotWorker {
+            worker_id: WorkerId::new(id),
+            online: true,
+            revoked: false,
+            approval: WorkerApprovalStatus::Approved,
+            permission_tier: PermissionTier::Worker,
+            last_seen_at_ms: None,
+            active_tasks: 0,
+            inventory: Some(WorkerInventory {
+                slots: 1,
+                capabilities: Vec::new(),
+                executor_kinds: vec![ExecutorKind::Process],
+            }),
+            unknown_capabilities: Vec::new(),
+            name: None,
+            roles: Vec::new(),
+        }
+    }
+
+    fn definition() -> TaskDefinition {
+        serde_json::from_str(r#"{"title":"t","prompt":"p"}"#).unwrap()
+    }
+
+    fn ids(eligible: &[&SnapshotWorker]) -> Vec<String> {
+        eligible.iter().map(|w| w.worker_id.to_string()).collect()
+    }
+
+    /// The exact preferred Worker wins over role and executor-kind preferences.
+    #[test]
+    fn preferred_worker_id_wins_first() {
+        let mut a = worker("wkr_00000000000A");
+        a.roles = vec!["builder".into()];
+        let mut b = worker("wkr_00000000000B");
+        b.inventory = Some(WorkerInventory {
+            slots: 1,
+            capabilities: Vec::new(),
+            executor_kinds: vec![ExecutorKind::Claude],
+        });
+        let eligible = [&a, &b];
+        let mut def = definition();
+        def.routing.preferred_worker_id = Some(WorkerId::new("wkr_00000000000B"));
+        def.routing.preferred_role = Some("builder".into());
+        def.routing.preferred_executor_kind = Some(ExecutorKind::Claude);
+        assert_eq!(first_choice(&eligible, &def), 1);
+    }
+
+    /// With no Worker preference, the first Worker whose stored roles include the role wins.
+    #[test]
+    fn preferred_role_matches_stored_roles_before_executor_kind() {
+        let a = worker("wkr_00000000000A");
+        let mut b = worker("wkr_00000000000B");
+        b.roles = vec!["builder".into()];
+        let mut c = worker("wkr_00000000000C");
+        c.inventory = Some(WorkerInventory {
+            slots: 1,
+            capabilities: Vec::new(),
+            executor_kinds: vec![ExecutorKind::Claude],
+        });
+        let eligible = [&a, &b, &c];
+        let mut def = definition();
+        def.routing.preferred_role = Some("builder".into());
+        def.routing.preferred_executor_kind = Some(ExecutorKind::Claude);
+        assert_eq!(first_choice(&eligible, &def), 1);
+    }
+
+    /// An executor-kind preference applies only when no role preference matched.
+    #[test]
+    fn preferred_executor_kind_matches_reported_inventory() {
+        let a = worker("wkr_00000000000A");
+        let mut b = worker("wkr_00000000000B");
+        b.inventory = Some(WorkerInventory {
+            slots: 1,
+            capabilities: Vec::new(),
+            executor_kinds: vec![ExecutorKind::Claude],
+        });
+        let eligible = [&a, &b];
+        let mut def = definition();
+        def.routing.preferred_role = Some("builder".into());
+        def.routing.preferred_executor_kind = Some(ExecutorKind::Claude);
+        assert_eq!(first_choice(&eligible, &def), 1);
+    }
+
+    /// Every unmatched preference degrades to the first eligible Worker in ID order.
+    #[test]
+    fn unmatched_preferences_fall_back_to_id_order() {
+        let a = worker("wkr_00000000000A");
+        let b = worker("wkr_00000000000B");
+        let eligible = [&a, &b];
+        assert_eq!(first_choice(&eligible, &definition()), 0);
+        let mut def = definition();
+        def.routing.preferred_worker_id = Some(WorkerId::new("wkr_111111111111"));
+        assert_eq!(first_choice(&eligible, &def), 0);
+    }
+
+    /// Later hints continue in ID order and wrap, so a silent preference never blocks work.
+    #[test]
+    fn later_hints_rotate_in_id_order_and_wrap() {
+        let a = worker("wkr_00000000000A");
+        let b = worker("wkr_00000000000B");
+        let c = worker("wkr_00000000000C");
+        let eligible = [&a, &b, &c];
+        assert_eq!(
+            ids(&eligible),
+            ["wkr_00000000000A", "wkr_00000000000B", "wkr_00000000000C"]
+        );
+        assert_eq!(next_in_rotation(&eligible, &a.worker_id), Some(1));
+        assert_eq!(next_in_rotation(&eligible, &b.worker_id), Some(2));
+        assert_eq!(next_in_rotation(&eligible, &c.worker_id), Some(0));
+        assert_eq!(next_in_rotation(&[], &a.worker_id), None);
+    }
 }

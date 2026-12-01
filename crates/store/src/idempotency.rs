@@ -1,6 +1,6 @@
 //! `Idempotency-Key` bookkeeping, kept inside the mutation's own transaction.
 
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -90,4 +90,22 @@ pub fn record_idempotency(
         ],
     )?;
     Ok(())
+}
+
+/// Delete keys that are older than `retention_ms` before `now_ms`.
+///
+/// Replaying a key only preserves a lost response, so a very old key has no remaining
+/// caller; deleting it lets the same key re-apply as a fresh command instead of replays
+/// that conflict on a different body. Returns how many rows were removed.
+pub fn prune_idempotency_keys(
+    conn: &Connection,
+    now_ms: i64,
+    retention_ms: i64,
+) -> Result<usize, StoreError> {
+    let cutoff = now_ms.saturating_sub(retention_ms);
+    let removed = conn.execute(
+        "DELETE FROM idempotency_keys WHERE created_at_ms < ?1",
+        params![cutoff],
+    )?;
+    Ok(removed)
 }

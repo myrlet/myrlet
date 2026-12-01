@@ -21,7 +21,12 @@ use super::{PendingClaim, RuntimeCore, RuntimeError};
 
 impl RuntimeCore {
     pub(super) async fn handle_wakeup(&self, wakeup: HubWakeupPayload) -> Result<(), RuntimeError> {
-        if self.shutting_down.load(Ordering::SeqCst) || self.connection_id().is_none() {
+        // A draining Worker takes no new work: the wakeup hint reserves nothing, so
+        // ignoring it simply lets another eligible Worker claim the Task.
+        if self.shutting_down.load(Ordering::SeqCst) || self.is_draining() {
+            return Ok(());
+        }
+        if self.connection_id().is_none() {
             return Ok(());
         }
         if self
@@ -50,20 +55,46 @@ impl RuntimeCore {
                 executor_kind: None,
             },
             adapter,
+            sent: false,
         });
         self.retry_pending_claim().await
     }
 
     /// Only the WSS session drives claims. Until the Hub gives a definite answer, keep the
     /// original Task and Slot and retry with the current connection token.
+    ///
+    /// Whether a claim may be sent is decided in one short critical section under the
+    /// `pending_claim` lock. Once that decision is made the HTTP call runs outside the lock,
+    /// so a slow request never blocks `begin_drain`. The ordering guarantee:
+    ///
+    /// - A claim that was already sent (`sent == true`, an uncertain outcome) is always
+    ///   replayed — it may have committed, so abandoning it would leak a delivery.
+    /// - A never-sent claim is dropped once drain has begun, without touching the Hub.
+    /// - Otherwise the claim is marked `sent` and dispatched; from that instant drain can no
+    ///   longer cancel it, and an uncertain failure keeps the usual retry/recovery path.
     pub(super) async fn retry_pending_claim(&self) -> Result<(), RuntimeError> {
-        let pending = self
-            .pending_claim
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .map(|pending| pending.request.clone());
-        let Some(request) = pending else {
+        // Decide under the lock, then release it before the network call. `begin_drain` sets
+        // `draining` under this same lock, so the decision and the transition are ordered.
+        let decision = {
+            let mut pending = self
+                .pending_claim
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            match pending.as_mut() {
+                None => None,
+                Some(claim) if self.is_draining() && !claim.sent => {
+                    // Drain began before this claim ever reached the Hub: drop it. Nothing
+                    // was committed, so there is no delivery to recover.
+                    *pending = None;
+                    None
+                }
+                Some(claim) => {
+                    claim.sent = true;
+                    Some(claim.request.clone())
+                }
+            }
+        };
+        let Some(request) = decision else {
             return Ok(());
         };
         let Some(connection_id) = self.connection_id() else {
@@ -195,12 +226,38 @@ impl RuntimeCore {
                     tracing::warn!(task = %task.id, %error, "execution reference was not saved");
                 }
             }
-            Err(error) => tracing::warn!(
-                task = %task.id,
-                kind = kind.as_str(),
-                %error,
-                "adapter submission failed after registration; the Task stays dispatched"
-            ),
+            Err(error) => {
+                // Registration already happened, so the claim stands; this local start
+                // failure is reported as the end of handling through the ordinary Finish
+                // path, never as a fabricated success/failure verdict. The observation is
+                // kept on the local record for diagnosis, and the Slot is released once the
+                // Finish is acknowledged.
+                tracing::warn!(
+                    task = %task.id,
+                    kind = kind.as_str(),
+                    %error,
+                    "adapter submission failed after registration; converging handling"
+                );
+                match self.store.update(&task.id, |record| {
+                    record.submit_error = Some(error.to_string());
+                    record.finish_pending = true;
+                    record.group_observed_gone = true;
+                }) {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {}
+                    Err(store_error) => tracing::warn!(
+                        task = %task.id,
+                        %store_error,
+                        "start-failure observation was not saved"
+                    ),
+                }
+                // No Harness ever received the startup prompt, so nothing was executed to
+                // capture: drop the seeded Activity tracker instead of uploading `seq 0`.
+                self.activity
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&task.id);
+            }
         }
     }
 

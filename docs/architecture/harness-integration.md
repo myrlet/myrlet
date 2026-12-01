@@ -41,6 +41,18 @@ does not confirm Hub storage. Send Progress only through the local Worker.
 
 The prompt also gives the [fixed raw file and normalized report limits](configuration.md#fixed-constants). Extra Task context is available through the CLI.
 
+### Structured Task context
+
+A Task may carry structured context beyond its prompt: `input`, `expectedOutput`, and `externalReferences`. The Worker never invents execution semantics for these fields and never reformats them into an interpretation. When any of them is present, the startup prompt names the present field(s) and points the Harness at the canonical source rather than inlining arbitrary JSON that could be truncated or re-escaped:
+
+```text
+This Task also carries structured context: input, expectedOutput, externalReferences.
+Fetch the complete, authoritative fields with:
+  myrlet tasks show <task-id>
+```
+
+Only the field names that are actually present are listed, in the fixed order `input`, `expectedOutput`, `externalReferences`. The `myrlet tasks show <task-id>` command prints the full Task record, so the Harness reads the exact stored values with no size or escaping loss. The prompt's own text (its Progress instructions and the original `prompt`) is otherwise unchanged, and Activity `seq 0` records exactly what the Harness received, byte for byte.
+
 ## Progress and Result Files
 
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. See [Storage — Data Root](storage.md#data-root-myrlet_home).

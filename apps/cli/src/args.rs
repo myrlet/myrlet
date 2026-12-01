@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use myrlet_protocol::{ExecutorKind, PermissionTier, TaskDefinition, TaskTreeDirection};
+use myrlet_protocol::{
+    ExecutorKind, PermissionTier, TaskDefinition, TaskId, TaskStatus, TaskTreeDirection, WorkerId,
+};
 
 use crate::CliError;
 
@@ -35,6 +37,12 @@ pub enum Command {
     Help,
     TasksList {
         limit: Option<usize>,
+        status: Option<TaskStatus>,
+        parent_task_id: Option<TaskId>,
+        category: Option<String>,
+        claimed_worker_id: Option<WorkerId>,
+        owner_worker_id: Option<WorkerId>,
+        cursor: Option<String>,
     },
     TasksShow {
         id: String,
@@ -49,6 +57,9 @@ pub enum Command {
         id: String,
         after: Option<u64>,
         limit: Option<usize>,
+    },
+    TasksEligibility {
+        id: String,
     },
     TasksSubmit {
         file: Option<String>,
@@ -94,6 +105,8 @@ pub enum Command {
         ttl_seconds: Option<u64>,
         suggested_worker_id: Option<String>,
     },
+    /// Read the Hub operations overview.
+    Stats,
     /// Read the Hub-wide Worker approval policy.
     PolicyShow,
     /// Enable or disable automatic Worker approval.
@@ -299,6 +312,10 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
         Some("tasks") => tasks::parse(scanner),
         Some("workers") => parse_workers(scanner),
         Some("capabilities") => parse_capabilities(scanner),
+        Some("stats") => {
+            RawArgs::parse(scanner)?.finish("stats")?;
+            Ok(Command::Stats)
+        }
         Some("policy") => parse_policy(scanner),
         Some("events") => parse_events(scanner),
         Some("progress") => parse_progress(scanner),

@@ -16,6 +16,7 @@ mod cancel;
 mod claims;
 mod config_watch;
 mod local;
+mod maintenance;
 mod progress;
 mod recovery;
 mod reports;
@@ -77,6 +78,9 @@ pub(super) struct RuntimeState {
 pub(super) struct PendingClaim {
     pub(super) request: ClaimTaskRequest,
     pub(super) adapter: Arc<dyn ExecutorAdapter>,
+    /// The claim has reached (or is reaching) the Hub at least once. A sent claim keeps its
+    /// recovery rules even after drain begins; only an unsent claim is dropped by drain.
+    pub(super) sent: bool,
 }
 
 pub(super) struct RuntimeCore {
@@ -92,6 +96,15 @@ pub(super) struct RuntimeCore {
     connection: Mutex<Option<String>>,
     pub(super) reconnect: Notify,
     pub(super) shutting_down: AtomicBool,
+    /// Drain mode: no new wakeup is accepted and no new claim is admitted, while the
+    /// session, heartbeats, cancellations, and in-flight reports continue normally. Set by
+    /// `SIGUSR1`; never persisted, so a restart clears it.
+    ///
+    /// The ordering between drain and claim send is established by `pending_claim`'s own
+    /// lock, not by this atomic: a claim is *decided* under that lock (see
+    /// `retry_pending_claim`), and `begin_drain` flips this flag under the same lock, so the
+    /// check "is draining?" and "send this claim" are one atomic step.
+    pub(super) draining: AtomicBool,
     /// One async lock per Task, so a poll, exit, flush, or manual sync never overtakes
     /// another for the same Task. In memory only; a restart re-reads the store.
     pub(super) reconciliation: Mutex<HashMap<TaskId, Arc<tokio::sync::Mutex<()>>>>,
@@ -146,6 +159,7 @@ impl WorkerRuntime {
                 connection: Mutex::new(None),
                 reconnect: Notify::new(),
                 shutting_down: AtomicBool::new(false),
+                draining: AtomicBool::new(false),
                 reconciliation: Mutex::new(HashMap::new()),
                 task_adapters: Mutex::new(HashMap::new()),
                 activity: Mutex::new(HashMap::new()),
@@ -161,6 +175,10 @@ impl WorkerRuntime {
     /// Run until `shutdown` is signalled: recover, reconnect on loss, drain on exit.
     pub async fn run(&self, mut shutdown: watch::Receiver<bool>) -> Result<(), RuntimeError> {
         let (exit_task, report_task, probe_task) = Arc::clone(&self.core).spawn_reports();
+        let maintenance = tokio::spawn({
+            let core = Arc::clone(&self.core);
+            async move { core.run_maintenance().await }
+        });
         let socket_path = self.core.home.worker_control_socket();
         let control = tokio::spawn({
             let core = Arc::clone(&self.core);
@@ -170,16 +188,22 @@ impl WorkerRuntime {
             let core = Arc::clone(&self.core);
             async move { core.watch_config().await }
         });
+        let drain_signal = tokio::spawn({
+            let core = Arc::clone(&self.core);
+            async move { core.watch_drain_signal().await }
+        });
         Arc::clone(&self.core).recover().await;
         let result = self.core.connect_loop(&mut shutdown).await;
         if result.is_ok() {
             self.core.drain().await;
         }
         watcher.abort();
+        drain_signal.abort();
         control.abort();
         exit_task.abort();
         report_task.abort();
         probe_task.abort();
+        maintenance.abort();
         result
     }
 
@@ -192,6 +216,30 @@ impl WorkerRuntime {
     #[doc(hidden)]
     pub fn retained_task_count(&self) -> usize {
         self.core.store.load_all().len()
+    }
+
+    /// Put the Worker into drain mode without exiting it (observability + tests).
+    #[doc(hidden)]
+    pub fn begin_drain(&self) {
+        self.core.begin_drain();
+    }
+
+    /// Whether the Worker is currently draining (observability + tests).
+    #[doc(hidden)]
+    pub fn is_draining(&self) -> bool {
+        self.core.is_draining()
+    }
+
+    /// Whether a claim is currently pending, and whether it already reached the Hub
+    /// (observability + tests, for the drain/claim race).
+    #[doc(hidden)]
+    pub fn pending_claim_sent(&self) -> Option<bool> {
+        self.core
+            .pending_claim
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|pending| pending.sent)
     }
 
     /// Occupied Slots (observability + tests).
@@ -273,6 +321,54 @@ impl RuntimeCore {
             .connection
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Enter drain mode: stop taking new work, keep serving existing work.
+    ///
+    /// The flag is set while holding the `pending_claim` lock — the same lock
+    /// `retry_pending_claim` uses to *decide* whether a claim may be sent. That makes "drain
+    /// is set" and "this claim was chosen to be sent" mutually ordered: either the decision
+    /// happened first (the claim is sent and, if it wins, adopted), or drain happened first
+    /// (the decision observes it and no new claim leaves).
+    pub(super) fn begin_drain(&self) {
+        let _pending = self
+            .pending_claim
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !self
+            .draining
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            tracing::info!("worker is draining: no new wakeup or claim, in-flight work continues");
+        }
+    }
+
+    /// Whether the Worker is draining new work.
+    pub(super) fn is_draining(&self) -> bool {
+        self.draining.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Put the Worker into drain mode when the process receives `SIGUSR1`.
+    ///
+    /// Drain is a lighter step than shutdown: the Worker stays connected and finishes its
+    /// in-flight Tasks, but takes no new ones. `SIGTERM` / `SIGINT` still ends the process.
+    pub(super) async fn watch_drain_signal(self: Arc<Self>) {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            match signal(SignalKind::user_defined1()) {
+                Ok(mut drain) => {
+                    while drain.recv().await.is_some() {
+                        self.begin_drain();
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "SIGUSR1 listener unavailable"),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            std::future::pending::<()>().await;
+        }
     }
 
     /// A write was rejected with `409 StaleWrite` for `used`: if that token is still the

@@ -4,6 +4,7 @@ pub mod auth;
 pub mod config;
 pub mod error;
 pub mod http;
+pub mod maintenance;
 pub mod state;
 pub mod wakeup;
 pub mod ws;
@@ -43,6 +44,7 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(bind = %config.bind_addr, hub_id = %state.hub_id, "myrlet hub listening");
     wakeup::spawn_wakeup_loop(&state);
+    maintenance::spawn_maintenance(&state);
     axum::serve(listener, build_router(state.clone()))
         .with_graceful_shutdown(shutdown_signal(state))
         .await?;

@@ -10,8 +10,9 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
     CancelTaskRequest, FinishTaskRequest, SubmitTaskResponse, TakeOwnershipRequest,
-    TaskBundleImportRequest, TaskCancelPayload, TaskDefinition, TaskEligibility, TaskId,
-    TaskReadResponse, TaskStatus, TaskTreeDirection, UpdateTaskRequest, WorkerId, WorkerWireKind,
+    TaskBundleImportRequest, TaskCancelPayload, TaskCursor, TaskDefinition, TaskEligibility,
+    TaskId, TaskListQuery, TaskReadResponse, TaskStatus, TaskTreeDirection, UpdateTaskRequest,
+    WorkerId, WorkerWireKind,
 };
 
 use crate::auth::{authenticate, require_global_reader};
@@ -83,18 +84,52 @@ pub async fn import_bundle(
     .await
 }
 
-/// `GET /v1/tasks`: bounded newest-first global Task summaries. Owner/Admin only.
+/// `GET /v1/tasks`: bounded, filtered, keyset-paginated global Task summaries.
+///
+/// Owner/Admin only. Filters and `cursor` combine with `AND`; the page stays newest-first
+/// by `(createdAtMs, id)` and `nextCursor` continues strictly after the last returned Task.
 pub async fn list_tasks(
     State(state): State<HubState>,
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
-    let limit = match query.get("limit") {
-        Some(raw) => bounded(raw, "limit")?.clamp(1, MAX_TASK_LIST_LIMIT),
-        None => DEFAULT_TASK_LIST_LIMIT,
+    let mut request = TaskListQuery {
+        limit: Some(DEFAULT_TASK_LIST_LIMIT),
+        ..Default::default()
     };
-    Ok(Json(state.store.list_tasks(limit).await?).into_response())
+    for (name, value) in &query {
+        match name.as_str() {
+            "limit" => request.limit = Some(bounded(value, "limit")?.clamp(1, MAX_TASK_LIST_LIMIT)),
+            "status" => request.status = Some(parse_status(value)?),
+            "parentTaskId" => request.parent_task_id = Some(TaskId::new(value)),
+            "category" => request.category = Some(value.clone()),
+            "claimedWorkerId" => request.claimed_worker_id = Some(WorkerId::new(value)),
+            "ownerWorkerId" => request.owner_worker_id = Some(WorkerId::new(value)),
+            "cursor" => {
+                TaskCursor::decode(value).ok_or_else(|| {
+                    ApiError::bad_request("cursor is not a cursor this Hub issued")
+                })?;
+                request.cursor = Some(value.clone());
+            }
+            _ => {}
+        }
+    }
+    Ok(Json(state.store.list_tasks(request).await?).into_response())
+}
+
+/// Parse a `status` filter into one of the five Task states.
+fn parse_status(raw: &str) -> Result<TaskStatus, ApiError> {
+    match raw {
+        "held" => Ok(TaskStatus::Held),
+        "queued" => Ok(TaskStatus::Queued),
+        "dispatched" => Ok(TaskStatus::Dispatched),
+        "finished" => Ok(TaskStatus::Finished),
+        "cancelled" => Ok(TaskStatus::Cancelled),
+        _ => Err(ApiError::bad_request(
+            "status must be held, queued, dispatched, finished, or cancelled",
+        )),
+    }
 }
 
 /// `GET /v1/tasks/{id}`: a global reader gets the full Task; a `worker`-tier credential
@@ -161,6 +196,10 @@ pub async fn task_activity(
 }
 
 /// `GET /v1/tasks/{id}/eligibility`: whether this Task can be claimed, and why not.
+///
+/// Owner/Admin receive the base claimability plus read-only fleet diagnostics. A Worker
+/// receives the base fields for its claimed or directly related Task (its view does not
+/// include the global fleet).
 pub async fn task_eligibility(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -169,7 +208,10 @@ pub async fn task_eligibility(
     let caller = authenticate(&state, &headers).await?;
     let task_id = TaskId::new(task_id);
     if caller.is_global() {
-        let eligibility: TaskEligibility = state.store.task_eligibility(task_id).await?;
+        let eligibility: TaskEligibility = state
+            .store
+            .task_eligibility_diagnostics(task_id, state.online_map(), now_ms())
+            .await?;
         return Ok(Json(eligibility).into_response());
     }
     let worker_id = caller.worker_scope()?;

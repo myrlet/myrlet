@@ -659,3 +659,39 @@ fn activity_tailer_resumes_from_a_persisted_offset() {
     );
     let _ = ExecutionRef::new("exec_x");
 }
+
+#[test]
+fn startup_prompt_points_at_structured_context_only_when_present() {
+    let dir = Path::new("/var/lib/myrlet/worker/tasks/task_01");
+    // No structured context: the prompt is unchanged and points nowhere extra.
+    let plain = build_startup_prompt(&submit_request(dir));
+    assert!(!plain.contains("structured context"), "{plain}");
+    assert!(!plain.contains("myrlet tasks show"), "{plain}");
+
+    // A present field is named, never inlined, and the Harness is told where to fetch it.
+    let mut req = submit_request(dir);
+    req.task.input = Some(serde_json::json!({"path": "src/lib.rs", "secret": "do-not-inline"}));
+    let prompt = build_startup_prompt(&req);
+    assert!(prompt.contains("structured context: input."), "{prompt}");
+    assert!(prompt.contains("myrlet tasks show task_01"), "{prompt}");
+    assert!(
+        !prompt.contains("do-not-inline"),
+        "structured fields are never inlined into the prompt"
+    );
+
+    // Multiple present fields are listed in the fixed order, not the struct's.
+    let mut req = submit_request(dir);
+    req.task.input = Some(serde_json::json!({}));
+    req.task.expected_output = Some(serde_json::json!({"ok": true}));
+    req.task.external_references = vec!["https://example.test/spec".into()];
+    let prompt = build_startup_prompt(&req);
+    assert!(
+        prompt.contains("structured context: input, expectedOutput, externalReferences."),
+        "{prompt}"
+    );
+    // The Task prompt still follows the context block verbatim.
+    assert_eq!(
+        prompt.rsplit_once("myrlet tasks show task_01").unwrap().1,
+        "\n\nRun the test suite."
+    );
+}

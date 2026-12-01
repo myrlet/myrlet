@@ -11,11 +11,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use myrlet_protocol::activity::{ActivityItem, ActivityKind};
+use myrlet_protocol::activity::{ActivityItem, ActivityKind, RunRecord, Usage};
 use myrlet_protocol::id::TaskId;
+use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_worker::activity::tail::ActivityCheckpoint;
 use myrlet_worker::activity::RunFacts;
 use myrlet_worker::ActivityTailer;
+use myrlet_worker::LocalTaskRecord;
 
 /// Activity state for one Task.
 pub(crate) struct ActivityTracker {
@@ -86,8 +88,42 @@ impl ActivityTracker {
         self.queue.clear();
     }
 
+    /// Whether the stream is finalized and nothing is left to upload.
+    pub(crate) fn is_drained(&self) -> bool {
+        self.finalized && self.queue.is_empty()
+    }
+
     pub(crate) fn facts(&self) -> &RunFacts {
         self.tailer.facts()
+    }
+
+    /// The Task's one run record, for a Harness Executor; `None` for the plain process kind.
+    pub(crate) fn run_record(
+        &self,
+        record: &LocalTaskRecord,
+        started_at_ms: Option<i64>,
+    ) -> Option<RunRecord> {
+        if !matches!(
+            record.executor_kind,
+            ExecutorKind::Claude | ExecutorKind::Codex | ExecutorKind::Pi
+        ) {
+            return None;
+        }
+        let facts = self.facts();
+        Some(RunRecord {
+            executor_kind: record.executor_kind,
+            model: facts.model.clone(),
+            session_id: facts.session_id.clone(),
+            started_at_ms,
+            ended_at_ms: record.finish_pending.then(crate::now_ms),
+            usage: Some(Usage {
+                input_tokens: facts.usage.input_tokens,
+                output_tokens: facts.usage.output_tokens,
+                cache_read_tokens: facts.usage.cache_read_tokens,
+                cache_write_tokens: facts.usage.cache_write_tokens,
+                reasoning_tokens: facts.usage.reasoning_tokens,
+            }),
+        })
     }
 }
 

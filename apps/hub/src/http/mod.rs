@@ -19,6 +19,7 @@ pub mod capabilities;
 pub mod events;
 pub mod reports;
 pub mod settings;
+pub mod stats;
 pub mod tasks;
 pub mod ui;
 pub mod workers;
@@ -33,6 +34,7 @@ pub fn build_router(state: HubState) -> Router {
         .route("/v1/health", get(workers::health))
         .route("/v1/pair", post(workers::pair_worker))
         .route("/v1/snapshot", get(events::snapshot))
+        .route("/v1/stats", get(stats::stats))
         .route("/v1/events", get(events::events))
         .route("/v1/tasks", get(tasks::list_tasks).post(tasks::create_task))
         .route(

@@ -67,6 +67,25 @@ The full Task record adds the run record (`executorKind`, `model`, `sessionId`, 
 
 Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the Hub. Client-side filtering is not an authorization boundary.
 
+### Task list filters and pagination
+
+`GET /v1/tasks` accepts optional filters and keyset pagination and keeps its bounded newest-first default:
+
+- Filters: `status` (one of the five Task states), `parentTaskId`, `category`, `claimedWorkerId`, `ownerWorkerId`. Filters combine with `AND`; an absent filter is not applied. `category` is an exact ASCII-token match.
+- Pagination: `limit` (`1..=2000`, default `500`) and `cursor`. The cursor is the opaque `nextCursor` a previous response returned. The page is ordered by `(createdAtMs DESC, id DESC)`; the cursor encodes the last returned `(createdAtMs, id)`, so a page continues strictly after it without offset drift as new Tasks arrive.
+- Every page reports `totalTasks` (the total matching the filters, not the page), `truncated` (whether more matches remain), `nextCursor` (`null` on the last page), and `eventCursor`. A Task summary shape is unchanged from the Snapshot summary.
+- An unknown `status` value or a malformed `cursor` is `400 BadRequest`; filtering never bypasses authorization (the route stays Owner/Admin).
+
+### Eligibility diagnostics
+
+`GET /v1/tasks/{id}/eligibility` returns the base `TaskEligibility` (`taskId`, `claimable`, `blockedBy`) plus a `diagnostics` object with read-only hints that explain why a `queued` Task is not being claimed. These are advisory observations over the current Hub state, never a reservation or a scheduling decision:
+
+- `onlineEligibleWorkerCount`: online, approved, unrevoked Workers with a free Slot capacity and every `requiredCapabilities` entry reported — i.e. a single Worker that could run the Task.
+- `missingCapabilities`: `requiredCapabilities` names that no **online** Worker (approved, unrevoked — not only fully eligible ones) reports. Capability coverage is judged across all online Workers, so two Workers that each cover one required capability report no missing name even when no single Worker covers both.
+- `workerWithPreferredRoleOnline` / `workerWithPreferredExecutorKindOnline`: whether any online Worker matches the Task's soft `preferredRole` / `preferredExecutorKind` (`null` when the Task sets no such preference).
+- `queuedForMs`: how long the Task has been `queued`; `null` unless it is `queued`.
+- A pending approval gate can leave `onlineEligibleWorkerCount` at `0` while Workers are online; the field therefore reflects approval and capability fit, not raw connectivity.
+
 ## V1 Endpoint Surface
 
 ### Public & Health
@@ -92,16 +111,17 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | Method & Path | Authorization and purpose |
 | --- | --- |
 | `GET /v1/snapshot` | Owner/Admin. Primary global read view: cluster/Worker inventory, bounded Task summaries, current claims & Progress summaries, and current `eventCursor`. Includes Worker-reported Agent runtime observations only where such telemetry is available. |
-| `GET /v1/tasks` | Owner/Admin. Bounded newest-first global Task summaries (`?limit=`); returns `totalTasks`, `truncated`, and `eventCursor`. |
+| `GET /v1/tasks` | Owner/Admin. Bounded global Task summaries, newest-first by default, with optional `status`, `parentTaskId`, `category`, `claimedWorkerId`, and `ownerWorkerId` filters and keyset pagination by `(?cursor=, ?limit=)`; returns `totalTasks`, `truncated`, `nextCursor`, and `eventCursor`. See [Task list filters and pagination](#task-list-filters-and-pagination). |
 | `GET /v1/tasks/{id}` | Owner/Admin may read any Task in full. Worker may read its claimed Task in full, or a directly related Task as a limited summary. |
 | `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its claimed Task and returns only one-hop related-Task summaries. |
-| `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. |
+| `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. Returns read-only claimability diagnostics: `claimable`, `blockedBy`, and the `diagnostics` hints below. |
 | `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated Activity timeline ordered by `seq`. |
 | `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`). Worker credentials do not receive the global event stream. A Worker stream is revalidated against its original credential before it emits: once before replay, on each trust signal for its Worker, and on a 60-second safety tick that runs throughout the stream — replay included. Demotion, revocation, or rotation ends it without emitting a later protected event. Termination is not atomic: frames already written to the transport are delivered data, so the guarantee covers events not yet emitted. The revalidation rule is owned by [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). |
 | `GET /v1/workers` | Owner/Admin. Owner receives operational status, scheduling-relevant inventory (`slots`, `capabilities`, `executorKinds`), the derived `unknownCapabilities` list, and the Worker `name` and `roles`; Admin additionally receives administration-only fields. |
 | `GET /v1/workers/{id}` | Owner/Admin. Owner receives Worker status, scheduling inventory (with derived `unknownCapabilities`), Hub-stored `name` and `roles`, and reported Agent runtime observations; Admin receives the full administrative view. |
 | `GET /v1/settings/security-trust` | Admin only. Read the Hub-wide trust policy `requireWorkerApproval`. Its semantics are owned by [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval). |
 | `GET /v1/capabilities` | Any authenticated tier. Returns `[{ name, description }]`. See [Authorization — Capability list](authorization.md#capability-list). |
+| `GET /v1/stats` | Owner/Admin. Lightweight read-only Hub operations overview: online/offline Worker counts, Task counts per status, and queued-wait counts. See [Hub operations statistics](#hub-operations-statistics). |
 
 ### Task Coordination (Owner-tier Worker credential or Admin, subject to Task ownership)
 
@@ -244,8 +264,25 @@ The Activity model, field sources, token normalization, and the not-collected li
 
 Snapshot is purely observational and never reserves capacity.
 
-## Worker Detail
+## Hub operations statistics
 
+`GET /v1/stats` is a lightweight, read-only operational overview for Owner/Admin. It keeps no new table and no counter state: every field is computed from the existing `tasks` and `workers` rows plus the in-memory live-connection map, so it cannot drift from the authoritative store.
+
+```json
+{
+  "generatedAtMs": 1764070000500,
+  "workers": { "online": 2, "offline": 1, "pendingApproval": 1 },
+  "tasks": { "held": 3, "queued": 1, "dispatched": 2, "finished": 40, "cancelled": 4 },
+  "totals": { "tasks": 50 },
+  "queued": { "count": 1, "oldestQueuedForMs": 42000, "dependencyReady": 1 }
+}
+```
+
+- `workers.online` counts live connections; `workers.offline` is enrolled minus online; `workers.pendingApproval` counts approved-pending Workers regardless of connectivity.
+- `tasks` counts Tasks per stored status; `totals.tasks` is their sum.
+- `queued` summarises the `queued` backlog: `count`, `oldestQueuedForMs` (age of the oldest `queued` Task, `null` when none), and `dependencyReady` (queued Tasks whose declared dependencies are all `finished`). `dependencyReady` is only the dependency condition: it deliberately ignores Worker connectivity, approval, Slots, and capability fit, so it is never a claimability verdict. The backlog is computed from stored state; it is an observation, not a scheduling promise.
+
+## Worker Detail
 `GET /v1/workers/{id}` is the Hub's authoritative administrative view of one Worker. Alongside the Snapshot fields it returns the Worker's reported inventory (`slots`, `capabilities`, `executorKinds`) with its derived `unknownCapabilities`, its Hub-stored `name` and `roles`, and its claimable Task IDs. Owner and Admin views are differentiated: Owner sees operational status and scheduling-relevant inventory, while Admin additionally sees administration-only fields.
 
 ## Event Log and SSE

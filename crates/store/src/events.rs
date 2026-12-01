@@ -35,6 +35,22 @@ pub fn latest_seq(conn: &Connection) -> Result<u64, StoreError> {
     u64::try_from(seq).map_err(|_| StoreError::invalid("event sequence is negative"))
 }
 
+/// Delete events outside the retained window and return how many rows were removed.
+///
+/// Retention keeps the newest `retention_window` events, exactly matching
+/// [`list_events_after`]: a cursor at or after the oldest retained row still replays, and
+/// an older one still fails closed with `CursorExpired`. The sequence column is an
+/// `AUTOINCREMENT` key, so trimming never reuses a previously issued `seq`.
+pub fn prune_events(conn: &Connection, retention_window: usize) -> Result<usize, StoreError> {
+    let newest = latest_seq(conn)?;
+    let oldest_retained = newest.saturating_sub(retention_window as u64);
+    let removed = conn.execute(
+        "DELETE FROM hub_events WHERE seq <= ?1",
+        params![i64::try_from(oldest_retained).unwrap_or(i64::MAX)],
+    )?;
+    Ok(removed)
+}
+
 /// Backfill events after `after_seq`, failing closed when the cursor predates retention.
 ///
 /// The newest `retention_window` events are retained; an older cursor cannot be replayed

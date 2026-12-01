@@ -38,6 +38,34 @@ pub struct TaskEligibility {
     pub claimable: bool,
     /// Blocking prerequisite IDs with their status; empty once every one is `finished`.
     pub blocked_by: Vec<BlockingDependency>,
+    /// Read-only hints that explain why a `queued` Task is not being claimed. Advisory
+    /// observations over current Hub state, never a reservation or scheduling decision.
+    #[serde(default)]
+    pub diagnostics: EligibilityDiagnostics,
+}
+
+/// Read-only diagnostics accompanying [`TaskEligibility`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EligibilityDiagnostics {
+    /// Online, approved, unrevoked Workers whose reported inventory satisfies every
+    /// `requiredCapabilities` entry.
+    #[serde(default)]
+    pub online_eligible_worker_count: u64,
+    /// `requiredCapabilities` names no online eligible Worker reports.
+    #[serde(default)]
+    pub missing_capabilities: Vec<String>,
+    /// Whether an online eligible Worker matches the Task's soft `preferredRole`;
+    /// `null` when the Task sets no such preference.
+    #[serde(default)]
+    pub worker_with_preferred_role_online: Option<bool>,
+    /// Whether an online eligible Worker reports the soft `preferredExecutorKind`;
+    /// `null` when the Task sets no such preference.
+    #[serde(default)]
+    pub worker_with_preferred_executor_kind_online: Option<bool>,
+    /// How long the Task has been `queued`; `null` when it is not `queued`.
+    #[serde(default)]
+    pub queued_for_ms: Option<u64>,
 }
 
 /// The Hub's authoritative view of one Worker on the wire.
@@ -179,6 +207,7 @@ mod tests {
             task_id: TaskId::new("task_1"),
             claimable: false,
             blocked_by: Vec::new(),
+            diagnostics: EligibilityDiagnostics::default(),
         };
         assert_eq!(
             serde_json::to_value(&eligibility).unwrap()["taskId"],

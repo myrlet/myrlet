@@ -107,10 +107,12 @@ impl RuntimeCore {
         if !recorded {
             return;
         }
-        match self
-            .store
-            .update(task_id, |record| record.cancel_acked = true)
-        {
+        match self.store.update(task_id, |record| {
+            record.cancel_acked = true;
+            if record.group_observed_gone && record.terminal_at_ms.is_none() {
+                record.terminal_at_ms = Some(crate::now_ms());
+            }
+        }) {
             Ok(Some(_)) => self.release_adapter(task_id),
             Ok(None) => {}
             Err(error) => {
