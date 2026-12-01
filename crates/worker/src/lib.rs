@@ -21,4 +21,4 @@ pub use progress_watch::{
     hex_digest, read_local_progress, LocalProgress, ProgressReadError, ProgressSnapshot,
 };
 pub use result_watch::{read_result, LocalResult, LocalResultError};
-pub use task_store::{LocalTaskRecord, PendingProgress, StoreError, TaskStore};
+pub use task_store::{LocalTaskRecord, PendingProgress, PendingResult, StoreError, TaskStore};

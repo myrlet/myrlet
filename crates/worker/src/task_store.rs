@@ -62,6 +62,39 @@ impl PendingProgress {
     }
 }
 
+/// One Result write the Worker has decided to send and not yet had acknowledged.
+///
+/// The intent stores the exact body (`text`, and the digest of that text) under the exact
+/// `observedAtMs` so a replay after a crash, a lost acknowledgement, or a Worker restart
+/// sends byte-identical content instead of inventing a newer stamp. A crash after the Hub
+/// committed but before the local acknowledgement therefore replays the same intent (an
+/// idempotent duplicate) rather than letting a stale local hash skip a needed write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingResult {
+    pub observed_at_ms: i64,
+    /// Lowercase hex SHA-256 of `text`; `None` means the intent clears the Hub copy.
+    pub sha256: Option<String>,
+    /// The exact body to replay (`None` states that there is no Result).
+    pub text: Option<String>,
+}
+
+impl PendingResult {
+    /// Build the durable intent for one Result body at a fixed stamp.
+    pub fn new(observed_at_ms: i64, text: Option<String>) -> Self {
+        Self {
+            observed_at_ms,
+            sha256: text.as_deref().map(myrlet_protocol::result_sha256),
+            text,
+        }
+    }
+
+    /// Whether this intent already carries the content with `sha256` (`None` = no Result).
+    pub fn matches(&self, sha256: Option<&str>) -> bool {
+        self.sha256.as_deref() == sha256
+    }
+}
+
 /// One locally retained Task: durable correlation, pending report intent, and the last
 /// content hashes and Activity offset reconciled with the Hub.
 ///
@@ -89,9 +122,10 @@ pub struct LocalTaskRecord {
     /// SHA-256 of the Result text the Hub confirmed; `None` means "Hub holds no Result".
     #[serde(default)]
     pub result_acked_sha256: Option<String>,
-    /// An unconfirmed Result write invalidated the cached Hub hash.
+    /// The exact Result body persisted **before** sending. It is cleared only in the same
+    /// durable write that records the confirmed digest, so a crash in between replays it.
     #[serde(default)]
-    pub result_recovery_incomplete: bool,
+    pub result_pending: Option<PendingResult>,
     /// SHA-256 of the Progress snapshot the Hub confirmed.
     #[serde(default)]
     pub progress_acked_sha256: Option<String>,
@@ -146,7 +180,7 @@ impl LocalTaskRecord {
             finish_acked: false,
             group_observed_gone: false,
             result_acked_sha256: None,
-            result_recovery_incomplete: false,
+            result_pending: None,
             progress_acked_sha256: None,
             progress_pending: None,
             last_progress_observed_ms: None,
@@ -182,13 +216,13 @@ impl LocalTaskRecord {
     }
 
     /// Whether nothing is still owed to the Hub for this Task: the Finish is acknowledged
-    /// and no Progress intent, reconciliation debt, Result revision, or unacked cancel
-    /// remains. Only a settled Task may be pruned, so a running, recovering, or
-    /// still-reporting Task directory is never removed.
+    /// and no Progress intent, Result intent, or unacked cancel remains. Only a settled Task
+    /// may be pruned, so a running, recovering, or still-reporting Task directory is never
+    /// removed.
     pub fn settled(&self) -> bool {
         self.finish_acked
             && self.progress_pending.is_none()
-            && !self.result_recovery_incomplete
+            && self.result_pending.is_none()
             && self
                 .cancel_report
                 .as_ref()
