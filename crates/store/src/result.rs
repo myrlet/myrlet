@@ -43,6 +43,17 @@ pub fn record_result(
     }
     let wanted = request.digest();
     if wanted.as_deref() == task.result_sha256.as_deref() {
+        // The value is unchanged, but a newer stamp still advances the observation
+        // watermark: persisting it fences out a later delayed report carrying an older
+        // stamp, which must not overwrite this newer observed state. No content event is
+        // emitted and the receipt stays a duplicate.
+        if request.observed_at_ms > task.result_observed_at_ms.unwrap_or(i64::MIN) {
+            tx.execute(
+                "UPDATE tasks SET result_observed_at_ms = ?1 WHERE id = ?2",
+                params![request.observed_at_ms, task_id.as_str()],
+            )?;
+            tx.commit()?;
+        }
         return Ok((
             ResultReceipt {
                 task_id: task_id.clone(),

@@ -1,0 +1,82 @@
+//! Unit regressions for the batched Task read models.
+
+use super::*;
+use crate::schema;
+
+fn definition(title: &str) -> myrlet_protocol::TaskDefinition {
+    serde_json::from_value(serde_json::json!({ "title": title, "prompt": "p" })).unwrap()
+}
+
+fn seed(conn: &Connection, prefix: usize, count: usize, now_ms: i64) {
+    let tx = conn.unchecked_transaction().unwrap();
+    for index in 0..count {
+        let id = TaskId::new(format!("task_{prefix:02}{index:06}"));
+        let definition = definition("seeded");
+        crate::tasks::insert_task(
+            &tx,
+            &crate::tasks::NewTask {
+                id: &id,
+                root_task_id: &id,
+                depth: 1,
+                owner_worker_id: None,
+                status: TaskStatus::Queued,
+            },
+            &definition,
+            now_ms,
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+}
+
+/// A Snapshot issues the same fixed number of statements whatever the Task count is;
+/// only crossing a parameter chunk (500 IDs) may add statements.
+#[test]
+fn snapshot_statement_count_is_independent_of_task_count_within_a_chunk() {
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn).unwrap();
+    seed(&conn, 0, 5, 1);
+    let (small, small_count) =
+        count_statements(&conn, |conn| list_snapshot(conn, &HashMap::new(), 1_000, 1)).unwrap();
+    assert_eq!(small.tasks.len(), 5);
+    seed(&conn, 1, 200, 2);
+    let (large, large_count) =
+        count_statements(&conn, |conn| list_snapshot(conn, &HashMap::new(), 1_000, 1)).unwrap();
+    assert_eq!(large.tasks.len(), 205);
+    assert_eq!(
+        small_count, large_count,
+        "the statement count is independent of the Task count within one chunk"
+    );
+    // One count query, one page query, one event-cursor query, one Worker-list query,
+    // and one statement per batched derived lookup (deps, blocked, progress, activity,
+    // subtree). That is a fixed handful, never proportional to the rows.
+    assert!(
+        (5..20).contains(&large_count),
+        "a Snapshot issues a fixed handful of traced statements, saw small={small_count} large={large_count}"
+    );
+}
+
+fn inventory(capabilities: &[&str]) -> myrlet_protocol::WorkerInventory {
+    serde_json::from_value(serde_json::json!({
+        "slots": 1,
+        "capabilities": capabilities,
+        "executorKinds": ["claude"],
+    }))
+    .unwrap()
+}
+
+/// A corrupt stored Task definition is an error from the claimable scan, never a silently
+/// skipped Task that could hide an older eligible one.
+#[test]
+fn claimable_scan_propagates_a_corrupt_definition() {
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn).unwrap();
+    seed(&conn, 0, 1, 1);
+    conn.execute("UPDATE tasks SET definition_json = 'not json'", [])
+        .unwrap();
+    let result = claimable_for_worker(&conn, Some(&inventory(&[])), 10);
+    assert!(
+        matches!(result, Err(StoreError::Json(_))),
+        "a corrupt definition propagates instead of being skipped: {result:?}"
+    );
+}
