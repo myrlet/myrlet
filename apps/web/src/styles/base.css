@@ -76,25 +76,28 @@ a:hover {
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--border-default) transparent;
+  scrollbar-color: color-mix(in srgb, var(--border-strong) 78%, transparent) transparent;
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--border-default);
-  border: 3px solid transparent;
-  border-radius: var(--radius-lg);
-  background-clip: content-box;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--border-strong) 78%, transparent);
+  background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--border-strong);
-  border: 3px solid transparent;
-  background-clip: content-box;
+  background-clip: padding-box;
 }
 
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {

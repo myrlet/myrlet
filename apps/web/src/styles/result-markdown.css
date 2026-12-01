@@ -56,7 +56,8 @@
 /* Inside the Overview preview and the reader, the outer surface owns the
    padding and scroll position; the Markdown block is content only. */
 .result-preview .result-markdown,
-.result-reader-body .result-markdown {
+.result-reader-body .result-markdown,
+.task-report-scroll .result-markdown {
   padding: 0;
   border: 0;
   border-radius: 0;

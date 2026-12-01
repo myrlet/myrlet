@@ -18,11 +18,12 @@ import ResultMarkdown from "../ResultMarkdown";
 export function HarnessSummary({
   summary,
   onCopyText,
+  onOpenReport,
 }: {
   readonly summary: string;
   readonly onCopyText: (label: string, text: string) => void;
+  readonly onOpenReport: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   return (
     <section className="detail-section overview-summary" aria-label="Harness Summary">
       <div className="prompt-box-head">
@@ -38,22 +39,22 @@ export function HarnessSummary({
           <span>Copy</span>
         </button>
       </div>
-      <div className="summary-box" data-clamp={open ? undefined : "true"}>
+      <div className="summary-box" data-clamp="true">
         <ResultMarkdown markdown={summary} />
       </div>
       <button
         type="button"
         className="overview-more"
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
+        data-report-trigger="true"
+        onClick={onOpenReport}
       >
-        {open ? "Collapse" : "Expand"}
+        阅读全文
         <ChevronDown
           size={12}
           strokeWidth={1.75}
           aria-hidden="true"
           className="overview-more-chevron"
-          data-open={open ? "true" : "false"}
+          data-open="true"
         />
       </button>
     </section>

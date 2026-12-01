@@ -58,8 +58,6 @@ export interface CommandPaletteProps {
   readonly onClose: () => void;
   readonly onSelectTask: (taskId: string) => void;
   readonly onSelectMode: (mode: WorkspaceMode) => void;
-  /** A category command scopes the workspace before selecting its Task. */
-  readonly onSelectCategory: (category: string) => void;
   readonly onOpenWorkers: () => void;
   readonly onToggleInspector: () => void;
   readonly onFitBoard: () => void;
@@ -78,7 +76,6 @@ export function CommandPalette(props: CommandPaletteProps) {
     onClose,
     onSelectTask,
     onSelectMode,
-    onSelectCategory,
     onOpenWorkers,
     onToggleInspector,
     onFitBoard,
@@ -115,10 +112,7 @@ export function CommandPalette(props: CommandPaletteProps) {
         label: taskTitle(task),
         hint: `${TASK_STATUS_META[task.status].label} · ${category} · ${task.id}`,
         keywords: `${task.id} ${taskTitle(task)} ${category}`.toLowerCase(),
-        run: () => {
-          onSelectCategory(category);
-          onSelectTask(task.id);
-        },
+        run: () => onSelectTask(task.id),
       };
     });
 
@@ -189,7 +183,6 @@ export function CommandPalette(props: CommandPaletteProps) {
     selectedTask,
     onSelectTask,
     onSelectMode,
-    onSelectCategory,
     onOpenWorkers,
     onToggleInspector,
     onFitBoard,

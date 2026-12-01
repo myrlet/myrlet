@@ -11,6 +11,9 @@ const markerId = (kind: AtlasEdgeKind, highlighted: boolean): string => {
   if (kind === "parent") {
     return highlighted ? "atlas-arrow-solid-accent" : "atlas-arrow-solid";
   }
+  if (kind === "dependency") {
+    return highlighted ? "atlas-arrow-open-accent" : "atlas-arrow-open-dep";
+  }
   return highlighted ? "atlas-arrow-open-accent" : "atlas-arrow-open";
 };
 
@@ -29,6 +32,9 @@ function AtlasEdgeMarkers() {
       </marker>
       <marker id="atlas-arrow-open" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
         <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--text-muted)" strokeWidth="1.2" />
+      </marker>
+      <marker id="atlas-arrow-open-dep" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--atlas-edge-dependency)" strokeWidth="1.4" />
       </marker>
       <marker id="atlas-arrow-open-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
         <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--accent)" strokeWidth="1.2" />
@@ -62,7 +68,13 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph }: AtlasEdgeLaye
               className="atlas-edge" data-kind={edge.kind} d={edge.path} fill="none"
               data-highlighted={highlighted ? "true" : undefined}
               data-dimmed={dimmed ? "true" : undefined}
-              stroke={highlighted ? "var(--accent)" : "var(--text-muted)"}
+              stroke={
+                highlighted
+                  ? "var(--accent)"
+                  : edge.kind === "dependency"
+                    ? "var(--atlas-edge-dependency)"
+                    : "var(--text-muted)"
+              }
               strokeWidth={solid ? 1.4 : edge.kind === "dependency" ? 1.25 : 1.1}
               strokeDasharray={edge.kind === "parent" ? undefined : edge.kind === "dependency" ? "6 4" : "2 4"}
               opacity={dimmed ? 0.3 : edge.kind === "source" ? 0.62 : 0.9}

@@ -9,18 +9,22 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ListTree, Network, Server } from "lucide-react";
 
 import { TASK_STATUS_META } from "../format";
-import { workerLabel } from "../model/workerPresence";
+import type { TaskStatus } from "../api/types";
+import { isWorkerOnline, workerLabel } from "../model/workerPresence";
 import { useTaskFilters } from "../state/useTaskFilters";
 import type { Theme } from "../state/useAppearance";
 import { useInspectorPanel } from "../state/useInspectorPanel";
 import type { useHub } from "../state/useHub";
 import { ALL_TASKS } from "../model/taskCategories";
+import { buildTaskContextIndex } from "../model/taskContext";
 import { useTaskCategories } from "../state/useTaskCategories";
 import { useWorkspaceOutline } from "../state/useWorkspaceOutline";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { CommandPalette } from "./CommandPalette";
+import { CategoryPicker } from "./CategoryPicker";
 import { CenterIsland, LeftIsland, RightIsland } from "./CanvasIslands";
 import { CapabilitiesPanel } from "./CapabilitiesPanel";
 import { InspectorSlot } from "./InspectorSlot";
@@ -30,6 +34,8 @@ import { TaskGraphView } from "./TaskGraphView";
 import type { AtlasBoardMeta, TaskGraphControls } from "./TaskGraphView";
 import { TaskTreeTable } from "./TaskTreeTable";
 import type { WorkspaceMode } from "./CanvasIslands";
+import { TaskReportPane } from "./TaskReportPane";
+import type { TaskReportView } from "./TaskReportPane";
 import { WorkersDrawer } from "./WorkersDrawer";
 import { useWorkerCommandNotices } from "./useWorkerCommandNotices";
 
@@ -37,6 +43,7 @@ const INITIAL_ATLAS_META: AtlasBoardMeta = {
   zoomPercent: 100,
   canRestore: false,
   onCanvas: 0,
+  context: 0,
   archived: 0,
 };
 
@@ -71,8 +78,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
      row states the second, the status bar the first. */
   const allTasksCount = tasks.length;
 
-  /* Canvas opens first; List stays the dense alternative. */
-  const [mode, setMode] = useState<WorkspaceMode>("board");
+  /* A fresh session opens on the dense operational list. */
+  const [mode, setMode] = useState<WorkspaceMode>("list");
   /** One Task the canvas should fly to, consumed after the flight. */
   const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
   /* Board-only: when a status filter is active, keep every card in place and
@@ -83,6 +90,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [atlasMeta, setAtlasMeta] = useState<AtlasBoardMeta>(INITIAL_ATLAS_META);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [reportView, setReportView] = useState<TaskReportView | null>(null);
+  const [cancelReasonById, setCancelReasonById] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const loadedCancelReasonIdsRef = useRef(new Set<string>());
   /* The Workers surface is an overlay at every width: it must never squeeze
      the Board or List it is inspecting. */
   const dockWorkers = false;
@@ -99,6 +111,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     perspective,
     setPerspective,
     statuses,
+    setStatuses,
     toggleStatus,
     clearStatuses,
     query,
@@ -117,6 +130,24 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   /* A Worker focus narrows both views, so the List rows are built from the
      focused set while the outline's own filter stays the status/query set. */
   const [focusWorkerId, setFocusWorkerId] = useState<string | null>(null);
+  const [taskReturn, setTaskReturn] = useState<{
+    readonly taskId: string;
+    readonly category: string | null;
+    readonly perspective: "active" | "all";
+    readonly statuses: ReadonlySet<TaskStatus>;
+    readonly query: string;
+    readonly focusWorkerId: string | null;
+    readonly mode: WorkspaceMode;
+  } | null>(null);
+  const [paletteReturn, setPaletteReturn] = useState<{
+    readonly taskId: string | null;
+    readonly category: string | null;
+    readonly perspective: "active" | "all";
+    readonly statuses: ReadonlySet<TaskStatus>;
+    readonly query: string;
+    readonly focusWorkerId: string | null;
+    readonly mode: WorkspaceMode;
+  } | null>(null);
   const focusFilteredTasks = useMemo(
     () =>
       focusWorkerId === null
@@ -196,6 +227,180 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     ],
   );
 
+  const selectTaskFromList = useCallback(
+    (taskId: string) => {
+      setTaskReturn(null);
+      setPaletteReturn(null);
+      revealTask(taskId);
+    },
+    [revealTask],
+  );
+
+  const openRelatedTask = useCallback(
+    (taskId: string) => {
+      if (hub.selectedTaskId !== null && taskId !== hub.selectedTaskId) {
+        setTaskReturn({
+          taskId: hub.selectedTaskId,
+          category: currentCategory,
+          perspective,
+          statuses,
+          query,
+          focusWorkerId,
+          mode,
+        });
+      }
+      setQuery("");
+      setPerspective("all");
+      setStatuses(new Set());
+      jumpToTask(taskId);
+    },
+    [
+      currentCategory,
+      focusWorkerId,
+      hub.selectedTaskId,
+      jumpToTask,
+      mode,
+      perspective,
+      query,
+      setPerspective,
+      setQuery,
+      setStatuses,
+      statuses,
+    ],
+  );
+
+  const openPaletteTask = useCallback(
+    (taskId: string) => {
+      setPaletteReturn({
+        taskId: hub.selectedTaskId,
+        category: currentCategory,
+        perspective,
+        statuses,
+        query,
+        focusWorkerId,
+        mode,
+      });
+      if (hub.selectedTaskId !== null && taskId !== hub.selectedTaskId) {
+        setTaskReturn({
+          taskId: hub.selectedTaskId,
+          category: currentCategory,
+          perspective,
+          statuses,
+          query,
+          focusWorkerId,
+          mode,
+        });
+      }
+      const category = effectiveCategoryByTaskId.get(taskId);
+      setStatuses(new Set());
+      setPerspective("all");
+      setQuery("");
+      setFocusWorkerId(null);
+      if (category !== undefined) setCategory(category);
+      revealTask(taskId);
+      setFlyToTaskId(taskId);
+    },
+    [
+      currentCategory,
+      effectiveCategoryByTaskId,
+      focusWorkerId,
+      hub.selectedTaskId,
+      mode,
+      perspective,
+      query,
+      revealTask,
+      setCategory,
+      setPerspective,
+      setQuery,
+      setStatuses,
+      statuses,
+    ],
+  );
+
+  const returnFromPalette = useCallback(() => {
+    if (paletteReturn === null) return;
+    const source = paletteReturn;
+    setPaletteReturn(null);
+    setTaskReturn(null);
+    setCategory(source.category ?? ALL_TASKS);
+    setPerspective(source.perspective);
+    setStatuses(new Set(source.statuses));
+    setQuery(source.query);
+    setFocusWorkerId(source.focusWorkerId);
+    setMode(source.mode);
+    if (source.taskId === null) {
+      inspector.close();
+      void hub.selectTask(null);
+    } else {
+      inspector.reveal();
+      void hub.selectTask(source.taskId);
+    }
+  }, [
+    hub.selectTask,
+    inspector.close,
+    inspector.reveal,
+    paletteReturn,
+    setCategory,
+    setMode,
+    setPerspective,
+    setQuery,
+    setStatuses,
+  ]);
+
+  const returnToSourceTask = useCallback(() => {
+    if (taskReturn === null) return;
+    const source = taskReturn;
+    setTaskReturn(null);
+    setCategory(source.category ?? ALL_TASKS);
+    setPerspective(source.perspective);
+    setStatuses(new Set(source.statuses));
+    setQuery(source.query);
+    setFocusWorkerId(source.focusWorkerId);
+    setMode(source.mode);
+    inspector.reveal();
+    void hub.selectTask(source.taskId);
+  }, [
+    hub.selectTask,
+    inspector.reveal,
+    setCategory,
+    setFocusWorkerId,
+    setMode,
+    setPerspective,
+    setQuery,
+    setStatuses,
+    taskReturn,
+  ]);
+
+  const focusWorkerTasks = useCallback(
+    (workerId: string) => {
+      clearStatuses();
+      setQuery("");
+      setPerspective("all");
+      setCategory(ALL_TASKS);
+      setMode("list");
+      setFocusWorkerId(workerId);
+      setWorkersOpen(false);
+    },
+    [clearStatuses, setCategory, setMode, setPerspective, setQuery],
+  );
+
+  const locateTaskInList = useCallback(
+    (taskId: string) => {
+      setMode("list");
+      if (!allExpanded) toggleExpandAll();
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const row = document.querySelector<HTMLElement>(
+            `.list-row[data-task-id="${taskId}"]`,
+          );
+          row?.scrollIntoView({ block: "center" });
+          row?.focus();
+        });
+      });
+    },
+    [allExpanded, toggleExpandAll],
+  );
+
   const selectWorkerTask = useCallback(
     (taskId: string) => {
       setWorkersOpen(false);
@@ -271,6 +476,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       const row = rows[nextIndex];
       if (row !== undefined && row.id !== hub.selectedTaskId) {
         revealTask(row.id);
+        window.requestAnimationFrame(() => {
+          document
+            .querySelector<HTMLElement>(`.list-row[data-task-id="${row.id}"]`)
+            ?.focus();
+        });
       }
     },
     [rows, hub.selectedTaskId, revealTask],
@@ -278,6 +488,19 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   const togglePalette = useCallback(() => setPaletteOpen((current) => !current), []);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
+  const closeReport = useCallback(() => {
+    const restoreScroll = reportView?.scrollTop ?? 0;
+    setReportView(null);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        document
+          .querySelector<HTMLElement>('[data-report-trigger="true"]')
+          ?.focus({ preventScroll: true });
+        const body = document.querySelector<HTMLElement>('.detail-body[role="tabpanel"]');
+        if (body !== null) body.scrollTop = restoreScroll;
+      });
+    });
+  }, [reportView]);
   const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
   const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
   const closeWorkers = useCallback(() => setWorkersOpen(false), []);
@@ -341,15 +564,69 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         : focusFilteredTasks.length,
     [focusFilteredTasks, focusWorkerId],
   );
-  /* A Worker's display name wherever a Task fact names it; the raw id stays in
-     the tooltip so it is always recoverable. */
-  const workerLabels = useMemo(() => {
-    const labels = new Map<string, string>();
-    for (const worker of workers) {
-      labels.set(worker.workerId, worker.name?.trim() || worker.workerId);
+  const taskLabels = useMemo(
+    () => new Map(tasks.map((task) => [task.id, task.title || task.id] as const)),
+    [tasks],
+  );
+  const workerOnline = useMemo(
+    () => new Map(workers.map((worker) => [worker.workerId, isWorkerOnline(worker)] as const)),
+    [workers],
+  );
+  const ambiguousCancelledIds = useMemo(() => {
+    const titleCounts = new Map<string, number>();
+    for (const task of tasks) {
+      titleCounts.set(task.title, (titleCounts.get(task.title) ?? 0) + 1);
     }
-    return labels;
-  }, [workers]);
+    return tasks
+      .filter(
+        (task) =>
+          task.status === "cancelled" &&
+          ((titleCounts.get(task.title) ?? 0) > 1 || task.sourceTaskId !== null),
+      )
+      .map((task) => task.id);
+  }, [tasks]);
+  useEffect(() => {
+    const client = hub.clientRef.current;
+    if (client === null) return;
+    const ids = ambiguousCancelledIds.filter(
+      (taskId) => !loadedCancelReasonIdsRef.current.has(taskId),
+    );
+    if (ids.length === 0) return;
+    let current = true;
+    for (const taskId of ids) {
+      void client
+        .getTask(taskId)
+        .then((response) => {
+          loadedCancelReasonIdsRef.current.add(taskId);
+          const reason = response.task?.cancelReason;
+          if (!current || reason == null || reason === "") return;
+          setCancelReasonById((previous) => {
+            const next = new Map(previous);
+            next.set(taskId, reason);
+            return next;
+          });
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      current = false;
+    };
+  }, [ambiguousCancelledIds, hub.clientRef, hub.connection]);
+  const taskContextById = useMemo(
+    () => buildTaskContextIndex(tasks, cancelReasonById),
+    [cancelReasonById, tasks],
+  );
+  const selectedAncestorIds = useMemo(() => {
+    const result = new Set<string>();
+    if (hub.selectedTaskId === null) return result;
+    const byId = new Map(tasks.map((task) => [task.id, task] as const));
+    let current = byId.get(hub.selectedTaskId)?.parentTaskId ?? null;
+    while (current !== null && !result.has(current)) {
+      result.add(current);
+      current = byId.get(current)?.parentTaskId ?? null;
+    }
+    return result;
+  }, [hub.selectedTaskId, tasks]);
   const displayedTasks = useMemo(
     () =>
       focusWorkerId === null
@@ -382,15 +659,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       onFetchWorkerDetail={hub.fetchWorkerDetail}
       onSelectTask={selectWorkerTask}
       onFocusWorker={(workerId) => {
-        /* A Worker's claims cross categories and statuses, so this jump widens
-           to All Tasks + All perspective and drops the status narrowing: the
-           focus token then states exactly how many of those Tasks it found. */
-        clearStatuses();
-        setQuery("");
-        setPerspective("all");
-        setCategory(ALL_TASKS);
-        setFocusWorkerId(workerId);
-        setWorkersOpen(false);
+        focusWorkerTasks(workerId);
       }}
       focusWorkerId={focusWorkerId}
       onOpenPairing={openWorkers}
@@ -403,60 +672,162 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const focusWorkerToken =
     focusWorkerId === null || focusWorker === null
       ? null
-      : `Worker ${workerLabel(focusWorker)} · ${focusWorkerTaskCount}`;
+      : `${workerLabel(focusWorker)} · ${focusWorkerTaskCount}`;
 
   return (
-    <>
-      <div className="island-layer">
-        <LeftIsland
-          baseUrl={baseUrl}
-          connection={hub.connection}
-          eventCursor={hub.eventCursor}
-          onRefresh={refresh}
-          mode={mode}
-          onSelectMode={setMode}
-          categories={categories}
-          currentCategory={currentCategory}
-          allTasksCount={allTasksCount}
-          onSelectCategory={changeCategory}
-        />
-        <CenterIsland
-          perspective={perspective}
-          activeCount={activeCount}
-          onSelectPerspective={setPerspective}
-          query={query}
-          onChangeQuery={setQuery}
-          statuses={statuses}
-          statusCounts={perspectiveCounts}
-          onToggleStatus={toggleStatus}
-          onClearStatuses={clearStatuses}
-          workerToken={focusWorkerToken}
-          onClearWorker={() => setFocusWorkerId(null)}
-          isolated={canvasIsolated}
-          onClearIsolation={() => atlasRef.current?.isolateSelected()}
-          onOpenPalette={togglePalette}
-        />
-        <RightIsland
-          workers={workers}
-          workersOpen={workersOpen}
-          onOpenWorkers={toggleWorkers}
-          workersTriggerRef={workersTriggerRef}
-          theme={theme}
-          onChangeTheme={onChangeTheme}
-          onDisconnect={hub.disconnect}
-          onOpenShortcuts={openShortcuts}
-          onOpenCapabilities={() => setCapabilitiesOpen(true)}
-          settings={hub.settings}
-          settingsBusy={settingsBusy}
-          settingsError={settingsError}
-          onChangeSecurityTrust={changeSecurityTrust}
-        />
-      </div>
+    <div className="workspace-root" data-report-open={reportView === null ? undefined : "true"}>
+      <header className="workspace-chrome" aria-label="Workspace navigation">
+        <div className="workspace-nav workspace-nav-primary">
+          <LeftIsland
+            baseUrl={baseUrl}
+            connection={hub.connection}
+            eventCursor={hub.eventCursor}
+            onRefresh={refresh}
+            globalOnly
+            mode={mode}
+            onSelectMode={setMode}
+            categories={categories}
+            currentCategory={currentCategory}
+            allTasksCount={allTasksCount}
+            onSelectCategory={changeCategory}
+          />
+          <nav className="workspace-primary-nav" aria-label="Primary workspace">
+            <button
+              type="button"
+              className="workspace-nav-tab"
+              data-active="true"
+              aria-current="page"
+            >
+              <ListTree size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>任务</span>
+            </button>
+          </nav>
+          <button
+            ref={workersTriggerRef}
+            type="button"
+            className="workspace-workers-trigger"
+            data-open={workersOpen}
+            aria-haspopup="dialog"
+            aria-expanded={workersOpen}
+            onClick={toggleWorkers}
+          >
+            <Server size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>Workers</span>
+          </button>
+          <span className="header-spacer" />
+          <RightIsland
+            workers={workers}
+            workersOpen={workersOpen}
+            onOpenWorkers={toggleWorkers}
+            theme={theme}
+            onChangeTheme={onChangeTheme}
+            onDisconnect={hub.disconnect}
+            onOpenShortcuts={openShortcuts}
+            onOpenCapabilities={() => setCapabilitiesOpen(true)}
+            settings={hub.settings}
+            settingsBusy={settingsBusy}
+            settingsError={settingsError}
+            onChangeSecurityTrust={changeSecurityTrust}
+            showFleet={false}
+          />
+        </div>
 
-      <div className="workspace-split">
-        <div className="view-body" data-view={mode} ref={workspaceRef}>
-          {boardMode ? (
-            <TaskGraphView
+        <div className="workspace-nav workspace-nav-secondary">
+          <CenterIsland
+                perspective={perspective}
+                activeCount={activeCount}
+                onSelectPerspective={setPerspective}
+                query={query}
+                onChangeQuery={setQuery}
+                statuses={statuses}
+                statusCounts={perspectiveCounts}
+                onToggleStatus={toggleStatus}
+                onClearStatuses={clearStatuses}
+                workerToken={focusWorkerToken}
+                onClearWorker={() => setFocusWorkerId(null)}
+                isolated={canvasIsolated}
+                onClearIsolation={() => atlasRef.current?.isolateSelected()}
+                onOpenPalette={togglePalette}
+          />
+          <div className="workspace-filter-scope">
+                <span className="workspace-context-kicker">筛选范围</span>
+                <CategoryPicker
+                  categories={categories}
+                  currentCategory={currentCategory}
+                  totalTaskCount={allTasksCount}
+                  onSelectCategory={changeCategory}
+                />
+          </div>
+          <div className="mode-switch" role="group" aria-label="Task view">
+                <button
+                  type="button"
+                  className="mode-switch-btn"
+                  data-active={mode === "list"}
+                  aria-pressed={mode === "list"}
+                  onClick={() => setMode("list")}
+                >
+                  <ListTree size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <span>List</span>
+                </button>
+                <button
+                  type="button"
+                  className="mode-switch-btn"
+                  data-active={mode === "board"}
+                  aria-pressed={mode === "board"}
+                  onClick={() => setMode("board")}
+                >
+                  <Network size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <span>Canvas</span>
+                </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="workspace-split" data-view={mode}>
+        <div className="workspace-task-surface">
+          <div className="view-body" data-view={mode} ref={workspaceRef}>
+            {paletteReturn === null || reportView !== null ? null : (
+              <div className="palette-scope-return">
+                <span>已从 ⌘K 打开全局结果</span>
+                <button
+                  type="button"
+                  className="button button-sm button-ghost"
+                  onClick={returnFromPalette}
+                >
+                  ← 返回原范围
+                </button>
+              </div>
+            )}
+            {!boardMode && focusWorker !== null && reportView === null ? (
+              <div className="list-scope-header">
+                <div>
+                  <span className="workspace-context-kicker">WORKER TASKS</span>
+                  <strong>
+                    {workerLabel(focusWorker)} 的任务 · {focusWorkerTaskCount}
+                  </strong>
+                </div>
+                <div className="list-scope-actions">
+                  {taskReturn === null ? null : (
+                    <button
+                      type="button"
+                      className="button button-sm button-ghost"
+                      onClick={returnToSourceTask}
+                    >
+                      ← 返回原任务
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="button button-sm button-ghost"
+                    onClick={() => setFocusWorkerId(null)}
+                  >
+                    移除 Worker 筛选
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            <div className="workspace-view-layer" hidden={!boardMode || reportView !== null}>
+              <TaskGraphView
               tasks={displayedTasks}
               allTasks={
                 focusWorkerId === null
@@ -477,7 +848,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               onFit={fitBoard}
               onArrange={() => atlasRef.current?.arrange()}
               onRestore={() => atlasRef.current?.restore()}
-              onSelectTask={revealTask}
+              onSelectTask={selectTaskFromList}
               onClearSelection={clearSelection}
               onClearFilter={clearFilter}
               onBoardMetaChange={setAtlasMeta}
@@ -485,9 +856,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               onFlightHandled={() => setFlyToTaskId(null)}
               onIsolationChange={setCanvasIsolated}
               controlsRef={atlasRef}
-            />
-          ) : (
-            <TaskTreeTable
+              taskContextById={taskContextById}
+              />
+            </div>
+            <div className="workspace-view-layer" hidden={boardMode || reportView !== null}>
+              <TaskTreeTable
               rows={rows}
               workers={workers}
               categories={categories}
@@ -504,62 +877,126 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               sort={sort}
               onSort={sortByColumn}
               showCategory={currentCategory === null || currentCategory === ""}
-              onSelectTask={revealTask}
+              onSelectTask={selectTaskFromList}
               onToggleExpand={toggleExpand}
               onToggleExpandAll={toggleExpandAll}
               onToggleInspector={toggleInspector}
               onCopyId={(taskId: string) => copyText("task id", taskId)}
               onClearFilters={clearFilter}
+              taskContextById={taskContextById}
+              selectedAncestorIds={selectedAncestorIds}
+              matchedTaskCount={focusFilteredTasks.length}
+              canShowTerminalTasks={perspective === "active"}
+              onShowTerminalTasks={() => setPerspective("all")}
+              />
+            </div>
+            {reportView === null ? null : (
+              <TaskReportPane
+                report={reportView}
+                onClose={closeReport}
+                onCopyText={copyText}
+                tasks={displayedTasks}
+                onSelectTask={(taskId) => {
+                  closeReport();
+                  selectTaskFromList(taskId);
+                }}
+              />
+            )}
+            </div>
+
+            <InspectorSlot
+              inspector={inspector}
+              selectedTaskId={hub.selectedTaskId}
+              selectedSummary={selectedSummary}
+              selectedTask={hub.selectedTask}
+              selectedTree={hub.selectedTree}
+              loading={hub.detailLoading}
+              error={hub.detailError}
+              tasks={scopedTasks}
+              workers={workers}
+              onSelectTask={openRelatedTask}
+              onClearSelection={clearSelection}
+              onCopyText={copyText}
+              onRetrySelected={() => {
+                void hub.retrySelected();
+              }}
+              onDismissError={hub.clearDetailError}
+              onOpenWorkers={openWorkers}
+              clientRef={hub.clientRef}
+              activityHint={hub.activityHint}
+              taskLabels={taskLabels}
+              workerOnline={workerOnline}
+              onOpenWorker={(workerId) => {
+                if (hub.selectedTaskId !== null) {
+                  setTaskReturn({
+                    taskId: hub.selectedTaskId,
+                    category: currentCategory,
+                    perspective,
+                    statuses,
+                    query,
+                    focusWorkerId,
+                    mode,
+                  });
+                }
+                focusWorkerTasks(workerId);
+              }}
+              onExploreRelations={(taskId) => {
+                setWorkersOpen(false);
+                setMode("board");
+                revealTask(taskId);
+                window.requestAnimationFrame(() => {
+                  window.requestAnimationFrame(() => {
+                    atlasRef.current?.focusRelations(taskId);
+                  });
+                });
+              }}
+              onOpenReport={setReportView}
+              onLocateInList={locateTaskInList}
+              returnTask={
+                taskReturn === null
+                  ? null
+                  : {
+                      id: taskReturn.taskId,
+                      title: taskLabels.get(taskReturn.taskId) ?? taskReturn.taskId,
+                    }
+              }
+              onReturnTask={returnToSourceTask}
             />
-          )}
         </div>
-
-        {dockWorkers && workersOpen ? workersPanel : <InspectorSlot
-          inspector={inspector}
-          selectedTaskId={hub.selectedTaskId}
-          selectedSummary={selectedSummary}
-          selectedTask={hub.selectedTask}
-          selectedTree={hub.selectedTree}
-          loading={hub.detailLoading}
-          error={hub.detailError}
-          tasks={scopedTasks}
-          workers={workers}
-          onSelectTask={jumpToTask}
-          onClearSelection={clearSelection}
-          onCopyText={copyText}
-          onRetrySelected={() => {
-            void hub.retrySelected();
-          }}
-          onDismissError={hub.clearDetailError}
-          onOpenWorkers={openWorkers}
-          clientRef={hub.clientRef}
-          activityHint={hub.activityHint}
-          workerLabels={workerLabels}
-          onOpenWorker={(workerId) => {
-            setFocusWorkerId(workerId);
-            setWorkersOpen(true);
-          }}
-        />}
       </div>
+      {workersPanel}
 
-      {/* Bottom-right status pill: canvas counts, archive size, shortcuts. */}
-      <div className="status-pill-layer">
-        <button
-          type="button"
-          className="status-pill"
-          title="Tasks on the canvas and in the Completed Dock"
-          aria-label={`${atlasMeta.onCanvas} on canvas, ${atlasMeta.archived} archived`}
-          onClick={togglePalette}
-        >
-          <span className="tabular">{atlasMeta.onCanvas} on canvas</span>
-          <span className="status-pill-sep" aria-hidden="true">·</span>
-          <span className="tabular">{atlasMeta.archived} archived</span>
-          <span className="status-pill-sep" aria-hidden="true">|</span>
-          <span className="status-pill-key mono">?</span>
-        </button>
-      </div>
-
-      {!dockWorkers && workersPanel}
+      <footer className="workspace-status-bar" aria-label="Workspace status">
+        <div className="workspace-status-left">
+          <span
+            className="connection-dot"
+            data-state={hub.connection === "connected" ? "online" : "offline"}
+            aria-hidden="true"
+          />
+          <span className="workspace-status-label">
+            Hub{" "}
+            {hub.connection === "connected"
+              ? "已连接"
+              : hub.connection === "reconnecting"
+                ? "重连中"
+                : hub.connection === "connecting"
+                  ? "连接中"
+                  : "已断开"}
+          </span>
+          <span className="workspace-status-divider" aria-hidden="true" />
+          <span className="workspace-status-label">
+            Workers {workers.filter((worker) => isWorkerOnline(worker)).length}/{workers.length} 在线
+          </span>
+        </div>
+        <div className="workspace-status-right tabular">
+          {boardMode
+            ? `${Math.max(
+                0,
+                atlasMeta.onCanvas - atlasMeta.context,
+              )} 匹配 · ${atlasMeta.context} 关联上下文 · ${atlasMeta.archived} 已归档`
+            : `${displayedTasks.length} 条匹配 · ${allTasksCount} 已加载`}
+        </div>
+      </footer>
 
       <CapabilitiesPanel
         open={capabilitiesOpen}
@@ -577,9 +1014,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         selectedTask={hub.selectedTask}
         theme={theme}
         onClose={() => setPaletteOpen(false)}
-        onSelectTask={jumpToTask}
+        onSelectTask={openPaletteTask}
         onSelectMode={setMode}
-        onSelectCategory={changeCategory}
         onOpenWorkers={openWorkers}
         onToggleInspector={toggleInspector}
         onFitBoard={() => atlasRef.current?.fit()}
@@ -588,6 +1024,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-    </>
+    </div>
   );
 }

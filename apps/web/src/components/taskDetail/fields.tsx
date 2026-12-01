@@ -7,16 +7,18 @@
 
 import type { ReactNode } from "react";
 
-import { formatRelativeTime, formatTimestamp } from "../../format";
+import { formatRelativeTime } from "../../format";
 
-/** Absolute timestamp with its relative age; `—` when the fact is absent. */
+/** Concise relative age; the full ISO timestamp stays in the tooltip. */
 export function TimestampValue({ ms }: { ms: number | null }) {
   if (ms == null) {
     return <span className="detail-value cell-empty">—</span>;
   }
+  const date = new Date(ms);
+  const iso = Number.isNaN(date.getTime()) ? String(ms) : date.toISOString();
   return (
-    <span className="detail-value mono">
-      {formatTimestamp(ms)} <span className="muted">({formatRelativeTime(ms)})</span>
+    <span className="detail-value mono detail-updated-time" title={iso}>
+      {formatRelativeTime(ms)}
     </span>
   );
 }

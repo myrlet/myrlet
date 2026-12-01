@@ -30,7 +30,7 @@ import {
 
 export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
   const [perspective, setPerspectiveState] = useState<TaskPerspective>("active");
-  const [statuses, setStatuses] = useState<ReadonlySet<TaskStatus>>(EMPTY_STATUSES);
+  const [statuses, setStatusesState] = useState<ReadonlySet<TaskStatus>>(EMPTY_STATUSES);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<TaskSort | null>(null);
 
@@ -43,7 +43,7 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
   const setPerspective = useCallback((next: TaskPerspective) => {
     setPerspectiveState(next);
     if (next === "active") {
-      setStatuses((current) => {
+      setStatusesState((current) => {
         if (current.size === 0) {
           return current;
         }
@@ -54,10 +54,10 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
   }, []);
 
   const toggle = useCallback((status: TaskStatus) => {
-    setStatuses((current) => toggleStatus(current, status));
+    setStatusesState((current) => toggleStatus(current, status));
   }, []);
 
-  const clearStatuses = useCallback(() => setStatuses(EMPTY_STATUSES), []);
+  const clearStatuses = useCallback(() => setStatusesState(EMPTY_STATUSES), []);
 
   const visibleTasks = useMemo(() => filterTasks(tasks, selection), [tasks, selection]);
 
@@ -103,7 +103,7 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
 
   const clearAll = useCallback(() => {
     setPerspectiveState("active");
-    setStatuses(EMPTY_STATUSES);
+    setStatusesState(EMPTY_STATUSES);
     setQuery("");
   }, []);
 
@@ -111,6 +111,7 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
     perspective,
     setPerspective,
     statuses,
+    setStatuses: setStatusesState,
     toggleStatus: toggle,
     clearStatuses,
     query,
