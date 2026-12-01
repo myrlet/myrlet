@@ -72,6 +72,7 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
     focusWorkerId,
     onCopyText,
     returnFocusRef,
+    docked = false,
   } = props;
 
   const [pairingOpen, setPairingOpen] = useState(false);
@@ -82,6 +83,45 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
   });
 
   const openPairing = (): void => setPairingOpen(true);
+
+  if (docked) {
+    return (
+      <aside
+        ref={panelRef}
+        className="workers-panel workers-workspace"
+        aria-label="Workers workspace"
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+      >
+        <WorkersView
+          canManage={canManage}
+          workers={workers}
+          tasks={tasks}
+          onApproveWorker={onApproveWorker}
+          onRotateWorker={onRotateWorker}
+          onRevokeWorker={onRevokeWorker}
+          onUpdateWorker={onUpdateWorker}
+          onFetchWorkerDetail={onFetchWorkerDetail}
+          onSelectTask={onSelectTask}
+          onFocusWorker={onFocusWorker}
+          focusWorkerId={focusWorkerId}
+          onOpenPairing={openPairing}
+          onCopyText={onCopyText}
+          onClose={onClose}
+        />
+        {canManage && pairingOpen ? (
+          <PairingCard
+            baseUrl={baseUrl}
+            issued={issued}
+            busy={busy}
+            onCreateEnrollmentCode={onCreateEnrollmentCode}
+            onCopyText={onCopyText}
+            onClose={() => setPairingOpen(false)}
+          />
+        ) : null}
+      </aside>
+    );
+  }
 
   return (
     <div

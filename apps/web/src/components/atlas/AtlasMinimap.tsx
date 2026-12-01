@@ -14,22 +14,24 @@ import { MINIMAP_HEIGHT, MINIMAP_WIDTH, minimapScaleFor, worldPointFromMinimap }
 import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
 import type { AtlasFramingBounds, AtlasLayout, AtlasPosition } from "../workAtlasLayout";
 
-/** Phones start folded: their first frame is one root card, not the atlas. */
-const startsOpen = (): boolean =>
-  typeof window === "undefined" ||
-  typeof window.matchMedia !== "function" ||
-  !window.matchMedia("(max-width: 720px)").matches;
+/** Small or phone layouts start folded: the map should not crowd a simple graph. */
+const startsOpen = (nodeCount: number): boolean =>
+  nodeCount > 8 &&
+  (typeof window === "undefined" ||
+    typeof window.matchMedia !== "function" ||
+    !window.matchMedia("(max-width: 720px)").matches);
 
 interface AtlasMinimapProps {
   readonly nodes: AtlasLayout["nodes"];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly bounds: AtlasFramingBounds | null;
+  readonly nodeCount: number;
   readonly viewWorld: { x: number; y: number; width: number; height: number };
   readonly onPanTo: (point: AtlasPosition) => void;
 }
 
-export function AtlasMinimap({ nodes, positions, bounds, viewWorld, onPanTo }: AtlasMinimapProps) {
-  const [open, setOpen] = useState(startsOpen);
+export function AtlasMinimap({ nodes, positions, bounds, nodeCount, viewWorld, onPanTo }: AtlasMinimapProps) {
+  const [open, setOpen] = useState(() => startsOpen(nodeCount));
   if (bounds === null) return null;
   const minimapScale = minimapScaleFor(bounds);
   /* Clamped to the map: a stage wider than the framed set would otherwise draw

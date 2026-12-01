@@ -32,6 +32,8 @@ import { useAtlasPointer } from "./atlas/useAtlasPointer";
 import { useAtlasViewport } from "./atlas/useAtlasViewport";
 import { useSpatialModel } from "./atlas/useSpatialModel";
 import { NODE_HEIGHT, NODE_WIDTH } from "./workAtlasLayout";
+import { computeConnectedSubgraph } from "./workAtlasLayout";
+import type { TaskWorkContext } from "../model/taskContext";
 
 export interface TaskGraphControls {
   fit: () => void;
@@ -41,6 +43,8 @@ export interface TaskGraphControls {
   zoomOut: () => void;
   arrange: () => void;
   restore: () => void;
+  /** Frame one Task and its directly connected nodes in the Inspector-free area. */
+  focusRelations: (taskId: string) => void;
   /** Smoothly center one Task's card (used by ⌘K, slots, and relations). */
   flyToTask: (taskId: string) => void;
   /** Toggle the panned-lineage isolation for the selected Task. */
@@ -53,6 +57,8 @@ export interface AtlasBoardMeta {
   canRestore: boolean;
   /** Cards drawn on the canvas. */
   onCanvas: number;
+  /** Non-matching cards retained to explain a relationship. */
+  context: number;
   /** Terminal Tasks the Completed Dock holds instead of a card. */
   archived: number;
 }
@@ -91,6 +97,7 @@ export interface TaskGraphViewProps {
   readonly onIsolationChange?: (isolated: boolean) => void;
   readonly controlsRef: MutableRefObject<TaskGraphControls | null>;
   readonly storageKey?: string;
+  readonly taskContextById?: ReadonlyMap<string, TaskWorkContext>;
 }
 
 export function TaskGraphView(props: TaskGraphViewProps) {
@@ -117,6 +124,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     onBoardMetaChange,
     onIsolationChange,
     controlsRef,
+    taskContextById = new Map(),
   } = props;
   const storageKey = props.storageKey ?? DEFAULT_ATLAS_STORAGE_KEY;
 
@@ -137,8 +145,11 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   );
   const [isolated, setIsolated] = useState(false);
 
+  /* A zero-result filter must be zero everywhere. Supplemental relationship
+     context is only useful once there is at least one matching Task. */
+  const zeroMatch = filterActive && tasks.length === 0;
   /* Dim keeps the full layout so nothing moves; Hide lays out only matches. */
-  const layoutTasks = filterMode === "dim" ? allTasks : tasks;
+  const layoutTasks = zeroMatch ? [] : filterMode === "dim" ? allTasks : tasks;
   const { spatial, positions, edges, workerById, bounds } = useSpatialModel(
     layoutTasks,
     workers,
@@ -153,6 +164,10 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           layoutTasks.filter((task) => !matchingIds.has(task.id)).map((task) => task.id),
         )
       : null;
+  const contextCount =
+    filterActive && filterMode === "dim"
+      ? layoutTasks.filter((task) => !matchingIds.has(task.id)).length
+      : 0;
 
   const { hoveredTaskId, setHoveredTaskId, subgraph } = useAtlasFocus(edges, selectedTaskId);
   /* Isolation is the same lineage computation as hover, held for a selection. */
@@ -195,6 +210,77 @@ export function TaskGraphView(props: TaskGraphViewProps) {
 
   const zoomIn = useCallback(() => zoomTo((scale) => scale * ZOOM_FACTOR), [zoomTo]);
   const zoomOut = useCallback(() => zoomTo((scale) => scale / ZOOM_FACTOR), [zoomTo]);
+
+  const focusRelations = useCallback(
+    (taskId: string) => {
+      relationFocusTaskRef.current = taskId;
+      const element = stageRef.current;
+      if (!element) return;
+      const stageWidth = element.clientWidth;
+      const stageHeight = element.clientHeight;
+      if (stageWidth <= 0 || stageHeight <= 0) return;
+      const subgraph = computeConnectedSubgraph(taskId, edges);
+      const points = [...subgraph.nodeIds]
+        .map((id) => positions.get(id))
+        .filter((position): position is { x: number; y: number } => position !== undefined);
+      if (points.length === 0) return;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const point of points) {
+        minX = Math.min(minX, point.x);
+        minY = Math.min(minY, point.y);
+        maxX = Math.max(maxX, point.x + NODE_WIDTH);
+        maxY = Math.max(maxY, point.y + NODE_HEIGHT);
+      }
+      const width = Math.max(1, maxX - minX);
+      const height = Math.max(1, maxY - minY);
+      const reservedInspector = inspectorOpen && stageWidth >= 1100 ? 482 : 0;
+      const availableWidth = Math.max(340, stageWidth - reservedInspector);
+      const availableHeight = Math.max(220, stageHeight - 156);
+      const scale = Math.max(
+        0.62,
+        Math.min(1.35, (availableWidth - 96) / width, availableHeight / height),
+      );
+      setView({
+        scale,
+        panX: (availableWidth - width * scale) / 2 - minX * scale,
+        panY: 40 + (availableHeight - height * scale) / 2 - minY * scale,
+      });
+    },
+    [edges, inspectorOpen, positions, setView, stageRef],
+  );
+
+  const relationFocusTaskRef = useRef<string | null>(null);
+  const inspectorWasOpenRef = useRef(false);
+  useEffect(() => {
+    if (inspectorOpen && !inspectorWasOpenRef.current && selectedTaskId !== null) {
+      const frame = window.requestAnimationFrame(() => focusRelations(selectedTaskId));
+      inspectorWasOpenRef.current = inspectorOpen;
+      return () => window.cancelAnimationFrame(frame);
+    }
+    inspectorWasOpenRef.current = inspectorOpen;
+    return;
+  }, [focusRelations, inspectorOpen, selectedTaskId]);
+
+  useEffect(() => {
+    if (!inspectorOpen || relationFocusTaskRef.current === null) return;
+    const taskId = relationFocusTaskRef.current;
+    const frame = window.requestAnimationFrame(() => focusRelations(taskId));
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusRelations, inspectorOpen, viewport.height, viewport.width]);
+
+  useEffect(() => {
+    if (!inspectorOpen) return;
+    const onResize = (): void => {
+      const taskId = relationFocusTaskRef.current;
+      if (taskId === null) return;
+      window.setTimeout(() => focusRelations(taskId), 80);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [focusRelations, inspectorOpen]);
 
   const flyToTask = useCallback(
     (taskId: string) => {
@@ -254,6 +340,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       zoomOut,
       arrange,
       restore,
+      focusRelations,
       flyToTask,
       isolateSelected,
     };
@@ -266,6 +353,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     fit,
     flyToTask,
     focusSelected,
+    focusRelations,
     isolateSelected,
     resetZoom,
     restore,
@@ -278,9 +366,17 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       zoomPercent,
       canRestore: restoreSnapshot !== null,
       onCanvas: spatial.nodes.length,
+      context: contextCount,
       archived: spatial.archived.length,
     });
-  }, [onBoardMetaChange, restoreSnapshot, spatial.archived.length, spatial.nodes.length, zoomPercent]);
+  }, [
+    contextCount,
+    onBoardMetaChange,
+    restoreSnapshot,
+    spatial.archived.length,
+    spatial.nodes.length,
+    zoomPercent,
+  ]);
 
   const panToWorldPoint = useCallback(
     (point: { x: number; y: number }) => {
@@ -320,6 +416,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           positions,
           edges,
           workerById,
+          taskContextById,
           density,
           filteredOutIds,
         }}
@@ -355,6 +452,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
                 nodes={spatial.nodes}
                 positions={positions}
                 bounds={bounds}
+                nodeCount={spatial.nodes.length}
                 viewWorld={viewWorld}
                 onPanTo={panToWorldPoint}
               />
@@ -394,18 +492,10 @@ export function TaskGraphView(props: TaskGraphViewProps) {
                   data-active={isolated}
                   aria-pressed={isolated}
                   disabled={selectedTaskId === null}
-                  title="Isolate the selected Task's lineage (F with a selection)"
+                  title="仅显示当前任务及其直接关联节点"
                   onClick={isolateSelected}
                 >
-                  Isolate
-                </button>
-                {restoreSnapshot === null ? null : (
-                  <button type="button" className="atlas-floating-btn" onClick={onRestore}>
-                    Restore
-                  </button>
-                )}
-                <button type="button" className="atlas-floating-btn" title="Arrange layout" onClick={onArrange}>
-                  Arrange
+                  关联节点
                 </button>
                 <button
                   type="button"
@@ -417,23 +507,49 @@ export function TaskGraphView(props: TaskGraphViewProps) {
                 >
                   Inspector
                 </button>
+                <details className="atlas-more-tools">
+                  <summary className="atlas-floating-btn atlas-more-trigger">更多</summary>
+                  <div className="atlas-more-menu">
+                    <button type="button" className="atlas-more-item" onClick={onArrange}>
+                      重新排列
+                    </button>
+                    {restoreSnapshot === null ? null : (
+                      <button type="button" className="atlas-more-item" onClick={onRestore}>
+                        恢复自动布局
+                      </button>
+                    )}
+                  </div>
+                </details>
+                {edges.length === 0 ? null : (
+                  <ul
+                    className="atlas-legend atlas-legend-floating"
+                    aria-label="Relationship line styles"
+                  >
+                    <li className="atlas-legend-item">
+                      <span className="atlas-legend-line" data-kind="parent" aria-hidden="true" />
+                      <span>Parent</span>
+                    </li>
+                    <li className="atlas-legend-item">
+                      <span
+                        className="atlas-legend-line"
+                        data-kind="dependency"
+                        aria-hidden="true"
+                      />
+                      <span>Dep</span>
+                    </li>
+                  </ul>
+                )}
               </div>
-              {edges.length === 0 ? null : (
-                <ul className="atlas-legend atlas-legend-floating" aria-label="Relationship line styles">
-                  <li className="atlas-legend-item">
-                    <span className="atlas-legend-line" data-kind="parent" aria-hidden="true" />
-                    <span>Parent</span>
-                  </li>
-                  <li className="atlas-legend-item">
-                    <span className="atlas-legend-line" data-kind="dependency" aria-hidden="true" />
-                    <span>Dep</span>
-                  </li>
-                </ul>
-              )}
             </div>
 
             <CompletedDock
-              archived={spatial.archived}
+              archived={
+                zeroMatch
+                  ? []
+                  : spatial.archived.filter(
+                      (task) => !filterActive || matchingIds.has(task.id),
+                    )
+              }
               selectedTaskId={selectedTaskId}
               onSelectTask={onSelectTask}
             />

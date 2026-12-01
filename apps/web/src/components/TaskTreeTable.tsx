@@ -19,6 +19,7 @@ import type { WorkerRecord } from "../api/types";
 import type { TaskCategorySummary } from "../model/taskCategories";
 import type { TaskSort, TaskSortKey } from "../model/taskFilters";
 import type { TreeRow } from "../model/taskTree";
+import type { TaskWorkContext } from "../model/taskContext";
 import { OutlineRow } from "./taskTree/OutlineRow";
 
 export interface TaskTreeTableProps {
@@ -53,6 +54,11 @@ export interface TaskTreeTableProps {
   readonly onClearFilters: () => void;
   /** Phone layout: no per-row copy action; Task Detail keeps copying. */
   readonly compact?: boolean;
+  readonly taskContextById?: ReadonlyMap<string, TaskWorkContext>;
+  readonly selectedAncestorIds?: ReadonlySet<string>;
+  readonly canShowTerminalTasks?: boolean;
+  readonly onShowTerminalTasks?: () => void;
+  readonly matchedTaskCount?: number;
 }
 
 export function TaskTreeTable(props: TaskTreeTableProps) {
@@ -77,6 +83,11 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
     onCopyId,
     onClearFilters,
     compact = false,
+    taskContextById = new Map(),
+    selectedAncestorIds = new Set(),
+    canShowTerminalTasks = false,
+    onShowTerminalTasks,
+    matchedTaskCount,
   } = props;
 
   const workerById = useMemo(() => {
@@ -95,6 +106,8 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
   const compactColumns = compactColumnsProp ?? inspectorOpen;
   const showCategoryColumn = showCategory && !compactColumns;
   const showUpdatedColumn = !compactColumns;
+  const matchedCount = matchedTaskCount ?? (hasActiveFilter ? rows.filter((row) => row.matchesFilter).length : rows.length);
+  const collapsedTaskCount = Math.max(0, matchedCount - rows.length);
 
   const sortDirection = (key: TaskSortKey): "asc" | "desc" | null =>
     sort !== null && sort.key === key ? sort.direction : null;
@@ -153,7 +166,11 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
         {/* The filter bar above already shows the active narrowing as pills and
             owns clearing it; the List toolbar keeps only view actions. */}
         <div className="list-inline-controls">
-          <div className="list-inline-scope" />
+          <div className="list-inline-scope">
+            <span className="list-inline-counts tabular">
+              {matchedCount} 条匹配 · {collapsedTaskCount} 条已折叠
+            </span>
+          </div>
           <div className="list-inline-actions">
             {/* Only a tree can expand. A flat scope (or a flat category) gets no
                 button that would do nothing. */}
@@ -193,6 +210,15 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
                 <button type="button" className="button button-sm" onClick={onClearFilters}>
                   Clear filters
                 </button>
+                {canShowTerminalTasks && onShowTerminalTasks !== undefined ? (
+                  <button
+                    type="button"
+                    className="button button-sm button-primary"
+                    onClick={onShowTerminalTasks}
+                  >
+                    显示此分类的已结束任务
+                  </button>
+                ) : null}
               </>
             ) : (
               <>
@@ -246,6 +272,8 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
                     onToggleExpand={onToggleExpand}
                     onCopyId={onCopyId}
                     compact={compact}
+                    taskContext={taskContextById.get(row.id) ?? null}
+                    containsSelection={selectedAncestorIds.has(row.id)}
                     showCategory={showCategoryColumn}
                     showUpdated={showUpdatedColumn}
                   />

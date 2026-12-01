@@ -24,9 +24,11 @@
   overflow: hidden;
   border: 1px solid var(--border-default);
   border-radius: 16px;
-  background: var(--bg-surface);
+  background: color-mix(in srgb, var(--bg-surface) 95%, transparent);
   box-shadow: var(--shadow-overlay);
   color: var(--text-primary);
+  backdrop-filter: blur(18px) saturate(130%);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
   animation: workers-panel-enter 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 

@@ -67,6 +67,9 @@ interface LoadedActivity {
   readonly hasMore: boolean;
 }
 
+/** Session-scoped Activity cache; survives Inspector subtree remounts. */
+const activityCache = new Map<string, LoadedActivity>();
+
 type LoadMode = "first" | "more" | "refresh";
 
 function mergeItems(current: readonly ActivityItem[], incoming: readonly ActivityItem[]) {
@@ -185,6 +188,9 @@ export function useTaskActivity({
 
   const commit = useCallback((next: LoadedActivity | null) => {
     loadedRef.current = next;
+    if (next !== null) {
+      activityCache.set(next.taskId, next);
+    }
     setLoaded(next);
   }, []);
 
@@ -284,7 +290,7 @@ export function useTaskActivity({
     resetForRef.current = taskId;
     tokenRef.current += 1;
     failedModeRef.current = null;
-    commit(null);
+    commit(taskId === null ? null : activityCache.get(taskId) ?? null);
     setLoading(false);
     setLoadingMore(false);
     setError(null);
@@ -296,7 +302,12 @@ export function useTaskActivity({
     [load],
   );
 
-  const current = loaded !== null && loaded.taskId === taskId ? loaded : null;
+  const current =
+    loaded !== null && loaded.taskId === taskId
+      ? loaded
+      : taskId === null
+        ? null
+        : activityCache.get(taskId) ?? null;
 
   /*
    * The first page has been asked for but has neither arrived nor failed yet.
@@ -362,6 +373,10 @@ export function useActivityAutoRead(
     const countChanged = seen.count !== activityCount;
     const revisionChanged =
       relevantRevision !== null && seen.revision !== relevantRevision;
+    if (taskChanged && state.items.length > 0 && !countChanged && !revisionChanged) {
+      seenRef.current = { taskId, count: activityCount, revision: seen.revision };
+      return;
+    }
     if (!taskChanged && !countChanged && !revisionChanged) {
       return;
     }

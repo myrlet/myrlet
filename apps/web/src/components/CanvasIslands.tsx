@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Ref } from "react";
 import {
+  Cpu,
   Keyboard,
   ListTree,
   Monitor,
@@ -69,6 +70,8 @@ export interface LeftIslandProps {
   readonly connection: ConnectionStatus;
   readonly eventCursor: number;
   readonly onRefresh: () => void;
+  /** Global navigation row: brand + Hub connection only. */
+  readonly globalOnly?: boolean;
   readonly mode: WorkspaceMode;
   readonly onSelectMode: (mode: WorkspaceMode) => void;
   readonly categories: readonly TaskCategorySummary[];
@@ -83,6 +86,7 @@ export function LeftIsland(props: LeftIslandProps) {
     connection,
     eventCursor,
     onRefresh,
+    globalOnly = false,
     mode,
     onSelectMode,
     categories,
@@ -110,36 +114,40 @@ export function LeftIsland(props: LeftIslandProps) {
         <span className="connection-dot" data-state={dot} aria-hidden="true" />
         <span className="connection-text">{CONNECTION_LABELS[connection]}</span>
       </button>
-      <span className="island-divider" aria-hidden="true" />
-      <div className="mode-switch" role="group" aria-label="Workspace mode">
-        <button
-          type="button"
-          className="mode-switch-btn"
-          data-active={mode === "board"}
-          aria-pressed={mode === "board"}
-          onClick={() => onSelectMode("board")}
-        >
-          <Network size={13} strokeWidth={1.75} aria-hidden="true" />
-          <span>Canvas</span>
-        </button>
-        <button
-          type="button"
-          className="mode-switch-btn"
-          data-active={mode === "list"}
-          aria-pressed={mode === "list"}
-          onClick={() => onSelectMode("list")}
-        >
-          <ListTree size={13} strokeWidth={1.75} aria-hidden="true" />
-          <span>List</span>
-        </button>
-      </div>
-      <span className="island-divider" aria-hidden="true" />
-      <CategoryPicker
-        categories={categories}
-        currentCategory={currentCategory}
-        totalTaskCount={allTasksCount}
-        onSelectCategory={onSelectCategory}
-      />
+      {globalOnly ? null : (
+        <>
+          <span className="island-divider" aria-hidden="true" />
+          <div className="mode-switch" role="group" aria-label="Workspace mode">
+            <button
+              type="button"
+              className="mode-switch-btn"
+              data-active={mode === "board"}
+              aria-pressed={mode === "board"}
+              onClick={() => onSelectMode("board")}
+            >
+              <Network size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>Canvas</span>
+            </button>
+            <button
+              type="button"
+              className="mode-switch-btn"
+              data-active={mode === "list"}
+              aria-pressed={mode === "list"}
+              onClick={() => onSelectMode("list")}
+            >
+              <ListTree size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>List</span>
+            </button>
+          </div>
+          <span className="island-divider" aria-hidden="true" />
+          <CategoryPicker
+            categories={categories}
+            currentCategory={currentCategory}
+            totalTaskCount={allTasksCount}
+            onSelectCategory={onSelectCategory}
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -257,7 +265,8 @@ export function CenterIsland(props: CenterIslandProps) {
         <div className="island-tokens">
           {workerToken === null ? null : (
             <span className="island-token">
-              <span>{workerToken}</span>
+              <Cpu size={11} strokeWidth={1.75} aria-hidden="true" />
+              <span className="island-token-label">{workerToken}</span>
               <button
                 type="button"
                 className="island-token-clear"
@@ -270,7 +279,7 @@ export function CenterIsland(props: CenterIslandProps) {
           )}
           {isolated ? (
             <span className="island-token" data-tone="isolate">
-              <span>Lineage isolated</span>
+              <span className="island-token-label">Lineage isolated</span>
               <button
                 type="button"
                 className="island-token-clear"
@@ -305,6 +314,8 @@ export interface RightIslandProps {
   readonly workersOpen: boolean;
   readonly onOpenWorkers: () => void;
   readonly workersTriggerRef?: Ref<HTMLButtonElement>;
+  /** The global nav keeps fleet discovery in the Workers workspace. */
+  readonly showFleet?: boolean;
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
   readonly onDisconnect: () => void;
@@ -322,6 +333,7 @@ export function RightIsland(props: RightIslandProps) {
     workersOpen,
     onOpenWorkers,
     workersTriggerRef,
+    showFleet = true,
     theme,
     onChangeTheme,
     onDisconnect,
@@ -380,74 +392,64 @@ export function RightIsland(props: RightIslandProps) {
 
   return (
     <div className="island island-right" role="region" aria-label="Workers and settings">
-      <div
-        className="fleet-trigger-wrap"
-        onMouseEnter={() => scheduleFleet(true)}
-        onMouseLeave={() => scheduleFleet(false)}
-        onFocusCapture={() => setFleetOpen(true)}
-        onBlurCapture={() => scheduleFleet(false)}
-      >
-        <button
-          ref={workersTriggerRef}
-          type="button"
-          className="fleet-trigger"
-          data-open={workersOpen}
-          aria-expanded={workersOpen}
-          aria-label={`Workers ${online.length}/${workers.length}, ${onlineFree} slots online free`}
-          title={`Workers — ${online.length} of ${workers.length} online · ${onlineFree}/${totalSlots} slots online free`}
-          onClick={onOpenWorkers}
-        >
-          <span
-            className="connection-dot"
-            data-state={online.length > 0 ? "online" : "offline"}
-            aria-hidden="true"
-          />
-          {primaryOnline === null ? (
-            <span className="fleet-trigger-name">No Worker online</span>
-          ) : (
-            <span className="fleet-trigger-name truncate">{workerLabel(primaryOnline)}</span>
-          )}
-          <SlotSquares worker={primaryOnline ?? workers[0] ?? { activeTasks: 0, inventory: null } as never} />
-          <span className="fleet-trigger-count tabular">
-            {online.length}/{workers.length}
-          </span>
-        </button>
-
-        {fleetOpen && !workersOpen ? (
-          <div className="fleet-popover" role="menu" aria-label="Quick fleet">
-            <div className="fleet-popover-head">
-              <span>
-                {online.length} online · {freeSlots}/{totalSlots} free
+      {showFleet ? (
+        <>
+          <div
+            className="fleet-trigger-wrap"
+            onMouseEnter={() => scheduleFleet(true)}
+            onMouseLeave={() => scheduleFleet(false)}
+            onFocusCapture={() => setFleetOpen(true)}
+            onBlurCapture={() => scheduleFleet(false)}
+          >
+            <button
+              ref={workersTriggerRef}
+              type="button"
+              className="fleet-trigger"
+              data-open={workersOpen}
+              aria-expanded={workersOpen}
+              aria-label={`Workers ${online.length}/${workers.length}, ${onlineFree} slots online free`}
+              title={`Workers — ${online.length} of ${workers.length} online · ${onlineFree}/${totalSlots} slots online free`}
+              onClick={onOpenWorkers}
+            >
+              <span
+                className="connection-dot"
+                data-state={online.length > 0 ? "online" : "offline"}
+                aria-hidden="true"
+              />
+              {primaryOnline === null ? (
+                <span className="fleet-trigger-name">No Worker online</span>
+              ) : (
+                <span className="fleet-trigger-name truncate">{workerLabel(primaryOnline)}</span>
+              )}
+              <SlotSquares worker={primaryOnline ?? workers[0] ?? { activeTasks: 0, inventory: null } as never} />
+              <span className="fleet-trigger-count tabular">
+                {online.length}/{workers.length}
               </span>
-              <span className="tabular muted">{workers.length} registered</span>
-            </div>
-            <ul className="fleet-popover-list">
-              {workers.map((worker) => (
-                <li key={worker.workerId} className="fleet-popover-row">
-                  <span
-                    className="connection-dot"
-                    data-state={isWorkerOnline(worker) ? "online" : "offline"}
-                    aria-hidden="true"
-                  />
-                  <span className="fleet-popover-name truncate">{workerLabel(worker)}</span>
-                  <span className="fleet-popover-meta mono tabular">
-                    {workerExecutorKinds(worker)[0] ?? "—"} · {worker.activeTasks}/
-                    {workerSlots(worker)}
-                  </span>
-                  <span className="fleet-popover-time mono tabular">
-                    {formatRelativeTime(worker.lastSeenAtMs)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <button type="button" className="fleet-popover-manage" onClick={onOpenWorkers}>
-              Manage all workers →
             </button>
-          </div>
-        ) : null}
-      </div>
 
-      <span className="island-divider" aria-hidden="true" />
+            {fleetOpen && !workersOpen ? (
+              <div className="fleet-popover" role="menu" aria-label="Quick fleet">
+                <div className="fleet-popover-head">
+                  <span>
+                    {online.length} online · {freeSlots}/{totalSlots} free
+                  </span>
+                  <span className="tabular muted">{workers.length} registered</span>
+                </div>
+                <ul className="fleet-popover-list">
+                  {workers.map((worker) => (
+                    <FleetPopoverRow key={worker.workerId} worker={worker} />
+                  ))}
+                </ul>
+                <button type="button" className="fleet-popover-manage" onClick={onOpenWorkers}>
+                  Manage all workers →
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          <span className="island-divider" aria-hidden="true" />
+        </>
+      ) : null}
 
       <div className="settings-menu-wrap" ref={settingsRef}>
         <button
@@ -563,5 +565,39 @@ export function RightIsland(props: RightIslandProps) {
         ) : null}
       </div>
     </div>
+  );
+}
+
+function FleetPopoverRow({ worker }: { readonly worker: WorkerRecord }) {
+  const slots = workerSlots(worker);
+  const relative = formatRelativeTime(worker.lastSeenAtMs);
+  const executorKind = workerExecutorKinds(worker)[0] ?? "No executor";
+  const lastSeenDate = worker.lastSeenAtMs == null ? null : new Date(worker.lastSeenAtMs);
+  const lastSeenIso =
+    lastSeenDate === null || Number.isNaN(lastSeenDate.getTime())
+      ? null
+      : lastSeenDate.toISOString();
+
+  return (
+    <li className="fleet-popover-row">
+      <span
+        className="connection-dot"
+        data-state={isWorkerOnline(worker) ? "online" : "offline"}
+        aria-hidden="true"
+      />
+      <span className="fleet-popover-name truncate">{workerLabel(worker)}</span>
+      <span
+        className="fleet-popover-meta mono tabular"
+        title={`${executorKind} · ${worker.activeTasks}/${slots} slots · last contact ${
+          lastSeenIso ?? "unknown"
+        }`}
+      >
+        <span>
+          {worker.activeTasks}/{slots}
+        </span>
+        <span aria-hidden="true">·</span>
+        <time dateTime={lastSeenIso ?? undefined}>{relative}</time>
+      </span>
+    </li>
   );
 }

@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Plus, X } from "lucide-react";
+import { ArrowLeft, Plus } from "lucide-react";
 
 import type {
   RotateWorkerResponse,
@@ -35,6 +35,7 @@ import {
   workerState,
 } from "./workers/workerFilters";
 import type { WorkerFilter } from "./workers/workerFilters";
+import { isWorkerOnline } from "../model/workerPresence";
 
 const NO_TASKS: readonly SnapshotTaskSummary[] = [];
 
@@ -108,7 +109,16 @@ export function WorkersView(props: WorkersViewProps) {
 
   const counts = useMemo(() => workerCounts(workers), [workers]);
   const filterCounts = useMemo(() => workerFilterCounts(counts), [counts]);
-  const slotsFree = useMemo(() => workerSlotsFree(workers), [workers]);
+  const onlineWorkers = useMemo(
+    () => workers.filter((worker) => isWorkerOnline(worker)),
+    [workers],
+  );
+  const offlineWorkers = useMemo(
+    () => workers.filter((worker) => !isWorkerOnline(worker) && !worker.revoked),
+    [workers],
+  );
+  const onlineSlots = useMemo(() => workerSlotsFree(onlineWorkers), [onlineWorkers]);
+  const offlineSlots = useMemo(() => workerSlotsFree(offlineWorkers), [offlineWorkers]);
 
   const selected = useMemo(
     () => visible.find((worker) => worker.workerId === selectedId) ?? null,
@@ -158,10 +168,16 @@ export function WorkersView(props: WorkersViewProps) {
         <span className="workers-telemetry-pill" aria-label="Worker telemetry">
           <span className="workers-telemetry-dot" aria-hidden="true" />
           <span className="tabular">
-            {counts.online} Online · {counts.offline} Offline · {slotsFree.free}/{slotsFree.total}{" "}
-            Slots Free
+            {counts.online} 在线 · {onlineSlots.free}/{onlineSlots.total} Slots 可用
           </span>
         </span>
+        {offlineWorkers.length === 0 ? null : (
+          <span className="workers-telemetry-pill" data-offline="true">
+            <span className="tabular">
+              {offlineWorkers.length} 离线 · 上次报告 {offlineSlots.total} Slots
+            </span>
+          </span>
+        )}
         {counts.pending > 0 ? (
           <span className="workers-pending-chip" data-tone="pending">
             {counts.pending} Pending
@@ -198,18 +214,26 @@ export function WorkersView(props: WorkersViewProps) {
         <button
           type="button"
           className="icon-button worker-drawer-close"
-          aria-label="Close workers drawer"
-          title="Close"
+          aria-label="返回任务"
+          title="返回任务"
           onClick={onClose}
         >
-          <X size={15} strokeWidth={1.75} aria-hidden="true" />
+          <ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </header>
 
       {workers.length === 0 ? (
         <div className="pane-empty workers-empty">
           <span className="pane-empty-title">No Workers enrolled</span>
-          {canManage ? <span>Pair a host, then start its Worker daemon.</span> : null}
+          {canManage ? (
+            <>
+              <span>Pair the first Worker, then start its daemon.</span>
+              <button type="button" className="button button-primary" onClick={onOpenPairing}>
+                <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span>配对第一台 Worker</span>
+              </button>
+            </>
+          ) : null}
         </div>
       ) : visible.length === 0 ? (
         <div className="pane-empty workers-empty">

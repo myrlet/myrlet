@@ -6,7 +6,7 @@
  */
 
 import type { LucideIcon } from "lucide-react";
-import { FileText, PenLine, Search, Terminal, Wrench } from "lucide-react";
+import { FilePlus2, FileText, PenLine, Search, Terminal, Wrench } from "lucide-react";
 
 import type { ActivityItem } from "../../api/types";
 import { ACTIVITY_STATUS_LABELS } from "../../format";
@@ -40,15 +40,113 @@ export function toolIcon(name: string | null | undefined): LucideIcon {
     case "read":
       return FileText;
     case "edit":
-    case "write":
     case "multiedit":
       return PenLine;
+    case "write":
+      return FilePlus2;
     case "grep":
     case "glob":
       return Search;
     default:
       return Wrench;
   }
+}
+
+export interface ToolPresentation {
+  readonly kind: "bash" | "read" | "edit" | "write" | "unknown";
+  readonly label: string;
+  readonly target: string | null;
+  readonly description: string | null;
+  readonly command: string | null;
+}
+
+function parsedRecord(text: string | null | undefined): Record<string, unknown> | null {
+  if (text == null || text.trim() === "") return null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function stringValue(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+export function shortenPath(path: string, limit = 72): string {
+  if (path.length <= limit) return path;
+  const slash = path.lastIndexOf("/");
+  const file = slash >= 0 ? path.slice(slash + 1) : path;
+  const prefixLength = Math.max(12, Math.floor((limit - file.length - 3) / 2));
+  return `${path.slice(0, prefixLength)}…${path.slice(-Math.max(file.length, limit - prefixLength - 1))}`;
+}
+
+export function targetSummary(path: string | null): string | null {
+  if (path === null) return null;
+  const slash = path.lastIndexOf("/");
+  if (slash < 0) return path;
+  const file = path.slice(slash + 1);
+  const parent = path.slice(0, slash);
+  const parentParts = parent.split("/").filter(Boolean);
+  const parentTail = parentParts.slice(-2).join("/");
+  return parentTail === "" ? file : `${file} · ${parentTail}`;
+}
+
+export function toolPresentation(item: ActivityItem): ToolPresentation {
+  const name = (item.name ?? "").toLowerCase();
+  const record = parsedRecord(item.input);
+  if (name === "bash" || name === "shell") {
+    return {
+      kind: "bash",
+      label: item.name ?? "Bash",
+      target: stringValue(record?.command),
+      description: stringValue(record?.description),
+      command: stringValue(record?.command),
+    };
+  }
+  if (name === "read") {
+    return {
+      kind: "read",
+      label: "Read",
+      target: stringValue(record?.file_path),
+      description: null,
+      command: null,
+    };
+  }
+  if (name === "edit" || name === "multiedit") {
+    const paths = Array.isArray(record?.paths)
+      ? record.paths.filter((value): value is string => typeof value === "string")
+      : [];
+    return {
+      kind: "edit",
+      label: "Edit",
+      target: stringValue(record?.file_path) ?? paths[0] ?? null,
+      description: null,
+      command: null,
+    };
+  }
+  if (name === "write") {
+    const paths = Array.isArray(record?.paths)
+      ? record.paths.filter((value): value is string => typeof value === "string")
+      : [];
+    return {
+      kind: "write",
+      label: "Write",
+      target: stringValue(record?.file_path) ?? paths[0] ?? null,
+      description: null,
+      command: null,
+    };
+  }
+  return {
+    kind: "unknown",
+    label: item.name ?? "Tool call",
+    target: null,
+    description: null,
+    command: null,
+  };
 }
 
 /** Longest prompt/message preview kept inline; the full value is in the title. */

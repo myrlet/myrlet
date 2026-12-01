@@ -16,11 +16,19 @@ import type { CSSProperties, KeyboardEvent } from "react";
 import { ChevronRight, Copy, GitBranch, RotateCcw } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
-import { EXECUTOR_KIND_LABELS, formatCount, formatEstimate, formatProgressCounts, formatRelativeTime } from "../../format";
+import {
+  EXECUTOR_KIND_LABELS,
+  formatCount,
+  formatProgressCounts,
+  formatRelativeTime,
+  formatStaleEstimate,
+} from "../../format";
 import { shortId } from "../../model/shortId";
 import { taskProgressSummary } from "../../model/taskIndex";
 import type { TreeRow } from "../../model/taskTree";
+import type { TaskWorkContext } from "../../model/taskContext";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
+import { ProgressMeter } from "../ProgressMeter";
 import { TaskStatusBadge } from "../StatusBadge";
 import { TreeConnectors } from "./TreeConnectors";
 
@@ -37,11 +45,17 @@ export interface OutlineRowProps {
   readonly showCategory?: boolean;
   /** Drop the UPDATED cell when the Inspector narrows the List. */
   readonly showUpdated?: boolean;
+  readonly taskContext?: TaskWorkContext | null;
+  readonly containsSelection?: boolean;
 }
 
 /** Category regardless of whether the source is a summary or full record. */
 function rowCategory(row: TreeRow): string {
   return "task" in row.task ? row.task.task.category : row.task.category;
+}
+
+function rowSubtree(row: TreeRow) {
+  return row.task.subtree;
 }
 
 export function OutlineRow(props: OutlineRowProps) {
@@ -55,14 +69,33 @@ export function OutlineRow(props: OutlineRowProps) {
     compact,
     showCategory = false,
     showUpdated = true,
+    taskContext = null,
+    containsSelection = false,
   } = props;
 
   const claimedWorkerId = row.task.claimedWorkerId;
   const progress = taskProgressSummary(row.task);
   const workerRecord = claimedWorkerId ? workerById.get(claimedWorkerId) : undefined;
   const online = isWorkerOnline(workerRecord);
+  const subtree = rowSubtree(row);
+  const unfinishedChildren = subtree.held + subtree.queued + subtree.dispatched;
+  const visibleContext =
+    taskContext?.kind === "parent" && row.depth > 0 ? null : taskContext;
+  const childPresenceContext =
+    visibleContext === null &&
+    row.depth > 0 &&
+    row.status === "dispatched" &&
+    claimedWorkerId !== null &&
+    workerRecord !== undefined &&
+    !online
+      ? `Worker ${workerLabel(workerRecord)} 离线`
+      : null;
   const executorKindLabel =
     row.task.executorKind !== null ? EXECUTOR_KIND_LABELS[row.task.executorKind] : null;
+  const estimate =
+    progress === null
+      ? null
+      : formatStaleEstimate(progress.estimatedRemainingMs, row.task.updatedAtMs, online);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.target !== event.currentTarget) {
@@ -105,7 +138,10 @@ export function OutlineRow(props: OutlineRowProps) {
       data-match={row.matchesFilter}
       aria-selected={selected}
       tabIndex={0}
-      onClick={() => onSelectTask(row.id)}
+      onClick={(event) => {
+        event.currentTarget.focus();
+        onSelectTask(row.id);
+      }}
       onKeyDown={handleKeyDown}
     >
       {/* 1. Hierarchy + primary title + relationship badges */}
@@ -136,16 +172,38 @@ export function OutlineRow(props: OutlineRowProps) {
           <span className="list-leaf-marker" aria-hidden="true" />
         )}
 
-        <span className="list-task-title" title={`${row.title} (${row.id})`}>
-          {row.title}
+        <span className="list-task-main">
+          <span className="list-task-title" title={`${row.title} (${row.id})`}>
+            {row.title}
+          </span>
+          {visibleContext === null && childPresenceContext === null ? null : (
+            <span
+              className="list-task-context"
+              data-kind={visibleContext?.kind ?? "worker"}
+              title={
+                visibleContext === null
+                  ? childPresenceContext ?? undefined
+                  : [visibleContext.text, visibleContext.detail].filter(Boolean).join(" · ")
+              }
+            >
+              <span>{visibleContext?.text ?? childPresenceContext}</span>
+              {visibleContext?.detail == null ? null : (
+                <span className="list-task-context-detail"> · {visibleContext.detail}</span>
+              )}
+            </span>
+          )}
         </span>
 
-        {row.hasChildren && !row.expanded ? (
+        {row.hasChildren ? (
           <span
             className="list-micro-pill"
-            title={`${formatCount(row.childCount)} collapsed child Tasks`}
+            data-child-summary="true"
+            title={`${formatCount(row.childCount)} child Tasks; ${formatCount(
+              unfinishedChildren,
+            )} unfinished`}
           >
-            +{formatCount(row.childCount)}
+            {row.childCount} 子任务
+            {unfinishedChildren === 0 ? "" : ` · ${unfinishedChildren} 未结束`}
           </span>
         ) : null}
         {row.dependencyCount > 0 ? (
@@ -165,6 +223,11 @@ export function OutlineRow(props: OutlineRowProps) {
             <span>retry</span>
           </span>
         ) : null}
+          {containsSelection ? (
+            <span className="list-micro-pill" data-current-child="true">
+              包含当前任务
+            </span>
+          ) : null}
       </div>
 
       {/* 2. Honest V1 status badge */}
@@ -190,11 +253,21 @@ export function OutlineRow(props: OutlineRowProps) {
                 <span className="list-progress-percent"> · {progress.percentage}%</span>
               )}
             </span>
+            <ProgressMeter
+              summary={progress}
+              label="Latest Progress"
+              className="list-progress-meter"
+            />
             <span
               className="list-progress-age mono"
-              title="Harness estimate of remaining Task time, as reported"
+              data-stale={estimate?.stale ? "true" : undefined}
+              title={
+                estimate?.stale
+                  ? "Harness estimate is stale; the text includes its last report time"
+                  : "Harness estimate of remaining Task time"
+              }
             >
-              {formatEstimate(progress.estimatedRemainingMs)}
+              {estimate?.text ?? "—"}
             </span>
           </span>
         ) : claimedWorkerId ? (

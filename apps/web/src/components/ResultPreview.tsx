@@ -147,10 +147,11 @@ export function ResultPreview({
           ref={triggerRef}
           type="button"
           className="button button-sm result-read-full"
+          data-report-trigger="true"
           onClick={onOpenReader}
         >
           <BookOpen size={12} aria-hidden="true" />
-          <span>Read full result</span>
+          <span>阅读全文</span>
         </button>
       ) : null}
     </section>

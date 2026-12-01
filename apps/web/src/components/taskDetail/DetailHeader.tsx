@@ -10,7 +10,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Braces, Check, Copy, Maximize2, Minimize2, X } from "lucide-react";
+import { Braces, Check, ChevronDown, Copy, Maximize2, Minimize2, X } from "lucide-react";
 
 import type { TaskRecord, TaskTreeResponse, TaskStatus } from "../../api/types";
 import { TaskStatusBadge } from "../StatusBadge";
@@ -187,6 +187,9 @@ export interface LoadedDetailHeaderProps {
   /** Workbench mode renders both columns; the toggle lives here. */
   readonly expanded: boolean;
   readonly onToggleExpanded: () => void;
+  readonly returnTask?: { readonly id: string; readonly title: string } | null;
+  readonly onReturnTask?: () => void;
+  readonly onLocateInList?: (taskId: string) => void;
 }
 
 interface CliCommand {
@@ -262,23 +265,28 @@ function DetailActionBar({
     return null;
   }
   return (
-    <div className="detail-action-bar" role="group" aria-label="Task CLI commands">
-      <span className="detail-action-kicker">CLI</span>
-      {commands.map((entry) => (
-        <button
-          key={entry.key}
-          type="button"
-          className="detail-cli-chip"
-          data-kind={entry.key}
-          aria-label={entry.ariaLabel}
-          title={entry.title}
-          onClick={() => onCopyText("CLI command", entry.command)}
-        >
-          <Copy size={11} strokeWidth={1.75} aria-hidden="true" />
-          <span>{entry.label}</span>
-        </button>
-      ))}
-    </div>
+    <details className="detail-cli-menu">
+      <summary className="detail-cli-summary">
+        <Copy size={11} strokeWidth={1.75} aria-hidden="true" />
+        <span>复制 CLI 命令</span>
+        <ChevronDown size={11} strokeWidth={1.75} aria-hidden="true" />
+      </summary>
+      <div className="detail-cli-menu-list" role="group" aria-label="Task CLI commands">
+        {commands.map((entry) => (
+          <button
+            key={entry.key}
+            type="button"
+            className="detail-cli-menu-item"
+            data-kind={entry.key}
+            aria-label={entry.ariaLabel}
+            title={entry.title}
+            onClick={() => onCopyText("CLI command", entry.command)}
+          >
+            <span>{entry.ariaLabel.replace("Copy ", "复制 ")}</span>
+          </button>
+        ))}
+      </div>
+    </details>
   );
 }
 
@@ -295,6 +303,9 @@ export function LoadedDetailHeader({
   onToggleJson,
   expanded,
   onToggleExpanded,
+  returnTask = null,
+  onReturnTask,
+  onLocateInList,
 }: LoadedDetailHeaderProps) {
   const ancestry = useMemo(() => buildAncestry(task, tree), [task, tree]);
   const { id: taskId, status } = task;
@@ -304,6 +315,16 @@ export function LoadedDetailHeader({
     <header className="detail-header">
       <div className="detail-heading">
         <div className="detail-header-top">
+          {returnTask === null ? null : (
+            <button
+              type="button"
+              className="detail-return-task"
+              onClick={onReturnTask}
+              title={`返回 ${returnTask.title}`}
+            >
+              ← 返回原任务
+            </button>
+          )}
           <nav className="detail-breadcrumb" aria-label="Task ancestry">
             <AncestryBreadcrumb ancestry={ancestry} onSelectTask={onSelectTask} />
           </nav>
@@ -321,16 +342,26 @@ export function LoadedDetailHeader({
             >
               <Braces size={15} strokeWidth={1.75} aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              className="icon-button"
-              aria-pressed={expanded}
-              onClick={onToggleExpanded}
-              aria-label={expanded ? "Collapse task detail" : "Expand task detail"}
-              title={expanded ? "Collapse to the side panel" : "Expand into the workbench"}
-            >
-              <ExpandIcon size={15} strokeWidth={1.75} aria-hidden="true" />
-            </button>
+            {expanded ? (
+              <button
+                type="button"
+                className="detail-return-peek"
+                onClick={onToggleExpanded}
+              >
+                ← 返回速览
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="icon-button"
+                aria-pressed={false}
+                onClick={onToggleExpanded}
+                aria-label="Expand task detail"
+                title="Expand into the workbench"
+              >
+                <ExpandIcon size={15} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            )}
             <CloseButton onClose={onClose} />
           </div>
         </div>
@@ -339,6 +370,15 @@ export function LoadedDetailHeader({
         </h2>
         <div className="detail-subtitle">
           <TaskStatusBadge status={status} />
+          {onLocateInList === undefined ? null : (
+            <button
+              type="button"
+              className="detail-locate-button"
+              onClick={() => onLocateInList(taskId)}
+            >
+              在列表中定位
+            </button>
+          )}
           <DetailActionBar taskId={taskId} status={status} onCopyText={onCopyText} />
         </div>
       </div>

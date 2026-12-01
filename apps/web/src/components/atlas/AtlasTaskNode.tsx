@@ -28,10 +28,12 @@ import {
   ArrowRight,
   CircleCheck,
   Clock,
+  FileText,
   GitBranch,
   PauseCircle,
   XCircle,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { shortId } from "../../model/shortId";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
@@ -46,13 +48,14 @@ import {
   CANCEL_STATE_LABELS,
   TASK_STATUS_META,
   formatCount,
-  formatEstimate,
   formatProgressCounts,
   formatRelativeTime,
+  formatStaleEstimate,
 } from "../../format";
 import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
 import type { AtlasDensity } from "./atlasViewport";
 import { HarnessGlyph } from "../workers/WorkerInventory";
+import type { TaskWorkContext } from "../../model/taskContext";
 
 interface AtlasTaskNodeProps {
   readonly task: SnapshotTaskSummary;
@@ -66,6 +69,8 @@ interface AtlasTaskNodeProps {
   readonly filteredOut?: boolean;
   readonly density: AtlasDensity;
   readonly worker: WorkerRecord | undefined;
+  readonly taskTitles: ReadonlyMap<string, string>;
+  readonly taskContext: TaskWorkContext | null;
   /** Authoritative detail, used only when it is this card's own Task. */
   readonly taskDetail?: TaskRecord | null;
   readonly onHover: (taskId: string | null) => void;
@@ -87,12 +92,17 @@ interface SignalFact {
 }
 
 /** `resolved/total · estimate left`; an unreported estimate stays `—`. */
-function progressText(summary: ProgressSummary): string {
-  const estimate =
-    summary.estimatedRemainingMs === null
-      ? "—"
-      : `${formatEstimate(summary.estimatedRemainingMs)} left`;
-  return `${formatProgressCounts(summary)} · ${estimate}`;
+function progressText(
+  summary: ProgressSummary,
+  task: SnapshotTaskSummary,
+  workerOnline: boolean,
+): string {
+  const estimate = formatStaleEstimate(
+    summary.estimatedRemainingMs,
+    task.updatedAtMs,
+    workerOnline,
+  );
+  return `${formatProgressCounts(summary)} · ${estimate?.text ?? "—"}`;
 }
 
 /**
@@ -130,20 +140,33 @@ function taskDuration(task: SnapshotTaskSummary): string | null {
   return formatOutcomeDuration(endedAtMs - task.createdAtMs);
 }
 
-function signalFact(task: SnapshotTaskSummary, resultAvailable: boolean): SignalFact {
+function signalFact(
+  task: SnapshotTaskSummary,
+  resultAvailable: boolean,
+  taskDetail: TaskRecord | null,
+  taskTitles: ReadonlyMap<string, string>,
+  contextKind: TaskWorkContext["kind"] | null,
+  workerOnline: boolean,
+): SignalFact {
   switch (task.status) {
     case "held": {
       const blockedCount = task.blockedBy.length;
       const text =
         blockedCount === 0
           ? "Ready to run"
-          : `Waiting on ${formatCount(blockedCount)} ${
-              blockedCount === 1 ? "task" : "tasks"
-            }`;
+          : contextKind === "blocked"
+            ? "前置任务未完成"
+            : `等待：${taskTitles.get(task.blockedBy[0].taskId) ?? shortId(task.blockedBy[0].taskId)}${
+                blockedCount > 1 ? ` +${formatCount(blockedCount - 1)}` : ""
+              }`;
       return { text, ariaText: text, tone: "held", summary: null };
     }
     case "queued": {
-      const text = "Waiting for eligible slot";
+      const required = taskDetail?.task.routing.requiredCapabilities ?? [];
+      const text =
+        required.length === 0
+          ? "等待符合条件的 Worker 认领"
+          : `能力：${required.join(" / ")}`;
       return { text, ariaText: text, tone: "queued", summary: null };
     }
     case "dispatched": {
@@ -156,9 +179,13 @@ function signalFact(task: SnapshotTaskSummary, resultAvailable: boolean): Signal
           summary: null,
         };
       }
-      const text = progressText(summary);
+      const text = progressText(summary, task, workerOnline);
+      const currentStep =
+        taskDetail?.progress?.find((step) => step.status === "running") ??
+        taskDetail?.progress?.find((step) => step.status === "pending") ??
+        null;
       return {
-        text,
+        text: currentStep === null ? text : `${currentStep.title} · ${text}`,
         ariaText: `Progress reported ${text}`,
         tone: "progress",
         summary,
@@ -213,11 +240,21 @@ function signalFact(task: SnapshotTaskSummary, resultAvailable: boolean): Signal
 }
 
 /** The single semantic indicator for this card's state. */
-function StatusIndicator({ status }: { readonly status: TaskStatus }) {
+function StatusIndicator({
+  status,
+  animated,
+}: {
+  readonly status: TaskStatus;
+  readonly animated: boolean;
+}) {
   if (status === "dispatched") {
     return (
       <span className="atlas-node-indicator" data-status={status} aria-hidden="true">
-        <span className="atlas-node-indicator-pulse" />
+        {animated ? (
+          <span className="atlas-node-indicator-pulse" />
+        ) : (
+          <span className="atlas-node-indicator-static" />
+        )}
       </span>
     );
   }
@@ -241,7 +278,15 @@ function StatusIndicator({ status }: { readonly status: TaskStatus }) {
  * "next" segment for a partial plan, and a muted track for the rest. An empty
  * plan draws just the empty track. Segments carry no step identity.
  */
-function StepSegments({ summary }: { readonly summary: ProgressSummary }) {
+function StepSegments({
+  summary,
+  animated,
+  changedIndex,
+}: {
+  readonly summary: ProgressSummary;
+  readonly animated: boolean;
+  readonly changedIndex: number | null;
+}) {
   const total = Math.max(0, Math.floor(summary.totalSteps));
   const resolved = Math.min(total, Math.max(0, Math.floor(summary.resolvedSteps)));
   if (total === 0) {
@@ -273,6 +318,8 @@ function StepSegments({ summary }: { readonly summary: ProgressSummary }) {
         <span
           key={index}
           className="atlas-node-step"
+          data-static={animated ? undefined : "true"}
+          data-changed={index === changedIndex ? "true" : undefined}
           data-state={
             index < resolved ? "filled" : index === resolved && partial ? "next" : "pending"
           }
@@ -285,13 +332,34 @@ function StepSegments({ summary }: { readonly summary: ProgressSummary }) {
 export function AtlasTaskNode(props: AtlasTaskNodeProps) {
   const {
     task, x, y, selected, hovered, dragging, dimmed, filteredOut = false, density, worker,
-    taskDetail, onHover, onSelect,
+  taskDetail, taskTitles, taskContext, onHover, onSelect,
   } = props;
   const online = isWorkerOnline(worker);
+  const progressSignature =
+    task.progressSummary === null
+      ? "none"
+      : `${task.progressSummary.resolvedSteps}/${task.progressSummary.totalSteps}`;
+  const previousProgressRef = useRef(progressSignature);
+  const [changedStepIndex, setChangedStepIndex] = useState<number | null>(null);
+  useEffect(() => {
+    const previous = previousProgressRef.current;
+    previousProgressRef.current = progressSignature;
+    if (previous === progressSignature || previous === "none" || task.progressSummary === null) {
+      return;
+    }
+    const previousResolved = Number.parseInt(previous.split("/")[0] ?? "", 10);
+    if (!Number.isFinite(previousResolved) || previousResolved >= task.progressSummary.resolvedSteps) {
+      return;
+    }
+    setChangedStepIndex(previousResolved);
+    const timer = window.setTimeout(() => setChangedStepIndex(null), 650);
+    return () => window.clearTimeout(timer);
+  }, [progressSignature, task.progressSummary]);
   const title = task.title || task.id;
   const meta = TASK_STATUS_META[task.status];
   const descendantCount = Math.max(0, task.subtree.total - 1);
   const dependencyCount = task.dependencies.length;
+  const hasRelationBadge = descendantCount > 0 || dependencyCount > 0;
   const detailForTask = taskDetail && taskDetail.id === task.id ? taskDetail : null;
   /* Detail-only facts colour the visible outcome line while the card keeps its
      prescribed rhythm: a verified Result, and the cancellation answer. */
@@ -301,7 +369,14 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
       detailForTask.resultSha256 !== null ||
       detailForTask.resultRecordedAtMs !== null);
   const cancelState = detailForTask?.cancelState ?? task.cancelState;
-  const signal = signalFact(task, resultAvailable);
+  const signal = signalFact(
+    task,
+    resultAvailable,
+    detailForTask,
+    taskTitles,
+    taskContext?.kind ?? null,
+    online,
+  );
   const updatedText = formatRelativeTime(task.updatedAtMs);
   const workerName =
     task.claimedWorkerId === null
@@ -347,6 +422,11 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
     accessibleParts.push(workerTitle);
   }
   accessibleParts.push(`Updated ${updatedText}`);
+  const hasDocument =
+    task.activityCount > 0 ||
+    (detailForTask !== null &&
+      (detailForTask.harnessSummary !== null || detailForTask.resultMarkdown !== null));
+  const showFooter = claimedWorkerId !== null || hasDocument;
 
   return (
     <div
@@ -378,7 +458,10 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
     >
       {/* 1 — micro-meta: one state indicator, compact relations, last write. */}
       <div className="atlas-node-meta-row">
-        <StatusIndicator status={task.status} />
+        <StatusIndicator status={task.status} animated={task.status !== "dispatched" || online} />
+        {filteredOut ? (
+          <span className="atlas-node-related-context">关联上下文</span>
+        ) : null}
         <span className="atlas-node-relations">
           {descendantCount === 0 ? null : (
             <span
@@ -391,7 +474,7 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
               <span className="tabular">{formatCount(descendantCount)}</span>
             </span>
           )}
-          {dependencyCount === 0 ? null : (
+          {dependencyCount === 0 || taskContext?.kind === "blocked" ? null : (
             <span
               className="atlas-node-deps"
               title={`${formatCount(dependencyCount)} sibling ${
@@ -403,7 +486,8 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
             </span>
           )}
           <span className="atlas-node-time tabular" title={`Updated ${updatedText}`}>
-            <span aria-hidden="true">·</span> {updatedText}
+            {hasRelationBadge ? <span aria-hidden="true">· </span> : null}
+            {updatedText}
           </span>
         </span>
       </div>
@@ -411,9 +495,29 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
       {/* 2 — identity: the Task title, clamped to two lines. */}
       <div className="atlas-node-title" title={title}>{title}</div>
 
+      {taskContext === null ? null : (
+        <div
+          className="atlas-node-context"
+          data-kind={taskContext.kind}
+          title={[taskContext.text, taskContext.detail].filter(Boolean).join(" · ")}
+        >
+          <span>{taskContext.text}</span>
+          {taskContext.detail === null ? null : (
+            <span className="atlas-node-context-detail"> · {taskContext.detail}</span>
+          )}
+        </div>
+      )}
+
       {/* 3 — exactly one no-wrap line of the signal for this state. */}
-      <div className="atlas-node-signal-row" data-tone={signal.tone}>
-        {signal.summary === null ? null : <StepSegments summary={signal.summary} />}
+      {task.status === "held" && taskContext?.kind === "blocked" ? null : (
+        <div className="atlas-node-signal-row" data-tone={signal.tone}>
+        {signal.summary === null ? null : (
+          <StepSegments
+            summary={signal.summary}
+            animated={online}
+            changedIndex={changedStepIndex}
+          />
+        )}
         {signal.tone === "held" ? (
           <span className="atlas-node-held-pill">
             <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -423,8 +527,10 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
           <span className="atlas-node-signal-text">{signal.text}</span>
         )}
       </div>
+      )}
 
       {/* 4 — footer: the claim identity and a hover-revealed open affordance. */}
+      {showFooter ? (
       <div className="atlas-node-footer">
         {claimedWorkerId === null ? null : (
           <span className="atlas-node-claim" title={metaTitle}>
@@ -434,6 +540,9 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
               </span>
             )}
             <span className="atlas-node-worker-name">{workerName}</span>
+            <span className="atlas-node-worker-presence">
+              {online ? "在线" : "离线"}
+            </span>
             <span
               className="connection-dot"
               data-state={online ? "online" : "offline"}
@@ -441,10 +550,26 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
             />
           </span>
         )}
+        {hasDocument ? (
+          <span
+            className="atlas-node-document"
+            title={
+              detailForTask?.resultMarkdown
+                ? "有可阅读的结果"
+                : detailForTask?.harnessSummary
+                  ? "有可阅读的 Harness 摘要"
+                  : "有可查看的 Activity"
+            }
+            aria-label="有可阅读的报告或 Activity"
+          >
+            <FileText size={12} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+        ) : null}
         <span className="atlas-node-arrow" aria-hidden="true">
           <ArrowRight size={14} strokeWidth={1.75} />
         </span>
       </div>
+      ) : null}
     </div>
   );
 }

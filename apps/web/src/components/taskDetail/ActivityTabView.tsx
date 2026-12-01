@@ -12,24 +12,40 @@
  * stated as absent instead of being inferred from the Task outcome.
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 
 import type { TaskRecord } from "../../api/types";
 import type { TaskActivityState } from "../../state/useTaskActivity";
-import { ActivityRow } from "./ActivityRow";
+import { ActivityRow, ActivityToolGroup, groupActivityItems } from "./ActivityRow";
 import { RunTelemetry } from "./RunTelemetry";
 import type { ActivityFilter } from "./activityFacts";
 import { ACTIVITY_FILTERS, matchesFilter, matchesSearch } from "./activityFacts";
+
+interface ActivityUiState {
+  readonly filter: ActivityFilter;
+  readonly query: string;
+  readonly expanded: ReadonlySet<number>;
+}
+
+const activityUiCache = new Map<string, ActivityUiState>();
 
 export interface ActivityTabViewProps {
   readonly task: TaskRecord;
   readonly activity: TaskActivityState;
   /** Existing clipboard feedback: label and the complete text to copy. */
   readonly onCopyText: (label: string, text: string) => void;
+  readonly onOpenWide?: (seq: number | null) => void;
+  readonly focusSeq?: number | null;
 }
 
-export function ActivityTabView({ task, activity, onCopyText }: ActivityTabViewProps) {
+export function ActivityTabView({
+  task,
+  activity,
+  onCopyText,
+  onOpenWide,
+  focusSeq = null,
+}: ActivityTabViewProps) {
   const hasTimeline = task.activityCount > 0 || activity.items.length > 0;
   /*
    * A captured timeline that is not read yet is pending on the first paint too:
@@ -38,19 +54,30 @@ export function ActivityTabView({ task, activity, onCopyText }: ActivityTabViewP
    */
   const pending =
     activity.loading || (activity.items.length === 0 && activity.awaitingFirstPage);
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
-  const [filter, setFilter] = useState<ActivityFilter>("all");
-  const [query, setQuery] = useState("");
+  const cachedUi = activityUiCache.get(task.id);
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(
+    () => cachedUi?.expanded ?? new Set(),
+  );
+  const [filter, setFilter] = useState<ActivityFilter>(cachedUi?.filter ?? "all");
+  const [query, setQuery] = useState(cachedUi?.query ?? "");
+  const [continueSearch, setContinueSearch] = useState(false);
+  const listRef = useRef<HTMLUListElement | null>(null);
 
   // A new Task is a new timeline: drop expansion, the filter, and the search
   // from the previous selection.
   const [shownTaskId, setShownTaskId] = useState(task.id);
   if (shownTaskId !== task.id) {
+    const nextCached = activityUiCache.get(task.id);
     setShownTaskId(task.id);
-    setExpanded(new Set());
-    setFilter("all");
-    setQuery("");
+    setExpanded(nextCached?.expanded ?? new Set());
+    setFilter(nextCached?.filter ?? "all");
+    setQuery(nextCached?.query ?? "");
+    setContinueSearch(false);
   }
+
+  useEffect(() => {
+    activityUiCache.set(task.id, { filter, query, expanded });
+  }, [expanded, filter, query, task.id]);
 
   const toggle = useCallback((seq: number) => {
     setExpanded((current) => {
@@ -73,6 +100,66 @@ export function ActivityTabView({ task, activity, onCopyText }: ActivityTabViewP
       ),
     [activity.items, filter, trimmedQuery],
   );
+  const timelineEntries = useMemo(() => groupActivityItems(shownItems), [shownItems]);
+
+  const showContext = (seq: number): void => {
+    setFilter("all");
+    setQuery("");
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        listRef.current
+          ?.querySelector<HTMLElement>(`[data-seq="${seq}"]`)
+          ?.scrollIntoView({ block: "center" });
+      });
+    });
+  };
+
+  useEffect(() => {
+    if (
+      !continueSearch ||
+      trimmedQuery === "" ||
+      activity.error !== null ||
+      activity.loading ||
+      activity.loadingMore ||
+      !activity.hasMore ||
+      shownItems.length > 0
+    ) {
+      return;
+    }
+    void activity.loadMore();
+  }, [activity, continueSearch, shownItems.length, trimmedQuery]);
+
+  useEffect(() => {
+    if (
+      continueSearch &&
+      (trimmedQuery === "" || shownItems.length > 0 || !activity.hasMore)
+    ) {
+      setContinueSearch(false);
+    }
+  }, [activity.hasMore, continueSearch, shownItems.length, trimmedQuery]);
+
+  useEffect(() => {
+    if (focusSeq === null) return;
+    setExpanded((current) => {
+      if (current.has(focusSeq)) return current;
+      const next = new Set(current);
+      next.add(focusSeq);
+      return next;
+    });
+    const scrollToTarget = (): void => {
+      listRef.current
+        ?.querySelector<HTMLElement>(`[data-seq="${focusSeq}"]`)
+        ?.scrollIntoView({ block: "center" });
+    };
+    const frame = window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(scrollToTarget);
+    });
+    const timer = window.setTimeout(scrollToTarget, 140);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [activity.items.length, focusSeq]);
 
   return (
     <>
@@ -82,9 +169,34 @@ export function ActivityTabView({ task, activity, onCopyText }: ActivityTabViewP
         <div className="prompt-box-head">
           <h3 className="detail-section-title">Activity</h3>
           <span className="header-spacer" />
-          <span className="activity-count tabular" title="Captured Activity items">
-            {task.activityCount} captured
+          <span
+            className="activity-count tabular"
+            title="Loaded Activity items out of the total captured by the Hub, with reported errors in the loaded range"
+          >
+            已加载 {activity.items.length} / {task.activityCount}
+            {activity.items.length === 0 ? "" : `，其中 ${reportedErrorCount} 条含错误`}
           </span>
+          {onOpenWide === undefined ? null : (
+            <button
+              type="button"
+              className="button button-sm button-ghost"
+              onClick={() => onOpenWide(null)}
+            >
+              宽栏阅读
+            </button>
+          )}
+          {shownItems.length === 0 ? null : (
+            <button
+              type="button"
+              className="button button-sm button-ghost"
+              onClick={() => {
+                const last = listRef.current?.lastElementChild;
+                last?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+              }}
+            >
+              跳到最近已加载
+            </button>
+          )}
         </div>
 
         {activity.error ? (
@@ -146,31 +258,65 @@ export function ActivityTabView({ task, activity, onCopyText }: ActivityTabViewP
                   placeholder="Search Activity…"
                   aria-label="Search Activity"
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setContinueSearch(false);
+                  }}
                 />
               </label>
             </div>
             {shownItems.length === 0 ? (
               <p className="detail-empty">
                 {trimmedQuery !== ""
-                  ? `No Activity matches “${trimmedQuery}”.`
+                  ? `已加载的 ${activity.items.length} 条中没有匹配，另有 ${Math.max(
+                      0,
+                      task.activityCount - activity.items.length,
+                    )} 条尚未搜索。`
                   : filter === "errors"
                     ? "No tool call was reported as an error."
                     : "No Activity of this kind was captured."}
               </p>
             ) : (
-              <ul className="activity-list" aria-label="Harness Activity timeline">
-                {shownItems.map((item) => (
-                  <ActivityRow
-                    key={item.seq}
-                    item={item}
-                    expanded={expanded.has(item.seq)}
-                    onToggle={toggle}
-                    onCopyText={onCopyText}
-                  />
-                ))}
+              <ul ref={listRef} className="activity-list" aria-label="Harness Activity timeline">
+                {timelineEntries.map((entry, index) =>
+                  entry.type === "group" ? (
+                    <ActivityToolGroup
+                      key={`group:${entry.items[0].seq}`}
+                      items={entry.items}
+                      label={entry.label}
+                      target={entry.target}
+                      kind={entry.kind}
+                      onCopyText={onCopyText}
+                      focusSeq={focusSeq}
+                      onOpenWide={onOpenWide}
+                    />
+                  ) : (
+                    <ActivityRow
+                      key={`item:${entry.item.seq}:${index}`}
+                      item={entry.item}
+                      expanded={expanded.has(entry.item.seq)}
+                      onToggle={toggle}
+                      onCopyText={onCopyText}
+                      onShowContext={filter === "errors" ? showContext : undefined}
+                      onOpenWide={onOpenWide}
+                    />
+                  ),
+                )}
               </ul>
             )}
+            {trimmedQuery !== "" && shownItems.length === 0 && activity.hasMore ? (
+              <button
+                type="button"
+                className="button button-sm"
+                aria-busy={activity.loadingMore || continueSearch ? "true" : undefined}
+                disabled={activity.loadingMore || continueSearch}
+                onClick={() => setContinueSearch(true)}
+              >
+                {activity.loadingMore || continueSearch
+                  ? "正在继续搜索…"
+                  : "继续搜索后续记录"}
+              </button>
+            ) : null}
           </>
         )}
 

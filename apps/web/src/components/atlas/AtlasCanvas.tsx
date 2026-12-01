@@ -14,6 +14,7 @@ import { AtlasEdgeLayer } from "./AtlasEdges";
 import type { AtlasDensity } from "./atlasViewport";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
 import type { TaskRecord, WorkerRecord } from "../../api/types";
+import type { TaskWorkContext } from "../../model/taskContext";
 
 /** What the camera currently shows. */
 interface AtlasFrame {
@@ -27,6 +28,7 @@ interface AtlasModelView {
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly edges: readonly AtlasEdge[];
   readonly workerById: ReadonlyMap<string, WorkerRecord>;
+  readonly taskContextById: ReadonlyMap<string, TaskWorkContext>;
   readonly density: AtlasDensity;
   /** Cards that match no active filter, muted in place (`dim` mode). */
   readonly filteredOutIds: ReadonlySet<string> | null;
@@ -73,7 +75,10 @@ export function AtlasCanvas({
   children,
 }: AtlasCanvasProps) {
   const { view, panning } = frame;
-  const { layout, positions, edges, workerById, density, filteredOutIds } = model;
+  const { layout, positions, edges, workerById, taskContextById, density, filteredOutIds } = model;
+  const taskTitles = new Map(
+    layout.nodes.map((node) => [node.task.id, node.task.title || node.task.id] as const),
+  );
   return (
     <section
       ref={stageRef} className="atlas-stage" aria-label="Task graph canvas" data-panning={panning}
@@ -103,6 +108,8 @@ export function AtlasCanvas({
             dimmedIds={focus.subgraph?.nodeIds ?? null}
             filteredOutIds={filteredOutIds}
             workerByWorkerId={workerById}
+            taskTitles={taskTitles}
+            taskContextById={taskContextById}
             density={density}
             onHover={focus.onHover}
             onSelectTask={focus.onSelectTask}

@@ -118,20 +118,29 @@ function RelationGroup({
 export function Relations({
   task,
   tree,
+  taskLabels,
+  excludeTaskIds,
   onSelectTask,
 }: {
   readonly task: TaskRecord;
   readonly tree: TaskTreeResponse | null;
+  readonly taskLabels?: ReadonlyMap<string, string>;
+  readonly excludeTaskIds?: ReadonlySet<string>;
   readonly onSelectTask?: (taskId: string) => void;
 }) {
   const { byId, childrenByParent, dependedOnBy } = relationIndex(tree);
   const parentId = task.task.parentTaskId;
   const resolve = (id: string): RelationRow =>
-    byId.get(id) ?? { id, title: "", status: null };
+    byId.get(id) ?? { id, title: taskLabels?.get(id) ?? "", status: null };
 
   const groups: readonly { title: string; rows: readonly RelationRow[] }[] = [
     { title: "Parent", rows: parentId === null ? [] : [resolve(parentId)] },
-    { title: "Upstream dependencies", rows: task.task.dependencies.map(resolve) },
+    {
+      title: "Upstream dependencies",
+      rows: task.task.dependencies
+        .filter((taskId) => !excludeTaskIds?.has(taskId))
+        .map(resolve),
+    },
     { title: "Downstream", rows: dependedOnBy.get(task.id) ?? [] },
     {
       title: "Subtasks",

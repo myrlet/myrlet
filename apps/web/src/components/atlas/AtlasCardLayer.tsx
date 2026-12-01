@@ -11,6 +11,7 @@ import type { TaskRecord, WorkerRecord } from "../../api/types";
 import { AtlasTaskNode } from "./AtlasTaskNode";
 import type { AtlasDensity } from "./atlasViewport";
 import type { AtlasNode, AtlasPosition } from "../workAtlasLayout";
+import type { TaskWorkContext } from "../../model/taskContext";
 
 interface AtlasCardLayerProps {
   readonly nodes: readonly AtlasNode[];
@@ -23,6 +24,8 @@ interface AtlasCardLayerProps {
   /** Dim-mode filter: cards outside it stay in place, muted. Null in hide mode. */
   readonly filteredOutIds: ReadonlySet<string> | null;
   readonly workerByWorkerId: ReadonlyMap<string, WorkerRecord>;
+  readonly taskTitles: ReadonlyMap<string, string>;
+  readonly taskContextById: ReadonlyMap<string, TaskWorkContext>;
   readonly density: AtlasDensity;
   readonly onHover: (taskId: string | null) => void;
   readonly onSelectTask: (taskId: string) => void;
@@ -38,6 +41,8 @@ export function AtlasCardLayer({
   dimmedIds,
   filteredOutIds,
   workerByWorkerId,
+  taskTitles,
+  taskContextById,
   density,
   onHover,
   onSelectTask,
@@ -62,6 +67,8 @@ export function AtlasCardLayer({
             }
             filteredOut={filteredOutIds !== null && filteredOutIds.has(task.id)}
             worker={task.claimedWorkerId ? workerByWorkerId.get(task.claimedWorkerId) : undefined}
+            taskTitles={taskTitles}
+            taskContext={taskContextById.get(task.id) ?? null}
             onHover={onHover} onSelect={onSelectTask}
           />
         );

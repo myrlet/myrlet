@@ -7,16 +7,32 @@
  */
 
 import { useMemo, useState } from "react";
-import { ChevronUp, X } from "lucide-react";
+import { CheckCircle2, ChevronUp, X, XCircle } from "lucide-react";
 
-import type { SnapshotTaskSummary } from "../../api/types";
-import { formatRelativeTime } from "../../format";
-import { TaskStatusBadge } from "../StatusBadge";
+import type { SnapshotTaskSummary, TaskStatus } from "../../api/types";
+import { TASK_STATUS_META, formatRelativeTime } from "../../format";
 
 export interface CompletedDockProps {
   readonly archived: readonly SnapshotTaskSummary[];
   readonly selectedTaskId: string | null;
   readonly onSelectTask: (taskId: string) => void;
+}
+
+function DockStatus({ status }: { readonly status: TaskStatus }) {
+  const meta = TASK_STATUS_META[status];
+  const Icon = status === "finished" ? CheckCircle2 : XCircle;
+  return (
+    <span
+      className="completed-dock-status"
+      data-status={status}
+      role="img"
+      aria-label={`${meta.label} — ${meta.description}`}
+      title={`${meta.label} — ${meta.description}`}
+    >
+      <Icon size={12} strokeWidth={1.75} aria-hidden="true" />
+      <span>{meta.label}</span>
+    </span>
+  );
 }
 
 export function CompletedDock({ archived, selectedTaskId, onSelectTask }: CompletedDockProps) {
@@ -63,7 +79,7 @@ export function CompletedDock({ archived, selectedTaskId, onSelectTask }: Comple
                   <span className="completed-dock-row-title truncate" title={task.title}>
                     {task.title || task.id}
                   </span>
-                  <TaskStatusBadge status={task.status} />
+                  <DockStatus status={task.status} />
                   <span className="completed-dock-row-time mono tabular">
                     {formatRelativeTime(task.finishedAtMs ?? task.updatedAtMs)}
                   </span>

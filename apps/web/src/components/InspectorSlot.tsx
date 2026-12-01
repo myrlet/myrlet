@@ -7,6 +7,7 @@
  * wrapper, so it can never swallow the panel's own close control.
  */
 
+import { useEffect, useState } from "react";
 import type { CSSProperties, RefObject } from "react";
 
 import type { HubClient } from "../api/client";
@@ -23,6 +24,8 @@ import {
   useInspectorPanel,
 } from "../state/useInspectorPanel";
 import { TaskDetailPanel } from "./TaskDetailPanel";
+import type { DetailTab } from "./TaskDetailPanel";
+import type { TaskReportView } from "./TaskReportPane";
 import { WorkspaceInspector } from "./WorkspaceInspector";
 
 export interface InspectorSlotProps {
@@ -45,10 +48,18 @@ export interface InspectorSlotProps {
   readonly clientRef: RefObject<HubClient | null>;
   /** Latest `task.activity` hint, so the open Activity tab can re-read itself. */
   readonly activityHint?: ActivityHint | null;
-  /** Display labels keyed by Worker id. */
-  readonly workerLabels?: ReadonlyMap<string, string>;
+  /** Display titles keyed by Task id from the loaded Snapshot. */
+  readonly taskLabels?: ReadonlyMap<string, string>;
+  /** Current Worker presence keyed by Worker id. */
+  readonly workerOnline?: ReadonlyMap<string, boolean>;
   /** Opens the Workers surface focused on a Worker. */
   readonly onOpenWorker?: (workerId: string) => void;
+  readonly onOpenReport: (report: TaskReportView) => void;
+  readonly returnTask?: { readonly id: string; readonly title: string } | null;
+  readonly onReturnTask?: () => void;
+  /** Opens the selected Task in Canvas for relationship exploration. */
+  readonly onExploreRelations?: (taskId: string) => void;
+  readonly onLocateInList?: (taskId: string) => void;
 }
 
 export function InspectorSlot({
@@ -69,9 +80,34 @@ export function InspectorSlot({
   onOpenWorkers,
   clientRef,
   activityHint = null,
-  workerLabels,
+  taskLabels,
+  workerOnline,
   onOpenWorker,
+  onOpenReport,
+  returnTask = null,
+  onReturnTask,
+  onExploreRelations,
+  onLocateInList,
 }: InspectorSlotProps) {
+  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
+  const [wideActivitySeq, setWideActivitySeq] = useState<number | null>(null);
+  useEffect(() => {
+    setActiveTab("overview");
+    setWideActivitySeq(null);
+  }, [selectedTaskId]);
+
+  useEffect(() => {
+    if (!inspector.expanded) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      inspector.collapse();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [inspector.collapse, inspector.expanded]);
+
   if (!inspector.open) {
     return null;
   }
@@ -110,10 +146,25 @@ export function InspectorSlot({
             onDismissError={onDismissError}
             clientRef={clientRef}
             activityHint={activityHint}
-            workerLabels={workerLabels}
+            taskLabels={taskLabels}
+            workerOnline={workerOnline}
+            workers={workers}
             onOpenWorker={onOpenWorker}
+            onOpenReport={onOpenReport}
+            returnTask={returnTask}
+            onReturnTask={onReturnTask}
+            onExploreRelations={onExploreRelations}
+            onLocateInList={onLocateInList}
             expanded
             onToggleExpanded={inspector.collapse}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            wideActivitySeq={wideActivitySeq}
+            onOpenWideActivity={(seq) => {
+              setActiveTab("activity");
+              setWideActivitySeq(seq);
+              inspector.expand();
+            }}
           />
         </div>
       </>
@@ -168,10 +219,25 @@ export function InspectorSlot({
             onDismissError={onDismissError}
             clientRef={clientRef}
             activityHint={activityHint}
-            workerLabels={workerLabels}
+            taskLabels={taskLabels}
+            workerOnline={workerOnline}
+            workers={workers}
             onOpenWorker={onOpenWorker}
+            onOpenReport={onOpenReport}
+            returnTask={returnTask}
+            onReturnTask={onReturnTask}
+            onExploreRelations={onExploreRelations}
+            onLocateInList={onLocateInList}
             expanded={false}
             onToggleExpanded={inspector.expand}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            wideActivitySeq={wideActivitySeq}
+            onOpenWideActivity={(seq) => {
+              setActiveTab("activity");
+              setWideActivitySeq(seq);
+              inspector.expand();
+            }}
           />
         ) : (
           <WorkspaceInspector

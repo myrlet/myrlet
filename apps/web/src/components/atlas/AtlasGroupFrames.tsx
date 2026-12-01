@@ -24,10 +24,10 @@ const SEGMENT_TOKEN: Readonly<Record<TaskStatus, string>> = {
 };
 
 const SEGMENT_ORDER: readonly TaskStatus[] = [
+  "finished",
   "dispatched",
   "queued",
   "held",
-  "finished",
   "cancelled",
 ];
 

@@ -266,7 +266,7 @@ export function CategoryPicker({
           }
         }}
       >
-        <span className="category-picker-kicker">CATEGORY</span>
+        <span className="category-picker-kicker">根任务分类</span>
         <span className="category-picker-value truncate">
           {current?.name ?? "None"}
         </span>

@@ -11,9 +11,9 @@ import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 
 import type { TaskRecord } from "../../api/types";
+import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import {
   CANCEL_STATE_LABELS,
-  EXECUTOR_KIND_LABELS,
   formatDuration,
   formatTimestamp,
 } from "../../format";
@@ -45,12 +45,7 @@ function tokenTotal(task: TaskRecord): string {
 export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
   const [open, setOpen] = useState(false);
   const run = task.run;
-  const executor =
-    run === null
-      ? task.executorKind === null
-        ? null
-        : EXECUTOR_KIND_LABELS[task.executorKind]
-      : EXECUTOR_KIND_LABELS[run.executorKind];
+  const executorKind = run?.executorKind ?? task.executorKind ?? null;
 
   if (run === null && task.claimedWorkerId === null) {
     return (
@@ -64,7 +59,6 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
   }
 
   const facts: readonly { label: string; value: string }[] = [
-    { label: "Executor", value: executor ?? "—" },
     { label: "Tokens", value: tokenTotal(task) },
     {
       label: "Duration",
@@ -77,6 +71,21 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
     <section className="run-telemetry" aria-label="Run telemetry">
       <div className="run-telemetry-bar">
         <span className="run-telemetry-kicker">RUN</span>
+        <span className="run-telemetry-fact run-telemetry-executor">
+          <span className="run-telemetry-label">Executor</span>
+          <span className="run-telemetry-value">
+            {executorKind === null ? (
+              "未知"
+            ) : (
+              <>
+                <span className="run-telemetry-harness-glyph" aria-hidden="true">
+                  <HarnessGlyph kind={executorKind} />
+                </span>
+                <span>{harnessName(executorKind)}</span>
+              </>
+            )}
+          </span>
+        </span>
         {facts.map((fact) => (
           <span className="run-telemetry-fact" key={fact.label}>
             <span className="run-telemetry-label">{fact.label}</span>

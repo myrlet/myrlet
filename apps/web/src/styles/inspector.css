@@ -204,11 +204,16 @@
   width: min(var(--inspector-width, 460px), 92vw);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 95%, transparent);
   box-shadow: var(--shadow-overlay);
-  backdrop-filter: blur(16px) saturate(140%);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(130%);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
   animation: panel-slide var(--duration-base) var(--ease-drawer);
+}
+
+.inspector-slot .detail-pane,
+.inspector-slot .inspector-pane {
+  background: transparent;
 }
 
 /* A left gutter for the grab strip, so neither the handle nor its line can
@@ -250,7 +255,7 @@
 .workbench-scrim {
   position: fixed;
   inset: var(--app-bar-height) 0 var(--status-bar-height) 0;
-  z-index: calc(var(--z-inspector) - 1);
+  z-index: calc(var(--z-overlay) + 9);
   padding: 0;
   border: 0;
   background: var(--bg-overlay);
@@ -260,6 +265,7 @@
 }
 
 .inspector-slot-workbench {
+  z-index: calc(var(--z-overlay) + 10);
   top: 50%;
   right: auto;
   bottom: auto;
@@ -272,6 +278,12 @@
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-overlay);
   animation: workbench-enter var(--duration-base) var(--ease-out);
+  overflow: clip;
+}
+
+.inspector-slot-workbench .detail-header {
+  position: relative;
+  top: auto;
 }
 
 @keyframes workbench-enter {
