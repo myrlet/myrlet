@@ -117,6 +117,14 @@ pub struct LocalTaskRecord {
     /// restart and remains byte-identical.
     #[serde(default)]
     pub startup_prompt: String,
+    /// Why the local Adapter could not start the Harness, kept for diagnosis. The Task is
+    /// still converged through the ordinary Finish report; this is an observation, never a
+    /// success/failure verdict.
+    #[serde(default)]
+    pub submit_error: Option<String>,
+    /// When this Task's local handling reached its terminal report, for retention pruning.
+    #[serde(default)]
+    pub terminal_at_ms: Option<i64>,
 }
 
 impl LocalTaskRecord {
@@ -146,6 +154,8 @@ impl LocalTaskRecord {
             cancel_acked: false,
             activity: ActivityCheckpoint::fresh(),
             startup_prompt: String::new(),
+            submit_error: None,
+            terminal_at_ms: None,
         }
     }
 
@@ -168,6 +178,20 @@ impl LocalTaskRecord {
     /// acknowledged or the Worker observed the original process group gone.
     pub fn occupies_slot(&self) -> bool {
         !self.finish_acked && !self.group_observed_gone
+    }
+
+    /// Whether nothing is still owed to the Hub for this Task: the Finish is acknowledged
+    /// and no Progress intent, reconciliation debt, Result revision, or unacked cancel
+    /// remains. Only a settled Task may be pruned, so a running, recovering, or
+    /// still-reporting Task directory is never removed.
+    pub fn settled(&self) -> bool {
+        self.finish_acked
+            && self.progress_pending.is_none()
+            && !self.result_recovery_incomplete
+            && self
+                .cancel_report
+                .as_ref()
+                .is_none_or(|_| self.cancel_acked)
     }
 }
 
@@ -290,6 +314,33 @@ impl TaskStore {
             .filter(|record| !record.finish_acked)
             .map(|record| record.task_id.clone())
             .collect()
+    }
+
+    /// Forget one fully settled Task: remove its in-memory record and its per-Task
+    /// directory. The caller must have proven the Task is terminal and that nothing is
+    /// still pending (Finish acknowledged, no outstanding Progress/Result/Activity intent).
+    /// Missing files are not an error; the record is dropped last so a failure leaves a
+    /// retryable state.
+    pub fn prune(&self, task_id: &TaskId) -> Result<bool, StoreError> {
+        if !task_id.is_valid_segment() {
+            return Err(StoreError::InvalidTaskId(task_id.to_string()));
+        }
+        let dir = self.tasks_dir.join(task_id.as_str());
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => return Err(StoreError::Io { path: dir, source }),
+        }
+        Ok(self.write_guard().remove(task_id).is_some())
+    }
+
+    /// Whether nothing is still owed to the Hub for this Task: the Finish is acknowledged
+    /// and no Progress intent, reconciliation debt, Result revision, or unacked cancel
+    /// remains. Activity convergence is tracked in memory by the runtime, not here.
+    pub fn settled(&self, task_id: &TaskId) -> bool {
+        self.read()
+            .get(task_id)
+            .is_some_and(LocalTaskRecord::settled)
     }
 
     /// The private directory for one Task, verified `0700` and created if absent.

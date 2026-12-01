@@ -468,3 +468,84 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
     shutdown.send(true).expect("signal shutdown");
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }
+
+/// A post-registration `submit()` failure does not strand the Task: the Worker records the
+/// start failure, reports Finish through the existing channel, releases the Slot, and never
+/// uploads a fabricated Activity `seq 0`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_submission_converges_through_finish_without_activity() {
+    // The Hub resolves `claude`; the configured binary does not exist, so spawn fails
+    // after the Task is durably registered.
+    let mut hub = support::start_with_claude_executor().await;
+    let (_directory, home) = temp_home();
+    let missing = home.worker_dir().join("no-such-harness");
+    write_config(
+        &home,
+        &support::claude_yaml(&hub.url, 1, missing.to_str().unwrap()),
+    );
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let probe = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    hub.send_frame(support::wakeup_frame("task_bad_submit"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    wait_for_task(&home, "task_bad_submit").await;
+
+    let finish = wait_for_report(
+        &mut hub,
+        Duration::from_secs(8),
+        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "task_bad_submit"),
+    )
+    .await;
+    assert!(finish.is_some(), "the start failure converges as Finish");
+
+    // No Harness ever ran, so nothing is uploaded as Activity `seq 0`.
+    assert!(
+        !hub.saw_activity(),
+        "a start failure must not fabricate an Activity timeline"
+    );
+
+    // The Slot is released once the start failure is observed gone (before the Finish is
+    // acknowledged), and the local record converges once the Hub acknowledges it.
+    assert!(
+        eventually(|| probe.occupied_slots().is_empty(), Duration::from_secs(5)).await,
+        "the Slot of a failed submission is released"
+    );
+    let acknowledged = eventually(
+        || {
+            TaskStore::open(home.worker_tasks_dir())
+                .ok()
+                .and_then(|store| store.get(&TaskId::new("task_bad_submit")))
+                .is_some_and(|record| record.finish_acked)
+        },
+        Duration::from_secs(5),
+    )
+    .await;
+    assert!(acknowledged, "the Finish was acknowledged");
+    let record = TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .get(&TaskId::new("task_bad_submit"))
+        .expect("registered Task");
+    assert!(record.finish_acked, "the Finish was acknowledged");
+    assert!(
+        record
+            .submit_error
+            .as_deref()
+            .is_some_and(|error| error.contains("no-such-harness") || error.contains("spawn")),
+        "the local record keeps the start-failure observation: {:?}",
+        record.submit_error
+    );
+    assert!(
+        record.execution_ref.is_none(),
+        "a failed submission records no execution to re-adopt"
+    );
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}

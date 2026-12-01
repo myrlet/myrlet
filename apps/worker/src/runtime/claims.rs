@@ -195,12 +195,38 @@ impl RuntimeCore {
                     tracing::warn!(task = %task.id, %error, "execution reference was not saved");
                 }
             }
-            Err(error) => tracing::warn!(
-                task = %task.id,
-                kind = kind.as_str(),
-                %error,
-                "adapter submission failed after registration; the Task stays dispatched"
-            ),
+            Err(error) => {
+                // Registration already happened, so the claim stands; this local start
+                // failure is reported as the end of handling through the ordinary Finish
+                // path, never as a fabricated success/failure verdict. The observation is
+                // kept on the local record for diagnosis, and the Slot is released once the
+                // Finish is acknowledged.
+                tracing::warn!(
+                    task = %task.id,
+                    kind = kind.as_str(),
+                    %error,
+                    "adapter submission failed after registration; converging handling"
+                );
+                match self.store.update(&task.id, |record| {
+                    record.submit_error = Some(error.to_string());
+                    record.finish_pending = true;
+                    record.group_observed_gone = true;
+                }) {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {}
+                    Err(store_error) => tracing::warn!(
+                        task = %task.id,
+                        %store_error,
+                        "start-failure observation was not saved"
+                    ),
+                }
+                // No Harness ever received the startup prompt, so nothing was executed to
+                // capture: drop the seeded Activity tracker instead of uploading `seq 0`.
+                self.activity
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&task.id);
+            }
         }
     }
 

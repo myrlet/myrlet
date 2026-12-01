@@ -16,6 +16,7 @@ mod cancel;
 mod claims;
 mod config_watch;
 mod local;
+mod maintenance;
 mod progress;
 mod recovery;
 mod reports;
@@ -161,6 +162,10 @@ impl WorkerRuntime {
     /// Run until `shutdown` is signalled: recover, reconnect on loss, drain on exit.
     pub async fn run(&self, mut shutdown: watch::Receiver<bool>) -> Result<(), RuntimeError> {
         let (exit_task, report_task, probe_task) = Arc::clone(&self.core).spawn_reports();
+        let maintenance = tokio::spawn({
+            let core = Arc::clone(&self.core);
+            async move { core.run_maintenance().await }
+        });
         let socket_path = self.core.home.worker_control_socket();
         let control = tokio::spawn({
             let core = Arc::clone(&self.core);
@@ -180,6 +185,7 @@ impl WorkerRuntime {
         exit_task.abort();
         report_task.abort();
         probe_task.abort();
+        maintenance.abort();
         result
     }
 

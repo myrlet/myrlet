@@ -193,6 +193,15 @@ impl StubHub {
         }
         seen
     }
+
+    /// Drain pending reports and report whether any of them was an Activity upload.
+    pub fn saw_activity(&mut self) -> bool {
+        let mut seen = false;
+        while let Ok(report) = self.reports.try_recv() {
+            seen |= matches!(report, Report::Activity { .. });
+        }
+        seen
+    }
 }
 
 /// Start the stub Hub in its default mode.
