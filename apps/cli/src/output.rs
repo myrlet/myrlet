@@ -7,12 +7,13 @@ use std::io::{self, Write};
 use myrlet_protocol::{GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressSummary};
 use serde::Serialize;
 
+mod setup;
 mod tasks;
 mod workers;
 
+pub use self::setup::{capability_added, capability_list, capability_removed, policy, stats};
 pub use self::workers::{
-    approved, capability_added, capability_list, capability_removed, enrollment, policy, revoked,
-    rotate, stats, worker_detail, worker_list, worker_updated,
+    approved, enrollment, revoked, rotate, worker_detail, worker_list, worker_updated,
 };
 pub use tasks::{
     bundle_import, task_activity, task_eligibility, task_list, task_read, task_record, task_tree,

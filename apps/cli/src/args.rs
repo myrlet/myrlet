@@ -1,7 +1,7 @@
 //! Hand-written argument parser (no external parser crate).
 //!
-//! Shared scanning primitives live here; each command domain (`tasks`, `workers`,
-//! `setup`) parses its own flags so the grammar stays next to the behavior it selects.
+//! Shared scanning primitives live here; each command domain (`tasks`, `workers`, `setup`,
+//! `local`) parses its own flags so the grammar stays next to the behavior it selects.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +11,7 @@ use myrlet_protocol::{
 
 use crate::CliError;
 
+mod local;
 mod setup;
 mod tasks;
 mod workers;
@@ -320,9 +321,9 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
         Some("stats") => setup::parse_stats(scanner),
         Some("policy") => setup::parse_policy(scanner),
         Some("events") => setup::parse_events(scanner),
-        Some("result") => setup::parse_result(scanner),
-        Some("progress") => setup::parse_progress(scanner),
-        Some("done") => setup::parse_done(scanner),
+        Some("result") => local::parse_result(scanner),
+        Some("progress") => local::parse_progress(scanner),
+        Some("done") => local::parse_done(scanner),
         Some(other) => Err(CliError::Usage(format!("unknown command {other:?}"))),
         None => Err(CliError::Usage("missing command".to_string())),
     }
@@ -333,6 +334,15 @@ pub fn parse_executor_kind(raw: &str) -> Result<ExecutorKind, CliError> {
     ExecutorKind::parse(raw).ok_or_else(|| {
         CliError::Usage(format!(
             "--preferred-executor-kind must be claude, codex, pi, or process, got {raw:?}"
+        ))
+    })
+}
+
+/// Parse a permission tier for `--permission-tier`.
+pub fn parse_permission_tier(raw: &str) -> Result<PermissionTier, CliError> {
+    PermissionTier::parse(raw).ok_or_else(|| {
+        CliError::Usage(format!(
+            "--permission-tier must be worker or owner, got {raw:?}"
         ))
     })
 }

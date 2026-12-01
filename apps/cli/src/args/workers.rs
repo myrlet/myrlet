@@ -1,6 +1,6 @@
 //! Parser for `workers` administration subcommands.
 
-use super::{usage, Command, RawArgs, Scanner};
+use super::{parse_permission_tier, usage, Command, RawArgs, Scanner};
 use crate::CliError;
 
 pub(super) fn parse(scanner: &mut Scanner) -> Result<Command, CliError> {
@@ -59,7 +59,7 @@ fn parse_update(scanner: &mut Scanner) -> Result<Command, CliError> {
     let id = raw.positional("workers update <id>")?;
     let permission_tier = raw
         .single("--permission-tier")
-        .map(|tier| crate::commands::parse_permission_tier(&tier))
+        .map(|tier| parse_permission_tier(&tier))
         .transpose()?;
     let name = raw.single("--name");
     let roles = raw.present("--role").then(|| raw.list("--role"));
