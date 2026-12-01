@@ -49,8 +49,27 @@ pub fn create_enrollment_code(
     })
 }
 
-/// Redeem a pairing code in one step: bind a Worker and hand back its only plaintext credential.
+/// Delete expired or already-consumed pairing codes older than `retention_ms`.
 ///
+/// A one-time code is useless once redeemed or expired, so it never needs to outlive that
+/// moment; the small retention keeps a recently redeemed code inspectable for debugging.
+/// Returns how many rows were removed.
+pub fn prune_enrollment_codes(
+    conn: &Connection,
+    now_ms: i64,
+    retention_ms: i64,
+) -> Result<usize, StoreError> {
+    let cutoff = now_ms.saturating_sub(retention_ms);
+    let removed = conn.execute(
+        "DELETE FROM enrollment_codes \
+         WHERE (expires_at_ms < ?1) \
+            OR (consumed_at_ms IS NOT NULL AND consumed_at_ms < ?1)",
+        params![cutoff],
+    )?;
+    Ok(removed)
+}
+
+/// Redeem a pairing code in one step: bind a Worker and hand back its only plaintext credential.
 /// A fresh pairing (or a re-pair after revocation) starts a new approval decision, resets
 /// the permission tier to `worker`, clears the stored attributes and the latest inventory.
 pub fn redeem_pairing_code(

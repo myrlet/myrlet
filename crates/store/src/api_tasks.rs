@@ -15,6 +15,14 @@ use crate::{
     CancellationOutcome, HubStore, StoreError, TaskMutation,
 };
 
+/// Rows deleted by one [`HubStore::prune_retained`] sweep.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RetentionSweep {
+    pub events: usize,
+    pub pairing_codes: usize,
+    pub idempotency_keys: usize,
+}
+
 impl HubStore {
     pub async fn latest_seq(&self) -> Result<u64, StoreError> {
         self.db.call(|conn| events::latest_seq(conn)).await
@@ -28,6 +36,33 @@ impl HubStore {
     ) -> Result<Vec<HubEventEnvelope>, StoreError> {
         self.db
             .call(move |conn| events::list_events_after(conn, after_seq, limit, retention_window))
+            .await
+    }
+
+    /// Trim the event log and expired bookkeeping rows; returns the per-table counts.
+    pub async fn prune_retained(
+        &self,
+        event_window: usize,
+        pairing_retention_ms: i64,
+        idempotency_retention_ms: i64,
+        now_ms: i64,
+    ) -> Result<RetentionSweep, StoreError> {
+        self.db
+            .call(move |conn| {
+                let events = events::prune_events(conn, event_window)?;
+                let pairing_codes =
+                    crate::enrollment::prune_enrollment_codes(conn, now_ms, pairing_retention_ms)?;
+                let idempotency_keys = crate::idempotency::prune_idempotency_keys(
+                    conn,
+                    now_ms,
+                    idempotency_retention_ms,
+                )?;
+                Ok(RetentionSweep {
+                    events,
+                    pairing_codes,
+                    idempotency_keys,
+                })
+            })
             .await
     }
 

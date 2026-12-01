@@ -31,6 +31,7 @@ pub mod task_row;
 pub mod tasks;
 pub mod workers;
 
+pub use api_tasks::RetentionSweep;
 pub use enrollment::AuthenticatedWorker;
 pub use error::StoreError;
 pub use myrlet_protocol::WORKER_PROTOCOL_VERSION;
