@@ -6,10 +6,11 @@
 //! kind from the Task's preference and this Worker's configured kinds, so the Worker leaves
 //! `executorKind` to the Hub and adopts the kind in the committed reply.
 //!
-//! Claim attempt state lives in [`super::session_coordinator`]. A claim transitions to
-//! `Attempting` only after a connection token is captured, in the same synchronous step that
-//! returns the attempt; the caller must then drive the reporter request immediately.
+//! Claim attempt state lives in [`super::session_coordinator`]. A claim becomes `Attempting`
+//! at the first poll of the reporter request — never at selection — and only when no token
+//! is missing and drain has not won that race; until then it stays droppable.
 
+use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -24,6 +25,11 @@ use super::activity::ActivityTracker;
 use super::blocking;
 use super::session_coordinator::PendingClaim;
 use super::{RuntimeCore, RuntimeError};
+
+/// How a claim request ended before it was ever driven: drain dropped the never-polled claim.
+enum ClaimDropped {
+    Drain,
+}
 
 impl RuntimeCore {
     pub(super) async fn handle_wakeup(&self, wakeup: HubWakeupPayload) -> Result<(), RuntimeError> {
@@ -60,23 +66,41 @@ impl RuntimeCore {
     /// Only the WSS session drives claims. Until the Hub gives a definite answer, keep the
     /// original Task and Slot and retry with the current connection token.
     ///
-    /// The decision is made inside [`SessionCoordinator::begin_attempt`], which captures the
-    /// connection token **before** marking the claim `Attempting`, all in one synchronous
-    /// step. The reporter request is polled immediately after, with no await in between, so
-    /// the claim can never be marked attempted without an actual request having started:
+    /// [`SessionCoordinator::begin_attempt`] only *selects* the attempt and captures the
+    /// connection token; it commits nothing. The claim becomes `Attempting` at the first poll
+    /// of the reporter request, under the same lock that sets drain. If drain won that race,
+    /// the first poll drops the claim and the reporter future is never polled at all:
     ///
     /// - A claim that was already attempted (outcome unknown) is always replayed — it may
     ///   have committed, so abandoning it would leak a delivery.
-    /// - A never-attempted claim is dropped once drain has begun, without touching the Hub.
+    /// - A never-attempted claim is dropped when drain is observed before its first poll,
+    ///   without touching the Hub.
     /// - If no connection token exists, the claim stays unsent, so drain can still drop it.
     pub(super) async fn retry_pending_claim(&self) -> Result<(), RuntimeError> {
-        // Decide and capture the token synchronously; the first poll of the reporter request
-        // is the very next thing that happens.
+        // Select the attempt synchronously; whether it is actually sent is decided by the
+        // first poll below.
         let Some(attempt) = self.session.begin_attempt() else {
             return Ok(());
         };
-        let request = attempt.request;
-        let response = self.reporter.claim(&attempt.connection_id, &request).await;
+        let request = &attempt.request;
+        let mut claim = std::pin::pin!(self.reporter.claim(&attempt.connection_id, request));
+        let mut first_poll = true;
+        let response = std::future::poll_fn(|context| {
+            // The first poll is the commit point: it either marks the claim `Attempting` or
+            // drops it because drain began in between. A claim dropped here is never polled.
+            if first_poll {
+                first_poll = false;
+                if !attempt.first_poll() {
+                    return std::task::Poll::Ready(Err(ClaimDropped::Drain));
+                }
+            }
+            claim.as_mut().poll(context).map(Ok)
+        })
+        .await;
+        let response = match response {
+            Ok(response) => response,
+            Err(ClaimDropped::Drain) => return Ok(()),
+        };
         match response {
             Ok(Some(response)) => self.admit_claim(response, attempt.adapter).await,
             Ok(None) => {

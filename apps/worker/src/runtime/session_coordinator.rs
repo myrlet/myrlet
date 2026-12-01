@@ -7,8 +7,10 @@
 //!
 //! Claim attempt states:
 //!
-//! - `Unsent`: no request has ever polled the Hub. Drain may drop it: nothing was committed.
-//! - `Attempting`: a request is being driven right now. Its outcome is not yet known.
+//! - `Unsent`: no request has ever been polled. Selecting a claim does not change this, so
+//!   drain may still drop it: starting an async claim call commits nothing.
+//! - `Attempting`: the reporter's request was actually polled on its first `Pending`, so a
+//!   request is being driven right now. Its outcome is not yet known.
 //! - `OutcomeUnknown`: at least one request was driven and its answer was ambiguous (transport
 //!   failure, timeout, or a superseded token). It may have committed, so it is always
 //!   replayed, including after drain.
@@ -50,12 +52,48 @@ impl PendingClaim {
     }
 }
 
-/// One claim admitted to an attempt: the token was captured **before** the claim left
-/// `Unsent`, in the same synchronous boundary that returns it to the caller.
+/// One claim selected for an attempt: the token was captured before anything was sent.
+///
+/// Selection alone sends no request and does not change the claim's state. The caller must
+/// call [`ClaimAttempt::first_poll`] from the first `Poll` of the reporter request, which is
+/// the only point where the claim becomes `Attempting`.
 pub(super) struct ClaimAttempt {
     pub(super) request: ClaimTaskRequest,
     pub(super) adapter: Arc<dyn ExecutorAdapter>,
     pub(super) connection_id: String,
+    state: Arc<Mutex<SessionState>>,
+}
+
+impl ClaimAttempt {
+    /// Record that the reporter request was polled for the first time, and decide whether that
+    /// request may proceed.
+    ///
+    /// Returns `false` when drain began after selection but before this first `Poll`: the
+    /// never-polled claim is dropped under the same lock that set `draining`, so the caller
+    /// must not poll the reporter future at all. Exactly one of the two — a first poll or
+    /// `begin_drain` — observes the claim as `Unsent`, so the outcome is deterministic.
+    pub(super) fn first_poll(&self) -> bool {
+        let mut inner = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let draining = inner.draining;
+        let Some(claim) = inner.pending_claim.as_mut() else {
+            // A resolved claim has left `pending_claim`; there is nothing to send.
+            return true;
+        };
+        if claim.state != ClaimState::Unsent {
+            // Already being driven (`Attempting`) or replayed (`OutcomeUnknown`); never
+            // downgraded, and drain never discards it.
+            return true;
+        }
+        if draining {
+            // Drain happened between selection and this first `Poll`: no request was sent,
+            // so drop the claim instead of leaving it droppable.
+            inner.pending_claim = None;
+            false
+        } else {
+            claim.state = ClaimState::Attempting;
+            true
+        }
+    }
 }
 
 #[derive(Default)]
@@ -68,7 +106,7 @@ struct SessionState {
 /// The Worker's current session and claim coordination state.
 #[derive(Default)]
 pub(crate) struct SessionCoordinator {
-    inner: Mutex<SessionState>,
+    inner: Arc<Mutex<SessionState>>,
 }
 
 impl SessionCoordinator {
@@ -140,13 +178,14 @@ impl SessionCoordinator {
         inner.pending_claim = Some(claim);
     }
 
-    /// Decide and start one attempt.
+    /// Decide and select one attempt.
     ///
-    /// Returns `None` when there is no claim, when drain began before any attempt (the claim
-    /// is dropped here), or when no connection token exists (the claim stays `Unsent`, so it
-    /// is still droppable). When `Some` is returned the claim is already `Attempting` and its
-    /// token was captured **before** that transition; the caller must drive the reporter
-    /// future immediately, with no await point in between.
+    /// Returns `None` when there is no claim, when drain began before any request was polled
+    /// (the claim is dropped here), or when no connection token exists (the claim stays
+    /// `Unsent`, so it is still droppable). When `Some` is returned the token is captured but
+    /// the claim is still `Unsent`: the caller must poll the reporter request, and call
+    /// [`ClaimAttempt::first_poll`] from that first `Poll`, which is what makes the decision
+    /// final.
     pub(super) fn begin_attempt(&self) -> Option<ClaimAttempt> {
         let mut inner = self.lock();
         // Drain only discards a claim whose request never began.
@@ -161,12 +200,12 @@ impl SessionCoordinator {
         }
         // A missing token must never advance the claim's state.
         let connection_id = inner.connection.clone()?;
-        let claim = inner.pending_claim.as_mut()?;
-        claim.state = ClaimState::Attempting;
+        let claim = inner.pending_claim.as_ref()?;
         Some(ClaimAttempt {
             request: claim.request.clone(),
             adapter: Arc::clone(&claim.adapter),
             connection_id,
+            state: Arc::clone(&self.inner),
         })
     }
 
@@ -225,8 +264,62 @@ mod tests {
         );
     }
 
-    /// With a captured token the transition to attempted happens in the same synchronous
-    /// step, and an ambiguous answer keeps the claim replayable after drain.
+    /// A claim installed and selected (with a token) but not yet polled stays `Unsent`, and
+    /// drain between selection and the first poll drops it: the async call existing proves
+    /// nothing about whether a request was ever sent.
+    #[test]
+    fn drain_between_selection_and_first_poll_drops_the_never_polled_claim() {
+        let coordinator = SessionCoordinator::default();
+        coordinator.set_connection("conn_race".to_owned());
+        coordinator.install(claim("task_race"));
+
+        let attempt = coordinator
+            .begin_attempt()
+            .expect("a token and a claim select an attempt");
+        assert_eq!(
+            coordinator.pending_claim_sent(),
+            Some(false),
+            "selection alone must not mark the claim attempted"
+        );
+
+        // Drain wins the race before the reporter request is polled.
+        assert!(coordinator.begin_drain());
+        assert!(
+            !attempt.first_poll(),
+            "the first poll must refuse to drive a claim drain already owns"
+        );
+        assert_eq!(
+            coordinator.pending_claim_sent(),
+            None,
+            "a never-polled claim is dropped, not replayed"
+        );
+        assert!(coordinator.begin_attempt().is_none());
+    }
+
+    /// The opposite order is deterministic too: when the first poll wins, the claim is
+    /// `Attempting` and a later drain never discards it.
+    #[test]
+    fn a_first_poll_before_drain_wins_the_claim_for_replay() {
+        let coordinator = SessionCoordinator::default();
+        coordinator.set_connection("conn_race".to_owned());
+        coordinator.install(claim("task_poll_first"));
+
+        let attempt = coordinator
+            .begin_attempt()
+            .expect("a token and a claim select an attempt");
+        assert!(attempt.first_poll());
+        assert_eq!(coordinator.pending_claim_sent(), Some(true));
+
+        assert!(coordinator.begin_drain());
+        assert_eq!(
+            coordinator.pending_claim_sent(),
+            Some(true),
+            "drain never discards a claim whose request was actually polled"
+        );
+    }
+
+    /// With a captured token the transition to attempted happens at the first poll, and an
+    /// ambiguous answer keeps the claim replayable after drain.
     #[test]
     fn an_attempted_unknown_claim_survives_drain_and_replays() {
         let coordinator = SessionCoordinator::default();
@@ -237,6 +330,7 @@ mod tests {
             .begin_attempt()
             .expect("a token and a claim admit an attempt");
         assert_eq!(attempt.connection_id, "conn_a");
+        assert!(attempt.first_poll());
         assert_eq!(coordinator.pending_claim_sent(), Some(true));
 
         coordinator.mark_outcome_unknown();
