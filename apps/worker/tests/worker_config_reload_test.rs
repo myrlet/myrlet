@@ -8,7 +8,10 @@ mod support;
 
 use std::time::Duration;
 
+use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::TaskId;
+use myrlet_worker::TaskStore;
 use myrlet_worker_daemon::credentials::save_credentials;
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
@@ -24,6 +27,17 @@ fn temp_home() -> (tempfile::TempDir, MyrletHome) {
 
 fn write_config(home: &MyrletHome, yaml: &str) {
     write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
+}
+
+async fn eventually(mut probe: impl FnMut() -> bool, limit: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + limit;
+    while tokio::time::Instant::now() < deadline {
+        if probe() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    probe()
 }
 
 /// Read frames until one of `kind` arrives, skipping heartbeats.
@@ -240,6 +254,79 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
         !new_runs.exists(),
         "a delayed claim must not be re-dispatched through the reloaded adapter"
     );
+
+    shutdown.send(true).unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+/// The claim was selected while `process` was the default Executor. The Hub commits it as
+/// `codex`, and a reload reorders the Executors so `codex` becomes the new default before the
+/// held response arrives. Admission must start the `codex` adapter captured with the claim,
+/// never the `process` adapter that was the default when the claim was sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_selected_before_a_default_reorder_admits_the_snapshotted_adapter() {
+    let mut hub = support::start_with_held_codex_claim().await;
+    let (directory, home) = temp_home();
+    let process_marker = directory.path().join("process-ran");
+    let codex_marker = directory.path().join("codex-ran");
+    let fake_codex = directory.path().join("codex");
+    std::fs::write(
+        &fake_codex,
+        format!(
+            "#!/bin/sh\n: > '{}'\nexec sleep 5\n",
+            codex_marker.display()
+        ),
+    )
+    .expect("write fake codex");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake_codex, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+    }
+    let process_block = format!(
+        "  - kind: process\n    path: /bin/sh\n    args: [\"-c\", \": > '{}'; sleep 5\"]\n",
+        process_marker.display()
+    );
+    let codex_block = format!("  - kind: codex\n    path: {}\n", fake_codex.display());
+    let hub_url = hub.url.clone();
+    let config_yaml = move |first: &str, second: &str| {
+        format!("hub: {hub_url}\nslots: 1\nexecutors:\n{first}{second}")
+    };
+    write_config(&home, &config_yaml(&process_block, &codex_block));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    hub.send_frame(support::wakeup_frame("task_snapshot"));
+    assert!(
+        matches!(hub.next_report().await, Report::Claim { task_id, .. } if task_id == "task_snapshot")
+    );
+
+    // Reorder while the committed response is still held: `codex` is now the default.
+    write_config(&home, &config_yaml(&codex_block, &process_block));
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    hub.release_claim();
+
+    assert!(
+        eventually(|| codex_marker.exists(), Duration::from_secs(5)).await,
+        "the codex adapter captured with the claim must start the Task"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !process_marker.exists(),
+        "the claim-time default adapter must not start the committed codex Task"
+    );
+    let record = TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .get(&TaskId::new("task_snapshot"))
+        .expect("registered Task");
+    assert_eq!(record.executor_kind, ExecutorKind::Codex);
 
     shutdown.send(true).unwrap();
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;

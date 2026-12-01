@@ -168,8 +168,9 @@ Before exiting, run: myrlet done {task}\n\
 ///
 /// Myrlet never inlines or reformats `input`, `expectedOutput`, or `externalReferences`.
 /// When any is present it lists only those present field names, in a fixed order, and
-/// points the Harness at `myrlet tasks show <task-id>` for the exact stored values. An
-/// empty Task context adds nothing, so the prompt is unchanged for a definition without it.
+/// points the Harness at `myrlet --json tasks show <task-id>` for the exact stored values.
+/// An empty Task context adds nothing, so the prompt is unchanged for a definition without
+/// it.
 fn structured_context(req: &SubmitRequest) -> String {
     let mut present = Vec::new();
     if req.task.input.is_some() {
@@ -187,8 +188,7 @@ fn structured_context(req: &SubmitRequest) -> String {
     format!(
         "\n\
 This Task also carries structured context: {fields}.\n\
-Fetch the complete, authoritative fields with:\n\
-  myrlet tasks show {task}\n",
+Fetch the complete, authoritative fields with:\n  myrlet --json tasks show {task}\n",
         fields = present.join(", "),
         task = req.task_id,
     )

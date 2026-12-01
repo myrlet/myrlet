@@ -48,10 +48,10 @@ A Task may carry structured context beyond its prompt: `input`, `expectedOutput`
 ```text
 This Task also carries structured context: input, expectedOutput, externalReferences.
 Fetch the complete, authoritative fields with:
-  myrlet tasks show <task-id>
+  myrlet --json tasks show <task-id>
 ```
 
-Only the field names that are actually present are listed, in the fixed order `input`, `expectedOutput`, `externalReferences`. The `myrlet tasks show <task-id>` command prints the full Task record, so the Harness reads the exact stored values with no size or escaping loss. The prompt's own text (its Progress instructions and the original `prompt`) is otherwise unchanged, and Activity `seq 0` records exactly what the Harness received, byte for byte.
+Only the field names that are actually present are listed, in the fixed order `input`, `expectedOutput`, `externalReferences`. The `myrlet --json tasks show <task-id>` command prints the full Task record, so the Harness reads the exact stored values with no size or escaping loss. The prompt's own text (its Progress instructions and the original `prompt`) is otherwise unchanged, and Activity `seq 0` records exactly what the Harness received, byte for byte.
 
 ## Progress and Result Files
 
