@@ -9,7 +9,7 @@ crates/protocol (myrlet-protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & pa
    ▲
    ├── crates/store  (myrlet-store: Hub SQLite persistence & append-only event log)
    ├── crates/worker (myrlet-worker: Worker per-Task local records, Progress watch, thin Harness adapters, Activity/run parsers)
-   └── crates/client (myrlet-client: transport-neutral native + WASM HTTP/SSE Client SDK)
+   └── crates/client (myrlet-client: transport-neutral HTTP/SSE operation layer + native reqwest/Tokio transport)
          ▲
          └── apps/
              ├── apps/hub    (pkg: myrlet-hub,           bin: hub)
@@ -18,6 +18,7 @@ crates/protocol (myrlet-protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & pa
 ```
 
 - No library crate depends on an app crate. `apps/cli` and `crates/client` MUST NOT depend on any GUI framework.
+- `myrlet-protocol` also hosts native-only protocol helpers (filesystem and path-safety checks) that are not usable on a browser target. Because V1 is native-only, that does not constrain the shipped crates; a browser target would be a future contract change.
 - `apps/web` (React/TypeScript/Vite) builds to `apps/web/dist`, which the `hub` build script embeds into the `hub` binary at compile time (no runtime filesystem dependency). The same-origin Web UI is **enabled by default**; disable it with `uiEnabled: false` in `hub/hub.yaml` (see [Configuration](configuration.md#hubyaml)). A build without `apps/web/dist` still compiles and serves API-only (UI paths return the JSON `404 NotFound`).
 - Binary names (`hub`, `worker`, `myrlet`) map 1:1 to the [`Dockerfile`](../../Dockerfile) build targets, so a release never ships a container whose entrypoint disagrees with its package.
 - Three images are published from those targets: `ghcr.io/myrlet/hub` (Hub plus the built-in Web UI), `ghcr.io/myrlet/worker` (Worker only), and `ghcr.io/myrlet/myrlet` (all-in-one local/homelab image with Hub + built-in Web UI + auto-paired local Worker).
@@ -35,7 +36,7 @@ V1 (`0.1.0`) ships **three pure-Rust binaries** (`hub`, `worker`, `myrlet`), the
 | Surface | Binary / Crate | V1 Scope and authorization |
 | --- | --- | --- |
 | **CLI** | `myrlet` (`apps/cli`) | Supports all three tiers. A `worker`-tier Worker credential is limited to its claimed Task and direct related-Task summaries plus execution-local commands. An `owner`-tier Worker credential adds global Task reads and Task coordination subject to Task ownership, plus Worker/Agent observability. The Admin token adds Worker and system administration. The CLI does not grant or infer authority; Hub checks every operation. |
-| **Shared Client SDK** | `myrlet-client` (`crates/client`) | One `Client` over `native` (`reqwest`/Tokio) and `wasm` (`fetch`) transports using canonical `myrlet-protocol` DTOs. A programmatic client may authenticate with a `worker`, `owner`, or `admin` credential; the Hub enforces authorization per route. |
+| **Shared Client SDK** | `myrlet-client` (`crates/client`) | One `Client` over a pluggable `Transport`, using canonical `myrlet-protocol` DTOs. A programmatic client may authenticate with a `worker`, `owner`, or `admin` credential; the Hub enforces authorization per route. V1 ships only the native `reqwest`/Tokio transport for native targets; there is no browser transport and `wasm32-unknown-unknown` is not a supported target. Worker-originated claim and report writes carry the live WSS connection token and belong to the Worker daemon, not the SDK. |
 | **Web UI** | `apps/web` → embedded in `hub` | React/TypeScript/Vite app compiled and embedded into the `hub` binary at build time and served same-origin: zero CORS, strict CSP, Admin credential in memory only. All Web UI access requires Admin. Scope: Hub connection, **List and read-only Board**, **Task Detail** (hierarchy, dependencies and blockers, claim, latest Progress, latest Result Markdown, the Activity timeline, the run record, Summary), and Worker/pairing management. |
 | **Agent Skill** | [skills/myrlet/SKILL.md](../../skills/myrlet/SKILL.md) | Concise CLI operating instructions for external Agents and Harnesses. The Agent uses its Worker's credential and inherits the Worker's `worker` or `owner` tier; there is no separate Agent credential. |
 

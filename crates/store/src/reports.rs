@@ -15,7 +15,14 @@ pub const EVENT_CANCEL_REPORTED: &str = "task.cancel_reported";
 
 /// Record the Harness cancellation answer for one Task the Worker claimed.
 ///
-/// Returns whether anything changed and the committed event, if any.
+/// Returns whether the requested state is durably stored (`recorded`) and the committed
+/// event when the stored state actually changed.
+///
+/// `recorded` is **acknowledgement**, not change: a repeated report for a state the Hub
+/// already stores is recorded (the Worker may clear its pending acknowledgement) but emits
+/// no duplicate event. Conflating the two would make a lost acknowledgement replay forever,
+/// because every replay would answer "not recorded" while the state is already present.
+/// This is never proof that the Harness process terminated.
 pub fn record_cancellation_report(
     conn: &mut Connection,
     worker_id: &WorkerId,
@@ -29,8 +36,9 @@ pub fn record_cancellation_report(
     if task.claimed_worker_id.as_ref() != Some(worker_id) {
         return Err(StoreError::Unauthorized);
     }
+    // The requested state is already durably present: acknowledge it without a new event.
     if task.cancel_state == Some(payload.state) {
-        return Ok((false, None));
+        return Ok((true, None));
     }
     tx.execute(
         "UPDATE tasks SET cancel_state = ?1, cancel_reason = COALESCE(?2, cancel_reason) \

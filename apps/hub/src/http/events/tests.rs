@@ -108,6 +108,46 @@ fn task_definition(title: &str) -> myrlet_protocol::TaskDefinition {
     }
 }
 
+/// A mutation that commits several events publishes all of them live, in the same order
+/// replay returns them from the same cursor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_multi_event_mutation_publishes_every_committed_event_like_replay() {
+    let (state, _) = test_state();
+    let cursor = state.store.latest_seq().await.unwrap();
+    // Subscribe before the mutation so the live path sees everything it commits.
+    let mut live = state.events_tx.subscribe();
+
+    let (_, events, _) = state
+        .store
+        .create_task("created-queued".into(), task_definition("multi"), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 2, "creation plus queueing commits two events");
+    state.publish_events(events);
+
+    let mut live_events = Vec::new();
+    for _ in 0..2 {
+        live_events.push(
+            tokio::time::timeout(Duration::from_secs(2), live.recv())
+                .await
+                .expect("the published event reaches the live subscriber")
+                .expect("broadcast stays open"),
+        );
+    }
+    let replay = state
+        .store
+        .list_events_after(cursor, 100, 10_000)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        live_events, replay,
+        "live delivery matches replay from the same cursor exactly"
+    );
+    let kinds: Vec<&str> = replay.iter().map(|event| event.kind.as_str()).collect();
+    assert_eq!(kinds, ["task.created", "task.queued"]);
+}
+
 /// The safety tick must end a Worker stream whose authority changed with no trust event.
 ///
 /// The stream is established and proven live first; only then is the Worker demoted
@@ -132,21 +172,25 @@ async fn the_safety_tick_ends_a_stream_that_lost_authority_silently() {
     );
     tokio::pin!(stream);
 
-    // Prove the stream is operational: it delivers a live frame, so the pre-replay
+    // Prove the stream is operational: it delivers every committed event, so the pre-replay
     // check passed and it is not already dead.
     let (_, event, _) = state
         .store
         .create_task("live-key".into(), task_definition("live"), None, 2)
         .await
         .unwrap();
-    state.publish_event(event);
-    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
-        .await
-        .expect("an authorized stream delivers a committed event");
-    assert!(
-        matches!(first, Some(Ok(_))),
-        "the live event reaches the stream: {first:?}"
-    );
+    let committed = event.len();
+    assert!(committed > 0, "the mutation committed at least one event");
+    state.publish_events(event);
+    for _ in 0..committed {
+        let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .expect("an authorized stream delivers a committed event");
+        assert!(
+            matches!(first, Some(Ok(_))),
+            "the live event reaches the stream: {first:?}"
+        );
+    }
 
     // Demote at the store: no trust event is published, so only the tick can see it.
     state

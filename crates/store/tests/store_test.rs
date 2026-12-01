@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use myrlet_protocol::{
     ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest, CancelTaskRequest,
     ClaimTaskRequest, FinishReportRequest, FinishTaskRequest, PairWorkerRequest, PermissionTier,
-    ProgressReportRequest, ResultReportRequest, RunRecord, TaskBundleImportRequest, TaskDefinition,
-    TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus, TaskTreeDirection, UpdateTaskRequest,
-    Usage, WorkerId, WorkerInventory,
+    ProgressReportRequest, ResultReportRequest, RunRecord, TaskBundleImportRequest,
+    TaskCancelledPayload, TaskDefinition, TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus,
+    TaskTreeDirection, UpdateTaskRequest, Usage, WorkerId, WorkerInventory,
 };
 use myrlet_store::{HubStore, StoreError};
 
@@ -181,6 +181,181 @@ async fn submission_authorizes_ready_tasks_and_holds_blocked_ones() {
     assert_eq!(blocked.blocked_by.len(), 1);
     assert_eq!(blocked.blocked_by[0].task_id, first.id);
     assert_eq!(blocked.blocked_by[0].status, TaskStatus::Queued);
+}
+
+#[tokio::test]
+async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_order() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+
+    // Creation of a ready Task commits both `task.created` (seq 1) and `task.queued` (seq 2).
+    let (root, events, replay) = store
+        .create_task("multi".into(), definition("root"), None, T0)
+        .await
+        .unwrap();
+    assert!(!replay);
+    let kinds: Vec<&str> = events.iter().map(|event| event.kind.as_str()).collect();
+    assert_eq!(kinds, ["task.created", "task.queued"]);
+    let seqs: Vec<u64> = events.iter().map(|event| event.seq).collect();
+    assert_eq!(
+        seqs[1],
+        seqs[0] + 1,
+        "events arrive in durable sequence order, none overwritten"
+    );
+
+    // A dependency completed by `/finish` promotes it and returns its `task.queued` event
+    // after the `task.finished` one, so the live stream sees the promoted Task too.
+    let prerequisite = submit(&store, "prereq", child("prereq", &root.id)).await;
+    let dispatched = store
+        .claim_task(worker(), claim(&prerequisite.id), T0)
+        .await
+        .unwrap()
+        .0
+        .task;
+    assert_eq!(dispatched.status, TaskStatus::Dispatched);
+    let mut dependent_definition = child("dependent", &root.id);
+    dependent_definition.dependencies = vec![prerequisite.id.clone()];
+    let dependent = submit(&store, "dependent", dependent_definition).await;
+    assert_eq!(dependent.status, TaskStatus::Held);
+
+    let (_, finish_events) = store
+        .record_finish(worker(), dispatched.id.clone(), finish(), T0)
+        .await
+        .unwrap();
+    let finish_kinds: Vec<&str> = finish_events
+        .iter()
+        .map(|event| event.kind.as_str())
+        .collect();
+    assert_eq!(finish_kinds, ["task.finished", "task.queued"]);
+    assert!(
+        finish_events[1].seq > finish_events[0].seq,
+        "the promotion event follows the finish event in durable order"
+    );
+    assert_eq!(
+        finish_events[1].payload["taskId"].as_str(),
+        Some(dependent.id.as_str()),
+        "the promoted dependent's queued event is published"
+    );
+
+    // An idempotent replay publishes nothing: the transaction wrote no new events.
+    let (_, replay_events, replay) = store
+        .create_task("multi".into(), definition("root"), None, T0)
+        .await
+        .unwrap();
+    assert!(replay);
+    assert!(replay_events.is_empty());
+}
+
+#[tokio::test]
+async fn a_duplicate_cancellation_report_is_recorded_without_a_second_event() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("cancel-report"), "cancel-report").await;
+    store
+        .cancel_task(
+            "cancel-op".into(),
+            record.id.clone(),
+            cancel_request(),
+            None,
+            T0,
+        )
+        .await
+        .unwrap();
+    let report = TaskCancelledPayload {
+        task_id: record.id.clone(),
+        state: myrlet_protocol::CancelState::Confirmed,
+        reason: Some("operator".into()),
+    };
+
+    let (recorded, event) = store
+        .record_cancellation_report(worker(), report.clone(), T0 + 1)
+        .await
+        .unwrap();
+    assert!(recorded, "the first report is recorded");
+    assert!(
+        event.is_some(),
+        "the first report changes state and emits an event"
+    );
+
+    // A lost-ACK replay of the same state is acknowledged but changes nothing.
+    let (recorded, event) = store
+        .record_cancellation_report(worker(), report, T0 + 2)
+        .await
+        .unwrap();
+    assert!(recorded, "an already-durable state is acknowledged");
+    assert!(
+        event.is_none(),
+        "a duplicate report emits no second state-change event"
+    );
+}
+
+#[tokio::test]
+async fn idempotency_is_scoped_to_the_effective_caller() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+
+    // Same caller, same key, same request replays the original Task.
+    let (first, _, replay) = store
+        .create_task("shared".into(), definition("one"), Some(worker()), T0)
+        .await
+        .unwrap();
+    assert!(!replay);
+    let (again, _, replay) = store
+        .create_task("shared".into(), definition("one"), Some(worker()), T0)
+        .await
+        .unwrap();
+    assert!(replay);
+    assert_eq!(again.id, first.id);
+
+    // A different Owner reusing the key must NOT receive the first caller's cached success:
+    // its own submission is a distinct, performed operation with a new Task.
+    let (other_task, _, replay) = store
+        .create_task("shared".into(), definition("one"), Some(other()), T0)
+        .await
+        .unwrap();
+    assert!(!replay, "another caller's key reuse is not a replay");
+    assert_ne!(other_task.id, first.id);
+    assert_eq!(other_task.owner_worker_id, Some(other()));
+
+    // The Admin principal is a distinct caller from every Worker too.
+    let (admin_task, _, replay) = store
+        .create_task("shared".into(), definition("one"), None, T0)
+        .await
+        .unwrap();
+    assert!(!replay);
+    assert_ne!(admin_task.id, first.id);
+    assert_eq!(admin_task.owner_worker_id, None);
+}
+
+#[tokio::test]
+async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let task = submit(&store, "take-scope", definition("take-scope")).await;
+
+    // Worker A takes ownership under a key; replaying it returns the same result.
+    let (taken, _, replay) = store
+        .take_ownership("take-key".into(), task.id.clone(), Some(worker()), T0)
+        .await
+        .unwrap();
+    assert!(!replay);
+    assert_eq!(taken.owner_worker_id, Some(worker()));
+    let (replayed, _, replay) = store
+        .take_ownership("take-key".into(), task.id.clone(), Some(worker()), T0)
+        .await
+        .unwrap();
+    assert!(replay);
+    assert_eq!(replayed.owner_worker_id, Some(worker()));
+
+    // Worker B reusing the same key actually performs its own (unconditional) takeover
+    // instead of being handed Worker A's cached response.
+    let (b_takeover, events, replay) = store
+        .take_ownership("take-key".into(), task.id.clone(), Some(other()), T0 + 1)
+        .await
+        .unwrap();
+    assert!(!replay, "a different caller performs its own takeover");
+    assert_eq!(b_takeover.owner_worker_id, Some(other()));
+    assert_eq!(events.len(), 1, "its own takeover emits its own event");
 }
 
 #[tokio::test]
@@ -675,7 +850,7 @@ async fn submission_is_idempotent_and_conflicting_reuse_is_refused() {
         .create_task("same-key".into(), definition("one"), None, T0)
         .await
         .unwrap();
-    assert!(replay && event.is_none());
+    assert!(replay && event.is_empty());
     assert_eq!(replayed.id, first.id);
     let conflict = store
         .create_task("same-key".into(), definition("two"), None, T0)
@@ -1408,7 +1583,7 @@ async fn takeover_is_unconditional_and_emits_owner_changed() {
         .await
         .unwrap();
     assert_eq!(record.owner_worker_id, Some(other()));
-    let event = event.unwrap();
+    let event = event.into_iter().next().expect("one owner_changed event");
     assert_eq!(event.kind, "task.owner_changed");
     let payload: TaskOwnerChangedPayload = serde_json::from_value(event.payload).unwrap();
     assert_eq!(payload.task_id, task.id);
@@ -1421,7 +1596,8 @@ async fn takeover_is_unconditional_and_emits_owner_changed() {
         .take_ownership("takeover-2".into(), task.id.clone(), Some(worker()), T0 + 1)
         .await
         .unwrap();
-    let payload: TaskOwnerChangedPayload = serde_json::from_value(event.unwrap().payload).unwrap();
+    let payload: TaskOwnerChangedPayload =
+        serde_json::from_value(event.into_iter().next().unwrap().payload).unwrap();
     assert_eq!(payload.previous_owner_worker_id, Some(other()));
     assert_eq!(payload.owner_worker_id, Some(worker()));
 }

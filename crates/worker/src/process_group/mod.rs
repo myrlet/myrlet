@@ -233,6 +233,27 @@ async fn reap_leader(child: &mut Child, budget: Duration) -> bool {
 }
 
 /// Whether any process still belongs to the process group led by `pgid`.
+///
+/// Used after a leader exit to tell "the whole original group is gone" from "descendants in
+/// the original group are still alive". Once the leader is reaped the PGID can, in
+/// principle, be recycled by an unrelated group; a false "alive" then only retains the Slot
+/// longer, while a false "gone" cannot happen while any original descendant still holds the
+/// group ID. This probe never signals.
+pub fn group_alive(pgid: Option<u32>) -> bool {
+    #[cfg(unix)]
+    {
+        pgid.and_then(|id| i32::try_from(id).ok())
+            .is_some_and(|id| id > 0 && group_exists(id))
+    }
+    #[cfg(not(unix))]
+    {
+        // No portable process-group identity exists outside Unix.
+        let _ = pgid;
+        false
+    }
+}
+
+/// Whether any process still belongs to the process group led by `pgid`.
 #[cfg(unix)]
 fn group_exists(pgid: i32) -> bool {
     if pgid <= 0 {

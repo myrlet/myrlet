@@ -14,16 +14,14 @@ use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use myrlet_protocol::{ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId};
+use myrlet_protocol::{ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId, TaskId};
 use myrlet_worker::activity::tail::ActivityCheckpoint;
 use myrlet_worker::ActivityTailer;
-use myrlet_worker::{
-    build_startup_prompt, ExecutorAdapter, HarnessKind, LocalTaskRecord, SubmitRequest,
-};
+use myrlet_worker::{build_startup_prompt, HarnessKind, LocalTaskRecord, SubmitRequest};
 
 use super::activity::ActivityTracker;
 use super::blocking;
-use super::session_coordinator::PendingClaim;
+use super::session_coordinator::{AdapterSnapshot, PendingClaim};
 use super::{RuntimeCore, RuntimeError};
 
 /// How a claim request ended before it was ever driven: drain dropped the never-polled claim.
@@ -49,7 +47,7 @@ impl RuntimeCore {
         if self.store.get(&wakeup.task_id).is_some() {
             return Ok(());
         }
-        let Some((slot_id, adapter)) = self.select_slot() else {
+        let Some((slot_id, adapters)) = self.select_slot() else {
             return Ok(());
         };
         self.session.install(PendingClaim::new(
@@ -58,7 +56,7 @@ impl RuntimeCore {
                 slot_id,
                 executor_kind: None,
             },
-            adapter,
+            adapters,
         ));
         self.retry_pending_claim().await
     }
@@ -128,7 +126,7 @@ impl RuntimeCore {
     /// Durably register the committed Task, then submit exactly once.
     async fn admit_claim(&self, response: ClaimTaskResponse) {
         let task = response.task;
-        let Some((pending_request, pending_adapter)) = self.session.pending_admission() else {
+        let Some((pending_request, adapters)) = self.session.pending_admission() else {
             tracing::warn!(task = %task.id, "committed claim has no pending admission");
             return;
         };
@@ -146,27 +144,15 @@ impl RuntimeCore {
             return;
         };
         // The Hub resolves the Executor kind and writes it onto the committed Task, and the
-        // Worker must run that kind. The adapter pinned at claim time is only a reuse for
-        // the default kind; when the Hub resolved another reported kind, select it so the
-        // `executionRef`, the Activity kind, and the startup prompt all match the claim.
+        // Worker must run that kind. Resolve the adapter only from the snapshot captured when
+        // this claim was selected: a `worker.yaml` reload while the claim was in flight must
+        // never substitute a different kind's adapter.
         let Some(kind) = task.executor_kind else {
             tracing::warn!(task = %task.id, "committed claim resolved no executor kind");
             self.retry_committed_admission();
             return;
         };
-        let default_kind = self.state().config.resolve_kind(None);
-        let adapter = if default_kind == Some(kind) {
-            pending_adapter
-        } else {
-            match self.state().adapters.get(&kind).cloned() {
-                Some(adapter) => adapter,
-                None => {
-                    tracing::warn!(task = %task.id, kind = kind.as_str(), "no configured executor");
-                    self.retry_committed_admission();
-                    return;
-                }
-            }
-        };
+        let adapter = adapters.adapter(kind);
         let task_dir =
             match blocking::prepare_task_dir(Arc::clone(&self.store), task.id.clone()).await {
                 Ok(dir) => dir,
@@ -195,6 +181,26 @@ impl RuntimeCore {
         // Registration is durable, so replay is no longer needed: a later replayed claim reply
         // finds the local Task and cannot launch a second execution.
         self.session.take_pending();
+        let Some(adapter) = adapter else {
+            // The Hub committed this kind from the inventory reported with the claim, but the
+            // snapshot no longer offers it. Launching another kind would make the Task and
+            // Activity metadata lie, so this is a local start failure that converges through
+            // the ordinary Finish path.
+            tracing::warn!(
+                task = %task.id,
+                kind = kind.as_str(),
+                "committed executor kind is absent from the claim-time adapter snapshot"
+            );
+            self.record_start_failure(
+                &task.id,
+                format!(
+                    "executor kind {} was not advertised when the claim was sent",
+                    kind.as_str()
+                ),
+            )
+            .await;
+            return;
+        };
         // Pin the adapter that admits this Task, so a later `worker.yaml` reload keeps its
         // cancellation path even when the configuration changes.
         let entry = self.registry.entry(&task.id);
@@ -244,39 +250,40 @@ impl RuntimeCore {
             Err(error) => {
                 // Registration already happened, so the claim stands; this local start
                 // failure is reported as the end of handling through the ordinary Finish
-                // path, never as a fabricated success/failure verdict. The observation is
-                // kept on the local record for diagnosis, and the Slot is released once the
-                // Finish is acknowledged.
+                // path, never as a fabricated success/failure verdict.
                 tracing::warn!(
                     task = %task.id,
                     kind = kind.as_str(),
                     %error,
                     "adapter submission failed after registration; converging handling"
                 );
-                let message = error.to_string();
-                match blocking::update_record(
-                    Arc::clone(&self.store),
-                    task.id.clone(),
-                    move |record| {
-                        record.submit_error = Some(message);
-                        record.finish_pending = true;
-                        record.group_observed_gone = true;
-                    },
-                )
-                .await
-                {
-                    Ok(_) => {}
-                    Err(store_error) => tracing::warn!(
-                        task = %task.id,
-                        %store_error,
-                        "start-failure observation was not saved"
-                    ),
-                }
-                // No Harness ever received the startup prompt, so nothing was executed to
-                // capture: drop the seeded Activity tracker instead of uploading `seq 0`.
-                entry.drop_activity();
+                self.record_start_failure(&task.id, error.to_string()).await;
             }
         }
+    }
+
+    /// Persist a post-registration start failure and drop any seeded Activity.
+    ///
+    /// The local observation is kept for diagnosis and the Task converges through the
+    /// ordinary Finish path. No Harness received the startup prompt, so nothing is uploaded
+    /// as Activity `seq 0`, and the Slot is released once observing the group gone or the
+    /// Finish acknowledgement lands.
+    async fn record_start_failure(&self, task_id: &TaskId, message: String) {
+        match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+            record.submit_error = Some(message);
+            record.finish_pending = true;
+            record.group_observed_gone = true;
+        })
+        .await
+        {
+            Ok(_) => {}
+            Err(store_error) => tracing::warn!(
+                task = %task_id,
+                %store_error,
+                "start-failure observation was not saved"
+            ),
+        }
+        self.registry.entry(task_id).drop_activity();
     }
 
     /// A Hub-committed claim is not locally admitted yet. Drop the live token so the session
@@ -286,9 +293,10 @@ impl RuntimeCore {
         self.reconnect.notify_one();
     }
 
-    /// The lowest free Slot and the adapter that would admit it, from one configuration
-    /// read and one store read. `None` means no Slot is free or no Executor is configured.
-    fn select_slot(&self) -> Option<(SlotId, Arc<dyn ExecutorAdapter>)> {
+    /// The lowest free Slot and the exact adapters advertised by the configuration that
+    /// selected it, from one configuration read and one store read. `None` means no Slot is
+    /// free or no Executor is configured.
+    fn select_slot(&self) -> Option<(SlotId, AdapterSnapshot)> {
         let state = self.state();
         let occupied = self.store.occupied_slots();
         let slot_id = state
@@ -296,8 +304,9 @@ impl RuntimeCore {
             .slot_ids()
             .into_iter()
             .find(|slot_id| !occupied.contains(slot_id))?;
-        let kind = state.config.resolve_kind(None)?;
-        let adapter = state.adapters.get(&kind).cloned()?;
-        Some((slot_id, adapter))
+        // A claim is only selected while an Executor is configured; the snapshot is the map
+        // `worker.hello` advertised for this configuration.
+        state.config.resolve_kind(None)?;
+        Some((slot_id, AdapterSnapshot::new(state.adapters.clone())))
     }
 }

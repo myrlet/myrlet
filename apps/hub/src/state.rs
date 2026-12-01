@@ -11,7 +11,7 @@ use myrlet_protocol::HubEventEnvelope;
 
 use crate::auth::AdminVerifier;
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS};
-use crate::wakeup::WakeupRotation;
+use crate::wakeup::{WakeupRotation, WakeupScanCursor};
 
 /// Capacity of the in-process Hub event broadcast channel.
 const EVENTS_CHANNEL_CAPACITY: usize = 1024;
@@ -52,6 +52,8 @@ pub struct HubState {
     pub config: HubConfig,
     /// In-memory rotation cursor for wakeup hints; never persisted.
     pub(crate) wakeup_rotation: Arc<WakeupRotation>,
+    /// In-memory page cursor of the bounded wakeup scan; never persisted.
+    pub(crate) wakeup_cursor: Arc<AsyncMutex<WakeupScanCursor>>,
 }
 
 impl HubState {
@@ -69,12 +71,22 @@ impl HubState {
             shutdown: watch::Sender::new(false),
             config,
             wakeup_rotation: Arc::new(WakeupRotation::default()),
+            wakeup_cursor: Arc::new(AsyncMutex::new(WakeupScanCursor::default())),
         }
     }
 
     /// Fan one committed event out to live subscribers; no receivers is not an error.
     pub fn publish_event(&self, event: Option<HubEventEnvelope>) {
         if let Some(event) = event {
+            let _ = self.events_tx.send(event);
+        }
+    }
+
+    /// Fan every event a committed transaction wrote out **after** it committed, in durable
+    /// sequence order. A live subscriber therefore observes exactly the committed event set
+    /// that replay from the same cursor returns.
+    pub fn publish_events(&self, events: impl IntoIterator<Item = HubEventEnvelope>) {
+        for event in events {
             let _ = self.events_tx.send(event);
         }
     }

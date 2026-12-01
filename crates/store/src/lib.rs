@@ -40,8 +40,13 @@ pub use myrlet_protocol::WORKER_PROTOCOL_VERSION;
 
 use blocking::BlockingSqlite;
 
-/// Task record, the event emitted when state changed, and whether this was an idempotent replay.
-pub type TaskMutation = (TaskRecord, Option<myrlet_protocol::HubEventEnvelope>, bool);
+/// Task record, every event the committed transaction wrote in durable sequence order
+/// (zero, one, or several — e.g. `task.created` followed by `task.queued`, or a `task.queued`
+/// promotion for each dependent), and whether this was an idempotent replay.
+///
+/// The Hub publishes exactly this list after the transaction commits, so a live SSE
+/// subscriber observes the same committed event set as replay from the same cursor.
+pub type TaskMutation = (TaskRecord, Vec<myrlet_protocol::HubEventEnvelope>, bool);
 
 /// Bundle response, its per-Task events, and the idempotent-replay flag.
 pub type BundleOutcome = (

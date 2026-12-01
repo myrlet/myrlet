@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::header::AUTHORIZATION;
@@ -39,6 +40,10 @@ pub const CONNECTION_ID: &str = "conn_stub";
 pub const SLOT_ID: &str = "slot-1";
 pub const TASK_ID: &str = "task_one";
 
+/// The Hub's fixed request-body bound echoed by the stub, so an oversized Activity upload is
+/// rejected with `413` exactly as the real Hub would reject it.
+pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+
 /// One HTTP write the Worker posted to the stub Hub.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Report {
@@ -54,7 +59,10 @@ pub enum Report {
     Result {
         task_id: String,
         connection_id: Option<String>,
+        observed_at_ms: i64,
         text: Option<String>,
+        /// The stub already held exactly this digest before the request.
+        duplicate: bool,
     },
     Activity {
         task_id: String,
@@ -62,6 +70,10 @@ pub enum Report {
         items: Vec<ActivityItem>,
         run: Option<RunRecord>,
         harness_summary: Option<String>,
+        /// Encoded request-body length, so a test can assert the upload stayed within bounds.
+        body_bytes: usize,
+        /// The stub accepted (stored) the batch; a rejected oversized request is `false`.
+        accepted: bool,
     },
     /// One `/v1/workers/claim` attempt, whether it won or lost.
     Claim {
@@ -101,6 +113,11 @@ struct HubState {
     executor_kind: myrlet_protocol::inventory::ExecutorKind,
     /// Return a server error for the first N Progress writes (a lost acknowledgement).
     progress_failures: Arc<AtomicUsize>,
+    /// Reject or ambiguously fail the Nth Activity request (1-based attempt index).
+    activity_fail_at: Option<(usize, StatusCode)>,
+    activity_attempts: Arc<AtomicUsize>,
+    /// The digest the stub currently stores as the Task's Result.
+    result_sha: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// A running stub Hub with channels for observing and driving one Worker.
@@ -274,6 +291,18 @@ pub async fn start_with_held_claim() -> StubHub {
     .await
 }
 
+/// Hold one claim response until the test releases it, resolving the committed Task as
+/// `codex`.
+pub async fn start_with_held_codex_claim() -> StubHub {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    launch(Options {
+        claim_gate: Some(gate),
+        executor_kind: Some(myrlet_protocol::inventory::ExecutorKind::Codex),
+        ..Options::default()
+    })
+    .await
+}
+
 /// Resolve claims as the `claude` Executor kind.
 pub async fn start_with_claude_executor() -> StubHub {
     launch(Options {
@@ -302,6 +331,26 @@ pub async fn start_with_progress_gate(gate: Arc<tokio::sync::Notify>) -> StubHub
     .await
 }
 
+/// Fail the `attempt`-th (1-based) Activity request with `status`. A `413` is rejected before
+/// storage; every other status is observed/accepted first, modelling a lost acknowledgement.
+pub async fn start_with_activity_failure(attempt: usize, status: StatusCode) -> StubHub {
+    launch(Options {
+        activity_fail_at: Some((attempt, status)),
+        ..Options::default()
+    })
+    .await
+}
+
+/// Start a stub Hub that already holds `text` as its Result, so an identical replay is a
+/// duplicate rather than a new value.
+pub async fn start_with_result_state(text: &str) -> StubHub {
+    launch(Options {
+        initial_result: Some(text.to_owned()),
+        ..Options::default()
+    })
+    .await
+}
+
 #[derive(Default)]
 struct Options {
     stale_first_connection: bool,
@@ -313,6 +362,9 @@ struct Options {
     finish_fails: bool,
     executor_kind: Option<myrlet_protocol::inventory::ExecutorKind>,
     progress_failures: usize,
+    activity_fail_at: Option<(usize, StatusCode)>,
+    /// A Result the stub already holds, so a replay is answered as a duplicate.
+    initial_result: Option<String>,
 }
 
 async fn launch(options: Options) -> StubHub {
@@ -341,6 +393,14 @@ async fn launch(options: Options) -> StubHub {
             .executor_kind
             .unwrap_or(myrlet_protocol::inventory::ExecutorKind::Process),
         progress_failures: Arc::new(AtomicUsize::new(options.progress_failures)),
+        activity_fail_at: options.activity_fail_at,
+        activity_attempts: Arc::new(AtomicUsize::new(0)),
+        result_sha: Arc::new(std::sync::Mutex::new(
+            options
+                .initial_result
+                .as_deref()
+                .map(myrlet_protocol::result_sha256),
+        )),
     };
     let router = Router::new()
         .route("/v1/workers/connect", get(ws_handler))
@@ -529,7 +589,7 @@ async fn activity(
     State(state): State<HubState>,
     Path(task_id): Path<String>,
     headers: HeaderMap,
-    Json(body): Json<ActivityUploadRequest>,
+    body: Bytes,
 ) -> (StatusCode, Json<Value>) {
     if !bearer_ok(&headers) {
         return unauthorized();
@@ -537,18 +597,42 @@ async fn activity(
     if !connection_ok(&state, &headers) {
         return stale_write();
     }
+    let body_bytes = body.len();
+    let attempt = state.activity_attempts.fetch_add(1, Ordering::SeqCst) + 1;
+    let forced = state
+        .activity_fail_at
+        .filter(|(at, _)| *at == attempt)
+        .map(|(_, status)| status);
+    let within_limit = body_bytes <= MAX_BODY_BYTES;
+    let accepted = within_limit && !matches!(forced, Some(StatusCode::PAYLOAD_TOO_LARGE));
+    if let Ok(request) = serde_json::from_slice::<ActivityUploadRequest>(&body) {
+        let _ = state.reports.send(Report::Activity {
+            task_id: task_id.clone(),
+            connection_id: connection_of(&headers),
+            items: request.items,
+            run: request.run,
+            harness_summary: request.harness_summary,
+            body_bytes,
+            accepted,
+        });
+    }
+    if !within_limit {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({ "error": "PayloadTooLarge", "message": "request body too large" })),
+        );
+    }
+    if let Some(status) = forced {
+        return (
+            status,
+            Json(json!({ "error": "Unavailable", "message": "activity ack lost for test" })),
+        );
+    }
     let receipt = ActivityUploadReceipt {
         task_id: TaskId::new(task_id.clone()),
-        stored: body.items.len() as u64,
+        stored: accepted as u64,
         changed: true,
     };
-    let _ = state.reports.send(Report::Activity {
-        task_id,
-        connection_id: connection_of(&headers),
-        items: body.items,
-        run: body.run,
-        harness_summary: body.harness_summary,
-    });
     (
         StatusCode::OK,
         Json(serde_json::to_value(receipt).expect("activity receipt json")),
@@ -567,18 +651,29 @@ async fn result(
     if !connection_ok(&state, &headers) {
         return stale_write();
     }
+    let digest = body.text.as_deref().map(myrlet_protocol::result_sha256);
+    let duplicate = {
+        let mut stored = state.result_sha.lock().unwrap();
+        let duplicate = *stored == digest;
+        if !duplicate {
+            *stored = digest.clone();
+        }
+        duplicate
+    };
     let receipt = ResultReceipt {
         task_id: TaskId::new(task_id.clone()),
         recorded_at_ms: body.text.as_ref().map(|_| 3),
-        result_sha256: body.text.as_deref().map(myrlet_protocol::result_sha256),
+        result_sha256: digest,
         cleared: body.text.is_none(),
-        duplicate: false,
+        duplicate,
     };
     let hold = body.text.as_deref() == Some("A");
     let _ = state.reports.send(Report::Result {
         task_id,
         connection_id: connection_of(&headers),
+        observed_at_ms: body.observed_at_ms,
         text: body.text,
+        duplicate,
     });
     if hold {
         if let Some((gate, status)) = &state.result_gate {

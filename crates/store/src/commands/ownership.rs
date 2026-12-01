@@ -6,7 +6,7 @@ use myrlet_protocol::{TaskId, TaskOwnerChangedPayload, TaskRecord, WorkerId};
 
 use crate::error::StoreError;
 use crate::events::insert_event;
-use crate::idempotency::{check_idempotency, digest_request, record_idempotency};
+use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{build_record, EVENT_TASK_OWNER_CHANGED};
 use crate::TaskMutation;
@@ -24,9 +24,13 @@ pub fn take_ownership(
 ) -> Result<TaskMutation, StoreError> {
     let digest = digest_request(&serde_json::json!({ "taskId": task_id.as_str() }))?;
     let tx = conn.transaction()?;
-    if let Some(hit) = check_idempotency(&tx, OP_TAKEOVER, idempotency_key, &digest)? {
+    if let Some(hit) = check_idempotency(
+        &tx,
+        IdempotencyScope::new(OP_TAKEOVER, caller, idempotency_key),
+        &digest,
+    )? {
         let record: TaskRecord = serde_json::from_str(&hit.response_json)?;
-        return Ok((record, None, true));
+        return Ok((record, Vec::new(), true));
     }
     let row = load_task(&tx, task_id)?;
     let previous = row.owner_worker_id.clone();
@@ -50,13 +54,12 @@ pub fn take_ownership(
     let record = build_record(&tx, &load_task(&tx, task_id)?)?;
     record_idempotency(
         &tx,
-        OP_TAKEOVER,
-        idempotency_key,
+        IdempotencyScope::new(OP_TAKEOVER, caller, idempotency_key),
         &digest,
         200,
         &serde_json::to_string(&record)?,
         now_ms,
     )?;
     tx.commit()?;
-    Ok((record, Some(event), false))
+    Ok((record, vec![event], false))
 }

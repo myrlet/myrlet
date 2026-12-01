@@ -14,7 +14,7 @@ use myrlet_protocol::{
 use crate::capability::validate_required_capabilities;
 use crate::error::StoreError;
 use crate::events::insert_event;
-use crate::idempotency::{check_idempotency, digest_request, record_idempotency};
+use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
     build_record, generate_task_id, insert_task, recompute_readiness, require_authority,
@@ -37,7 +37,11 @@ pub fn import_bundle(
         .map_err(|source| StoreError::invalid(source.to_string()))?;
     let digest = digest_request(request)?;
     let tx = conn.transaction()?;
-    if let Some(hit) = check_idempotency(&tx, OP_BUNDLE, idempotency_key, &digest)? {
+    if let Some(hit) = check_idempotency(
+        &tx,
+        IdempotencyScope::new(OP_BUNDLE, owner_worker_id, idempotency_key),
+        &digest,
+    )? {
         let response: TaskBundleImportResponse = serde_json::from_str(&hit.response_json)?;
         return Ok((response, Vec::new(), true));
     }
@@ -205,8 +209,7 @@ pub fn import_bundle(
     };
     record_idempotency(
         &tx,
-        OP_BUNDLE,
-        idempotency_key,
+        IdempotencyScope::new(OP_BUNDLE, owner_worker_id, idempotency_key),
         &digest,
         201,
         &serde_json::to_string(&response)?,

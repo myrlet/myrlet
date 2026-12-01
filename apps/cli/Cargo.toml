@@ -20,6 +20,7 @@ uuid.workspace = true
 [dev-dependencies]
 axum.workspace = true
 futures.workspace = true
+myrlet-worker.workspace = true
 
 [lints]
 workspace = true

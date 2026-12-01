@@ -13,7 +13,8 @@ pub struct HttpResponse {
     pub body: Vec<u8>,
 }
 
-/// Pluggable HTTP transport so one operation layer serves native and WASM builds.
+/// Pluggable HTTP transport so the operation layer stays transport-agnostic.
+/// V1 ships only [`NativeTransport`]; a browser transport would be a future contract change.
 #[async_trait]
 pub trait Transport: Send + Sync {
     /// Send one request; `bearer` and `idempotency_key` are omitted when `None`.

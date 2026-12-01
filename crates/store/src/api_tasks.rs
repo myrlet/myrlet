@@ -369,10 +369,19 @@ impl HubStore {
 
     pub async fn list_queued_tasks(
         &self,
+        after: Option<(i64, String)>,
         limit: usize,
-    ) -> Result<Vec<(TaskId, TaskDefinition)>, StoreError> {
+    ) -> Result<reads::QueuedPage, StoreError> {
         self.db
-            .call(move |conn| reads::list_queued_tasks(conn, limit))
+            .call(move |conn| {
+                reads::list_queued_tasks(
+                    conn,
+                    after
+                        .as_ref()
+                        .map(|(created_at_ms, id)| (*created_at_ms, id.as_str())),
+                    limit,
+                )
+            })
             .await
     }
 
