@@ -1,7 +1,9 @@
 //! Shared authenticated HTTP and resumable SSE client for Myrlet Hub.
 //!
-//! One [`Client`] serves every surface (CLI, App, WASM) over a pluggable
-//! [`Transport`], using canonical `myrlet-protocol` wire DTOs only.
+//! One [`Client`] serves the CLI and other native callers over a pluggable
+//! [`Transport`], using canonical `myrlet-protocol` wire DTOs only. V1 ships
+//! only the native `reqwest`/Tokio transport; there is no browser transport and
+//! `wasm32-unknown-unknown` is not a supported target.
 
 pub mod capabilities;
 pub mod error;
