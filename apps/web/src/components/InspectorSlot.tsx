@@ -122,19 +122,6 @@ export function InspectorSlot({
 
   return (
     <>
-      <div
-        className="resize-handle"
-        data-floating="true"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize inspector"
-        aria-valuemin={INSPECTOR_MIN_WIDTH}
-        aria-valuemax={INSPECTOR_MAX_WIDTH}
-        aria-valuenow={Math.round(inspector.width)}
-        tabIndex={0}
-        onPointerDown={inspector.beginResize}
-        onKeyDown={inspector.resizeKeyDown}
-      />
       {/* Narrow screens: a sibling scrim behind the panel, never a child that could
           swallow the panel's own close button. Pointer-only; keyboard users close with
           the panel's close button or Escape. */}
@@ -151,6 +138,21 @@ export function InspectorSlot({
         style={{ "--inspector-width": `${inspector.width}px` } as CSSProperties}
         tabIndex={-1}
       >
+        {/* The grab strip rides the panel's own left edge, inside the padding, so
+            it can never cover a title or the close control. */}
+        <div
+          className="resize-handle"
+          data-floating="true"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize inspector"
+          aria-valuemin={INSPECTOR_MIN_WIDTH}
+          aria-valuemax={INSPECTOR_MAX_WIDTH}
+          aria-valuenow={Math.round(inspector.width)}
+          tabIndex={0}
+          onPointerDown={inspector.beginResize}
+          onKeyDown={inspector.resizeKeyDown}
+        />
         {selectedTaskId !== null ? (
           <TaskDetailPanel
             selectedTaskId={selectedTaskId}

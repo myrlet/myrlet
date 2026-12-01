@@ -132,7 +132,7 @@ export function submitAuthGate(): void {
   fireEvent.submit(form);
 }
 
-/** The App Bar's centered Board | List switch — the only view navigation. */
+/** The floating islands replaced the old bar rows; the app frame persists. */
 export function modeSwitch(): HTMLElement {
   return screen.getByRole("group", { name: /workspace mode/i });
 }
@@ -145,7 +145,7 @@ export async function connectWorkspace(): Promise<void> {
   fireEvent.change(tokenField, { target: { value: "admin-token-value" } });
   submitAuthGate();
   await waitFor(() => {
-    expect(document.querySelector(".app-bar")).not.toBeNull();
+    expect(document.querySelector(".island-layer")).not.toBeNull();
   });
   // The App Bar paints before the workspace's passive effects run. Keyboard
   // tests press document keys immediately after connecting, so let that effect
@@ -159,12 +159,14 @@ export function localStorageKeys(): string[] {
   ).filter((key): key is string => key !== null);
 }
 
+/** The left island stands in for the old App Bar brand row. */
 export function appBar(): HTMLElement {
-  return document.querySelector(".app-bar") as HTMLElement;
+  return document.querySelector(".island-left") as HTMLElement;
 }
 
+/** The canvas control cluster (zoom, Fit, Isolate, Restore, Inspector). */
 export function boardFloatingBar(): HTMLElement {
-  return screen.getByRole("toolbar", { name: /board controls/i });
+  return screen.getByRole("toolbar", { name: /canvas controls/i });
 }
 
 /** Show every loaded Task: the workspace defaults to the active states only. */
@@ -177,7 +179,7 @@ export function openList(): void {
 }
 
 export async function openBoard(): Promise<void> {
-  fireEvent.click(within(modeSwitch()).getByRole("button", { name: /^board$/i }));
+  fireEvent.click(within(modeSwitch()).getByRole("button", { name: /^canvas$/i }));
   await waitFor(() => {
     expect(document.querySelector('.view-body[data-view="board"]')).not.toBeNull();
   });

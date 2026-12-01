@@ -50,6 +50,10 @@ interface AtlasViewport {
   readonly focusSelected: () => void;
   readonly resetZoom: () => void;
   readonly zoomTo: (resolve: (scale: number) => number) => void;
+  /** Smoothly pan/zoom so one world point is centered at `scale`. */
+  readonly flyTo: (worldX: number, worldY: number, scale?: number) => void;
+  /** Smoothly pan to a world point at the current zoom. */
+  readonly panTo: (worldX: number, worldY: number) => void;
 }
 
 export function useAtlasViewport({
@@ -122,6 +126,44 @@ export function useAtlasViewport({
   );
 
   const resetZoom = useCallback(() => zoomTo(() => 1), [zoomTo]);
+
+  /**
+   * Fly-to: one animated camera move, owned by the canvas via CSS transitions
+   * on the world transform. `setView` still records the gesture camera so a
+   * stage resize will not undo the operator's chosen frame.
+   */
+  const flyTo = useCallback(
+    (worldX: number, worldY: number, targetScale?: number) => {
+      const element = stageRef.current;
+      if (!element) return;
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      setView((previous) => {
+        const scale = targetScale ?? previous.scale;
+        return {
+          scale,
+          panX: width / 2 - worldX * scale,
+          panY: height / 2 - worldY * scale,
+        };
+      });
+    },
+    [setView, stageRef],
+  );
+
+  const panTo = useCallback(
+    (worldX: number, worldY: number) => {
+      const element = stageRef.current;
+      if (!element) return;
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      setView((previous) => ({
+        ...previous,
+        panX: width / 2 - worldX * previous.scale,
+        panY: height / 2 - worldY * previous.scale,
+      }));
+    },
+    [setView, stageRef],
+  );
 
   /**
    * A scope or filter change re-frames immediately. It is not a resize, so
@@ -211,7 +253,18 @@ export function useAtlasViewport({
   const zoomPercent = Math.round(view.scale * 100);
 
   return useMemo(
-    () => ({ view, setView, viewport, zoomPercent, fit, focusSelected, resetZoom, zoomTo }),
-    [fit, focusSelected, resetZoom, setView, view, viewport, zoomPercent, zoomTo],
+    () => ({
+      view,
+      setView,
+      viewport,
+      zoomPercent,
+      fit,
+      focusSelected,
+      resetZoom,
+      zoomTo,
+      flyTo,
+      panTo,
+    }),
+    [fit, flyTo, focusSelected, panTo, resetZoom, setView, view, viewport, zoomPercent, zoomTo],
   );
 }

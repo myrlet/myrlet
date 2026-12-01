@@ -58,6 +58,47 @@ describe("Workspace shortcuts", () => {
     expect(document.querySelector(".detail-pane")).not.toBeNull();
   });
 
+  it("advances and retreats the List selection from a focused row, Inspector following", async () => {
+    await connectWorkspace();
+    fireEvent.click(screen.getByRole("button", { name: /^all\b/i }));
+    openList();
+
+    const taskRows = () =>
+      Array.from(document.querySelectorAll<HTMLElement>(".list-row[role='row']"));
+    await waitFor(() => {
+      expect(taskRows().length).toBeGreaterThan(1);
+    });
+    const [firstRow, secondRow] = taskRows();
+    const firstId = firstRow.getAttribute("data-task-id");
+
+    // Establish a selection on the first row, then focus it: the event target
+    // is a row, not an input, so the window listener must own the arrows.
+    fireEvent.click(firstRow);
+    await waitFor(() => {
+      expect(firstRow).toHaveAttribute("aria-selected", "true");
+    });
+    firstRow.focus();
+    expect(document.activeElement).toBe(firstRow);
+
+    fireEvent.keyDown(firstRow, { key: "ArrowDown" });
+    await waitFor(() => {
+      expect(secondRow).toHaveAttribute("aria-selected", "true");
+    });
+    expect(firstRow).toHaveAttribute("aria-selected", "false");
+    // The Inspector follows the keyboard selection.
+    expect(document.querySelector(".detail-pane")).not.toBeNull();
+
+    fireEvent.keyDown(secondRow, { key: "ArrowUp" });
+    await waitFor(() => {
+      expect(firstRow).toHaveAttribute("aria-selected", "true");
+    });
+    expect(secondRow).toHaveAttribute("aria-selected", "false");
+    expect(document.querySelector(".detail-pane")).not.toBeNull();
+    expect(
+      document.querySelector('.list-row[aria-selected="true"]')?.getAttribute("data-task-id"),
+    ).toBe(firstId);
+  });
+
   it("only resets Board zoom when the workspace owns the shortcut", async () => {
     await connectWorkspace();
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));

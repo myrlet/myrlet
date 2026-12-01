@@ -16,6 +16,14 @@
   tab-size: 2;
 }
 
+/* A key is a name, never a wrapping word: it keeps its intrinsic width and the
+   value beside it takes the wrap. Indices are positions and behave the same. */
+.json-key,
+.json-index {
+  flex: none;
+  white-space: nowrap;
+}
+
 .json-key { color: var(--accent); }
 
 /* An array index is a position, not a name: it is never quoted. */
@@ -54,12 +62,20 @@
 
 .json-row {
   display: flex;
+  flex-direction: row;
   align-items: baseline;
   gap: 0;
   min-height: 17px;
   padding-right: 10px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Only the value column may shrink and wrap; the key/index spans stay fixed
+   above. Every other direct child gets a zero min-width so a long value wraps
+   instead of pushing the key off the row. */
+.json-row > span {
+  min-width: 0;
 }
 
 .json-fold {

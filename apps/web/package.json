@@ -6,7 +6,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --passWithNoTests",
+    "test:pending": "vitest run tests-pending"
   },
   "dependencies": {
     "lucide-react": "^0.475.0",
