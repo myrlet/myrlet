@@ -104,13 +104,17 @@ async fn run(state: HubState, worker_id: WorkerId, mut socket: WebSocket) {
     let (tx, mut rx) = mpsc::channel(CONNECTION_QUEUE);
     // Installing this session supersedes any older one: dropping the previous sender
     // closes that socket's queue, so its lease loop ends and the connection is closed.
-    state.register_connection(
-        worker_id.clone(),
-        LiveWorker {
-            connection_id: connection_id.clone(),
-            tx,
-        },
-    );
+    // The install is fenced against in-flight frame handling for the same Worker (see
+    // `HubState::register_connection`), so a superseded session cannot mutate after this.
+    state
+        .register_connection(
+            worker_id.clone(),
+            LiveWorker {
+                connection_id: connection_id.clone(),
+                tx,
+            },
+        )
+        .await;
     let welcome = HubWelcomePayload {
         hub_id: state.hub_id.clone(),
         worker_id: worker_id.clone(),
@@ -181,7 +185,7 @@ async fn lease_loop(
                 if text.len() > MAX_WS_FRAME_BYTES {
                     break;
                 }
-                match frames::handle_frame(state, socket, worker_id, &text).await {
+                match frames::handle_frame(state, socket, worker_id, connection_id, &text).await {
                     frames::FrameOutcome::Accepted => {
                         deadline = tokio::time::Instant::now() + lease;
                     }

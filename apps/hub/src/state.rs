@@ -1,11 +1,11 @@
 //! Shared Hub state: store handle, credentials, live Worker connections, and event fan-out.
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use myrlet_protocol::WorkerId;
 use myrlet_store::HubStore;
-use tokio::sync::{broadcast, mpsc, watch, Semaphore};
+use tokio::sync::{broadcast, mpsc, watch, Mutex as AsyncMutex, Semaphore};
 
 use myrlet_protocol::HubEventEnvelope;
 
@@ -25,6 +25,16 @@ pub struct LiveWorker {
     pub tx: mpsc::Sender<String>,
 }
 
+/// Per-Worker serialization fence that orders connection replacement against a session's
+/// own observation of "am I still current?" and its state mutation.
+///
+/// `register_connection` and every state-mutating WSS frame take the same per-Worker lock,
+/// so a frame that read "current" can never be interleaved after a newer connection has
+/// installed itself. Frame handling holds the fence across exactly one current-connection
+/// re-check plus one Hub mutation, and never across reply I/O, so a superseded session
+/// cannot mutate Hub state and a new connection is never blocked by a slow socket.
+type Fence = Arc<AsyncMutex<()>>;
+
 /// Cloneable Hub state shared by every HTTP and WSS handler.
 #[derive(Clone)]
 pub struct HubState {
@@ -33,6 +43,9 @@ pub struct HubState {
     pub admin: AdminVerifier,
     pub events_tx: broadcast::Sender<HubEventEnvelope>,
     pub connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
+    /// One fence per Worker, created on first use and retained for the process lifetime so
+    /// a frame and a concurrent `register_connection` always contend on the same lock.
+    fences: Arc<Mutex<HashMap<WorkerId, Fence>>>,
     pub command_permits: Arc<Semaphore>,
     /// `false` while serving, `true` once a shutdown drain has begun.
     shutdown: watch::Sender<bool>,
@@ -51,6 +64,7 @@ impl HubState {
             admin: AdminVerifier::new(&config.admin_token),
             events_tx,
             connections: Arc::default(),
+            fences: Arc::default(),
             command_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             shutdown: watch::Sender::new(false),
             config,
@@ -96,8 +110,26 @@ impl HubState {
             .is_some_and(|current| current == connection_id)
     }
 
+    /// The per-Worker serialization fence. The returned guard must enclose both the
+    /// current-connection re-check and the Hub mutation it guards; a long unrelated await
+    /// must never be held under it.
+    pub(crate) async fn fence(&self, worker_id: &WorkerId) -> tokio::sync::OwnedMutexGuard<()> {
+        let fence = self
+            .fences
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(worker_id.clone())
+            .or_default()
+            .clone();
+        fence.lock_owned().await
+    }
+
     /// Install the newest session for a Worker; the superseded session is dropped (fenced).
-    pub fn register_connection(&self, worker_id: WorkerId, live: LiveWorker) {
+    ///
+    /// The install is serialized by the per-Worker fence, so no in-flight frame on the old
+    /// session can observe "current" and then mutate after this replacement commits.
+    pub async fn register_connection(&self, worker_id: WorkerId, live: LiveWorker) {
+        let _fence = self.fence(&worker_id).await;
         if let Ok(mut guard) = self.connections.write() {
             let _previous = guard.insert(worker_id, live);
         }
