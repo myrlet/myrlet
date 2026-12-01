@@ -19,8 +19,10 @@ import type {
 import { describeError, describeIssueError } from "../../components/workers/workerErrors";
 import { useWorkerActions } from "../../components/workers/useWorkerActions";
 import {
+  shortWorkerId,
   workerCounts,
   workerMatchesQuery,
+  workerSlotsFree,
   workerState,
 } from "../../components/workers/workerFilters";
 import {
@@ -103,6 +105,23 @@ describe("worker inventory predicates", () => {
     }
     expect(workerMatchesQuery(record, "windows")).toBe(false);
     expect(workerMatchesQuery(record, "")).toBe(true);
+  });
+
+  it("counts free Slots from reported capacity minus active claims, never below zero", () => {
+    const free = workerSlotsFree([
+      worker({ workerId: "w1", inventory: { slots: 4 }, activeTasks: 1 }),
+      worker({ workerId: "w2", online: false, inventory: { slots: 2 } }),
+    ]);
+    expect(free).toEqual({ free: 5, total: 6 });
+    // A stale Snapshot can report more claims than capacity; free clamps at 0.
+    expect(workerSlotsFree([worker({ activeTasks: 9, inventory: { slots: 2 } })])).toEqual({
+      free: 0,
+      total: 2,
+    });
+  });
+
+  it("shortens a Worker ID to its five-character suffix", () => {
+    expect(shortWorkerId("wkr_00000000000a")).toBe("0000a");
   });
 
   it("reads absent inventory as zero Slots and no executors, never a guess", () => {

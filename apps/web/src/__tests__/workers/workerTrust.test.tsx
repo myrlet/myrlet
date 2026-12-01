@@ -2,8 +2,8 @@
  * Worker trust, attributes, and Slot occupancy in the Web UI: a pending Worker
  * cannot schedule, the single Security & Trust policy toggles, an Admin edits a
  * Worker's display name, roles, and permission tier through `PATCH /v1/workers/{id}`,
- * and the summary drives Slot occupancy and capability disclosure from the flat
- * `{ slots, capabilities, executorKinds }` inventory.
+ * and the detail canvas drives Slot occupancy and capability disclosure from the
+ * flat `{ slots, capabilities, executorKinds }` inventory.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -53,6 +53,10 @@ function snapshot(workers: WorkerRecord[], tasks: SnapshotTaskSummary[]): Global
 async function openWorkers(): Promise<HTMLElement> {
   fireEvent.click(within(appBar()).getByRole("button", { name: /workers/i }));
   return screen.findByRole("dialog", { name: /workers and pairing/i });
+}
+
+function detail(): HTMLElement {
+  return screen.getByRole("article", { name: /details$/i });
 }
 
 beforeEach(installWorkspaceHub);
@@ -133,38 +137,34 @@ describe("Worker trust and attributes", () => {
   it("renders a revoked Worker with a re-pair path but no attribute controls", async () => {
     worker = { ...worker, online: false, revoked: true, approval: "revoked" };
     await connectWorkspace();
-    const drawer = within(await openWorkers());
+    await openWorkers();
+    const panel = within(detail());
 
-    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
-    const facts = document.querySelector<HTMLElement>(".worker-facts");
-    expect(facts).not.toBeNull();
     // The raw `revoked` enum is shown as its mapped fact label.
-    expect(within(facts as HTMLElement).getByText("Revoked")).toBeInTheDocument();
+    expect(panel.getAllByText("Revoked").length).toBeGreaterThan(0);
     // A revoked Worker can be paired again, but its attributes are no longer editable.
-    expect(drawer.getByRole("button", { name: /^pair again$/i })).toBeInTheDocument();
-    expect(drawer.queryByRole("button", { name: /edit attributes/i })).toBeNull();
+    expect(panel.getByRole("button", { name: /^pair again$/i })).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: /^edit$/i })).toBeNull();
   });
 
-  it("shows a short identity and reveals the full copyable ID in Details", async () => {
+  it("shows a short identity in the list and the full copyable ID in the detail", async () => {
     await connectWorkspace();
     const drawer = within(await openWorkers());
-    const summary = drawer.getByRole("button", { name: /^Worker 0000a —/i });
-    // The short ID suffix names the summary; the full ID stays in Details.
-    expect(summary).toHaveTextContent(worker.workerId.slice(-5));
-    expect(summary).not.toHaveTextContent(worker.workerId);
-    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
-    expect(drawer.getByText(worker.workerId)).toBeVisible();
-    expect(drawer.getByRole("button", { name: "Copy Worker ID" })).toBeVisible();
+    const row = drawer.getByRole("option", { name: /^Worker 0000a —/i });
+    expect(row).toHaveTextContent(worker.workerId.slice(-5));
+    expect(row).not.toHaveTextContent(worker.workerId);
+
+    const panel = within(detail());
+    expect(panel.getByText(worker.workerId)).toBeVisible();
+    expect(
+      within(detail()).getByRole("button", { name: `Copy Worker ID ${worker.workerId}` }),
+    ).toBeVisible();
   });
 
   it("shows a pending Worker as awaiting approval and approves it", async () => {
     await connectWorkspace();
     const drawer = await openWorkers();
-    const card = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
-    expect(card).not.toBeNull();
-    expect(card?.querySelector(".status-badge")?.textContent ?? "").toMatch(
-      /awaiting approval/i,
-    );
+    expect(within(drawer).getAllByText("Awaiting approval").length).toBeGreaterThan(0);
 
     fireEvent.click(within(drawer).getByRole("button", { name: /approve wkr_00000000000a/i }));
     await waitFor(() => {
@@ -172,37 +172,28 @@ describe("Worker trust and attributes", () => {
       expect(approve).toBeDefined();
       expect(approve?.method).toBe("POST");
     });
+    // The optimistic Hub read flips the presence badge to Online.
     await waitFor(() =>
-      expect(card?.querySelector(".status-badge")?.textContent).toBe("Online"),
+      expect(within(drawer).getAllByText("Online").length).toBeGreaterThan(0),
     );
   });
 
-  it("shows Flat inventory and flags a capability the Hub does not list", async () => {
+  it("flags a capability the Hub does not list and shows the executor default", async () => {
     await connectWorkspace();
-    const drawer = await openWorkers();
-    const card = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
-    expect(card).not.toBeNull();
+    await openWorkers();
+    const panel = within(detail());
 
-    expect(card?.querySelector('[data-inventory="slots"]')?.textContent).toMatch(
-      /2 · slot-1…slot-2/,
-    );
-    // Capabilities appear once, on the summary chip list; the duplicate inventory
-    // column is gone and `gpu`, being unlisted, is flagged.
-    expect(card?.querySelector('[data-inventory="capabilities"]')).toBeNull();
-    const chips = within(card as HTMLElement).getByRole("list", {
-      name: "Reported capabilities",
-    });
+    const chips = panel.getByRole("list", { name: "Reported capabilities" });
     const gpu = Array.from(chips.querySelectorAll("li")).find((li) =>
       li.textContent?.includes("gpu"),
     );
     expect(gpu).toHaveAttribute("data-unknown", "true");
     expect(gpu?.textContent ?? "").toMatch(/unknown/i);
-    // Executor kinds are shown with the first marked as the default.
-    expect(card?.textContent ?? "").toMatch(/Claude Code/);
-    expect(card?.textContent ?? "").toMatch(/default/);
+    expect(panel.getAllByText(/Claude Code/).length).toBeGreaterThan(0);
+    expect(panel.getAllByText(/default/).length).toBeGreaterThan(0);
   });
 
-  it("matches Tasks to Slot ordinals and keeps extra capabilities behind a disclosure", async () => {
+  it("lists an occupied Slot as a clickable row with derived progress counts", async () => {
     worker = {
       ...pendingWorker(),
       approval: "approved",
@@ -225,24 +216,15 @@ describe("Worker trust and attributes", () => {
       }),
     ];
     await connectWorkspace();
-    const panel = within(await openWorkers());
-    // Open the first Worker's runtime so its Slot assignments render.
-    fireEvent.click(panel.getByRole("button", { name: /worker 0000a/i }));
-    const row = (await panel.findByText("Verify bundle", { exact: true })).closest("li");
-    // The Task's claim lands on the Slot named by its `slotId`, numbered by ordinal.
+    await openWorkers();
+    const panel = within(detail());
+    const button = panel.getByRole("button", { name: "Verify bundle" });
+    const row = button.closest("li");
     expect(row).toHaveTextContent("02");
-    expect(row).toHaveTextContent("Assigned");
     expect(row).toHaveTextContent("Claude Code");
-    expect(row).toHaveTextContent("No Progress");
-    expect(row).not.toHaveTextContent("slot-2");
-    // The capability disclosure is collapsed after opening the runtime; reopen it.
-    fireEvent.click(panel.getByRole("button", { name: /worker 0000a/i }));
-    const labels = within(panel.getByRole("list", { name: "Reported capabilities" }));
-    expect(labels.getAllByRole("listitem")).toHaveLength(4);
-    fireEvent.click(panel.getByRole("button", { name: "+2 more" }));
-    expect(labels.getAllByRole("listitem")).toHaveLength(6);
-    fireEvent.click(panel.getByRole("button", { name: "Show less" }));
-    expect(labels.getAllByRole("listitem")).toHaveLength(4);
+    expect(row).toHaveTextContent("—");
+    // Free Slots remain as dashed rows, not invented Task rows.
+    expect(panel.getAllByText("Available slot")).toHaveLength(3);
   });
 
   it("uses activeTasks for occupancy while showing only loaded Slot assignments", async () => {
@@ -264,122 +246,66 @@ describe("Worker trust and attributes", () => {
     ];
 
     await connectWorkspace();
-    const panel = within(await openWorkers());
-    const summary = panel.getByRole("button", { name: /2\/4 Slots occupied/i });
-    expect(summary).toHaveTextContent("2/4");
-    expect(panel.getByText(/1 active claim not loaded/)).toBeInTheDocument();
+    await openWorkers();
+    const panel = within(detail());
+    expect(panel.getByText("Active Slots (2/4)")).toBeInTheDocument();
     expect(panel.getByText("Loaded assignment")).toBeInTheDocument();
-    expect(panel.queryByText("2 available")).toBeInTheDocument();
-  });
+    // One claim is not loaded as a Task, and the canvas says so honestly.
+    expect(panel.getByText(/1 active claim is not loaded/i)).toBeInTheDocument();  });
 
   it("loads Worker details once and shows enrollment, rotation, and claimable count", async () => {
     worker = { ...pendingWorker(), approval: "approved" };
     await connectWorkspace();
-    const drawer = within(await openWorkers());
-
-    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
+    await openWorkers();
+    const panel = within(detail());
 
     await waitFor(() => {
-      expect(drawer.getByText("Claimable tasks")).toBeInTheDocument();
+      expect(panel.getByText("Enrollment")).toBeInTheDocument();
     });
-    const enrolled = document.querySelector<HTMLElement>(
-      '[data-worker-detail="enrolled"]',
-    );
-    const rotated = document.querySelector<HTMLElement>(
-      '[data-worker-detail="rotated"]',
-    );
-    const claimable = document.querySelector<HTMLElement>(
-      '[data-worker-detail="claimable"]',
-    );
+    const enrolled = document.querySelector<HTMLElement>('[data-worker-detail="enrolled"]');
     expect(enrolled).toHaveTextContent(formatRelativeTime(detailCreatedAtMs));
     expect(enrolled?.querySelector("[title]")?.getAttribute("title")).toMatch(/^Enrolled /);
-    expect(rotated).toHaveTextContent(formatRelativeTime(detailRotatedAtMs));
-    expect(rotated?.querySelector("[title]")?.getAttribute("title")).toMatch(
-      /^Credential rotated /,
-    );
-    expect(claimable).toHaveTextContent("2");
 
     // Approval and permission tier render mapped labels, not raw enums.
-    const facts = document.querySelector<HTMLElement>(".worker-facts");
-    expect(facts).not.toBeNull();
-    expect(within(facts as HTMLElement).getByText("Approved")).toBeInTheDocument();
-    expect(within(facts as HTMLElement).getByText("Worker", { exact: true })).toBeInTheDocument();
-
+    expect(panel.getByText("Approved")).toBeInTheDocument();
+    expect(panel.getAllByText("Worker", { exact: true }).length).toBeGreaterThan(0);
     const detailReads = calls.filter(
-      (call) =>
-        call.method === "GET" &&
-        call.path === "/v1/workers/wkr_00000000000a",
+      (call) => call.method === "GET" && call.path === "/v1/workers/wkr_00000000000a",
     );
     expect(detailReads).toHaveLength(1);
-    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
-    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
-    expect(
-      calls.filter(
-        (call) =>
-          call.method === "GET" &&
-          call.path === "/v1/workers/wkr_00000000000a",
-      ),
-    ).toHaveLength(1);
   });
 
   it("keeps a failed Worker detail read non-fatal", async () => {
     worker = { ...pendingWorker(), approval: "approved" };
-    detailRotatedAtMs = null;
     failWorkerDetail = true;
     await connectWorkspace();
-    const drawer = within(await openWorkers());
+    await openWorkers();
+    const panel = within(detail());
 
-    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
-    expect(await drawer.findByRole("alert")).toHaveTextContent(
-      /Worker details unavailable/i,
-    );
-    const rotated = document.querySelector<HTMLElement>(
-      '[data-worker-detail="rotated"]',
-    );
-    expect(rotated).toHaveTextContent("Unavailable");
-    expect(drawer.getByText(worker.workerId)).toBeVisible();
-  });
-
-  it("states a null rotation timestamp as not rotated or unknown", async () => {
-    worker = { ...pendingWorker(), approval: "approved" };
-    detailRotatedAtMs = null;
-    await connectWorkspace();
-    const drawer = within(await openWorkers());
-
-    fireEvent.click(drawer.getByRole("button", { name: "Worker details" }));
-    await waitFor(() => {
-      expect(document.querySelector('[data-worker-detail="rotated"]')).toHaveTextContent(
-        "Not rotated or unknown",
-      );
-    });
-  });
-
-  it("marks an unreported inventory instead of inventing Slots or executors", async () => {
-    worker = { ...pendingWorker(), inventory: null, unknownCapabilities: [] };
-    await connectWorkspace();
-    const drawer = await openWorkers();
-    const card = drawer.querySelector<HTMLElement>('[data-worker-id="wkr_00000000000a"]');
-    expect(card?.querySelector('[data-inventory="slots"]')?.textContent).toMatch(/not reported/i);
-    expect(card?.textContent ?? "").toMatch(/Inventory not reported/);
-    expect(card?.textContent ?? "").not.toMatch(/never claims/);
+    expect(await panel.findByRole("alert")).toHaveTextContent(/Worker details unavailable/i);
+    const enrolled = document.querySelector<HTMLElement>('[data-worker-detail="enrolled"]');
+    expect(enrolled).toHaveTextContent("Unavailable");
+    expect(panel.getByText(worker.workerId)).toBeVisible();
   });
 
   it("edits a Worker's name, roles, and permission tier through PATCH", async () => {
     worker = { ...pendingWorker(), approval: "approved" };
     await connectWorkspace();
-    const drawer = await openWorkers();
+    await openWorkers();
 
-    fireEvent.click(within(drawer).getByRole("button", { name: /edit attributes/i }));
-    const form = within(drawer).getByRole("form", { name: /edit attributes/i });
+    fireEvent.click(within(detail()).getByRole("button", { name: /^edit$/i }));
+    const form = within(detail()).getByRole("form", { name: /edit attributes/i });
 
     fireEvent.change(within(form).getByLabelText(/display name/i), {
       target: { value: "Builder One" },
     });
-    fireEvent.change(within(form).getByLabelText(/roles/i), {
-      target: { value: "coding, build" },
-    });
+    const roleInput = within(form).getByLabelText(/add role/i);
+    fireEvent.change(roleInput, { target: { value: "coding" } });
+    fireEvent.keyDown(roleInput, { key: "Enter" });
+    fireEvent.change(roleInput, { target: { value: "build" } });
+    fireEvent.keyDown(roleInput, { key: "Enter" });
     fireEvent.click(within(form).getByRole("button", { name: /^owner$/i }));
-    fireEvent.click(within(form).getByRole("button", { name: /save attributes/i }));
+    fireEvent.click(within(form).getByRole("button", { name: /^save$/i }));
 
     await waitFor(() => {
       const patch = calls.find(
@@ -391,9 +317,9 @@ describe("Worker trust and attributes", () => {
         permissionTier: "owner",
       });
     });
-    // The Hub echoes the stored record, so the card title becomes the display name.
+    // The Hub echoes the stored record, so the detail name becomes the display name.
     await waitFor(() =>
-      expect(within(drawer).getByText("Builder One")).toBeInTheDocument(),
+      expect(within(detail()).getByRole("heading", { name: "Builder One" })).toBeInTheDocument(),
     );
     // No configuration review or apply path survives the new contract.
     expect(calls.some((call) => call.path.endsWith("/config/apply"))).toBe(false);

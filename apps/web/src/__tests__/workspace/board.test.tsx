@@ -37,13 +37,13 @@ describe("Work Atlas Board", () => {
     /* `Dim` keeps every card in place; only `Hide` can empty the board, so this
        test switches modes before narrowing through the inline search. */
     fireEvent.click(screen.getByRole("button", { name: "Hide" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: /search tasks/i }), {
+    fireEvent.change(screen.getByRole("textbox", { name: /search tasks/i }), {
       target: { value: "no-such-task-xyz" },
     });
     expect(
       await screen.findByText("No Tasks match the current filter in this category"),
     ).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("searchbox", { name: /search tasks/i }), {
+    fireEvent.change(screen.getByRole("textbox", { name: /search tasks/i }), {
       target: { value: "" },
     });
     expect(screen.getByRole("button", { name: /expand minimap/i })).toBeInTheDocument();

@@ -134,6 +134,67 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   overflow: hidden;
+  /* Stable height whether the list is loading, empty, or filled. */
+  min-height: 176px;
+}
+
+/* Loading state: three quiet shimmer rows instead of an empty box that grows
+   when the read resolves. */
+.capability-skeleton-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.capability-skeleton-row:last-child {
+  border-bottom: 0;
+}
+
+.skeleton-line {
+  display: block;
+  height: 9px;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    var(--bg-well) 0%,
+    var(--bg-hover) 45%,
+    var(--bg-well) 90%
+  );
+  background-size: 220% 100%;
+  animation: skeleton-shimmer 1.4s linear infinite;
+}
+
+.skeleton-line[data-width="30%"] {
+  width: 30%;
+}
+
+.skeleton-line[data-width="70%"] {
+  width: 70%;
+}
+
+.capability-rows-capability {
+  min-height: 176px;
+  margin: 0;
+  padding: 16px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line {
+    animation: none;
+  }
 }
 
 .capability-row {

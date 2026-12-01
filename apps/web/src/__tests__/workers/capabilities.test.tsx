@@ -120,6 +120,18 @@ describe("Capabilities settings page", () => {
     );
   });
 
+  it("keeps one stable list frame from loading to loaded", async () => {
+    await connectWorkspace();
+    fireEvent.click(screen.getByRole("button", { name: /settings and theme/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /capabilities/i }));
+    const dialog = await screen.findByRole("dialog", { name: /capabilities/i });
+    // The same `.capability-rows` frame is used for the loading skeleton and the
+    // loaded list, so the dialog never changes height when the read resolves.
+    const list = await within(dialog).findByRole("list", { name: /listed capabilities/i });
+    expect(list).toHaveClass("capability-rows");
+    expect(dialog.querySelector(".capability-rows-skeleton")).toBeNull();
+  });
+
   it("adds a capability and re-reads the list", async () => {
     const dialog = await openCapabilities();
     const form = within(dialog).getByRole("form", { name: /add a capability/i });

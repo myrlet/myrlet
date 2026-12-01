@@ -267,8 +267,21 @@ export function useTaskActivity({
     [clientRef, commit, taskId],
   );
 
-  // A new selection starts empty; the tab body decides when to read it.
+  /**
+   * A new selection starts empty; the tab body decides when to read it.
+   *
+   * The reset runs once per Task id, not once per effect invocation: React's
+   * development double-invoke would otherwise bump `tokenRef` after the first
+   * read had started, invalidating its commit while `useActivityAutoRead`
+   * (which marks the attempt as seen) never retries — the tab then stayed on
+   * "Loading Activity…" forever.
+   */
+  const resetForRef = useRef<string | null>(null);
   useEffect(() => {
+    if (resetForRef.current === taskId) {
+      return;
+    }
+    resetForRef.current = taskId;
     tokenRef.current += 1;
     failedModeRef.current = null;
     commit(null);

@@ -216,11 +216,19 @@ export function CapabilitiesPanel({ open, onClose, capabilities }: CapabilitiesP
           ) : null}
 
           {list === null ? (
-            <p className="detail-empty">
-              {error === null ? "Loading the capability list…" : "The list is unavailable."}
-            </p>
+            /* The list container keeps a stable height while it loads, so the
+               dialog never jumps vertically under the reader's cursor. */
+            <div className="capability-rows capability-rows-skeleton" aria-busy="true" aria-label="Loading capabilities">
+              {[0, 1, 2].map((index) => (
+                <div className="capability-skeleton-row" key={index}>
+                  <span className="skeleton-line" data-width="30%" />
+                  <span className="skeleton-line" data-width="70%" />
+                </div>
+              ))}
+              {error === null ? null : <p className="detail-empty">The list is unavailable.</p>}
+            </div>
           ) : list.length === 0 ? (
-            <p className="detail-empty">
+            <p className="detail-empty capability-rows-capability">
               No capabilities are listed. Tasks cannot require one until you add it.
             </p>
           ) : (

@@ -1,0 +1,146 @@
+/**
+ * Activity's run telemetry bar: the claim and run facts merged into one line
+ * (`Executor · Tokens · Duration · Slot`), with a `Details` reveal for Model,
+ * Session ID, and Claimed At.
+ *
+ * Every value is a Hub fact; a missing claim or run record is stated in one
+ * sentence instead of empty rows, and an unfinished duration stays `—`.
+ */
+
+import { useState } from "react";
+import { ChevronDown } from "lucide-react";
+
+import type { TaskRecord } from "../../api/types";
+import {
+  CANCEL_STATE_LABELS,
+  EXECUTOR_KIND_LABELS,
+  formatDuration,
+  formatTimestamp,
+} from "../../format";
+
+/* --------------------------------------------------------------------- */
+/* Run telemetry                                                          */
+/* --------------------------------------------------------------------- */
+
+/** Compact token total from the Harness's own report; absent stays a dash. */
+function tokenTotal(task: TaskRecord): string {
+  const usage = task.run?.usage ?? null;
+  if (usage === null) {
+    return "—";
+  }
+  const values = [
+    usage.inputTokens,
+    usage.outputTokens,
+    usage.cacheReadTokens,
+    usage.cacheWriteTokens,
+    usage.reasoningTokens,
+  ].filter((value): value is number => value !== null);
+  if (values.length === 0) {
+    return "—";
+  }
+  const total = values.reduce((sum, value) => sum + value, 0);
+  return new Intl.NumberFormat("en-US").format(total);
+}
+
+export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
+  const [open, setOpen] = useState(false);
+  const run = task.run;
+  const executor =
+    run === null
+      ? task.executorKind === null
+        ? null
+        : EXECUTOR_KIND_LABELS[task.executorKind]
+      : EXECUTOR_KIND_LABELS[run.executorKind];
+
+  if (run === null && task.claimedWorkerId === null) {
+    return (
+      <section className="run-telemetry" data-empty="true" aria-label="Run telemetry">
+        <p className="run-telemetry-empty">
+          No claim or run record. The Process executor reports none, and a Harness that
+          emits no structured output leaves this empty.
+        </p>
+      </section>
+    );
+  }
+
+  const facts: readonly { label: string; value: string }[] = [
+    { label: "Executor", value: executor ?? "—" },
+    { label: "Tokens", value: tokenTotal(task) },
+    {
+      label: "Duration",
+      value: run === null ? "—" : formatDuration(run.startedAtMs, run.endedAtMs),
+    },
+    { label: "Slot", value: task.slotId ?? "—" },
+  ];
+
+  return (
+    <section className="run-telemetry" aria-label="Run telemetry">
+      <div className="run-telemetry-bar">
+        <span className="run-telemetry-kicker">RUN</span>
+        {facts.map((fact) => (
+          <span className="run-telemetry-fact" key={fact.label}>
+            <span className="run-telemetry-label">{fact.label}</span>
+            <span className="run-telemetry-value tabular">{fact.value}</span>
+          </span>
+        ))}
+        <span className="header-spacer" />
+        <button
+          type="button"
+          className="run-telemetry-toggle"
+          aria-expanded={open}
+          aria-controls="run-telemetry-details"
+          onClick={() => setOpen((current) => !current)}
+        >
+          Details
+          <ChevronDown
+            size={12}
+            strokeWidth={1.75}
+            aria-hidden="true"
+            className="run-telemetry-chevron"
+            data-open={open ? "true" : "false"}
+          />
+        </button>
+      </div>
+      {open ? (
+        <div className="run-telemetry-details" id="run-telemetry-details">
+          <span className="run-telemetry-detail">
+            <span className="run-telemetry-label">Model</span>
+            <span className="run-telemetry-value mono">
+              {run?.model ?? <span className="cell-empty">— (not emitted)</span>}
+            </span>
+          </span>
+          <span className="run-telemetry-detail">
+            <span className="run-telemetry-label">Session ID</span>
+            <span className="run-telemetry-value mono">
+              {run?.sessionId ?? <span className="cell-empty">— (not emitted)</span>}
+            </span>
+          </span>
+          <span className="run-telemetry-detail">
+            <span className="run-telemetry-label">Claimed At</span>
+            <span className="run-telemetry-value mono">
+              {task.claimedAtMs === null ? (
+                <span className="cell-empty">—</span>
+              ) : (
+                formatTimestamp(task.claimedAtMs)
+              )}
+            </span>
+          </span>
+          {task.cancelState == null ? null : (
+            <span className="run-telemetry-detail">
+              <span className="run-telemetry-label">Cancel</span>
+              <span className="run-telemetry-value">
+                {CANCEL_STATE_LABELS[task.cancelState]}
+              </span>
+            </span>
+          )}
+          {task.cancelReason == null || task.cancelReason === "" ? null : (
+            <span className="run-telemetry-detail">
+              <span className="run-telemetry-label">Cancel reason</span>
+              <span className="run-telemetry-value">{task.cancelReason}</span>
+            </span>
+          )}
+        </div>
+      ) : null}
+    </section>
+  );
+}

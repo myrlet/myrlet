@@ -17,9 +17,81 @@
 }
 
 .json-key { color: var(--accent); }
+
+/* An array index is a position, not a name: it is never quoted. */
+.json-index { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .json-string { color: var(--status-finished-fg); }
 .json-number { color: var(--status-dispatched-fg); }
 .json-boolean,
 .json-literal { color: var(--status-queued-fg); }
 .json-null { color: var(--text-muted); font-style: italic; }
 .json-punct { color: var(--text-muted); }
+
+/* Collapsible Task JSON tree (JSON mode body). */
+.json-body {
+  min-height: 0;
+}
+
+.json-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.json-tree {
+  max-height: none;
+  padding: 10px 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-well);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow: auto;
+  tab-size: 2;
+}
+
+.json-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0;
+  min-height: 17px;
+  padding-right: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.json-fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-right: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--text-muted);
+  transition: var(--transition-colors);
+}
+
+.json-fold:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.json-fold-chevron {
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.json-fold-chevron[data-open="true"] {
+  transform: rotate(90deg);
+}
+
+.json-fold-summary {
+  color: var(--text-muted);
+  font-style: italic;
+}

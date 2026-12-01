@@ -1,30 +1,40 @@
 /**
- * Panel-level orchestration for Task Detail: the four tabs, the Overview reset
- * on a new selection, header actions, and the failure notice while a Task is
- * already loaded. The tab bodies have their own tests in `taskDetailViews`.
+ * Panel-level orchestration for Task Detail: the two tabs and their count, the
+ * header view controls (JSON mode, workbench expansion), the state-driven CLI
+ * chips, the copy confirmation on the Task ID, and the Overview reset on a new
+ * selection. Each body has its own dedicated coverage in `taskDetailViews`;
+ * Activity wiring lives in `taskDetailActivityWiring`.
  */
 
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HubClient } from "../../api/client";
 import type {
-  ProgressSummary,
+  ProgressStep,
   SnapshotTaskSummary,
   TaskRecord,
+  TaskStatus,
   TaskTreeResponse,
 } from "../../api/types";
 import { TaskDetailPanel } from "../../components/TaskDetailPanel";
 import type { TaskDetailPanelProps } from "../../components/TaskDetailPanel";
 
-function record(id: string, title = id): TaskRecord {
+interface RecordOptions {
+  readonly status?: TaskStatus;
+  readonly activityCount?: number;
+  readonly progress?: ProgressStep[] | null;
+  readonly title?: string;
+}
+
+function record(id: string, options: RecordOptions = {}): TaskRecord {
   return {
     id,
     rootTaskId: id,
     depth: 1,
-    status: "queued",
+    status: options.status ?? "queued",
     ownerWorkerId: null,
     createdAtMs: 1_700_000_000_000,
     updatedAtMs: 1_700_000_000_100,
@@ -35,13 +45,13 @@ function record(id: string, title = id): TaskRecord {
     claimedAtMs: null,
     cancelState: null,
     cancelReason: null,
-    progress: null,
+    progress: options.progress ?? null,
     blockedBy: [],
     resultMarkdown: null,
     resultSha256: null,
     resultRecordedAtMs: null,
     harnessSummary: null,
-    activityCount: 0,
+    activityCount: options.activityCount ?? 0,
     run: null,
     subtree: { total: 1, held: 0, queued: 1, dispatched: 0, finished: 0, cancelled: 0 },
     task: {
@@ -51,8 +61,8 @@ function record(id: string, title = id): TaskRecord {
       dependencies: [],
       category: "general",
       tags: [],
-      title,
-      prompt: `Work on ${title}.`,
+      title: options.title ?? id,
+      prompt: `Work on ${options.title ?? id}.`,
       input: null,
       expectedOutput: null,
       externalReferences: [],
@@ -63,10 +73,7 @@ function record(id: string, title = id): TaskRecord {
   };
 }
 
-function summary(
-  task: TaskRecord,
-  progressSummary: ProgressSummary | null = null,
-): SnapshotTaskSummary {
+function summary(task: TaskRecord): SnapshotTaskSummary {
   return {
     id: task.id,
     parentTaskId: null,
@@ -86,7 +93,7 @@ function summary(
     slotId: task.slotId,
     executorKind: task.executorKind,
     cancelState: task.cancelState,
-    progressSummary,
+    progressSummary: null,
     activityCount: task.activityCount,
     subtree: task.subtree,
   };
@@ -130,6 +137,7 @@ function loaded(
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("TaskDetailPanel", () => {
@@ -140,12 +148,8 @@ describe("TaskDetailPanel", () => {
   });
 
   it("keeps the Snapshot header while the full read is still loading", () => {
-    const task = record("leaf", "Run tests");
-    render(
-      <TaskDetailPanel
-        {...props({ summary: summary(task), loading: true })}
-      />,
-    );
+    const task = record("leaf", { title: "Run tests" });
+    render(<TaskDetailPanel {...props({ summary: summary(task), loading: true })} />);
     expect(screen.getByRole("heading", { name: "Run tests" })).toBeInTheDocument();
     // The header's loading marker and the body's placeholder both speak.
     expect(screen.getAllByRole("status").map((node) => node.textContent)).toEqual([
@@ -160,7 +164,7 @@ describe("TaskDetailPanel", () => {
     const onRetry = vi.fn();
     render(
       <TaskDetailPanel
-        {...props({ summary: summary(record("leaf", "Run tests")), onRetry })}
+        {...props({ summary: summary(record("leaf")), onRetry })}
       />,
     );
     expect(screen.getByText("Details are not loaded.")).toBeInTheDocument();
@@ -168,83 +172,86 @@ describe("TaskDetailPanel", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it("switches between the five tabs and exposes the selected panel", () => {
-    const task = record("leaf", "Run tests");
+  it("renders exactly two tabs and names the Activity count", () => {
+    const task = record("leaf", { activityCount: 7 });
     render(<TaskDetailPanel {...loaded(task)} />);
 
-    const tabs = within(screen.getByRole("tablist", { name: /task detail sections/i }));
-    expect(tabs.getAllByRole("tab")).toHaveLength(5);
+    const tablist = screen.getByRole("tablist", { name: /task detail sections/i });
+    const tabs = within(tablist).getAllByRole("tab");
+    expect(tabs).toHaveLength(2);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Overview", "Activity (7)"]);
+    // The three removed tabs are gone.
+    expect(screen.queryByRole("tab", { name: /tree & deps/i })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /claim & run/i })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /^json$/i })).toBeNull();
+  });
+
+  it("switches to Activity and marks the selected panel", () => {
+    const task = record("leaf");
+    render(<TaskDetailPanel {...loaded(task)} />);
+
+    const overview = screen.getByRole("tab", { name: "Overview" });
+    expect(overview).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel")).toHaveAttribute(
+      "aria-labelledby",
+      overview.getAttribute("id"),
+    );
+
+    const activityTab = screen.getByRole("tab", { name: /activity/i });
+    fireEvent.click(activityTab);
+    expect(activityTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("heading", { name: "Activity" })).toBeInTheDocument();
+  });
+
+  it("swaps the body for JSON with the header toggle and restores the tabs", () => {
+    const task = record("leaf", { activityCount: 2 });
+    const onCopyText = vi.fn();
+    render(<TaskDetailPanel {...loaded(task, { onCopyText })} />);
+
+    const jsonToggle = screen.getByRole("button", { name: "Show Task JSON" });
+    expect(jsonToggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(jsonToggle);
+
+    // The tabs are replaced by the JSON tree body.
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByLabelText("Task JSON")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /fold nested/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /expand all/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /copy json/i }));
+    expect(onCopyText).toHaveBeenCalledWith("Task JSON", JSON.stringify(task, null, 2));
+
+    // Toggling it off restores the two tabs on the previously active one.
+    fireEvent.click(screen.getByRole("button", { name: "Hide Task JSON" }));
+    expect(screen.getByRole("tablist")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    expect(screen.getByRole("tabpanel")).toHaveAttribute(
-      "aria-labelledby",
-      "detail-tab-overview",
-    );
-
-    fireEvent.click(screen.getByRole("tab", { name: "Tree & Deps" }));
-    expect(screen.getByRole("tab", { name: "Tree & Deps" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.getByRole("heading", { name: "Source Task" })).toBeInTheDocument();
-    expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", "detail-tab-tree");
-
-    fireEvent.click(screen.getByRole("tab", { name: "Claim & Run" }));
-    expect(screen.getByRole("heading", { name: "Claim" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
-    expect(screen.getByRole("heading", { name: "Activity" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
-    expect(screen.getByRole("heading", { name: "Task JSON" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Task JSON")).toBeInTheDocument();
   });
 
-  it("renders Snapshot Progress when the Task record has its real wire shape", () => {
-    const task = record("leaf", "Run tests");
-    task.status = "dispatched";
-    task.claimedWorkerId = "wkr_00000000000a";
-    task.slotId = "slot-1";
-    task.executorKind = "claude";
-    task.claimedAtMs = 1_700_000_000_050;
-    task.progress = [
-      { index: 1, title: "Compile the workspace", status: "running", startedAtMs: 1_700_000_000_060 },
-    ];
-    expect(task).toHaveProperty("progress");
-
-    const snapshotSummary: ProgressSummary = {
-      resolvedSteps: 0,
-      totalSteps: 1,
-      percentage: 0,
-      estimatedRemainingMs: 90_000,
-    };
+  it("renders both columns and hides the tab bar in expanded mode", () => {
+    const task = record("leaf", { activityCount: 1 });
+    const onToggleExpanded = vi.fn();
     render(
-      <TaskDetailPanel
-        {...loaded(task, { summary: summary(task, snapshotSummary) })}
-      />,
+      <TaskDetailPanel {...loaded(task, { expanded: true, onToggleExpanded })} />,
     );
 
-    const overview = screen.getByLabelText("Latest Harness progress");
-    // The Overview reads the steps from the Task record and the counts/estimate
-    // from the Snapshot summary; it never invents either from the other.
-    expect(overview).toHaveTextContent("Compile the workspace");
-    expect(overview).toHaveTextContent("0/1 · 0%");
-    expect(overview).toHaveTextContent("Est. 1m 30s");
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByLabelText("Activity column")).toBeInTheDocument();
+    expect(screen.getByLabelText("Overview column")).toBeInTheDocument();
+    // Both bodies are mounted at once.
+    expect(screen.getByRole("heading", { name: "Activity" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Latest Harness progress")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Claim & Run" }));
-    expect(screen.getByRole("heading", { name: "Run record" })).toBeInTheDocument();
-    // The full step list lives on Claim & Run too, with the Harness times; the
-    // report-level counts and estimate stay on the Overview card only.
-    expect(screen.getByText(/Start /)).toBeInTheDocument();
-    expect(screen.queryByText(/Estimated remaining:/)).toBeNull();
-    expect(screen.queryByRole("progressbar")).toBeNull();
+    // The header offers the collapse control instead of the expand one.
+    const toggle = screen.getByRole("button", { name: "Collapse task detail" });
+    fireEvent.click(toggle);
+    expect(onToggleExpanded).toHaveBeenCalledTimes(1);
   });
 
   it("copies the state-driven CLI command instead of writing", () => {
-    const dispatched = record("leaf", "Run tests");
-    dispatched.status = "dispatched";
+    const dispatched = record("leaf", { status: "dispatched" });
     const onCopyText = vi.fn();
     const { rerender } = render(<TaskDetailPanel {...loaded(dispatched, { onCopyText })} />);
 
@@ -252,11 +259,9 @@ describe("TaskDetailPanel", () => {
     const cancel = within(bar).getByRole("button", { name: "Copy cancel command for leaf" });
     fireEvent.click(cancel);
     expect(onCopyText).toHaveBeenCalledWith("CLI command", "myrlet tasks cancel leaf");
-    // A dispatched Task has no retry verb on this row.
     expect(within(bar).queryByRole("button", { name: /retry/i })).toBeNull();
 
-    const cancelled = record("leaf", "Run tests");
-    cancelled.status = "cancelled";
+    const cancelled = record("leaf", { status: "cancelled" });
     rerender(<TaskDetailPanel {...loaded(cancelled, { onCopyText })} />);
     const retry = screen.getByRole("button", { name: "Copy retry command for leaf" });
     fireEvent.click(retry);
@@ -265,8 +270,7 @@ describe("TaskDetailPanel", () => {
   });
 
   it("offers a held Task a cancel command and an Inspect-in-CLI hint", () => {
-    const held = record("leaf", "Run tests");
-    held.status = "held";
+    const held = record("leaf", { status: "held" });
     const onCopyText = vi.fn();
     render(<TaskDetailPanel {...loaded(held, { onCopyText })} />);
 
@@ -274,7 +278,6 @@ describe("TaskDetailPanel", () => {
     fireEvent.click(within(bar).getByRole("button", { name: "Copy cancel command for leaf" }));
     expect(onCopyText).toHaveBeenCalledWith("CLI command", "myrlet tasks cancel leaf");
 
-    // Dependency release is an edit; the row copies an inspect command instead.
     const inspect = within(bar).getByRole("button", { name: "Copy inspect command for leaf" });
     expect(within(inspect).getByText("Inspect in CLI")).toBeInTheDocument();
     fireEvent.click(inspect);
@@ -282,37 +285,28 @@ describe("TaskDetailPanel", () => {
     expect(screen.queryByRole("button", { name: /release/i })).toBeNull();
   });
 
-  it("returns to Overview when a different Task is selected", () => {
-    const first = record("leaf", "Run tests");
-    const { rerender } = render(<TaskDetailPanel {...loaded(first)} />);
+  it("copies the Task ID and morphs the chip icon into a check for a moment", () => {
+    vi.useFakeTimers();
+    const onCopyText = vi.fn();
+    render(<TaskDetailPanel {...loaded(record("leaf"), { onCopyText })} />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
-    expect(screen.getByRole("tab", { name: "JSON" })).toHaveAttribute("aria-selected", "true");
+    const chip = screen.getByRole("button", { name: "Copy Task ID" });
+    expect(chip).not.toHaveAttribute("data-copied");
+    fireEvent.click(chip);
+    expect(onCopyText).toHaveBeenCalledWith("Task ID", "leaf");
+    expect(chip).toHaveAttribute("data-copied", "true");
+    expect(chip).toHaveAttribute("title", "Copied");
 
-    const second = record("other", "Ship release");
-    rerender(<TaskDetailPanel {...loaded(second)} />);
-    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.getByRole("heading", { name: "Ship release" })).toBeInTheDocument();
+    // The confirmation is temporary; the chip returns to its copy affordance.
+    act(() => {
+      vi.advanceTimersByTime(1_500);
+    });
+    expect(chip).not.toHaveAttribute("data-copied");
   });
 
-  it("keeps the chosen tab when the same Task refreshes", () => {
-    const task = record("leaf", "Run tests");
-    const { rerender } = render(<TaskDetailPanel {...loaded(task)} />);
-
-    fireEvent.click(screen.getByRole("tab", { name: "Claim & Run" }));
-    rerender(<TaskDetailPanel {...loaded({ ...task, updatedAtMs: task.updatedAtMs + 500 })} />);
-    expect(screen.getByRole("tab", { name: "Claim & Run" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-  });
-
-  it("copies the Task ID, selects an ancestor, and closes from the header", () => {
-    const parent = record("parent", "Parent work");
-    const leaf = record("leaf", "Leaf work");
+  it("selects an ancestor and closes from the header", () => {
+    const parent = record("parent", { title: "Parent work" });
+    const leaf = record("leaf", { title: "Leaf work" });
     leaf.task.parentTaskId = "parent";
     leaf.depth = 2;
     const tree: TaskTreeResponse = {
@@ -322,18 +316,10 @@ describe("TaskDetailPanel", () => {
       relatedTruncated: false,
       truncated: false,
     };
-    const onCopyText = vi.fn();
     const onSelectTask = vi.fn();
     const onClose = vi.fn();
 
-    render(
-      <TaskDetailPanel
-        {...props({ task: leaf, tree, onCopyText, onSelectTask, onClose })}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Copy Task ID" }));
-    expect(onCopyText).toHaveBeenCalledWith("Task ID", "leaf");
+    render(<TaskDetailPanel {...props({ task: leaf, tree, onSelectTask, onClose })} />);
 
     fireEvent.click(screen.getByTitle("Open Parent work (parent)"));
     expect(onSelectTask).toHaveBeenCalledWith("parent");
@@ -343,41 +329,70 @@ describe("TaskDetailPanel", () => {
   });
 
   it("reports an ancestor the bounded tree read did not contain as a root Task", () => {
-    const leaf = record("leaf", "Leaf work");
+    const leaf = record("leaf", { title: "Leaf work" });
     leaf.task.parentTaskId = "outside";
     render(
       <TaskDetailPanel
         {...props({
           task: leaf,
-          tree: { rootTaskId: "outside", tasks: [leaf], related: [], relatedTruncated: false, truncated: true },
+          tree: {
+            rootTaskId: "outside",
+            tasks: [leaf],
+            related: [],
+            relatedTruncated: false,
+            truncated: true,
+          },
         })}
       />,
     );
-    // The breadcrumb states only relationships the read returned.
     expect(screen.getByText("Root Task")).toBeInTheDocument();
   });
 
+  it("returns to Overview and leaves JSON mode when a different Task is selected", () => {
+    const first = record("leaf", { title: "Run tests" });
+    const { rerender } = render(<TaskDetailPanel {...loaded(first)} />);
+
+    fireEvent.click(screen.getByRole("tab", { name: /activity/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Show Task JSON" }));
+    expect(screen.queryByRole("tablist")).toBeNull();
+
+    const second = record("other", { title: "Ship release" });
+    rerender(<TaskDetailPanel {...loaded(second)} />);
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("heading", { name: "Ship release" })).toBeInTheDocument();
+    expect(screen.getByRole("tablist")).toBeInTheDocument();
+  });
+
+  it("keeps the chosen tab when the same Task refreshes", () => {
+    const task = record("leaf");
+    const { rerender } = render(<TaskDetailPanel {...loaded(task)} />);
+
+    fireEvent.click(screen.getByRole("tab", { name: /activity/i }));
+    rerender(<TaskDetailPanel {...loaded({ ...task, updatedAtMs: task.updatedAtMs + 500 })} />);
+    expect(screen.getByRole("tab", { name: /activity/i })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
   it("keeps loaded content under a failure notice and dismisses only the notice", () => {
-    const task = record("leaf", "Leaf work");
+    const task = record("leaf", { title: "Leaf work" });
     const onRetry = vi.fn();
     const onDismissError = vi.fn();
     const { rerender } = render(<TaskDetailPanel {...loaded(task)} />);
 
     rerender(
       <TaskDetailPanel
-        {...loaded(task, {
-          error: "The Hub returned status 500.",
-          onRetry,
-          onDismissError,
-        })}
+        {...loaded(task, { error: "The Hub returned status 500.", onRetry, onDismissError })}
       />,
     );
 
     expect(screen.getByRole("alert", { name: /task load failed/i })).toBeInTheDocument();
     expect(screen.getByText("The Hub returned status 500.")).toBeInTheDocument();
-    // The last known Task stays visible behind the notice.
     expect(screen.getByRole("heading", { name: "Leaf work" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Timestamps" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /^retry$/i }));
     expect(onRetry).toHaveBeenCalledTimes(1);

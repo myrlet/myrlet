@@ -24,6 +24,8 @@ export interface StatusBarProps {
   readonly visibleTasks: number;
   /** A Worker focus narrows both views; it is not a status narrowing. */
   readonly focusLabel?: string | null;
+  /** The inline query narrows without touching the status set. */
+  readonly queryActive?: boolean;
   readonly relationCount: number;
   readonly zoomPercent: number | null;
   readonly onZoomIn: () => void;
@@ -42,6 +44,7 @@ export function StatusBar(props: StatusBarProps) {
     totalTasks,
     visibleTasks,
     focusLabel = null,
+    queryActive = false,
     relationCount,
     zoomPercent,
     onZoomIn,
@@ -52,7 +55,7 @@ export function StatusBar(props: StatusBarProps) {
     onToggleInspector,
   } = props;
 
-  const filtering = statuses.size > 0 || focusLabel !== null;
+  const filtering = statuses.size > 0 || focusLabel !== null || queryActive;
 
   /* Phones cannot hold five counters beside the totals: they collapse into one
      menu that names the current narrowing. Escape closes it first. */

@@ -1,16 +1,18 @@
 /**
- * The fact grid shown under Worker Details.
+ * The "Capabilities & Runtime" block of the Worker detail canvas.
  *
- * Snapshot-backed identity facts render immediately. Enrollment, credential
- * rotation, and claimable Task count come from the separate Admin Worker detail
- * read and state loading/unavailable explicitly rather than guessing.
+ * Capability chips are the deduplicated union of the reported inventory and the
+ * Hub-derived unknown names; an unknown name is flagged because it can never
+ * match a Task requirement. Runtime facts render mapped labels, never raw enums.
+ * Enrollment comes from the separate Admin Worker detail read and states loading
+ * or unavailable explicitly rather than guessing.
  */
 
-import { Copy } from "lucide-react";
+import type { ReactNode } from "react";
 
-import type { PermissionTier, WorkerApprovalStatus, WorkerDetail, WorkerRecord } from "../../api/types";
-import { formatRelativeTime, formatTimestamp } from "../../format";
-import { workerLabel } from "../../model/workerPresence";
+import type { WorkerApprovalStatus, WorkerDetail, WorkerRecord } from "../../api/types";
+import { EXECUTOR_KIND_LABELS, formatRelativeTime, formatTimestamp, isUnknownCapability } from "../../format";
+import { workerCapabilities, workerExecutorKinds } from "../../model/workerInventory";
 import type { WorkerDetailStatus } from "./useWorkerDetail";
 
 const APPROVAL_LABELS: Record<WorkerApprovalStatus, string> = {
@@ -19,50 +21,32 @@ const APPROVAL_LABELS: Record<WorkerApprovalStatus, string> = {
   revoked: "Revoked",
 };
 
-const TIER_LABELS: Record<PermissionTier, string> = {
-  owner: "Owner",
-  worker: "Worker",
-};
-
 export interface WorkerFactsProps {
   readonly worker: WorkerRecord;
   readonly detail: WorkerDetail | null;
   readonly detailStatus: WorkerDetailStatus;
   readonly detailError: string | null;
-  readonly onCopyText: (label: string, text: string) => void;
   readonly onRetryDetail: () => void;
 }
 
-function timeValue(
+function enrollment(
   status: WorkerDetailStatus,
-  value: number | null | undefined,
-  missingLabel: string,
-  titlePrefix: string,
-) {
+  detail: WorkerDetail | null,
+): string | ReactNode {
   if (status === "loading") {
     return "Loading…";
   }
   if (status !== "ready") {
     return "Unavailable";
   }
-  if (value == null) {
-    return missingLabel;
-  }
-  return (
-    <span title={`${titlePrefix} ${formatTimestamp(value)}`}>
-      {formatRelativeTime(value)}
-    </span>
-  );
-}
-
-function countValue(status: WorkerDetailStatus, detail: WorkerDetail | null): string | number {
-  if (status === "loading") {
-    return "Loading…";
-  }
-  if (status !== "ready" || detail === null) {
+  if (detail?.createdAtMs == null) {
     return "Unavailable";
   }
-  return detail.claimableTaskIds.length;
+  return (
+    <span title={`Enrolled ${formatTimestamp(detail.createdAtMs)}`}>
+      {formatRelativeTime(detail.createdAtMs)}
+    </span>
+  );
 }
 
 export function WorkerFacts({
@@ -70,52 +54,64 @@ export function WorkerFacts({
   detail,
   detailStatus,
   detailError,
-  onCopyText,
   onRetryDetail,
 }: WorkerFactsProps) {
+  const executorKinds = workerExecutorKinds(worker);
+  const labels = [
+    ...new Set([...workerCapabilities(worker), ...worker.unknownCapabilities]),
+  ].sort();
+
   return (
-    <>
-      <dl className="worker-facts">
-        <dt>Worker ID</dt>
-        <dd className="worker-copy-id">
-          <code>{worker.workerId}</code>
-          <button
-            type="button"
-            className="icon-button"
-            title="Copy Worker ID"
-            aria-label="Copy Worker ID"
-            onClick={() => onCopyText("worker ID", worker.workerId)}
-          >
-            <Copy size={13} />
-          </button>
-        </dd>
-        <dt>Display name</dt>
-        <dd>{workerLabel(worker)}</dd>
-        <dt>Roles</dt>
-        <dd>{worker.roles.length === 0 ? "—" : worker.roles.join(", ")}</dd>
-        <dt>Permission tier</dt>
-        <dd>{TIER_LABELS[worker.permissionTier]}</dd>
-        <dt>Last Hub contact</dt>
+    <section className="worker-runtime" aria-label="Capabilities and runtime">
+      <header className="worker-section-head">
+        <span className="worker-section-title">Capabilities &amp; Runtime</span>
+        {labels.length > 0 ? (
+          <span className="worker-section-note tabular">{labels.length} total</span>
+        ) : null}
+      </header>
+
+      {labels.length > 0 ? (
+        <ul className="worker-capability-chips" aria-label="Reported capabilities">
+          {labels.map((label) => {
+            const unknown = isUnknownCapability(label, worker.unknownCapabilities);
+            return (
+              <li key={label} className="capability-chip" data-unknown={unknown ? "true" : undefined}>
+                {label}
+                {unknown ? <span className="capability-flag">unknown</span> : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="worker-section-empty">None reported</p>
+      )}
+
+      <dl className="worker-runtime-list">
+        <dt>Executor kinds</dt>
         <dd>
-          {worker.lastSeenAtMs == null ? "Unknown" : formatRelativeTime(worker.lastSeenAtMs)}
-        </dd>
-        <dt>Approval</dt>
-        <dd>{APPROVAL_LABELS[worker.approval]}</dd>
-        <dt>Enrolled</dt>
-        <dd data-worker-detail="enrolled">
-          {timeValue(detailStatus, detail?.createdAtMs, "Unavailable", "Enrolled")}
-        </dd>
-        <dt>Credential rotated</dt>
-        <dd data-worker-detail="rotated">
-          {timeValue(
-            detailStatus,
-            detail?.rotatedAtMs,
-            "Not rotated or unknown",
-            "Credential rotated",
+          {executorKinds.length === 0 ? (
+            <span className="cell-empty">—</span>
+          ) : (
+            <span className="capability-list">
+              {executorKinds.map((kind, index) => (
+                <span
+                  className="capability-chip"
+                  key={kind}
+                  title={index === 0 ? `${EXECUTOR_KIND_LABELS[kind]} (default)` : EXECUTOR_KIND_LABELS[kind]}
+                >
+                  {EXECUTOR_KIND_LABELS[kind]}
+                  {index === 0 ? <span className="cell-muted"> · default</span> : null}
+                </span>
+              ))}
+            </span>
           )}
         </dd>
-        <dt>Claimable tasks</dt>
-        <dd data-worker-detail="claimable">{countValue(detailStatus, detail)}</dd>
+        <dt>Roles</dt>
+        <dd>{worker.roles.length === 0 ? "—" : worker.roles.join(", ")}</dd>
+        <dt>Approval</dt>
+        <dd>{APPROVAL_LABELS[worker.approval]}</dd>
+        <dt>Enrollment</dt>
+        <dd data-worker-detail="enrolled">{enrollment(detailStatus, detail)}</dd>
       </dl>
 
       {detailStatus === "loading" ? (
@@ -135,6 +131,6 @@ export function WorkerFacts({
           </button>
         </div>
       ) : null}
-    </>
+    </section>
   );
 }

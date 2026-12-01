@@ -1,251 +1,26 @@
 /**
- * Activity tab: the read-only Harness timeline, ordered by `seq`.
+ * Activity: the read-only Harness timeline, ordered by `seq`, under the run
+ * telemetry bar and behind a local filter + search row.
  *
- * `seq 0` is the exact startup prompt; `message` items are intermediate assistant
- * text; `toolCall` items carry a name, an input, an output, and a status.
- *
- * A local filter row narrows what is rendered (`All`, `Errors only`, `Tool
- * calls`) without changing what Activity means or how much was captured: it is a
- * pure view over the already-read items.
- *
- * A tool call starts as one compact row: sequence, tool name, its status, and a
- * one-line preview. Expanding the row (button, `aria-expanded`) reveals the
- * complete input and output as stored, with Copy actions for each. Expansion is
- * keyed by `seq`, so a re-read that corrects the same item — a `running` call
- * replaced in place by its completed form — keeps the row open and the focus
- * where the reader left it.
+ * A local filter (`All`, `Errors only`, `Tool calls`) and the search input
+ * narrow what is rendered without changing what Activity means or how much was
+ * captured: both are pure views over the already-read items.
  *
  * Activity is not a verdict and never changes Task status. A tool that the
- * Harness reported as an error is labelled as that report, a call still awaiting
- * its end is `running`, and an output the Harness never emitted is stated as
- * absent instead of being inferred from the Task outcome. The Summary is shown
- * separately in the Overview, and a Result always takes precedence there.
+ * Harness reported as an error is labelled as that report, a call still
+ * awaiting its end is `running`, and an output the Harness never emitted is
+ * stated as absent instead of being inferred from the Task outcome.
  */
 
-import { useCallback, useState } from "react";
-import { ChevronRight, Copy } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { Search } from "lucide-react";
 
-import type { ActivityItem, TaskRecord } from "../../api/types";
-import { ACTIVITY_STATUS_LABELS } from "../../format";
+import type { TaskRecord } from "../../api/types";
 import type { TaskActivityState } from "../../state/useTaskActivity";
-
-type ActivityFilter = "all" | "errors" | "toolCalls";
-
-const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "errors", label: "Errors only" },
-  { id: "toolCalls", label: "Tool calls" },
-];
-
-function matchesFilter(item: ActivityItem, filter: ActivityFilter): boolean {
-  switch (filter) {
-    case "all":
-      return true;
-    case "errors":
-      // The Harness's own `isError` report; never inferred from the Task state.
-      return item.isError === true;
-    case "toolCalls":
-      return item.kind === "toolCall";
-  }
-}
-
-/** Longest prompt/message preview kept inline; the full value is in the title. */
-const PREVIEW_CHARS = 400;
-/** Longest single-line preview for a collapsed tool-call row. */
-const ROW_PREVIEW_CHARS = 90;
-
-function preview(text: string | null | undefined): string | null {
-  if (text == null || text === "") {
-    return null;
-  }
-  return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS)}…` : text;
-}
-
-/** First non-empty line of a tool input/output, trimmed for the compact row. */
-function firstLine(text: string | null | undefined): string | null {
-  if (text == null) {
-    return null;
-  }
-  const line = text
-    .split(/\r?\n/)
-    .map((part) => part.trim())
-    .find((part) => part !== "");
-  if (line === undefined) {
-    return null;
-  }
-  return line.length > ROW_PREVIEW_CHARS ? `${line.slice(0, ROW_PREVIEW_CHARS)}…` : line;
-}
-
-function activityLabel(item: ActivityItem): string {
-  switch (item.kind) {
-    case "prompt":
-      return "Startup prompt";
-    case "message":
-      return "Message";
-    case "toolCall":
-      return item.name ?? "Tool call";
-  }
-}
-
-/** What the compact row says about a call whose output is not there. */
-function missingOutputNote(item: ActivityItem): string | null {
-  if (item.kind !== "toolCall" || item.output != null) {
-    return null;
-  }
-  switch (item.status) {
-    case "running":
-      return "No output yet: the Harness has not finished this call.";
-    case "completed":
-      return "The Harness reported this call ended without output.";
-    default:
-      return "No output was captured for this call.";
-  }
-}
-
-function toolStatusLabel(item: ActivityItem): string | null {
-  if (item.kind !== "toolCall" || item.status == null) {
-    return null;
-  }
-  return ACTIVITY_STATUS_LABELS[item.status];
-}
-
-function reportedError(item: ActivityItem): boolean {
-  return item.kind === "toolCall" && item.isError === true;
-}
-
-interface IoBlockProps {
-  readonly label: string;
-  readonly text: string;
-  readonly onCopy: () => void;
-}
-
-/** One complete stored value, wrapped for narrow panes and scrollable when tall. */
-function IoBlock({ label, text, onCopy }: IoBlockProps) {
-  return (
-    <div className="activity-io">
-      <div className="activity-io-head">
-        <span className="activity-io-label">{label}</span>
-        <button
-          type="button"
-          className="button button-sm button-ghost activity-io-copy"
-          onClick={onCopy}
-          title={`Copy tool ${label}`}
-        >
-          <Copy size={11} aria-hidden="true" />
-          <span>Copy</span>
-        </button>
-      </div>
-      <pre className="activity-io-value" tabIndex={0}>
-        {text}
-      </pre>
-    </div>
-  );
-}
-
-interface ActivityRowProps {
-  readonly item: ActivityItem;
-  readonly expanded: boolean;
-  readonly onToggle: (seq: number) => void;
-  readonly onCopyText: (label: string, text: string) => void;
-}
-
-function ActivityRow({ item, expanded, onToggle, onCopyText }: ActivityRowProps) {
-  const text = preview(item.text);
-  const statusLabel = toolStatusLabel(item);
-  const isTool = item.kind === "toolCall";
-  const bodyId = `activity-item-${item.seq}`;
-  const summary = isTool ? firstLine(item.input) : null;
-  const missing = missingOutputNote(item);
-  const toggle = useCallback(() => onToggle(item.seq), [item.seq, onToggle]);
-  const copyInput = useCallback(
-    () => onCopyText(`tool ${activityLabel(item)} input`, item.input ?? ""),
-    [item, onCopyText],
-  );
-  const copyOutput = useCallback(
-    () => onCopyText(`tool ${activityLabel(item)} output`, item.output ?? ""),
-    [item, onCopyText],
-  );
-
-  return (
-    <li
-      className="activity-row"
-      data-kind={item.kind}
-      data-status={item.status ?? undefined}
-      data-error={item.isError === true ? "true" : undefined}
-      data-expanded={isTool ? expanded : undefined}
-    >
-      <div className="activity-row-head">
-        <span className="activity-seq mono tabular" title={`Sequence ${item.seq}`}>
-          {item.seq}
-        </span>
-        {isTool ? (
-          <button
-            type="button"
-            className="activity-toggle"
-            aria-expanded={expanded}
-            aria-controls={bodyId}
-            onClick={toggle}
-            title={expanded ? "Hide the full input and output" : "Show the full input and output"}
-          >
-            <ChevronRight size={12} aria-hidden="true" className="activity-chevron" />
-            <span className="activity-kind">{activityLabel(item)}</span>
-            {summary === null ? null : (
-              <span className="activity-row-preview" aria-hidden="true">
-                {summary}
-              </span>
-            )}
-            <span className="visually-hidden">
-              {expanded ? " — hide full input and output" : " — show full input and output"}
-            </span>
-          </button>
-        ) : (
-          <span className="activity-kind">{activityLabel(item)}</span>
-        )}
-        {statusLabel === null ? null : (
-          <span
-            className="activity-status"
-            data-status={item.status ?? undefined}
-            title={
-              reportedError(item)
-                ? "The Harness reported this tool call as an error; Activity is not a Task verdict."
-                : undefined
-            }
-          >
-            {statusLabel}
-          </span>
-        )}
-        {reportedError(item) ? (
-          <span
-            className="activity-status"
-            data-status="error"
-            title="The Harness reported this tool call as an error; Activity is not a Task verdict."
-          >
-            Reported error
-          </span>
-        ) : null}
-      </div>
-
-      {isTool ? (
-        expanded ? (
-          <div className="activity-row-body" id={bodyId}>
-            {item.input == null ? (
-              <p className="activity-io-missing">No input was captured for this call.</p>
-            ) : (
-              <IoBlock label="input" text={item.input} onCopy={copyInput} />
-            )}
-            {item.output == null ? (
-              missing === null ? null : <p className="activity-io-missing">{missing}</p>
-            ) : (
-              <IoBlock label="output" text={item.output} onCopy={copyOutput} />
-            )}
-          </div>
-        ) : null
-      ) : (
-        text === null ? null : <p className="activity-text">{text}</p>
-      )}
-    </li>
-  );
-}
+import { ActivityRow } from "./ActivityRow";
+import { RunTelemetry } from "./RunTelemetry";
+import type { ActivityFilter } from "./activityFacts";
+import { ACTIVITY_FILTERS, matchesFilter, matchesSearch } from "./activityFacts";
 
 export interface ActivityTabViewProps {
   readonly task: TaskRecord;
@@ -259,26 +34,22 @@ export function ActivityTabView({ task, activity, onCopyText }: ActivityTabViewP
   /*
    * A captured timeline that is not read yet is pending on the first paint too:
    * `activityCount` already proves items exist, so an opened tab states that it
-   * is loading instead of claiming it has nothing. `awaitingFirstPage` covers
-   * the same moment for a Task whose count is not known yet; it is false when a
-   * read cannot start, so this never becomes a permanent loading claim.
+   * is loading instead of claiming it has nothing.
    */
   const pending =
     activity.loading || (activity.items.length === 0 && activity.awaitingFirstPage);
-  // Expansion is keyed by `seq`, so a refresh that replaces an item in place
-  // keeps the row open instead of resetting the reader's view.
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
-  // A local view filter over the already-read items; it never changes what
-  // Activity means, only which captured rows are painted.
   const [filter, setFilter] = useState<ActivityFilter>("all");
+  const [query, setQuery] = useState("");
 
-  // A new Task is a new timeline: drop expansion and the filter from the
-  // previous selection.
+  // A new Task is a new timeline: drop expansion, the filter, and the search
+  // from the previous selection.
   const [shownTaskId, setShownTaskId] = useState(task.id);
   if (shownTaskId !== task.id) {
     setShownTaskId(task.id);
     setExpanded(new Set());
     setFilter("all");
+    setQuery("");
   }
 
   const toggle = useCallback((seq: number) => {
@@ -294,10 +65,19 @@ export function ActivityTabView({ task, activity, onCopyText }: ActivityTabViewP
   }, []);
 
   const reportedErrorCount = activity.items.filter((item) => item.isError === true).length;
-  const shownItems = activity.items.filter((item) => matchesFilter(item, filter));
+  const trimmedQuery = query.trim();
+  const shownItems = useMemo(
+    () =>
+      activity.items.filter(
+        (item) => matchesFilter(item, filter) && matchesSearch(item, trimmedQuery),
+      ),
+    [activity.items, filter, trimmedQuery],
+  );
 
   return (
     <>
+      <RunTelemetry key={`telemetry:${task.id}`} task={task} />
+
       <section className="detail-section">
         <div className="prompt-box-head">
           <h3 className="detail-section-title">Activity</h3>
@@ -334,30 +114,49 @@ export function ActivityTabView({ task, activity, onCopyText }: ActivityTabViewP
           </p>
         ) : (
           <>
-            <div className="activity-filter" role="group" aria-label="Filter Activity">
-              {ACTIVITY_FILTERS.map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  className="activity-filter-btn"
-                  data-active={filter === entry.id}
-                  aria-pressed={filter === entry.id}
-                  onClick={() => setFilter(entry.id)}
-                >
-                  {entry.label}
-                  {entry.id === "errors" ? (
-                    <span className="activity-filter-count tabular">
-                      {reportedErrorCount}
-                    </span>
-                  ) : null}
-                </button>
-              ))}
+            <div className="activity-controls">
+              <div className="activity-filter" role="group" aria-label="Filter Activity">
+                {ACTIVITY_FILTERS.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    className="activity-filter-btn"
+                    data-active={filter === entry.id}
+                    aria-pressed={filter === entry.id}
+                    onClick={() => setFilter(entry.id)}
+                  >
+                    {entry.label}
+                    {entry.id === "errors" ? (
+                      <span
+                        className="activity-filter-count tabular"
+                        data-empty={reportedErrorCount === 0 ? "true" : undefined}
+                      >
+                        <span className="activity-filter-dot" aria-hidden="true" />
+                        {reportedErrorCount}
+                      </span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+              <label className="activity-search">
+                <Search size={13} strokeWidth={1.75} aria-hidden="true" />
+                <input
+                  type="search"
+                  className="activity-search-input"
+                  placeholder="Search Activity…"
+                  aria-label="Search Activity"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </label>
             </div>
             {shownItems.length === 0 ? (
               <p className="detail-empty">
-                {filter === "errors"
-                  ? "No tool call was reported as an error."
-                  : "No Activity of this kind was captured."}
+                {trimmedQuery !== ""
+                  ? `No Activity matches “${trimmedQuery}”.`
+                  : filter === "errors"
+                    ? "No tool call was reported as an error."
+                    : "No Activity of this kind was captured."}
               </p>
             ) : (
               <ul className="activity-list" aria-label="Harness Activity timeline">

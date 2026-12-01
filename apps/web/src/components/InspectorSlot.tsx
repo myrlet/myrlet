@@ -7,7 +7,7 @@
  * wrapper, so it can never swallow the panel's own close control.
  */
 
-import type { RefObject } from "react";
+import type { CSSProperties, RefObject } from "react";
 
 import type { HubClient } from "../api/client";
 import type {
@@ -45,6 +45,10 @@ export interface InspectorSlotProps {
   readonly clientRef: RefObject<HubClient | null>;
   /** Latest `task.activity` hint, so the open Activity tab can re-read itself. */
   readonly activityHint?: ActivityHint | null;
+  /** Display labels keyed by Worker id. */
+  readonly workerLabels?: ReadonlyMap<string, string>;
+  /** Opens the Workers surface focused on a Worker. */
+  readonly onOpenWorker?: (workerId: string) => void;
 }
 
 export function InspectorSlot({
@@ -65,14 +69,62 @@ export function InspectorSlot({
   onOpenWorkers,
   clientRef,
   activityHint = null,
+  workerLabels,
+  onOpenWorker,
 }: InspectorSlotProps) {
   if (!inspector.open) {
     return null;
   }
+
+  /* Workbench mode is a centered modal with its own backdrop, so it replaces
+     the peek drawer rather than sitting beside it. */
+  if (inspector.expanded && selectedTaskId !== null) {
+    return (
+      <>
+        <button
+          type="button"
+          className="workbench-scrim"
+          tabIndex={-1}
+          aria-hidden="true"
+          onClick={inspector.collapse}
+        />
+        <div
+          ref={inspector.panelRef}
+          className="inspector-slot inspector-slot-workbench"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Task detail workbench"
+          tabIndex={-1}
+        >
+          <TaskDetailPanel
+            selectedTaskId={selectedTaskId}
+            summary={selectedSummary}
+            task={selectedTask}
+            tree={selectedTree}
+            loading={loading}
+            error={error}
+            onClose={onClearSelection}
+            onSelectTask={onSelectTask}
+            onCopyText={onCopyText}
+            onRetry={onRetrySelected}
+            onDismissError={onDismissError}
+            clientRef={clientRef}
+            activityHint={activityHint}
+            workerLabels={workerLabels}
+            onOpenWorker={onOpenWorker}
+            expanded
+            onToggleExpanded={inspector.collapse}
+          />
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       <div
         className="resize-handle"
+        data-floating="true"
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize inspector"
@@ -96,7 +148,7 @@ export function InspectorSlot({
       <div
         ref={inspector.panelRef}
         className="inspector-slot"
-        style={{ width: `${inspector.width}px` }}
+        style={{ "--inspector-width": `${inspector.width}px` } as CSSProperties}
         tabIndex={-1}
       >
         {selectedTaskId !== null ? (
@@ -114,6 +166,10 @@ export function InspectorSlot({
             onDismissError={onDismissError}
             clientRef={clientRef}
             activityHint={activityHint}
+            workerLabels={workerLabels}
+            onOpenWorker={onOpenWorker}
+            expanded={false}
+            onToggleExpanded={inspector.expand}
           />
         ) : (
           <WorkspaceInspector

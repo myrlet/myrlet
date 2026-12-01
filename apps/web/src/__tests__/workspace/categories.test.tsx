@@ -261,6 +261,21 @@ describe("Category workspace scope", () => {
     expect(document.querySelector(".status-bar")).toHaveTextContent("4 tasks · 2 relations");
   });
 
+  it("opens a Task from All Tasks without rewriting the category scope", async () => {
+    stubCategorySnapshot([G1, GC1, R1, RC1]);
+    await connectWorkspace();
+    fireEvent.click(screen.getByRole("button", { name: /^all\b/i }));
+    await chooseCategory("All Tasks");
+    expect(categoryTrigger()).toHaveTextContent("All Tasks");
+    openList();
+    // Docs-scoped child: opening it must not drag the scope away from All Tasks.
+    fireEvent.click(document.querySelector('.list-row[data-task-id="gc1"]') as HTMLElement);
+    await waitFor(() => {
+      expect(document.querySelector(".detail-pane")).not.toBeNull();
+    });
+    expect(categoryTrigger()).toHaveTextContent("All Tasks");
+  });
+
   it("keeps the category across Board and List, and lets ⌘K jump across scopes", async () => {
     stubCategorySnapshot([G1, GC1, R1, RC1]);
     await connectWorkspace();

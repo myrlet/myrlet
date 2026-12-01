@@ -1,19 +1,16 @@
 /**
- * Unit coverage for the React-free Task Detail projections: root-to-current
- * ancestry (missing parents, cycles, and the display bound) and the bounded
- * Context Mini-Tree ordering/deduplication.
+ * Unit coverage for the React-free Task Detail projection: the root-to-current
+ * ancestry (missing parents, cycles, and the display bound).
+ *
+ * The two-tab panel renders relations inline instead of a mini-tree, so the
+ * former mini-tree helpers are gone; only `buildAncestry` remains.
  */
 
 import { describe, expect, it } from "vitest";
 
 import { compareTasks } from "../../model/taskIndex";
 import type { TaskRecord, TaskTreeResponse } from "../../api/types";
-import {
-  MAX_ANCESTRY_LENGTH,
-  buildAncestry,
-  miniTreeRows,
-  minimumDepth,
-} from "../../components/taskDetail/projections";
+import { MAX_ANCESTRY_LENGTH, buildAncestry } from "../../components/taskDetail/projections";
 
 function record(
   id: string,
@@ -128,51 +125,5 @@ describe("buildAncestry", () => {
     const tasks = [record("mid"), fromTree];
     const chain = buildAncestry(record("leaf", "mid"), tree(tasks));
     expect(chain[chain.length - 1].task.title).toBe("From tree");
-  });
-});
-
-describe("miniTreeRows", () => {
-  it("renders a depth-first tree with siblings in deterministic order", () => {
-    const rows = miniTreeRows(
-      tree([
-        record("root"),
-        record("b", "root", { createdAtMs: 20 }),
-        record("a", "root", { createdAtMs: 10 }),
-        record("a1", "a", { createdAtMs: 5 }),
-      ]),
-    );
-    expect(rows.map((row) => row.id)).toEqual(["root", "a", "a1", "b"]);
-  });
-
-  it("promotes a Task whose parent is missing from the bounded read to a root", () => {
-    const rows = miniTreeRows(tree([record("orphan", "outside"), record("root")], true));
-    expect(rows.map((row) => row.id).sort()).toEqual(["orphan", "root"]);
-  });
-
-  it("lists a self-parented Task exactly once", () => {
-    const rows = miniTreeRows(tree([record("self", "self")]));
-    expect(rows.map((row) => row.id)).toEqual(["self"]);
-  });
-
-  it("lists every member of a parent cycle exactly once", () => {
-    const rows = miniTreeRows(tree([record("a", "b"), record("b", "a")]));
-    expect(rows.map((row) => row.id).sort()).toEqual(["a", "b"]);
-  });
-
-  it("returns an empty projection for an empty read and scales to the read bound", () => {
-    expect(miniTreeRows(tree([]))).toEqual([]);
-    const many = Array.from({ length: 200 }, (_, index) =>
-      record(`t${index}`, index === 0 ? null : `t${index - 1}`),
-    );
-    expect(miniTreeRows(tree(many))).toHaveLength(200);
-  });
-});
-
-describe("minimumDepth", () => {
-  it("is 0 for an empty projection and the shallowest row otherwise", () => {
-    expect(minimumDepth([])).toBe(0);
-    expect(
-      minimumDepth([record("a", null, { depth: 3 }), record("b", null, { depth: 2 })]),
-    ).toBe(2);
   });
 });

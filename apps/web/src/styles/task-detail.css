@@ -1,11 +1,15 @@
 /* Task Detail Pane */
 .detail-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: flex-start;
   gap: 8px;
   flex: none;
-  padding: 14px 12px 12px 16px;
+  padding: 12px 12px 11px 16px;
   border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
 }
 
 .detail-heading {
@@ -61,6 +65,84 @@
   opacity: 0.7;
 }
 
+/* Row 1: ancestry breadcrumb, the copyable Task ID, and the view controls. */
+.detail-header-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.detail-header-top .detail-breadcrumb {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.detail-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  margin-left: auto;
+}
+
+.icon-button[data-active="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* The Task ID chip: one click copies, and the icon morphs into a check. */
+.detail-id-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--bg-well);
+  color: var(--text-muted);
+  transition: var(--transition-control);
+}
+
+.detail-id-chip:hover {
+  border-color: var(--border-default);
+  color: var(--text-secondary);
+}
+
+.detail-id-chip[data-copied="true"] {
+  border-color: var(--status-finished-border);
+  background: var(--status-finished-bg);
+  color: var(--status-finished-fg);
+}
+
+.detail-id-chip-text {
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+.detail-id-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  animation: detail-icon-pop 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes detail-icon-pop {
+  from {
+    transform: scale(0.7);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
 .detail-title {
   color: var(--text-primary);
   font-size: 15px;
@@ -70,10 +152,18 @@
   overflow-wrap: anywhere;
 }
 
+/* Row 2: exactly two lines, with the full text kept in the title attribute. */
+.detail-title-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .detail-subtitle {
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
   font-size: 11px;
@@ -94,15 +184,49 @@
   font-size: 11px;
 }
 
-/* State-driven CLI command row: it lives in the fixed header block, so it stays
-   visible while the tab body scrolls. Every button only copies text. */
+/* State-driven CLI chips: they live in the sticky header block, so they stay
+   visible while the panel body scrolls. Every chip only copies text. */
 .detail-action-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
-  margin-top: 2px;
+}
+
+.detail-cli-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: var(--transition-control);
+}
+
+.detail-cli-chip:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.detail-cli-chip[data-kind="cancel"]:hover {
+  border-color: var(--status-cancelled-border);
+  background: var(--status-cancelled-bg);
+  color: var(--status-cancelled-fg);
+}
+
+.detail-cli-chip[data-kind="retry"]:hover {
+  border-color: var(--status-finished-border);
+  background: var(--status-finished-bg);
+  color: var(--status-finished-fg);
 }
 
 .detail-action-kicker {
@@ -114,108 +238,9 @@
   letter-spacing: 0.07em;
 }
 
-/* Claim & Run meter: it restates the resolved counts as a visual and keeps the
-   block's own gap, so it needs no local margin. */
+/* A progress meter inside a card keeps the block's own gap, no local margin. */
 .progress-block-meter {
   margin: 0;
-}
-
-/* Latest Harness progress card on the Overview tab. */
-.overview-progress-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 11px 12px;
-  border: 1px solid var(--status-dispatched-border);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--status-dispatched-bg) 45%, var(--bg-surface));
-}
-
-.overview-progress-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.overview-progress-kicker {
-  flex: none;
-  color: var(--status-dispatched-fg);
-  font-size: 9.5px;
-  font-weight: 650;
-  letter-spacing: 0.07em;
-}
-
-.overview-progress-provider {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 10.5px;
-}
-
-.overview-progress-age {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 10.5px;
-}
-
-/* The Overview meter sits between the counts row and the steps, sharing the
-   card's vertical rhythm. */
-.overview-progress-meter {
-  margin: 0;
-}
-
-.overview-progress-text {
-  color: var(--text-primary);
-  font-size: 12px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-/* Ordered Harness step list on the Overview card. */
-.overview-progress-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.overview-progress-steps li {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  min-width: 0;
-  font-size: 12px;
-}
-
-.overview-progress-step-index {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 10.5px;
-}
-
-.overview-progress-step-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-primary);
-}
-
-.overview-progress-step-status {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 10.5px;
-}
-
-.overview-progress-steps li[data-status="running"] .overview-progress-step-status {
-  color: var(--status-dispatched-fg);
-}
-
-.overview-progress-steps li[data-status="blocked"] .overview-progress-step-status {
-  color: var(--status-held-fg);
 }
 
 /* List column: resolved counts, optional percentage, and reported estimate. */
@@ -223,88 +248,13 @@
   color: var(--text-muted);
 }
 
-/* Claim & Run step list with Harness-reported times. */
-.progress-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.progress-step-head {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  min-width: 0;
-}
-
-.progress-step-index {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 10.5px;
-}
-
-.progress-step-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--text-primary);
-  font-size: 12.5px;
-}
-
-.progress-step-status {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 10.5px;
-}
-
-.progress-steps li[data-status="running"] .progress-step-status {
-  color: var(--status-dispatched-fg);
-}
-
-.progress-steps li[data-status="blocked"] .progress-step-status {
-  color: var(--status-held-fg);
-}
-
-.progress-step-detail {
-  color: var(--text-muted);
-  font-size: 11.5px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-/* No Progress yet: a quieter card that states the absence and why it matters. */
-.overview-progress-card[data-empty="true"] {
-  border-style: dashed;
-  border-color: var(--border-default);
-  background: var(--bg-canvas);
-}
-
-.overview-progress-card[data-empty="true"] .overview-progress-kicker {
-  color: var(--text-muted);
-}
-
-/* Progress shown as supporting context, not the leading fact. */
-.overview-progress-card[data-compact="true"] {
-  padding: 9px 11px;
-  background: var(--bg-canvas);
-}
-
-.overview-progress-card[data-compact="true"] .overview-progress-text {
-  font-size: 11.5px;
-}
-
-.overview-note {
-  font-style: normal;
-}
-
 .detail-tabs {
+  position: relative;
   display: flex;
   align-items: stretch;
-  gap: 4px;
+  gap: 0;
   flex: none;
-  height: 36px;
+  height: 38px;
   padding: 0 12px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-surface);
@@ -316,11 +266,32 @@
   display: none;
 }
 
+/* The single indicator slides between the two tabs with a transform, so the
+   motion is composite-only and never re-lays-out the row. */
+.detail-tab-indicator {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: calc(50% - 12px);
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+  transform: translateX(12px);
+  transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
+}
+
+.detail-tab-indicator[data-index="1"] {
+  transform: translateX(calc(100% + 12px));
+}
+
 .detail-tab {
   position: relative;
   display: inline-flex;
   align-items: center;
-  flex: none;
+  justify-content: center;
+  flex: 1 1 0;
+  min-width: 0;
   height: 100%;
   padding: 0 8px;
   border: 0;
@@ -329,6 +300,8 @@
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: var(--transition-colors);
 }
 
@@ -341,31 +314,41 @@
   font-weight: 600;
 }
 
-.detail-tab[data-active="true"]::after {
-  content: "";
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: 0;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
+/* Workbench mode hides the tab row and renders both columns at once. */
+.detail-body-workbench {
+  overflow: auto;
 }
 
-/* Phones: five tabs must fit the full sheet width, so the gutters shrink
-   instead of a hidden horizontal scroll leaving `JSON` unreachable. */
-@media (max-width: 480px) {
-  .detail-tabs {
-    gap: 1px;
-    padding: 0 4px;
-  }
-
-  .detail-tab {
-    padding: 0 4px;
-    font-size: 11px;
-  }
+/* Workbench: the Overview column is a fixed ~400px beside the Activity stream. */
+.detail-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 20px;
+  align-items: start;
 }
 
+.detail-column {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.detail-column-activity {
+  border-right: 1px solid var(--border-subtle);
+  padding-right: 20px;
+}
+
+@media (max-width: 760px) {
+  .detail-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .detail-column-activity {
+    border-right: 0;
+    padding-right: 0;
+  }
+}
 
 .detail-body {
   display: flex;
@@ -748,6 +731,27 @@
   font-size: 11.5px;
 }
 
+/* A claimed Worker opens the Workers surface; the raw id is its tooltip. */
+.detail-worker-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  text-decoration: underline dotted var(--border-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+
+.detail-worker-link:hover,
+.detail-worker-link:focus-visible {
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+}
+
 .detail-empty {
   font-size: 12px;
   color: var(--text-muted);
@@ -811,4 +815,481 @@
 
 .detail-error-actions .icon-button {
   color: var(--status-cancelled-fg);
+}
+
+/* --------------------------------------------------------------------- */
+/* Overview: mini stepper, blocker callout, clamped sections, relations   */
+/* --------------------------------------------------------------------- */
+
+.overview-stepper {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}
+
+.overview-stepper[data-empty="true"] {
+  border-style: dashed;
+  border-color: var(--border-default);
+}
+
+.overview-stepper-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.overview-stepper-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.overview-stepper-kicker {
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.overview-stepper-counts {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+}
+
+/* The track is a single row of nodes; a long plan scrolls inside it rather
+   than wrapping into a block that outgrows the header above. */
+.overview-stepper-track {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  margin: 0;
+  padding: 2px 0;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.overview-stepper-node {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 0;
+  min-width: 52px;
+  max-width: 140px;
+}
+
+/* The connector hairline runs between neighbouring nodes, behind the dots. */
+.overview-stepper-node::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  right: 50%;
+  width: 100%;
+  height: 1px;
+  background: var(--border-default);
+}
+
+.overview-stepper-node:first-child::before {
+  display: none;
+}
+
+.overview-stepper-node[data-status="done"]::before,
+.overview-stepper-node[data-status="skipped"]::before {
+  background: var(--status-finished-border);
+}
+
+.overview-stepper-dot {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+}
+
+.overview-stepper-node[data-status="done"] .overview-stepper-dot,
+.overview-stepper-node[data-status="skipped"] .overview-stepper-dot {
+  border-color: var(--status-finished-border);
+  background: var(--status-finished-bg);
+  color: var(--status-finished-fg);
+}
+
+.overview-stepper-node[data-status="running"] .overview-stepper-dot {
+  border-color: var(--status-dispatched-fg);
+  background: var(--status-dispatched-bg);
+}
+
+.overview-stepper-node[data-status="blocked"] .overview-stepper-dot {
+  border-color: var(--status-held-border);
+  background: var(--status-held-bg);
+  color: var(--status-held-fg);
+}
+
+.overview-stepper-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--status-dispatched-fg);
+  animation: stepper-pulse 1.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+@keyframes stepper-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-dispatched-fg) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--status-dispatched-fg) 0%, transparent);
+  }
+}
+
+.overview-stepper-label {
+  max-width: 100%;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.overview-stepper-node[data-status="running"] .overview-stepper-label,
+.overview-stepper-node[data-status="blocked"] .overview-stepper-label {
+  color: var(--text-primary);
+}
+
+.overview-stepper-active {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+
+.overview-stepper-index {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.overview-stepper-active-title {
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.overview-stepper-duration {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+/* Held / blocked callout: amber, with the actual unresolved prerequisites. */
+.overview-blocked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--status-held-border);
+  border-left: 3px solid var(--status-held-fg);
+  border-radius: var(--radius-md);
+  background: var(--status-held-bg);
+}
+
+.overview-blocked-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--status-held-fg);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.overview-blocked-head svg {
+  flex: none;
+}
+
+/* Clamped, collapsible sections (Prompt, Harness Summary). */
+.overview-summary .summary-box[data-clamp="true"] {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.prompt-box-clamp[data-clamp="true"] {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.overview-more {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+  transition: var(--transition-colors);
+}
+
+.overview-more:hover {
+  color: var(--accent-hover);
+}
+
+.overview-more-chevron {
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.overview-more-chevron[data-open="true"] {
+  transform: rotate(180deg);
+}
+
+/* Inline relations under the 2×2 grid. */
+.detail-relations {
+  gap: 12px;
+}
+
+.detail-relation-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.detail-relation-title {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.dep-card[data-current="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* --------------------------------------------------------------------- */
+/* Activity: run telemetry bar, search, tool rows                         */
+/* --------------------------------------------------------------------- */
+
+.run-telemetry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}
+
+.run-telemetry[data-empty="true"] {
+  border-style: dashed;
+}
+
+.run-telemetry-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.run-telemetry-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.run-telemetry-kicker {
+  flex: none;
+  color: var(--status-dispatched-fg);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+}
+
+.run-telemetry-fact,
+.run-telemetry-detail {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.run-telemetry-label {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+
+.run-telemetry-value {
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.run-telemetry-value.mono {
+  font-size: 11px;
+}
+
+.run-telemetry-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  height: 20px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+  transition: var(--transition-colors);
+}
+
+.run-telemetry-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.run-telemetry-chevron {
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.run-telemetry-chevron[data-open="true"] {
+  transform: rotate(180deg);
+}
+
+.run-telemetry-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  animation: telemetry-reveal 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes telemetry-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Filter row plus the local search field, on one wrapping line. */
+.activity-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.activity-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 140px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  color: var(--text-muted);
+}
+
+.activity-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 var(--focus-ring-width) var(--accent-soft);
+}
+
+.activity-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.activity-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+/* A reported error takes a red left border on the whole row. */
+.activity-row[data-error="true"] {
+  border-left: 3px solid var(--status-cancelled-fg);
+}
+
+.activity-row-head > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.activity-row[data-error="true"] .activity-row-head > svg {
+  color: var(--status-cancelled-fg);
+}
+
+/* The Errors-only choice carries a red dot beside its reported count. */
+.activity-filter-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.activity-filter-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--status-cancelled-fg);
+}
+
+.activity-filter-count[data-empty="true"] .activity-filter-dot {
+  background: var(--border-strong);
+}
+
+.meta-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.meta-label svg {
+  flex: none;
+  color: var(--text-muted);
 }

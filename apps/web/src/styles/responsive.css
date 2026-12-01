@@ -3,16 +3,11 @@
 /* ===================================================================== */
 
 @media (max-width: 1024px) {
-  .inspector-slot {
-    position: fixed;
-    top: var(--app-bar-height);
-    right: 0;
-    bottom: var(--status-bar-height);
-    z-index: var(--z-inspector);
-    width: min(440px, 92vw) !important;
-    border-left: 1px solid var(--border-default);
-    box-shadow: var(--shadow-overlay);
-    animation: panel-slide var(--duration-base) var(--ease-drawer);
+  /* Narrow: the panel keeps its overlay geometry from inspector.css; the
+     workbench modal stays centered above it. */
+  .inspector-slot-workbench {
+    width: 94vw;
+    max-height: 86vh;
   }
 
   /* Scrim is a sibling behind the panel: the panel's close button always wins
