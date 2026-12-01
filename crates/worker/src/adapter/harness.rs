@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use myrlet_protocol::id::ExecutionRef;
 use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_protocol::task::CancelState;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 
 use super::runner::ProcessRunner;
 use super::{AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, SubmitRequest};
@@ -121,7 +121,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
     async fn submit(
         &self,
         req: SubmitRequest,
-        on_exit: UnboundedSender<HandlingEnded>,
+        on_exit: Sender<HandlingEnded>,
     ) -> Result<ExecutionRef, AdapterError> {
         let prompt = req.startup_prompt.clone();
         let args = self

@@ -1,0 +1,265 @@
+//! One registry for the Tasks this process is actively handling.
+//!
+//! Each Task gets one [`TaskEntry`] holding the adapter that admitted (or was re-adopted
+//! for) it, its incremental Activity tracker, its Harness start stamp, and its **own**
+//! reconciliation lock. The entries map is only a directory: it is locked for the time it
+//! takes to hand out or remove one `Arc`, never while a Task reports. Unrelated Tasks
+//! therefore never serialize on one global mutex.
+//!
+//! Insert/lookup order keeps cleanup from racing reporting: every reconciliation of a Task
+//! first resolves this Task's entry (creating it on first use) and takes that Task's own lock,
+//! and only then reads the store record; prune takes the same lock, re-checks the store and
+//! the entry's held facts, and removes both. A reconciliation that already holds the lock
+//! finishes its Result/Activity/Finish work before prune can proceed, and one that starts
+//! after prune finds no store record and does nothing.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use myrlet_protocol::TaskId;
+use myrlet_worker::ExecutorAdapter;
+
+use super::activity::ActivityTracker;
+
+/// Everything this process holds for one Task.
+pub(super) struct TaskEntry {
+    /// The adapter that admitted (or was re-adopted for) this Task. Released once the Hub
+    /// acknowledges Finish or a cancel answer, because cancellation can no longer be needed.
+    adapter: Mutex<Option<Arc<dyn ExecutorAdapter>>>,
+    /// Incremental Activity state, present only for a Harness Executor.
+    activity: Mutex<Option<ActivityTracker>>,
+    /// Harness spawn time used for the run record. Released on a normal Finish once the final
+    /// Activity/run-record upload has converged.
+    started_at: Mutex<Option<i64>>,
+    /// The one independent async lock serializing all reconciliation of this Task.
+    pub(super) reconcile: tokio::sync::Mutex<()>,
+}
+
+impl TaskEntry {
+    fn new() -> Self {
+        Self {
+            adapter: Mutex::new(None),
+            activity: Mutex::new(None),
+            started_at: Mutex::new(None),
+            reconcile: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    pub(super) fn pin_adapter(&self, adapter: Arc<dyn ExecutorAdapter>) {
+        *self.adapter.lock().unwrap_or_else(PoisonError::into_inner) = Some(adapter);
+    }
+
+    pub(super) fn adapter(&self) -> Option<Arc<dyn ExecutorAdapter>> {
+        self.adapter
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(super) fn release_adapter(&self) {
+        *self.adapter.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    pub(super) fn has_adapter(&self) -> bool {
+        self.adapter
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
+    pub(super) fn seed_activity(&self, tracker: ActivityTracker) {
+        *self.activity.lock().unwrap_or_else(PoisonError::into_inner) = Some(tracker);
+    }
+
+    pub(super) fn drop_activity(&self) {
+        *self.activity.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Run `f` against this Task's Activity tracker, if it has one.
+    pub(super) fn with_activity<R>(&self, f: impl FnOnce(&mut ActivityTracker) -> R) -> Option<R> {
+        self.activity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+            .map(f)
+    }
+
+    /// The Hub accepted the current Activity upload: drop the queued items.
+    pub(super) fn acknowledge_activity(tracker: &mut ActivityTracker) {
+        tracker.acknowledged();
+    }
+
+    pub(super) fn set_started_at(&self, started_at_ms: i64) {
+        *self
+            .started_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(started_at_ms);
+    }
+
+    pub(super) fn started_at(&self) -> Option<i64> {
+        *self
+            .started_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn release_started_at(&self) {
+        *self
+            .started_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Whether a Task has nothing left that a still-running report or a still-unresolved
+    /// process identity needs: no pinned adapter, no start stamp, and no pending Activity.
+    pub(super) fn has_no_pending_work(&self) -> bool {
+        !self.has_adapter() && self.started_at().is_none() && self.activity_drained()
+    }
+
+    pub(super) fn activity_drained(&self) -> bool {
+        self.activity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_none_or(ActivityTracker::is_drained)
+    }
+}
+
+/// Directory of the Tasks this process holds.
+#[derive(Default)]
+pub(crate) struct ActiveTaskRegistry {
+    entries: Mutex<HashMap<TaskId, Arc<TaskEntry>>>,
+}
+
+impl ActiveTaskRegistry {
+    /// The entry for one Task, created on first use.
+    pub(super) fn entry(&self, task_id: &TaskId) -> Arc<TaskEntry> {
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(
+            entries
+                .entry(task_id.clone())
+                .or_insert_with(|| Arc::new(TaskEntry::new())),
+        )
+    }
+
+    /// The entry for one Task, if this process already holds state for it.
+    pub(super) fn get(&self, task_id: &TaskId) -> Option<Arc<TaskEntry>> {
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(task_id)
+            .cloned()
+    }
+
+    /// Remove one entry, but only if it is still the same `Arc` the caller observed. This
+    /// keeps a concurrent lookup from being handed a fresh entry after the Task is gone.
+    pub(super) fn remove_if_same(&self, task_id: &TaskId, entry: &Arc<TaskEntry>) -> bool {
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        match entries.get(task_id) {
+            Some(current) if Arc::ptr_eq(current, entry) => {
+                entries.remove(task_id);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Tasks whose adapter is still pinned (observability + tests).
+    pub(super) fn pinned_adapter_count(&self) -> usize {
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|entry| entry.has_adapter())
+            .count()
+    }
+
+    /// Tasks whose Harness start stamp is still held (observability + tests).
+    pub(super) fn started_count(&self) -> usize {
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|entry| entry.started_at().is_some())
+            .count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myrlet_worker::ProcessAdapter;
+    use std::time::Duration;
+
+    /// Two different Tasks hold two different locks: one Task's reconciliation never
+    /// serializes against an unrelated Task.
+    #[tokio::test]
+    async fn unrelated_tasks_do_not_share_a_reconciliation_lock() {
+        let registry = ActiveTaskRegistry::default();
+        let first = registry.entry(&TaskId::new("task_a"));
+        let second = registry.entry(&TaskId::new("task_b"));
+        let _first_guard = first.reconcile.lock().await;
+        let _second_guard =
+            tokio::time::timeout(Duration::from_millis(100), second.reconcile.lock())
+                .await
+                .expect("an unrelated Task acquires its own lock while another is held");
+    }
+
+    /// The same Task serializes against itself.
+    #[tokio::test]
+    async fn the_same_task_reconciles_exclusively() {
+        let registry = ActiveTaskRegistry::default();
+        let entry = registry.entry(&TaskId::new("task_a"));
+        let _guard = entry.reconcile.lock().await;
+        assert!(
+            entry.reconcile.try_lock().is_err(),
+            "a second reconciliation of the same Task waits"
+        );
+    }
+
+    /// Adapter, Activity, and start stamp are released independently and prune becomes
+    /// reachable only once all three are gone.
+    #[tokio::test]
+    async fn a_task_is_ready_to_prune_only_after_every_held_fact_is_released() {
+        let registry = ActiveTaskRegistry::default();
+        let entry = registry.entry(&TaskId::new("task_a"));
+        let adapter: Arc<dyn ExecutorAdapter> = Arc::new(ProcessAdapter::new(None, Vec::new()));
+        entry.pin_adapter(Arc::clone(&adapter));
+        entry.set_started_at(1);
+        assert!(!entry.has_no_pending_work());
+
+        entry.release_adapter();
+        assert_eq!(registry.pinned_adapter_count(), 0);
+        assert!(
+            !entry.has_no_pending_work(),
+            "the start stamp is still held"
+        );
+
+        entry.release_started_at();
+        assert_eq!(registry.started_count(), 0);
+        assert!(entry.has_no_pending_work());
+    }
+
+    /// A Task whose Activity timeline is still un-drained (queued items, not finalized) is not
+    /// prunable even after its adapter and start stamp are gone, so cleanup never removes a
+    /// directory while final Activity reporting is still pending.
+    #[tokio::test]
+    async fn a_task_with_pending_activity_is_not_ready_to_prune() {
+        let registry = ActiveTaskRegistry::default();
+        let entry = registry.entry(&TaskId::new("task_a"));
+        // `ActivityTracker::new` seeds the un-uploaded `seq 0` prompt, so it is not drained.
+        entry.seed_activity(ActivityTracker::new(
+            myrlet_worker::ActivityTailer::new(
+                myrlet_worker::HarnessKind::Claude,
+                myrlet_worker::ActivityCheckpoint::fresh(),
+            ),
+            std::path::PathBuf::from("/tmp/events.jsonl"),
+            "startup prompt".to_owned(),
+        ));
+        assert!(!entry.activity_drained());
+        assert!(
+            !entry.has_no_pending_work(),
+            "pending Activity blocks pruning"
+        );
+    }
+}

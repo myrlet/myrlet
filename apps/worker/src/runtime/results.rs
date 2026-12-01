@@ -5,9 +5,12 @@
 //! clears the Hub copy; an unreadable file is never treated as absence. An ambiguous write
 //! (transport failure or a 5xx) drops the cached hash so the next attempt rewrites it.
 
-use myrlet_protocol::{result_sha256, ResultReceipt, ResultReportRequest, TaskId};
-use myrlet_worker::{read_result, LocalResultError, LocalTaskRecord, StoreError};
+use std::sync::Arc;
 
+use myrlet_protocol::{result_sha256, ResultReceipt, ResultReportRequest, TaskId};
+use myrlet_worker::{read_result, LocalResultError, LocalTaskRecord};
+
+use super::blocking::{self, BlockingError};
 use super::RuntimeCore;
 use crate::reporting::ReportError;
 
@@ -50,22 +53,29 @@ impl RuntimeCore {
         connection_id: &str,
         request: &ResultReportRequest,
     ) -> Result<ResultReceipt, ReportError> {
-        self.store
-            .update(task_id, |record| {
-                record.last_result_observed_ms = Some(request.observed_at_ms);
-            })
-            .map_err(result_store_error)?
-            .ok_or_else(|| ReportError::Transport("no locally recorded Task".into()))?;
+        blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
+            let observed_at_ms = request.observed_at_ms;
+            move |record| record.last_result_observed_ms = Some(observed_at_ms)
+        })
+        .await
+        .map_err(result_store_error)?
+        .ok_or_else(|| ReportError::Transport("no locally recorded Task".into()))?;
         match self
             .reporter
             .post_result(connection_id, task_id, request)
             .await
         {
             Ok(receipt) => {
-                if let Err(error) = self.store.update(task_id, |record| {
-                    record.result_acked_sha256 = receipt.result_sha256.clone();
-                    record.result_recovery_incomplete = false;
-                }) {
+                if let Err(error) =
+                    blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
+                        let result_sha256 = receipt.result_sha256.clone();
+                        move |record| {
+                            record.result_acked_sha256 = result_sha256;
+                            record.result_recovery_incomplete = false;
+                        }
+                    })
+                    .await
+                {
                     tracing::warn!(%task_id, %error, "confirmed Result hash was not saved");
                 }
                 Ok(receipt)
@@ -76,9 +86,12 @@ impl RuntimeCore {
                 {
                     // The write may have committed. The previously acknowledged hash no
                     // longer establishes what the Hub holds, even if the file reverts.
-                    if let Err(save) = self
-                        .store
-                        .update(task_id, |record| record.result_recovery_incomplete = true)
+                    if let Err(save) = blocking::update_record(
+                        Arc::clone(&self.store),
+                        task_id.clone(),
+                        |record| record.result_recovery_incomplete = true,
+                    )
+                    .await
                     {
                         tracing::warn!(%task_id, %save, "Result recovery debt was not saved");
                     }
@@ -106,8 +119,11 @@ impl RuntimeCore {
         &self,
         task_id: &TaskId,
     ) -> Result<Option<String>, ReportError> {
-        let lock = self.reconciliation_lock(task_id);
-        let _guard = lock.lock().await;
+        if self.store.get(task_id).is_none() {
+            return Ok(None);
+        }
+        let entry = self.registry.entry(task_id);
+        let _guard = entry.reconcile.lock().await;
         let Some(record) = self.store.get(task_id) else {
             return Ok(None);
         };
@@ -132,7 +148,7 @@ impl RuntimeCore {
 }
 
 /// A local store failure before a Result write never reaches the Hub.
-fn result_store_error(error: StoreError) -> ReportError {
+fn result_store_error(error: BlockingError) -> ReportError {
     ReportError::Local(error.to_string())
 }
 

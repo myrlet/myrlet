@@ -20,11 +20,14 @@
 //! The local store is disk-first: a stamp exists only once it is durable, so a failed write
 //! sends nothing and reports the failure honestly.
 
+use std::sync::Arc;
+
 use myrlet_protocol::TaskId;
 use myrlet_worker::{
     read_local_progress, LocalProgress, LocalTaskRecord, PendingProgress, ProgressSnapshot,
 };
 
+use super::blocking;
 use super::RuntimeCore;
 use crate::reporting::ReportError;
 
@@ -54,9 +57,13 @@ pub(super) enum ProgressOutcome {
 
 impl RuntimeCore {
     /// One serialized reconciliation pass for a Task's Progress.
+    ///
+    /// The registry entry is created on demand: Progress sync can be requested for a Task the
+    /// local store still records but this process has not otherwise built an entry for, and
+    /// the per-Task lock must be the same one every other reconciliation of that Task uses.
     pub(super) async fn reconcile_progress(&self, task_id: &TaskId) -> ProgressOutcome {
-        let lock = self.reconciliation_lock(task_id);
-        let _guard = lock.lock().await;
+        let entry = self.registry.entry(task_id);
+        let _guard = entry.reconcile.lock().await;
         self.reconcile_progress_locked(task_id).await
     }
 
@@ -88,10 +95,15 @@ impl RuntimeCore {
                 // Persist the intent before sending. A failed write leaves the record (and its
                 // previous stamp) untouched, so nothing is sent on unpersisted state.
                 let pending = PendingProgress::new(stamp, &snapshot);
-                match self.store.update(task_id, |record| {
-                    record.progress_pending = Some(pending.clone());
-                    record.last_progress_observed_ms = Some(stamp);
-                }) {
+                match blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
+                    let pending = pending.clone();
+                    move |record| {
+                        record.progress_pending = Some(pending);
+                        record.last_progress_observed_ms = Some(stamp);
+                    }
+                })
+                .await
+                {
                     Ok(Some(_)) => pending,
                     Ok(None) => return ProgressOutcome::Missing,
                     Err(error) => return ProgressOutcome::Storage(error.to_string()),
@@ -123,16 +135,21 @@ impl RuntimeCore {
             Ok(_) => {
                 // Advance the confirmed digest and clear the pending intent only after the
                 // durable update succeeds. A failed write keeps the intent for a replay.
-                match self.store.update(task_id, |record| {
-                    record.progress_acked_sha256 = Some(digest);
-                    if record
-                        .progress_pending
-                        .as_ref()
-                        .is_some_and(|pending| pending.observed_at_ms == stamp)
-                    {
-                        record.progress_pending = None;
+                match blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
+                    let digest = digest.clone();
+                    move |record| {
+                        record.progress_acked_sha256 = Some(digest);
+                        if record
+                            .progress_pending
+                            .as_ref()
+                            .is_some_and(|pending| pending.observed_at_ms == stamp)
+                        {
+                            record.progress_pending = None;
+                        }
                     }
-                }) {
+                })
+                .await
+                {
                     Ok(_) => ProgressOutcome::Confirmed,
                     Err(error) => ProgressOutcome::ConfirmedUnsaved(error.to_string()),
                 }

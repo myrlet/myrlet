@@ -5,15 +5,17 @@ use std::time::Duration;
 
 use myrlet_protocol::paths::MyrletHome;
 use myrlet_protocol::{InstanceLock, WorkerId};
-use myrlet_worker::process_group::CANCEL_ACK_BOUND;
 use myrlet_worker_daemon::credentials::{self, WorkerCredentials};
 use myrlet_worker_daemon::{wait_for_shutdown_signal, WorkerConfig, WorkerRuntime};
 use tokio::sync::watch;
 
 const USAGE: &str = "usage: worker [run|check-config|pair|credential-import] [options]";
 
-/// Extra time past the drain bound before the outer guard gives up on the run loop.
-const SHUTDOWN_GUARD_MARGIN: Duration = Duration::from_secs(5);
+/// A missed drain deadline must still be reported as uncertainty, not truncated silently, so
+/// the outer guard leaves a short margin past the runtime's own bound. The runtime already
+/// records honest uncertainty for any cancellation it could not confirm before its deadline;
+/// this margin only covers the log write and task teardown after that deadline.
+const SHUTDOWN_GUARD_MARGIN: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
@@ -39,19 +41,19 @@ fn main() -> ExitCode {
 
 /// Default command: run the Worker until `SIGTERM` / `SIGINT`, then drain and stop.
 ///
-/// The runtime owns its drain bound (it reserves cleanup time inside
-/// `MYRLET_WORKER_SHUTDOWN_TIMEOUT_MS`); this outer select only guards against the run
-/// loop itself stalling. It must not cut cleanup short, so it never expires before one
-/// full cancel acknowledgement could, and leaves an extra margin past the drain budget.
+/// The runtime owns the whole drain bound: one absolute deadline from `shutdownTimeoutMs`
+/// covers both waiting for owned work and the cancellation cleanup, and any cancellation it
+/// cannot confirm before that deadline is recorded as `uncertain`. This outer guard therefore
+/// only needs to cover teardown *after* the runtime's bound (log write, task abort), so it
+/// expires at `shutdownTimeoutMs + margin` rather than extending the drain itself.
 fn run(options: &[String]) -> Result<(), String> {
     if !options.is_empty() {
         return Err(format!("run takes no options\n{USAGE}"));
     }
     let home = owned(MyrletHome::resolve(None))?;
     let config = owned(WorkerConfig::load(&home.worker_config()))?;
-    let timeout = Duration::from_millis(config.shutdown_timeout_ms())
-        .max(CANCEL_ACK_BOUND)
-        .saturating_add(SHUTDOWN_GUARD_MARGIN);
+    let timeout =
+        Duration::from_millis(config.shutdown_timeout_ms()).saturating_add(SHUTDOWN_GUARD_MARGIN);
     let credentials = owned(credentials::load_credentials(&home.worker_credentials()))?;
     let runtime = owned(WorkerRuntime::new(home, config, credentials))?;
     new_runtime()?.block_on(async move {

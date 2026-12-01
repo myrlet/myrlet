@@ -12,7 +12,7 @@ use std::time::Duration;
 use myrlet_protocol::id::{ExecutionRef, TaskId};
 use myrlet_protocol::task::CancelState;
 use tokio::process::Command;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 use tokio::sync::oneshot;
 
 use super::{AdapterError, HandlingEnded, SpawnSpec};
@@ -58,7 +58,7 @@ impl ProcessRunner {
         executor: &str,
         task_id: &TaskId,
         spec: SpawnSpec<'_>,
-        on_exit: UnboundedSender<HandlingEnded>,
+        on_exit: Sender<HandlingEnded>,
     ) -> Result<ExecutionRef, AdapterError> {
         // Files, not pipes, so a Worker crash never breaks the Harness. Append keeps a
         // re-adopted execution's earlier output when the same Task is submitted again.
@@ -171,10 +171,19 @@ impl ProcessRunner {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(&watched);
             if ended {
-                let _ = on_exit.send(HandlingEnded {
-                    task_id: watched_task,
-                    execution_ref: watched,
-                });
+                // Await capacity rather than dropping: a stalled exit consumer must only
+                // delay this event, never lose it. The spawned task is not on the reporting
+                // path, so this backpressure cannot deadlock a live reconciliation.
+                if on_exit
+                    .send(HandlingEnded {
+                        task_id: watched_task,
+                        execution_ref: watched,
+                    })
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("end-of-handling channel closed; end event was not delivered");
+                }
             }
         });
 

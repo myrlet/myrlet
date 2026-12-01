@@ -8,11 +8,9 @@
 //! `seq 0` is always the exact startup prompt the Worker passed, seeded before the first
 //! poll, so message and tool-call items follow it in emission order.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use myrlet_protocol::activity::{ActivityItem, ActivityKind, RunRecord, Usage};
-use myrlet_protocol::id::TaskId;
 use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_worker::activity::tail::ActivityCheckpoint;
 use myrlet_worker::activity::RunFacts;
@@ -126,6 +124,3 @@ impl ActivityTracker {
         })
     }
 }
-
-/// Every Task's Activity state this process is handling.
-pub(crate) type ActivityMap = HashMap<TaskId, ActivityTracker>;

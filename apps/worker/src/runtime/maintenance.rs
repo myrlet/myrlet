@@ -5,12 +5,19 @@
 //! Progress intent or Result revision is outstanding, the Activity queue is drained, and
 //! the Task is still recorded locally. A running, recovering, unacknowledged, or
 //! still-reporting Task is therefore never pruned.
+//!
+//! Cleanup cannot race reporting: prune removes a Task only while holding that Task's own
+//! reconciliation lock, and it re-checks the store under that lock. A reconciliation that
+//! already holds the lock finishes its Result/Activity/Finish work first; one that has not
+//! started resolves the store record after the lock and finds it gone.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use myrlet_protocol::TaskId;
+use myrlet_worker::LocalTaskRecord;
 
+use super::blocking;
 use super::RuntimeCore;
 
 /// How long a settled Task directory is retained before pruning.
@@ -28,75 +35,82 @@ impl RuntimeCore {
             if self.shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
-            self.prune_settled();
+            self.prune_settled().await;
         }
     }
 
     /// Drop every Task whose handling settled more than the retention period ago.
-    pub(super) fn prune_settled(&self) {
+    pub(super) async fn prune_settled(&self) {
         let cutoff =
             crate::now_ms() - i64::try_from(LOCAL_RETENTION.as_millis()).unwrap_or(i64::MAX);
         for record in self.store.load_all() {
             let Some(terminal_at_ms) = record.terminal_at_ms else {
                 continue;
             };
-            if terminal_at_ms > cutoff || !self.fully_settled(&record.task_id) {
+            if terminal_at_ms > cutoff {
                 continue;
             }
-            match self.store.prune(&record.task_id) {
-                Ok(true) => {
-                    self.forget_runtime_state(&record.task_id);
-                    tracing::info!(task = %record.task_id, "pruned a settled Task directory");
-                }
-                Ok(false) => {}
-                Err(error) => tracing::warn!(
-                    task = %record.task_id,
-                    %error,
-                    "settled Task directory could not be pruned"
-                ),
+            if !self.fully_settled(&record).await {
+                continue;
+            }
+            let pruned = self.prune_task(&record.task_id).await;
+            if pruned {
+                tracing::info!(task = %record.task_id, "pruned a settled Task directory");
+            }
+        }
+    }
+
+    /// Prune one Task under its own reconciliation lock, so cleanup cannot race reporting.
+    async fn prune_task(&self, task_id: &TaskId) -> bool {
+        let Some(entry) = self.registry.get(task_id) else {
+            // No in-memory entry: nothing this process is reporting, but the store record
+            // must still be terminal before it can go.
+            return self.prune_store_record(task_id).await;
+        };
+        let _guard = entry.reconcile.lock().await;
+        // Re-check under the lock: a reconciliation that finished in the meantime may have
+        // left a new owed fact, and a running execution must never have its directory pulled
+        // out from under it.
+        let Some(record) = self.store.get(task_id) else {
+            return false;
+        };
+        if !settled(&record) || !entry.has_no_pending_work() {
+            return false;
+        }
+        let removed = self.prune_store_record(task_id).await;
+        if removed {
+            self.registry.remove_if_same(task_id, &entry);
+        }
+        removed
+    }
+
+    async fn prune_store_record(&self, task_id: &TaskId) -> bool {
+        match blocking::prune_record(Arc::clone(&self.store), task_id.clone()).await {
+            Ok(true) => true,
+            Ok(false) => false,
+            Err(error) => {
+                tracing::warn!(task = %task_id, %error, "settled Task directory could not be pruned");
+                false
             }
         }
     }
 
     /// Whether a Task has nothing left to report or reconcile, so its directory is idle.
-    fn fully_settled(&self, task_id: &TaskId) -> bool {
-        if !self.store.settled(task_id) {
+    async fn fully_settled(&self, record: &LocalTaskRecord) -> bool {
+        if !settled(record) {
             return false;
         }
-        !self
-            .started_at
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(task_id)
-            && self.activity_drained(task_id)
+        match self.registry.get(&record.task_id) {
+            Some(entry) => entry.has_no_pending_work(),
+            // A Task this process holds no entry for has no start stamp or Activity upload
+            // of its own; its durable record alone decides.
+            None => true,
+        }
     }
+}
 
-    /// Whether this process holds no pending Activity upload for the Task.
-    ///
-    /// A Task with no in-memory tracker has nothing uploaded by this process; a restarted
-    /// Worker rebuilds one only for Tasks that are not yet `finish_acked`.
-    fn activity_drained(&self, task_id: &TaskId) -> bool {
-        self.activity
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(task_id)
-            .is_none_or(super::activity::ActivityTracker::is_drained)
-    }
-
-    /// Release in-memory state for a pruned Task so it cannot be reconciled again.
-    fn forget_runtime_state(&self, task_id: &TaskId) {
-        self.activity
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(task_id);
-        self.started_at
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(task_id);
-        self.release_adapter(task_id);
-        self.reconciliation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(task_id);
-    }
+/// The durable half of settlement: Finish acknowledged and no Progress intent, reconciliation
+/// debt, Result revision, or unacked cancel outstanding.
+fn settled(record: &LocalTaskRecord) -> bool {
+    record.settled()
 }

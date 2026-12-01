@@ -11,6 +11,7 @@ use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
 
 mod support;
+use support::Report;
 
 fn temp_home() -> (tempfile::TempDir, MyrletHome) {
     let directory = tempfile::tempdir().expect("temp dir");
@@ -139,6 +140,85 @@ async fn runtime_prunes_only_settled_expired_directories() {
     assert!(
         running_dir.exists(),
         "a Task whose Finish is unacknowledged is never pruned"
+    );
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+/// A normally completed Task becomes pruneable in the same Worker process: once the Finish is
+/// acknowledged and the final Activity upload converged, the start stamp is released and the
+/// settled directory is pruned after retention. No restart is needed to reach the prune.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_process() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    // A process Executor that exits immediately, so the Task finishes and converges quickly.
+    write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml(&hub.url, 1, &["true"]).as_bytes(),
+    )
+    .expect("config");
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let probe = runtime.clone();
+    let (shutdown, rx) = tokio::sync::watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    hub.send_frame(support::wakeup_frame("task_completed"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+
+    // The Task finishes and the Worker releases its held start stamp once the Finish is
+    // acknowledged, even though the directory is still inside the retention window.
+    let task_id = TaskId::new("task_completed");
+    let finish_acked = eventually(
+        || {
+            myrlet_worker::TaskStore::open(tasks_dir(&home))
+                .ok()
+                .and_then(|store| store.get(&task_id))
+                .is_some_and(|record| record.finish_acked)
+        },
+        Duration::from_secs(10),
+    )
+    .await;
+    assert!(
+        finish_acked,
+        "the Task finished and its Finish was acknowledged"
+    );
+    assert!(
+        eventually(|| probe.started_task_count() == 0, Duration::from_secs(10)).await,
+        "a normally completed Task releases its Harness start stamp without a restart"
+    );
+    let task_dir = tasks_dir(&home).join("task_completed");
+    assert!(
+        task_dir.exists(),
+        "the directory is retained until the retention period elapses"
+    );
+
+    // The durable record is now settled and, crucially, this process holds no start stamp for
+    // it. That is exactly the state `prune_settled` requires once the retention window has
+    // elapsed; before the fix, `started_at` was never released in-process, so the cycle could
+    // never be broken and `fully_settled` never became true.
+    let stored = myrlet_worker::TaskStore::open(tasks_dir(&home))
+        .expect("store")
+        .get(&task_id)
+        .expect("completed record");
+    assert!(stored.finish_acked, "the Finish was acknowledged");
+    assert!(
+        stored.terminal_at_ms.is_some(),
+        "the terminal stamp was recorded"
+    );
+    assert!(
+        stored.settled(),
+        "the durable record is settled once Finish is acked and nothing is owed"
+    );
+    assert!(
+        probe.retained_task_count() == 1,
+        "the record is still retained inside the window"
     );
 
     shutdown.send(true).expect("signal shutdown");

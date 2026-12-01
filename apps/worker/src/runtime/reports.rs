@@ -1,8 +1,11 @@
 //! Background reconciliation: Progress polls, Result polls, Activity uploads, and the
 //! exit-driven Finish. Each report is independent, waits for a live connection token, never
 //! writes a Harness-owned file, and never invents a terminal verdict.
+//!
+//! Per-Task state is reached through the registry: the Activity tracker and start stamp live
+//! in the Task's own entry, and only that Task's reconciliation lock is taken.
 
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use myrlet_protocol::activity::ActivityUploadRequest;
 use myrlet_worker::activity::tail::ActivityCheckpoint;
@@ -12,8 +15,9 @@ use myrlet_worker::process_group::Probe;
 use myrlet_worker::LocalTaskRecord;
 use tokio::task::JoinHandle;
 
-use super::activity::ActivityTracker;
+use super::blocking;
 use super::progress::ProgressOutcome;
+use super::registry::TaskEntry;
 use super::{RuntimeCore, RuntimeError, PROGRESS_FALLBACK_POLL, REPORT_POLL};
 use crate::reporting::ReportError;
 use crate::wss::HubSink;
@@ -60,17 +64,23 @@ impl RuntimeCore {
         let receiver = self
             .on_exit_rx
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         let Some(mut receiver) = receiver else {
             return;
         };
         while let Some(ended) = receiver.recv().await {
-            if let Err(error) = self.store.update(&ended.task_id, |record| {
-                record.execution_ref = Some(ended.execution_ref.clone());
-                record.finish_pending = true;
-                record.group_observed_gone = true;
-            }) {
+            if let Err(error) =
+                blocking::update_record(Arc::clone(&self.store), ended.task_id.clone(), {
+                    let execution_ref = ended.execution_ref.clone();
+                    move |record| {
+                        record.execution_ref = Some(execution_ref);
+                        record.finish_pending = true;
+                        record.group_observed_gone = true;
+                    }
+                })
+                .await
+            {
                 tracing::warn!(task = %ended.task_id, %error, "end of handling was not saved");
             }
             self.reconcile(&ended.task_id).await;
@@ -143,9 +153,10 @@ impl RuntimeCore {
                 if super::recovery::probe(execution_ref.as_str()) != Probe::Gone {
                     continue;
                 }
-                let settled = self
-                    .store
-                    .update(&record.task_id, |record| {
+                let settled = blocking::update_record(
+                    Arc::clone(&self.store),
+                    record.task_id.clone(),
+                    |record| {
                         record.group_observed_gone = true;
                         // Handling has ended whether or not anyone asked for it: an operator
                         // killed the group by hand and no exit handler will ever report it.
@@ -155,13 +166,15 @@ impl RuntimeCore {
                             let reason = record.cancel_report.as_ref().and_then(|(_, r)| r.clone());
                             record.cancel_report = Some((CancelState::Confirmed, reason));
                         }
-                    })
-                    .unwrap_or_else(|error| {
-                        tracing::warn!(task = %record.task_id, %error, "observed-gone state was not saved");
-                        None
-                    });
+                    },
+                )
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(task = %record.task_id, %error, "observed-gone state was not saved");
+                    None
+                });
                 if settled.is_some() {
-                    self.mark_ended(&record.task_id);
+                    self.mark_ended(&record.task_id).await;
                 }
             }
         }
@@ -170,8 +183,8 @@ impl RuntimeCore {
     /// Serialize all reconciliation of one Task behind its own lock, so the poll loop, the
     /// exit handler, the reconnect flush, and a manual command never overlap for one Task.
     async fn reconcile(&self, task_id: &TaskId) {
-        let lock = self.reconciliation_lock(task_id);
-        let _guard = lock.lock().await;
+        let entry = self.registry.entry(task_id);
+        let _guard = entry.reconcile.lock().await;
         let Some(connection_id) = self.connection_id() else {
             return;
         };
@@ -182,7 +195,7 @@ impl RuntimeCore {
         // Progress runs last on this finish path so a slow Progress write can never delay the
         // Finish (or Result); the Hub still accepts Progress after `finished`/`cancelled`, and
         // an unacknowledged snapshot keeps replaying from its durable intent on later polls.
-        self.upload_activity(&record, &connection_id).await;
+        self.upload_activity(&entry, &record, &connection_id).await;
         if record.finish_pending && !record.finish_acked {
             self.post_finish_if_pending(task_id, &connection_id).await;
         }
@@ -199,47 +212,56 @@ impl RuntimeCore {
             }
             _ => {}
         }
+        self.release_start_if_settled(&entry, task_id);
     }
 
     /// Reconcile Result and Activity only; Progress has its own low-frequency fallback.
     async fn reconcile_reports(&self, task_id: &TaskId) {
-        let lock = self.reconciliation_lock(task_id);
-        let _guard = lock.lock().await;
+        let entry = self.registry.entry(task_id);
+        let _guard = entry.reconcile.lock().await;
         let Some(connection_id) = self.connection_id() else {
             return;
         };
         let Some(record) = self.store.get(task_id) else {
             return;
         };
-        self.upload_activity(&record, &connection_id).await;
+        self.upload_activity(&entry, &record, &connection_id).await;
         if record.finish_pending && !record.finish_acked {
             self.post_finish_if_pending(task_id, &connection_id).await;
         }
         self.sync_result(&record, &connection_id).await;
+        self.release_start_if_settled(&entry, task_id);
     }
 
-    pub(super) fn reconciliation_lock(&self, task_id: &TaskId) -> Arc<tokio::sync::Mutex<()>> {
-        let mut locks = self
-            .reconciliation
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(
-            locks
-                .entry(task_id.clone())
-                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
-        )
+    /// Release the Harness start stamp once the final Activity/run-record upload has converged
+    /// and the Finish is acknowledged. Checking this on every reconciliation (not only right
+    /// after the Finish ack) covers the case where the ack landed on a poll whose final
+    /// Activity upload had not yet converged: the stamp is then released on the later poll
+    /// that drains it. This is what makes a normally completed Task pruneable in-process.
+    fn release_start_if_settled(&self, entry: &Arc<TaskEntry>, task_id: &TaskId) {
+        if entry.started_at().is_some()
+            && entry.activity_drained()
+            && self
+                .store
+                .get(task_id)
+                .is_some_and(|record| record.finish_acked)
+        {
+            entry.release_started_at();
+        }
     }
 
     async fn post_finish_if_pending(&self, task_id: &TaskId, connection_id: &str) {
         match self.reporter.post_finish(connection_id, task_id).await {
             Ok(Some(_)) => {
-                if let Err(error) = self.store.update(task_id, |record| {
-                    record.finish_acked = true;
-                    let now = crate::now_ms();
-                    if record.terminal_at_ms.is_none() {
-                        record.terminal_at_ms = Some(now);
-                    }
-                }) {
+                if let Err(error) =
+                    blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
+                        record.finish_acked = true;
+                        if record.terminal_at_ms.is_none() {
+                            record.terminal_at_ms = Some(crate::now_ms());
+                        }
+                    })
+                    .await
+                {
                     tracing::warn!(task = %task_id, %error, "acknowledged Finish was not saved");
                 }
                 self.release_finished_adapter(task_id);
@@ -255,18 +277,14 @@ impl RuntimeCore {
     }
 
     /// Upload the run record plus any newly parsed or still-pending Activity items.
-    async fn upload_activity(&self, record: &LocalTaskRecord, connection_id: &str) {
-        let started_at_ms = self
-            .started_at
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&record.task_id)
-            .copied();
-        let prepared = {
-            let mut trackers = self.activity.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(tracker) = trackers.get_mut(&record.task_id) else {
-                return;
-            };
+    async fn upload_activity(
+        &self,
+        entry: &Arc<TaskEntry>,
+        record: &LocalTaskRecord,
+        connection_id: &str,
+    ) {
+        let started_at_ms = entry.started_at();
+        let prepared = entry.with_activity(|tracker| {
             tracker.refresh(record.finish_pending);
             let (items, summary, checkpoint) = tracker.take();
             Prepared {
@@ -277,6 +295,9 @@ impl RuntimeCore {
                 },
                 checkpoint,
             }
+        });
+        let Some(prepared) = prepared else {
+            return;
         };
         if prepared.request.items.is_empty()
             && prepared.request.run.is_none()
@@ -290,14 +311,14 @@ impl RuntimeCore {
             .await
         {
             Ok(_) => {
-                self.activity
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get_mut(&record.task_id)
-                    .map(ActivityTracker::acknowledged);
-                if let Err(error) = self.store.update(&record.task_id, |record| {
-                    record.activity = prepared.checkpoint;
-                }) {
+                entry.with_activity(TaskEntry::acknowledge_activity);
+                if let Err(error) = blocking::update_record(
+                    Arc::clone(&self.store),
+                    record.task_id.clone(),
+                    move |record| record.activity = prepared.checkpoint,
+                )
+                .await
+                {
                     tracing::warn!(task = %record.task_id, %error, "accepted Activity checkpoint was not saved");
                 }
             }
