@@ -18,10 +18,31 @@
 //! This mutex only guards session/claim/drain coordination. Per-Task state lives in
 //! [`super::registry::ActiveTaskRegistry`] with one independent lock per Task.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_protocol::ClaimTaskRequest;
 use myrlet_worker::ExecutorAdapter;
+
+/// The advertised Executor adapters of the configuration that selected a claim.
+///
+/// Captured together with the claim under the coordinator lock, so admission resolves the
+/// Hub-committed kind against the inventory reported when the claim was sent, never a
+/// later `worker.yaml` reload. Cloning shares the map; adapters are immutable.
+#[derive(Clone)]
+pub(super) struct AdapterSnapshot(Arc<HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>>>);
+
+impl AdapterSnapshot {
+    pub(super) fn new(adapters: HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>>) -> Self {
+        Self(Arc::new(adapters))
+    }
+
+    /// The adapter for one advertised kind, or `None` when that kind was not configured.
+    pub(super) fn adapter(&self, kind: ExecutorKind) -> Option<Arc<dyn ExecutorAdapter>> {
+        self.0.get(&kind).cloned()
+    }
+}
 
 /// How far one claim has progressed toward the Hub.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,18 +56,20 @@ pub(super) enum ClaimState {
 }
 
 /// One claim the Worker has sent and not yet resolved: the same Task and Slot are retried
-/// against the new connection token after a reconnect.
+/// against the new connection token after a reconnect, with the same adapter snapshot.
 pub(super) struct PendingClaim {
     pub(super) request: ClaimTaskRequest,
-    pub(super) adapter: Arc<dyn ExecutorAdapter>,
+    /// The Executor adapters advertised when this claim was selected. Admission resolves the
+    /// Hub-committed kind only here, so a reload cannot substitute another kind.
+    pub(super) adapters: AdapterSnapshot,
     pub(super) state: ClaimState,
 }
 
 impl PendingClaim {
-    pub(super) fn new(request: ClaimTaskRequest, adapter: Arc<dyn ExecutorAdapter>) -> Self {
+    pub(super) fn new(request: ClaimTaskRequest, adapters: AdapterSnapshot) -> Self {
         Self {
             request,
-            adapter,
+            adapters,
             state: ClaimState::Unsent,
         }
     }
@@ -167,15 +190,15 @@ impl SessionCoordinator {
         self.lock().pending_claim.is_some()
     }
 
-    /// Snapshot the committed claim's identity and pinned adapter without resolving it.
+    /// Snapshot the committed claim's identity and advertised adapters without resolving it.
     ///
     /// A Hub-committed claim remains pending until local registration is durable. Admission
     /// failure therefore reconnects and replays the same claim instead of stranding it.
-    pub(super) fn pending_admission(&self) -> Option<(ClaimTaskRequest, Arc<dyn ExecutorAdapter>)> {
+    pub(super) fn pending_admission(&self) -> Option<(ClaimTaskRequest, AdapterSnapshot)> {
         self.lock()
             .pending_claim
             .as_ref()
-            .map(|claim| (claim.request.clone(), Arc::clone(&claim.adapter)))
+            .map(|claim| (claim.request.clone(), claim.adapters.clone()))
     }
 
     /// Install one claim selected from a wakeup. The caller has already proven none is pending.
@@ -239,14 +262,83 @@ mod tests {
     use myrlet_worker::ProcessAdapter;
 
     fn claim(task: &str) -> PendingClaim {
+        let adapters: HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>> = HashMap::from([(
+            ExecutorKind::Process,
+            Arc::new(ProcessAdapter::new(None, Vec::new())) as Arc<dyn ExecutorAdapter>,
+        )]);
         PendingClaim::new(
             ClaimTaskRequest {
                 task_id: TaskId::new(task),
                 slot_id: SlotId::new("slot-1"),
                 executor_kind: None,
             },
-            Arc::new(ProcessAdapter::new(None, Vec::new())),
+            AdapterSnapshot::new(adapters),
         )
+    }
+
+    /// A committed kind is admitted only from the adapter snapshot captured with the claim.
+    /// A later configuration whose default is another kind is a different snapshot and must
+    /// never supply the adapter a committed `codex` Task starts.
+    #[test]
+    fn a_committed_codex_claim_keeps_the_codex_adapter_captured_with_the_claim() {
+        use crate::config::{ExecutorConfig, WorkerConfig};
+
+        fn config(order: [ExecutorKind; 2]) -> WorkerConfig {
+            WorkerConfig {
+                hub: "http://127.0.0.1:1".to_owned(),
+                hub_ca_file: None,
+                shutdown_timeout_ms: None,
+                slots: 1,
+                capabilities: Vec::new(),
+                executors: order
+                    .into_iter()
+                    .map(|kind| ExecutorConfig {
+                        kind,
+                        path: Some("/bin/true".into()),
+                        args: None,
+                    })
+                    .collect(),
+            }
+        }
+        fn codex(config: &WorkerConfig) -> Arc<dyn ExecutorAdapter> {
+            config
+                .build_adapters()
+                .into_iter()
+                .find_map(|(kind, adapter)| (kind == ExecutorKind::Codex).then_some(adapter))
+                .expect("configured codex")
+        }
+
+        let at_claim = config([ExecutorKind::Process, ExecutorKind::Codex]);
+        let reordered = config([ExecutorKind::Codex, ExecutorKind::Process]);
+        assert_eq!(at_claim.resolve_kind(None), Some(ExecutorKind::Process));
+        assert_eq!(reordered.resolve_kind(None), Some(ExecutorKind::Codex));
+        let at_claim_adapters: HashMap<_, _> = at_claim.build_adapters().into_iter().collect();
+        let advertised = at_claim_adapters[&ExecutorKind::Codex].clone();
+        let later = codex(&reordered);
+
+        let coordinator = SessionCoordinator::default();
+        coordinator.install(PendingClaim::new(
+            ClaimTaskRequest {
+                task_id: TaskId::new("task_codex"),
+                slot_id: SlotId::new("slot-1"),
+                executor_kind: None,
+            },
+            AdapterSnapshot::new(at_claim_adapters),
+        ));
+
+        let (_, snapshot) = coordinator.pending_admission().expect("a pending claim");
+        let admitted = snapshot
+            .adapter(ExecutorKind::Codex)
+            .expect("codex was advertised when the claim was selected");
+        assert!(Arc::ptr_eq(&admitted, &advertised));
+        assert!(
+            !Arc::ptr_eq(&admitted, &later),
+            "a reordered configuration must not supply admission's adapter"
+        );
+        assert!(
+            snapshot.adapter(ExecutorKind::Pi).is_none(),
+            "a kind absent from the snapshot is never resolved from elsewhere"
+        );
     }
 
     /// A claim admitted with no usable token is never advanced to attempted, so drain can

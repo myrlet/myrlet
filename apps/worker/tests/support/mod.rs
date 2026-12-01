@@ -274,6 +274,18 @@ pub async fn start_with_held_claim() -> StubHub {
     .await
 }
 
+/// Hold one claim response until the test releases it, resolving the committed Task as
+/// `codex`.
+pub async fn start_with_held_codex_claim() -> StubHub {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    launch(Options {
+        claim_gate: Some(gate),
+        executor_kind: Some(myrlet_protocol::inventory::ExecutorKind::Codex),
+        ..Options::default()
+    })
+    .await
+}
+
 /// Resolve claims as the `claude` Executor kind.
 pub async fn start_with_claude_executor() -> StubHub {
     launch(Options {

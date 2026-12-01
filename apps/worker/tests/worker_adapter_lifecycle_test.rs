@@ -549,3 +549,84 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
     shutdown.send(true).expect("signal shutdown");
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }
+
+/// The Hub commits `codex`, but the claim-time snapshot advertised only `claude`. Admission
+/// must not launch the other configured adapter: it registers the committed Task, records the
+/// start failure, and converges through the ordinary Finish path with no Activity.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapter() {
+    let mut hub = support::start_with_held_codex_claim().await;
+    let (directory, home) = temp_home();
+    let claude_marker = directory.path().join("claude-ran");
+    let fake_claude = directory.path().join("claude");
+    std::fs::write(
+        &fake_claude,
+        format!(
+            "#!/bin/sh\n: > '{}'\nexec sleep 5\n",
+            claude_marker.display()
+        ),
+    )
+    .expect("write fake claude");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+    }
+    write_config(
+        &home,
+        &support::claude_yaml(&hub.url, 1, fake_claude.to_str().unwrap()),
+    );
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let probe = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    hub.send_frame(support::wakeup_frame("task_missing_kind"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    // The claim snapshot advertises only `claude`; the Hub then commits `codex`.
+    hub.release_claim();
+
+    let finish = wait_for_report(
+        &mut hub,
+        Duration::from_secs(8),
+        |report| matches!(report, Report::Finish { task_id, .. } if task_id == "task_missing_kind"),
+    )
+    .await;
+    assert!(finish.is_some(), "the start failure converges as Finish");
+    assert!(
+        !claude_marker.exists(),
+        "a kind absent from the snapshot must never launch another adapter"
+    );
+    assert!(
+        !hub.saw_activity(),
+        "a start failure must not fabricate an Activity timeline"
+    );
+    assert!(
+        eventually(|| probe.occupied_slots().is_empty(), Duration::from_secs(5)).await,
+        "the failed Slot is released"
+    );
+
+    let record = TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .get(&TaskId::new("task_missing_kind"))
+        .expect("registered Task");
+    assert_eq!(record.executor_kind, ExecutorKind::Codex);
+    assert!(
+        record
+            .submit_error
+            .as_deref()
+            .is_some_and(|error| error.contains("not advertised")),
+        "the local record keeps the start-failure observation: {:?}",
+        record.submit_error
+    );
+    assert!(record.execution_ref.is_none());
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
