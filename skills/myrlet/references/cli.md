@@ -9,6 +9,7 @@ Executable: `myrlet`.
 | `myrlet [--json] tasks list [--limit <n>]` | Owner or Admin | Bounded newest-first global Task summaries |
 | `myrlet [--json] tasks show <id>` | Worker, Owner, or Admin | One Task: full for the Worker's claimed Task, Owner/Admin, or a one-hop summary for a directly related Task |
 | `myrlet [--json] tasks tree <id>` | Worker, Owner, or Admin | Bounded ancestors/descendants for Owner/Admin; Worker access anchors to its claimed Task and returns one-hop related summaries |
+| `myrlet [--json] tasks eligibility <id>` | Worker, Owner, or Admin | Whether a Task is claimable right now and which unfinished prerequisites block it; Owner/Admin for any Task, a Worker for its claimed or directly related Task |
 | `myrlet [--json] tasks activity <id> [--after <seq>] [--limit <n>]` | Worker, Owner, or Admin | The Task's ordered Activity timeline; the claiming Worker for its own Task, Owner/Admin for any Task |
 | `myrlet [--json] workers list` | Owner or Admin | Enrolled Workers, tier, approval, and scheduling inventory |
 | `myrlet [--json] workers show <id>` | Owner or Admin | One Worker, tier, approval, scheduling inventory (with derived `unknownCapabilities`), and claimable Task IDs |

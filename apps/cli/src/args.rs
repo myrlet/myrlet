@@ -50,6 +50,9 @@ pub enum Command {
         after: Option<u64>,
         limit: Option<usize>,
     },
+    TasksEligibility {
+        id: String,
+    },
     TasksSubmit {
         file: Option<String>,
         idempotency_key: Option<String>,

@@ -35,6 +35,7 @@ Hub reads (Owner or Admin; Worker only for its own Task and direct related Tasks
   tasks list [--limit <n>]                 Bounded newest-first Task summaries
   tasks show <id>                          One Task with its claim, Result, run record, and Summary
   tasks tree <id> [--direction ancestors|descendants] [--max-depth <n>] [--limit <n>]
+  tasks eligibility <id>                   Why a queued Task is or is not claimable right now
   tasks activity <id> [--after <seq>] [--limit <n>]
   workers list                             Enrolled Workers, approval, inventory, and roles
   workers show <id>                        One Worker with inventory, unknownCapabilities, and claimable Tasks

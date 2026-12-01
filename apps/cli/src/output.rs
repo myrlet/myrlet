@@ -4,8 +4,8 @@ use std::io::{self, Write};
 
 use myrlet_protocol::{
     ActivityItem, ActivityPage, GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressSummary,
-    RelatedTaskSummary, TaskBundleImportResponse, TaskListResponse, TaskReadResponse, TaskRecord,
-    TaskTreeResponse,
+    RelatedTaskSummary, TaskBundleImportResponse, TaskEligibility, TaskListResponse,
+    TaskReadResponse, TaskRecord, TaskTreeResponse,
 };
 use serde::Serialize;
 
@@ -315,6 +315,28 @@ pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse, as_json: bool) 
         writeln!(out, "related truncated: true")?;
     }
     writeln!(out, "truncated: {}", tree.truncated)
+}
+
+/// Print one Task's claimability diagnostics (`tasks eligibility`).
+pub fn task_eligibility<W: Write>(
+    out: &mut W,
+    eligibility: &TaskEligibility,
+    as_json: bool,
+) -> io::Result<()> {
+    if as_json {
+        return to_json(out, eligibility);
+    }
+    writeln!(out, "Task: {}", eligibility.task_id)?;
+    writeln!(out, "Claimable: {}", eligibility.claimable)?;
+    if eligibility.blocked_by.is_empty() {
+        writeln!(out, "BlockedBy: none")?;
+    } else {
+        writeln!(out, "BlockedBy:")?;
+        for blocker in &eligibility.blocked_by {
+            writeln!(out, "  {} ({})", blocker.task_id, label(&blocker.status))?;
+        }
+    }
+    Ok(())
 }
 
 /// Print a Bundle import response.

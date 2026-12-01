@@ -91,6 +91,18 @@ fn router(hub: Hub) -> Router {
             .post(|| async { Json(task("queued", Value::Null)) }),
         )
         .route(
+            "/v1/tasks/:id/eligibility",
+            get(
+                |axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    Json(json!({
+                        "taskId": id,
+                        "claimable": false,
+                        "blockedBy": [{ "taskId": "task_blocker", "status": "queued" }],
+                    }))
+                },
+            ),
+        )
+        .route(
             "/v1/tasks/:id/activity",
             get(
                 |axum::extract::Path(id): axum::extract::Path<String>,
@@ -1437,4 +1449,23 @@ fn reference_commands(reference: &str) -> std::collections::BTreeSet<String> {
         }
     }
     commands
+}
+
+#[tokio::test]
+async fn tasks_eligibility_reads_claimability_and_blockers() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (human, _) = ok(&["tasks", "eligibility", "task_01"], &url).await;
+    assert!(human.contains("Claimable: false"), "{human}");
+    assert!(human.contains("task_blocker (queued)"), "{human}");
+
+    let (raw, _) = ok(&["tasks", "eligibility", "task_01", "--json"], &url).await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["taskId"], "task_01");
+    assert_eq!(value["claimable"], false);
+    assert_eq!(value["blockedBy"][0]["taskId"], "task_blocker");
+
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.method, "GET");
+    assert_eq!(recorded.path, "/v1/tasks/task_01/eligibility");
 }

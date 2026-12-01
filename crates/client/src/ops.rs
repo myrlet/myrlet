@@ -5,8 +5,9 @@ use std::fmt;
 use myrlet_protocol::{
     ActivityPage, CancelTaskRequest, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest,
     GlobalSnapshot, HealthResponse, TakeOwnershipRequest, TaskBundleImportRequest,
-    TaskBundleImportResponse, TaskDefinition, TaskId, TaskListResponse, TaskReadResponse,
-    TaskRecord, TaskTreeDirection, TaskTreeResponse, UpdateTaskRequest, SNAPSHOT_SCHEMA_VERSION,
+    TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId, TaskListResponse,
+    TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse, UpdateTaskRequest,
+    SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 
@@ -143,6 +144,12 @@ impl<T: Transport> Client<T> {
             path.push_str(&format!("&limit={limit}"));
         }
         decode_direct(&self.get(&path).await?)
+    }
+
+    /// Read one Task's claimability diagnostics (`GET /v1/tasks/{id}/eligibility`).
+    pub async fn get_task_eligibility(&self, id: &TaskId) -> Result<TaskEligibility, ClientError> {
+        ensure_path_segment(id.as_str())?;
+        decode_direct(&self.get(&format!("/v1/tasks/{id}/eligibility")).await?)
     }
 
     /// Apply edits to an unclaimed Task (`POST /v1/tasks/{id}`); no version fence.

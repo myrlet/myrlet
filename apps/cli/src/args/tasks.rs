@@ -72,6 +72,12 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<Command, CliError> {
         }
         Some("tree") => parse_tree(scanner),
         Some("activity") => parse_activity(scanner),
+        Some("eligibility") => {
+            let mut raw = RawArgs::parse(scanner)?;
+            let id = raw.positional("tasks eligibility <id>")?;
+            raw.finish("tasks eligibility")?;
+            Ok(Command::TasksEligibility { id })
+        }
         Some("submit") => parse_submit(scanner),
         Some("retry") => {
             let mut raw = RawArgs::parse(scanner)?;

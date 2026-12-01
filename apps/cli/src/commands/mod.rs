@@ -71,6 +71,13 @@ pub async fn execute<W: Write>(
                 .map_err(runtime)?;
             render(output::task_activity(stdout, &page, json))
         }
+        Command::TasksEligibility { id } => {
+            let eligibility = client
+                .get_task_eligibility(&TaskId::new(id))
+                .await
+                .map_err(runtime)?;
+            render(output::task_eligibility(stdout, &eligibility, json))
+        }
         Command::TasksSubmit {
             file,
             idempotency_key,
@@ -375,6 +382,7 @@ impl Command {
             Command::TasksShow { .. } => "tasks show",
             Command::TasksTree { .. } => "tasks tree",
             Command::TasksActivity { .. } => "tasks activity",
+            Command::TasksEligibility { .. } => "tasks eligibility",
             Command::TasksSubmit { .. } => "tasks submit",
             Command::TasksRetry { .. } => "tasks retry",
             Command::TasksImport { .. } => "tasks import",
