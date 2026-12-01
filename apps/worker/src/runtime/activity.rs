@@ -210,23 +210,19 @@ fn split_prefix(
         if !batch.is_empty() {
             return (index, batch);
         }
-        // The first item alone does not fit. If the item itself exceeds the budget, upload
-        // the deterministic placeholder for its `seq`; otherwise only the envelope pushes the
-        // request over, so include the item anyway to guarantee the queue advances.
-        if size > max_bytes {
-            tracing::warn!(
-                seq = item.seq,
-                bytes = size,
-                limit = max_bytes,
-                "Activity record exceeds the upload budget; uploading a deterministic placeholder"
-            );
-            let placeholder = oversized_placeholder(item, size);
-            used = used.saturating_add(item_wire_len(&placeholder));
-            batch.push(placeholder);
-            continue;
-        }
-        used = used.saturating_add(size);
-        batch.push(item.clone());
+        // The first item does not fit — either the record itself exceeds the budget or the
+        // required run/summary envelope pushes the request over. Upload one deterministic
+        // placeholder for its `seq` instead, so the request always stays within the Hub's
+        // body bound while progress is guaranteed and the omission stays visible.
+        tracing::warn!(
+            seq = item.seq,
+            bytes = size,
+            limit = max_bytes,
+            "Activity record does not fit the upload budget; uploading a deterministic placeholder"
+        );
+        let placeholder = oversized_placeholder(item, size);
+        used = used.saturating_add(item_wire_len(&placeholder));
+        batch.push(placeholder);
     }
     (items.len(), batch)
 }
