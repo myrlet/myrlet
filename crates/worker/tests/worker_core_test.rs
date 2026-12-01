@@ -729,14 +729,18 @@ fn startup_prompt_points_at_structured_context_only_when_present() {
     // No structured context: the prompt is unchanged and points nowhere extra.
     let plain = build_startup_prompt(&submit_request(dir));
     assert!(!plain.contains("structured context"), "{plain}");
-    assert!(!plain.contains("myrlet tasks show"), "{plain}");
+    assert!(!plain.contains("myrlet --json tasks show"), "{plain}");
 
-    // A present field is named, never inlined, and the Harness is told where to fetch it.
+    // A present field is named, never inlined, and the Harness is told where to fetch it
+    // through the structured CLI command.
     let mut req = submit_request(dir);
     req.task.input = Some(serde_json::json!({"path": "src/lib.rs", "secret": "do-not-inline"}));
     let prompt = build_startup_prompt(&req);
     assert!(prompt.contains("structured context: input."), "{prompt}");
-    assert!(prompt.contains("myrlet tasks show task_01"), "{prompt}");
+    assert!(
+        prompt.contains("\n  myrlet --json tasks show task_01\n"),
+        "the prompt names the exact structured CLI command: {prompt}"
+    );
     assert!(
         !prompt.contains("do-not-inline"),
         "structured fields are never inlined into the prompt"
@@ -752,9 +756,16 @@ fn startup_prompt_points_at_structured_context_only_when_present() {
         prompt.contains("structured context: input, expectedOutput, externalReferences."),
         "{prompt}"
     );
+    assert!(
+        prompt.contains("\n  myrlet --json tasks show task_01\n"),
+        "{prompt}"
+    );
     // The Task prompt still follows the context block verbatim.
     assert_eq!(
-        prompt.rsplit_once("myrlet tasks show task_01").unwrap().1,
+        prompt
+            .rsplit_once("myrlet --json tasks show task_01")
+            .unwrap()
+            .1,
         "\n\nRun the test suite."
     );
 }
