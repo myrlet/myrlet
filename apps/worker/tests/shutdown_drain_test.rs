@@ -6,6 +6,7 @@
 
 mod support;
 
+use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
@@ -189,4 +190,63 @@ async fn a_term_immune_group_below_the_bound_exits_and_records_uncertainty() {
         "an unconfirmed shutdown cancellation is recorded as uncertain, not confirmed or finished"
     );
     assert!(!record.finish_pending, "no Finish is fabricated");
+}
+
+/// If the conservative `Uncertain` write fails, shutdown must stop instead of signalling the
+/// execution and pretending the cancellation observation was durable.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_uncertainty_write_prevents_shutdown_cancellation() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let pid_file = home.worker_dir().join("leader.pid");
+    let term_marker = home.worker_dir().join("terminated");
+    let script = format!(
+        "trap 'echo term > {}; exit 0' TERM; echo $$ > {}; while :; do sleep 0.05; done",
+        term_marker.display(),
+        pid_file.display()
+    );
+    write_config(
+        &home,
+        &format!(
+            "hub: {}\nshutdownTimeoutMs: 3000\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: [\"-c\", {}]\n",
+            hub.url,
+            serde_json::to_string(&script).expect("script string")
+        ),
+    );
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    hub.send_frame(support::wakeup_frame("task_write_failure"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    let leader = poll_leader(&pid_file);
+    let guard = KillOnDrop(leader);
+
+    // Make the canonical Task directory unsafe so the pre-cancel uncertainty write fails.
+    let task_dir = home.worker_tasks_dir().join("task_write_failure");
+    std::fs::set_permissions(&task_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    shutdown.send(true).expect("signal shutdown");
+    tokio::time::timeout(Duration::from_secs(6), worker)
+        .await
+        .expect("shutdown returns after persistence failure")
+        .expect("worker task")
+        .expect("worker result");
+
+    assert!(
+        !term_marker.exists(),
+        "cancellation must not be signalled when uncertainty could not be persisted"
+    );
+    assert!(
+        process_alive(leader),
+        "the execution remains honestly unresolved after the failed persistence"
+    );
+    drop(guard);
 }
