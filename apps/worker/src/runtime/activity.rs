@@ -27,6 +27,8 @@ pub(crate) struct ActivityTracker {
     summary: Option<String>,
     /// The stream was finalized (Summary emitted, unpaired calls marked `unknown`).
     finalized: bool,
+    /// The finalized run record and Summary payload were accepted by the Hub.
+    final_payload_acked: bool,
 }
 
 impl ActivityTracker {
@@ -52,6 +54,7 @@ impl ActivityTracker {
             queue: vec![prompt],
             summary: None,
             finalized: false,
+            final_payload_acked: false,
         }
     }
 
@@ -82,13 +85,18 @@ impl ActivityTracker {
     }
 
     /// The Hub accepted an upload of the current queue: drop it and advance the offset.
-    pub(crate) fn acknowledged(&mut self) {
+    pub(crate) fn acknowledged(&mut self, final_payload: bool) {
         self.queue.clear();
+        if final_payload {
+            self.final_payload_acked = true;
+        }
     }
 
-    /// Whether the stream is finalized and nothing is left to upload.
+    /// Whether the stream is finalized, no items remain, and the final run/summary payload was
+    /// accepted. Queue emptiness alone is not enough: a run record with `endedAtMs` or a final
+    /// Summary may be the only remaining payload.
     pub(crate) fn is_drained(&self) -> bool {
-        self.finalized && self.queue.is_empty()
+        self.finalized && self.queue.is_empty() && self.final_payload_acked
     }
 
     pub(crate) fn facts(&self) -> &RunFacts {
@@ -122,5 +130,37 @@ impl ActivityTracker {
                 reasoning_tokens: facts.usage.reasoning_tokens,
             }),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_item_queue_does_not_prove_the_final_payload_was_acknowledged() {
+        let mut tracker = ActivityTracker::new(
+            ActivityTailer::new(
+                myrlet_worker::HarnessKind::Claude,
+                ActivityCheckpoint::fresh(),
+            ),
+            std::path::PathBuf::from("/tmp/nonexistent-events.jsonl"),
+            "startup prompt".to_owned(),
+        );
+
+        // A non-final acknowledgement drains the prompt but must not settle the final run.
+        tracker.acknowledged(false);
+        assert!(tracker.queue.is_empty());
+        assert!(!tracker.is_drained());
+
+        tracker.refresh(true);
+        assert!(tracker.queue.is_empty());
+        assert!(
+            !tracker.is_drained(),
+            "the finalized run/summary payload still needs acknowledgement"
+        );
+
+        tracker.acknowledged(true);
+        assert!(tracker.is_drained());
     }
 }

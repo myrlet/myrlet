@@ -308,6 +308,9 @@ impl TaskStore {
         if !task_id.is_valid_segment() {
             return Err(StoreError::InvalidTaskId(task_id.to_string()));
         }
+        // Serialize the filesystem removal with every register/update. A concurrent `update`
+        // must either finish before the directory disappears or observe the removed index.
+        let mut index = self.write_guard();
         let dir = self.tasks_dir.join(task_id.as_str());
         // Re-verify the exact canonical entry immediately before removal: a symlinked,
         // non-directory, or over-permissive path is never traversed or `remove_dir_all`-ed.
@@ -324,7 +327,10 @@ impl TaskStore {
                     reason: "refusing to prune a non-directory Task entry".to_string(),
                 });
             }
-            Ok(_) => {}
+            Ok(_) => verify_private_dir(&dir).map_err(|error| StoreError::UnsafeTaskDir {
+                path: dir.clone(),
+                reason: error.to_string(),
+            })?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(source) => return Err(StoreError::Io { path: dir, source }),
         }
@@ -333,7 +339,7 @@ impl TaskStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(source) => return Err(StoreError::Io { path: dir, source }),
         }
-        Ok(self.write_guard().remove(task_id).is_some())
+        Ok(index.remove(task_id).is_some())
     }
 
     /// Whether nothing is still owed to the Hub for this Task: the Finish is acknowledged
@@ -498,4 +504,77 @@ fn canonical_task_dir(tasks_dir: &Path, task_id: &TaskId) -> Result<PathBuf, Sto
         return Err(StoreError::InvalidTaskId(task_id.to_string()));
     }
     Ok(tasks_dir.join(task_id.as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    fn store(temp: &tempfile::TempDir) -> (TaskStore, TaskId, PathBuf) {
+        ensure_private_dir(&temp.path().join("worker")).unwrap();
+        let tasks = temp.path().join("worker/tasks");
+        ensure_private_dir(&tasks).unwrap();
+        let task_id = TaskId::new("task_prune_race");
+        let dir = tasks.join(task_id.as_str());
+        ensure_private_dir(&dir).unwrap();
+        let record = LocalTaskRecord::new(
+            task_id.clone(),
+            SlotId::new("slot-1"),
+            ExecutorKind::Process,
+            dir.clone(),
+        );
+        let store = TaskStore::open(tasks).unwrap();
+        store.register_if_absent(record).unwrap();
+        (store, task_id, dir)
+    }
+
+    #[test]
+    fn prune_waits_for_an_in_flight_update_to_finish_before_removing() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, task_id, dir) = store(&temp);
+        let store = Arc::new(store);
+
+        let (update_started_tx, update_started_rx) = mpsc::channel();
+        let (release_update_tx, release_update_rx) = mpsc::channel();
+        let updater = {
+            let store = Arc::clone(&store);
+            let task_id = task_id.clone();
+            std::thread::spawn(move || {
+                store
+                    .update(&task_id, move |record| {
+                        update_started_tx.send(()).unwrap();
+                        release_update_rx.recv().unwrap();
+                        record.submit_error = Some("serialized update".to_owned());
+                    })
+                    .unwrap()
+            })
+        };
+        update_started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("update acquired the store write lock");
+
+        let (pruned_tx, pruned_rx) = mpsc::channel();
+        let pruner = {
+            let store = Arc::clone(&store);
+            let task_id = task_id.clone();
+            std::thread::spawn(move || {
+                let result = store.prune(&task_id).unwrap();
+                pruned_tx.send(result).unwrap();
+            })
+        };
+
+        assert!(
+            pruned_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+            "prune must wait for the in-flight update rather than remove underneath it"
+        );
+        release_update_tx.send(()).unwrap();
+        updater.join().unwrap().expect("updated record");
+        assert!(pruned_rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        pruner.join().unwrap();
+        assert!(!dir.exists());
+        assert!(store.get(&task_id).is_none());
+    }
 }

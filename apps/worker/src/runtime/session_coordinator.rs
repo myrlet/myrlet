@@ -59,7 +59,6 @@ impl PendingClaim {
 /// the only point where the claim becomes `Attempting`.
 pub(super) struct ClaimAttempt {
     pub(super) request: ClaimTaskRequest,
-    pub(super) adapter: Arc<dyn ExecutorAdapter>,
     pub(super) connection_id: String,
     state: Arc<Mutex<SessionState>>,
 }
@@ -168,6 +167,17 @@ impl SessionCoordinator {
         self.lock().pending_claim.is_some()
     }
 
+    /// Snapshot the committed claim's identity and pinned adapter without resolving it.
+    ///
+    /// A Hub-committed claim remains pending until local registration is durable. Admission
+    /// failure therefore reconnects and replays the same claim instead of stranding it.
+    pub(super) fn pending_admission(&self) -> Option<(ClaimTaskRequest, Arc<dyn ExecutorAdapter>)> {
+        self.lock()
+            .pending_claim
+            .as_ref()
+            .map(|claim| (claim.request.clone(), Arc::clone(&claim.adapter)))
+    }
+
     /// Install one claim selected from a wakeup. The caller has already proven none is pending.
     pub(super) fn install(&self, claim: PendingClaim) {
         let mut inner = self.lock();
@@ -203,7 +213,6 @@ impl SessionCoordinator {
         let claim = inner.pending_claim.as_ref()?;
         Some(ClaimAttempt {
             request: claim.request.clone(),
-            adapter: Arc::clone(&claim.adapter),
             connection_id,
             state: Arc::clone(&self.inner),
         })

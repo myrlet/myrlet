@@ -242,3 +242,31 @@ fn prune_refuses_a_symlinked_canonical_entry() {
     );
     assert!(marker.exists(), "the external target is never removed");
 }
+
+#[test]
+fn prune_refuses_an_over_permissive_canonical_directory_without_chmod() {
+    let temp = tempfile::tempdir().unwrap();
+    let tasks = tasks_dir(temp.path());
+    let task = record(&tasks, "task_wide_prune");
+    write_record(&task.task_dir, &task);
+    let store = TaskStore::open(tasks.clone()).unwrap();
+    std::fs::set_permissions(&task.task_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let error = store
+        .prune(&TaskId::new("task_wide_prune"))
+        .expect_err("prune must refuse a widened Task directory");
+    assert!(
+        matches!(error, StoreError::UnsafeTaskDir { .. }),
+        "unexpected error: {error}"
+    );
+    assert!(task.task_dir.exists(), "the unsafe directory is retained");
+    assert_eq!(
+        std::fs::metadata(&task.task_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o755,
+        "prune must not silently chmod the operator-owned path"
+    );
+}

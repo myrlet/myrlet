@@ -102,7 +102,7 @@ impl RuntimeCore {
             Err(ClaimDropped::Drain) => return Ok(()),
         };
         match response {
-            Ok(Some(response)) => self.admit_claim(response, attempt.adapter).await,
+            Ok(Some(response)) => self.admit_claim(response).await,
             Ok(None) => {
                 self.session.take_pending();
             }
@@ -126,24 +126,32 @@ impl RuntimeCore {
     }
 
     /// Durably register the committed Task, then submit exactly once.
-    async fn admit_claim(
-        &self,
-        response: ClaimTaskResponse,
-        pending_adapter: Arc<dyn ExecutorAdapter>,
-    ) {
+    async fn admit_claim(&self, response: ClaimTaskResponse) {
         let task = response.task;
-        let Some(slot_id) = task.slot_id.clone() else {
-            tracing::warn!(task = %task.id, "committed claim carries no slot");
+        let Some((pending_request, pending_adapter)) = self.session.pending_admission() else {
+            tracing::warn!(task = %task.id, "committed claim has no pending admission");
             return;
         };
-        // The claim is resolved at the Hub; drop the pending entry now that no replay is due.
-        self.session.take_pending();
+        if pending_request.task_id != task.id {
+            tracing::warn!(
+                task = %task.id,
+                pending = %pending_request.task_id,
+                "committed claim reply does not match the pending Task"
+            );
+            return;
+        }
+        let Some(slot_id) = task.slot_id.clone() else {
+            tracing::warn!(task = %task.id, "committed claim carries no slot");
+            self.retry_committed_admission();
+            return;
+        };
         // The Hub resolves the Executor kind and writes it onto the committed Task, and the
         // Worker must run that kind. The adapter pinned at claim time is only a reuse for
         // the default kind; when the Hub resolved another reported kind, select it so the
         // `executionRef`, the Activity kind, and the startup prompt all match the claim.
         let Some(kind) = task.executor_kind else {
             tracing::warn!(task = %task.id, "committed claim resolved no executor kind");
+            self.retry_committed_admission();
             return;
         };
         let default_kind = self.state().config.resolve_kind(None);
@@ -154,17 +162,20 @@ impl RuntimeCore {
                 Some(adapter) => adapter,
                 None => {
                     tracing::warn!(task = %task.id, kind = kind.as_str(), "no configured executor");
+                    self.retry_committed_admission();
                     return;
                 }
             }
         };
-        let task_dir = match self.store.task_dir(&task.id) {
-            Ok(dir) => dir,
-            Err(error) => {
-                tracing::warn!(%error, task = %task.id, "task directory is unusable");
-                return;
-            }
-        };
+        let task_dir =
+            match blocking::prepare_task_dir(Arc::clone(&self.store), task.id.clone()).await {
+                Ok(dir) => dir,
+                Err(error) => {
+                    tracing::warn!(%error, task = %task.id, "task directory is unusable");
+                    self.retry_committed_admission();
+                    return;
+                }
+            };
         let record = LocalTaskRecord::new(task.id.clone(), slot_id, kind, task_dir.clone());
         // The claim is already committed at the Hub, so registration before submission is
         // what makes a replayed claim reply safe: a known `taskId` is never run twice.
@@ -172,13 +183,18 @@ impl RuntimeCore {
             Ok(true) => {}
             Ok(false) => {
                 tracing::debug!(task = %task.id, "replayed claim reply ignored");
+                self.session.take_pending();
                 return;
             }
             Err(error) => {
                 tracing::warn!(%error, task = %task.id, "task could not be registered");
+                self.retry_committed_admission();
                 return;
             }
         }
+        // Registration is durable, so replay is no longer needed: a later replayed claim reply
+        // finds the local Task and cannot launch a second execution.
+        self.session.take_pending();
         // Pin the adapter that admits this Task, so a later `worker.yaml` reload keeps its
         // cancellation path even when the configuration changes.
         let entry = self.registry.entry(&task.id);
@@ -261,6 +277,13 @@ impl RuntimeCore {
                 entry.drop_activity();
             }
         }
+    }
+
+    /// A Hub-committed claim is not locally admitted yet. Drop the live token so the session
+    /// loop reconnects with backoff and replays the preserved pending claim.
+    fn retry_committed_admission(&self) {
+        self.clear_connection();
+        self.reconnect.notify_one();
     }
 
     /// The lowest free Slot and the adapter that would admit it, from one configuration

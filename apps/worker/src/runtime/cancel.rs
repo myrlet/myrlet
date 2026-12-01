@@ -45,6 +45,8 @@ impl RuntimeCore {
         cancel: TaskCancelPayload,
         heartbeat: Duration,
     ) -> Result<(), RuntimeError> {
+        let entry = self.registry.entry(&cancel.task_id);
+        let _guard = entry.reconcile.lock().await;
         let Some(record) = self.store.get(&cancel.task_id) else {
             return self
                 .send_cancelled(sink, &cancel.task_id, CancelState::Uncertain, cancel.reason)
@@ -119,6 +121,8 @@ impl RuntimeCore {
         if !recorded {
             return;
         }
+        let entry = self.registry.entry(task_id);
+        let _guard = entry.reconcile.lock().await;
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
             record.cancel_acked = true;
             if record.group_observed_gone && record.terminal_at_ms.is_none() {
@@ -198,7 +202,25 @@ impl RuntimeCore {
     async fn cancel_executions(&self, records: Vec<LocalTaskRecord>, budget: ShutdownBudget) {
         let remaining = budget.remaining();
         if remaining.is_zero() {
-            self.record_uncertain(&records).await;
+            tracing::warn!("shutdown deadline reached before uncertainty could be persisted");
+            return;
+        }
+        // Reserve a bounded persistence window before signalling. The conservative uncertain
+        // answer is durable before the cancellation result can become unknowable; a failed
+        // cancellation therefore never needs a post-deadline fsync to preserve honest state.
+        let reserve = remaining.min(Duration::from_millis(500));
+        let persisted = tokio::time::timeout(
+            reserve,
+            self.record_cancel_state(&records, CancelState::Uncertain),
+        )
+        .await
+        .is_ok();
+        if !persisted || budget.expired() {
+            tracing::warn!("shutdown uncertainty persistence exhausted its reserved budget");
+            return;
+        }
+        let remaining = budget.remaining();
+        if remaining.is_zero() {
             return;
         }
         // Every owned execution is cancelled together, so the wait is bounded by one
@@ -211,48 +233,54 @@ impl RuntimeCore {
         .await;
         match cancelled {
             Ok(states) => {
-                let mut unconfirmed = Vec::new();
+                let mut confirmed = Vec::new();
                 for (record, state) in records.iter().zip(states) {
                     tracing::info!(
                         task = %record.task_id,
                         ?state,
                         "owned execution cancelled while shutting down"
                     );
-                    if state != CancelState::Confirmed {
-                        unconfirmed.push(record.clone());
+                    if state == CancelState::Confirmed {
+                        confirmed.push(record.clone());
                     }
                 }
-                self.record_uncertain(&unconfirmed).await;
+                // The conservative uncertain record is already durable. Upgrade confirmed
+                // outcomes only while the same absolute deadline still leaves room.
+                if !confirmed.is_empty() && !budget.remaining().is_zero() {
+                    let _ = tokio::time::timeout(
+                        budget.remaining(),
+                        self.record_cancel_state(&confirmed, CancelState::Confirmed),
+                    )
+                    .await;
+                }
             }
             Err(_) => {
                 tracing::warn!(
                     "shutdown deadline reached before cancellation was confirmed; \
                      recording honest uncertainty"
                 );
-                self.record_uncertain(&records).await;
+                // The uncertain intent was written before the signal was sent.
             }
         }
     }
 
-    /// Persist an honest `uncertain` cancel answer for executions the deadline could not
-    /// confirm. This is the recorded observation; it is never a terminal verdict and never a
-    /// fabricated Finish. The durable cancel report keeps the answer replayable.
-    async fn record_uncertain(&self, records: &[LocalTaskRecord]) {
+    /// Persist one conservative cancel observation for executions whose termination is not yet
+    /// confirmed. This is never a terminal verdict and never a fabricated Finish.
+    async fn record_cancel_state(&self, records: &[LocalTaskRecord], state: CancelState) {
         for record in records {
-            if record.cancel_report.is_some() {
+            if state == CancelState::Uncertain && record.cancel_report.is_some() {
                 continue;
             }
-            if let Err(error) =
-                blocking::update_record(Arc::clone(&self.store), record.task_id.clone(), |record| {
-                    record.cancel_report = Some((CancelState::Uncertain, None));
-                })
-                .await
+            if let Err(error) = blocking::update_record(
+                Arc::clone(&self.store),
+                record.task_id.clone(),
+                move |record| {
+                    record.cancel_report = Some((state, None));
+                },
+            )
+            .await
             {
-                tracing::warn!(
-                    task = %record.task_id,
-                    %error,
-                    "shutdown uncertainty was not recorded"
-                );
+                tracing::warn!(task = %record.task_id, %error, "shutdown cancel state was not recorded");
             }
         }
     }

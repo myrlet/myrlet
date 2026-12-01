@@ -63,6 +63,14 @@ pub(super) async fn register_record(
     run_store(store, move |store| store.register_if_absent(record)).await
 }
 
+/// Verify and, when absent, create one canonical Task directory off the async worker threads.
+pub(super) async fn prepare_task_dir(
+    store: Arc<TaskStore>,
+    task_id: TaskId,
+) -> Result<std::path::PathBuf, BlockingError> {
+    run_store(store, move |store| store.task_dir(&task_id)).await
+}
+
 /// Remove one settled Task directory (recursively) off the async worker threads.
 pub(super) async fn prune_record(
     store: Arc<TaskStore>,

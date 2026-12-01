@@ -144,12 +144,23 @@ impl RuntimeCore {
         loop {
             ticker.tick().await;
             for record in self.store.load_all() {
-                let Some(execution_ref) = record.execution_ref.as_ref() else {
+                let Some(_) = record.execution_ref.as_ref() else {
                     continue;
                 };
                 if record.group_observed_gone {
                     continue;
                 }
+                let entry = self.registry.entry(&record.task_id);
+                let _guard = entry.reconcile.lock().await;
+                let Some(record) = self.store.get(&record.task_id) else {
+                    continue;
+                };
+                if record.group_observed_gone {
+                    continue;
+                }
+                let Some(execution_ref) = record.execution_ref.as_ref() else {
+                    continue;
+                };
                 if super::recovery::probe(execution_ref.as_str()) != Probe::Gone {
                     continue;
                 }
@@ -195,8 +206,8 @@ impl RuntimeCore {
         // Progress runs last on this finish path so a slow Progress write can never delay the
         // Finish (or Result); the Hub still accepts Progress after `finished`/`cancelled`, and
         // an unacknowledged snapshot keeps replaying from its durable intent on later polls.
-        self.upload_activity(&entry, &record, &connection_id).await;
-        if record.finish_pending && !record.finish_acked {
+        let activity_ready = self.upload_activity(&entry, &record, &connection_id).await;
+        if record.finish_pending && !record.finish_acked && activity_ready {
             self.post_finish_if_pending(task_id, &connection_id).await;
         }
         self.sync_result(&record, &connection_id).await;
@@ -225,8 +236,8 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return;
         };
-        self.upload_activity(&entry, &record, &connection_id).await;
-        if record.finish_pending && !record.finish_acked {
+        let activity_ready = self.upload_activity(&entry, &record, &connection_id).await;
+        if record.finish_pending && !record.finish_acked && activity_ready {
             self.post_finish_if_pending(task_id, &connection_id).await;
         }
         self.sync_result(&record, &connection_id).await;
@@ -282,28 +293,34 @@ impl RuntimeCore {
         entry: &Arc<TaskEntry>,
         record: &LocalTaskRecord,
         connection_id: &str,
-    ) {
+    ) -> bool {
         let started_at_ms = entry.started_at();
-        let prepared = entry.with_activity(|tracker| {
-            tracker.refresh(record.finish_pending);
-            let (items, summary, checkpoint) = tracker.take();
-            Prepared {
-                request: ActivityUploadRequest {
-                    run: tracker.run_record(record, started_at_ms),
-                    items,
-                    harness_summary: summary,
-                },
-                checkpoint,
-            }
-        });
+        let prepared = entry
+            .with_activity(|tracker| {
+                tracker.refresh(record.finish_pending);
+                if tracker.is_drained() {
+                    return None;
+                }
+                let (items, summary, checkpoint) = tracker.take();
+                Some(Prepared {
+                    request: ActivityUploadRequest {
+                        run: tracker.run_record(record, started_at_ms),
+                        items,
+                        harness_summary: summary,
+                    },
+                    checkpoint,
+                    final_payload: record.finish_pending,
+                })
+            })
+            .flatten();
         let Some(prepared) = prepared else {
-            return;
+            return entry.activity_drained();
         };
         if prepared.request.items.is_empty()
             && prepared.request.run.is_none()
             && prepared.request.harness_summary.is_none()
         {
-            return;
+            return entry.activity_drained();
         }
         match self
             .reporter
@@ -311,7 +328,6 @@ impl RuntimeCore {
             .await
         {
             Ok(_) => {
-                entry.with_activity(TaskEntry::acknowledge_activity);
                 if let Err(error) = blocking::update_record(
                     Arc::clone(&self.store),
                     record.task_id.clone(),
@@ -320,9 +336,17 @@ impl RuntimeCore {
                 .await
                 {
                     tracing::warn!(task = %record.task_id, %error, "accepted Activity checkpoint was not saved");
+                    return false;
                 }
+                entry.with_activity(|tracker| {
+                    TaskEntry::acknowledge_activity(tracker, prepared.final_payload)
+                });
+                entry.activity_drained()
             }
-            Err(error) => self.on_write_error(&record.task_id, connection_id, &error, "activity"),
+            Err(error) => {
+                self.on_write_error(&record.task_id, connection_id, &error, "activity");
+                false
+            }
         }
     }
 
@@ -350,4 +374,5 @@ impl RuntimeCore {
 struct Prepared {
     request: ActivityUploadRequest,
     checkpoint: ActivityCheckpoint,
+    final_payload: bool,
 }
