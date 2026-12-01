@@ -78,6 +78,9 @@ pub(super) struct RuntimeState {
 pub(super) struct PendingClaim {
     pub(super) request: ClaimTaskRequest,
     pub(super) adapter: Arc<dyn ExecutorAdapter>,
+    /// The claim has reached (or is reaching) the Hub at least once. A sent claim keeps its
+    /// recovery rules even after drain begins; only an unsent claim is dropped by drain.
+    pub(super) sent: bool,
 }
 
 pub(super) struct RuntimeCore {
@@ -97,6 +100,13 @@ pub(super) struct RuntimeCore {
     /// session, heartbeats, cancellations, and in-flight reports continue normally. Set by
     /// `SIGUSR1`; never persisted, so a restart clears it.
     pub(super) draining: AtomicBool,
+    /// Serializes the drain transition against sending a new claim. `retry_pending_claim`
+    /// holds it across the claim HTTP call and `begin_drain` takes it before setting the
+    /// flag, so either the claim is already in flight (it completes and, if it wins, is
+    /// adopted — a committed claim is never abandoned) or drain lands first and the claim is
+    /// never sent. An already-sent but unresolved claim keeps its pending intent, so its
+    /// uncertain delivery is still replayed per the normal recovery rule.
+    pub(super) claim_gate: tokio::sync::Mutex<()>,
     /// One async lock per Task, so a poll, exit, flush, or manual sync never overtakes
     /// another for the same Task. In memory only; a restart re-reads the store.
     pub(super) reconciliation: Mutex<HashMap<TaskId, Arc<tokio::sync::Mutex<()>>>>,
@@ -152,6 +162,7 @@ impl WorkerRuntime {
                 reconnect: Notify::new(),
                 shutting_down: AtomicBool::new(false),
                 draining: AtomicBool::new(false),
+                claim_gate: tokio::sync::Mutex::new(()),
                 reconciliation: Mutex::new(HashMap::new()),
                 task_adapters: Mutex::new(HashMap::new()),
                 activity: Mutex::new(HashMap::new()),
@@ -219,7 +230,19 @@ impl WorkerRuntime {
     /// Whether the Worker is currently draining (observability + tests).
     #[doc(hidden)]
     pub fn is_draining(&self) -> bool {
-        self.core.draining.load(std::sync::atomic::Ordering::SeqCst)
+        self.core.is_draining()
+    }
+
+    /// Whether a claim is currently pending, and whether it already reached the Hub
+    /// (observability + tests, for the drain/claim race).
+    #[doc(hidden)]
+    pub fn pending_claim_sent(&self) -> Option<bool> {
+        self.core
+            .pending_claim
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|pending| pending.sent)
     }
 
     /// Occupied Slots (observability + tests).
@@ -304,6 +327,10 @@ impl RuntimeCore {
     }
 
     /// Enter drain mode: stop taking new work, keep serving existing work.
+    ///
+    /// `retry_pending_claim` re-reads the flag under `claim_gate` right before sending, so a
+    /// claim that has not left yet observes drain and is never sent. A claim already in
+    /// flight finishes and, if it wins, is adopted as usual.
     pub(super) fn begin_drain(&self) {
         if !self
             .draining

@@ -238,8 +238,8 @@ pub fn stats<W: Write>(out: &mut W, overview: &StatsResponse, as_json: bool) -> 
         .map_or_else(|| "none".to_string(), |ms| format!("{ms}ms"));
     writeln!(
         out,
-        "Queued: {} (backlog, claimable now {}), oldest {}",
-        overview.queued.count, overview.queued.claimable_now, oldest
+        "Queued: {} (backlog, dependency-ready {}), oldest {}",
+        overview.queued.count, overview.queued.dependency_ready, oldest
     )
 }
 

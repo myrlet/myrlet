@@ -95,8 +95,10 @@ fn queued_stats(conn: &Connection, now_ms: i64) -> Result<QueuedStats, StoreErro
         [],
         |row| row.get(0),
     )?;
-    // A queued Task is claimable when every declared dependency is already `finished`.
-    let claimable_now = count_where(
+    // A queued Task is dependency-ready when every declared dependency is `finished`. This
+    // is only the dependency condition: Worker connectivity, approval, Slots, and capability
+    // fit are scheduling concerns and are intentionally not evaluated here.
+    let dependency_ready = count_where(
         conn,
         "SELECT COUNT(*) FROM tasks t WHERE t.status = 'queued' AND NOT EXISTS ( \
              SELECT 1 FROM task_deps d JOIN tasks dep ON dep.id = d.depends_on_task_id \
@@ -107,6 +109,6 @@ fn queued_stats(conn: &Connection, now_ms: i64) -> Result<QueuedStats, StoreErro
         count,
         oldest_queued_for_ms: oldest_created
             .map(|created| u64::try_from(now_ms.saturating_sub(created).max(0)).unwrap_or(0)),
-        claimable_now,
+        dependency_ready,
     })
 }

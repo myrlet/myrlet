@@ -508,3 +508,111 @@ async fn a_draining_worker_ignores_wakeups_and_keeps_its_session() {
     shutdown.send(true).expect("signal shutdown");
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }
+
+/// Drain started while a claim is in flight is not abandoned: the in-flight claim completes
+/// and is adopted, but no *new* wakeup after drain produces a claim.
+///
+/// The held-claim stub keeps the claim response outstanding, so drain is entered while the
+/// claim is genuinely in flight; then the response is released and the committed Task is
+/// adopted — a display of "a committed claim is never dropped", followed by "no new claim in
+/// drain".
+#[tokio::test(flavor = "multi_thread")]
+async fn drain_during_an_in_flight_claim_adopts_it_but_sends_no_new_claim() {
+    let mut hub = support::start_with_held_claim().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let handle = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    // A wakeup sends a claim that the stub holds open; it is in flight with `sent = true`.
+    hub.send_frame(support::wakeup_frame("task_held"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    let sent = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if handle.pending_claim_sent() == Some(true) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    assert!(sent.await.is_ok(), "the in-flight claim is marked sent");
+
+    // Drain while the claim is still outstanding.
+    handle.begin_drain();
+    assert!(handle.is_draining());
+
+    // Release the committed response: the in-flight claim is adopted, not dropped.
+    hub.release_claim();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if home.worker_tasks_dir().join("task_held").exists() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .is_ok(),
+        "a claim committed before drain is adopted"
+    );
+
+    // A new wakeup while draining is ignored: no claim, no registration.
+    hub.send_frame(support::wakeup_frame("task_after_drain"));
+    let claim = tokio::time::timeout(Duration::from_millis(600), hub.next_report()).await;
+    assert!(
+        !matches!(claim, Ok(Report::Claim { .. })),
+        "a draining Worker must not send a new claim"
+    );
+    assert!(
+        !home.worker_tasks_dir().join("task_after_drain").exists(),
+        "a wakeup during drain registers no Task"
+    );
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+/// Drain entered before a pending claim is ever sent suppresses that claim entirely: no
+/// Hub Claim call, no registration. This is the never-sent side of the drain/claim race.
+#[tokio::test(flavor = "multi_thread")]
+async fn drain_before_a_claim_is_sent_suppresses_it() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let handle = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    // Enter drain before any wakeup, then deliver one: nothing may be claimed.
+    handle.begin_drain();
+    hub.send_frame(support::wakeup_frame("task_suppressed"));
+    let claim = tokio::time::timeout(Duration::from_millis(600), hub.next_report()).await;
+    assert!(
+        !matches!(claim, Ok(Report::Claim { .. })),
+        "no claim is sent for a wakeup that arrives after drain"
+    );
+    assert!(
+        handle.pending_claim_sent().is_none(),
+        "a suppressed claim is never left pending"
+    );
+    assert!(!home.worker_tasks_dir().join("task_suppressed").exists());
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}

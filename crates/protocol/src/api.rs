@@ -315,8 +315,10 @@ pub struct QueuedStats {
     pub count: u64,
     /// Age of the oldest `queued` Task; `null` when none is queued.
     pub oldest_queued_for_ms: Option<u64>,
-    /// Queued Tasks with every dependency `finished`.
-    pub claimable_now: u64,
+    /// Queued Tasks whose declared dependencies are all `finished` — a dependency-condition
+    /// count, not a claimability verdict. It deliberately ignores Worker connectivity,
+    /// approval, Slots, and capability fit; that scheduling logic stays in the scheduler.
+    pub dependency_ready: u64,
 }
 
 #[cfg(test)]

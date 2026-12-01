@@ -55,28 +55,52 @@ impl RuntimeCore {
                 executor_kind: None,
             },
             adapter,
+            sent: false,
         });
         self.retry_pending_claim().await
     }
 
     /// Only the WSS session drives claims. Until the Hub gives a definite answer, keep the
     /// original Task and Slot and retry with the current connection token.
+    ///
+    /// The shared `draining` lock is held across the claim HTTP call: `begin_drain` waits
+    /// for it, so entering drain and sending a *new* claim can never interleave. A claim that
+    /// was already sent keeps its original recovery rules (retry on an uncertain outcome, and
+    /// adopt a committed result); only a claim that has never reached the Hub is dropped when
+    /// drain begins.
     pub(super) async fn retry_pending_claim(&self) -> Result<(), RuntimeError> {
         let pending = self
             .pending_claim
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map(|pending| pending.request.clone());
-        let Some(request) = pending else {
+            .map(|pending| (pending.request.clone(), pending.sent));
+        let Some((request, already_sent)) = pending else {
             return Ok(());
         };
         let Some(connection_id) = self.connection_id() else {
             return Ok(());
         };
+        // Serialize the send against the drain transition. A claim that already reached the
+        // Hub (uncertain outcome) keeps its recovery and must still be replayed; only a
+        // never-sent claim is dropped once drain has begun. Re-read drain here, immediately
+        // before the send, so a transition that landed while we were selecting a Slot is
+        // observed.
+        let gate = self.claim_gate.lock().await;
+        if self.is_draining() && !already_sent {
+            // Drain began before this claim ever reached the Hub: drop it without sending.
+            // Nothing was committed, so there is no delivery to recover.
+            drop(gate);
+            self.clear_pending_claim();
+            return Ok(());
+        }
+        // From here the claim may be committed; mark it sent so a later drain never discards
+        // an outstanding delivery, even if the gate is released before the answer.
+        self.mark_pending_claim_sent();
         self.claim_in_flight.store(true, Ordering::SeqCst);
         let response = self.reporter.claim(&connection_id, &request).await;
         self.claim_in_flight.store(false, Ordering::SeqCst);
+        drop(gate);
         match response {
             Ok(Some(response)) => self.admit_claim(response).await,
             Ok(None) => {}
@@ -241,6 +265,18 @@ impl RuntimeCore {
             .pending_claim
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Record that the pending claim has left for the Hub at least once.
+    fn mark_pending_claim_sent(&self) {
+        if let Some(pending) = self
+            .pending_claim
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            pending.sent = true;
+        }
     }
 
     /// The lowest free Slot and the adapter that would admit it, from one configuration

@@ -849,15 +849,21 @@ async fn task_list_filters_paginates_and_validates_input() {
         .iter()
         .all(|task| task["category"] == "build"));
 
-    // Paging with `limit` yields a `nextCursor` that continues without repeating a Task.
+    // Paging with `limit` yields a `nextCursor` that continues without repeating a Task,
+    // and `totalTasks` stays the full match count on every page.
     let first = hub.get_admin("/v1/tasks?limit=1").await;
     assert_eq!(first.1["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(first.1["truncated"], true);
+    assert_eq!(first.1["totalTasks"], 3);
     let cursor = first.1["nextCursor"].as_str().expect("nextCursor");
     let second = hub
         .get_admin(&format!("/v1/tasks?limit=10&cursor={}", url_escape(cursor)))
         .await;
     assert_eq!(second.0, 200, "{}", second.1);
+    assert_eq!(
+        second.1["totalTasks"], 3,
+        "totalTasks is the filtered count, not the remainder after the cursor"
+    );
     let seen: Vec<&str> = first.1["tasks"]
         .as_array()
         .unwrap()

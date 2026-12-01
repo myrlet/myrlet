@@ -431,7 +431,7 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
                     "workers": { "online": 1, "offline": 0, "pendingApproval": 0 },
                     "tasks": { "held": 0, "queued": 1, "dispatched": 0, "finished": 0, "cancelled": 0 },
                     "totals": { "tasks": 1 },
-                    "queued": { "count": 1, "oldestQueuedForMs": 100, "claimableNow": 1 }
+                    "queued": { "count": 1, "oldestQueuedForMs": 100, "dependencyReady": 1 }
                 }))
             }),
         )
@@ -465,5 +465,5 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
     let overview = client.stats().await.unwrap();
     assert_eq!(overview.workers.online, 1);
     assert_eq!(overview.tasks.queued, 1);
-    assert_eq!(overview.queued.claimable_now, 1);
+    assert_eq!(overview.queued.dependency_ready, 1);
 }

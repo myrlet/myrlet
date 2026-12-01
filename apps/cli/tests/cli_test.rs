@@ -331,7 +331,7 @@ fn stats_value() -> Value {
         "workers":{"online":1,"offline":0,"pendingApproval":0},
         "tasks":{"held":0,"queued":1,"dispatched":0,"finished":0,"cancelled":0},
         "totals":{"tasks":1},
-        "queued":{"count":1,"oldestQueuedForMs":100,"claimableNow":1}
+        "queued":{"count":1,"oldestQueuedForMs":100,"dependencyReady":1}
     })
 }
 
@@ -1529,7 +1529,7 @@ async fn tasks_list_filters_and_stats_render() {
 
     let (human, _) = ok(&["stats"], &url).await;
     assert!(human.contains("Workers: 1 online"), "{human}");
-    assert!(human.contains("claimable now 1"), "{human}");
+    assert!(human.contains("dependency-ready 1"), "{human}");
 }
 
 #[tokio::test]

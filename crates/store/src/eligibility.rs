@@ -18,10 +18,15 @@ use crate::inventory;
 use crate::reads;
 use crate::task_row::load_task;
 
-/// Whether a Worker could run this Task's hard routing constraints right now: online,
-/// approved, unrevoked, with Slots and every required capability reported.
-fn can_run(worker: &SnapshotWorker, definition: &TaskDefinition) -> bool {
+/// Whether a Worker is approved, unrevoked, and online: the pool that could take any work.
+fn is_online(worker: &SnapshotWorker) -> bool {
     worker.may_receive_work()
+}
+
+/// Whether an online Worker could run this Task right now: it has Slots and reports every
+/// required capability.
+fn is_fully_eligible(worker: &SnapshotWorker, definition: &TaskDefinition) -> bool {
+    is_online(worker)
         && worker.inventory.as_ref().is_some_and(|inventory| {
             inventory.slots > 0 && crate::claim::supports(&definition.routing, inventory)
         })
@@ -39,7 +44,13 @@ pub fn diagnose(
     Ok(eligibility)
 }
 
-/// Compute the diagnostic hints for one Task.
+/// Compute the diagnostic hints for one Task over two separate worker sets.
+///
+/// `missingCapabilities` is judged across every **online** Worker (not just fully eligible
+/// ones): a capability is missing only if no online Worker reports it, so capability coverage
+/// is not under-reported when no single Worker matches the whole Task. Role and Executor-kind
+/// preference matches are likewise checked across online Workers. Only
+/// `onlineEligibleWorkerCount` requires a Worker that satisfies the full Task.
 fn diagnostics(
     conn: &Connection,
     task_id: &TaskId,
@@ -48,15 +59,19 @@ fn diagnostics(
 ) -> Result<EligibilityDiagnostics, StoreError> {
     let row = load_task(conn, task_id)?;
     let definition = row.definition()?;
-    let mut workers = inventory::list_workers(conn, online_map)?;
-    workers.retain(|worker| can_run(worker, &definition));
+    let workers = inventory::list_workers(conn, online_map)?;
+    let online: Vec<&SnapshotWorker> = workers.iter().filter(|worker| is_online(worker)).collect();
+    let eligible_count = online
+        .iter()
+        .filter(|worker| is_fully_eligible(worker, &definition))
+        .count();
 
     let missing_capabilities: Vec<String> = definition
         .routing
         .required_capabilities
         .iter()
         .filter(|required| {
-            !workers.iter().any(|worker| {
+            !online.iter().any(|worker| {
                 worker
                     .inventory
                     .as_ref()
@@ -68,13 +83,13 @@ fn diagnostics(
 
     let worker_with_preferred_role_online =
         definition.routing.preferred_role.as_deref().map(|role| {
-            workers
+            online
                 .iter()
                 .any(|worker| worker.roles.iter().any(|stored| stored == role))
         });
     let worker_with_preferred_executor_kind_online =
         definition.routing.preferred_executor_kind.map(|kind| {
-            workers.iter().any(|worker| {
+            online.iter().any(|worker| {
                 worker
                     .inventory
                     .as_ref()
@@ -85,7 +100,7 @@ fn diagnostics(
         .then(|| u64::try_from(now_ms.saturating_sub(row.created_at_ms).max(0)).unwrap_or(0));
 
     Ok(EligibilityDiagnostics {
-        online_eligible_worker_count: u64::try_from(workers.len()).unwrap_or(u64::MAX),
+        online_eligible_worker_count: u64::try_from(eligible_count).unwrap_or(u64::MAX),
         missing_capabilities,
         worker_with_preferred_role_online,
         worker_with_preferred_executor_kind_online,

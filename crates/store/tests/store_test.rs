@@ -1694,3 +1694,115 @@ async fn eligibility_diagnostics_explain_why_a_queued_task_is_unclaimed() {
         "the enrolled Worker reports the claude kind"
     );
 }
+
+#[tokio::test]
+async fn task_list_total_stays_constant_across_pages() {
+    let store = HubStore::open_in_memory().unwrap();
+    let mut created = 0;
+    for index in 0..10 {
+        submit(&store, &format!("page{index}"), definition("p")).await;
+        created += 1;
+    }
+    // `created_at_ms` is identical (the helper uses a fixed T0), so ordering is by id.
+    let mut cursor: Option<String> = None;
+    let mut seen: Vec<String> = Vec::new();
+    let mut totals = Vec::new();
+    loop {
+        let page = store
+            .list_tasks(myrlet_protocol::TaskListQuery {
+                limit: Some(3),
+                cursor: cursor.clone(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        totals.push(page.total_tasks);
+        seen.extend(page.tasks.iter().map(|task| task.id.to_string()));
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(created, 10);
+    // totalTasks is the count of matching Tasks, not the remainder after the cursor.
+    assert!(
+        totals.iter().all(|total| *total == 10),
+        "totalTasks must not shrink across pages: {totals:?}"
+    );
+    assert_eq!(seen.len(), 10, "every Task appears exactly once");
+    let unique: std::collections::HashSet<&String> = seen.iter().collect();
+    assert_eq!(unique.len(), 10, "no Task repeats across pages");
+}
+
+/// Two Workers each satisfy one of two required capabilities but neither satisfies both;
+/// diagnostics must report both capabilities as covered while no single Worker is eligible.
+#[tokio::test]
+async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match() {
+    let store = HubStore::open_in_memory().unwrap();
+    for name in ["rust", "docker"] {
+        let request: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
+            serde_json::json!({ "name": name, "description": "test capability" }),
+        )
+        .unwrap();
+        store.add_capability(request, T0).await.unwrap();
+    }
+
+    // Worker A reports `rust`, Worker B reports `docker`.
+    async fn enroll(store: &HubStore, id: &str, capability: &str) {
+        let issued = store
+            .create_enrollment_code(Some(600), None, T0)
+            .await
+            .unwrap();
+        let request: myrlet_protocol::PairWorkerRequest =
+            serde_json::from_value(serde_json::json!({
+                "enrollmentCode": issued.enrollment_code,
+                "workerId": id,
+            }))
+            .unwrap();
+        store
+            .redeem_pairing_code("hub_1".into(), request, T0)
+            .await
+            .unwrap();
+        let inv: WorkerInventory = serde_json::from_value(serde_json::json!({
+            "slots": 1,
+            "capabilities": [capability],
+            "executorKinds": ["claude"],
+        }))
+        .unwrap();
+        store
+            .record_inventory(WorkerId::new(id), inv, T0)
+            .await
+            .unwrap();
+        store.approve_worker(WorkerId::new(id), T0).await.unwrap();
+    }
+    enroll(&store, "wkr_00000000000A", "rust").await;
+    enroll(&store, "wkr_00000000000B", "docker").await;
+
+    let mut task = definition("needs both");
+    task.routing.required_capabilities = vec!["rust".into(), "docker".into()];
+    let record = store
+        .create_task("split".into(), task, None, T0)
+        .await
+        .unwrap()
+        .0;
+
+    let online: HashMap<WorkerId, u64> = [
+        (WorkerId::new("wkr_00000000000A"), 0),
+        (WorkerId::new("wkr_00000000000B"), 0),
+    ]
+    .into_iter()
+    .collect();
+    let eligibility = store
+        .task_eligibility_diagnostics(record.id.clone(), online, T0)
+        .await
+        .unwrap();
+    assert!(
+        eligibility.diagnostics.missing_capabilities.is_empty(),
+        "both capabilities are covered by online Workers: {:?}",
+        eligibility.diagnostics.missing_capabilities
+    );
+    assert_eq!(
+        eligibility.diagnostics.online_eligible_worker_count, 0,
+        "no single Worker satisfies both required capabilities"
+    );
+}
