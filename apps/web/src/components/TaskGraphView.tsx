@@ -273,13 +273,18 @@ export function TaskGraphView(props: TaskGraphViewProps) {
 
   useEffect(() => {
     if (!inspectorOpen) return;
+    let timer = 0;
     const onResize = (): void => {
       const taskId = relationFocusTaskRef.current;
       if (taskId === null) return;
-      window.setTimeout(() => focusRelations(taskId), 80);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => focusRelations(taskId), 80);
     };
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", onResize);
+    };
   }, [focusRelations, inspectorOpen]);
 
   const flyToTask = useCallback(

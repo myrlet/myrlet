@@ -38,6 +38,10 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
 
   const selectedIdRef = useRef<string | null>(null);
   const selectTokenRef = useRef(0);
+  /** Start order of every Task read, so an older response cannot overwrite a newer one. */
+  const readSeqRef = useRef(0);
+  /** Highest read start order that has committed; older responses are discarded. */
+  const committedSeqRef = useRef(0);
 
   const resetDetail = useCallback(() => {
     selectedIdRef.current = null;
@@ -59,15 +63,18 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
       // A background refresh observes the selection. Only an explicit read
       // starts a new generation and owns the loading indicator.
       const requestToken = foreground ? ++selectTokenRef.current : selectTokenRef.current;
+      const readSeq = ++readSeqRef.current;
       const isCurrent = () =>
         clientRef.current === client && selectTokenRef.current === requestToken;
+      /** This response is for the live selection and no newer read has committed. */
+      const canCommit = () => isCurrent() && readSeq >= committedSeqRef.current;
       if (foreground) {
         setDetailError(null);
         setDetailLoading(true);
       }
       try {
         const read = await client.getTask(taskId);
-        if (!isCurrent()) {
+        if (!canCommit()) {
           return;
         }
         // Admin always reads the full record; a summary-only response is not selectable.
@@ -75,14 +82,16 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
         if (task === null) {
           throw new HubApiError(404, "NotFound", "this Task is not readable in full");
         }
+        committedSeqRef.current = readSeq;
         setSelectedTask(task);
 
         // Root-scoped descendants give the Context Mini-Tree the parent,
         // siblings, the current Task, and its children in one read.
         const tree = await client.getTaskTree(task.rootTaskId, "descendants", 5, 200);
-        if (!isCurrent()) {
+        if (!canCommit()) {
           return;
         }
+        committedSeqRef.current = readSeq;
         setSelectedTree(tree);
         setDetailError(null);
       } catch (loadError) {
@@ -94,6 +103,10 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
           // background refresh cannot leave stale detail after signing out.
           resetDetail();
           onAuthFailure(client);
+          return;
+        }
+        // A slower, older read must not replace newer detail with its failure.
+        if (!canCommit()) {
           return;
         }
         if (loadError instanceof HubApiError && loadError.status === 404) {
