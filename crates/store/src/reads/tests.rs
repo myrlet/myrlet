@@ -85,6 +85,41 @@ fn statement_trace_is_unregistered_when_the_closure_panics() {
     assert_eq!(count, 1, "the connection remains usable after the panic");
 }
 
+/// The wakeup scan pages through every queued Task exactly once in `(created_at_ms, id)`
+/// order, even when all Tasks share one `created_at_ms`, and reports the end of the queue.
+#[test]
+fn queued_scan_pages_every_task_once_in_keyset_order() {
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn).unwrap();
+    // 205 Tasks at the same timestamp exercise the `id` tie-break of the keyset cursor.
+    seed(&conn, 0, 205, 1);
+
+    let mut seen = Vec::new();
+    let mut cursor: Option<(i64, String)> = None;
+    loop {
+        let page = list_queued_tasks(
+            &conn,
+            cursor.as_ref().map(|(created, id)| (*created, id.as_str())),
+            100,
+        )
+        .unwrap();
+        seen.extend(page.tasks.iter().map(|(id, _)| id.to_string()));
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+
+    assert_eq!(seen.len(), 205, "every queued Task is scanned once");
+    let mut unique = seen.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), 205, "no Task is scanned twice");
+    let mut sorted = seen.clone();
+    sorted.sort_unstable();
+    assert_eq!(seen, sorted, "the scan preserves keyset order");
+}
+
 fn inventory(capabilities: &[&str]) -> myrlet_protocol::WorkerInventory {
     serde_json::from_value(serde_json::json!({
         "slots": 1,
