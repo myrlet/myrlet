@@ -16,7 +16,8 @@ use crate::tasks::status_str;
 /// Stored free text; an absent column reads as `None`.
 pub type Text = String;
 
-const TASK_COLUMNS: &str = "id, parent_task_id, root_task_id, depth, source_task_id, category, \
+pub(crate) const TASK_COLUMNS: &str =
+    "id, parent_task_id, root_task_id, depth, source_task_id, category, \
      title, definition_json, status, owner_worker_id, claimed_worker_id, slot_id, executor_kind, \
      claimed_at_ms, cancel_state, cancel_reason, result_markdown, result_sha256, \
      result_observed_at_ms, result_recorded_at_ms, harness_summary, run_executor_kind, run_model, \
@@ -24,7 +25,7 @@ const TASK_COLUMNS: &str = "id, parent_task_id, root_task_id, depth, source_task
      usage_cache_read_tokens, usage_cache_write_tokens, usage_reasoning_tokens, created_at_ms, \
      updated_at_ms, finished_at_ms";
 
-fn parse_status(raw: &str) -> Result<TaskStatus, StoreError> {
+pub(crate) fn parse_status(raw: &str) -> Result<TaskStatus, StoreError> {
     match raw {
         "held" => Ok(TaskStatus::Held),
         "queued" => Ok(TaskStatus::Queued),
@@ -174,7 +175,7 @@ type RawTask = (
     Option<i64>,
 );
 
-fn map_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawTask> {
+pub(crate) fn map_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawTask> {
     Ok((
         row.get(0)?,
         row.get(1)?,
@@ -213,7 +214,7 @@ fn map_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawTask> {
     ))
 }
 
-fn to_task_row(raw: RawTask) -> Result<TaskRow, StoreError> {
+pub(crate) fn to_task_row(raw: RawTask) -> Result<TaskRow, StoreError> {
     Ok(TaskRow {
         id: TaskId::new(raw.0),
         parent_task_id: raw.1.map(TaskId::new),

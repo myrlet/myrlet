@@ -1,7 +1,7 @@
 //! A committed claim survives a later reconnect and inventory change: the Slot, Executor
 //! kind, and reporting path stay those the Task was claimed with.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use myrlet_protocol::{ProgressReportRequest, ResultReportRequest};
 use myrlet_store::HubStore;
@@ -76,12 +76,12 @@ async fn unknown_reported_capabilities_are_derived_and_never_stored() {
     }))
     .unwrap();
     connect(&store, reported).await;
-    let snapshot = store.list_workers(HashMap::new()).await.unwrap();
+    let snapshot = store.list_workers(HashSet::new()).await.unwrap();
     assert_eq!(snapshot[0].unknown_capabilities, vec!["gone".to_string()]);
 
     // Removing the listed name does not edit the stored report; it just moves to unknown.
     store.remove_capability("shell".into(), T0).await.unwrap();
-    let snapshot = store.list_workers(HashMap::new()).await.unwrap();
+    let snapshot = store.list_workers(HashSet::new()).await.unwrap();
     // Preserve the reported order rather than reordering the derived list.
     assert_eq!(
         snapshot[0].unknown_capabilities,

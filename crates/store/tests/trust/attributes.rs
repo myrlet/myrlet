@@ -1,7 +1,7 @@
 //! Admin-set Worker attributes (`permissionTier`, `name`, `roles`): the Hub-stored values
 //! never come from `worker.yaml`, and every change appends one `worker.updated` event.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use myrlet_protocol::{PermissionTier, WorkerApprovalStatus, WorkerUpdateRequest};
 use myrlet_store::{HubStore, StoreError};
@@ -44,12 +44,12 @@ async fn name_and_roles_are_stored_and_exposed_on_the_owner_and_admin_views() {
     );
 
     // The Snapshot and both detail views carry the same stored attributes.
-    let snapshot = store.list_workers(HashMap::new()).await.unwrap();
+    let snapshot = store.list_workers(HashSet::new()).await.unwrap();
     assert_eq!(snapshot[0].name.as_deref(), Some("builder"));
     assert_eq!(snapshot[0].roles, vec!["gpu", "nightly"]);
 
     let admin = store
-        .worker_detail(worker_id.clone(), HashMap::new(), true, 50)
+        .worker_detail(worker_id.clone(), HashSet::new(), true, 50)
         .await
         .unwrap();
     assert_eq!(admin.worker.name.as_deref(), Some("builder"));
@@ -57,7 +57,7 @@ async fn name_and_roles_are_stored_and_exposed_on_the_owner_and_admin_views() {
     assert_eq!(admin.created_at_ms, Some(T0));
 
     let owner = store
-        .worker_detail(worker_id, HashMap::new(), false, 0)
+        .worker_detail(worker_id, HashSet::new(), false, 0)
         .await
         .unwrap();
     assert_eq!(owner.worker.name.as_deref(), Some("builder"));
@@ -126,7 +126,7 @@ async fn a_revoked_worker_cannot_have_attributes_changed() {
     assert!(matches!(denied, Err(StoreError::InvalidTransition)));
     assert_eq!(
         store
-            .get_worker(worker_id, HashMap::new())
+            .get_worker(worker_id, HashSet::new())
             .await
             .unwrap()
             .approval,

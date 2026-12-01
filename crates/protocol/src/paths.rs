@@ -130,6 +130,15 @@ pub fn ensure_private_dir(path: &Path) -> Result<(), PathError> {
     if is_missing(path) {
         create_private_dir(path)?;
     }
+    verify_private_dir(path)
+}
+
+/// Verify an existing directory is a non-symlink, owner-only (`0700`) directory.
+///
+/// Unlike [`ensure_private_dir`] this never creates anything: a missing path is an error,
+/// and a symlinked, non-directory, or group/world-accessible directory fails closed
+/// unmodified. Used to vet directory entries before recovery reads or writes.
+pub fn verify_private_dir(path: &Path) -> Result<(), PathError> {
     verify_entry(path, true)
 }
 

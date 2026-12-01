@@ -4,7 +4,7 @@
 //! live-connection map. No counter is stored, so the overview can never drift from the
 //! authoritative store, and it reserves no capacity.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use rusqlite::Connection;
 
@@ -18,7 +18,7 @@ use crate::tasks::status_str;
 /// Build the operations overview as of `now_ms`.
 pub fn stats(
     conn: &Connection,
-    online_map: &HashMap<WorkerId, u64>,
+    online_map: &HashSet<WorkerId>,
     now_ms: i64,
 ) -> Result<StatsResponse, StoreError> {
     let tasks = task_status_counts(conn)?;
@@ -67,7 +67,7 @@ fn task_status_counts(conn: &Connection) -> Result<TaskStatusCounts, StoreError>
 
 fn worker_stats(
     conn: &Connection,
-    online_map: &HashMap<WorkerId, u64>,
+    online_map: &HashSet<WorkerId>,
 ) -> Result<WorkerStats, StoreError> {
     let enrolled = count_where(conn, "SELECT COUNT(*) FROM workers")?;
     let pending = count_where(

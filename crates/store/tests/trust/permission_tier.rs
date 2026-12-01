@@ -1,7 +1,7 @@
 //! Server-controlled Worker permission tier: pairing defaults, Admin-only changes,
 //! rotation/re-pair semantics, and the fresh-schema default.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use myrlet_protocol::PermissionTier;
 use myrlet_store::{HubStore, StoreError};
@@ -108,7 +108,7 @@ async fn repairing_a_revoked_worker_resets_the_tier() {
     assert_eq!(repaired, worker_id);
     assert_eq!(
         store
-            .get_worker(worker_id.clone(), HashMap::new())
+            .get_worker(worker_id.clone(), HashSet::new())
             .await
             .unwrap()
             .permission_tier,

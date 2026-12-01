@@ -39,10 +39,14 @@ fn record(root: &Path, task: &str, slot: &str) -> LocalTaskRecord {
 }
 
 fn submit_request(task_dir: &Path) -> SubmitRequest {
+    submit_request_with(task_dir, "task_01")
+}
+
+fn submit_request_with(task_dir: &Path, task_id: &str) -> SubmitRequest {
     let task: TaskDefinition =
         serde_json::from_str(r#"{"title":"Build","prompt":"Run the test suite."}"#).unwrap();
     SubmitRequest {
-        task_id: TaskId::new("task_01"),
+        task_id: TaskId::new(task_id),
         task,
         task_dir: task_dir.to_path_buf(),
         executor_kind: ExecutorKind::Process,
@@ -551,7 +555,7 @@ async fn a_term_immune_group_is_killed_and_then_confirmed() {
         Some(PathBuf::from("/bin/sh")),
         vec!["-c".to_owned(), script],
     );
-    let (on_exit, mut exited) = mpsc::unbounded_channel();
+    let (on_exit, mut exited) = mpsc::channel(myrlet_worker::EXIT_CHANNEL_CAPACITY);
     let execution_ref = adapter
         .submit(submit_request(temp.path()), on_exit)
         .await
@@ -574,7 +578,7 @@ async fn the_process_executor_reports_end_of_handling_and_confirms_cancel() {
         Some(PathBuf::from("/bin/sh")),
         vec!["-c".to_owned(), "sleep 30".to_owned()],
     );
-    let (on_exit, mut exited) = mpsc::unbounded_channel();
+    let (on_exit, mut exited) = mpsc::channel(myrlet_worker::EXIT_CHANNEL_CAPACITY);
     let execution_ref = adapter
         .submit(submit_request(temp.path()), on_exit)
         .await
@@ -603,7 +607,7 @@ async fn a_natural_exit_reports_handling_once() {
         Some(PathBuf::from("/bin/sh")),
         vec!["-c".to_owned(), "exit 3".to_owned()],
     );
-    let (on_exit, mut exited) = mpsc::unbounded_channel();
+    let (on_exit, mut exited) = mpsc::channel(myrlet_worker::EXIT_CHANNEL_CAPACITY);
     adapter
         .submit(submit_request(temp.path()), on_exit)
         .await
@@ -617,6 +621,65 @@ async fn a_natural_exit_reports_handling_once() {
     assert!(
         exited.try_recv().is_err(),
         "end of handling is reported once"
+    );
+}
+
+/// A stalled exit consumer only delays end-of-handling events; it never drops them. Two
+/// natural exits are produced while the consumer is not reading, then resumed, and every
+/// event arrives intact.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stalled_consumer_preserves_every_end_event_under_backpressure() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    // A channel deliberately smaller than the number of exits proves producers wait for
+    // capacity instead of dropping.
+    let (on_exit, mut exited) = mpsc::channel(1);
+    let first_adapter = ProcessAdapter::new(
+        Some(PathBuf::from("/bin/sh")),
+        vec!["-c".to_owned(), "exit 0".to_owned()],
+    );
+    let second_adapter = ProcessAdapter::new(
+        Some(PathBuf::from("/bin/sh")),
+        vec!["-c".to_owned(), "exit 0".to_owned()],
+    );
+    let first_ref = first_adapter
+        .submit(
+            submit_request_with(first.path(), "task_one"),
+            on_exit.clone(),
+        )
+        .await
+        .unwrap();
+    let second_ref = second_adapter
+        .submit(submit_request_with(second.path(), "task_two"), on_exit)
+        .await
+        .unwrap();
+    drop((first_adapter, second_adapter));
+
+    // Both children exit immediately; the single-capacity channel cannot hold both, so the
+    // second producer is parked awaiting capacity until the consumer resumes below.
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let ended = tokio::time::timeout(Duration::from_secs(10), exited.recv())
+            .await
+            .expect("a preserved end event is delivered once the consumer resumes")
+            .expect("end of handling must be reported");
+        seen.push(ended);
+    }
+    seen.sort_by(|a, b| a.task_id.as_str().cmp(b.task_id.as_str()));
+    assert_eq!(
+        seen,
+        vec![
+            myrlet_worker::HandlingEnded {
+                task_id: TaskId::new("task_one"),
+                execution_ref: first_ref,
+            },
+            myrlet_worker::HandlingEnded {
+                task_id: TaskId::new("task_two"),
+                execution_ref: second_ref,
+            },
+        ],
+        "both end events survive a stalled then resumed consumer"
     );
 }
 

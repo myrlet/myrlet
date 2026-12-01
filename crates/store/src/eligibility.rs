@@ -4,7 +4,7 @@
 //! observations over current Hub state and never reserve capacity, pick a Worker, or alter
 //! scheduling. The base claimability (`claimable`, `blockedBy`) is owned by [`reads`].
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use rusqlite::Connection;
 
@@ -36,7 +36,7 @@ fn is_fully_eligible(worker: &SnapshotWorker, definition: &TaskDefinition) -> bo
 pub fn diagnose(
     conn: &Connection,
     task_id: &TaskId,
-    online_map: &HashMap<WorkerId, u64>,
+    online_map: &HashSet<WorkerId>,
     now_ms: i64,
 ) -> Result<TaskEligibility, StoreError> {
     let mut eligibility = reads::eligibility(conn, task_id)?;
@@ -54,7 +54,7 @@ pub fn diagnose(
 fn diagnostics(
     conn: &Connection,
     task_id: &TaskId,
-    online_map: &HashMap<WorkerId, u64>,
+    online_map: &HashSet<WorkerId>,
     now_ms: i64,
 ) -> Result<EligibilityDiagnostics, StoreError> {
     let row = load_task(conn, task_id)?;

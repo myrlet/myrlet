@@ -9,11 +9,21 @@ use myrlet_protocol::task::{CancelState, TaskDefinition};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 
 pub mod harness;
 pub mod process;
 pub mod runner;
+
+/// Capacity of the bounded end-of-handling channel.
+///
+/// Derivation: the runtime holds at most one adapter execution per Slot, and a Worker is
+/// capped at `MAX_SLOTS` (256) Slots. Recovery may re-adopt one execution per retained Task
+/// before any new claim, and retained Task IDs are themselves bounded by the same Slot
+/// ceiling (a non-terminal Task occupies a Slot). Two events per execution leaves headroom
+/// for the exit handler briefly lagging a burst of simultaneous exits, so nothing is dropped
+/// and producers never block on a consumer that is merely a tick behind.
+pub const EXIT_CHANNEL_CAPACITY: usize = 2 * myrlet_protocol::id::MAX_SLOTS as usize;
 
 /// One claimed Task handed to an Adapter, with its private per-Task directory and the exact
 /// startup prompt the runtime also records as Activity `seq 0`.
@@ -26,6 +36,23 @@ pub struct SubmitRequest {
     pub executor_kind: ExecutorKind,
     /// The exact startup prompt; the adapter passes it and Activity `seq 0` is identical.
     pub startup_prompt: String,
+}
+
+/// The generic Harness Adapter surface: submit one Task, cancel one execution.
+#[async_trait]
+pub trait ExecutorAdapter: Send + Sync {
+    /// Start handling one Task. `on_exit` fires once when handling ends locally.
+    ///
+    /// The channel is bounded: a producer that cannot get capacity must wait for it, never
+    /// drop an end-of-handling event.
+    async fn submit(
+        &self,
+        req: SubmitRequest,
+        on_exit: Sender<HandlingEnded>,
+    ) -> Result<ExecutionRef, AdapterError>;
+
+    /// Signal the backend and relay its answer without claiming physical termination.
+    async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState;
 }
 
 impl SubmitRequest {
@@ -84,20 +111,6 @@ pub enum AdapterError {
     },
     #[error("executor {0} produced no controllable process handle")]
     UncontrollableProcess(String),
-}
-
-/// The generic Harness Adapter surface: submit one Task, cancel one execution.
-#[async_trait]
-pub trait ExecutorAdapter: Send + Sync {
-    /// Start handling one Task. `on_exit` fires once when handling ends locally.
-    async fn submit(
-        &self,
-        req: SubmitRequest,
-        on_exit: UnboundedSender<HandlingEnded>,
-    ) -> Result<ExecutionRef, AdapterError>;
-
-    /// Signal the backend and relay its answer without claiming physical termination.
-    async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState;
 }
 
 /// The exact startup prompt: Task identification, the Task directory, the Progress

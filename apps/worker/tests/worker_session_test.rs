@@ -619,6 +619,110 @@ async fn drain_before_a_claim_is_sent_suppresses_it() {
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }
 
+/// A claim admitted into `pending_claim` and never attempted is dropped by drain without any
+/// Claim request: the never-attempted side of the drain/claim race at the runtime level (the
+/// unit test in `session_coordinator` covers the token-loss variant directly).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_never_attempted_claim_is_dropped_by_drain_without_a_claim_request() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let handle = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    // Enter drain before any wakeup, then deliver one: the claim is admitted from the wakeup
+    // but the drain decision drops it before any request is attempted.
+    handle.begin_drain();
+    hub.send_frame(support::wakeup_frame("task_unsent"));
+    let claim = tokio::time::timeout(Duration::from_millis(700), hub.next_report()).await;
+    assert!(
+        !matches!(claim, Ok(Report::Claim { .. })),
+        "a never-attempted claim under drain sends no Claim request: {claim:?}"
+    );
+    assert_eq!(
+        handle.pending_claim_sent(),
+        None,
+        "a claim dropped before any attempt leaves no pending claim"
+    );
+    assert!(
+        !home.worker_tasks_dir().join("task_unsent").exists(),
+        "a dropped claim registers no Task"
+    );
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+/// A committed claim is not forgotten when local admission fails. The existing pending claim
+/// is replayed on the reconnect after the filesystem obstruction is removed, and only then is
+/// the Task durably registered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_committed_claim_replays_until_local_registration_succeeds() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let handle = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    // The Hub will commit the claim, but the canonical Task entry is currently a regular file,
+    // so preparing the private Task directory fails after the successful Hub response.
+    let blocked = home.worker_tasks_dir().join("task_admission_retry");
+    myrlet_protocol::paths::write_private_file_atomic(&blocked, b"blocked").expect("blocker");
+    hub.send_frame(support::wakeup_frame("task_admission_retry"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    assert!(
+        eventually(
+            || handle.pending_claim_sent() == Some(true),
+            Duration::from_secs(2)
+        )
+        .await,
+        "the committed claim remains pending after local admission fails"
+    );
+
+    // Local admission drops the live token; the Worker reconnects while preserving the claim.
+    hub.expect_authorized().await;
+    while hub.next_frame().await["kind"] != "worker.hello" {}
+    std::fs::remove_file(&blocked).expect("remove blocker");
+    hub.send_frame(support::welcome_frame());
+
+    let replay = hub.next_report().await;
+    assert!(
+        matches!(&replay, Report::Claim { task_id, .. } if task_id == "task_admission_retry"),
+        "the preserved pending claim is replayed: {replay:?}"
+    );
+    let task_json = home
+        .worker_tasks_dir()
+        .join("task_admission_retry/task.json");
+    assert!(
+        eventually(|| task_json.exists(), Duration::from_secs(5)).await,
+        "local registration succeeds after the obstruction is removed"
+    );
+    assert_eq!(
+        handle.pending_claim_sent(),
+        None,
+        "the pending claim is resolved only after local registration"
+    );
+
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
 /// Case 3: an uncertain claim delivery (the Hub committed but the reply was lost) keeps its
 /// retry/recovery behavior even when drain begins after the claim was sent. Drain must not
 /// discard an already-sent delivery whose outcome is unknown.

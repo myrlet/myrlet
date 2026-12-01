@@ -62,7 +62,7 @@ async fn shutdown_signal(state: HubState) {
     {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    for worker_id in state.online_map().into_keys().collect::<Vec<_>>() {
+    for worker_id in state.online_map() {
         state.disconnect_worker(&worker_id);
     }
 }

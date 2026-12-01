@@ -1,25 +1,24 @@
 //! Executes parsed commands against the Hub client and renders output.
+//!
+//! The entry point stays here; each command domain executes in its own submodule.
 
 use std::fs;
 use std::io::{self, Write};
 
 use myrlet_client::{Client, ClientError, NativeTransport};
-use myrlet_protocol::{
-    load_worker_credentials, CancelTaskRequest, FinishTaskRequest, PermissionTier,
-    TaskBundleImportRequest, TaskDefinition, TaskId, UpdateTaskRequest, WorkerId,
-    WorkerUpdateRequest,
-};
+use myrlet_protocol::load_worker_credentials;
 
 use crate::args::Command;
-use crate::output;
 use crate::CliError;
 
 mod local;
+mod setup;
+mod tasks;
 mod watch;
+mod workers;
 
 pub use local::control_socket;
 use local::{local_only, run_local};
-use watch::watch;
 
 type NativeClient = Client<NativeTransport>;
 
@@ -44,293 +43,32 @@ pub async fn execute<W: Write>(
     let client = authorize(env, &command)?;
     match command {
         Command::Help => Ok(()),
-        Command::TasksList {
-            limit,
-            status,
-            parent_task_id,
-            category,
-            claimed_worker_id,
-            owner_worker_id,
-            cursor,
-        } => {
-            let query = myrlet_protocol::TaskListQuery {
-                status,
-                parent_task_id,
-                category,
-                claimed_worker_id,
-                owner_worker_id,
-                limit,
-                cursor,
-            };
-            let page = client.list_tasks(&query).await.map_err(runtime)?;
-            render(output::task_list(stdout, &page, json))
-        }
-        Command::TasksShow { id } => {
-            let read = client.get_task(&TaskId::new(id)).await.map_err(runtime)?;
-            render(output::task_read(stdout, &read, json))
-        }
-        Command::TasksTree {
-            id,
-            direction,
-            max_depth,
-            limit,
-        } => {
-            let tree = client
-                .get_task_tree(&TaskId::new(id), direction, max_depth, limit)
-                .await
-                .map_err(runtime)?;
-            render(output::task_tree(stdout, &tree, json))
-        }
-        Command::TasksActivity { id, after, limit } => {
-            let page = client
-                .get_task_activity(&TaskId::new(id), after, limit)
-                .await
-                .map_err(runtime)?;
-            render(output::task_activity(stdout, &page, json))
-        }
-        Command::TasksEligibility { id } => {
-            let eligibility = client
-                .get_task_eligibility(&TaskId::new(id))
-                .await
-                .map_err(runtime)?;
-            render(output::task_eligibility(stdout, &eligibility, json))
-        }
-        Command::TasksSubmit {
-            file,
-            idempotency_key,
-            definition,
-        } => {
-            let definition = match (file, definition) {
-                (Some(path), _) => read_json(&path)?,
-                (None, Some(definition)) => *definition,
-                (None, None) => {
-                    return Err(CliError::Usage(
-                        "tasks submit requires --file or --title and --prompt".to_string(),
-                    ))
-                }
-            };
-            let key = idempotency_key.unwrap_or_else(new_key);
-            let record = client
-                .create_task(&key, &definition)
-                .await
-                .map_err(runtime)?;
-            render(output::task_record(stdout, &record, json))
-        }
-        Command::TasksRetry {
-            id,
-            idempotency_key,
-        } => {
-            let source_id = TaskId::new(id);
-            let read = client.get_task(&source_id).await.map_err(runtime)?;
-            let source = read.task.ok_or_else(|| {
-                CliError::Runtime(
-                    "the source Task is not readable in full; a business retry needs its \
-                     definition"
-                        .to_string(),
-                )
-            })?;
-            // A retry repeats the source definition as a brand-new Task; it never touches
-            // the source itself and always links back to it.
-            let mut definition = source.task;
-            definition.client_ref = None;
-            definition.source_task_id = Some(source_id);
-            let key = idempotency_key.unwrap_or_else(new_key);
-            let record = client
-                .create_task(&key, &definition)
-                .await
-                .map_err(runtime)?;
-            render(output::task_record(stdout, &record, json))
-        }
-        Command::TasksImport {
-            file,
-            idempotency_key,
-        } => {
-            let request: TaskBundleImportRequest = read_json(&file)?;
-            let key = idempotency_key.unwrap_or_else(new_key);
-            let response = client
-                .import_bundle(&key, &request)
-                .await
-                .map_err(runtime)?;
-            render(output::bundle_import(stdout, &response, json))
-        }
-        Command::TasksUpdate {
-            id,
-            idempotency_key,
-            dependencies,
-            title,
-            prompt,
-            routing,
-            file,
-        } => {
-            let task_id = TaskId::new(id);
-            // `--file` carries any editable field as a JSON `PendingTaskUpdate`; the
-            // dedicated flags override the same fields from the file.
-            let mut update: myrlet_protocol::PendingTaskUpdate = match file {
-                Some(path) => read_json(&path)?,
-                None => Default::default(),
-            };
-            if let Some(ids) = dependencies {
-                update.dependencies = Some(ids.into_iter().map(TaskId::new).collect());
-            }
-            if title.is_some() {
-                update.title = title;
-            }
-            if prompt.is_some() {
-                update.prompt = prompt;
-            }
-            // A routing edit is partial on the command line but the Hub replaces the stored
-            // routing wholesale, so merge it onto the Task's current routing first. Read the
-            // Task only when a routing flag was actually supplied.
-            if !routing.is_empty() {
-                let read = client.get_task(&task_id).await.map_err(runtime)?;
-                let record = read.task.ok_or_else(|| {
-                    CliError::Runtime(
-                        "the Task is not readable in full; a routing edit needs its current \
-                         routing"
-                            .to_string(),
-                    )
-                })?;
-                let current = update.routing.clone().unwrap_or(record.task.routing);
-                update.routing = Some(routing.apply_to(&current));
-            }
-            let request = UpdateTaskRequest { update };
-            let key = idempotency_key.unwrap_or_else(new_key);
-            let record = client
-                .update_task(&key, &task_id, &request)
-                .await
-                .map_err(runtime)?;
-            render(output::task_record(stdout, &record, json))
-        }
-        Command::TasksCancel {
-            id,
-            idempotency_key,
-            reason,
-        } => {
-            let task_id = TaskId::new(id);
-            let key = idempotency_key.unwrap_or_else(new_key);
-            let request = CancelTaskRequest { reason };
-            let record = client
-                .cancel_task(&key, &task_id, &request)
-                .await
-                .map_err(runtime)?;
-            render(output::task_record(stdout, &record, json))
-        }
-        Command::TasksFinish {
-            id,
-            idempotency_key,
-        } => {
-            let task_id = TaskId::new(id);
-            let key = idempotency_key.unwrap_or_else(new_key);
-            let record = client
-                .finish_task(&key, &task_id, &FinishTaskRequest {})
-                .await
-                .map_err(runtime)?;
-            render(output::task_record(stdout, &record, json))
-        }
-        Command::TasksTake {
-            id,
-            idempotency_key,
-        } => {
-            let task_id = TaskId::new(id);
-            let key = idempotency_key.unwrap_or_else(new_key);
-            let record = client
-                .take_ownership(&key, &task_id)
-                .await
-                .map_err(runtime)?;
-            render(output::task_record(stdout, &record, json))
-        }
-        Command::WorkersList => {
-            let list = client.list_workers().await.map_err(runtime)?;
-            render(output::worker_list(stdout, &list, json))
-        }
-        Command::WorkersShow { id } => {
-            let detail = client
-                .get_worker(&WorkerId::new(id))
-                .await
-                .map_err(runtime)?;
-            render(output::worker_detail(stdout, &detail, json))
-        }
-        Command::WorkersEnroll {
-            ttl_seconds,
-            suggested_worker_id,
-        } => {
-            let request = myrlet_protocol::CreateEnrollmentCodeRequest {
-                ttl_seconds,
-                suggested_worker_id: suggested_worker_id.map(WorkerId::new),
-            };
-            let response = client
-                .create_enrollment_code(&request)
-                .await
-                .map_err(runtime)?;
-            render(output::enrollment(stdout, &response, json))
-        }
-        Command::WorkersRotate { id } => {
-            let response = client
-                .rotate_worker(&WorkerId::new(id))
-                .await
-                .map_err(runtime)?;
-            render(output::rotate(stdout, &response, json))
-        }
-        Command::WorkersRevoke { id } => {
-            let worker_id = WorkerId::new(id);
-            client.revoke_worker(&worker_id).await.map_err(runtime)?;
-            render(output::revoked(stdout, &worker_id, json))
-        }
-        Command::WorkersApprove { id } => {
-            let worker_id = WorkerId::new(id);
-            client.approve_worker(&worker_id).await.map_err(runtime)?;
-            render(output::approved(stdout, &worker_id, json))
-        }
-        Command::WorkersUpdate {
-            id,
-            permission_tier,
-            name,
-            roles,
-        } => {
-            let worker_id = WorkerId::new(id);
-            let request = WorkerUpdateRequest {
-                permission_tier,
-                name,
-                roles,
-            };
-            let response = client
-                .update_worker(&worker_id, &request)
-                .await
-                .map_err(runtime)?;
-            render(output::worker_updated(stdout, &response, json))
-        }
-        Command::PolicyShow => {
-            let settings = client.security_trust().await.map_err(runtime)?;
-            render(output::policy(stdout, &settings, json))
-        }
-        Command::PolicySet { auto_approve } => {
-            let request = myrlet_protocol::UpdateSecurityTrustRequest {
-                require_worker_approval: auto_approve.map(|enabled| !enabled),
-            };
-            let stored = client
-                .update_security_trust(&request)
-                .await
-                .map_err(runtime)?;
-            render(output::policy(stdout, &stored, json))
-        }
-        Command::CapabilitiesList => {
-            let list = client.list_capabilities().await.map_err(runtime)?;
-            render(output::capability_list(stdout, &list, json))
-        }
-        Command::Stats => {
-            let overview = client.stats().await.map_err(runtime)?;
-            render(output::stats(stdout, &overview, json))
-        }
-        Command::CapabilitiesAdd { name, description } => {
-            let request = myrlet_protocol::CreateCapabilityRequest { name, description };
-            let response = client.create_capability(&request).await.map_err(runtime)?;
-            render(output::capability_added(stdout, &response, json))
-        }
-        Command::CapabilitiesRemove { name } => {
-            let response = client.remove_capability(&name).await.map_err(runtime)?;
-            render(output::capability_removed(stdout, &response, json))
-        }
-        Command::EventsWatch { cursor, limit } => watch(&client, cursor, limit, json, stdout).await,
+        command @ (Command::TasksList { .. }
+        | Command::TasksShow { .. }
+        | Command::TasksTree { .. }
+        | Command::TasksActivity { .. }
+        | Command::TasksEligibility { .. }
+        | Command::TasksSubmit { .. }
+        | Command::TasksRetry { .. }
+        | Command::TasksImport { .. }
+        | Command::TasksUpdate { .. }
+        | Command::TasksCancel { .. }
+        | Command::TasksFinish { .. }
+        | Command::TasksTake { .. }) => tasks::execute(&client, command, json, stdout).await,
+        command @ (Command::WorkersList
+        | Command::WorkersShow { .. }
+        | Command::WorkersEnroll { .. }
+        | Command::WorkersRotate { .. }
+        | Command::WorkersRevoke { .. }
+        | Command::WorkersApprove { .. }
+        | Command::WorkersUpdate { .. }) => workers::execute(&client, command, json, stdout).await,
+        command @ (Command::PolicyShow
+        | Command::PolicySet { .. }
+        | Command::CapabilitiesList
+        | Command::CapabilitiesAdd { .. }
+        | Command::CapabilitiesRemove { .. }
+        | Command::Stats
+        | Command::EventsWatch { .. }) => setup::execute(&client, command, json, stdout).await,
         Command::ProgressSync { .. }
         | Command::Done { .. }
         | Command::ResultCheck { .. }
@@ -435,35 +173,21 @@ impl Command {
     }
 }
 
-fn new_key() -> String {
+pub(super) fn new_key() -> String {
     format!("myrlet-{}", uuid::Uuid::new_v4().simple())
 }
 
-fn runtime(error: ClientError) -> CliError {
+pub(super) fn runtime(error: ClientError) -> CliError {
     CliError::Runtime(error.to_string())
 }
 
-fn render(result: io::Result<()>) -> Result<(), CliError> {
+pub(super) fn render(result: io::Result<()>) -> Result<(), CliError> {
     result.map_err(|error| CliError::Runtime(error.to_string()))
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &str) -> Result<T, CliError> {
+pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &str) -> Result<T, CliError> {
     let text = fs::read_to_string(path)
         .map_err(|error| CliError::Runtime(format!("failed to read {path}: {error}")))?;
     serde_json::from_str(&text)
         .map_err(|error| CliError::Runtime(format!("failed to decode {path}: {error}")))
-}
-
-/// Read a `TaskDefinition` file without going through a Hub call.
-pub fn read_definition(path: &str) -> Result<TaskDefinition, CliError> {
-    read_json(path)
-}
-
-/// The permission tier label a CLI argument names.
-pub fn parse_permission_tier(raw: &str) -> Result<PermissionTier, CliError> {
-    PermissionTier::parse(raw).ok_or_else(|| {
-        CliError::Usage(format!(
-            "--permission-tier must be worker or owner, got {raw:?}"
-        ))
-    })
 }

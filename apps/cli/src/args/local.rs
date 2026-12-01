@@ -1,0 +1,45 @@
+//! Parser for the execution-local commands (`progress`, `done`, `result`).
+//!
+//! These commands never reach the Hub: they write one request to the Worker control socket,
+//! so their grammar is kept apart from the Hub setup and administration commands.
+
+use super::{usage, Command, RawArgs, Scanner};
+use crate::CliError;
+
+/// `progress sync <task-id>`; the CLI supplies neither a path nor a report body.
+pub(super) fn parse_progress(scanner: &mut Scanner) -> Result<Command, CliError> {
+    match scanner.take_token().as_deref() {
+        Some("sync") => {
+            let mut raw = RawArgs::parse(scanner)?;
+            let task_id = raw.positional("progress sync <task-id>")?;
+            raw.finish("progress sync")?;
+            Ok(Command::ProgressSync { task_id })
+        }
+        Some(other) => Err(usage(format!("unknown progress command {other:?}"))),
+        None => Err(usage("progress requires a command")),
+    }
+}
+
+/// `done <task-id>`.
+pub(super) fn parse_done(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let mut raw = RawArgs::parse(scanner)?;
+    let task_id = raw.positional("done <task-id>")?;
+    raw.finish("done")?;
+    Ok(Command::Done { task_id })
+}
+
+/// `result check|sync|status <task-id>`; every operation names its Task.
+pub(super) fn parse_result(scanner: &mut Scanner) -> Result<Command, CliError> {
+    let operation = scanner
+        .take_token()
+        .ok_or_else(|| usage("result requires check, sync, or status"))?;
+    let mut raw = RawArgs::parse(scanner)?;
+    let task_id = raw.positional("result <operation> <task-id>")?;
+    raw.finish(&format!("result {operation}"))?;
+    match operation.as_str() {
+        "check" => Ok(Command::ResultCheck { task_id }),
+        "sync" => Ok(Command::ResultSync { task_id }),
+        "status" => Ok(Command::ResultStatus { task_id }),
+        other => Err(usage(format!("unknown result command {other:?}"))),
+    }
+}

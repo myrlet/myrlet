@@ -10,13 +10,14 @@
 use crate::activity::tail::ActivityCheckpoint;
 use crate::progress_watch::ProgressSnapshot;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock};
 
 use myrlet_protocol::id::{ExecutionRef, SlotId, TaskId};
 use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_protocol::paths::{
-    ensure_private_dir, verify_private_file, write_private_file_atomic, PathError,
+    ensure_private_dir, verify_private_dir, verify_private_file, write_private_file_atomic,
+    PathError,
 };
 use myrlet_protocol::progress::{ProgressFileDocument, ProgressReportRequest};
 use myrlet_protocol::task::CancelState;
@@ -220,27 +221,9 @@ impl TaskStore {
                     source,
                 })?
                 .path();
-            if !dir.is_dir() {
-                continue;
+            if let Some(record) = load_record(&tasks_dir, &dir)? {
+                index.insert(record.task_id.clone(), record);
             }
-            let record_path = dir.join(TASK_RECORD);
-            verify_private_file(&record_path)?;
-            let bytes = match std::fs::read(&record_path) {
-                Ok(bytes) => bytes,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(source) => {
-                    return Err(StoreError::Io {
-                        path: record_path,
-                        source,
-                    })
-                }
-            };
-            let record: LocalTaskRecord =
-                serde_json::from_slice(&bytes).map_err(|source| StoreError::Record {
-                    path: record_path,
-                    source,
-                })?;
-            index.insert(record.task_id.clone(), record);
         }
         Ok(Self {
             tasks_dir,
@@ -325,13 +308,38 @@ impl TaskStore {
         if !task_id.is_valid_segment() {
             return Err(StoreError::InvalidTaskId(task_id.to_string()));
         }
+        // Serialize the filesystem removal with every register/update. A concurrent `update`
+        // must either finish before the directory disappears or observe the removed index.
+        let mut index = self.write_guard();
         let dir = self.tasks_dir.join(task_id.as_str());
+        // Re-verify the exact canonical entry immediately before removal: a symlinked,
+        // non-directory, or over-permissive path is never traversed or `remove_dir_all`-ed.
+        match std::fs::symlink_metadata(&dir) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(StoreError::UnsafeTaskDir {
+                    path: dir,
+                    reason: "refusing to prune a symlinked Task directory".to_string(),
+                });
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(StoreError::UnsafeTaskDir {
+                    path: dir,
+                    reason: "refusing to prune a non-directory Task entry".to_string(),
+                });
+            }
+            Ok(_) => verify_private_dir(&dir).map_err(|error| StoreError::UnsafeTaskDir {
+                path: dir.clone(),
+                reason: error.to_string(),
+            })?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => return Err(StoreError::Io { path: dir, source }),
+        }
         match std::fs::remove_dir_all(&dir) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(source) => return Err(StoreError::Io { path: dir, source }),
         }
-        Ok(self.write_guard().remove(task_id).is_some())
+        Ok(index.remove(task_id).is_some())
     }
 
     /// Whether nothing is still owed to the Hub for this Task: the Finish is acknowledged
@@ -363,8 +371,20 @@ impl TaskStore {
 
     /// Persist one record atomically under its Task directory (`0600` file, `0700` dir).
     fn write(&self, record: &LocalTaskRecord) -> Result<(), StoreError> {
-        let dir = self.task_dir(&record.task_id)?;
-        let path = dir.join(TASK_RECORD);
+        // A record may never carry a `taskDir` that differs from its canonical private
+        // directory; a recovered record is re-validated before it can be written back.
+        let expected = canonical_task_dir(&self.tasks_dir, &record.task_id)?;
+        if record.task_dir != expected {
+            return Err(StoreError::TaskDirMismatch {
+                task_id: record.task_id.clone(),
+                found: record.task_dir.clone(),
+                expected,
+            });
+        }
+        // Re-verify the exact directory entry before writing, so a swapped symlink or a
+        // widened mode fails closed rather than receiving a write.
+        verify_private_dir(&record.task_dir)?;
+        let path = record.task_dir.join(TASK_RECORD);
         let bytes = serde_json::to_vec(record).map_err(|source| StoreError::Record {
             path: path.clone(),
             source,
@@ -391,6 +411,170 @@ pub enum StoreError {
         #[source]
         source: std::io::Error,
     },
+    /// An entry under `worker/tasks/` is not a safe private Task directory. Recovery fails
+    /// closed instead of adopting, `chmod`-ing, or skipping it.
+    #[error("unsafe Task directory {path:?}: {reason}")]
+    UnsafeTaskDir { path: PathBuf, reason: String },
+    /// A recovered record's `taskDir` is not the canonical private directory for its ID
+    /// (traversal, symlink, relative, or external path) or disagrees with its directory name.
+    #[error("task record for {task_id:?} names taskDir {found:?}, expected {expected:?}")]
+    TaskDirMismatch {
+        task_id: TaskId,
+        found: PathBuf,
+        expected: PathBuf,
+    },
     #[error(transparent)]
     Path(#[from] PathError),
+}
+
+/// Load and fully validate one `worker/tasks/<taskId>/` entry.
+///
+/// Returns `Ok(None)` only for the one defined recovery case: a canonical, private Task
+/// directory that has no `task.json` yet (the Worker created the directory but crashed
+/// before the first durable write). Every unsafe or corrupt entry fails closed.
+///
+/// (`storage.md#worker-per-task-directory-and-taskjson`): the directory is created `0700`
+/// before launch and `task.json` is written on registration; an empty canonical directory
+/// is therefore a legitimate recovery state, never a reason to traverse anything else.
+fn load_record(tasks_dir: &Path, dir: &Path) -> Result<Option<LocalTaskRecord>, StoreError> {
+    let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
+        return Err(StoreError::UnsafeTaskDir {
+            path: dir.to_path_buf(),
+            reason: "Task entry name is not valid UTF-8".to_string(),
+        });
+    };
+    // The directory name must be a valid Task ID segment, and the entry must never resolve
+    // through a symlink nor be anything but an owner-only directory.
+    if !TaskId::new(name).is_valid_segment() {
+        return Err(StoreError::InvalidTaskId(name.to_string()));
+    }
+    verify_private_dir(dir).map_err(|error| StoreError::UnsafeTaskDir {
+        path: dir.to_path_buf(),
+        reason: error.to_string(),
+    })?;
+    let task_id = TaskId::new(name);
+    let expected = canonical_task_dir(tasks_dir, &task_id)?;
+    if dir != expected {
+        return Err(StoreError::TaskDirMismatch {
+            task_id,
+            found: dir.to_path_buf(),
+            expected,
+        });
+    }
+    let record_path = dir.join(TASK_RECORD);
+    verify_private_file(&record_path)?;
+    let bytes = match std::fs::read(&record_path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(StoreError::Io {
+                path: record_path,
+                source,
+            })
+        }
+    };
+    let record: LocalTaskRecord =
+        serde_json::from_slice(&bytes).map_err(|source| StoreError::Record {
+            path: record_path,
+            source,
+        })?;
+    // The stored identity and `taskDir` must agree with the directory name and the
+    // canonical private path derived from `tasks_dir`; any mismatch fails closed.
+    if record.task_id != task_id {
+        return Err(StoreError::TaskDirMismatch {
+            task_id,
+            found: record.task_dir.clone(),
+            expected,
+        });
+    }
+    if record.task_dir != expected {
+        return Err(StoreError::TaskDirMismatch {
+            task_id,
+            found: record.task_dir,
+            expected,
+        });
+    }
+    Ok(Some(record))
+}
+
+/// The canonical private Task directory `tasks_dir/<taskId>`; the ID must be one safe
+/// segment, so the result never escapes the Task root.
+fn canonical_task_dir(tasks_dir: &Path, task_id: &TaskId) -> Result<PathBuf, StoreError> {
+    if !task_id.is_valid_segment() {
+        return Err(StoreError::InvalidTaskId(task_id.to_string()));
+    }
+    Ok(tasks_dir.join(task_id.as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    fn store(temp: &tempfile::TempDir) -> (TaskStore, TaskId, PathBuf) {
+        ensure_private_dir(&temp.path().join("worker")).unwrap();
+        let tasks = temp.path().join("worker/tasks");
+        ensure_private_dir(&tasks).unwrap();
+        let task_id = TaskId::new("task_prune_race");
+        let dir = tasks.join(task_id.as_str());
+        ensure_private_dir(&dir).unwrap();
+        let record = LocalTaskRecord::new(
+            task_id.clone(),
+            SlotId::new("slot-1"),
+            ExecutorKind::Process,
+            dir.clone(),
+        );
+        let store = TaskStore::open(tasks).unwrap();
+        store.register_if_absent(record).unwrap();
+        (store, task_id, dir)
+    }
+
+    #[test]
+    fn prune_waits_for_an_in_flight_update_to_finish_before_removing() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, task_id, dir) = store(&temp);
+        let store = Arc::new(store);
+
+        let (update_started_tx, update_started_rx) = mpsc::channel();
+        let (release_update_tx, release_update_rx) = mpsc::channel();
+        let updater = {
+            let store = Arc::clone(&store);
+            let task_id = task_id.clone();
+            std::thread::spawn(move || {
+                store
+                    .update(&task_id, move |record| {
+                        update_started_tx.send(()).unwrap();
+                        release_update_rx.recv().unwrap();
+                        record.submit_error = Some("serialized update".to_owned());
+                    })
+                    .unwrap()
+            })
+        };
+        update_started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("update acquired the store write lock");
+
+        let (pruned_tx, pruned_rx) = mpsc::channel();
+        let pruner = {
+            let store = Arc::clone(&store);
+            let task_id = task_id.clone();
+            std::thread::spawn(move || {
+                let result = store.prune(&task_id).unwrap();
+                pruned_tx.send(result).unwrap();
+            })
+        };
+
+        assert!(
+            pruned_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+            "prune must wait for the in-flight update rather than remove underneath it"
+        );
+        release_update_tx.send(()).unwrap();
+        updater.join().unwrap().expect("updated record");
+        assert!(pruned_rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        pruner.join().unwrap();
+        assert!(!dir.exists());
+        assert!(store.get(&task_id).is_none());
+    }
 }

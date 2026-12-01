@@ -1,6 +1,6 @@
 //! Async `HubStore` facade for Worker enrollment, inventory, attributes, and reporting.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use myrlet_protocol::{
     CreateEnrollmentCodeResponse, FinishReceipt, FinishReportRequest, HubEventEnvelope,
@@ -206,7 +206,7 @@ impl HubStore {
 
     pub async fn list_workers(
         &self,
-        online_map: HashMap<WorkerId, u64>,
+        online_map: HashSet<WorkerId>,
     ) -> Result<Vec<SnapshotWorker>, StoreError> {
         self.db
             .call(move |conn| inventory::list_workers(conn, &online_map))
@@ -240,7 +240,7 @@ impl HubStore {
     pub async fn get_worker(
         &self,
         worker_id: WorkerId,
-        online_map: HashMap<WorkerId, u64>,
+        online_map: HashSet<WorkerId>,
     ) -> Result<SnapshotWorker, StoreError> {
         self.db
             .call(move |conn| inventory::get_worker(conn, &worker_id, &online_map))
@@ -251,7 +251,7 @@ impl HubStore {
     pub async fn worker_detail(
         &self,
         worker_id: WorkerId,
-        online_map: HashMap<WorkerId, u64>,
+        online_map: HashSet<WorkerId>,
         admin: bool,
         claimable_limit: usize,
     ) -> Result<WorkerDetailView, StoreError> {

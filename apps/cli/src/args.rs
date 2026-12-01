@@ -1,4 +1,7 @@
 //! Hand-written argument parser (no external parser crate).
+//!
+//! Shared scanning primitives live here; each command domain (`tasks`, `workers`, `setup`,
+//! `local`) parses its own flags so the grammar stays next to the behavior it selects.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,7 +11,10 @@ use myrlet_protocol::{
 
 use crate::CliError;
 
+mod local;
+mod setup;
 mod tasks;
+mod workers;
 
 pub use tasks::TaskRoutingUpdate;
 
@@ -310,192 +316,16 @@ impl RawArgs {
 fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
     match scanner.take_token().as_deref() {
         Some("tasks") => tasks::parse(scanner),
-        Some("workers") => parse_workers(scanner),
-        Some("capabilities") => parse_capabilities(scanner),
-        Some("stats") => {
-            RawArgs::parse(scanner)?.finish("stats")?;
-            Ok(Command::Stats)
-        }
-        Some("policy") => parse_policy(scanner),
-        Some("events") => parse_events(scanner),
-        Some("progress") => parse_progress(scanner),
-        Some("done") => {
-            let mut raw = RawArgs::parse(scanner)?;
-            let task_id = raw.positional("done <task-id>")?;
-            raw.finish("done")?;
-            Ok(Command::Done { task_id })
-        }
-        Some("result") => parse_result(scanner),
+        Some("workers") => workers::parse(scanner),
+        Some("capabilities") => setup::parse_capabilities(scanner),
+        Some("stats") => setup::parse_stats(scanner),
+        Some("policy") => setup::parse_policy(scanner),
+        Some("events") => setup::parse_events(scanner),
+        Some("result") => local::parse_result(scanner),
+        Some("progress") => local::parse_progress(scanner),
+        Some("done") => local::parse_done(scanner),
         Some(other) => Err(CliError::Usage(format!("unknown command {other:?}"))),
         None => Err(CliError::Usage("missing command".to_string())),
-    }
-}
-
-fn parse_workers(scanner: &mut Scanner) -> Result<Command, CliError> {
-    match scanner.take_token().as_deref() {
-        Some("list") => {
-            RawArgs::parse(scanner)?.finish("workers list")?;
-            Ok(Command::WorkersList)
-        }
-        Some("show") => {
-            let mut raw = RawArgs::parse(scanner)?;
-            let id = raw.positional("workers show <id>")?;
-            raw.finish("workers show")?;
-            Ok(Command::WorkersShow { id })
-        }
-        Some("enroll") => {
-            let mut raw = RawArgs::parse(scanner)?;
-            let ttl_seconds = raw.number::<u64>("--ttl-seconds")?;
-            let suggested_worker_id = raw.single("--suggested-worker-id");
-            raw.finish("workers enroll")?;
-            Ok(Command::WorkersEnroll {
-                ttl_seconds,
-                suggested_worker_id,
-            })
-        }
-        Some("rotate") => {
-            let mut raw = RawArgs::parse(scanner)?;
-            let id = raw.positional("workers rotate <id>")?;
-            raw.finish("workers rotate")?;
-            Ok(Command::WorkersRotate { id })
-        }
-        Some("revoke") => {
-            let mut raw = RawArgs::parse(scanner)?;
-            let id = raw.positional("workers revoke <id>")?;
-            raw.finish("workers revoke")?;
-            Ok(Command::WorkersRevoke { id })
-        }
-        Some("approve") => {
-            let mut raw = RawArgs::parse(scanner)?;
-            let id = raw.positional("workers approve <id>")?;
-            raw.finish("workers approve")?;
-            Ok(Command::WorkersApprove { id })
-        }
-        Some("update") => parse_workers_update(scanner),
-        Some(other) => Err(CliError::Usage(format!(
-            "unknown workers command {other:?}"
-        ))),
-        None => Err(CliError::Usage("workers requires a command".to_string())),
-    }
-}
-
-/// `workers update <id> [--permission-tier worker|owner] [--name <n>] [--role <r>]...`.
-///
-/// Any present attribute is written; an omitted one keeps its stored value.
-fn parse_workers_update(scanner: &mut Scanner) -> Result<Command, CliError> {
-    let mut raw = RawArgs::parse(scanner)?;
-    let id = raw.positional("workers update <id>")?;
-    let permission_tier = raw
-        .single("--permission-tier")
-        .map(|tier| crate::commands::parse_permission_tier(&tier))
-        .transpose()?;
-    let name = raw.single("--name");
-    let roles = raw.present("--role").then(|| raw.list("--role"));
-    raw.finish("workers update")?;
-    if permission_tier.is_none() && name.is_none() && roles.is_none() {
-        return Err(usage(
-            "workers update requires --permission-tier, --name, and/or --role",
-        ));
-    }
-    Ok(Command::WorkersUpdate {
-        id,
-        permission_tier,
-        name,
-        roles,
-    })
-}
-
-/// `capabilities list` or `capabilities add|remove`.
-fn parse_capabilities(scanner: &mut Scanner) -> Result<Command, CliError> {
-    match scanner.take_token().as_deref() {
-        Some("list") => {
-            RawArgs::parse(scanner)?.finish("capabilities list")?;
-            Ok(Command::CapabilitiesList)
-        }
-        Some("add") => {
-            let mut raw = RawArgs::parse(scanner)?;
-            let name = raw.positional("capabilities add <name>")?;
-            let description = raw.required("--description")?;
-            raw.finish("capabilities add")?;
-            Ok(Command::CapabilitiesAdd { name, description })
-        }
-        Some("remove") => {
-            let mut raw = RawArgs::parse(scanner)?;
-            let name = raw.positional("capabilities remove <name>")?;
-            raw.finish("capabilities remove")?;
-            Ok(Command::CapabilitiesRemove { name })
-        }
-        Some(other) => Err(CliError::Usage(format!(
-            "unknown capabilities command {other:?}"
-        ))),
-        None => Err(CliError::Usage(
-            "capabilities requires list, add, or remove".to_string(),
-        )),
-    }
-}
-
-/// `policy show` or `policy set [--auto-approve <bool>]`.
-fn parse_policy(scanner: &mut Scanner) -> Result<Command, CliError> {
-    match scanner.take_token().as_deref() {
-        Some("show") => {
-            RawArgs::parse(scanner)?.finish("policy show")?;
-            Ok(Command::PolicyShow)
-        }
-        Some("set") => {
-            let mut raw = RawArgs::parse(scanner)?;
-            let auto_approve = raw.boolean("--auto-approve")?;
-            raw.finish("policy set")?;
-            if auto_approve.is_none() {
-                return Err(usage("policy set requires --auto-approve"));
-            }
-            Ok(Command::PolicySet { auto_approve })
-        }
-        Some(other) => Err(CliError::Usage(format!("unknown policy command {other:?}"))),
-        None => Err(CliError::Usage("policy requires show or set".to_string())),
-    }
-}
-
-fn parse_events(scanner: &mut Scanner) -> Result<Command, CliError> {
-    match scanner.take_token().as_deref() {
-        Some("watch") => {
-            let mut raw = RawArgs::parse(scanner)?;
-            let cursor = raw.number::<u64>("--cursor")?;
-            let limit = raw.number::<usize>("--limit")?;
-            raw.finish("events watch")?;
-            Ok(Command::EventsWatch { cursor, limit })
-        }
-        Some(other) => Err(CliError::Usage(format!("unknown events command {other:?}"))),
-        None => Err(CliError::Usage("events requires a command".to_string())),
-    }
-}
-
-/// `progress sync <task-id>`; the CLI supplies neither a path nor a report body.
-fn parse_progress(scanner: &mut Scanner) -> Result<Command, CliError> {
-    match scanner.take_token().as_deref() {
-        Some("sync") => {
-            let mut raw = RawArgs::parse(scanner)?;
-            let task_id = raw.positional("progress sync <task-id>")?;
-            raw.finish("progress sync")?;
-            Ok(Command::ProgressSync { task_id })
-        }
-        Some(other) => Err(usage(format!("unknown progress command {other:?}"))),
-        None => Err(usage("progress requires a command")),
-    }
-}
-
-/// `result check|sync|status <task-id>`; every operation names its Task.
-fn parse_result(scanner: &mut Scanner) -> Result<Command, CliError> {
-    let operation = scanner
-        .take_token()
-        .ok_or_else(|| usage("result requires check, sync, or status"))?;
-    let mut raw = RawArgs::parse(scanner)?;
-    let task_id = raw.positional("result <operation> <task-id>")?;
-    raw.finish(&format!("result {operation}"))?;
-    match operation.as_str() {
-        "check" => Ok(Command::ResultCheck { task_id }),
-        "sync" => Ok(Command::ResultSync { task_id }),
-        "status" => Ok(Command::ResultStatus { task_id }),
-        other => Err(usage(format!("unknown result command {other:?}"))),
     }
 }
 
@@ -504,6 +334,15 @@ pub fn parse_executor_kind(raw: &str) -> Result<ExecutorKind, CliError> {
     ExecutorKind::parse(raw).ok_or_else(|| {
         CliError::Usage(format!(
             "--preferred-executor-kind must be claude, codex, pi, or process, got {raw:?}"
+        ))
+    })
+}
+
+/// Parse a permission tier for `--permission-tier`.
+pub fn parse_permission_tier(raw: &str) -> Result<PermissionTier, CliError> {
+    PermissionTier::parse(raw).ok_or_else(|| {
+        CliError::Usage(format!(
+            "--permission-tier must be worker or owner, got {raw:?}"
         ))
     })
 }

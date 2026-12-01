@@ -174,7 +174,7 @@ impl RuntimeCore {
             }
             WorkerWireKind::TaskCancelledAck => {
                 let ack: TaskCancelledAckPayload = serde_json::from_value(payload)?;
-                self.mark_cancel_acked(&ack.task_id, ack.recorded);
+                self.mark_cancel_acked(&ack.task_id, ack.recorded).await;
             }
             WorkerWireKind::HubWakeup => {
                 let wakeup: HubWakeupPayload = serde_json::from_value(payload)?;

@@ -1,0 +1,357 @@
+//! Batched derived Task read data keyed by one bounded Task-ID set.
+//!
+//! Every read model first loads its Task rows, collects the unique Task IDs, and then
+//! fetches all derived data in a fixed number of statements per ID chunk: dependencies,
+//! blocking dependencies, latest Progress documents, Activity counts, and subtree counts.
+//! Query count therefore stays constant as the page grows, apart from explicit parameter
+//! chunking at [`PARAM_CHUNK`].
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+
+use rusqlite::{params_from_iter, Connection};
+
+use myrlet_protocol::{
+    BlockingDependency, ProgressFileDocument, SnapshotTaskSummary, SubtreeCounts, TaskId,
+    TaskRecord, TaskStatus,
+};
+
+use crate::error::StoreError;
+use crate::reads::PARAM_CHUNK;
+use crate::task_row::{map_task, parse_status, to_task_row, TaskRow, TASK_COLUMNS};
+
+/// Every derived field one bounded page or tree needs, fetched in batch.
+#[derive(Default)]
+pub(crate) struct Derived {
+    dependencies: HashMap<TaskId, Vec<TaskId>>,
+    blocked_by: HashMap<TaskId, Vec<BlockingDependency>>,
+    documents: HashMap<TaskId, ProgressFileDocument>,
+    activity_counts: HashMap<TaskId, u64>,
+    subtrees: HashMap<TaskId, SubtreeCounts>,
+}
+
+impl Derived {
+    /// Fetch every derived field for the unique IDs of `rows`.
+    pub(crate) fn load(conn: &Connection, rows: &[TaskRow]) -> Result<Self, StoreError> {
+        let ids = unique_task_ids(rows);
+        if ids.is_empty() {
+            return Ok(Self::default());
+        }
+        Ok(Self {
+            dependencies: load_dependencies(conn, &ids)?,
+            blocked_by: load_blocked_dependencies(conn, &ids)?,
+            documents: load_progress_documents(conn, &ids)?,
+            activity_counts: load_activity_counts(conn, &ids)?,
+            subtrees: load_subtree_counts(conn, &ids)?,
+        })
+    }
+
+    fn summary(&self, row: &TaskRow) -> SnapshotTaskSummary {
+        let id = &row.id;
+        SnapshotTaskSummary {
+            id: row.id.clone(),
+            parent_task_id: row.parent_task_id.clone(),
+            root_task_id: row.root_task_id.clone(),
+            depth: row.depth,
+            source_task_id: row.source_task_id.clone(),
+            dependencies: self.dependencies.get(id).cloned().unwrap_or_default(),
+            blocked_by: self.blocked_by.get(id).cloned().unwrap_or_default(),
+            category: row.category.clone(),
+            title: row.title.clone(),
+            status: row.status,
+            created_at_ms: row.created_at_ms,
+            updated_at_ms: row.updated_at_ms,
+            finished_at_ms: row.finished_at_ms,
+            claimed_worker_id: row.claimed_worker_id.clone(),
+            slot_id: row.slot_id.clone(),
+            executor_kind: row.executor_kind,
+            progress_summary: self.documents.get(id).map(ProgressFileDocument::summary),
+            activity_count: self.activity_counts.get(id).copied().unwrap_or(0),
+            subtree: self.subtrees.get(id).cloned().unwrap_or_default(),
+        }
+    }
+
+    fn record(&self, row: &TaskRow) -> Result<TaskRecord, StoreError> {
+        let id = &row.id;
+        Ok(TaskRecord {
+            id: row.id.clone(),
+            root_task_id: row.root_task_id.clone(),
+            depth: row.depth,
+            status: row.status,
+            owner_worker_id: row.owner_worker_id.clone(),
+            created_at_ms: row.created_at_ms,
+            updated_at_ms: row.updated_at_ms,
+            finished_at_ms: row.finished_at_ms,
+            task: row.definition()?,
+            blocked_by: self.blocked_by.get(id).cloned().unwrap_or_default(),
+            claimed_worker_id: row.claimed_worker_id.clone(),
+            slot_id: row.slot_id.clone(),
+            executor_kind: row.executor_kind,
+            claimed_at_ms: row.claimed_at_ms,
+            cancel_state: row.cancel_state,
+            cancel_reason: row.cancel_reason.clone(),
+            result_markdown: row.result_markdown.clone(),
+            result_sha256: row.result_sha256.clone(),
+            result_recorded_at_ms: row.result_recorded_at_ms,
+            harness_summary: row.harness_summary.clone(),
+            progress: self
+                .documents
+                .get(id)
+                .map(|document| document.progress.clone()),
+            activity_count: self.activity_counts.get(id).copied().unwrap_or(0),
+            run: row.run.run_record(),
+            subtree: self.subtrees.get(id).cloned().unwrap_or_default(),
+        })
+    }
+}
+
+/// Snapshot/list summaries for one bounded page of rows, in row order.
+pub(crate) fn summaries(
+    conn: &Connection,
+    rows: &[TaskRow],
+) -> Result<Vec<SnapshotTaskSummary>, StoreError> {
+    let derived = Derived::load(conn, rows)?;
+    Ok(rows.iter().map(|row| derived.summary(row)).collect())
+}
+
+/// Authoritative Task records for one bounded page of rows, in row order.
+pub(crate) fn records(conn: &Connection, rows: &[TaskRow]) -> Result<Vec<TaskRecord>, StoreError> {
+    let derived = Derived::load(conn, rows)?;
+    rows.iter().map(|row| derived.record(row)).collect()
+}
+
+/// One Task record assembled from batched derived data.
+pub(crate) fn record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
+    let derived = Derived::load(conn, std::slice::from_ref(row))?;
+    derived.record(row)
+}
+
+/// Subtree counts for one root, without loading the rest of the record.
+pub(crate) fn subtree(conn: &Connection, task_id: &TaskId) -> Result<SubtreeCounts, StoreError> {
+    let mut counts = load_subtree_counts(conn, std::slice::from_ref(task_id))?;
+    Ok(counts.remove(task_id).unwrap_or_default())
+}
+
+/// Load Task rows for `ids`, returned in the caller's order; a missing ID is `NotFound`.
+pub(crate) fn load_rows_by_ids(
+    conn: &Connection,
+    ids: &[TaskId],
+) -> Result<Vec<TaskRow>, StoreError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut by_id = HashMap::with_capacity(ids.len());
+    for chunk in ids.chunks(PARAM_CHUNK) {
+        let sql = format!(
+            "SELECT {TASK_COLUMNS} FROM tasks WHERE id IN ({})",
+            placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), map_task)?;
+        for raw in rows {
+            let row = to_task_row(raw?)?;
+            by_id.insert(row.id.clone(), row);
+        }
+    }
+    ids.iter()
+        .map(|id| by_id.remove(id).ok_or(StoreError::NotFound))
+        .collect()
+}
+
+/// The unique Task IDs of `rows`, in first-seen order.
+fn unique_task_ids(rows: &[TaskRow]) -> Vec<TaskId> {
+    let mut seen = HashSet::with_capacity(rows.len());
+    let mut ids = Vec::with_capacity(rows.len());
+    for row in rows {
+        if seen.insert(row.id.clone()) {
+            ids.push(row.id.clone());
+        }
+    }
+    ids
+}
+
+/// `?,?,?` for one `IN (...)` clause.
+fn placeholders(count: usize) -> String {
+    let mut clause = String::with_capacity(count * 2);
+    for index in 0..count {
+        if index > 0 {
+            clause.push(',');
+        }
+        clause.push('?');
+    }
+    clause
+}
+
+/// Declared dependency IDs per Task, ascending.
+fn load_dependencies(
+    conn: &Connection,
+    ids: &[TaskId],
+) -> Result<HashMap<TaskId, Vec<TaskId>>, StoreError> {
+    let mut map: HashMap<TaskId, Vec<TaskId>> = HashMap::new();
+    for chunk in ids.chunks(PARAM_CHUNK) {
+        let sql = format!(
+            "SELECT task_id, depends_on_task_id FROM task_deps WHERE task_id IN ({}) \
+             ORDER BY task_id ASC, depends_on_task_id ASC",
+            placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (task_id, depends_on) = row?;
+            map.entry(TaskId::new(task_id))
+                .or_default()
+                .push(TaskId::new(depends_on));
+        }
+    }
+    Ok(map)
+}
+
+/// Blocking dependencies per Task (every declared dependency that is not `finished`),
+/// ordered by dependency Task ID.
+fn load_blocked_dependencies(
+    conn: &Connection,
+    ids: &[TaskId],
+) -> Result<HashMap<TaskId, Vec<BlockingDependency>>, StoreError> {
+    let mut map: HashMap<TaskId, Vec<BlockingDependency>> = HashMap::new();
+    for chunk in ids.chunks(PARAM_CHUNK) {
+        let sql = format!(
+            "SELECT d.task_id, t.id, t.status FROM task_deps d \
+             JOIN tasks t ON t.id = d.depends_on_task_id \
+             WHERE d.task_id IN ({}) ORDER BY d.task_id ASC, t.id ASC",
+            placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (task_id, dependency, status) = row?;
+            let status = parse_status(&status)?;
+            if status != TaskStatus::Finished {
+                map.entry(TaskId::new(task_id))
+                    .or_default()
+                    .push(BlockingDependency {
+                        task_id: TaskId::new(dependency),
+                        status,
+                    });
+            }
+        }
+    }
+    Ok(map)
+}
+
+/// Latest canonical Progress document per Task; a corrupt document is an error.
+fn load_progress_documents(
+    conn: &Connection,
+    ids: &[TaskId],
+) -> Result<HashMap<TaskId, ProgressFileDocument>, StoreError> {
+    let mut map = HashMap::new();
+    for chunk in ids.chunks(PARAM_CHUNK) {
+        let sql = format!(
+            "SELECT task_id, document_json FROM task_progress WHERE task_id IN ({}) \
+             ORDER BY task_id ASC",
+            placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (task_id, document_json) = row?;
+            map.insert(TaskId::new(task_id), serde_json::from_str(&document_json)?);
+        }
+    }
+    Ok(map)
+}
+
+/// Stored Activity item count per Task; an absent count is zero.
+fn load_activity_counts(
+    conn: &Connection,
+    ids: &[TaskId],
+) -> Result<HashMap<TaskId, u64>, StoreError> {
+    let mut map = HashMap::new();
+    for chunk in ids.chunks(PARAM_CHUNK) {
+        let sql = format!(
+            "SELECT task_id, COUNT(*) FROM task_activity WHERE task_id IN ({}) \
+             GROUP BY task_id",
+            placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (task_id, count) = row?;
+            map.insert(TaskId::new(task_id), u64::try_from(count).unwrap_or(0));
+        }
+    }
+    Ok(map)
+}
+
+/// Subtree counts for every requested root in one recursive query per ID chunk.
+///
+/// The anchor seeds `(root_id, id)` pairs, so one traversal serves every root. `UNION`
+/// de-duplicates a descendant reached under multiple roots (nested or overlapping
+/// selections), and `GROUP BY root_id` yields each root's own counts.
+fn load_subtree_counts(
+    conn: &Connection,
+    ids: &[TaskId],
+) -> Result<HashMap<TaskId, SubtreeCounts>, StoreError> {
+    let mut map = HashMap::new();
+    for chunk in ids.chunks(PARAM_CHUNK) {
+        let mut sql = String::from("WITH RECURSIVE seeds(root_id, id) AS (");
+        for index in 1..=chunk.len() {
+            if index > 1 {
+                sql.push_str(" UNION ALL");
+            }
+            let _ = write!(sql, " SELECT ?{index}, ?{index}");
+        }
+        sql.push_str(
+            "), subtree(root_id, id) AS ( \
+                 SELECT root_id, id FROM seeds \
+                 UNION \
+                 SELECT s.root_id, t.id FROM tasks t JOIN subtree s ON t.parent_task_id = s.id \
+             ) \
+             SELECT s.root_id, COUNT(t.id), \
+                    COALESCE(SUM(t.status = 'held'), 0), \
+                    COALESCE(SUM(t.status = 'queued'), 0), \
+                    COALESCE(SUM(t.status = 'dispatched'), 0), \
+                    COALESCE(SUM(t.status = 'finished'), 0), \
+                    COALESCE(SUM(t.status = 'cancelled'), 0) \
+             FROM subtree s JOIN tasks t ON t.id = s.id GROUP BY s.root_id",
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
+                row.get::<_, i64>(6)?,
+            ))
+        })?;
+        for row in rows {
+            let (root_id, total, held, queued, dispatched, finished, cancelled) = row?;
+            map.insert(
+                TaskId::new(root_id),
+                SubtreeCounts {
+                    total: u64::try_from(total).unwrap_or(0),
+                    held: u64::try_from(held).unwrap_or(0),
+                    queued: u64::try_from(queued).unwrap_or(0),
+                    dispatched: u64::try_from(dispatched).unwrap_or(0),
+                    finished: u64::try_from(finished).unwrap_or(0),
+                    cancelled: u64::try_from(cancelled).unwrap_or(0),
+                },
+            );
+        }
+    }
+    Ok(map)
+}

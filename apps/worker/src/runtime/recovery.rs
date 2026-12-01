@@ -22,14 +22,14 @@ use myrlet_worker::process_group::{probe_identity, Probe, ProcessIdentity};
 use myrlet_worker::{ActivityTailer, HarnessKind, LocalTaskRecord};
 
 use super::activity::ActivityTracker;
-
+use super::blocking;
 use super::RuntimeCore;
 
 /// How often a re-adopted process group is re-probed until it disappears.
 const READOPT_POLL: Duration = Duration::from_millis(250);
 
 impl RuntimeCore {
-    /// Load the store, re-probe every recorded execution, and seed the in-memory maps so a
+    /// Load the store, re-probe every recorded execution, and seed per-Task entries so a
     /// recovered Task keeps its cancellation and reporting path.
     pub(super) async fn recover(self: Arc<Self>) {
         let records = self.store.load_all();
@@ -38,28 +38,24 @@ impl RuntimeCore {
             if record.finish_acked {
                 continue;
             }
+            let entry = self.registry.entry(&record.task_id);
             if let Some(harness) = HarnessKind::for_kind(record.executor_kind) {
                 // Resume from the durable checkpoint: accepted lines are folded in silently
                 // (to rebuild the parser's own state) and are never uploaded again, while
                 // `next_seq`, unresolved tool pairing, and run facts carry over.
                 let mut tailer = ActivityTailer::new(harness, record.activity.clone());
                 tailer.absorb_accepted(&record.events_path());
-                let tracker = ActivityTracker::new(
+                entry.seed_activity(ActivityTracker::new(
                     tailer,
                     record.events_path(),
                     record.startup_prompt.clone(),
-                );
-                self.activity
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .entry(record.task_id.clone())
-                    .or_insert(tracker);
+                ));
             }
             let Some(execution_ref) = record.execution_ref.clone() else {
                 continue; // registered but never submitted (or already ended)
             };
             match probe(execution_ref.as_str()) {
-                Probe::Gone => self.observed_gone(&record),
+                Probe::Gone => self.observed_gone(&record).await,
                 Probe::Alive => self.readopt(record, execution_ref),
                 Probe::Unprovable => {
                     // Identity cannot be proven, so nothing is signalled; the Slot stays held
@@ -74,25 +70,25 @@ impl RuntimeCore {
     }
 
     /// Handling ended: a recorded cancel is confirmed, else a Finish is pending.
-    fn observed_gone(&self, record: &LocalTaskRecord) {
+    async fn observed_gone(&self, record: &LocalTaskRecord) {
         if record.cancel_report.is_some() {
-            if let Err(error) = self.store.update(&record.task_id, |record| {
-                record.cancel_report = Some((CancelState::Confirmed, None));
-            }) {
+            if let Err(error) =
+                blocking::update_record(Arc::clone(&self.store), record.task_id.clone(), |record| {
+                    record.cancel_report = Some((CancelState::Confirmed, None))
+                })
+                .await
+            {
                 tracing::warn!(task = %record.task_id, %error, "confirmed cancel was not saved");
             }
         } else {
-            self.mark_ended(&record.task_id);
+            self.mark_ended(&record.task_id).await;
         }
     }
 
     /// Re-adopt a proven live group: keep its cancellation path, then watch it disappear.
     fn readopt(self: &Arc<Self>, record: LocalTaskRecord, execution_ref: ExecutionRef) {
         if let Some(adapter) = self.state().adapters.get(&record.executor_kind).cloned() {
-            self.task_adapters
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(record.task_id.clone(), adapter);
+            self.registry.entry(&record.task_id).pin_adapter(adapter);
         }
         tracing::info!(task = %record.task_id, "re-adopted a live execution after restart");
         let core = Arc::clone(self);
@@ -107,15 +103,16 @@ impl RuntimeCore {
                     return;
                 }
             }
-            core.observed_gone(&record);
+            core.observed_gone(&record).await;
         });
     }
 
     /// Record local end of handling and wake the exit handler.
-    pub(super) fn mark_ended(&self, task_id: &myrlet_protocol::TaskId) {
-        match self
-            .store
-            .update(task_id, |record| record.finish_pending = true)
+    pub(super) async fn mark_ended(&self, task_id: &myrlet_protocol::TaskId) {
+        match blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
+            record.finish_pending = true
+        })
+        .await
         {
             Ok(Some(_)) => {}
             Ok(None) => return,
@@ -131,10 +128,20 @@ impl RuntimeCore {
         else {
             return;
         };
-        let _ = self.on_exit.send(myrlet_worker::HandlingEnded {
-            task_id: task_id.clone(),
-            execution_ref,
-        });
+        // A bounded send awaits capacity rather than dropping: the coordinator store update
+        // above already durably recorded `finish_pending`, and the report loop converges it
+        // even if this wake is delayed by a lagging consumer.
+        if self
+            .on_exit
+            .send(myrlet_worker::HandlingEnded {
+                task_id: task_id.clone(),
+                execution_ref,
+            })
+            .await
+            .is_err()
+        {
+            tracing::debug!(task = %task_id, "exit handler gone; Finish stays pending for the report loop");
+        }
     }
 }
 

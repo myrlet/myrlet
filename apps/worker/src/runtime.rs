@@ -5,13 +5,21 @@
 //! unreported, no terminal verdict is ever fabricated, and no Harness-owned file is ever
 //! written here.
 //!
+//! State ownership:
+//!
+//! - [`session_coordinator::SessionCoordinator`] owns the current connection token, the one
+//!   pending claim, its attempt state, and the drain flag.
+//! - [`registry::ActiveTaskRegistry`] owns per-Task adapter, Activity, start stamp, and one
+//!   independent reconciliation lock per Task.
+//!
+//! Neither shares a mutex with the other or with unrelated Task state.
+//!
 //! `worker.yaml` is watched locally. A scheduling-relevant change reconnects so the next
 //! `worker.hello` carries the new inventory; a local-only change (`shutdownTimeoutMs`,
-//! Executor `path` / `args`) applies without reconnecting. Every committed Task keeps the
-//! adapter that admitted it, so a config change never loses a running execution, its
-//! cancellation path, or its reporting path.
+//! Executor `path` / `args`) applies without reconnecting.
 
 mod activity;
+mod blocking;
 mod cancel;
 mod claims;
 mod config_watch;
@@ -19,9 +27,12 @@ mod local;
 mod maintenance;
 mod progress;
 mod recovery;
+mod registry;
 mod reports;
 mod results;
 mod session;
+mod session_coordinator;
+mod shutdown;
 
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
@@ -30,16 +41,18 @@ use std::time::Duration;
 
 use myrlet_protocol::inventory::{ExecutorKind, WorkerInventory};
 use myrlet_protocol::paths::{ensure_private_dir, MyrletHome, PathError};
-use myrlet_protocol::{ClaimTaskRequest, InstanceLock, SlotId, TaskId, WorkerId};
+use myrlet_protocol::{InstanceLock, SlotId, WorkerId};
 use myrlet_worker::{ExecutorAdapter, HandlingEnded, StoreError, TaskStore};
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use tokio::sync::{watch, Notify};
+use tokio::sync::{mpsc, watch, Notify};
 
 use crate::config::WorkerConfig;
 use crate::credentials::WorkerCredentials;
 use crate::reporting::HubReporter;
 use crate::tls::{self, TlsError};
 use crate::wss::WssError;
+
+use registry::ActiveTaskRegistry;
+use session_coordinator::SessionCoordinator;
 
 /// Result and Activity poll interval.
 const REPORT_POLL: Duration = Duration::from_millis(500);
@@ -73,16 +86,6 @@ pub(super) struct RuntimeState {
     pub(super) adapters: HashMap<ExecutorKind, Arc<dyn ExecutorAdapter>>,
 }
 
-/// One claim the Worker has sent and not yet resolved: the same Task and Slot are retried
-/// against the new connection token after a reconnect.
-pub(super) struct PendingClaim {
-    pub(super) request: ClaimTaskRequest,
-    pub(super) adapter: Arc<dyn ExecutorAdapter>,
-    /// The claim has reached (or is reaching) the Hub at least once. A sent claim keeps its
-    /// recovery rules even after drain begins; only an unsent claim is dropped by drain.
-    pub(super) sent: bool,
-}
-
 pub(super) struct RuntimeCore {
     pub(super) home: MyrletHome,
     /// Held for the runtime's lifetime so a second Worker on this `MYRLET_HOME` fails closed.
@@ -92,38 +95,24 @@ pub(super) struct RuntimeCore {
     pub(super) store: Arc<TaskStore>,
     pub(super) reporter: Arc<HubReporter>,
     pub(super) tls: Arc<rustls::ClientConfig>,
-    /// The current in-memory `connectionId`; `None` while no session is established.
-    connection: Mutex<Option<String>>,
+    /// Current connection token, pending claim, and drain flag, decided as one step.
+    pub(super) session: SessionCoordinator,
     pub(super) reconnect: Notify,
     pub(super) shutting_down: AtomicBool,
-    /// Drain mode: no new wakeup is accepted and no new claim is admitted, while the
-    /// session, heartbeats, cancellations, and in-flight reports continue normally. Set by
-    /// `SIGUSR1`; never persisted, so a restart clears it.
-    ///
-    /// The ordering between drain and claim send is established by `pending_claim`'s own
-    /// lock, not by this atomic: a claim is *decided* under that lock (see
-    /// `retry_pending_claim`), and `begin_drain` flips this flag under the same lock, so the
-    /// check "is draining?" and "send this claim" are one atomic step.
-    pub(super) draining: AtomicBool,
-    /// One async lock per Task, so a poll, exit, flush, or manual sync never overtakes
-    /// another for the same Task. In memory only; a restart re-reads the store.
-    pub(super) reconciliation: Mutex<HashMap<TaskId, Arc<tokio::sync::Mutex<()>>>>,
-    /// The adapter that admitted each committed Task, so a config swap never strands an
-    /// execution's cancellation or reporting path.
-    pub(super) task_adapters: Mutex<HashMap<TaskId, Arc<dyn ExecutorAdapter>>>,
-    /// Incremental Activity state for the Tasks this process is handling.
-    pub(super) activity: Mutex<activity::ActivityMap>,
-    /// Harness process spawn time per Task, for the run record.
-    pub(super) started_at: Mutex<HashMap<TaskId, i64>>,
-    pub(super) pending_claim: Mutex<Option<PendingClaim>>,
-    /// A claim HTTP request is outstanding, even though the session selected its Slot.
-    pub(super) claim_in_flight: AtomicBool,
-    pub(super) on_exit: UnboundedSender<HandlingEnded>,
-    pub(super) on_exit_rx: Mutex<Option<UnboundedReceiver<HandlingEnded>>>,
+    /// Per-Task adapter, Activity, start stamp, and reconciliation lock.
+    pub(super) registry: ActiveTaskRegistry,
+    /// Bounded: end-of-handling is never dropped under backpressure.
+    pub(super) on_exit: mpsc::Sender<HandlingEnded>,
+    pub(super) on_exit_rx: Mutex<Option<mpsc::Receiver<HandlingEnded>>>,
 }
 
 impl WorkerRuntime {
     /// Prepare managed directories, the per-Task store, adapters, and verified transport.
+    ///
+    /// The one-time `TaskStore::open` scan runs here at process construction. In the
+    /// production `run` command this happens before the Tokio runtime starts, so it never
+    /// occupies a Tokio worker thread; all later durable writes and recursive prunes run on
+    /// the blocking pool (see [`blocking`]).
     pub fn new(
         home: MyrletHome,
         config: WorkerConfig,
@@ -142,7 +131,7 @@ impl WorkerRuntime {
             tls::build_http_client(ca_file.as_deref())?,
         );
         let tls_config = tls::build_tls_config(ca_file.as_deref())?;
-        let (on_exit, on_exit_rx) = mpsc::unbounded_channel();
+        let (on_exit, on_exit_rx) = mpsc::channel(myrlet_worker::EXIT_CHANNEL_CAPACITY);
         Ok(Self {
             core: Arc::new(RuntimeCore {
                 home,
@@ -156,16 +145,10 @@ impl WorkerRuntime {
                 store: Arc::new(store),
                 reporter: Arc::new(reporter),
                 tls: tls_config,
-                connection: Mutex::new(None),
+                session: SessionCoordinator::default(),
                 reconnect: Notify::new(),
                 shutting_down: AtomicBool::new(false),
-                draining: AtomicBool::new(false),
-                reconciliation: Mutex::new(HashMap::new()),
-                task_adapters: Mutex::new(HashMap::new()),
-                activity: Mutex::new(HashMap::new()),
-                started_at: Mutex::new(HashMap::new()),
-                pending_claim: Mutex::new(None),
-                claim_in_flight: AtomicBool::new(false),
+                registry: ActiveTaskRegistry::default(),
                 on_exit,
                 on_exit_rx: Mutex::new(Some(on_exit_rx)),
             }),
@@ -230,16 +213,11 @@ impl WorkerRuntime {
         self.core.is_draining()
     }
 
-    /// Whether a claim is currently pending, and whether it already reached the Hub
-    /// (observability + tests, for the drain/claim race).
+    /// Whether a claim is currently pending, and whether any request was ever attempted for
+    /// it (observability + tests, for the drain/claim race).
     #[doc(hidden)]
     pub fn pending_claim_sent(&self) -> Option<bool> {
-        self.core
-            .pending_claim
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|pending| pending.sent)
+        self.core.session.pending_claim_sent()
     }
 
     /// Occupied Slots (observability + tests).
@@ -251,11 +229,13 @@ impl WorkerRuntime {
     /// Number of adapters still pinned to committed Tasks (observability + tests).
     #[doc(hidden)]
     pub fn pinned_adapter_count(&self) -> usize {
-        self.core
-            .task_adapters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        self.core.registry.pinned_adapter_count()
+    }
+
+    /// Tasks whose Harness start stamp is still held (observability + tests).
+    #[doc(hidden)]
+    pub fn started_task_count(&self) -> usize {
+        self.core.registry.started_count()
     }
 }
 
@@ -301,51 +281,34 @@ impl RuntimeCore {
 
     /// The current connection token, or `None` while no session is established.
     pub(super) fn connection_id(&self) -> Option<String> {
-        self.connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.session.connection_id()
     }
 
     /// Record the token `hub.welcome` provided.
     pub(super) fn set_connection(&self, connection_id: String) {
-        *self
-            .connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(connection_id);
+        self.session.set_connection(connection_id);
     }
 
     /// Drop the session token. Reports then wait for the next `hub.welcome`.
     pub(super) fn clear_connection(&self) {
-        *self
-            .connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
+        self.session.clear_connection();
     }
 
     /// Enter drain mode: stop taking new work, keep serving existing work.
     ///
-    /// The flag is set while holding the `pending_claim` lock — the same lock
-    /// `retry_pending_claim` uses to *decide* whether a claim may be sent. That makes "drain
-    /// is set" and "this claim was chosen to be sent" mutually ordered: either the decision
-    /// happened first (the claim is sent and, if it wins, adopted), or drain happened first
-    /// (the decision observes it and no new claim leaves).
+    /// The flag is set under the same coordinator lock that decides whether a claim is sent.
+    /// That makes "drain is set" and "this claim was chosen to be sent" mutually ordered:
+    /// either the decision happened first (the claim is attempted and, if it wins, adopted),
+    /// or drain happened first (the decision drops a never-attempted claim and sends none).
     pub(super) fn begin_drain(&self) {
-        let _pending = self
-            .pending_claim
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if !self
-            .draining
-            .swap(true, std::sync::atomic::Ordering::SeqCst)
-        {
+        if self.session.begin_drain() {
             tracing::info!("worker is draining: no new wakeup or claim, in-flight work continues");
         }
     }
 
     /// Whether the Worker is draining new work.
     pub(super) fn is_draining(&self) -> bool {
-        self.draining.load(std::sync::atomic::Ordering::SeqCst)
+        self.session.is_draining()
     }
 
     /// Put the Worker into drain mode when the process receives `SIGUSR1`.
@@ -374,31 +337,9 @@ impl RuntimeCore {
     /// A write was rejected with `409 StaleWrite` for `used`: if that token is still the
     /// current one, it is superseded, so drop it and reconnect to obtain the new token.
     pub(super) fn stale_write(&self, used: &str) {
-        let mut connection = self
-            .connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if connection.as_deref() == Some(used) {
-            *connection = None;
-            drop(connection);
+        if self.session.stale_write(used) {
             self.reconnect.notify_one();
         }
-    }
-
-    /// The adapter that admitted one Task, if this process pinned it.
-    pub(super) fn pinned_adapter(&self, task_id: &TaskId) -> Option<Arc<dyn ExecutorAdapter>> {
-        self.task_adapters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(task_id)
-            .cloned()
-    }
-
-    pub(super) fn release_adapter(&self, task_id: &TaskId) {
-        self.task_adapters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(task_id);
     }
 
     /// Connect, serve one session, and back off before reconnecting.

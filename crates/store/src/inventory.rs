@@ -4,7 +4,7 @@
 //! answers `hub.welcome`. `unknownCapabilities` is derived on read from the Hub capability
 //! list and never stored.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use rusqlite::params;
 
@@ -170,9 +170,9 @@ fn unknown_capabilities(
 fn into_snapshot(
     conn: &rusqlite::Connection,
     row: WorkerRow,
-    online_map: &HashMap<WorkerId, u64>,
+    online_map: &HashSet<WorkerId>,
 ) -> Result<SnapshotWorker, StoreError> {
-    let online = !row.revoked && online_map.contains_key(&row.worker_id);
+    let online = !row.revoked && online_map.contains(&row.worker_id);
     let inventory = row.inventory()?;
     let unknown = unknown_capabilities(conn, &inventory)?;
     Ok(SnapshotWorker {
@@ -193,7 +193,7 @@ fn into_snapshot(
 /// Every enrolled Worker with connectivity derived from the live connection map.
 pub fn list_workers(
     conn: &rusqlite::Connection,
-    online_map: &HashMap<WorkerId, u64>,
+    online_map: &HashSet<WorkerId>,
 ) -> Result<Vec<SnapshotWorker>, StoreError> {
     let mut workers = Vec::new();
     for row in list_worker_rows(conn)? {
@@ -206,7 +206,7 @@ pub fn list_workers(
 pub fn get_worker(
     conn: &rusqlite::Connection,
     worker_id: &WorkerId,
-    online_map: &HashMap<WorkerId, u64>,
+    online_map: &HashSet<WorkerId>,
 ) -> Result<SnapshotWorker, StoreError> {
     let row = load_worker(conn, worker_id)?;
     into_snapshot(conn, row, online_map)
@@ -217,7 +217,7 @@ pub fn get_worker(
 pub fn worker_detail_view(
     conn: &rusqlite::Connection,
     worker_id: &WorkerId,
-    online_map: &HashMap<WorkerId, u64>,
+    online_map: &HashSet<WorkerId>,
     admin: bool,
     claimable_limit: usize,
 ) -> Result<WorkerDetailView, StoreError> {
@@ -241,7 +241,7 @@ pub fn worker_detail_view(
 pub fn owner_detail_view(
     conn: &rusqlite::Connection,
     worker_id: &WorkerId,
-    online_map: &HashMap<WorkerId, u64>,
+    online_map: &HashSet<WorkerId>,
 ) -> Result<WorkerDetailView, StoreError> {
     worker_detail_view(conn, worker_id, online_map, false, 0)
 }

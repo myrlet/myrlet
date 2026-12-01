@@ -1,59 +1,40 @@
 //! Bounded Task read models: detail, tree traversal, Snapshot page, and claimability.
+//!
+//! A page or tree is loaded as Task rows first, then every derived field is batch-fetched
+//! for the unique bounded Task-ID set (see [`batch`]). Query count therefore stays constant
+//! as the page grows, apart from parameter chunking.
 
-use std::collections::HashMap;
+mod batch;
+
+use std::collections::HashSet;
 
 use rusqlite::{params, Connection};
 
 use myrlet_protocol::{
-    BlockingDependency, EligibilityDiagnostics, GlobalSnapshot, SnapshotTaskSummary, SubtreeCounts,
-    TaskCursor, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskRecord, TaskStatus,
+    BlockingDependency, EligibilityDiagnostics, GlobalSnapshot, SubtreeCounts, TaskCursor,
+    TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskRecord, TaskStatus,
     TaskTreeDirection, TaskTreeResponse, WorkerId, SNAPSHOT_SCHEMA_VERSION,
 };
 
 use crate::error::StoreError;
 use crate::events::latest_seq;
 use crate::inventory;
-use crate::progress;
-use crate::task_row::{
-    count_filtered_tasks, list_filtered_task_rows, list_task_rows, load_task, TaskRow,
-};
-use crate::tasks::{blocked_dependencies, build_record};
+use crate::task_row::{count_filtered_tasks, list_filtered_task_rows, list_task_rows, load_task};
+use crate::tasks::blocked_dependencies;
+
+/// Largest number of Task IDs bound into one SQL statement.
+///
+/// Every batched lookup binds one Task ID per `IN (...)` parameter. SQLite's default bound
+/// is 999 placeholders; 500 leaves headroom for the statement's fixed parameters. A page or
+/// tree larger than this is fetched in successive chunks of this size.
+pub const PARAM_CHUNK: usize = 500;
+
+/// Smallest bound `claimable_for_worker` inspects per keyset batch.
+const CLAIM_SCAN_BATCH: usize = 256;
 
 /// Derived per-status counts for the subtree rooted at `task_id` (inclusive).
 pub fn subtree_counts(conn: &Connection, task_id: &TaskId) -> Result<SubtreeCounts, StoreError> {
-    let raw = conn.query_row(
-        "WITH RECURSIVE subtree(id) AS ( \
-             SELECT id FROM tasks WHERE id = ?1 \
-             UNION ALL \
-             SELECT t.id FROM tasks t JOIN subtree s ON t.parent_task_id = s.id \
-         ) \
-         SELECT COUNT(*), \
-                COALESCE(SUM(status = 'held'), 0), \
-                COALESCE(SUM(status = 'queued'), 0), \
-                COALESCE(SUM(status = 'dispatched'), 0), \
-                COALESCE(SUM(status = 'finished'), 0), \
-                COALESCE(SUM(status = 'cancelled'), 0) \
-         FROM tasks WHERE id IN (SELECT id FROM subtree)",
-        params![task_id.as_str()],
-        |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, i64>(5)?,
-            ))
-        },
-    )?;
-    Ok(SubtreeCounts {
-        total: u64::try_from(raw.0).unwrap_or(0),
-        held: u64::try_from(raw.1).unwrap_or(0),
-        queued: u64::try_from(raw.2).unwrap_or(0),
-        dispatched: u64::try_from(raw.3).unwrap_or(0),
-        finished: u64::try_from(raw.4).unwrap_or(0),
-        cancelled: u64::try_from(raw.5).unwrap_or(0),
-    })
+    batch::subtree(conn, task_id)
 }
 
 pub(crate) fn dependency_ids(
@@ -75,8 +56,7 @@ pub(crate) fn dependency_ids(
 /// One authoritative Task record with its claim, blocking dependencies, latest Result,
 /// and subtree counts. Tree, Snapshot, and list reads never attach the Result text.
 pub fn get_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRecord, StoreError> {
-    let row = load_task(conn, task_id)?;
-    build_record(conn, &row)
+    batch::record(conn, &load_task(conn, task_id)?)
 }
 
 /// Bounded ancestor or descendant traversal; there is no view-fingerprint cursor.
@@ -92,23 +72,38 @@ pub fn get_task_tree(
     let mut truncated = false;
     match direction {
         TaskTreeDirection::Ancestors => {
-            let mut current = Some(start.clone());
-            let mut level = 0u8;
-            while let Some(row) = current.take() {
+            // One recursive walk collects the whole ancestor chain; no per-level reload.
+            let mut stmt = conn.prepare(
+                "WITH RECURSIVE chain(id, parent_task_id, depth) AS ( \
+                     SELECT id, parent_task_id, 0 FROM tasks WHERE id = ?1 \
+                     UNION ALL \
+                     SELECT t.id, t.parent_task_id, c.depth + 1 \
+                     FROM tasks t JOIN chain c ON t.id = c.parent_task_id \
+                     WHERE c.depth < ?2 \
+                 ) \
+                 SELECT id, parent_task_id, depth FROM chain ORDER BY depth ASC",
+            )?;
+            let rows = stmt.query_map(params![task_id.as_str(), i64::from(max_depth)], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (raw_id, parent_id, depth) = row?;
                 if ids.len() >= limit {
                     truncated = true;
                     break;
                 }
-                ids.push(row.id.clone());
-                let Some(parent_id) = row.parent_task_id.clone() else {
+                ids.push(TaskId::new(raw_id));
+                if parent_id.is_none() {
                     break;
-                };
-                if level >= max_depth {
+                }
+                if depth >= i64::from(max_depth) {
                     truncated = true;
                     break;
                 }
-                level += 1;
-                current = Some(load_task(conn, &parent_id)?);
             }
         }
         TaskTreeDirection::Descendants => {
@@ -142,58 +137,27 @@ pub fn get_task_tree(
             }
         }
     }
-    let mut tasks = Vec::with_capacity(ids.len());
-    for id in &ids {
-        tasks.push(build_record(conn, &load_task(conn, id)?)?);
-    }
+    let rows = batch::load_rows_by_ids(conn, &ids)?;
     Ok(TaskTreeResponse {
         root_task_id: start.root_task_id,
-        tasks,
+        tasks: batch::records(conn, &rows)?,
         related: Vec::new(),
         related_truncated: false,
         truncated,
     })
 }
 
-/// One Snapshot summary: hierarchy, dependency state, claim summary, Progress summary.
-pub fn summary(conn: &Connection, row: &TaskRow) -> Result<SnapshotTaskSummary, StoreError> {
-    Ok(SnapshotTaskSummary {
-        id: row.id.clone(),
-        parent_task_id: row.parent_task_id.clone(),
-        root_task_id: row.root_task_id.clone(),
-        depth: row.depth,
-        source_task_id: row.source_task_id.clone(),
-        dependencies: dependency_ids(conn, &row.id)?,
-        blocked_by: blocked_dependencies(conn, &row.id)?,
-        category: row.category.clone(),
-        title: row.title.clone(),
-        status: row.status,
-        created_at_ms: row.created_at_ms,
-        updated_at_ms: row.updated_at_ms,
-        finished_at_ms: row.finished_at_ms,
-        claimed_worker_id: row.claimed_worker_id.clone(),
-        slot_id: row.slot_id.clone(),
-        executor_kind: row.executor_kind,
-        progress_summary: progress::progress_summary(conn, &row.id)?,
-        activity_count: crate::activity::activity_count(conn, &row.id)?,
-        subtree: subtree_counts(conn, &row.id)?,
-    })
-}
-
 /// Consistent cluster read: Workers plus a bounded page of newest Tasks and the event cursor.
 pub fn list_snapshot(
     conn: &Connection,
-    online_map: &HashMap<WorkerId, u64>,
+    online_map: &HashSet<WorkerId>,
     max_tasks: usize,
     now_ms: i64,
 ) -> Result<GlobalSnapshot, StoreError> {
     let total: i64 = conn.query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))?;
     let total_tasks = u64::try_from(total).unwrap_or(0);
     let rows = list_task_rows(conn, max_tasks)?;
-    let mut tasks = Vec::with_capacity(rows.len());
-    for row in &rows {
-        tasks.push(summary(conn, row)?);
-    }
+    let tasks = batch::summaries(conn, &rows)?;
     Ok(GlobalSnapshot {
         schema_version: SNAPSHOT_SCHEMA_VERSION.to_string(),
         generated_at_ms: now_ms,
@@ -227,10 +191,7 @@ pub fn list_tasks(
             })
         })
         .flatten();
-    let mut tasks = Vec::with_capacity(rows.len());
-    for row in &rows {
-        tasks.push(summary(conn, row)?);
-    }
+    let tasks = batch::summaries(conn, &rows)?;
     Ok(TaskListResponse {
         truncated,
         total_tasks,
@@ -257,6 +218,12 @@ pub fn eligibility(conn: &Connection, task_id: &TaskId) -> Result<TaskEligibilit
 }
 
 /// Oldest `queued` Tasks this Worker's latest inventory could run, bounded by `limit`.
+///
+/// Hard capability filtering happens before the limit: a keyset scan walks `queued` Tasks
+/// in `(createdAtMs, id)` order, filters each batch, and collects eligible IDs until
+/// `limit` is reached or the queued set is exhausted. Older eligible Tasks are therefore
+/// never hidden behind an ineligible prefix. A corrupt stored definition is an error, never
+/// a silently skipped Task.
 pub fn claimable_for_worker(
     conn: &Connection,
     inventory: Option<&myrlet_protocol::WorkerInventory>,
@@ -265,25 +232,99 @@ pub fn claimable_for_worker(
     let Some(inventory) = inventory else {
         return Ok(Vec::new());
     };
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let batch = i64::try_from(CLAIM_SCAN_BATCH.max(limit)).unwrap_or(i64::MAX);
     let mut stmt = conn.prepare(
-        "SELECT id, definition_json FROM tasks WHERE status = 'queued' \
-         ORDER BY created_at_ms ASC, id ASC LIMIT ?1",
+        "SELECT id, created_at_ms, definition_json FROM tasks WHERE status = 'queued' \
+         AND (?1 IS NULL OR created_at_ms > ?1 OR (created_at_ms = ?1 AND id > ?2)) \
+         ORDER BY created_at_ms ASC, id ASC LIMIT ?3",
     )?;
-    let rows = stmt.query_map(params![i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
     let mut claimable = Vec::new();
-    for row in rows {
-        let (id, definition_json) = row?;
-        let definition: myrlet_protocol::TaskDefinition = serde_json::from_str(&definition_json)?;
-        if crate::claim::supports(&definition.routing, inventory) {
-            claimable.push(TaskId::new(id));
-            if claimable.len() >= limit {
-                break;
+    let mut cursor: Option<(i64, String)> = None;
+    loop {
+        let rows = stmt
+            .query_map(
+                params![
+                    cursor.as_ref().map(|(created_at_ms, _)| *created_at_ms),
+                    cursor.as_ref().map(|(_, id)| id.as_str()),
+                    batch
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        let exhausted = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
+        for (id, created_at_ms, definition_json) in rows {
+            let definition: myrlet_protocol::TaskDefinition =
+                serde_json::from_str(&definition_json)?;
+            if crate::claim::supports(&definition.routing, inventory) {
+                claimable.push(TaskId::new(id.clone()));
+                if claimable.len() >= limit {
+                    return Ok(claimable);
+                }
             }
+            cursor = Some((created_at_ms, id));
+        }
+        if exhausted {
+            break;
         }
     }
     Ok(claimable)
+}
+
+/// Run `fetch` and report how many SQL statements began executing during it.
+///
+/// Every statement that starts running fires one `SQLITE_TRACE_STMT` event, including
+/// re-executions of a cached statement, so the count is the number of store queries issued
+/// while the trace was armed. A regression uses this to prove the query count is independent
+/// of the number of Tasks on a page.
+#[cfg(any(test, feature = "test-support"))]
+pub fn count_statements<T>(
+    conn: &Connection,
+    fetch: impl FnOnce(&Connection) -> Result<T, StoreError>,
+) -> Result<(T, usize), StoreError> {
+    use std::ffi::{c_int, c_uint, c_void};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use rusqlite::ffi;
+
+    extern "C" fn tally(
+        _event: c_uint,
+        ctx: *mut c_void,
+        _stmt: *mut c_void,
+        _x: *mut c_void,
+    ) -> c_int {
+        // SAFETY: `ctx` is the `AtomicUsize` pointer armed below; SQLite dereferences it only
+        // on this connection and the counter outlives every traced statement.
+        let counter = unsafe { &*(ctx as *const AtomicUsize) };
+        counter.fetch_add(1, Ordering::Relaxed);
+        c_int::from(0)
+    }
+
+    let counter = Box::new(AtomicUsize::new(0));
+    let ctx = (&*counter as *const AtomicUsize)
+        .cast_mut()
+        .cast::<c_void>();
+    // SAFETY: `conn.handle()` is a live connection for the call's duration; the trace
+    // callback has the signature `sqlite3_trace_v2` expects, and `ctx` stays alive until the
+    // trace is cleared below.
+    let handle = unsafe { conn.handle() };
+    // SAFETY: registering a trace hook on the live handle with a matching lifetime.
+    let armed = unsafe { ffi::sqlite3_trace_v2(handle, ffi::SQLITE_TRACE_STMT, Some(tally), ctx) };
+    if armed != ffi::SQLITE_OK {
+        return Err(StoreError::invalid("could not arm the statement trace"));
+    }
+    let result = fetch(conn);
+    // SAFETY: clearing the trace on the same live handle; the callback is no longer used.
+    unsafe { ffi::sqlite3_trace_v2(handle, 0, None, std::ptr::null_mut()) };
+    Ok((result?, counter.load(Ordering::Relaxed)))
 }
 
 /// Oldest `queued` Tasks with their immutable definition, for wakeup scheduling.
@@ -308,3 +349,6 @@ pub fn list_queued_tasks(
     }
     Ok(queued)
 }
+
+#[cfg(test)]
+mod tests;
