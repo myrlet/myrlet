@@ -139,6 +139,37 @@ fn permissive_dir_and_file_fail_closed_without_chmod() {
     );
 }
 
+/// A concurrent creator may win the create race; both callers still succeed and the result is
+/// verified as a private directory. (This was reproducible in CI: the Worker creates the Task
+/// directory while a caller also calls `ensure_private_dir` on the same path.)
+#[test]
+#[cfg(unix)]
+fn ensure_private_dir_tolerates_a_concurrent_creator() {
+    use std::sync::{Arc, Barrier};
+
+    let dir = tempdir();
+    let managed = dir.path().join("worker").join("tasks").join("task_race");
+    fs::create_dir_all(managed.parent().expect("parent")).expect("create parent");
+    let barrier = Arc::new(Barrier::new(2));
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let path = managed.clone();
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                ensure_private_dir(&path)
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle
+            .join()
+            .expect("thread")
+            .expect("a concurrent creator is tolerated");
+    }
+    assert_eq!(mode_of(&managed) & 0o077, 0, "the directory is owner-only");
+}
+
 #[test]
 #[cfg(unix)]
 fn creates_private_dir_and_writes_atomic_0600_files() {
