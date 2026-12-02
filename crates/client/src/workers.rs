@@ -7,7 +7,7 @@ use myrlet_protocol::{
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, ensure_path_segment, Client};
+use crate::ops::{decode_direct, invalid_segment, Client};
 use crate::transport::Transport;
 use crate::wire::encode_json;
 
@@ -30,7 +30,9 @@ impl<T: Transport> Client<T> {
 
     /// Read one Worker's detail, inventory, and claimable Task IDs (`GET /v1/workers/{id}`).
     pub async fn get_worker(&self, id: &WorkerId) -> Result<WorkerDetailView, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         decode_direct(&self.get(&format!("/v1/workers/{id}")).await?)
     }
 
@@ -40,7 +42,9 @@ impl<T: Transport> Client<T> {
         id: &WorkerId,
         req: &WorkerUpdateRequest,
     ) -> Result<WorkerUpdateResponse, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         let body = self
             .exchange(
                 "PATCH",
@@ -55,7 +59,9 @@ impl<T: Transport> Client<T> {
 
     /// Rotate a Worker credential, fencing its WSS session (`POST /v1/workers/{id}/rotate`).
     pub async fn rotate_worker(&self, id: &WorkerId) -> Result<WorkerCredentials, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         let body = self
             .exchange(
                 "POST",
@@ -70,7 +76,9 @@ impl<T: Transport> Client<T> {
 
     /// Revoke a Worker credential and disconnect it (`POST /v1/workers/{id}/revoke`).
     pub async fn revoke_worker(&self, id: &WorkerId) -> Result<(), ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         self.exchange(
             "POST",
             &format!("/v1/workers/{id}/revoke"),
@@ -84,7 +92,9 @@ impl<T: Transport> Client<T> {
 
     /// Approve a pending Worker (`POST /v1/workers/{id}/approve`).
     pub async fn approve_worker(&self, id: &WorkerId) -> Result<(), ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         self.exchange(
             "POST",
             &format!("/v1/workers/{id}/approve"),

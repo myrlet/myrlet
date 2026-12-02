@@ -6,7 +6,7 @@ use myrlet_protocol::{
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, ensure_path_segment, Client};
+use crate::ops::{decode_direct, invalid_segment, Client};
 use crate::transport::Transport;
 use crate::wire::encode_json;
 
@@ -18,7 +18,9 @@ impl<T: Transport> Client<T> {
 
     /// One Workspace (`GET /v1/workspaces/{id}`).
     pub async fn get_workspace(&self, id: &WorkspaceId) -> Result<Workspace, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_canonical() {
+            return Err(invalid_segment());
+        }
         decode_direct(&self.get(&format!("/v1/workspaces/{id}")).await?)
     }
 
@@ -40,7 +42,9 @@ impl<T: Transport> Client<T> {
         id: &WorkspaceId,
         request: &UpdateWorkspaceRequest,
     ) -> Result<Workspace, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_canonical() {
+            return Err(invalid_segment());
+        }
         let path = format!("/v1/workspaces/{id}");
         decode_direct(
             &self
@@ -54,7 +58,9 @@ impl<T: Transport> Client<T> {
         &self,
         id: &WorkspaceId,
     ) -> Result<DeleteWorkspaceResponse, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_canonical() {
+            return Err(invalid_segment());
+        }
         let path = format!("/v1/workspaces/{id}");
         decode_direct(&self.exchange("DELETE", &path, true, None, None).await?)
     }

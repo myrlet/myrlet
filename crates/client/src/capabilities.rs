@@ -1,12 +1,12 @@
 //! Hub capability list over any [`Transport`] (`authorization.md#capability-list`).
 
 use myrlet_protocol::{
-    CapabilityListResponse, CreateCapabilityRequest, CreateCapabilityResponse,
+    is_capability_name, CapabilityListResponse, CreateCapabilityRequest, CreateCapabilityResponse,
     RemoveCapabilityResponse,
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, ensure_path_segment, Client};
+use crate::ops::{decode_direct, invalid_segment, Client};
 use crate::transport::Transport;
 use crate::wire::encode_json;
 
@@ -32,7 +32,9 @@ impl<T: Transport> Client<T> {
         &self,
         name: &str,
     ) -> Result<RemoveCapabilityResponse, ClientError> {
-        ensure_path_segment(name)?;
+        if !is_capability_name(name) {
+            return Err(invalid_segment());
+        }
         let body = self
             .exchange(
                 "DELETE",
