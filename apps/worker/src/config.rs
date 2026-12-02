@@ -13,7 +13,7 @@ use myrlet_protocol::inventory::{
     is_capability_name, ExecutorKind, InventoryValidationError, WorkerInventory,
     MAX_EXECUTOR_KINDS, MAX_WORKER_CAPABILITIES,
 };
-use myrlet_protocol::paths::verify_private_file;
+use myrlet_protocol::paths::open_private_read;
 use myrlet_protocol::{SlotId, MAX_SLOTS};
 use myrlet_worker::{ExecutorAdapter, HarnessCliAdapter, HarnessKind, ProcessAdapter};
 use serde::Deserialize;
@@ -61,10 +61,8 @@ impl WorkerConfig {
     /// Parse `worker.yaml` from `path` and validate it. No environment variable overrides
     /// any value; only `MYRLET_HOME` locates the file.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        // `worker.yaml` is a managed path: fail closed on a symlink or a group/world-readable
-        // file rather than silently trusting an operator-replaced config.
-        verify_private_file(path)?;
-        let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Io {
+        let file = open_private_read(path)?;
+        let text = std::io::read_to_string(file).map_err(|source| ConfigError::Io {
             path: path.to_path_buf(),
             source,
         })?;
