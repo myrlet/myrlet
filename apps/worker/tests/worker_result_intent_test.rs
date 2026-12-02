@@ -323,3 +323,55 @@ async fn newer_local_content_supersedes_a_stale_pending_intent() {
     );
     support::stop_worker(worker, shutdown).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn result_sync_names_an_exhausted_observation_stamp() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_result_file(&home, "task_exhausted", "A");
+    seed_task(&home, "task_exhausted", None, None, Some(i64::MAX));
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+
+    let socket = home.worker_control_socket();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let reply = loop {
+        let reply = myrlet_protocol::send(
+            &socket,
+            &myrlet_protocol::LocalCommand::ResultSync {
+                task_id: "task_exhausted".into(),
+            },
+        )
+        .expect("control socket reachable");
+        // The control socket is bound before the welcome handshake completes. The first
+        // command may therefore arrive while the Worker is still disconnected; retry that
+        // precondition only, then assert the stamp error on the live connection.
+        if !reply
+            .outcome
+            .contains("no live Hub connection; retry later")
+        {
+            break reply;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the Worker never established a live connection: {reply:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+
+    assert!(reply.local_receipt, "{reply:?}");
+    assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
+    assert!(
+        reply
+            .outcome
+            .contains("Result observation stamp is exhausted"),
+        "{reply:?}"
+    );
+    assert!(
+        !reply
+            .outcome
+            .contains("local Task record could not be saved"),
+        "an exhausted stamp is not a local save failure: {reply:?}"
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
