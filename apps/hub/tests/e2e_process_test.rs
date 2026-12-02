@@ -186,7 +186,6 @@ executors:
     args:
       - -c
       - |
-        umask 077
         progress=""
         result=""
         while IFS= read -r line; do
@@ -406,7 +405,6 @@ executors:
     args:
       - -c
       - |
-        umask 077
         task=""
         result=""
         while IFS= read -r line; do

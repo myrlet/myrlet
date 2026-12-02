@@ -151,8 +151,7 @@ async fn runtime_prunes_only_settled_expired_directories() {
         "a Task whose Finish is unacknowledged is never pruned"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A normally completed Task becomes pruneable in the same Worker process: once the Finish is
@@ -230,6 +229,5 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
         "the record is still retained inside the window"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }

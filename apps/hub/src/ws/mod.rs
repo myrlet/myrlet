@@ -61,7 +61,12 @@ pub async fn connect_worker(
     let Some(upgrade) = upgrade else {
         return ApiError::bad_request("a WebSocket upgrade request is required").into_response();
     };
-    upgrade.on_upgrade(move |socket| run(state, worker.worker_id, token, socket))
+    // Bound the transport itself to the documented frame cap, so the Hub never buffers a
+    // library-default 64 MiB message before applying the protocol limit.
+    upgrade
+        .max_message_size(MAX_WS_FRAME_BYTES)
+        .max_frame_size(MAX_WS_FRAME_BYTES)
+        .on_upgrade(move |socket| run(state, worker.worker_id, token, socket))
 }
 
 /// Encode one Hub frame envelope for a Worker session.
@@ -206,9 +211,6 @@ async fn lease_loop(
                     Message::Close(_) => break,
                     _ => continue,
                 };
-                if text.len() > MAX_WS_FRAME_BYTES {
-                    break;
-                }
                 match frames::handle_frame(state, socket, worker_id, connection_id, &text).await {
                     frames::FrameOutcome::Accepted => {
                         deadline = tokio::time::Instant::now() + lease;
@@ -240,9 +242,6 @@ async fn read_hello(socket: &mut WebSocket, expected: &WorkerId) -> Option<Worke
                 Message::Text(text) => text,
                 _ => continue,
             };
-            if text.len() > MAX_WS_FRAME_BYTES {
-                return None;
-            }
             let frame: WorkerWireEnvelope<WorkerHelloPayload> = serde_json::from_str(&text).ok()?;
             if frame.kind != WorkerWireKind::WorkerHello
                 || &frame.worker_id != expected

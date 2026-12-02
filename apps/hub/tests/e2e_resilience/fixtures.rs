@@ -191,7 +191,6 @@ executors:
     args:
       - -c
       - |
-        umask 077
         progress=""
         while IFS= read -r line; do
           case "$line" in
@@ -250,7 +249,6 @@ executors:
     args:
       - -c
       - |
-        umask 077
         echo launch >> LAUNCH_COUNTER
         result=""
         while IFS= read -r line; do

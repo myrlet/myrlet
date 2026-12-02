@@ -103,14 +103,6 @@ async fn start_worker(
     (worker, shutdown)
 }
 
-async fn stop_worker(
-    worker: tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
-    shutdown: watch::Sender<bool>,
-) {
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
-}
-
 /// Read the next Result report, ignoring unrelated writes.
 async fn next_result(hub: &mut support::StubHub) -> Report {
     loop {
@@ -153,7 +145,7 @@ async fn an_intent_persisted_before_send_is_replayed_after_a_crash() {
         .await,
         "a confirmed receipt records the digest and clears the intent"
     );
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -190,7 +182,7 @@ async fn an_intent_lost_in_transit_is_retried_unchanged() {
         .await,
         "the retried intent converges"
     );
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -226,7 +218,7 @@ async fn a_hub_committed_but_locally_unacknowledged_result_replays_the_same_inte
         .await,
         "the stale hash converges to the Hub's intended value without divergence"
     );
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -248,7 +240,7 @@ async fn a_locally_acknowledged_result_sends_nothing_after_restart() {
         quiet.is_err(),
         "an already acknowledged Result with no pending intent is not rewritten: {quiet:?}"
     );
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -284,7 +276,7 @@ async fn a_clear_intent_replays_and_keeps_the_hub_copy_cleared() {
         .await,
         "the cleared state converges and the intent is gone"
     );
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -329,5 +321,5 @@ async fn newer_local_content_supersedes_a_stale_pending_intent() {
         .await,
         "the newer content converges"
     );
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }

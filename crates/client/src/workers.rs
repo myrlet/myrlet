@@ -1,9 +1,9 @@
 //! Worker enrollment and fleet administration over any [`Transport`].
 
 use myrlet_protocol::{
-    CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse, RotateWorkerCredentialResponse,
-    SecurityTrustSettings, UpdateSecurityTrustRequest, WorkerDetailView, WorkerId,
-    WorkerListResponse, WorkerUpdateRequest, WorkerUpdateResponse,
+    CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse, SecurityTrustSettings,
+    UpdateSecurityTrustRequest, WorkerCredentials, WorkerDetailView, WorkerId, WorkerListResponse,
+    WorkerUpdateRequest, WorkerUpdateResponse,
 };
 
 use crate::error::ClientError;
@@ -54,10 +54,7 @@ impl<T: Transport> Client<T> {
     }
 
     /// Rotate a Worker credential, fencing its WSS session (`POST /v1/workers/{id}/rotate`).
-    pub async fn rotate_worker(
-        &self,
-        id: &WorkerId,
-    ) -> Result<RotateWorkerCredentialResponse, ClientError> {
+    pub async fn rotate_worker(&self, id: &WorkerId) -> Result<WorkerCredentials, ClientError> {
         ensure_path_segment(id.as_str())?;
         let body = self
             .exchange(

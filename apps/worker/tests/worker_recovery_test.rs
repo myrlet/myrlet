@@ -119,8 +119,7 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
     let runs = std::fs::read_to_string(&counter).unwrap_or_default();
     assert_eq!(runs.lines().count(), 1, "no duplicate execution: {runs:?}");
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A Progress write rejected with `409 StaleWrite` makes the Worker reconnect and retry with
@@ -136,7 +135,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
         .join("task_stale")
         .join("progress.json");
     let script = format!(
-        "mkdir -p {}; umask 077; printf '{{\"progress\":[{{\"index\":1,\"title\":\"first\",\"status\":\"running\"}}]}}' > {}; sleep 30",
+        "mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"first\",\"status\":\"running\"}}]}}' > {}; sleep 30",
         progress.parent().unwrap().display(),
         progress.display()
     );
@@ -192,8 +191,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
         "the Progress retried under the fresh token: {progress_report:?}"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -247,15 +245,7 @@ async fn an_ambiguous_timed_out_result_write_retries_with_a_new_stamp() {
         "the ambiguous write is retried with the current content: {retry:?}"
     );
 
-    shutdown.send(true).unwrap();
-    let mut worker = worker;
-    if tokio::time::timeout(Duration::from_secs(1), &mut worker)
-        .await
-        .is_err()
-    {
-        worker.abort();
-        let _ = worker.await;
-    }
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A restart must not reuse Activity sequence numbers, lose an in-flight tool pairing, or
@@ -374,8 +364,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             break;
         }
     }
-    shutdown.send(true).expect("shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 
     // The start of `t1` was accepted at seq 2 before the restart, so its completion must
     // update that same row (`Running` → `Completed`) rather than take a new sequence.
@@ -458,6 +447,134 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
         "the unprovable Slot stays occupied"
     );
 
-    shutdown.send(true).expect("shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// Observe whether the Worker posted Finish and/or Activity within `bound`.
+async fn saw_finish_and_activity_within(
+    hub: &mut support::StubHub,
+    bound: Duration,
+) -> (bool, bool) {
+    let deadline = std::time::Instant::now() + bound;
+    let (mut finished, mut activity) = (false, false);
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return (finished, activity);
+        }
+        match tokio::time::timeout(left, hub.next_report()).await {
+            Ok(Report::Finish { .. }) => finished = true,
+            Ok(Report::Activity { .. }) => activity = true,
+            Ok(_) => {}
+            Err(_) => return (finished, activity),
+        }
+    }
+}
+
+/// After a restart, a record whose Adapter could not start the Harness still converges
+/// through Finish, but recovery must not invent Activity `seq 0` for a prompt no Harness
+/// received.
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
+    let task_dir = home.worker_tasks_dir().join("task_failed_submit");
+    ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+    ensure_private_dir(&task_dir).expect("task dir");
+    std::fs::write(task_dir.join("events.jsonl"), "").expect("events file");
+
+    let mut record = LocalTaskRecord::new(
+        TaskId::new("task_failed_submit"),
+        SlotId::new("slot-1"),
+        myrlet_protocol::inventory::ExecutorKind::Claude,
+        task_dir,
+    );
+    record.startup_prompt = "prompt no Harness ever received".to_owned();
+    // Exactly the state `record_start_failure` persists: registration stands, the start
+    // failure is only a local observation, and no execution identity exists.
+    record.submit_error = Some("spawn failed".to_owned());
+    record.finish_pending = true;
+    record.group_observed_gone = true;
+    TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .register_if_absent(record)
+        .expect("seed record");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    let (finished, activity) =
+        saw_finish_and_activity_within(&mut hub, Duration::from_secs(2)).await;
+    assert!(
+        finished,
+        "a failed submit still converges through the ordinary Finish path"
+    );
+    assert!(
+        !activity,
+        "no Harness received the prompt, so no Activity is uploaded"
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// A record that crashed between registration and the durable `executionRef` cannot prove
+/// the Harness started, so recovery keeps the Slot occupied and uploads no Activity.
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
+    let task_dir = home.worker_tasks_dir().join("task_unproven_activity");
+    ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+    ensure_private_dir(&task_dir).expect("task dir");
+    std::fs::write(task_dir.join("events.jsonl"), "").expect("events file");
+
+    let mut record = LocalTaskRecord::new(
+        TaskId::new("task_unproven_activity"),
+        SlotId::new("slot-1"),
+        myrlet_protocol::inventory::ExecutorKind::Claude,
+        task_dir,
+    );
+    record.startup_prompt = "prompt whose delivery cannot be proven".to_owned();
+    TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .register_if_absent(record)
+        .expect("seed record");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let probe = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+
+    let (finished, activity) =
+        saw_finish_and_activity_within(&mut hub, Duration::from_secs(2)).await;
+    assert!(
+        !finished,
+        "an execution without a provable identity is never reported as finished"
+    );
+    assert!(
+        !activity,
+        "an unproven execution uploads no Activity timeline"
+    );
+    assert_eq!(
+        probe.occupied_slots(),
+        vec![SlotId::new("slot-1")],
+        "the unprovable Slot stays occupied"
+    );
+
+    support::stop_worker(worker, shutdown).await;
 }

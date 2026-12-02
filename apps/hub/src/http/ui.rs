@@ -27,7 +27,11 @@ pub async fn serve_ui(State(state): State<HubState>, method: Method, uri: Uri) -
         return not_found();
     }
     if method != Method::GET && method != Method::HEAD {
-        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+        return (
+            [(header::ALLOW, "GET, HEAD")],
+            ApiError::method_not_allowed(),
+        )
+            .into_response();
     }
     match resolve_asset(web_assets::ASSETS, path) {
         Some((_, content_type, bytes)) => asset_response(method, path, content_type, bytes),

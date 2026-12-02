@@ -83,8 +83,48 @@ async fn a_scheduling_change_reconnects_with_the_new_inventory() {
     };
     assert_eq!(hello["payload"]["inventory"]["slots"], 2);
 
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scheduling_change_between_hello_and_welcome_reconnects_with_the_new_inventory() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
+    let config = WorkerConfig::load(&home.worker_config()).unwrap();
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
+    let observer = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    let hello = hub.next_frame().await;
+    assert_eq!(hello["kind"], "worker.hello");
+    assert_eq!(hello["payload"]["inventory"]["slots"], 1);
+
+    // The timeout and Slot count change in one reload. Observe that reload before welcome.
+    let yaml = support::process_yaml(&hub.url, 2, &["sleep 5"]);
+    write_config(&home, &format!("{yaml}shutdownTimeoutMs: 1234\n"));
+    assert!(
+        eventually(
+            || observer.shutdown_timeout_ms() == 1234,
+            Duration::from_secs(5)
+        )
+        .await
+    );
+
+    hub.send_frame(support::welcome_frame());
+    hub.expect_authorized().await;
+    let hello = next_frame_of(&mut hub, "worker.hello").await;
+    assert_eq!(hello["payload"]["inventory"]["slots"], 2);
+
     shutdown.send(true).unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("worker stopped")
+        .expect("worker joined")
+        .expect("clean shutdown");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -125,8 +165,7 @@ async fn a_local_only_change_keeps_the_live_connection() {
         "the live connection still claims after a local-only change: {claim:?}"
     );
 
-    shutdown.send(true).unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -152,8 +191,7 @@ async fn an_invalid_worker_yaml_edit_keeps_the_last_valid_configuration() {
         "the previous valid configuration still claims: {claim:?}"
     );
 
-    shutdown.send(true).unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -206,8 +244,7 @@ async fn a_committed_task_keeps_its_adapter_across_a_config_reload() {
         "the pinned adapter cancelled the running process: {cancelled}"
     );
 
-    shutdown.send(true).unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -255,8 +292,7 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
         "a delayed claim must not be re-dispatched through the reloaded adapter"
     );
 
-    shutdown.send(true).unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// The claim was selected while `process` was the default Executor. The Hub commits it as
@@ -328,6 +364,5 @@ async fn a_claim_selected_before_a_default_reorder_admits_the_snapshotted_adapte
         .expect("registered Task");
     assert_eq!(record.executor_kind, ExecutorKind::Codex);
 
-    shutdown.send(true).unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }

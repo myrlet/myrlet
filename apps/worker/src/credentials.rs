@@ -5,7 +5,7 @@ use std::path::Path;
 
 use myrlet_protocol::paths::{write_private_file_atomic, PathError};
 use myrlet_protocol::{load_worker_credentials, CredentialsError as LoadError};
-use myrlet_protocol::{ErrorResponse, PairWorkerRequest, PairWorkerResponse, WorkerId};
+use myrlet_protocol::{ErrorResponse, PairWorkerRequest, WorkerId};
 
 pub use myrlet_protocol::WorkerCredentials;
 
@@ -87,13 +87,8 @@ pub async fn pair_with_hub(
             message,
         });
     }
-    let paired: PairWorkerResponse =
+    let credentials: WorkerCredentials =
         serde_json::from_slice(&bytes).map_err(CredentialsError::PairResponse)?;
-    let credentials = WorkerCredentials {
-        hub_id: paired.hub_id,
-        worker_id: paired.worker_id,
-        credential: paired.credential,
-    };
     if !credentials.is_complete() {
         return Err(LoadError::Incomplete(credentials_path.to_path_buf()).into());
     }

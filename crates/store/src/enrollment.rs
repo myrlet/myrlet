@@ -5,8 +5,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use subtle::ConstantTimeEq;
 
 use myrlet_protocol::{
-    CreateEnrollmentCodeResponse, HubEventEnvelope, PairWorkerRequest, PairWorkerResponse,
-    PermissionTier, WorkerApprovalStatus, WorkerId,
+    CreateEnrollmentCodeResponse, HubEventEnvelope, PairWorkerRequest, PermissionTier,
+    WorkerApprovalStatus, WorkerCredentials, WorkerId,
 };
 
 use crate::error::StoreError;
@@ -77,7 +77,7 @@ pub fn redeem_pairing_code(
     hub_id: &str,
     request: &PairWorkerRequest,
     now_ms: i64,
-) -> Result<(PairWorkerResponse, HubEventEnvelope), StoreError> {
+) -> Result<(WorkerCredentials, HubEventEnvelope), StoreError> {
     let code_sha256 = sha256_hex(request.enrollment_code.as_bytes());
     let tx = conn.transaction()?;
     let matched = {
@@ -168,7 +168,7 @@ pub fn redeem_pairing_code(
     )?;
     tx.commit()?;
     Ok((
-        PairWorkerResponse {
+        WorkerCredentials {
             hub_id: hub_id.to_string(),
             worker_id,
             credential,
