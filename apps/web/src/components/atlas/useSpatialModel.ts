@@ -8,9 +8,15 @@
 import { useMemo } from "react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { buildSpatialLayout, computeSpatialEdges } from "../spatialLayout";
+import {
+  GROUP_HEADER_HEIGHT,
+  GROUP_PADDING,
+  buildSpatialLayout,
+  computeSpatialEdges,
+} from "../spatialLayout";
 import type { SpatialLayout } from "../spatialLayout";
 import type { AtlasEdge, AtlasPosition } from "../workAtlasLayout";
+import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
 import { atlasBounds } from "./atlasViewport";
 import type { AtlasOffsets } from "./atlasOffsets";
 import type { AtlasFramingBounds } from "../workAtlasLayout";
@@ -51,11 +57,32 @@ export function useSpatialModel(
     return map;
   }, [spatial, offsets]);
 
+  const spatialWithMovedGroups = useMemo(() => {
+    const groups = spatial.groups.map((group) => {
+      const placed = group.tasks
+        .map((task) => positions.get(task.id))
+        .filter((position): position is AtlasPosition => position !== undefined);
+      if (placed.length === 0) return group;
+      const minX = Math.min(...placed.map((position) => position.x));
+      const minY = Math.min(...placed.map((position) => position.y));
+      const maxX = Math.max(...placed.map((position) => position.x + NODE_WIDTH));
+      const maxY = Math.max(...placed.map((position) => position.y + NODE_HEIGHT));
+      return {
+        ...group,
+        x: minX - GROUP_PADDING,
+        y: minY - GROUP_HEADER_HEIGHT - GROUP_PADDING / 2,
+        width: maxX - minX + GROUP_PADDING * 2,
+        height: maxY - minY + GROUP_HEADER_HEIGHT + GROUP_PADDING * 1.5,
+      };
+    });
+    return { ...spatial, groups };
+  }, [positions, spatial]);
+
   const bounds = useMemo(() => atlasBounds(positions), [positions]);
   const edges = useMemo(
     () => computeSpatialEdges(spatial.nodes.map((node) => node.task), positions),
     [positions, spatial],
   );
 
-  return { spatial, positions, edges, workerById, bounds };
+  return { spatial: spatialWithMovedGroups, positions, edges, workerById, bounds };
 }

@@ -92,6 +92,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [reportView, setReportView] = useState<TaskReportView | null>(null);
+  const [pendingReportTaskId, setPendingReportTaskId] = useState<string | null>(null);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const atlasRef = useRef<TaskGraphControls | null>(null);
@@ -281,17 +282,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         focusWorkerId,
         mode,
       });
-      if (hub.selectedTaskId !== null && taskId !== hub.selectedTaskId) {
-        setTaskReturn({
-          taskId: hub.selectedTaskId,
-          category: currentCategory,
-          perspective,
-          statuses,
-          query,
-          focusWorkerId,
-          mode,
-        });
-      }
       const category = effectiveCategoryByTaskId.get(taskId);
       setStatuses(new Set());
       setPerspective("all");
@@ -322,7 +312,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     if (paletteReturn === null) return;
     const source = paletteReturn;
     setPaletteReturn(null);
-    setTaskReturn(null);
     setCategory(source.category ?? ALL_TASKS);
     setPerspective(source.perspective);
     setStatuses(new Set(source.statuses));
@@ -588,6 +577,29 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         : visibleTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
     [focusWorkerId, visibleTasks],
   );
+  useEffect(() => {
+    if (
+      pendingReportTaskId === null ||
+      hub.selectedTaskId !== pendingReportTaskId ||
+      hub.selectedTask === null
+    ) {
+      return;
+    }
+    const markdown =
+      hub.selectedTask.resultMarkdown ?? hub.selectedTask.harnessSummary;
+    if (markdown === null || markdown.trim() === "") {
+      setPendingReportTaskId(null);
+      return;
+    }
+    setReportView({
+      taskId: hub.selectedTask.id,
+      title: hub.selectedTask.task.title,
+      markdown,
+      recordedAtMs: hub.selectedTask.resultRecordedAtMs,
+      scrollTop: 0,
+    });
+    setPendingReportTaskId(null);
+  }, [hub.selectedTask, hub.selectedTaskId, pendingReportTaskId]);
   /* The canvas owns isolation; the island mirrors its on/off state. */
   const [canvasIsolated, setCanvasIsolated] = useState(false);
 
@@ -835,7 +847,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                 onCopyText={copyText}
                 tasks={displayedTasks}
                 onSelectTask={(taskId) => {
-                  closeReport();
+                  setReportView(null);
+                  setPendingReportTaskId(taskId);
                   selectTaskFromList(taskId);
                 }}
               />

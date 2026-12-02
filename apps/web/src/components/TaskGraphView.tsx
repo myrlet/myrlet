@@ -253,6 +253,13 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   );
 
   const relationFocusTaskRef = useRef<string | null>(null);
+  const focusRelationsRef = useRef(focusRelations);
+  const inspectorWasOpenRef = useRef(false);
+
+  useEffect(() => {
+    focusRelationsRef.current = focusRelations;
+  }, [focusRelations]);
+
   /* Framing is a request, not a mode: any camera gesture or selection change
      retires it, so a later stage resize cannot pull the view back. */
   useEffect(() => {
@@ -273,16 +280,24 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     relationFocusTaskRef.current = null;
   }, [selectedTaskId]);
 
-  const inspectorWasOpenRef = useRef(false);
   useEffect(() => {
     if (inspectorOpen && !inspectorWasOpenRef.current && selectedTaskId !== null) {
-      const frame = window.requestAnimationFrame(() => focusRelations(selectedTaskId));
+      const frame = window.requestAnimationFrame(() =>
+        focusRelationsRef.current(selectedTaskId),
+      );
       inspectorWasOpenRef.current = inspectorOpen;
       return () => window.cancelAnimationFrame(frame);
     }
     inspectorWasOpenRef.current = inspectorOpen;
     return;
-  }, [focusRelations, inspectorOpen, selectedTaskId]);
+  }, [inspectorOpen, selectedTaskId]);
+
+  useEffect(() => {
+    if (!inspectorOpen || relationFocusTaskRef.current === null) return;
+    const taskId = relationFocusTaskRef.current;
+    const frame = window.requestAnimationFrame(() => focusRelationsRef.current(taskId));
+    return () => window.cancelAnimationFrame(frame);
+  }, [inspectorOpen, viewport.height, viewport.width]);
 
   useEffect(() => {
     if (!inspectorOpen) return;
@@ -291,14 +306,14 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       const taskId = relationFocusTaskRef.current;
       if (taskId === null) return;
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => focusRelations(taskId), 80);
+      timer = window.setTimeout(() => focusRelationsRef.current(taskId), 80);
     };
     window.addEventListener("resize", onResize);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("resize", onResize);
     };
-  }, [focusRelations, inspectorOpen]);
+  }, [inspectorOpen]);
 
   const flyToTask = useCallback(
     (taskId: string) => {

@@ -7,7 +7,7 @@
  * wrapper, so it can never swallow the panel's own close control.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, RefObject } from "react";
 
 import type { HubClient } from "../api/client";
@@ -91,9 +91,14 @@ export function InspectorSlot({
 }: InspectorSlotProps) {
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const [wideActivitySeq, setWideActivitySeq] = useState<number | null>(null);
+  const readingScrollRef = useRef<Record<DetailTab, number>>({
+    overview: 0,
+    activity: 0,
+  });
   useEffect(() => {
     setActiveTab("overview");
     setWideActivitySeq(null);
+    readingScrollRef.current = { overview: 0, activity: 0 };
   }, [selectedTaskId]);
 
   useEffect(() => {
@@ -159,6 +164,10 @@ export function InspectorSlot({
             onToggleExpanded={inspector.collapse}
             activeTab={activeTab}
             onTabChange={setActiveTab}
+            restoreScrollTop={readingScrollRef.current[activeTab]}
+            onScrollPositionChange={(tab, top) => {
+              readingScrollRef.current[tab] = top;
+            }}
             wideActivitySeq={wideActivitySeq}
             onOpenWideActivity={(seq) => {
               setActiveTab("activity");
@@ -232,6 +241,10 @@ export function InspectorSlot({
             onToggleExpanded={inspector.expand}
             activeTab={activeTab}
             onTabChange={setActiveTab}
+            restoreScrollTop={readingScrollRef.current[activeTab]}
+            onScrollPositionChange={(tab, top) => {
+              readingScrollRef.current[tab] = top;
+            }}
             wideActivitySeq={wideActivitySeq}
             onOpenWideActivity={(seq) => {
               setActiveTab("activity");

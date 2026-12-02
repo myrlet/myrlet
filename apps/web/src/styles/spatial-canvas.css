@@ -562,6 +562,7 @@
   border-radius: 12px;
   background: color-mix(in srgb, var(--bg-surface) 70%, transparent);
   pointer-events: auto;
+  cursor: default;
 }
 
 .atlas-group-toggle {

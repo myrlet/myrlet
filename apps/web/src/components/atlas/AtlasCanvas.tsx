@@ -7,6 +7,7 @@
  * by the concern it belongs to.
  */
 
+import { useMemo } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 
 import { AtlasCardLayer } from "./AtlasCardLayer";
@@ -76,8 +77,12 @@ export function AtlasCanvas({
 }: AtlasCanvasProps) {
   const { view, panning } = frame;
   const { layout, positions, edges, workerById, taskContextById, density, filteredOutIds } = model;
-  const taskTitles = new Map(
-    layout.nodes.map((node) => [node.task.id, node.task.title || node.task.id] as const),
+  const taskTitles = useMemo(
+    () =>
+      new Map(
+        layout.nodes.map((node) => [node.task.id, node.task.title || node.task.id] as const),
+      ),
+    [layout.nodes],
   );
   return (
     <section
