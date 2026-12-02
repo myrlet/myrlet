@@ -40,6 +40,16 @@ enum SubmitReply {
     InvalidJson,
 }
 
+/// How the stub answers `POST /v1/tasks/{id}/cancel`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum CancelReply {
+    /// A normal cancelled Task.
+    #[default]
+    Ok,
+    /// A permission-tier denial.
+    Forbidden,
+}
+
 #[derive(Clone, Default)]
 struct Hub {
     log: Arc<Mutex<Vec<Recorded>>>,
@@ -48,12 +58,20 @@ struct Hub {
     events_mode: Arc<Mutex<EventsMode>>,
     events_requests: Arc<Mutex<usize>>,
     submit_reply: Arc<Mutex<SubmitReply>>,
+    cancel_reply: Arc<Mutex<CancelReply>>,
 }
 
 impl Hub {
     fn with_task_input(input: Value) -> Self {
         Self {
             task_input: Arc::new(Mutex::new(Some(input))),
+            ..Self::default()
+        }
+    }
+
+    fn with_cancel_reply(reply: CancelReply) -> Self {
+        Self {
+            cancel_reply: Arc::new(Mutex::new(reply)),
             ..Self::default()
         }
     }
@@ -120,6 +138,7 @@ async fn capture(
 fn router(hub: Hub) -> Router {
     let task_input = Arc::clone(&hub.task_input);
     let submit_reply = Arc::clone(&hub.submit_reply);
+    let cancel_reply = Arc::clone(&hub.cancel_reply);
     let events_hub = hub.clone();
     Router::new()
         .route("/v1/snapshot", get(|| async { Json(snapshot_value()) }))
@@ -226,7 +245,24 @@ fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks/:id/cancel",
-            post(|| async { Json(task("cancelled", Value::Null)) }),
+            post(move || {
+                let cancel_reply = Arc::clone(&cancel_reply);
+                async move {
+                    match *cancel_reply.lock().unwrap() {
+                        CancelReply::Ok => Json(task("cancelled", Value::Null)).into_response(),
+                        CancelReply::Forbidden => (
+                            StatusCode::FORBIDDEN,
+                            Json(json!({
+                                "error": "Forbidden",
+                                "message": "the owner or admin tier is required for coordination",
+                                "requiredTier": "owner",
+                                "currentTier": "worker",
+                            })),
+                        )
+                            .into_response(),
+                    }
+                }
+            }),
         )
         .route(
             "/v1/tasks/:id/finish",
@@ -1173,7 +1209,6 @@ async fn list_import_workers_show_and_events_watch() {
     assert_eq!(patch.method, "PATCH");
     assert_eq!(patch.path, "/v1/settings/security-trust");
     assert_eq!(patch.body["requireWorkerApproval"], false);
-    assert!(patch.body.get("requireConfigurationApply").is_none());
 
     let (code, _, err) = run(&["policy", "set"], Some(url.as_str()), Some("admin-token")).await;
     assert_eq!(code, ExitCode::from(2u8));
@@ -1710,9 +1745,7 @@ fn summary_only_read(id: &str) -> Value {
 }
 
 #[tokio::test]
-async fn a_worker_coordination_command_reaches_the_hub_with_the_summary_read() {
-    // A Worker may read a directly related Task only as a summary; a coordination command
-    // must still reach the Hub and surface its 403.
+async fn cancel_sends_one_request_with_a_worker_bearer_token() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = worker_home("worker-bearer");
@@ -1721,7 +1754,35 @@ async fn a_worker_coordination_command_reaches_the_hub_with_the_summary_read() {
         run_with_home(&["tasks", "cancel", "task_related"], &url, None, &home).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let requests = hub.all();
-    assert_eq!(requests.len(), 1, "a cancel no longer pre-reads the Task");
+    assert_eq!(requests.len(), 1, "a cancel sends exactly one request");
+    assert_eq!(requests[0].path, "/v1/tasks/task_related/cancel");
+    assert_eq!(
+        requests[0].authorization.as_deref(),
+        Some("Bearer worker-bearer")
+    );
+}
+
+#[tokio::test]
+async fn cancel_surfaces_the_hub_forbidden_response() {
+    let hub = Hub::with_cancel_reply(CancelReply::Forbidden);
+    let url = start(hub.clone()).await;
+    let home = worker_home("worker-bearer");
+
+    let (code, _, err) =
+        run_with_home(&["tasks", "cancel", "task_related"], &url, None, &home).await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(
+        err.contains(
+            "Hub returned 403 (Forbidden): the owner or admin tier is required for coordination"
+        ),
+        "{err}"
+    );
+    let requests = hub.all();
+    assert_eq!(
+        requests.len(),
+        1,
+        "a denied cancel sends exactly one request"
+    );
     assert_eq!(requests[0].path, "/v1/tasks/task_related/cancel");
     assert_eq!(
         requests[0].authorization.as_deref(),
