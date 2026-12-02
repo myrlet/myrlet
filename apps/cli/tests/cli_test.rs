@@ -567,6 +567,64 @@ async fn json_flag_anywhere_and_usage_errors() {
     assert!(err.contains("MYRLET_HOME"), "{err}");
 }
 
+/// Global flags are recognized only where a flag name is expected, so a flag value that
+/// looks global stays a value and never changes the command that runs.
+#[tokio::test]
+async fn global_flags_parse_only_in_flag_position() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    // `--reason` owns the next token, even when it looks like the global help flag.
+    let (out, _) = ok(&["tasks", "cancel", "task_01", "--reason", "--help"], &url).await;
+    assert!(out.starts_with("Task: task_01"), "{out}");
+    assert!(!out.contains("USAGE:"), "{out}");
+    let requests = hub.all();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/v1/tasks/task_01/cancel");
+    assert_eq!(requests[0].body["reason"], "--help");
+
+    // The same holds for a value that looks like `--json`: the output stays human-readable.
+    let (out, _) = ok(&["tasks", "cancel", "task_01", "--reason", "--json"], &url).await;
+    assert!(out.starts_with("Task: task_01"), "{out}");
+    assert!(serde_json::from_str::<Value>(&out).is_err(), "{out}");
+    let requests = hub.all();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].body["reason"], "--json");
+
+    // In flag position the globals still work before the group and before the subcommand.
+    for args in [
+        vec!["tasks", "--json", "list"],
+        vec!["tasks", "list", "--json"],
+    ] {
+        let (out, _) = ok(&args, &url).await;
+        let list: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(list["tasks"][0]["id"], "task_01", "{args:?}");
+    }
+    assert_eq!(hub.all().len(), 4, "global flags never reach the Hub");
+
+    // Help in flag position still prints the reference, even without a command's arguments.
+    for args in [
+        vec!["--help"],
+        vec!["-h"],
+        vec!["tasks", "--help"],
+        vec!["tasks", "show", "--help"],
+        vec!["tasks", "show", "task_01", "--help"],
+    ] {
+        let (out, _) = ok(&args, &url).await;
+        assert!(out.contains("USAGE:"), "{args:?}: {out}");
+    }
+    assert_eq!(hub.all().len(), 4, "help never reaches the Hub");
+
+    // An unknown flag name is still a usage error, never a value.
+    let (code, _, err) = ok_err(&["tasks", "list", "--nope"], &url).await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("--nope requires a value"), "{err}");
+    let (code, _, err) = ok_err(&["tasks", "list", "--nope", "value"], &url).await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("unexpected argument \"--nope\""), "{err}");
+    assert_eq!(hub.all().len(), 4, "unknown flags never reach the Hub");
+}
+
 #[tokio::test]
 async fn submit_show_and_update() {
     let hub = Hub::default();

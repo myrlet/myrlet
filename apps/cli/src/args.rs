@@ -24,7 +24,6 @@ pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 
 /// Flags that take no value. Routing "clear" flags belong to `tasks update`.
 const BOOLEAN_FLAGS: &[&str] = &[
-    "--json",
     "--clear-capabilities",
     "--clear-preferred-worker",
     "--clear-preferred-role",
@@ -195,42 +194,62 @@ fn usage(message: impl Into<String>) -> CliError {
 
 /// Parse the arguments after the executable name.
 pub fn parse_args(args: &[String]) -> Result<ParsedCli, CliError> {
-    let mut json = false;
-    let mut tokens = Vec::with_capacity(args.len());
-    for arg in args {
-        match arg.as_str() {
-            "--json" => json = true,
-            "--help" | "-h" => {
-                return Ok(ParsedCli {
-                    json,
-                    command: Command::Help,
-                })
-            }
-            _ => tokens.push(arg.clone()),
-        }
-    }
-    let mut scanner = Scanner {
-        tokens,
-        position: 0,
+    let mut scanner = Scanner::new(args);
+    let command = match parse_command(&mut scanner) {
+        Ok(command) => command,
+        // A `--help` in a command's flag position wins over that command's own
+        // diagnostics, so `tasks show --help` still prints the reference.
+        Err(_) if scanner.help => Command::Help,
+        Err(error) => return Err(error),
     };
     Ok(ParsedCli {
-        json,
-        command: parse_command(&mut scanner)?,
+        json: scanner.json,
+        command: if scanner.help { Command::Help } else { command },
     })
 }
 
 struct Scanner {
     tokens: Vec<String>,
     position: usize,
+    /// The global `--json` output flag, set wherever a flag name is expected.
+    json: bool,
+    /// The global `--help`/`-h` flag, set wherever a flag name is expected.
+    help: bool,
 }
 
 impl Scanner {
+    fn new(args: &[String]) -> Self {
+        Self {
+            tokens: args.to_vec(),
+            position: 0,
+            json: false,
+            help: false,
+        }
+    }
+
     fn take_token(&mut self) -> Option<String> {
         let token = self.tokens.get(self.position).cloned();
         if token.is_some() {
             self.position += 1;
         }
         token
+    }
+
+    /// Consume the global flags where the grammar expects a flag or command name.
+    ///
+    /// Values are always taken by `take_token`, so a token that merely looks global --
+    /// the `--help` value of `--reason`, for example -- is never consumed here. Reports
+    /// whether help was requested.
+    fn leading_globals(&mut self) -> bool {
+        while let Some(token) = self.tokens.get(self.position) {
+            match token.as_str() {
+                "--json" => self.json = true,
+                "--help" | "-h" => self.help = true,
+                _ => break,
+            }
+            self.position += 1;
+        }
+        self.help
     }
 
     fn value(&mut self, flag: &str) -> Result<String, CliError> {
@@ -250,16 +269,24 @@ impl RawArgs {
     fn parse(scanner: &mut Scanner) -> Result<Self, CliError> {
         let mut raw = Self::default();
         while let Some(token) = scanner.take_token() {
-            if let Some(name) = token.strip_prefix("--") {
-                let flag = format!("--{name}");
-                if BOOLEAN_FLAGS.contains(&flag.as_str()) {
-                    raw.bools.insert(flag);
-                } else {
-                    let value = scanner.value(&flag)?;
-                    raw.values.entry(flag).or_default().push(value);
+            match token.as_str() {
+                // Global flags are recognized here because this loop only sees tokens in
+                // flag or positional position; a flag's value never reaches it.
+                "--json" => scanner.json = true,
+                "--help" | "-h" => scanner.help = true,
+                _ => {
+                    if let Some(name) = token.strip_prefix("--") {
+                        let flag = format!("--{name}");
+                        if BOOLEAN_FLAGS.contains(&flag.as_str()) {
+                            raw.bools.insert(flag);
+                        } else {
+                            let value = scanner.value(&flag)?;
+                            raw.values.entry(flag).or_default().push(value);
+                        }
+                    } else {
+                        raw.positionals.push(token);
+                    }
                 }
-            } else {
-                raw.positionals.push(token);
             }
         }
         Ok(raw)
@@ -338,21 +365,37 @@ impl RawArgs {
 }
 
 fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
+    // Global flags are only recognized where a flag name is expected, never in a
+    // position occupied by a value.
+    if scanner.leading_globals() {
+        return Ok(Command::Help);
+    }
     match scanner.take_token().as_deref() {
-        Some("tasks") => tasks::parse(scanner),
-        Some("workers") => workers::parse(scanner),
-        Some("workspaces") => setup::parse_workspaces(scanner),
-        Some("capabilities") => setup::parse_capabilities(scanner),
-        Some("stats") => setup::parse_stats(scanner),
-        Some("policy") => setup::parse_policy(scanner),
-        Some("events") => setup::parse_events(scanner),
-        Some("context") => local::parse_context(scanner),
-        Some("result") => local::parse_result(scanner),
-        Some("progress") => local::parse_progress(scanner),
-        Some("done") => local::parse_done(scanner),
+        Some("tasks") => parse_group(scanner, tasks::parse),
+        Some("workers") => parse_group(scanner, workers::parse),
+        Some("workspaces") => parse_group(scanner, setup::parse_workspaces),
+        Some("capabilities") => parse_group(scanner, setup::parse_capabilities),
+        Some("stats") => parse_group(scanner, setup::parse_stats),
+        Some("policy") => parse_group(scanner, setup::parse_policy),
+        Some("events") => parse_group(scanner, setup::parse_events),
+        Some("context") => parse_group(scanner, local::parse_context),
+        Some("result") => parse_group(scanner, local::parse_result),
+        Some("progress") => parse_group(scanner, local::parse_progress),
+        Some("done") => parse_group(scanner, local::parse_done),
         Some(other) => Err(CliError::Usage(format!("unknown command {other:?}"))),
         None => Err(CliError::Usage("missing command".to_string())),
     }
+}
+
+/// Dispatch one command group after consuming global flags in front of its subcommand.
+fn parse_group(
+    scanner: &mut Scanner,
+    parse: fn(&mut Scanner) -> Result<Command, CliError>,
+) -> Result<Command, CliError> {
+    if scanner.leading_globals() {
+        return Ok(Command::Help);
+    }
+    parse(scanner)
 }
 
 /// Parse an Executor kind for `--preferred-executor-kind`.
