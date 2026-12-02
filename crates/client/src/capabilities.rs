@@ -1,4 +1,4 @@
-//! Hub capability list over any [`Transport`] (`authorization.md#capability-list`).
+//! Hub capability list directly over the native client (`authorization.md#capability-list`).
 
 use myrlet_protocol::{
     is_capability_name, CapabilityListResponse, CreateCapabilityRequest, CreateCapabilityResponse,
@@ -7,10 +7,9 @@ use myrlet_protocol::{
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, invalid_segment, Client};
-use crate::transport::Transport;
 use crate::wire::encode_json;
 
-impl<T: Transport> Client<T> {
+impl Client {
     /// Read the Admin-managed capability list (`GET /v1/capabilities`).
     pub async fn list_capabilities(&self) -> Result<CapabilityListResponse, ClientError> {
         decode_direct(&self.get("/v1/capabilities").await?)
@@ -22,7 +21,7 @@ impl<T: Transport> Client<T> {
         request: &CreateCapabilityRequest,
     ) -> Result<CreateCapabilityResponse, ClientError> {
         let body = self
-            .post("/v1/capabilities", None, encode_json(request)?)
+            .post("/v1/capabilities", None, encode_json(request))
             .await?;
         decode_direct(&body)
     }

@@ -899,7 +899,6 @@ dependencies = [
 name = "myrlet-client"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "axum",
  "futures",
  "myrlet-protocol",

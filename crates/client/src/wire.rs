@@ -2,9 +2,10 @@
 
 use serde::Serialize;
 
-use crate::error::ClientError;
-
 /// Serialize a request DTO once into the exact bytes sent on the wire.
-pub fn encode_json<T: Serialize>(value: &T) -> Result<Vec<u8>, ClientError> {
-    serde_json::to_vec(value).map_err(|error| ClientError::Decode(error.to_string()))
+///
+/// These DTOs contain only strings, numbers, options, and maps, so serialization
+/// cannot fail; a failure here is a programming error rather than a Hub response.
+pub fn encode_json<T: Serialize>(value: &T) -> Vec<u8> {
+    serde_json::to_vec(value).expect("request DTOs always serialize")
 }

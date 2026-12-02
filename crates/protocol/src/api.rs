@@ -170,6 +170,16 @@ pub enum TaskTreeDirection {
     Descendants,
 }
 
+impl TaskTreeDirection {
+    /// Canonical wire token.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ancestors => "ancestors",
+            Self::Descendants => "descendants",
+        }
+    }
+}
+
 /// `GET /v1/tasks/{id}` response: the Task within the caller's visibility.
 ///
 /// Owner, Admin, and the claiming Worker receive the full `task`; a Worker reading a
@@ -406,6 +416,16 @@ mod tests {
         )
         .is_err());
         assert!(serde_json::from_str::<PendingTaskUpdate>(r#"{"clientRef":"no"}"#).is_err());
+    }
+
+    #[test]
+    fn task_tree_direction_uses_canonical_wire_tokens() {
+        assert_eq!(TaskTreeDirection::Ancestors.as_str(), "ancestors");
+        assert_eq!(TaskTreeDirection::Descendants.as_str(), "descendants");
+        assert_eq!(
+            serde_json::to_string(&TaskTreeDirection::Ancestors).unwrap(),
+            "\"ancestors\""
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@
 use std::fs;
 use std::io::{self, Write};
 
-use myrlet_client::{Client, ClientError, NativeTransport};
+use myrlet_client::{Client, ClientError};
 use myrlet_protocol::load_worker_credentials;
 
 use crate::args::Command;
@@ -18,9 +18,7 @@ mod watch;
 mod workers;
 mod workspaces;
 
-use local::{local_only, run_local};
-
-type NativeClient = Client<NativeTransport>;
+use local::run_local;
 
 /// Environment access shared by every command.
 pub struct Env<'a> {
@@ -36,51 +34,21 @@ pub async fn execute<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    if local_only(&command).is_some() {
-        return run_local(env, command, json, stdout);
-    }
-    let client = authorize(env, &command)?;
     match command {
         Command::Help => Ok(()),
-        command @ (Command::TasksList { .. }
-        | Command::TasksShow { .. }
-        | Command::TasksTree { .. }
-        | Command::TasksActivity { .. }
-        | Command::TasksEligibility { .. }
-        | Command::TasksSubmit { .. }
-        | Command::TasksRetry { .. }
-        | Command::TasksImport { .. }
-        | Command::TasksUpdate { .. }
-        | Command::TasksCancel { .. }
-        | Command::TasksFinish { .. }
-        | Command::TasksTake { .. }) => tasks::execute(&client, command, json, stdout).await,
-        command @ (Command::WorkersList
-        | Command::WorkersShow { .. }
-        | Command::WorkersEnroll { .. }
-        | Command::WorkersRotate { .. }
-        | Command::WorkersRevoke { .. }
-        | Command::WorkersApprove { .. }
-        | Command::WorkersUpdate { .. }) => workers::execute(&client, command, json, stdout).await,
-        command @ (Command::PolicyShow
-        | Command::PolicySet { .. }
-        | Command::CapabilitiesList
-        | Command::CapabilitiesAdd { .. }
-        | Command::CapabilitiesRemove { .. }
-        | Command::Stats
-        | Command::EventsWatch { .. }) => setup::execute(&client, command, json, stdout).await,
-        command @ (Command::WorkspacesList
-        | Command::WorkspacesShow { .. }
-        | Command::WorkspacesAdd { .. }
-        | Command::WorkspacesUpdate { .. }
-        | Command::WorkspacesRemove { .. }) => {
-            workspaces::execute(&client, command, json, stdout).await
+        Command::Local(command) => run_local(env, command, json, stdout),
+        Command::Tasks(command) => {
+            let client = authorize(env, command.requires_admin(), command.label())?;
+            tasks::execute(&client, command, json, stdout).await
         }
-        Command::ContextShow { .. }
-        | Command::ProgressSync { .. }
-        | Command::Done { .. }
-        | Command::ResultCheck { .. }
-        | Command::ResultSync { .. }
-        | Command::ResultStatus { .. } => unreachable!("local commands are handled above"),
+        Command::Workers(command) => {
+            let client = authorize(env, command.requires_admin(), command.label())?;
+            workers::execute(&client, command, json, stdout).await
+        }
+        Command::Setup(command) => {
+            let client = authorize(env, command.requires_admin(), command.label())?;
+            setup::execute(&client, command, json, stdout).await
+        }
     }
 }
 
@@ -91,12 +59,11 @@ pub async fn execute<W: Write>(
 /// unless an Admin token is present, in which case the Admin credential is preferred and
 /// gains the full administration surface. The CLI never inspects or selects a permission
 /// tier; the Hub decides.
-fn authorize(env: &Env<'_>, command: &Command) -> Result<NativeClient, CliError> {
-    let bearer = if command.requires_admin() {
+fn authorize(env: &Env<'_>, requires_admin: bool, label: &str) -> Result<Client, CliError> {
+    let bearer = if requires_admin {
         env.admin_token.map(str::to_string).ok_or_else(|| {
             CliError::Usage(format!(
-                "{command_label} requires MYRLET_ADMIN_TOKEN (Admin credential)",
-                command_label = command.label()
+                "{label} requires MYRLET_ADMIN_TOKEN (Admin credential)"
             ))
         })?
     } else if let Some(token) = env.admin_token {
@@ -125,71 +92,6 @@ fn worker_credential(env: &Env<'_>) -> Result<String, CliError> {
 fn resolve_home(home: &str) -> Result<myrlet_protocol::MyrletHome, CliError> {
     myrlet_protocol::MyrletHome::resolve(Some(std::path::Path::new(home)))
         .map_err(|error| CliError::Runtime(error.to_string()))
-}
-
-impl Command {
-    /// Whether this command is Admin-only (Worker and system administration).
-    fn requires_admin(&self) -> bool {
-        matches!(
-            self,
-            Command::WorkersEnroll { .. }
-                | Command::WorkersRotate { .. }
-                | Command::WorkersRevoke { .. }
-                | Command::WorkersApprove { .. }
-                | Command::WorkersUpdate { .. }
-                | Command::CapabilitiesAdd { .. }
-                | Command::CapabilitiesRemove { .. }
-                | Command::WorkspacesAdd { .. }
-                | Command::WorkspacesUpdate { .. }
-                | Command::WorkspacesRemove { .. }
-                // Security & Trust policy writes are Admin system configuration.
-                | Command::PolicySet { .. }
-        )
-    }
-
-    /// Short command name used in credential error messages.
-    fn label(&self) -> &'static str {
-        match self {
-            Command::TasksList { .. } => "tasks list",
-            Command::TasksShow { .. } => "tasks show",
-            Command::TasksTree { .. } => "tasks tree",
-            Command::TasksActivity { .. } => "tasks activity",
-            Command::TasksEligibility { .. } => "tasks eligibility",
-            Command::TasksSubmit { .. } => "tasks submit",
-            Command::TasksRetry { .. } => "tasks retry",
-            Command::TasksImport { .. } => "tasks import",
-            Command::TasksUpdate { .. } => "tasks update",
-            Command::TasksCancel { .. } => "tasks cancel",
-            Command::TasksFinish { .. } => "tasks finish",
-            Command::TasksTake { .. } => "tasks take",
-            Command::WorkersList => "workers list",
-            Command::WorkersShow { .. } => "workers show",
-            Command::WorkersEnroll { .. } => "workers enroll",
-            Command::WorkersRotate { .. } => "workers rotate",
-            Command::WorkersRevoke { .. } => "workers revoke",
-            Command::WorkersApprove { .. } => "workers approve",
-            Command::WorkersUpdate { .. } => "workers update",
-            Command::CapabilitiesList => "capabilities list",
-            Command::WorkspacesList => "workspaces list",
-            Command::WorkspacesShow { .. } => "workspaces show",
-            Command::WorkspacesAdd { .. } => "workspaces add",
-            Command::WorkspacesUpdate { .. } => "workspaces update",
-            Command::WorkspacesRemove { .. } => "workspaces remove",
-            Command::Stats => "stats",
-            Command::CapabilitiesAdd { .. } => "capabilities add",
-            Command::CapabilitiesRemove { .. } => "capabilities remove",
-            Command::PolicyShow => "policy show",
-            Command::PolicySet { .. } => "policy set",
-            Command::EventsWatch { .. } => "events watch",
-            Command::ContextShow { .. } => "context show",
-            Command::ProgressSync { .. } => "progress sync",
-            Command::Done { .. } => "done",
-            Command::ResultCheck { .. } => "result check",
-            Command::ResultSync { .. } => "result sync",
-            Command::ResultStatus { .. } => "result status",
-            Command::Help => "help",
-        }
-    }
 }
 
 pub(super) fn new_key() -> String {
@@ -228,7 +130,22 @@ fn error_may_have_committed(error: &ClientError) -> bool {
     }
 }
 
-pub(super) fn render(result: io::Result<()>) -> Result<(), CliError> {
+/// Render either the serialized JSON value or the domain's human text.
+pub(super) fn render<W: Write, T: serde::Serialize>(
+    out: &mut W,
+    value: &T,
+    json: bool,
+    text: impl FnOnce(&mut W) -> io::Result<()>,
+) -> Result<(), CliError> {
+    let result = if json {
+        crate::output::to_json(out, value)
+    } else {
+        text(out)
+    };
+    result.map_err(|error| CliError::Runtime(error.to_string()))
+}
+
+pub(super) fn render_result(result: io::Result<()>) -> Result<(), CliError> {
     result.map_err(|error| CliError::Runtime(error.to_string()))
 }
 
@@ -259,16 +176,19 @@ mod tests {
                 status: 408,
                 code: "RequestTimeout".to_string(),
                 message: "timed out".to_string(),
+                current_tier: None,
             },
             ClientError::Http {
                 status: 429,
                 code: "TooManyRequests".to_string(),
                 message: "slow down".to_string(),
+                current_tier: None,
             },
             ClientError::Http {
                 status: 503,
                 code: "Unavailable".to_string(),
                 message: "draining".to_string(),
+                current_tier: None,
             },
         ];
         for error in ambiguous {
@@ -284,6 +204,7 @@ mod tests {
                 status,
                 code: "Rejected".to_string(),
                 message: "rejected".to_string(),
+                current_tier: None,
             });
             assert!(!message.contains("--idempotency-key"), "{message}");
         }

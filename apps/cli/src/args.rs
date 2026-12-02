@@ -43,7 +43,15 @@ pub struct ParsedCli {
 /// Grouped by destination: Hub reads, Owner writes, and execution-local Worker commands.
 pub enum Command {
     Help,
-    TasksList {
+    Tasks(TasksCommand),
+    Workers(WorkersCommand),
+    Setup(SetupCommand),
+    Local(myrlet_protocol::LocalCommand),
+}
+
+/// Hub Task reads and Owner coordination writes.
+pub enum TasksCommand {
+    List {
         limit: Option<usize>,
         status: Option<TaskStatus>,
         parent_task_id: Option<TaskId>,
@@ -52,37 +60,37 @@ pub enum Command {
         owner_worker_id: Option<WorkerId>,
         cursor: Option<String>,
     },
-    TasksShow {
+    Show {
         id: String,
     },
-    TasksTree {
+    Tree {
         id: String,
         direction: TaskTreeDirection,
         max_depth: Option<u8>,
         limit: Option<usize>,
     },
-    TasksActivity {
+    Activity {
         id: String,
         after: Option<u64>,
         limit: Option<usize>,
     },
-    TasksEligibility {
+    Eligibility {
         id: String,
     },
-    TasksSubmit {
+    Submit {
         file: Option<String>,
         idempotency_key: Option<String>,
         definition: Option<Box<TaskDefinition>>,
     },
-    TasksRetry {
+    Retry {
         id: String,
         idempotency_key: Option<String>,
     },
-    TasksImport {
+    Import {
         file: String,
         idempotency_key: Option<String>,
     },
-    TasksUpdate {
+    Update {
         id: String,
         idempotency_key: Option<String>,
         dependencies: Option<Vec<String>>,
@@ -92,68 +100,108 @@ pub enum Command {
         routing: TaskRoutingUpdate,
         file: Option<String>,
     },
-    TasksCancel {
+    Cancel {
         id: String,
         idempotency_key: Option<String>,
         reason: Option<String>,
     },
-    TasksFinish {
+    Finish {
         id: String,
         idempotency_key: Option<String>,
     },
-    TasksTake {
+    Take {
         id: String,
         idempotency_key: Option<String>,
     },
-    WorkersList,
-    WorkersShow {
+}
+
+impl TasksCommand {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::List { .. } => "tasks list",
+            Self::Show { .. } => "tasks show",
+            Self::Tree { .. } => "tasks tree",
+            Self::Activity { .. } => "tasks activity",
+            Self::Eligibility { .. } => "tasks eligibility",
+            Self::Submit { .. } => "tasks submit",
+            Self::Retry { .. } => "tasks retry",
+            Self::Import { .. } => "tasks import",
+            Self::Update { .. } => "tasks update",
+            Self::Cancel { .. } => "tasks cancel",
+            Self::Finish { .. } => "tasks finish",
+            Self::Take { .. } => "tasks take",
+        }
+    }
+
+    pub(crate) fn requires_admin(&self) -> bool {
+        false
+    }
+}
+
+/// Worker enrollment and fleet administration.
+pub enum WorkersCommand {
+    List,
+    Show {
         id: String,
     },
     /// Operator bootstrap: issue a one-time pairing code.
-    WorkersEnroll {
+    Enroll {
         ttl_seconds: Option<u64>,
         suggested_worker_id: Option<String>,
     },
+    Rotate {
+        id: String,
+    },
+    Revoke {
+        id: String,
+    },
+    Approve {
+        id: String,
+    },
+    /// Set any present Worker attribute: permission tier, display name, or roles.
+    Update {
+        id: String,
+        permission_tier: Option<PermissionTier>,
+        name: Option<String>,
+        roles: Option<Vec<String>>,
+    },
+}
+
+impl WorkersCommand {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::List => "workers list",
+            Self::Show { .. } => "workers show",
+            Self::Enroll { .. } => "workers enroll",
+            Self::Rotate { .. } => "workers rotate",
+            Self::Revoke { .. } => "workers revoke",
+            Self::Approve { .. } => "workers approve",
+            Self::Update { .. } => "workers update",
+        }
+    }
+
+    pub(crate) fn requires_admin(&self) -> bool {
+        matches!(
+            self,
+            Self::Enroll { .. }
+                | Self::Rotate { .. }
+                | Self::Revoke { .. }
+                | Self::Approve { .. }
+                | Self::Update { .. }
+        )
+    }
+}
+
+/// Hub setup, Workspace, capability, and event commands.
+pub enum SetupCommand {
+    Workspaces(WorkspacesCommand),
     /// Read the Hub operations overview.
     Stats,
     /// Read the Hub-wide Worker approval policy.
     PolicyShow,
     /// Enable or disable automatic Worker approval.
     PolicySet {
-        auto_approve: Option<bool>,
-    },
-    WorkersRotate {
-        id: String,
-    },
-    WorkersRevoke {
-        id: String,
-    },
-    WorkersApprove {
-        id: String,
-    },
-    /// Set any present Worker attribute: permission tier, display name, or roles.
-    WorkersUpdate {
-        id: String,
-        permission_tier: Option<PermissionTier>,
-        name: Option<String>,
-        roles: Option<Vec<String>>,
-    },
-    WorkspacesList,
-    WorkspacesShow {
-        id: String,
-    },
-    WorkspacesAdd {
-        id: String,
-        name: String,
-        prompt: Option<String>,
-    },
-    WorkspacesUpdate {
-        id: String,
-        name: Option<String>,
-        prompt: Option<Option<String>>,
-    },
-    WorkspacesRemove {
-        id: String,
+        auto_approve: bool,
     },
     CapabilitiesList,
     CapabilitiesAdd {
@@ -167,26 +215,73 @@ pub enum Command {
         cursor: Option<u64>,
         limit: Option<usize>,
     },
-    /// Read the Workspace and Worker prompts captured by this Task's claim.
-    ContextShow {
-        task_id: String,
+}
+
+impl SetupCommand {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::Workspaces(command) => command.label(),
+            Self::Stats => "stats",
+            Self::PolicyShow => "policy show",
+            Self::PolicySet { .. } => "policy set",
+            Self::CapabilitiesList => "capabilities list",
+            Self::CapabilitiesAdd { .. } => "capabilities add",
+            Self::CapabilitiesRemove { .. } => "capabilities remove",
+            Self::EventsWatch { .. } => "events watch",
+        }
+    }
+
+    pub(crate) fn requires_admin(&self) -> bool {
+        match self {
+            Self::Workspaces(command) => command.requires_admin(),
+            Self::PolicySet { .. }
+            | Self::CapabilitiesAdd { .. }
+            | Self::CapabilitiesRemove { .. } => true,
+            Self::Stats | Self::PolicyShow | Self::CapabilitiesList | Self::EventsWatch { .. } => {
+                false
+            }
+        }
+    }
+}
+
+/// Workspace catalog commands; writes are Admin system configuration.
+pub enum WorkspacesCommand {
+    List,
+    Show {
+        id: String,
     },
-    /// The Harness rewrote its Progress file: request one reconciliation.
-    ProgressSync {
-        task_id: String,
+    Add {
+        id: String,
+        name: String,
+        prompt: Option<String>,
     },
-    Done {
-        task_id: String,
+    Update {
+        id: String,
+        name: Option<String>,
+        prompt: Option<Option<String>>,
     },
-    ResultCheck {
-        task_id: String,
+    Remove {
+        id: String,
     },
-    ResultSync {
-        task_id: String,
-    },
-    ResultStatus {
-        task_id: String,
-    },
+}
+
+impl WorkspacesCommand {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::List => "workspaces list",
+            Self::Show { .. } => "workspaces show",
+            Self::Add { .. } => "workspaces add",
+            Self::Update { .. } => "workspaces update",
+            Self::Remove { .. } => "workspaces remove",
+        }
+    }
+
+    pub(crate) fn requires_admin(&self) -> bool {
+        matches!(
+            self,
+            Self::Add { .. } | Self::Update { .. } | Self::Remove { .. }
+        )
+    }
 }
 
 fn usage(message: impl Into<String>) -> CliError {
@@ -272,12 +367,16 @@ impl RawArgs {
         Ok(self.positionals.remove(0))
     }
 
-    fn single(&mut self, flag: &str) -> Option<String> {
-        self.values.remove(flag).and_then(|mut values| values.pop())
+    fn single(&mut self, flag: &str) -> Result<Option<String>, CliError> {
+        match self.values.remove(flag) {
+            None => Ok(None),
+            Some(mut values) if values.len() == 1 => Ok(values.pop()),
+            Some(_) => Err(CliError::Usage(format!("{flag} may only be given once"))),
+        }
     }
 
     fn required(&mut self, flag: &str) -> Result<String, CliError> {
-        self.single(flag)
+        self.single(flag)?
             .ok_or_else(|| CliError::Usage(format!("missing required {flag}")))
     }
 
@@ -295,7 +394,7 @@ impl RawArgs {
     }
 
     fn boolean(&mut self, flag: &str) -> Result<Option<bool>, CliError> {
-        match self.single(flag) {
+        match self.single(flag)? {
             None => Ok(None),
             Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
                 "true" | "1" | "yes" | "on" => Ok(Some(true)),
@@ -308,7 +407,7 @@ impl RawArgs {
     }
 
     fn number<T: std::str::FromStr>(&mut self, flag: &str) -> Result<Option<T>, CliError> {
-        match self.single(flag) {
+        match self.single(flag)? {
             None => Ok(None),
             Some(raw) => raw
                 .parse()
@@ -339,17 +438,19 @@ impl RawArgs {
 
 fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
     match scanner.take_token().as_deref() {
-        Some("tasks") => tasks::parse(scanner),
-        Some("workers") => workers::parse(scanner),
-        Some("workspaces") => setup::parse_workspaces(scanner),
-        Some("capabilities") => setup::parse_capabilities(scanner),
-        Some("stats") => setup::parse_stats(scanner),
-        Some("policy") => setup::parse_policy(scanner),
-        Some("events") => setup::parse_events(scanner),
-        Some("context") => local::parse_context(scanner),
-        Some("result") => local::parse_result(scanner),
-        Some("progress") => local::parse_progress(scanner),
-        Some("done") => local::parse_done(scanner),
+        Some("tasks") => Ok(Command::Tasks(tasks::parse(scanner)?)),
+        Some("workers") => Ok(Command::Workers(workers::parse(scanner)?)),
+        Some("workspaces") => Ok(Command::Setup(SetupCommand::Workspaces(
+            setup::parse_workspaces(scanner)?,
+        ))),
+        Some("capabilities") => Ok(Command::Setup(setup::parse_capabilities(scanner)?)),
+        Some("stats") => Ok(Command::Setup(setup::parse_stats(scanner)?)),
+        Some("policy") => Ok(Command::Setup(setup::parse_policy(scanner)?)),
+        Some("events") => Ok(Command::Setup(setup::parse_events(scanner)?)),
+        Some("context") => Ok(Command::Local(local::parse_context(scanner)?)),
+        Some("result") => Ok(Command::Local(local::parse_result(scanner)?)),
+        Some("progress") => Ok(Command::Local(local::parse_progress(scanner)?)),
+        Some("done") => Ok(Command::Local(local::parse_done(scanner)?)),
         Some(other) => Err(CliError::Usage(format!("unknown command {other:?}"))),
         None => Err(CliError::Usage("missing command".to_string())),
     }

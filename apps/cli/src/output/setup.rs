@@ -9,17 +9,8 @@ use myrlet_protocol::{
     WorkspaceListResponse,
 };
 
-use super::to_json;
-
 /// Print the Hub-wide Worker approval policy.
-pub fn policy<W: Write>(
-    out: &mut W,
-    settings: &SecurityTrustSettings,
-    as_json: bool,
-) -> io::Result<()> {
-    if as_json {
-        return to_json(out, settings);
-    }
+pub fn policy<W: Write>(out: &mut W, settings: &SecurityTrustSettings) -> io::Result<()> {
     writeln!(
         out,
         "AutoApproveWorkers: {}",
@@ -28,10 +19,7 @@ pub fn policy<W: Write>(
 }
 
 /// Print the Hub operations overview.
-pub fn stats<W: Write>(out: &mut W, overview: &StatsResponse, as_json: bool) -> io::Result<()> {
-    if as_json {
-        return to_json(out, overview);
-    }
+pub fn stats<W: Write>(out: &mut W, overview: &StatsResponse) -> io::Result<()> {
     writeln!(
         out,
         "Workers: {} online, {} offline, {} pending approval",
@@ -59,14 +47,7 @@ pub fn stats<W: Write>(out: &mut W, overview: &StatsResponse, as_json: bool) -> 
 }
 
 /// Print the Admin-managed capability list.
-pub fn capability_list<W: Write>(
-    out: &mut W,
-    list: &CapabilityListResponse,
-    as_json: bool,
-) -> io::Result<()> {
-    if as_json {
-        return to_json(out, list);
-    }
+pub fn capability_list<W: Write>(out: &mut W, list: &CapabilityListResponse) -> io::Result<()> {
     if list.capabilities.is_empty() {
         return writeln!(out, "Capabilities: none");
     }
@@ -85,25 +66,14 @@ pub fn capability_list<W: Write>(
 pub fn capability_added<W: Write>(
     out: &mut W,
     response: &CreateCapabilityResponse,
-    as_json: bool,
 ) -> io::Result<()> {
-    if as_json {
-        return to_json(out, response);
-    }
     let capability = &response.capability;
     writeln!(out, "Added capability {}", capability.name)?;
     writeln!(out, "Description: {}", capability.description)
 }
 
 /// Print the Workspace catalog.
-pub fn workspace_list<W: Write>(
-    out: &mut W,
-    list: &WorkspaceListResponse,
-    as_json: bool,
-) -> io::Result<()> {
-    if as_json {
-        return to_json(out, list);
-    }
+pub fn workspace_list<W: Write>(out: &mut W, list: &WorkspaceListResponse) -> io::Result<()> {
     writeln!(out, "ID | LENGTH | UPDATED-AT-MS | NAME")?;
     for workspace in &list.workspaces {
         writeln!(
@@ -119,14 +89,7 @@ pub fn workspace_list<W: Write>(
 }
 
 /// Print one Workspace.
-pub fn workspace_record<W: Write>(
-    out: &mut W,
-    workspace: &Workspace,
-    as_json: bool,
-) -> io::Result<()> {
-    if as_json {
-        return to_json(out, workspace);
-    }
+pub fn workspace_record<W: Write>(out: &mut W, workspace: &Workspace) -> io::Result<()> {
     writeln!(out, "Workspace: {}", workspace.id)?;
     writeln!(out, "Name: {}", super::sanitize_terminal(&workspace.name))?;
     match &workspace.prompt {
@@ -146,11 +109,7 @@ pub fn workspace_record<W: Write>(
 pub fn workspace_removed<W: Write>(
     out: &mut W,
     response: &DeleteWorkspaceResponse,
-    as_json: bool,
 ) -> io::Result<()> {
-    if as_json {
-        return to_json(out, response);
-    }
     writeln!(
         out,
         "Removed workspace {} (removed: {})",
@@ -162,11 +121,7 @@ pub fn workspace_removed<W: Write>(
 pub fn capability_removed<W: Write>(
     out: &mut W,
     response: &RemoveCapabilityResponse,
-    as_json: bool,
 ) -> io::Result<()> {
-    if as_json {
-        return to_json(out, response);
-    }
     writeln!(
         out,
         "Removed capability {} (removed: {})",

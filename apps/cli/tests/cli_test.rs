@@ -564,6 +564,33 @@ async fn json_flag_anywhere_and_usage_errors() {
     let (code, _, err) = run(&["done", "task_01"], Some(url.as_str()), None).await;
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("MYRLET_HOME"), "{err}");
+
+    let (code, help, _) = run(&["--help"], None, None).await;
+    assert_eq!(code, ExitCode::SUCCESS);
+    for flag in [
+        "--source-task-id",
+        "--tag",
+        "--preferred-worker-id",
+        "--preferred-role",
+        "--preferred-model",
+        "--timeout-seconds",
+    ] {
+        assert!(help.contains(flag), "HELP omits {flag}: {help}");
+    }
+}
+
+#[tokio::test]
+async fn repeated_single_value_flags_are_usage_errors() {
+    for args in [
+        vec!["tasks", "list", "--limit", "1", "--limit", "2"],
+        vec![
+            "tasks", "submit", "--title", "one", "--title", "two", "--prompt", "P",
+        ],
+    ] {
+        let (code, _, err) = run(&args, Some("http://127.0.0.1:1"), Some("admin-token")).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+        assert!(err.contains("may only be given once"), "{args:?}: {err}");
+    }
 }
 
 #[tokio::test]
@@ -626,6 +653,27 @@ async fn submit_show_and_update() {
     .await;
     assert_eq!(code, ExitCode::from(2u8), "{err}");
     assert!(err.contains("--preferred-executor-kind"), "{err}");
+
+    // Inline submit validates routing values exactly like update does.
+    for (flag, value, needle) in [
+        ("--capability", "Bad_Name", "--capability"),
+        (
+            "--preferred-worker-id",
+            "not-a-worker",
+            "--preferred-worker-id",
+        ),
+        ("--preferred-role", "", "--preferred-role"),
+    ] {
+        let (code, _, err) = ok_err(
+            &[
+                "tasks", "submit", "--title", "T", "--prompt", "P", flag, value,
+            ],
+            &url,
+        )
+        .await;
+        assert_eq!(code, ExitCode::from(2u8), "{flag} {value:?}: {err}");
+        assert!(err.contains(needle), "{flag} {value:?}: {err}");
+    }
 
     let (human, _) = ok(&["tasks", "show", "task_01"], &url).await;
     assert!(human.contains("Root: task_01"), "{human}");

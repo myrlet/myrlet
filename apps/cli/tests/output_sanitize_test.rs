@@ -59,7 +59,7 @@ fn task_record() -> TaskRecord {
 fn human_task_output_neutralizes_untrusted_controls_but_keeps_layout() {
     let record = task_record();
     let mut human = Vec::new();
-    output::task_record(&mut human, &record, false).unwrap();
+    output::task_record(&mut human, &record).unwrap();
     let human = String::from_utf8(human).unwrap();
     assert_neutralized(&human);
     assert!(human.contains("Title: title"), "{human}");
@@ -69,8 +69,7 @@ fn human_task_output_neutralizes_untrusted_controls_but_keeps_layout() {
         "intended multiline rendering and tabs are preserved: {human}"
     );
 
-    let mut encoded = Vec::new();
-    output::task_record(&mut encoded, &record, true).unwrap();
+    let encoded = serde_json::to_vec(&record).unwrap();
     let decoded: TaskRecord = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(decoded.task.title, "title\u{1b}[31m\u{7f}");
     assert_eq!(
@@ -97,12 +96,11 @@ fn human_activity_output_neutralizes_untrusted_controls() {
     .unwrap();
 
     let mut human = Vec::new();
-    output::task_activity(&mut human, &page, false).unwrap();
+    output::task_activity(&mut human, &page).unwrap();
     let human = String::from_utf8(human).unwrap();
     assert_neutralized(&human);
 
-    let mut encoded = Vec::new();
-    output::task_activity(&mut encoded, &page, true).unwrap();
+    let encoded = serde_json::to_vec(&page).unwrap();
     let decoded: ActivityPage = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(
         decoded.items[0].text.as_deref(),
