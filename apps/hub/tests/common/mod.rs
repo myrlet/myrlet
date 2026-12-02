@@ -30,7 +30,7 @@ pub type Socket =
 pub struct Hub {
     pub base: String,
     pub connect_url: String,
-    state: Option<HubState>,
+    pub(crate) state: Option<HubState>,
 }
 
 fn config(ui_enabled: bool) -> HubConfig {

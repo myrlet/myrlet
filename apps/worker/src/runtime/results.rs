@@ -1,14 +1,18 @@
 //! Result reconciliation: the Harness writes one optional Markdown file; the Worker keeps
 //! the Hub copy equal to it by content hash, with a monotonic persisted `observedAtMs`.
 //!
-//! Equal content needs no write. A complete local recovery that finds no or empty content
-//! clears the Hub copy; an unreadable file is never treated as absence. An ambiguous write
-//! (transport failure or a 5xx) drops the cached hash so the next attempt rewrites it.
+//! Disk-first convergence: the exact body and stamp are persisted as `result_pending`
+//! **before** sending. A confirmed receipt clears it in the same durable write that records
+//! `result_acked_sha256`, so a crash between the Hub commit and that write replays the same
+//! intent instead of letting a stale local hash skip a needed write. Equal content with no
+//! outstanding intent needs no write. A complete local recovery that finds no or empty
+//! content clears the Hub copy; an unreadable file is never treated as absence. A transport
+//! failure or a 5xx keeps the intent for an identical replay.
 
 use std::sync::Arc;
 
 use myrlet_protocol::{result_sha256, ResultReceipt, ResultReportRequest, TaskId};
-use myrlet_worker::{read_result, LocalResultError, LocalTaskRecord};
+use myrlet_worker::{read_result, LocalResultError, LocalTaskRecord, PendingResult};
 
 use super::blocking::{self, BlockingError};
 use super::RuntimeCore;
@@ -22,18 +26,25 @@ impl RuntimeCore {
             Ok(text) => text.map(str::to_owned),
             Err(LocalResultError::Incomplete) => return,
         };
-        if !record.result_recovery_incomplete
-            && wanted.as_deref().map(result_sha256) == record.result_acked_sha256
-        {
-            return;
-        }
-        let Some(observed_at_ms) = monotonic_result_stamp(record) else {
-            tracing::warn!(task = %record.task_id, "result stamp cannot advance; nothing sent");
-            return;
-        };
-        let request = ResultReportRequest {
-            observed_at_ms,
-            text: wanted,
+        let wanted_sha = wanted.as_deref().map(result_sha256);
+        let request = match pending_intent(record, wanted_sha.as_deref()) {
+            // An outstanding intent replays under its persisted stamp and body.
+            PendingIntent::Replay(pending) => ResultReportRequest {
+                observed_at_ms: pending.observed_at_ms,
+                text: pending.text,
+            },
+            // Nothing to send: the Hub already holds this content and no write is pending.
+            PendingIntent::Confirmed => return,
+            PendingIntent::New => {
+                let Some(observed_at_ms) = monotonic_result_stamp(record) else {
+                    tracing::warn!(task = %record.task_id, "result stamp cannot advance; nothing sent");
+                    return;
+                };
+                ResultReportRequest {
+                    observed_at_ms,
+                    text: wanted,
+                }
+            }
         };
         if let Err(error) = self
             .write_result(&record.task_id, connection_id, &request)
@@ -45,17 +56,28 @@ impl RuntimeCore {
 
     /// Both Result writers use the Task lock before reaching this write boundary.
     ///
-    /// The stamp is persisted before the Hub write, so a restart never reuses it; a failed
-    /// local write sends nothing.
+    /// The intent (exact body, digest, and stamp) is persisted before the Hub write, so a
+    /// restart never loses it and nothing is sent on unpersisted state. A confirmed receipt
+    /// records the digest and clears the intent in one durable update.
     pub(super) async fn write_result(
         &self,
         task_id: &TaskId,
         connection_id: &str,
         request: &ResultReportRequest,
     ) -> Result<ResultReceipt, ReportError> {
+        let pending = PendingResult::new(request.observed_at_ms, request.text.clone());
+        let observed_at_ms = request.observed_at_ms;
         blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
-            let observed_at_ms = request.observed_at_ms;
-            move |record| record.last_result_observed_ms = Some(observed_at_ms)
+            let pending = pending.clone();
+            move |record| {
+                // Never let an older observation replace a newer persisted stamp.
+                record.last_result_observed_ms = Some(
+                    record
+                        .last_result_observed_ms
+                        .map_or(observed_at_ms, |previous| previous.max(observed_at_ms)),
+                );
+                record.result_pending = Some(pending);
+            }
         })
         .await
         .map_err(result_store_error)?
@@ -69,9 +91,18 @@ impl RuntimeCore {
                 if let Err(error) =
                     blocking::update_record(Arc::clone(&self.store), task_id.clone(), {
                         let result_sha256 = receipt.result_sha256.clone();
+                        let stamp = request.observed_at_ms;
                         move |record| {
                             record.result_acked_sha256 = result_sha256;
-                            record.result_recovery_incomplete = false;
+                            // Clear only this exact intent; a newer one persisted by another
+                            // observation stays owed.
+                            if record
+                                .result_pending
+                                .as_ref()
+                                .is_some_and(|pending| pending.observed_at_ms == stamp)
+                            {
+                                record.result_pending = None;
+                            }
                         }
                     })
                     .await
@@ -81,24 +112,16 @@ impl RuntimeCore {
                 Ok(receipt)
             }
             Err(error) => {
+                // The intent stays durable: transport/5xx ambiguity replays the same stamp
+                // and body, which the Hub treats as an idempotent duplicate when it did
+                // commit, and commits when it did not.
+                if matches!(error, ReportError::StaleWrite(_)) || error.is_retryable() {
+                    self.stale_write(connection_id);
+                }
                 if matches!(error, ReportError::Transport(_))
                     || matches!(error, ReportError::Response { status, .. } if status == 408 || status >= 500)
                 {
-                    // The write may have committed. The previously acknowledged hash no
-                    // longer establishes what the Hub holds, even if the file reverts.
-                    if let Err(save) = blocking::update_record(
-                        Arc::clone(&self.store),
-                        task_id.clone(),
-                        |record| record.result_recovery_incomplete = true,
-                    )
-                    .await
-                    {
-                        tracing::warn!(%task_id, %save, "Result recovery debt was not saved");
-                    }
-                    tracing::warn!(%task_id, "result write outcome unknown; retrying with a new stamp");
-                }
-                if matches!(error, ReportError::StaleWrite(_)) || error.is_retryable() {
-                    self.stale_write(connection_id);
+                    tracing::warn!(%task_id, "result write outcome unknown; the same intent will replay");
                 }
                 Err(error)
             }
@@ -135,15 +158,49 @@ impl RuntimeCore {
             .content()
             .map_err(|_| ReportError::Transport("incomplete local read".into()))?
             .map(str::to_owned);
-        let observed_at_ms = monotonic_result_stamp(&record).ok_or_else(|| {
-            ReportError::Transport("Result observation stamp is exhausted".into())
-        })?;
-        let request = ResultReportRequest {
-            observed_at_ms,
-            text: wanted,
+        let wanted_sha = wanted.as_deref().map(result_sha256);
+        let request = match pending_intent(&record, wanted_sha.as_deref()) {
+            PendingIntent::Replay(pending) => ResultReportRequest {
+                observed_at_ms: pending.observed_at_ms,
+                text: pending.text,
+            },
+            // A manual `done` / `result sync` forces one reconciliation even when the Hub
+            // already holds the same content: a fresh intent still replays safely.
+            PendingIntent::Confirmed | PendingIntent::New => {
+                let observed_at_ms = monotonic_result_stamp(&record).ok_or_else(|| {
+                    ReportError::Transport("Result observation stamp is exhausted".into())
+                })?;
+                ResultReportRequest {
+                    observed_at_ms,
+                    text: wanted,
+                }
+            }
         };
         let receipt = self.write_result(task_id, &connection_id, &request).await?;
         Ok(receipt.result_sha256)
+    }
+}
+
+/// What the current local content requires with respect to Result reporting.
+enum PendingIntent {
+    /// A durable intent matches the current content: replay it under its persisted stamp.
+    Replay(PendingResult),
+    /// The Hub already holds exactly this content and nothing is pending.
+    Confirmed,
+    /// No matching intent (new content, or none yet): a fresh intent and stamp are needed.
+    New,
+}
+
+/// Classify the current content against the record's durable Result state.
+///
+/// A pending intent for different content means the Harness wrote a newer Result before the
+/// older one was acknowledged; it is superseded with a newer stamp by the caller, so stale
+/// content can never overwrite newer content.
+fn pending_intent(record: &LocalTaskRecord, wanted_sha: Option<&str>) -> PendingIntent {
+    match &record.result_pending {
+        Some(pending) if pending.matches(wanted_sha) => PendingIntent::Replay(pending.clone()),
+        None if record.result_acked_sha256.as_deref() == wanted_sha => PendingIntent::Confirmed,
+        _ => PendingIntent::New,
     }
 }
 
@@ -155,6 +212,12 @@ fn result_store_error(error: BlockingError) -> ReportError {
 /// A fresh, strictly increasing Result stamp so the Hub never sees a regression; `None` only
 /// at the `i64::MAX` ceiling, where no newer stamp exists.
 fn monotonic_result_stamp(record: &LocalTaskRecord) -> Option<i64> {
-    let next = record.last_result_observed_ms.unwrap_or(0).checked_add(1)?;
+    let previous = record.last_result_observed_ms.unwrap_or(0).max(
+        record
+            .result_pending
+            .as_ref()
+            .map_or(0, |pending| pending.observed_at_ms),
+    );
+    let next = previous.checked_add(1)?;
     Some(crate::now_ms().max(next))
 }

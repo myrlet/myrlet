@@ -91,7 +91,7 @@ impl HubStore {
         task_id: TaskId,
         request: FinishReportRequest,
         now_ms: i64,
-    ) -> Result<(FinishReceipt, Option<HubEventEnvelope>), StoreError> {
+    ) -> Result<(FinishReceipt, Vec<HubEventEnvelope>), StoreError> {
         self.db
             .call(move |conn| progress::record_finish(conn, &worker_id, &task_id, &request, now_ms))
             .await

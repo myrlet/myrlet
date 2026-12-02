@@ -57,7 +57,7 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `hub_settings` | Singleton row with `require_worker_approval` and `hub_id`. |
 | `enrollment_codes` | Short-lived one-time pairing codes. |
 | `hub_events` | Append-only `seq`, `kind`, `payload_json`, `created_at_ms` event log. |
-| `idempotency_keys` | Replayed submit/import/coordination requests. |
+| `idempotency_keys` | Replayed submit/import/coordination requests, keyed by `(op, caller, key)` so one caller cannot replay another's committed result. |
 
 The `workers` row holds the server-controlled `permissionTier` (`worker` or `owner`), the Admin-set display `name` and `roles`, approval, and `inventory_json`, the Worker's latest reported `worker.hello` inventory. New pairing defaults to `worker`; only Admin can change the tier, `name`, or `roles`. Trust decisions, inventory reports, Admin updates, and their associated Pair or tier change are serialized by the existing SQLite writer. The `capabilities` table is owned by [Authorization — Capability list](authorization.md#capability-list). The authority rules for these facts live in [Authorization](authorization.md).
 

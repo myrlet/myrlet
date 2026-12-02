@@ -28,7 +28,7 @@ There is **no separate dispatch step**: `submit` authorizes a Task for execution
 
 - A `finished` prerequisite releases its waiting siblings; a `cancelled` prerequisite **keeps them `held`**.
 - Only an explicit authorized action changes a dependency or cancels a dependent. Cancellation never edits the graph or cascades on its own.
-- `submit` and `import` are idempotent under `Idempotency-Key`; replay returns the originally committed Task(s).
+- `submit` and `import` are idempotent under `Idempotency-Key`, scoped to the effective caller (the Admin principal or one Worker). A retry by the same caller with the same key and request replays the originally committed Task(s); a different caller reusing that key never receives another caller's cached result and performs its own operation instead.
 
 ### Edits to an unclaimed Task
 

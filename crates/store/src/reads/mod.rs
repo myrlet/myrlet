@@ -308,46 +308,107 @@ pub fn count_statements<T>(
         c_int::from(0)
     }
 
+    /// Unregisters the trace callback on drop.
+    ///
+    /// The guard is declared **after** the counter, so a normal return and a panic unwind
+    /// both drop it before the counter's storage is freed. That ordering is the whole safety
+    /// invariant: the callback closes over a raw pointer to the counter, and SQLite may only
+    /// ever hold it for as long as that counter is alive.
+    struct TraceGuard {
+        handle: *mut ffi::sqlite3,
+    }
+
+    impl Drop for TraceGuard {
+        fn drop(&mut self) {
+            // SAFETY: `handle` is the live connection this guard was armed on and is still
+            // open (the caller holds `conn`). Clearing the trace with `0`/`None` cannot call
+            // the callback, so it is safe during unwinding too.
+            unsafe { ffi::sqlite3_trace_v2(self.handle, 0, None, std::ptr::null_mut()) };
+        }
+    }
+
     let counter = Box::new(AtomicUsize::new(0));
     let ctx = (&*counter as *const AtomicUsize)
         .cast_mut()
         .cast::<c_void>();
     // SAFETY: `conn.handle()` is a live connection for the call's duration; the trace
-    // callback has the signature `sqlite3_trace_v2` expects, and `ctx` stays alive until the
-    // trace is cleared below.
+    // callback has the signature `sqlite3_trace_v2` expects, and `ctx` stays alive because
+    // the guard below drops (unregisters) before `counter`.
     let handle = unsafe { conn.handle() };
     // SAFETY: registering a trace hook on the live handle with a matching lifetime.
     let armed = unsafe { ffi::sqlite3_trace_v2(handle, ffi::SQLITE_TRACE_STMT, Some(tally), ctx) };
     if armed != ffi::SQLITE_OK {
         return Err(StoreError::invalid("could not arm the statement trace"));
     }
+    let _guard = TraceGuard { handle };
     let result = fetch(conn);
-    // SAFETY: clearing the trace on the same live handle; the callback is no longer used.
-    unsafe { ffi::sqlite3_trace_v2(handle, 0, None, std::ptr::null_mut()) };
     Ok((result?, counter.load(Ordering::Relaxed)))
 }
 
 /// Oldest `queued` Tasks with their immutable definition, for wakeup scheduling.
+///
+/// The scan reads at most `limit` Tasks strictly after `after` — another Task's
+/// `(created_at_ms, id)` keyset cursor — so repeated scans advance through the queue instead
+/// of re-reading the same first page. `None` starts at the oldest Task. Returned with the
+/// page is the cursor the *next* scan should resume from: `Some` while a further page exists,
+/// `None` once the queue is exhausted, which tells the caller to wrap to the beginning.
 pub fn list_queued_tasks(
     conn: &Connection,
+    after: Option<(i64, &str)>,
     limit: usize,
-) -> Result<Vec<(TaskId, myrlet_protocol::TaskDefinition)>, StoreError> {
+) -> Result<QueuedPage, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT id, definition_json FROM tasks WHERE status = 'queued' \
-         ORDER BY created_at_ms ASC, id ASC LIMIT ?1",
+        "SELECT id, created_at_ms, definition_json FROM tasks WHERE status = 'queued' \
+         AND (?1 IS NULL OR created_at_ms > ?1 OR (created_at_ms = ?1 AND id > ?2)) \
+         ORDER BY created_at_ms ASC, id ASC LIMIT ?3",
     )?;
-    let rows = stmt.query_map(params![i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
-    let mut queued = Vec::new();
+    // Fetch one extra row to learn whether a further page exists without a second query.
+    let fetch = limit.saturating_add(1);
+    let rows = stmt.query_map(
+        params![
+            after.map(|(created_at_ms, _)| created_at_ms),
+            after.map(|(_, id)| id),
+            i64::try_from(fetch).unwrap_or(i64::MAX)
+        ],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        },
+    )?;
+    let mut page: Vec<(i64, String, TaskId, myrlet_protocol::TaskDefinition)> = Vec::new();
     for row in rows {
-        let (id, definition_json) = row?;
-        queued.push((
+        let (id, created_at_ms, definition_json) = row?;
+        page.push((
+            created_at_ms,
+            id.clone(),
             TaskId::new(id),
             serde_json::from_str::<myrlet_protocol::TaskDefinition>(&definition_json)?,
         ));
     }
-    Ok(queued)
+    let more = page.len() > limit;
+    page.truncate(limit);
+    let next = page
+        .last()
+        .filter(|_| more)
+        .map(|(created_at_ms, id, _, _)| (*created_at_ms, id.clone()));
+    Ok(QueuedPage {
+        tasks: page
+            .into_iter()
+            .map(|(_, _, id, definition)| (id, definition))
+            .collect(),
+        next,
+    })
+}
+
+/// One bounded page of the wakeup scan: the Tasks and where a following scan resumes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct QueuedPage {
+    pub tasks: Vec<(TaskId, myrlet_protocol::TaskDefinition)>,
+    /// The `(created_at_ms, id)` cursor for the next page; `None` when the queue is exhausted.
+    pub next: Option<(i64, String)>,
 }
 
 #[cfg(test)]

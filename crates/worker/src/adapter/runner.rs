@@ -17,11 +17,14 @@ use tokio::sync::oneshot;
 
 use super::{AdapterError, HandlingEnded, SpawnSpec};
 use crate::process_group::{
-    configure_process_group, terminate_process_group, ProcessIdentity, CANCEL_ACK_BOUND,
-    CANCEL_GRACE,
+    configure_process_group, group_alive, terminate_process_group, ProcessIdentity,
+    CANCEL_ACK_BOUND, CANCEL_GRACE,
 };
 #[cfg(unix)]
 use crate::process_group::{probe_identity, terminate_foreign_group, Probe};
+
+/// How often a leader-exited group is re-checked for surviving descendants.
+const GROUP_POLL: Duration = Duration::from_millis(25);
 
 /// Cancellation rendezvous for one running execution. The exiting task owns the child
 /// process; this handle only asks it to stop and reports what it observed.
@@ -114,7 +117,7 @@ impl ProcessRunner {
             || format!("exec_{}", uuid::Uuid::new_v4().simple()),
             ProcessIdentity::encode,
         ));
-        let (request, cancel_rx) = oneshot::channel();
+        let (request, mut cancel_rx) = oneshot::channel();
         let (confirmed_tx, confirmed) = oneshot::channel();
         self.active
             .lock()
@@ -132,7 +135,7 @@ impl ProcessRunner {
                 tokio::pin!(wait);
                 tokio::select! {
                     status = &mut wait => End::Exited(status),
-                    _ = cancel_rx => End::CancelRequested,
+                    _ = &mut cancel_rx => End::CancelRequested,
                     _ = sleep_for(timeout) => End::TimedOut,
                 }
             };
@@ -140,7 +143,45 @@ impl ProcessRunner {
             // execution end. A failed wait or a process group that resisted termination
             // stays honestly unresolved instead of fabricating a Finish.
             let ended = match end {
-                End::Exited(Ok(_)) => true,
+                // The leader exiting does **not** prove handling ended: descendants that
+                // inherited the original process group may still be running. Keep watching
+                // that group and report end only once it is observed gone. The group is
+                // only ever probed (`kill(.., 0)`), never signalled after the leader was
+                // reaped, so a recycled PGID can at worst retain the Slot longer, never
+                // free a still-running original group.
+                End::Exited(Ok(_)) => {
+                    if !group_alive(pgid) {
+                        true
+                    } else {
+                        tracing::warn!(
+                            task = %watched_task,
+                            ?pgid,
+                            "leader exited while its process group is still alive; \
+                             retaining the Slot until the group disappears"
+                        );
+                        // A cancellation that arrives here cannot be signalled safely (the
+                        // leader is already reaped), so it is answered honestly as
+                        // unconfirmed while the group is retained. The request channel is
+                        // consumed once; later requests find no live handle.
+                        let mut confirmed_tx = Some(confirmed_tx);
+                        let mut cancel_open = true;
+                        loop {
+                            tokio::select! {
+                                _ = &mut cancel_rx, if cancel_open => {
+                                    cancel_open = false;
+                                    if let Some(sender) = confirmed_tx.take() {
+                                        let _ = sender.send(false);
+                                    }
+                                }
+                                () = tokio::time::sleep(GROUP_POLL) => {
+                                    if !group_alive(pgid) {
+                                        break true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 End::Exited(Err(error)) => {
                     tracing::warn!(
                         %error,

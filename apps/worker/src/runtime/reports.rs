@@ -5,6 +5,7 @@
 //! Per-Task state is reached through the registry: the Activity tracker and start stamp live
 //! in the Task's own entry, and only that Task's reconciliation lock is taken.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use myrlet_protocol::activity::ActivityUploadRequest;
@@ -194,6 +195,12 @@ impl RuntimeCore {
     /// Serialize all reconciliation of one Task behind its own lock, so the poll loop, the
     /// exit handler, the reconnect flush, and a manual command never overlap for one Task.
     async fn reconcile(&self, task_id: &TaskId) {
+        // A shutdown makes no new Hub report: the drain records what it observed locally and
+        // the process exits without fabricating a Finish, even if a connection token is still
+        // present while the socket closes.
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
         let entry = self.registry.entry(task_id);
         let _guard = entry.reconcile.lock().await;
         let Some(connection_id) = self.connection_id() else {
@@ -228,6 +235,9 @@ impl RuntimeCore {
 
     /// Reconcile Result and Activity only; Progress has its own low-frequency fallback.
     async fn reconcile_reports(&self, task_id: &TaskId) {
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
         let entry = self.registry.entry(task_id);
         let _guard = entry.reconcile.lock().await;
         let Some(connection_id) = self.connection_id() else {
@@ -287,7 +297,10 @@ impl RuntimeCore {
         }
     }
 
-    /// Upload the run record plus any newly parsed or still-pending Activity items.
+    /// Upload the run record plus an ordered, size-bounded prefix of the pending Activity
+    /// items. Successive polls drain the rest; the durable checkpoint advances only once the
+    /// queue is fully drained, so a partially drained backlog re-parses from the last
+    /// accepted offset after a restart and re-upserts those `seq`s idempotently.
     async fn upload_activity(
         &self,
         entry: &Arc<TaskEntry>,
@@ -301,14 +314,16 @@ impl RuntimeCore {
                 if tracker.is_drained() {
                     return None;
                 }
-                let (items, summary, checkpoint) = tracker.take();
+                let run = tracker.run_record(record, started_at_ms);
+                let upload = tracker.take_batch(run, MAX_ACTIVITY_REQUEST_BYTES)?;
                 Some(Prepared {
                     request: ActivityUploadRequest {
-                        run: tracker.run_record(record, started_at_ms),
-                        items,
-                        harness_summary: summary,
+                        run: upload.run,
+                        items: upload.items,
+                        harness_summary: upload.summary,
                     },
-                    checkpoint,
+                    acknowledged: upload.acknowledged,
+                    checkpoint: upload.drained.then_some(upload.checkpoint),
                     final_payload: record.finish_pending,
                 })
             })
@@ -328,18 +343,27 @@ impl RuntimeCore {
             .await
         {
             Ok(_) => {
-                if let Err(error) = blocking::update_record(
-                    Arc::clone(&self.store),
-                    record.task_id.clone(),
-                    move |record| record.activity = prepared.checkpoint,
-                )
-                .await
-                {
-                    tracing::warn!(task = %record.task_id, %error, "accepted Activity checkpoint was not saved");
-                    return false;
+                // The checkpoint becomes durable only for the final batch that empties the
+                // queue. An earlier partial batch keeps the last accepted offset; a restart
+                // then re-parses and re-upserts already-uploaded `seq`s idempotently.
+                if let Some(checkpoint) = prepared.checkpoint {
+                    if let Err(error) = blocking::update_record(
+                        Arc::clone(&self.store),
+                        record.task_id.clone(),
+                        move |record| record.activity = checkpoint,
+                    )
+                    .await
+                    {
+                        tracing::warn!(task = %record.task_id, %error, "accepted Activity checkpoint was not saved");
+                        return false;
+                    }
                 }
                 entry.with_activity(|tracker| {
-                    TaskEntry::acknowledge_activity(tracker, prepared.final_payload)
+                    TaskEntry::acknowledge_activity(
+                        tracker,
+                        prepared.acknowledged,
+                        prepared.final_payload,
+                    )
                 });
                 entry.activity_drained()
             }
@@ -370,9 +394,14 @@ impl RuntimeCore {
     }
 }
 
-/// One prepared Activity upload and the offset it will acknowledge.
+/// One prepared Activity upload: an ordered prefix, the checkpoint to persist only once that
+/// prefix drains the queue, and whether this is the finalized payload.
 struct Prepared {
     request: ActivityUploadRequest,
-    checkpoint: ActivityCheckpoint,
+    acknowledged: usize,
+    checkpoint: Option<ActivityCheckpoint>,
     final_payload: bool,
 }
+
+/// Conservative per-request Activity budget, below the Hub's fixed 2 MiB request-body bound.
+const MAX_ACTIVITY_REQUEST_BYTES: usize = 2 * 1024 * 1024 - 16 * 1024;

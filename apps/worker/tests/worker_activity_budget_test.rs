@@ -1,0 +1,431 @@
+//! Bounded Activity uploads: an oversized backlog is drained as ordered, size-bounded
+//! prefixes, a failed or ambiguously acknowledged batch is retried without skipping, an
+//! individually oversized record becomes a durable placeholder, and Finish is posted after
+//! the final batch. The stub Hub enforces the real 2 MiB request-body bound.
+
+#![cfg(unix)]
+
+mod support;
+
+use std::time::Duration;
+
+use myrlet_protocol::activity::{ActivityItem, ActivityKind, RunRecord};
+use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::TaskId;
+use myrlet_worker::{ActivityCheckpoint, LocalTaskRecord, TaskStore};
+use myrlet_worker_daemon::runtime::WorkerRuntime;
+use myrlet_worker_daemon::WorkerConfig;
+use serde_json::json;
+use support::Report;
+use tokio::sync::watch;
+
+fn temp_home() -> (tempfile::TempDir, MyrletHome) {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
+    ensure_private_dir(&home.worker_dir()).expect("worker dir");
+    (directory, home)
+}
+
+fn write_config(home: &MyrletHome, yaml: &str) {
+    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
+}
+
+/// A fake `claude` event line carrying one assistant message.
+fn message_line(text: &str) -> String {
+    json!({
+        "type": "assistant",
+        "message": { "content": [ { "type": "text", "text": text } ] },
+        "parent_tool_use_id": null
+    })
+    .to_string()
+}
+
+fn result_line(summary: &str) -> String {
+    json!({
+        "type": "result",
+        "subtype": "success",
+        "is_error": false,
+        "result": summary,
+        "session_id": "session-a"
+    })
+    .to_string()
+}
+
+/// Seed one Harness Task whose handling has already ended and whose `events.jsonl` holds the
+/// given lines. Recovery tails it exactly as after a Worker crash, and the report loop drains
+/// the timeline and posts Finish without any real process.
+fn seed_finished_claude_task(
+    home: &MyrletHome,
+    task_id: &str,
+    startup_prompt: &str,
+    events: &[String],
+) {
+    ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+    let dir = home.worker_tasks_dir().join(task_id);
+    ensure_private_dir(&dir).expect("task dir");
+    let mut body = events.join("\n");
+    body.push('\n');
+    std::fs::write(dir.join("events.jsonl"), body).expect("events");
+    let mut record = LocalTaskRecord::new(
+        TaskId::new(task_id),
+        myrlet_protocol::SlotId::new("slot-1"),
+        myrlet_protocol::inventory::ExecutorKind::Claude,
+        dir,
+    );
+    record.startup_prompt = startup_prompt.to_owned();
+    record.finish_pending = true;
+    record.group_observed_gone = true;
+    record.activity = ActivityCheckpoint::fresh();
+    TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .register_if_absent(record)
+        .expect("seed record");
+}
+
+/// Start the Worker against `hub` and answer its welcome handshakes.
+async fn start_worker(
+    hub: &mut support::StubHub,
+    home: &MyrletHome,
+) -> (
+    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    watch::Sender<bool>,
+) {
+    write_config(home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    (worker, shutdown)
+}
+
+async fn stop_worker(
+    worker: tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    shutdown: watch::Sender<bool>,
+) {
+    shutdown.send(true).expect("signal shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+}
+
+/// Collect reports until Finish, answering any reconnect handshake in between. Returns every
+/// report observed, in order, excluding the final Finish.
+async fn collect_until_finish(hub: &mut support::StubHub) -> Vec<Report> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let mut reports = Vec::new();
+    loop {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "Finish never arrived"
+        );
+        if let Ok(frame) = tokio::time::timeout(Duration::from_millis(150), hub.next_frame()).await
+        {
+            if frame["kind"] == "worker.hello" {
+                hub.send_frame(support::welcome_frame());
+            }
+            continue;
+        }
+        if let Ok(report) =
+            tokio::time::timeout(Duration::from_millis(150), hub.next_report()).await
+        {
+            if matches!(report, Report::Finish { .. }) {
+                return reports;
+            }
+            reports.push(report);
+        }
+    }
+}
+
+fn activity_items(report: &Report) -> Option<&Vec<ActivityItem>> {
+    match report {
+        Report::Activity {
+            items,
+            accepted: true,
+            ..
+        } => Some(items),
+        _ => None,
+    }
+}
+
+fn seqs(report: &Report) -> Vec<u64> {
+    activity_items(report)
+        .map(|items| items.iter().map(|item| item.seq).collect())
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_oversized_backlog_is_uploaded_as_ordered_bounded_batches_then_finish() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let big = "a".repeat(1024 * 1024);
+    seed_finished_claude_task(
+        &home,
+        "task_big",
+        "startup prompt",
+        &[message_line(&big), message_line(&big), message_line(&big)],
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+
+    let mut every_seq = Vec::new();
+    let mut batches = 0;
+    for report in &reports {
+        if let Report::Activity {
+            body_bytes,
+            accepted,
+            items,
+            ..
+        } = report
+        {
+            assert!(
+                *body_bytes <= support::MAX_BODY_BYTES,
+                "every Activity request stays within the Hub body bound: {body_bytes}"
+            );
+            if *accepted {
+                batches += 1;
+                every_seq.extend(items.iter().map(|item| item.seq));
+            }
+        }
+    }
+    assert!(batches >= 2, "the backlog is split into multiple uploads");
+    assert_eq!(
+        every_seq,
+        vec![0, 1, 2, 3],
+        "the startup prompt and all messages arrive exactly once, in order"
+    );
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejected_middle_batch_is_retried_with_the_same_prefix_before_later_records() {
+    // Three 1 MiB messages force several batches; reject the second attempt with 413 so that
+    // the batch is never stored and the Worker must replay that exact prefix.
+    let mut hub =
+        support::start_with_activity_failure(2, axum::http::StatusCode::PAYLOAD_TOO_LARGE).await;
+    let (_directory, home) = temp_home();
+    let big = "b".repeat(1024 * 1024);
+    seed_finished_claude_task(
+        &home,
+        "task_retry",
+        "prompt",
+        &[message_line(&big), message_line(&big), message_line(&big)],
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+
+    let attempts: Vec<(&Vec<ActivityItem>, bool)> = reports
+        .iter()
+        .filter_map(|report| match report {
+            Report::Activity {
+                items, accepted, ..
+            } => Some((items, *accepted)),
+            _ => None,
+        })
+        .collect();
+    let rejected_at = attempts
+        .iter()
+        .position(|(_, accepted)| !accepted)
+        .expect("the rejected 413 attempt is observed");
+    let seqs_of =
+        |items: &Vec<ActivityItem>| -> Vec<u64> { items.iter().map(|item| item.seq).collect() };
+    let rejected = seqs_of(attempts[rejected_at].0);
+    let retry = seqs_of(attempts[rejected_at + 1].0);
+    assert_eq!(
+        rejected, retry,
+        "the rejected batch is retried with the same seqs, not skipped"
+    );
+    assert!(attempts[rejected_at + 1].1, "the retry is accepted");
+    // The retried prefix arrives before any later sequence.
+    if let Some((next, _)) = attempts.get(rejected_at + 2) {
+        assert!(
+            next.iter().map(|item| item.seq).min().unwrap_or(u64::MAX)
+                > rejected.last().copied().unwrap_or_default(),
+            "no later seq is uploaded before the retried prefix completes: {:?}",
+            attempts
+                .iter()
+                .map(|(items, accepted)| (seqs_of(items), *accepted))
+                .collect::<Vec<_>>()
+        );
+    }
+    let mut all: Vec<u64> = attempts
+        .iter()
+        .filter(|(_, accepted)| *accepted)
+        .flat_map(|(items, _)| items.iter().map(|item| item.seq))
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all, vec![0, 1, 2, 3], "all records converge without gaps");
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_batch_acknowledgement_replays_the_same_batch_idempotently() {
+    // The first Activity request is stored, then its reply is lost (500).
+    let mut hub =
+        support::start_with_activity_failure(1, axum::http::StatusCode::INTERNAL_SERVER_ERROR)
+            .await;
+    let (_directory, home) = temp_home();
+    let big = "c".repeat(1024 * 1024);
+    seed_finished_claude_task(
+        &home,
+        "task_lost",
+        "prompt",
+        &[message_line(&big), message_line(&big), message_line(&big)],
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+
+    let batches: Vec<&Report> = reports
+        .iter()
+        .filter(|report| activity_items(report).is_some())
+        .collect();
+    assert!(batches.len() >= 2);
+    assert_eq!(
+        seqs(batches[0]),
+        seqs(batches[1]),
+        "the batch is replayed after its acknowledgement was lost"
+    );
+    assert!(
+        matches!(batches[0], Report::Activity { accepted: true, .. }),
+        "the first attempt was accepted before its reply was lost"
+    );
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_individually_oversized_record_becomes_a_placeholder_and_later_items_still_arrive() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let huge = "d".repeat(3 * 1024 * 1024);
+    seed_finished_claude_task(
+        &home,
+        "task_oversized",
+        "prompt",
+        &[message_line(&huge), message_line("later item")],
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+
+    let items: Vec<ActivityItem> = reports
+        .iter()
+        .filter_map(activity_items)
+        .flatten()
+        .cloned()
+        .collect();
+    for report in &reports {
+        if let Report::Activity { body_bytes, .. } = report {
+            assert!(*body_bytes <= support::MAX_BODY_BYTES, "{body_bytes}");
+        }
+    }
+    let placeholder = items
+        .iter()
+        .find(|item| item.seq == 1)
+        .expect("the oversized record's seq is still represented");
+    assert_eq!(placeholder.kind, ActivityKind::Message);
+    let marked = placeholder.text.as_deref().expect("placeholder text");
+    assert!(
+        marked.contains("record omitted by Worker")
+            && marked.contains("exceeds the 2 MiB upload limit"),
+        "the placeholder is explicit and diagnosable: {marked}"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|item| item.seq == 2 && item.text.as_deref() == Some("later item")),
+        "records after the oversized one are still delivered"
+    );
+    let run = reports.iter().find_map(|report| match report {
+        Report::Activity { run, .. } => run.clone(),
+        _ => None,
+    });
+    assert!(
+        run.is_some_and(|run: RunRecord| run.ended_at_ms.is_some()),
+        "the final run record converges"
+    );
+    stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_final_summary_and_run_record_are_uploaded_before_finish() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    seed_finished_claude_task(
+        &home,
+        "task_summary",
+        "prompt",
+        &[message_line("working"), result_line("final summary")],
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+
+    let final_upload = reports
+        .iter()
+        .rev()
+        .find_map(|report| match report {
+            Report::Activity {
+                harness_summary,
+                run,
+                ..
+            } => Some((harness_summary.clone(), run.clone())),
+            _ => None,
+        })
+        .expect("an Activity upload");
+    assert_eq!(
+        final_upload.0.as_deref(),
+        Some("final summary"),
+        "the Summary reaches the Hub"
+    );
+    assert!(
+        final_upload
+            .1
+            .is_some_and(|run: RunRecord| run.ended_at_ms.is_some()),
+        "the finalized run record reaches the Hub"
+    );
+    stop_worker(worker, shutdown).await;
+}
+
+/// A final Summary larger than the Hub's request bound must not produce a permanently rejected
+/// POST. The Worker replaces it with an explicit note, keeps every request within the bound,
+/// and still converges Finish (review finding on #75).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_oversized_summary_is_bounded_and_finish_still_converges() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let huge = "s".repeat(3 * 1024 * 1024);
+    seed_finished_claude_task(
+        &home,
+        "task_huge_summary",
+        "startup prompt",
+        &[message_line("kept message"), result_line(&huge)],
+    );
+
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+    stop_worker(worker, shutdown).await;
+
+    let mut saw_summary_note = false;
+    for report in &reports {
+        if let Report::Activity {
+            body_bytes,
+            harness_summary,
+            ..
+        } = report
+        {
+            assert!(
+                *body_bytes <= support::MAX_BODY_BYTES,
+                "every Activity request stays within the Hub bound: {body_bytes}"
+            );
+            if harness_summary
+                .as_deref()
+                .is_some_and(|summary| summary.contains("summary omitted by Worker"))
+            {
+                saw_summary_note = true;
+            }
+        }
+    }
+    assert!(
+        saw_summary_note,
+        "the oversized Summary is replaced by an explicit, diagnosable note"
+    );
+}

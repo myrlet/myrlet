@@ -34,18 +34,48 @@ pub fn digest_request<T: Serialize>(request: &T) -> Result<String, StoreError> {
     Ok(sha256_hex(&serde_json::to_vec(request)?))
 }
 
-/// Return the stored response for `key`, or fail when the same key carried another request.
+/// The effective idempotency caller: `admin` for the Admin principal, else the Worker ID.
+///
+/// A key is scoped to the caller that sent it, so an Owner reusing another Owner's key can
+/// never receive a cached success for an operation it did not perform.
+pub fn caller_scope(caller: Option<&myrlet_protocol::WorkerId>) -> &str {
+    match caller {
+        Some(worker_id) => worker_id.as_str(),
+        None => "admin",
+    }
+}
+
+/// The caller-scoped identity of one idempotent operation: `(op, caller, key)`.
+#[derive(Debug, Clone)]
+pub struct IdempotencyScope<'a> {
+    pub op: &'a str,
+    pub caller: String,
+    pub key: &'a str,
+}
+
+impl<'a> IdempotencyScope<'a> {
+    /// Build the scope for `op`/`key` as seen by the effective caller.
+    pub fn new(op: &'a str, caller: Option<&myrlet_protocol::WorkerId>, key: &'a str) -> Self {
+        Self {
+            op,
+            caller: caller_scope(caller).to_owned(),
+            key,
+        }
+    }
+}
+
+/// Return the stored response for `(op, caller, key)`, or fail when the same key carried
+/// another request.
 pub fn check_idempotency(
     tx: &Transaction<'_>,
-    op: &str,
-    key: &str,
+    scope: IdempotencyScope<'_>,
     request_sha256: &str,
 ) -> Result<Option<IdempotencyHit>, StoreError> {
     let stored = tx
         .query_row(
             "SELECT request_sha256, status_code, response_json \
-             FROM idempotency_keys WHERE op = ?1 AND key = ?2",
-            params![op, key],
+             FROM idempotency_keys WHERE op = ?1 AND caller = ?2 AND key = ?3",
+            params![scope.op, scope.caller, scope.key],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -67,22 +97,23 @@ pub fn check_idempotency(
     }))
 }
 
-/// Persist the committed response of a mutating request under its `Idempotency-Key`.
+/// Persist the committed response of a mutating request under its caller-scoped
+/// `Idempotency-Key`.
 pub fn record_idempotency(
     tx: &Transaction<'_>,
-    op: &str,
-    key: &str,
+    scope: IdempotencyScope<'_>,
     request_sha256: &str,
     status_code: u16,
     response_json: &str,
     now_ms: i64,
 ) -> Result<(), StoreError> {
     tx.execute(
-        "INSERT INTO idempotency_keys (op, key, request_sha256, status_code, response_json, created_at_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO idempotency_keys (op, caller, key, request_sha256, status_code, \
+         response_json, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
-            op,
-            key,
+            scope.op,
+            scope.caller,
+            scope.key,
             request_sha256,
             i64::from(status_code),
             response_json,

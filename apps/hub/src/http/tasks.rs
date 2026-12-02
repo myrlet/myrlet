@@ -43,11 +43,11 @@ pub async fn create_task(
     let (key, owner) = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
         let definition: TaskDefinition = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (record, event, _) = state
+        let (record, events, _) = state
             .store
             .create_task(key, definition, owner, now_ms())
             .await?;
-        state.publish_event(event);
+        state.publish_events(events);
         let eligible = record.status == TaskStatus::Queued;
         if eligible {
             spawn_wakeup(&state);
@@ -73,9 +73,7 @@ pub async fn import_bundle(
             .store
             .import_bundle(key, request, owner, now_ms())
             .await?;
-        for event in events {
-            state.publish_event(Some(event));
-        }
+        state.publish_events(events);
         if !response.eligible_task_ids.is_empty() {
             spawn_wakeup(&state);
         }
@@ -278,11 +276,11 @@ pub async fn update_task(
     let (key, caller) = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
         let request: UpdateTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (record, event, _) = state
+        let (record, events, _) = state
             .store
             .update_task(key, TaskId::new(task_id), request, caller, now_ms())
             .await?;
-        state.publish_event(event);
+        state.publish_events(events);
         if record.status == TaskStatus::Queued {
             spawn_wakeup(&state);
         }
@@ -322,11 +320,11 @@ pub async fn finish_task(
     let (key, caller) = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
         let request: FinishTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (record, event, _) = state
+        let (record, events, _) = state
             .store
             .finish_coordination_task(key, TaskId::new(task_id), request, caller, now_ms())
             .await?;
-        state.publish_event(event);
+        state.publish_events(events);
         spawn_wakeup(&state);
         Ok(Json(record).into_response())
     })
@@ -344,11 +342,11 @@ pub async fn take_ownership(
     run_bounded(state.clone(), async move {
         // The body is an empty object; read it so a malformed body is rejected.
         let _: TakeOwnershipRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (record, event, _) = state
+        let (record, events, _) = state
             .store
             .take_ownership(key, TaskId::new(task_id), caller, now_ms())
             .await?;
-        state.publish_event(event);
+        state.publish_events(events);
         Ok(Json(record).into_response())
     })
     .await

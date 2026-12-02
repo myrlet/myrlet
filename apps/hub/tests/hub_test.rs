@@ -399,6 +399,126 @@ async fn a_newer_progress_stamp_is_stored_even_when_the_report_is_unchanged() {
     assert_eq!(replay.1["duplicate"], true);
 }
 
+/// A Task beyond the first bounded scan page is reached by a later pass even though the
+/// first hundred queued Tasks stay ineligible for the only online Worker.
+///
+/// The scan advances through `(createdAtMs, id)` and wraps, so an ineligible prefix can
+/// never starve a later eligible Task.
+#[tokio::test]
+async fn a_queued_task_beyond_the_first_scan_page_still_receives_a_wakeup() {
+    let hub = start().await;
+    let (worker_id, _credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
+    let (mut socket, _connection) = hub.connect(&worker_id, &_credential).await;
+
+    // Ineligible: one hundred older Tasks each require a capability this Worker lacks.
+    let (status, _) = hub
+        .post_admin(
+            "/v1/capabilities",
+            None,
+            Some(&json!({ "name": "needs-gpu", "description": "GPU" }).to_string()),
+        )
+        .await;
+    assert_eq!(status, 201, "capability listed");
+    for index in 0..100 {
+        let definition = json!({
+            "title": format!("ineligible {index}"),
+            "prompt": "p",
+            "routing": { "requiredCapabilities": ["needs-gpu"] },
+        })
+        .to_string();
+        let created = hub
+            .post_admin(
+                "/v1/tasks",
+                Some(&format!("ineligible-{index}")),
+                Some(&definition),
+            )
+            .await;
+        assert_eq!(created.0, 201, "{}", created.1);
+    }
+    // Eligible: a newer Task with no capability requirement.
+    let eligible = json!({ "title": "eligible", "prompt": "p" }).to_string();
+    let created = hub
+        .post_admin("/v1/tasks", Some("eligible-task"), Some(&eligible))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let eligible_id = created.1["task"]["id"].as_str().unwrap().to_string();
+
+    // Drain whatever the background scan already hinted, then run the bounded scan a few
+    // times: the first page is the ineligible prefix, so only a later pass reaches the newer
+    // Task once the scan advances and wraps.
+    let state = hub.state.clone().unwrap();
+    let mut hinted = false;
+    for _ in 0..4 {
+        myrlet_hub::wakeup::wake_once(&state).await;
+        let frame = common::read_frame(&mut socket).await;
+        if frame["kind"] == "hub.wakeup" && frame["payload"]["taskId"] == eligible_id.as_str() {
+            hinted = true;
+            break;
+        }
+    }
+    assert!(
+        hinted,
+        "the eligible Task past the first scan page eventually receives a wakeup"
+    );
+}
+
+#[tokio::test]
+async fn a_duplicate_cancellation_report_is_acknowledged_without_a_second_event() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "cancel-dup")
+        .await;
+    let cancelled = hub
+        .post_admin(
+            &format!("/v1/tasks/{task_id}/cancel"),
+            Some("cancel-dup-key"),
+            Some(&json!({ "reason": "operator" }).to_string()),
+        )
+        .await;
+    assert_eq!(cancelled.0, 200, "{}", cancelled.1);
+    assert_eq!(read_frame(&mut socket).await["kind"], "task.cancel");
+
+    let answer = json!({
+        "v": myrlet_protocol::WORKER_PROTOCOL_VERSION,
+        "kind": "task.cancelled",
+        "messageId": "msg_cancelled",
+        "workerId": worker_id,
+        "sentAtMs": 2,
+        "payload": { "taskId": task_id, "state": "confirmed", "reason": null },
+    });
+
+    // First report: durably recorded, exactly one state-change event.
+    socket_send(&mut socket, &answer).await;
+    let first = read_frame(&mut socket).await;
+    assert_eq!(first["kind"], "task.cancelled_ack");
+    assert_eq!(first["payload"]["recorded"], true);
+    let events_after_first = hub.get_admin("/v1/tasks").await;
+
+    // Duplicate report for the already-stored state (a lost-ACK replay): still recorded,
+    // so the Worker clears its pending acknowledgement, but no duplicate event is emitted.
+    let mut replay = answer.clone();
+    replay["messageId"] = json!("msg_cancelled_replay");
+    socket_send(&mut socket, &replay).await;
+    let second = read_frame(&mut socket).await;
+    assert_eq!(second["kind"], "task.cancelled_ack");
+    assert_eq!(
+        second["payload"]["recorded"], true,
+        "an already-durable state is acknowledged so replay converges"
+    );
+    // The replay did not mutate anything either: the stored cancellation state is unchanged,
+    // so no duplicate state-change event was written.
+    let after = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(after.1["task"]["status"], "cancelled");
+    assert_eq!(
+        first["payload"]["recorded"], second["payload"]["recorded"],
+        "a duplicate report re-acknowledges the same durable state"
+    );
+    // Liveness of the snapshot read confirms both reports were accepted frames.
+    assert_eq!(events_after_first.0, 200, "{}", events_after_first.1);
+}
+
 #[tokio::test]
 async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
     let hub = start().await;

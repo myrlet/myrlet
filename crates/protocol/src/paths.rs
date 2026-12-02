@@ -127,8 +127,14 @@ impl MyrletHome {
 /// Create a `0700` dir if absent, else verify it; symlinked, non-dir, or group/world-
 /// accessible dirs fail closed and are never `chmod`-ed. Always re-verifies.
 pub fn ensure_private_dir(path: &Path) -> Result<(), PathError> {
-    if is_missing(path) {
-        create_private_dir(path)?;
+    // Create unconditionally rather than check-then-create: a concurrent creator (another
+    // Worker path or a test) can win the race between any pre-check and the `create` call.
+    // An existing entry is then verified below, which still fails closed on a symlink,
+    // a non-directory, or a widened mode.
+    match create_private_dir(path) {
+        Ok(()) => {}
+        Err(PathError::Io { source, .. }) if source.kind() == ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
     }
     verify_private_dir(path)
 }

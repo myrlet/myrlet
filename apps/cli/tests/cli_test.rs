@@ -1,6 +1,7 @@
 //! End-to-end CLI behavior against an in-process axum Hub stub.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
@@ -10,11 +11,25 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use myrlet_protocol::inventory::ExecutorKind;
+use myrlet_protocol::TaskDefinition;
+use myrlet_worker::{build_startup_prompt, SubmitRequest};
 use serde_json::{json, Value};
 
 #[derive(Clone, Default)]
 struct Hub {
     log: Arc<Mutex<Vec<Recorded>>>,
+    /// Structured `input` the stub reports on every full Task read.
+    task_input: Arc<Mutex<Option<Value>>>,
+}
+
+impl Hub {
+    fn with_task_input(input: Value) -> Self {
+        Self {
+            log: Arc::default(),
+            task_input: Arc::new(Mutex::new(Some(input))),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -73,6 +88,7 @@ async fn capture(
 }
 
 fn router(hub: Hub) -> Router {
+    let task_input = Arc::clone(&hub.task_input);
     Router::new()
         .route("/v1/snapshot", get(|| async { Json(snapshot_value()) }))
         .route("/v1/stats", get(|| async { Json(stats_value()) }))
@@ -84,15 +100,20 @@ fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks/:id",
-            get(
-                |axum::extract::Path(id): axum::extract::Path<String>| async move {
+            get(move |axum::extract::Path(id): axum::extract::Path<String>| {
+                let task_input = Arc::clone(&task_input);
+                async move {
                     if id == "task_related" {
                         Json(summary_only_read(&id))
                     } else {
-                        Json(task_read("dispatched", claim()))
+                        let mut read = task_read("dispatched", claim());
+                        if let Some(input) = task_input.lock().unwrap().clone() {
+                            read["task"]["task"]["input"] = input;
+                        }
+                        Json(read)
                     }
-                },
-            )
+                }
+            })
             .post(|| async { Json(task("queued", Value::Null)) }),
         )
         .route(
@@ -1577,4 +1598,91 @@ async fn tasks_submit_passes_structured_context_flags() {
     .await;
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("--input"), "{err}");
+}
+
+/// Run the built `myrlet` binary against the stub Hub.
+async fn run_binary(args: &[&str], url: &str) -> std::process::Output {
+    tokio::process::Command::new(env!("CARGO_BIN_EXE_myrlet"))
+        .args(args)
+        .env("MYRLET_HUB_URL", url)
+        .env("MYRLET_ADMIN_TOKEN", "admin-token")
+        .env_remove("MYRLET_HOME")
+        .output()
+        .await
+        .expect("run the built CLI binary")
+}
+
+/// The startup prompt's structured-context command must expose `input`/`expectedOutput`/
+/// `externalReferences`, which the human-readable default omits. This executes the exact
+/// command string the prompt names, with the built binary, against a Task carrying a unique
+/// marker in `input`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_prompt_structured_context_command_reads_the_stored_input() {
+    const TASK_ID: &str = "task_structured";
+    let marker = format!("structured-marker-{}", std::process::id());
+    let input = json!({ "marker": marker });
+    let hub = Hub::with_task_input(input.clone());
+    let url = start(hub.clone()).await;
+
+    // Submit a Task carrying the unique marker in structured input.
+    let input_arg = input.to_string();
+    let submitted = run_binary(
+        &[
+            "tasks",
+            "submit",
+            "--title",
+            "Structured",
+            "--prompt",
+            "Read the context.",
+            "--input",
+            input_arg.as_str(),
+        ],
+        &url,
+    )
+    .await;
+    assert!(
+        submitted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&submitted.stderr)
+    );
+    let recorded = hub.all().pop().expect("the submit reached the stub Hub");
+    assert_eq!(recorded.body["input"]["marker"], marker);
+
+    // Build the real startup prompt and take the exact command line it tells the Harness to
+    // run, rather than a hand-written variant.
+    let task: TaskDefinition = serde_json::from_value(json!({
+        "title": "Structured",
+        "prompt": "Read the context.",
+        "input": input,
+    }))
+    .expect("task definition");
+    let request = SubmitRequest {
+        task_id: myrlet_protocol::TaskId::new(TASK_ID),
+        task,
+        task_dir: PathBuf::from("/tmp/myrlet-structured-context"),
+        executor_kind: ExecutorKind::Process,
+        startup_prompt: String::new(),
+    };
+    let prompt = build_startup_prompt(&request);
+    let command = prompt
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("myrlet --json tasks show"))
+        .expect("the prompt names the structured-context command");
+    let args: Vec<&str> = command.split_whitespace().skip(1).collect();
+    assert_eq!(args, ["--json", "tasks", "show", TASK_ID]);
+
+    let shown = run_binary(&args, &url).await;
+    assert!(
+        shown.status.success(),
+        "{}",
+        String::from_utf8_lossy(&shown.stderr)
+    );
+    let stdout = String::from_utf8(shown.stdout).expect("utf8 stdout");
+    assert!(
+        stdout.contains(&marker),
+        "the stored structured input is printed: {stdout}"
+    );
+    let parsed: Value = serde_json::from_str(&stdout).expect("--json output");
+    assert_eq!(parsed["task"]["task"]["input"]["marker"], marker);
 }

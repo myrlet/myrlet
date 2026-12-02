@@ -137,12 +137,13 @@ CREATE TABLE IF NOT EXISTS hub_events (
 
 CREATE TABLE IF NOT EXISTS idempotency_keys (
     op            TEXT NOT NULL,
+    caller        TEXT NOT NULL,
     key           TEXT NOT NULL,
     request_sha256 TEXT NOT NULL,
     status_code   INTEGER NOT NULL,
     response_json TEXT NOT NULL,
     created_at_ms INTEGER NOT NULL,
-    PRIMARY KEY (op, key)
+    PRIMARY KEY (op, caller, key)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id);

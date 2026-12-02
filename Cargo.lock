@@ -904,6 +904,7 @@ dependencies = [
  "futures",
  "myrlet-client",
  "myrlet-protocol",
+ "myrlet-worker",
  "serde",
  "serde_json",
  "tokio",
