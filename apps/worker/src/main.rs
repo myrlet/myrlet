@@ -42,10 +42,10 @@ fn main() -> ExitCode {
 /// Default command: run the Worker until `SIGTERM` / `SIGINT`, then drain and stop.
 ///
 /// The runtime owns the whole drain bound: one absolute deadline from `shutdownTimeoutMs`
-/// covers both waiting for owned work and the cancellation cleanup, and any cancellation it
-/// cannot confirm before that deadline is recorded as `uncertain`. This outer guard therefore
-/// only needs to cover teardown *after* the runtime's bound (log write, task abort), so it
-/// expires at `shutdownTimeoutMs + margin` rather than extending the drain itself.
+/// covers both waiting for owned work and the cancellation cleanup. Cleanup only signals and
+/// waits; it records no cancellation answer because the Hub never requested one. This outer
+/// guard therefore only needs to cover teardown *after* the runtime's bound (log write, task
+/// abort), so it expires at `shutdownTimeoutMs + margin` rather than extending the drain itself.
 fn run(options: &[String]) -> Result<(), String> {
     if !options.is_empty() {
         return Err(format!("run takes no options\n{USAGE}"));

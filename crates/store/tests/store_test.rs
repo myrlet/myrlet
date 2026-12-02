@@ -319,6 +319,39 @@ async fn a_duplicate_cancellation_report_is_recorded_without_a_second_event() {
 }
 
 #[tokio::test]
+async fn a_cancellation_report_for_a_non_cancelled_task_is_not_recorded() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(
+        &store,
+        definition("cancel-unrequested"),
+        "cancel-unrequested",
+    )
+    .await;
+    let report = TaskCancelledPayload {
+        task_id: record.id.clone(),
+        state: myrlet_protocol::CancelState::Uncertain,
+        reason: None,
+    };
+
+    let (recorded, event) = store
+        .record_cancellation_report(worker(), report, T0 + 1)
+        .await
+        .unwrap();
+    assert!(
+        !recorded,
+        "an answer the Hub never requested is not recorded"
+    );
+    assert!(event.is_none(), "an ignored answer emits no event");
+    let task = store.get_task(record.id).await.unwrap();
+    assert_eq!(task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        task.cancel_state, None,
+        "the stored cancellation answer is untouched"
+    );
+}
+
+#[tokio::test]
 async fn idempotency_is_scoped_to_the_effective_caller() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;

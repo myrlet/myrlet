@@ -50,6 +50,22 @@ async fn reconnect_with_new_token(hub: &mut support::StubHub, connection_id: &st
     hub.send_welcome(5_000, 20_000);
 }
 
+/// Observe whether the Worker posts a Finish within `bound`, ignoring other reports.
+async fn saw_finish_within(hub: &mut support::StubHub, bound: Duration) -> bool {
+    let deadline = std::time::Instant::now() + bound;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        match tokio::time::timeout(left, hub.next_report()).await {
+            Ok(Report::Finish { .. }) => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission() {
     let mut hub = support::start_with_lost_claim_reply().await;
@@ -388,4 +404,60 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         "the observed model is kept"
     );
     assert_eq!(run.session_id.as_deref(), Some("session-a"));
+}
+
+/// A registered Task whose execution reference was never durably written cannot have its
+/// process identity proven. Recovery keeps its Slot occupied and reports nothing: no Finish,
+/// and no cancellation answer for a Task the Hub never cancelled.
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
+    let events_dir = home.worker_tasks_dir().join("task_unproven");
+    ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+    ensure_private_dir(&events_dir).expect("task dir");
+    let record = LocalTaskRecord::new(
+        TaskId::new("task_unproven"),
+        SlotId::new("slot-1"),
+        myrlet_protocol::inventory::ExecutorKind::Process,
+        events_dir,
+    );
+    // Registered before `submit`, with neither an execution reference nor a start failure or
+    // pending Finish persisted: the Worker crashed in between.
+    TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .register_if_absent(record)
+        .expect("seed record");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let probe = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    let hello = hub.next_frame().await;
+    assert_eq!(hello["kind"], "worker.hello");
+    assert!(
+        hello["payload"]["retainedTaskIds"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some("task_unproven"))),
+        "the unresolved Task is retained so the Hub can replay a real cancel"
+    );
+    hub.send_frame(support::welcome_frame());
+
+    assert!(
+        !saw_finish_within(&mut hub, Duration::from_secs(2)).await,
+        "an execution without a provable identity is never reported as finished"
+    );
+    assert_eq!(
+        probe.occupied_slots(),
+        vec![SlotId::new("slot-1")],
+        "the unprovable Slot stays occupied"
+    );
+
+    shutdown.send(true).expect("shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }

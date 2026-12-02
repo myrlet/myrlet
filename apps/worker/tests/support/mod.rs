@@ -211,6 +211,15 @@ impl StubHub {
         seen
     }
 
+    /// Drain pending Worker frames and report whether any was a `task.cancelled`.
+    pub fn saw_cancelled(&mut self) -> bool {
+        let mut seen = false;
+        while let Ok(frame) = self.frames.try_recv() {
+            seen |= frame["kind"] == "task.cancelled";
+        }
+        seen
+    }
+
     /// Drain pending reports and report whether any of them was an Activity upload.
     pub fn saw_activity(&mut self) -> bool {
         let mut seen = false;

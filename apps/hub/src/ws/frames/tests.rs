@@ -6,8 +6,8 @@ use super::*;
 use std::sync::Arc;
 
 use myrlet_protocol::{
-    CancelState, ClaimTaskRequest, ExecutorKind, SlotId, TaskCancelledPayload, TaskId,
-    WorkerInventory,
+    CancelState, CancelTaskRequest, ClaimTaskRequest, ExecutorKind, SlotId, TaskCancelledPayload,
+    TaskId, WorkerInventory,
 };
 use myrlet_store::HubStore;
 use serde_json::json;
@@ -146,6 +146,18 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
                 slot_id: SlotId::new("slot-1"),
                 executor_kind: None,
             },
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    // A cancellation answer is only legitimate for a Task the Hub already holds as cancelled.
+    state
+        .store
+        .cancel_task(
+            "cancel-for-fence-test".to_string(),
+            task.id.clone(),
+            CancelTaskRequest::default(),
+            None,
             now_ms(),
         )
         .await

@@ -244,7 +244,16 @@ impl RuntimeCore {
                 )
                 .await
                 {
-                    tracing::warn!(task = %task.id, %error, "execution reference was not saved");
+                    // The Harness was started, but its identity now exists only in memory. If
+                    // this process exits before the end-of-handling event is saved, a restart
+                    // cannot prove the group: the record stays without an `execution_ref`, the
+                    // Slot stays occupied, and recovery reports it as uncertain rather than
+                    // inventing a Finish or a cancellation answer.
+                    tracing::warn!(
+                        task = %task.id,
+                        %error,
+                        "execution reference was not saved; process identity is unproven after a restart"
+                    );
                 }
             }
             Err(error) => {

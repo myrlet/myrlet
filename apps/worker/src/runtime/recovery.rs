@@ -8,7 +8,9 @@
 //!   already requested);
 //! - leader alive with a matching start time → re-adopt it: a cancel signals the proven group,
 //!   and the Worker polls until it disappears before reporting Finish;
-//! - anything else → `uncertain`, and the group is never signalled.
+//! - anything else → `uncertain`, and the group is never signalled. A registered record with
+//!   no durable `executionRef` (and no start failure or pending Finish) is in this group: its
+//!   process identity cannot be proven, so its Slot stays occupied and nothing is reported.
 //!
 //! `worker.hello` also lists the retained Task IDs, so the Hub replays any unacknowledged
 //! `task.cancel`; a recorded cancel report is re-sent by the normal flush.
@@ -52,7 +54,18 @@ impl RuntimeCore {
                 ));
             }
             let Some(execution_ref) = record.execution_ref.clone() else {
-                continue; // registered but never submitted (or already ended)
+                // Registered without a durable execution identity. A start failure already
+                // converges through the Finish path, and a pending Finish needs no probe.
+                // Anything else may be a crash between `submit` and the identity write, so the
+                // process cannot be proven either way: nothing is signalled, no cancellation
+                // answer or Finish is invented, and the Slot stays occupied.
+                if record.submit_error.is_none() && !record.finish_pending {
+                    tracing::warn!(
+                        task = %record.task_id,
+                        "registered execution has no provable identity; leaving it uncertain"
+                    );
+                }
+                continue;
             };
             match probe(execution_ref.as_str()) {
                 Probe::Gone => self.observed_gone(&record).await,
