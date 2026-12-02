@@ -55,7 +55,7 @@ fn task_status_counts(conn: &Connection) -> Result<TaskStatusCounts, StoreError>
             Some(TaskStatus::Finished) => counts.finished = count,
             Some(TaskStatus::Cancelled) => counts.cancelled = count,
             None => {
-                return Err(StoreError::invalid(format!(
+                return Err(StoreError::corrupt(format!(
                     "unknown stored task status {status}"
                 )))
             }

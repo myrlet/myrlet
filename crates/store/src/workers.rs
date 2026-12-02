@@ -100,7 +100,7 @@ fn parse_approval(raw: &str) -> Result<WorkerApprovalStatus, StoreError> {
     match raw {
         "pending" => Ok(WorkerApprovalStatus::Pending),
         "approved" => Ok(WorkerApprovalStatus::Approved),
-        other => Err(StoreError::invalid(format!(
+        other => Err(StoreError::corrupt(format!(
             "unknown stored worker approval {other}"
         ))),
     }
@@ -112,7 +112,7 @@ fn parse_approval(raw: &str) -> Result<WorkerApprovalStatus, StoreError> {
 /// rather than a silent fallback to `worker` or `owner`.
 pub(crate) fn parse_permission_tier(raw: &str) -> Result<PermissionTier, StoreError> {
     PermissionTier::parse(raw).ok_or_else(|| {
-        StoreError::invalid(format!(
+        StoreError::corrupt(format!(
             "stored worker permission tier {raw:?} is not worker or owner"
         ))
     })

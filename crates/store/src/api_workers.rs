@@ -247,17 +247,23 @@ impl HubStore {
             .await
     }
 
-    /// One Worker's detail; `admin` selects the administration-only fields.
+    /// One Worker's detail; `caller` is `None` for Admin and `Some` for a Worker principal.
     pub async fn worker_detail(
         &self,
         worker_id: WorkerId,
         online_map: HashSet<WorkerId>,
-        admin: bool,
+        caller: Option<WorkerId>,
         claimable_limit: usize,
     ) -> Result<WorkerDetailView, StoreError> {
         self.db
             .call(move |conn| {
-                inventory::worker_detail_view(conn, &worker_id, &online_map, admin, claimable_limit)
+                inventory::worker_detail_view(
+                    conn,
+                    &worker_id,
+                    &online_map,
+                    caller.as_ref(),
+                    claimable_limit,
+                )
             })
             .await
     }

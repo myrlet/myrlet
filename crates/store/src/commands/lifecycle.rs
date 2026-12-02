@@ -74,7 +74,6 @@ pub fn cancel_task(
         &tx,
         IdempotencyScope::new(OP_CANCEL, caller, idempotency_key),
         &digest,
-        200,
         &serde_json::to_string(&record)?,
         now_ms,
     )?;
@@ -129,7 +128,6 @@ pub fn finish_coordination_task(
         &tx,
         IdempotencyScope::new(OP_FINISH, caller, idempotency_key),
         &digest,
-        200,
         &serde_json::to_string(&record)?,
         now_ms,
     )?;

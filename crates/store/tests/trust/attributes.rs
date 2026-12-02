@@ -49,7 +49,7 @@ async fn name_and_roles_are_stored_and_exposed_on_the_owner_and_admin_views() {
     assert_eq!(snapshot[0].roles, vec!["gpu", "nightly"]);
 
     let admin = store
-        .worker_detail(worker_id.clone(), HashSet::new(), true, 50)
+        .worker_detail(worker_id.clone(), HashSet::new(), None, 50)
         .await
         .unwrap();
     assert_eq!(admin.worker.name.as_deref(), Some("builder"));
@@ -57,7 +57,7 @@ async fn name_and_roles_are_stored_and_exposed_on_the_owner_and_admin_views() {
     assert_eq!(admin.created_at_ms, Some(T0));
 
     let owner = store
-        .worker_detail(worker_id, HashSet::new(), false, 0)
+        .worker_detail(worker_id.clone(), HashSet::new(), Some(worker_id), 0)
         .await
         .unwrap();
     assert_eq!(owner.worker.name.as_deref(), Some("builder"));

@@ -194,7 +194,6 @@ pub fn import_bundle(
         &tx,
         IdempotencyScope::new(OP_BUNDLE, owner_worker_id, idempotency_key),
         &digest,
-        201,
         &serde_json::to_string(&response)?,
         now_ms,
     )?;

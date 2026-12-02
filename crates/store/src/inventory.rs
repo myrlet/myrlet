@@ -220,13 +220,17 @@ pub fn get_worker(
 
 /// One Worker's detail. The Owner view carries status, inventory, `name`/`roles`; the
 /// Admin view adds the stored tier, credential lifecycle times, and claimable Task IDs.
+///
+/// `caller` follows the store's caller convention: `None` is the Admin principal, and
+/// `Some(worker_id)` is a Worker principal (the Hub admits only global readers here).
 pub fn worker_detail_view(
     conn: &rusqlite::Connection,
     worker_id: &WorkerId,
     online_map: &HashSet<WorkerId>,
-    admin: bool,
+    caller: Option<&WorkerId>,
     claimable_limit: usize,
 ) -> Result<WorkerDetailView, StoreError> {
+    let admin = caller.is_none();
     let row = load_worker(conn, worker_id)?;
     let claimable_task_ids = if admin && row.may_claim() {
         crate::reads::claimable_for_worker(conn, row.inventory()?.as_ref(), claimable_limit)?

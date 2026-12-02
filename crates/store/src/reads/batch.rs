@@ -18,7 +18,7 @@ use myrlet_protocol::{
 
 use crate::error::StoreError;
 use crate::reads::PARAM_CHUNK;
-use crate::task_row::{map_task, to_task_row, TaskRow, TASK_COLUMNS};
+use crate::task_row::{task_row, TaskRow, TASK_COLUMNS};
 
 /// Every derived field one bounded page or tree needs, fetched in batch.
 #[derive(Default)]
@@ -46,7 +46,7 @@ impl Derived {
         })
     }
 
-    fn summary(&self, row: &TaskRow) -> SnapshotTaskSummary {
+    fn summary(&mut self, row: &TaskRow) -> SnapshotTaskSummary {
         let id = &row.id;
         SnapshotTaskSummary {
             id: row.id.clone(),
@@ -54,8 +54,8 @@ impl Derived {
             root_task_id: row.root_task_id.clone(),
             depth: row.depth,
             source_task_id: row.source_task_id.clone(),
-            dependencies: self.dependencies.get(id).cloned().unwrap_or_default(),
-            blocked_by: self.blocked_by.get(id).cloned().unwrap_or_default(),
+            dependencies: self.dependencies.remove(id).unwrap_or_default(),
+            blocked_by: self.blocked_by.remove(id).unwrap_or_default(),
             workspace_id: row.workspace_id.clone(),
             title: row.title.clone(),
             status: row.status,
@@ -66,13 +66,13 @@ impl Derived {
             slot_id: row.slot_id.clone(),
             executor_kind: row.executor_kind,
             cancel_state: row.cancel_state,
-            progress_summary: self.documents.get(id).map(ProgressFileDocument::summary),
-            activity_count: self.activity_counts.get(id).copied().unwrap_or(0),
-            subtree: self.subtrees.get(id).cloned().unwrap_or_default(),
+            progress_summary: self.documents.remove(id).map(|document| document.summary()),
+            activity_count: self.activity_counts.remove(id).unwrap_or(0),
+            subtree: self.subtrees.remove(id).unwrap_or_default(),
         }
     }
 
-    fn record(&self, row: &TaskRow) -> Result<TaskRecord, StoreError> {
+    fn record(&mut self, row: &TaskRow) -> Result<TaskRecord, StoreError> {
         let id = &row.id;
         Ok(TaskRecord {
             id: row.id.clone(),
@@ -84,7 +84,7 @@ impl Derived {
             updated_at_ms: row.updated_at_ms,
             finished_at_ms: row.finished_at_ms,
             task: row.definition()?,
-            blocked_by: self.blocked_by.get(id).cloned().unwrap_or_default(),
+            blocked_by: self.blocked_by.remove(id).unwrap_or_default(),
             claimed_worker_id: row.claimed_worker_id.clone(),
             slot_id: row.slot_id.clone(),
             executor_kind: row.executor_kind,
@@ -95,13 +95,10 @@ impl Derived {
             result_sha256: row.result_sha256.clone(),
             result_recorded_at_ms: row.result_recorded_at_ms,
             harness_summary: row.harness_summary.clone(),
-            progress: self
-                .documents
-                .get(id)
-                .map(|document| document.progress.clone()),
-            activity_count: self.activity_counts.get(id).copied().unwrap_or(0),
+            progress: self.documents.remove(id).map(|document| document.progress),
+            activity_count: self.activity_counts.remove(id).unwrap_or(0),
             run: row.run.run_record(),
-            subtree: self.subtrees.get(id).cloned().unwrap_or_default(),
+            subtree: self.subtrees.remove(id).unwrap_or_default(),
         })
     }
 }
@@ -111,26 +108,20 @@ pub(crate) fn summaries(
     conn: &Connection,
     rows: &[TaskRow],
 ) -> Result<Vec<SnapshotTaskSummary>, StoreError> {
-    let derived = Derived::load(conn, rows)?;
+    let mut derived = Derived::load(conn, rows)?;
     Ok(rows.iter().map(|row| derived.summary(row)).collect())
 }
 
 /// Authoritative Task records for one bounded page of rows, in row order.
 pub(crate) fn records(conn: &Connection, rows: &[TaskRow]) -> Result<Vec<TaskRecord>, StoreError> {
-    let derived = Derived::load(conn, rows)?;
+    let mut derived = Derived::load(conn, rows)?;
     rows.iter().map(|row| derived.record(row)).collect()
 }
 
 /// One Task record assembled from batched derived data.
 pub(crate) fn record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
-    let derived = Derived::load(conn, std::slice::from_ref(row))?;
+    let mut derived = Derived::load(conn, std::slice::from_ref(row))?;
     derived.record(row)
-}
-
-/// Subtree counts for one root, without loading the rest of the record.
-pub(crate) fn subtree(conn: &Connection, task_id: &TaskId) -> Result<SubtreeCounts, StoreError> {
-    let mut counts = load_subtree_counts(conn, std::slice::from_ref(task_id))?;
-    Ok(counts.remove(task_id).unwrap_or_default())
 }
 
 /// Load Task rows for `ids`, returned in the caller's order; a missing ID is `NotFound`.
@@ -148,9 +139,9 @@ pub(crate) fn load_rows_by_ids(
             placeholders(chunk.len())
         );
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), map_task)?;
-        for raw in rows {
-            let row = to_task_row(raw?)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), task_row)?;
+        for row in rows {
+            let row = row?;
             by_id.insert(row.id.clone(), row);
         }
     }
@@ -233,8 +224,9 @@ fn load_blocked_dependencies(
         })?;
         for row in rows {
             let (task_id, dependency, status) = row?;
-            let status = TaskStatus::parse(&status)
-                .ok_or_else(|| StoreError::invalid(format!("unknown task status {status}")))?;
+            let status = TaskStatus::parse(&status).ok_or_else(|| {
+                StoreError::corrupt(format!("unknown stored task status {status}"))
+            })?;
             if status != TaskStatus::Finished {
                 map.entry(TaskId::new(task_id))
                     .or_default()

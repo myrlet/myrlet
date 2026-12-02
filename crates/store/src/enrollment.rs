@@ -71,6 +71,8 @@ pub fn prune_enrollment_codes(
 /// Redeem a pairing code in one step: bind a Worker and hand back its only plaintext credential.
 /// A fresh pairing (or a re-pair after revocation) starts a new approval decision, resets
 /// the permission tier to `worker`, clears the stored attributes and the latest inventory.
+/// The code's `suggestedWorkerId` only supplies a default when the request omits `workerId`;
+/// an explicit request identity wins, so a suggestion never binds the pairing.
 pub fn redeem_pairing_code(
     conn: &mut Connection,
     hub_id: &str,

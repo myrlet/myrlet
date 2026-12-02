@@ -99,7 +99,6 @@ pub fn create_task(
         &tx,
         IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
         &digest,
-        201,
         &serde_json::to_string(&response)?,
         now_ms,
     )?;
@@ -174,7 +173,6 @@ pub fn update_task(
         &tx,
         IdempotencyScope::new(OP_UPDATE, caller, idempotency_key),
         &digest,
-        200,
         &serde_json::to_string(&record)?,
         now_ms,
     )?;

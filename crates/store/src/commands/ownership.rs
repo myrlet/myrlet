@@ -59,7 +59,6 @@ pub fn take_ownership(
         &tx,
         IdempotencyScope::new(OP_TAKEOVER, caller, idempotency_key),
         &digest,
-        200,
         &serde_json::to_string(&record)?,
         now_ms,
     )?;

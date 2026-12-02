@@ -119,7 +119,7 @@ pub fn blocked_dependencies(
     for row in rows {
         let (id, status) = row?;
         let status = TaskStatus::parse(&status)
-            .ok_or_else(|| StoreError::invalid(format!("unknown task status {status}")))?;
+            .ok_or_else(|| StoreError::corrupt(format!("unknown stored task status {status}")))?;
         if status != TaskStatus::Finished {
             blocking.push(BlockingDependency {
                 task_id: TaskId::new(id),

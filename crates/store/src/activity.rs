@@ -40,8 +40,8 @@ fn parse_kind(raw: &str) -> Result<ActivityKind, StoreError> {
         "prompt" => Ok(ActivityKind::Prompt),
         "message" => Ok(ActivityKind::Message),
         "toolCall" => Ok(ActivityKind::ToolCall),
-        other => Err(StoreError::invalid(format!(
-            "unknown activity kind {other}"
+        other => Err(StoreError::corrupt(format!(
+            "unknown stored activity kind {other}"
         ))),
     }
 }
@@ -59,8 +59,8 @@ fn parse_status(raw: &str) -> Result<ActivityStatus, StoreError> {
         "running" => Ok(ActivityStatus::Running),
         "completed" => Ok(ActivityStatus::Completed),
         "unknown" => Ok(ActivityStatus::Unknown),
-        other => Err(StoreError::invalid(format!(
-            "unknown activity status {other}"
+        other => Err(StoreError::corrupt(format!(
+            "unknown stored activity status {other}"
         ))),
     }
 }
@@ -300,7 +300,7 @@ pub fn read_activity(
         let (seq, kind, text, name, input, output, is_error, status) = row?;
         items.push(ActivityItem {
             seq: u64::try_from(seq)
-                .map_err(|_| StoreError::invalid("stored activity sequence is negative"))?,
+                .map_err(|_| StoreError::corrupt("stored activity sequence is negative"))?,
             kind: parse_kind(&kind)?,
             text,
             name,

@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use myrlet_protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, CancelTaskRequest,
     CapabilityListResponse, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot,
-    HubEventEnvelope, StatsResponse, TaskBundleImportRequest, TaskDefinition, TaskEligibility,
-    TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection,
-    TaskTreeResponse, UpdateTaskRequest, WorkerId,
+    HubEventEnvelope, StatsResponse, TaskBundleImportRequest, TaskCursor, TaskDefinition,
+    TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord,
+    TaskTreeDirection, TaskTreeResponse, UpdateTaskRequest, WorkerId,
 };
 
 use crate::{
@@ -331,6 +331,7 @@ impl HubStore {
     }
 
     /// Claimability of one Task, used for diagnostic reads.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn task_eligibility(&self, task_id: TaskId) -> Result<TaskEligibility, StoreError> {
         self.db
             .call(move |conn| reads::eligibility(conn, &task_id))
@@ -350,6 +351,7 @@ impl HubStore {
     }
 
     /// Oldest claimable Task IDs for one Worker's latest inventory.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn claimable_for_worker(
         &self,
         worker_id: WorkerId,
@@ -369,19 +371,11 @@ impl HubStore {
 
     pub async fn list_queued_tasks(
         &self,
-        after: Option<(i64, String)>,
+        after: Option<TaskCursor>,
         limit: usize,
     ) -> Result<reads::QueuedPage, StoreError> {
         self.db
-            .call(move |conn| {
-                reads::list_queued_tasks(
-                    conn,
-                    after
-                        .as_ref()
-                        .map(|(created_at_ms, id)| (*created_at_ms, id.as_str())),
-                    limit,
-                )
-            })
+            .call(move |conn| reads::list_queued_tasks(conn, after.as_ref(), limit))
             .await
     }
 

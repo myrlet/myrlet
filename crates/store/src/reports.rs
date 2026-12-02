@@ -157,6 +157,6 @@ mod tests {
         insert_task(&conn, &task_id, "not-a-status");
         let error = record_cancellation_report(&mut conn, &worker_id(), &report(task_id), 1)
             .expect_err("a corrupt stored status must propagate");
-        assert!(matches!(error, StoreError::InvalidInput(_)), "{error}");
+        assert!(matches!(error, StoreError::Sqlite(_)), "{error}");
     }
 }
