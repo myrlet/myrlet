@@ -136,6 +136,37 @@ impl LocalReply {
     }
 }
 
+/// Effective status of the Worker-local result compare performed by `result status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResultComparison {
+    /// Local and Hub bytes are identical.
+    Equal,
+    /// Both sides have content, and it differs.
+    Different,
+    /// The Worker has content and the Hub has none.
+    MissingRemotely,
+    /// The Hub has content and the Worker has none.
+    MissingLocally,
+    /// Neither side has any content.
+    Absent,
+    /// The Hub could not be reached; nothing was compared.
+    Unknown,
+}
+
+impl ResultComparison {
+    /// Canonical `outcome` token for `result status`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Equal => "equal",
+            Self::Different => "different",
+            Self::MissingRemotely => "missing_remotely",
+            Self::MissingLocally => "missing_locally",
+            Self::Absent => "absent",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 /// Send one command to the running Worker and read its reply.
 pub fn send(socket: &Path, command: &LocalCommand) -> Result<LocalReply, LocalChannelError> {
     let mut stream = UnixStream::connect(socket).map_err(|source| LocalChannelError::Connect {
@@ -257,5 +288,19 @@ mod tests {
         assert_eq!(value["context"]["workspaceId"], "ops");
         assert_eq!(value["context"]["workspacePrompt"], "workspace");
         assert_eq!(value["context"]["workerPrompt"], "worker");
+    }
+
+    #[test]
+    fn result_comparison_uses_the_documented_outcome_tokens() {
+        for (comparison, token) in [
+            (ResultComparison::Equal, "equal"),
+            (ResultComparison::Different, "different"),
+            (ResultComparison::MissingRemotely, "missing_remotely"),
+            (ResultComparison::MissingLocally, "missing_locally"),
+            (ResultComparison::Absent, "absent"),
+            (ResultComparison::Unknown, "unknown"),
+        ] {
+            assert_eq!(comparison.as_str(), token);
+        }
     }
 }

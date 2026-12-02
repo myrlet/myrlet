@@ -242,7 +242,7 @@ async fn status(
     };
     LocalReply {
         hub_confirmed: None,
-        outcome: label(comparison).to_string(),
+        outcome: comparison.as_str().to_string(),
         hub_sha256: hub_sha,
         local_sha256: local_sha,
         ..LocalReply::accepted(command, "")
@@ -256,17 +256,6 @@ fn compare(local: Option<&str>, hub: Option<&str>) -> ResultComparison {
         (Some(_), None) => ResultComparison::MissingRemotely,
         (None, Some(_)) => ResultComparison::MissingLocally,
         (None, None) => ResultComparison::Absent,
-    }
-}
-
-fn label(comparison: ResultComparison) -> &'static str {
-    match comparison {
-        ResultComparison::Equal => "equal",
-        ResultComparison::Different => "different",
-        ResultComparison::MissingRemotely => "missing_remotely",
-        ResultComparison::MissingLocally => "missing_locally",
-        ResultComparison::Absent => "absent",
-        ResultComparison::Unknown => "unknown",
     }
 }
 
