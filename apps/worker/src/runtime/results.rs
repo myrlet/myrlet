@@ -82,7 +82,7 @@ impl RuntimeCore {
         })
         .await
         .map_err(result_store_error)?
-        .ok_or_else(|| ReportError::Local("no locally recorded Task".into()))?;
+        .ok_or_else(|| ReportError::NoLocalTask(task_id.to_string()))?;
         match self
             .reporter
             .post_result(connection_id, task_id, request)
@@ -153,12 +153,12 @@ impl RuntimeCore {
             return Ok(None);
         };
         let Some(connection_id) = self.connection_id() else {
-            return Err(ReportError::Local("no live Hub connection".into()));
+            return Err(ReportError::NoConnection);
         };
         let local = read_result(&record.result_path());
         let wanted = local
             .content()
-            .map_err(|error| ReportError::Local(format!("incomplete local read: {error}")))?
+            .map_err(|error| ReportError::LocalRead(task_id.to_string(), error.to_string()))?
             .map(str::to_owned);
         let wanted_sha = wanted.as_deref().map(result_sha256);
         let request = match pending_intent(&record, wanted_sha.as_deref()) {
@@ -169,9 +169,8 @@ impl RuntimeCore {
             // A manual `done` / `result sync` forces one reconciliation even when the Hub
             // already holds the same content: a fresh intent still replays safely.
             PendingIntent::Confirmed | PendingIntent::New => {
-                let observed_at_ms = monotonic_result_stamp(&record).ok_or_else(|| {
-                    ReportError::Local("Result observation stamp is exhausted".into())
-                })?;
+                let observed_at_ms = monotonic_result_stamp(&record)
+                    .ok_or_else(|| ReportError::ResultStampExhausted(task_id.to_string()))?;
                 ResultReportRequest {
                     observed_at_ms,
                     text: wanted,
