@@ -37,6 +37,8 @@ pub enum PathError {
     NotRegularFile,
     #[error("managed path {path:?} is accessible by group or others (mode {mode:o})")]
     PermissiveMode { path: PathBuf, mode: u32 },
+    #[error("managed path {path:?} is not owned by the current effective user")]
+    NotOwned { path: PathBuf },
     #[error("I/O error at {path:?}: {source}")]
     Io {
         path: PathBuf,
@@ -176,6 +178,44 @@ pub fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PathEr
         return Err(io_error(path, source));
     }
     Ok(())
+}
+
+/// Read credentials only from a private parent and a verified file descriptor.
+pub fn open_private_read(path: &Path) -> Result<fs::File, PathError> {
+    let parent = path.parent().ok_or(PathError::NotDirectory)?;
+    verify_private_dir(parent)?;
+    verify_private_file(path)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(path)
+        .map_err(|source| io_error(path, source))?;
+    verify_private_file_handle(path, &file)?;
+    Ok(file)
+}
+
+/// Check the descriptor used for I/O, including changes between path lookup and open.
+pub fn verify_private_file_handle(path: &Path, file: &fs::File) -> Result<(), PathError> {
+    let metadata = file.metadata().map_err(|source| io_error(path, source))?;
+    if !metadata.is_file() {
+        return Err(PathError::NotRegularFile);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no arguments or preconditions.
+        if metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(PathError::NotOwned {
+                path: path.to_path_buf(),
+            });
+        }
+    }
+    verify_owner_only(path, &metadata)
 }
 
 /// Verify the SQLite database file and any existing `-wal` / `-shm` sidecars.

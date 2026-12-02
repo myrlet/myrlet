@@ -94,6 +94,35 @@ async fn a_surviving_same_group_child_keeps_handling_open_after_the_leader_exits
     assert_eq!(ended.execution_ref, execution_ref);
 }
 
+/// Harness children start with an owner-only umask, so files they create are private by
+/// default instead of inheriting the Worker operator's umask.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spawned_child_gets_an_owner_only_umask() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let events = directory.path().join("events.jsonl");
+    let stderr = directory.path().join("stderr.log");
+    let args = vec!["-c".to_owned(), "umask".to_owned()];
+
+    let (tx, mut rx) = mpsc::channel::<HandlingEnded>(4);
+    let runner = ProcessRunner::new();
+    runner
+        .spawn(
+            "process",
+            &TaskId::new("task_umask"),
+            spec("/bin/sh", &args, events.as_path(), stderr.as_path()),
+            tx,
+        )
+        .expect("spawn the leader");
+
+    tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("end of handling is reported")
+        .expect("end-of-handling channel stays open");
+    let printed = std::fs::read_to_string(&events).expect("read captured stdout");
+    let mask = u32::from_str_radix(printed.trim(), 8).expect("octal umask");
+    assert_eq!(mask & 0o077, 0o077, "child umask is owner-only");
+}
+
 /// The ordinary path is unchanged: with no descendant, the leader exit is the group ending.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_leader_exit_with_no_descendants_reports_handling_ended() {

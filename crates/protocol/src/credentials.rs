@@ -5,13 +5,13 @@
 //! missing, corrupt, permissive, or incomplete document never yields a credential.
 
 use std::fmt;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::id::WorkerId;
-use crate::paths::{verify_private_file, PathError};
+use crate::paths::{open_private_read, PathError};
 
 /// Durable `(hubId, workerId)` binding plus the Worker's bearer credential.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,21 +63,22 @@ pub enum CredentialsError {
     Path(#[from] PathError),
 }
 
-/// Load the stored binding, verifying `0600`-style ownership first. Never generates one.
+/// Load the stored binding, verifying the private parent and the opened `0600` file handle
+/// first. Never generates one.
 pub fn load_worker_credentials(path: &Path) -> Result<WorkerCredentials, CredentialsError> {
-    verify_private_file(path)?;
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => {
+    let mut file = match open_private_read(path) {
+        Ok(file) => file,
+        Err(PathError::Io { source, .. }) if source.kind() == ErrorKind::NotFound => {
             return Err(CredentialsError::Missing(path.to_path_buf()))
         }
-        Err(source) => {
-            return Err(CredentialsError::Io {
-                path: path.to_path_buf(),
-                source,
-            })
-        }
+        Err(error) => return Err(error.into()),
     };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|source| CredentialsError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
     let credentials: WorkerCredentials =
         serde_json::from_slice(&bytes).map_err(|source| CredentialsError::Document {
             path: path.to_path_buf(),
