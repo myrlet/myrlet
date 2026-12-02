@@ -150,20 +150,25 @@ struct Graph {
 }
 
 async fn build_graph(store: &HubStore) -> Graph {
-    let _ = enrolled(store, &["shell"]).await;
+    let worker = enrolled(store, &["shell"]).await;
     let root = submit(store, "root", definition("root"), T0).await;
     let claimed = submit(store, "claimed", child("claimed", &root), T0 + 1).await;
     store
-        .claim_task(worker(), claim(&claimed), T0 + 2)
+        .claim_task(worker.clone(), claim(&claimed), T0 + 2)
         .await
         .unwrap();
     store
-        .record_progress(worker(), claimed.clone(), progress(10, "working"), T0 + 3)
+        .record_progress(
+            worker.clone(),
+            claimed.clone(),
+            progress(10, "working"),
+            T0 + 3,
+        )
         .await
         .unwrap();
     store
         .record_activity(
-            worker(),
+            worker.clone(),
             claimed.clone(),
             activity(vec![prompt(0, "go")]),
             T0 + 4,
@@ -172,7 +177,7 @@ async fn build_graph(store: &HubStore) -> Graph {
         .unwrap();
     store
         .record_result(
-            worker(),
+            worker.clone(),
             claimed.clone(),
             result(1, Some("# Findings")),
             T0 + 5,

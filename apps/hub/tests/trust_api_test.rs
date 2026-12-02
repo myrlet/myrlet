@@ -2,24 +2,8 @@
 
 mod common;
 
-use common::{read_frame, start, ADMIN};
+use common::{claim_body, queued_task, read_frame, start, ADMIN};
 use serde_json::json;
-
-fn claim_body(task_id: &str) -> String {
-    json!({ "taskId": task_id, "slotId": "slot-1" }).to_string()
-}
-
-async fn queued_task(hub: &common::Hub, key: &str) -> String {
-    let definition = json!({ "title": "Trust", "prompt": "p" }).to_string();
-    let created = hub
-        .post_admin("/v1/tasks", Some(key), Some(&definition))
-        .await;
-    assert_eq!(created.0, 201, "{}", created.1);
-    created.1["task"]["id"]
-        .as_str()
-        .expect("task id")
-        .to_owned()
-}
 
 #[tokio::test]
 async fn the_policy_defaults_on_and_is_admin_only() {
@@ -86,7 +70,7 @@ async fn a_pending_worker_cannot_claim_and_approval_is_idempotent() {
     assert_eq!(listed.1["workers"][0]["inventory"]["slots"], 1);
 
     // A pending Worker is never woken; the claim gate is the Hub's, not a local check.
-    let task_id = queued_task(&hub, "pending").await;
+    let task_id = queued_task(&hub, "pending", "Trust").await;
     let refused = hub
         .post_worker(
             "/v1/workers/claim",

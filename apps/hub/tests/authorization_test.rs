@@ -3,24 +3,8 @@
 
 mod common;
 
-use common::{read_frame, start};
+use common::{claim_body, queued_task, read_frame, start};
 use serde_json::json;
-
-fn claim_body(task_id: &str) -> String {
-    json!({ "taskId": task_id, "slotId": "slot-1" }).to_string()
-}
-
-async fn queued_task(hub: &common::Hub, key: &str, title: &str) -> String {
-    let definition = json!({ "title": title, "prompt": "p" }).to_string();
-    let created = hub
-        .post_admin("/v1/tasks", Some(key), Some(&definition))
-        .await;
-    assert_eq!(created.0, 201, "{}", created.1);
-    created.1["task"]["id"]
-        .as_str()
-        .expect("task id")
-        .to_owned()
-}
 
 #[tokio::test]
 async fn a_new_pairing_defaults_to_the_worker_tier() {

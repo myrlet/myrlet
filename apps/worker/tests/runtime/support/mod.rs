@@ -1,7 +1,6 @@
-//! In-process Hub stub: Task-centric Worker HTTP endpoints plus one WSS control socket.
-//!
-//! Shared by several test binaries; each exercises a subset of these helpers, so helpers a
-//! given binary does not touch remain public to the test crate rather than being dead code.
+//! Shared fixtures for the one Worker integration-test binary: a stub Hub, a disposable
+//! home, process probes, and the runtime boot/stop lifecycle. A helper a given topic module
+//! does not touch is still part of the shared fixture surface rather than dead code.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -32,13 +31,14 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex;
 
 use myrlet_worker::TaskStore;
-use myrlet_worker_daemon::credentials::WorkerCredentials;
+use myrlet_worker_daemon::credentials::{save_credentials, WorkerCredentials};
+use myrlet_worker_daemon::runtime::WorkerRuntime;
+use myrlet_worker_daemon::WorkerConfig;
+use tokio::sync::watch;
 
 pub const WORKER_ID: &str = "wkr_000000000000";
 pub const CREDENTIAL: &str = "test-worker-credential";
 pub const CONNECTION_ID: &str = "conn_stub";
-pub const SLOT_ID: &str = "slot-1";
-pub const TASK_ID: &str = "task_one";
 
 /// The Hub's shared request-body bound echoed by the stub, so an oversized Activity upload
 /// is rejected with `413` exactly as the real Hub would reject it.
@@ -250,6 +250,77 @@ pub fn temp_home() -> (tempfile::TempDir, MyrletHome) {
 /// Write `yaml` as the private `worker.yaml` under `home`.
 pub fn write_config(home: &MyrletHome, yaml: &str) {
     write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
+}
+
+/// Write an executable helper script (`0700`) and return its path.
+pub fn write_script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+    std::fs::create_dir_all(dir).expect("create script dir");
+    let path = dir.join(name);
+    std::fs::write(&path, body).expect("write script");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+            .expect("make script executable");
+    }
+    path
+}
+
+/// Whether a process with `pid` currently exists.
+#[cfg(unix)]
+pub fn process_alive(pid: i32) -> bool {
+    // SAFETY: `kill(pid, 0)` only probes for the process; it accesses no memory.
+    let result = unsafe { libc::kill(pid, 0) };
+    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// Kill the owned process-group leader if the test fails before it is observed gone.
+#[cfg(unix)]
+pub struct KillOnDrop(pub i32);
+#[cfg(unix)]
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if process_alive(self.0) {
+            // SAFETY: negative pid targets the harness group; `kill` has no memory preconditions.
+            unsafe { libc::kill(-self.0, libc::SIGKILL) };
+            // SAFETY: as above; also covers a leader that left its own group.
+            unsafe { libc::kill(self.0, libc::SIGKILL) };
+        }
+    }
+}
+
+/// One Worker runtime started over a fresh home and the stub Hub.
+pub struct Running {
+    /// Kept alive so the home outlives the runtime.
+    _directory: tempfile::TempDir,
+    pub home: MyrletHome,
+    shutdown: watch::Sender<bool>,
+    worker: tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+}
+
+impl Running {
+    /// Signal shutdown and require a clean exit inside the product's drain bound.
+    pub async fn stop(self) {
+        stop_worker(self.worker, self.shutdown).await;
+    }
+}
+
+/// Write the config, store credentials, and start one Worker runtime against `hub`.
+pub fn boot(hub: &StubHub, yaml: &str) -> Running {
+    assert!(!hub.url.is_empty(), "the stub Hub has a URL");
+    let (directory, home) = temp_home();
+    write_config(&home, yaml);
+    save_credentials(&home.worker_credentials(), &credentials()).expect("credentials");
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, credentials()).expect("runtime");
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+    Running {
+        _directory: directory,
+        home,
+        shutdown,
+        worker,
+    }
 }
 
 /// Poll `probe` until it is true or `limit` elapses; returns the final value.
@@ -1058,10 +1129,6 @@ pub fn claude_yaml(hub_url: &str, slots: u16, program: &str) -> String {
 }
 
 /// The Task directory path for one Task inside a Home.
-pub fn task_dir(home: &myrlet_protocol::MyrletHome, task_id: &str) -> std::path::PathBuf {
-    home.worker_tasks_dir().join(task_id)
-}
-
 /// Read the durable per-Task record the Worker wrote to `tasks/<id>/task.json`.
 pub fn stored_record(
     home: &myrlet_protocol::MyrletHome,

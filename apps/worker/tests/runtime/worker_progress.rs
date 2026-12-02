@@ -1,10 +1,9 @@
 //! Progress reconciliation semantics: bounded private reads, normalized digests, durable
 //! pending intent persisted before sending, replay after a lost acknowledgement, the
 //! A -> B -> A case, restart recovery, and missing/invalid/empty behaviour.
-
 #![cfg(unix)]
 
-pub mod support;
+use crate::support;
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;

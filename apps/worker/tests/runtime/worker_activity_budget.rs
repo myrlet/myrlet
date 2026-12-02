@@ -2,10 +2,9 @@
 //! prefixes, a failed or ambiguously acknowledged batch is retried without skipping, an
 //! individually oversized record becomes a durable placeholder, and Finish is posted after
 //! the final batch. The stub Hub enforces the real 2 MiB request-body bound.
-
 #![cfg(unix)]
 
-pub mod support;
+use crate::support;
 
 use std::time::Duration;
 

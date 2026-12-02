@@ -2,10 +2,9 @@
 //! stay inside `shutdownTimeoutMs`. Shutdown only signals and waits; it records no
 //! cancellation answer, because the Hub never requested one. An execution that cannot be
 //! shown to have ended keeps its Slot and stays honestly unresolved; no Finish is fabricated.
-
 #![cfg(unix)]
 
-pub mod support;
+use crate::support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
@@ -14,7 +13,7 @@ use myrlet_worker::TaskStore;
 use myrlet_worker_daemon::credentials::save_credentials;
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
-use support::{temp_home, write_config, Report};
+use support::{process_alive, temp_home, write_config, KillOnDrop, Report};
 use tokio::sync::watch;
 
 /// Poll for the leader PID the harness script wrote.
@@ -29,12 +28,6 @@ fn poll_leader(path: &std::path::Path) -> i32 {
         std::thread::sleep(Duration::from_millis(20));
     }
     panic!("the harness leader never started");
-}
-
-fn process_alive(pid: i32) -> bool {
-    // SAFETY: `kill(pid, 0)` only probes for the process; it accesses no memory.
-    let result = unsafe { libc::kill(pid, 0) };
-    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// Wait for the owned group leader to disappear after it was signalled.
@@ -60,19 +53,6 @@ async fn wait_for_cancel_answer(hub: &mut support::StubHub) -> serde_json::Value
         let frame = hub.next_frame().await;
         if frame["kind"] == "task.cancelled" {
             return frame;
-        }
-    }
-}
-
-/// Kill the owned process group leader if the test fails before it is observed gone.
-struct KillOnDrop(i32);
-impl Drop for KillOnDrop {
-    fn drop(&mut self) {
-        if process_alive(self.0) {
-            // SAFETY: negative pid targets the harness group; `kill` has no memory preconditions.
-            unsafe { libc::kill(-self.0, libc::SIGKILL) };
-            // SAFETY: as above; also covers a leader that left its own group.
-            unsafe { libc::kill(self.0, libc::SIGKILL) };
         }
     }
 }

@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::fixtures::{clear_trust_gates, create_task, show, status};
+use crate::fixtures::{clear_trust_gates, create_task, show, show_status};
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_worker,
     shutdown, spawn_daemon, start_hub, write_script,
@@ -77,7 +77,7 @@ async fn an_unreadable_result_file_never_clears_the_hub_copy() {
 
     let task = create_task(&client, "result-boundary", "Unreadable result", "shell");
     poll("the task to finish", Duration::from_secs(40), || {
-        (status(&show(&client, &task)) == "finished").then_some(())
+        (show_status(&show(&client, &task)) == "finished").then_some(())
     });
 
     // Result sync is independent of Finish, so watch a bounded window: the Hub copy must

@@ -31,10 +31,12 @@ pub struct Hub {
     pub base: String,
     pub connect_url: String,
     pub(crate) state: Option<HubState>,
+    /// Kept alive for the Hub's lifetime: `HubConfig` contains only the resolved path, so
+    /// dropping this earlier would delete the home out from under the running Hub.
+    pub(crate) _home: tempfile::TempDir,
 }
 
-fn config(ui_enabled: bool) -> HubConfig {
-    let home = tempfile::tempdir().unwrap();
+fn config(ui_enabled: bool, home: &tempfile::TempDir) -> HubConfig {
     HubConfig {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         admin_token: ADMIN.to_string(),
@@ -56,7 +58,8 @@ pub async fn start_with_ui(ui_enabled: bool) -> Hub {
 
 /// Start one Hub after the caller adjusts the configuration (for example its Admin token).
 pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
-    let mut config = config(true);
+    let home = tempfile::tempdir().unwrap();
+    let mut config = config(true, &home);
     adjust(&mut config);
     let state = HubState::new(
         config,
@@ -72,6 +75,7 @@ pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
         base: format!("http://{address}"),
         connect_url: format!("ws://{address}/v1/workers/connect"),
         state: Some(state),
+        _home: home,
     }
 }
 
@@ -332,6 +336,24 @@ impl Hub {
         assert_eq!(claimed.0, 200, "{}", claimed.1);
         task_id
     }
+}
+
+/// The body of one Worker claim for `slot-1`.
+pub fn claim_body(task_id: &str) -> String {
+    json!({ "taskId": task_id, "slotId": "slot-1" }).to_string()
+}
+
+/// Submit one authorized Task and return its id.
+pub async fn queued_task(hub: &Hub, key: &str, title: &str) -> String {
+    let definition = json!({ "title": title, "prompt": "p" }).to_string();
+    let created = hub
+        .post_admin("/v1/tasks", Some(key), Some(&definition))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    created.1["task"]["id"]
+        .as_str()
+        .expect("task id")
+        .to_owned()
 }
 
 fn inventory() -> Value {

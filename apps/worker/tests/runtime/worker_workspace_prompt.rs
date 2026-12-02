@@ -1,9 +1,8 @@
 //! Issue #96: claim-scoped prompt retrieval and truthful Activity `seq 0`.
 //! Stand-ins record the actual final argv and stdin, so no paid model is invoked.
-
 #![cfg(unix)]
 
-pub mod support;
+use crate::support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

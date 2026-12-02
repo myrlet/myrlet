@@ -14,14 +14,7 @@ use myrlet_protocol::{ClaimPromptContext, WorkspaceId};
 use myrlet_protocol::{SlotId, TaskId};
 use myrlet_worker::{LocalTaskRecord, StoreError, TaskStore};
 
-/// A `worker/tasks/` directory prepared exactly as the daemon prepares it.
-fn tasks_dir(root: &Path) -> PathBuf {
-    let worker_dir = root.join("worker");
-    ensure_private_dir(&worker_dir).unwrap();
-    let tasks = worker_dir.join("tasks");
-    ensure_private_dir(&tasks).unwrap();
-    tasks
-}
+mod support;
 
 fn record(tasks: &Path, task: &str) -> LocalTaskRecord {
     let dir = tasks.join(task);
@@ -47,7 +40,7 @@ fn write_record(dir: &Path, record: &LocalTaskRecord) {
 #[test]
 fn claim_prompt_context_survives_a_worker_restart() {
     let temp = tempfile::tempdir().unwrap();
-    let tasks = tasks_dir(temp.path());
+    let tasks = support::tasks_dir(temp.path());
     let mut task = record(&tasks, "task_prompt_context");
     task.claim_prompt_context = Some(ClaimPromptContext {
         workspace_id: WorkspaceId::new("ops"),
@@ -66,7 +59,7 @@ fn claim_prompt_context_survives_a_worker_restart() {
 #[test]
 fn a_symlinked_task_entry_fails_closed() {
     let temp = tempfile::tempdir().unwrap();
-    let tasks = tasks_dir(temp.path());
+    let tasks = support::tasks_dir(temp.path());
     // A real, private Task directory the symlink will point at.
     let target = record(&tasks, "task_real");
     write_record(&target.task_dir, &target);
@@ -85,7 +78,7 @@ fn a_symlinked_task_entry_fails_closed() {
 #[test]
 fn a_non_directory_task_entry_fails_closed() {
     let temp = tempfile::tempdir().unwrap();
-    let tasks = tasks_dir(temp.path());
+    let tasks = support::tasks_dir(temp.path());
     // A regular file where a per-Task directory belongs.
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true).mode(0o600);
@@ -107,7 +100,7 @@ fn a_non_directory_task_entry_fails_closed() {
 #[test]
 fn an_over_permissive_task_directory_fails_closed_without_chmod() {
     let temp = tempfile::tempdir().unwrap();
-    let tasks = tasks_dir(temp.path());
+    let tasks = support::tasks_dir(temp.path());
     let task = record(&tasks, "task_wide");
     write_record(&task.task_dir, &task);
     std::fs::set_permissions(&task.task_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -132,7 +125,7 @@ fn an_over_permissive_task_directory_fails_closed_without_chmod() {
 #[test]
 fn a_task_dir_outside_the_root_fails_closed() {
     let temp = tempfile::tempdir().unwrap();
-    let tasks = tasks_dir(temp.path());
+    let tasks = support::tasks_dir(temp.path());
     let mut task = record(&tasks, "task_escape");
     // Valid directory, but the stored record points `taskDir` at an external path; the
     // bytes themselves live in the canonical directory.
@@ -152,7 +145,7 @@ fn a_task_dir_outside_the_root_fails_closed() {
 #[test]
 fn a_relative_or_traversal_task_dir_fails_closed() {
     let temp = tempfile::tempdir().unwrap();
-    let tasks = tasks_dir(temp.path());
+    let tasks = support::tasks_dir(temp.path());
     let mut task = record(&tasks, "task_traverse");
     let canonical = task.task_dir.clone();
     task.task_dir = PathBuf::from("worker/tasks/../../escape");
@@ -168,7 +161,7 @@ fn a_relative_or_traversal_task_dir_fails_closed() {
 #[test]
 fn a_directory_name_and_stored_task_id_mismatch_fails_closed() {
     let temp = tempfile::tempdir().unwrap();
-    let tasks = tasks_dir(temp.path());
+    let tasks = support::tasks_dir(temp.path());
     // The directory is `task_other`, but its stored record claims to be `task_claimed`.
     let canonical = tasks.join("task_other");
     ensure_private_dir(&canonical).unwrap();
@@ -191,7 +184,7 @@ fn a_directory_name_and_stored_task_id_mismatch_fails_closed() {
 #[test]
 fn an_invalid_directory_name_fails_closed() {
     let temp = tempfile::tempdir().unwrap();
-    let tasks = tasks_dir(temp.path());
+    let tasks = support::tasks_dir(temp.path());
     // A directory whose name is not a valid Task ID segment.
     let invalid = tasks.join("bad name");
     ensure_private_dir(&invalid).unwrap();
@@ -206,7 +199,7 @@ fn an_invalid_directory_name_fails_closed() {
 #[test]
 fn a_canonical_directory_without_a_record_is_a_defined_recovery_case() {
     let temp = tempfile::tempdir().unwrap();
-    let tasks = tasks_dir(temp.path());
+    let tasks = support::tasks_dir(temp.path());
     // The Worker created the directory before launch but crashed before the first write.
     ensure_private_dir(&tasks.join("task_pending")).unwrap();
 
@@ -220,7 +213,7 @@ fn a_canonical_directory_without_a_record_is_a_defined_recovery_case() {
 #[test]
 fn prune_removes_only_the_canonical_directory() {
     let temp = tempfile::tempdir().unwrap();
-    let tasks = tasks_dir(temp.path());
+    let tasks = support::tasks_dir(temp.path());
     let task = record(&tasks, "task_prune");
     write_record(&task.task_dir, &task);
     let store = TaskStore::open(tasks.clone()).unwrap();
@@ -240,7 +233,7 @@ fn prune_removes_only_the_canonical_directory() {
 #[test]
 fn prune_refuses_a_symlinked_canonical_entry() {
     let temp = tempfile::tempdir().unwrap();
-    let tasks = tasks_dir(temp.path());
+    let tasks = support::tasks_dir(temp.path());
     let task = record(&tasks, "task_target");
     write_record(&task.task_dir, &task);
     let store = TaskStore::open(tasks.clone()).unwrap();
@@ -266,7 +259,7 @@ fn prune_refuses_a_symlinked_canonical_entry() {
 #[test]
 fn prune_refuses_an_over_permissive_canonical_directory_without_chmod() {
     let temp = tempfile::tempdir().unwrap();
-    let tasks = tasks_dir(temp.path());
+    let tasks = support::tasks_dir(temp.path());
     let task = record(&tasks, "task_wide_prune");
     write_record(&task.task_dir, &task);
     let store = TaskStore::open(tasks.clone()).unwrap();

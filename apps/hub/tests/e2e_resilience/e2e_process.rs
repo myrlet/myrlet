@@ -1,0 +1,257 @@
+//! Cross-process end-to-end scenarios driving the real `hub`, `worker`, and `myrlet`
+//! binaries. The process helpers live in the shared harness and fixtures.
+
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::json;
+
+use crate::fixtures::{clear_trust_gates, show_status, status, submit_task};
+use crate::harness::{
+    binaries, cli, enroll_and_pair, poll, register_capability, run_worker, shutdown, spawn_daemon,
+    start_hub, write_script,
+};
+
+/// A Worker whose `process` Executor relays optional Progress and writes a Result.
+///
+/// Executor kinds are unique per Worker and the first is the default, so two Executors for
+/// one Worker need distinct kinds; `pi` is the second, pointed at a local sleep script
+/// because only `process` takes `args`.
+fn worker_yaml(hub_url: &str, sleep_script: &Path) -> String {
+    let document = r#"hub: 'HUB_URL'
+slots: 2
+capabilities: [shell]
+executors:
+  - kind: process
+    path: /bin/sh
+    args:
+      - -c
+      - |
+        progress=""
+        result=""
+        while IFS= read -r line; do
+          case "$line" in
+            'Progress file: '*) progress="${line#Progress file: }" ;;
+            'Optionally write the final Markdown result '*) result="$(printf '%s\n' "${line##* to }" | sed 's/,.*//')" ;;
+          esac
+        done
+        printf '{"progress":[{"index":1,"title":"e2e progress ok","status":"done"}]}' > "$progress"
+        printf '# Findings\n' > "$result"
+  - kind: pi
+    path: GROUND_SLEEP
+"#;
+    document
+        .replace("HUB_URL", hub_url)
+        .replace("GROUND_SLEEP", &sleep_script.display().to_string())
+}
+
+/// Write an executable helper script (`0700`).
+
+#[tokio::test]
+async fn cross_process_hub_worker_cli_end_to_end() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let directory = tempfile::tempdir().expect("temp dir");
+    let home = directory.path().join("home");
+    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
+    let cli = cli(&cli_bin, &home, &hub_url);
+    register_capability(&cli, "shell");
+
+    // 1./2. Enroll a worker, pair the real binary with its one-shot code, then 3./4.
+    // write its config and validate it offline.
+    enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
+    assert!(
+        home.join("worker/credentials.json").exists(),
+        "pair wrote no credentials"
+    );
+    let sleep_script = write_script(directory.path(), "sleep.sh", "#!/bin/sh\nexec sleep 30\n");
+    myrlet_protocol::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        worker_yaml(&hub_url, &sleep_script).as_bytes(),
+    )
+    .expect("write worker.yaml");
+    run_worker(&worker_bin, &home, &["check-config"]);
+
+    // 5. Start the daemon and wait until the hub reports it online.
+    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
+    poll("the worker to come online", Duration::from_secs(10), || {
+        let listed = cli.run(&["--json", "workers", "list"]);
+        (listed["workers"][0]["online"] == serde_json::json!(true)).then_some(())
+    });
+    clear_trust_gates(&cli);
+
+    // 6. Submit authorizes work; the Worker claims it after a wakeup and runs it.
+    let first = submit_task(
+        &cli,
+        "e2e-1",
+        "E2E progress",
+        "Write progress",
+        "shell",
+        None,
+    );
+    let shown = poll(
+        "the submitted task to finish",
+        Duration::from_secs(10),
+        || {
+            let shown = cli.run(&["--json", "tasks", "show", &first]);
+            (show_status(&shown) == "finished").then_some(shown)
+        },
+    );
+    let record = shown["task"].clone();
+    assert_eq!(record["status"], "finished", "task: {record}");
+    assert_eq!(record["slotId"], "slot-1");
+    assert_eq!(
+        record["progress"][0]["title"], "e2e progress ok",
+        "the full detail carries the ordered steps: {record}"
+    );
+    assert_eq!(record["progress"][0]["status"], "done");
+    let summary = cli.run(&["--json", "tasks", "list"]);
+    let listed = summary["tasks"]
+        .as_array()
+        .expect("task summaries")
+        .iter()
+        .find(|task| task["id"] == first.as_str())
+        .expect("the finished task summary");
+    assert!(
+        listed.get("progress").is_none(),
+        "a list summary carries only progressSummary: {listed}"
+    );
+    assert_eq!(listed["progressSummary"]["resolvedSteps"], 1);
+    assert_eq!(listed["progressSummary"]["totalSteps"], 1);
+    assert_eq!(listed["progressSummary"]["percentage"], 100);
+
+    // 7. Submit -> claim -> cancel while the Harness sleeps.
+    let second = submit_task(&cli, "e2e-2", "E2E cancel", "Sleep", "shell", None);
+    poll(
+        "the second task to be claimed",
+        Duration::from_secs(10),
+        || {
+            (show_status(&cli.run(&["--json", "tasks", "show", &second])) == "dispatched")
+                .then_some(())
+        },
+    );
+    let cancel = ["--json", "tasks", "cancel", &second, "--reason", "stop e2e"];
+    let cancelled = cli.run(&cancel);
+    assert_eq!(status(&cancelled), "cancelled", "cancel: {cancelled}");
+    let shown = cli.run(&["--json", "tasks", "show", &second]);
+    assert_eq!(show_status(&shown), "cancelled", "show 2: {shown}");
+
+    // Once the Hub has the result, reading it requires no connection to the producer.
+    poll("Markdown result to sync", Duration::from_secs(10), || {
+        (cli.run(&["--json", "tasks", "show", &first])["task"]["resultMarkdown"]
+            == json!("# Findings\n"))
+        .then_some(())
+    });
+    shutdown(&mut worker_guard.0, "worker");
+    assert_eq!(
+        cli.run(&["--json", "tasks", "show", &first])["task"]["resultMarkdown"],
+        json!("# Findings\n")
+    );
+    shutdown(&mut hub_guard.0, "hub");
+}
+
+/// A Harness-style worker that writes a Result and calls `myrlet done` before exiting.
+///
+/// The local CLI talks to the Worker over `worker/control.sock` under `MYRLET_HOME`, so the
+/// executor sets it rather than depending on the daemon's inherited environment.
+
+/// A Harness-style worker that writes a Result and calls `myrlet done` before exiting.
+///
+/// The local CLI talks to the Worker over `worker/control.sock` under `MYRLET_HOME`, so the
+/// executor sets it rather than depending on the daemon's inherited environment.
+fn done_yaml(hub_url: &str, cli: &Path, home: &Path) -> String {
+    let document = r#"hub: 'HUB_URL'
+slots: 1
+capabilities: [shell]
+executors:
+  - kind: process
+    path: /bin/sh
+    args:
+      - -c
+      - |
+        task=""
+        result=""
+        while IFS= read -r line; do
+          case "$line" in
+            'Myrlet Task ID: '*) task="${line#Myrlet Task ID: }" ;;
+            'Optionally write the final Markdown result '*) result="${line##* to }"; result="${result%%,*}" ;;
+          esac
+        done
+        printf '# Harness result\n\n- done via CLI\n' > "$result"
+        MYRLET_HOME=MYRLET_HOME_VALUE "$MYRLET_CLI" done "$task" > /dev/null 2>&1 || printf 'done command failed\n' >> "$result"
+"#;
+    let escaped_home = home.display().to_string().replace('\'', r"'\''");
+    document
+        .replace("HUB_URL", hub_url)
+        .replace("MYRLET_HOME_VALUE", &format!("'{escaped_home}'"))
+        .replace("$MYRLET_CLI", &cli.display().to_string())
+}
+
+#[tokio::test]
+async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let directory = tempfile::tempdir().expect("temp dir");
+    let home = directory.path().join("home");
+    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
+    let cli = cli(&cli_bin, &home, &hub_url);
+    register_capability(&cli, "shell");
+    enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
+    myrlet_protocol::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        done_yaml(&hub_url, &cli_bin, &home).as_bytes(),
+    )
+    .expect("write worker.yaml");
+    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
+    poll("the worker to come online", Duration::from_secs(10), || {
+        let listed = cli.run(&["--json", "workers", "list"]);
+        (listed["workers"][0]["online"] == serde_json::json!(true)).then_some(())
+    });
+    clear_trust_gates(&cli);
+
+    let task = submit_task(
+        &cli,
+        "done-1",
+        "Done via CLI",
+        "Write the result",
+        "shell",
+        None,
+    );
+    // `done` syncs the Result independently of Finish, so the Result can arrive while
+    // the Task is still `dispatched`; wait for the Worker-observed exit separately.
+    poll(
+        "the harness result to reach the Hub",
+        Duration::from_secs(10),
+        || {
+            let shown = cli.run(&["--json", "tasks", "show", &task]);
+            (shown["task"]["resultMarkdown"] == json!("# Harness result\n\n- done via CLI\n"))
+                .then_some(())
+        },
+    );
+    poll(
+        "worker exit to finish the Task",
+        Duration::from_secs(10),
+        || {
+            let shown = cli.run(&["--json", "tasks", "show", &task]);
+            (show_status(&shown) == "finished").then_some(())
+        },
+    );
+
+    // The Harness deleted its file; a later sync after Finish clears the Hub copy.
+    let result_path = home.join("worker/tasks").join(&task).join("result.md");
+    assert!(result_path.exists(), "harness wrote its result file");
+    std::fs::remove_file(&result_path).expect("delete result file");
+    let cleared = cli.run(&["result", "sync", &task, "--json"]);
+    assert!(
+        cleared["hubConfirmed"].as_bool() == Some(true),
+        "sync confirmed: {cleared}"
+    );
+    poll("the Hub result to clear", Duration::from_secs(10), || {
+        (cli.run(&["--json", "tasks", "show", &task])["task"]["resultMarkdown"]
+            == serde_json::Value::Null)
+            .then_some(())
+    });
+
+    shutdown(&mut worker_guard.0, "worker");
+    shutdown(&mut hub_guard.0, "hub");
+}

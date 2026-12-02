@@ -11,6 +11,8 @@ use myrlet_worker::ProcessIdentity;
 use myrlet_worker::{HandlingEnded, ProcessRunner, SpawnSpec};
 use tokio::sync::mpsc;
 
+mod support;
+
 /// Spawn a leader that immediately exits after starting a descendant, so the descendant
 /// survives in the leader's original process group.
 fn surviving_child_script() -> &'static std::path::Path {
@@ -38,12 +40,6 @@ fn pgid_of(execution_ref: &ExecutionRef) -> i32 {
     ProcessIdentity::parse(execution_ref.as_str())
         .expect("the spawned execution has a provable identity")
         .pgid
-}
-
-fn kill_group(pgid: i32) {
-    // SAFETY: a negative pid targets the process group this execution leads; `kill` takes
-    // two integers and has no memory-safety preconditions.
-    unsafe { libc::kill(-pgid, libc::SIGKILL) };
 }
 
 /// The leader exits while a same-group descendant stays alive: no end of handling is
@@ -85,7 +81,7 @@ async fn a_surviving_same_group_child_keeps_handling_open_after_the_leader_exits
     );
 
     // Confirming the original group gone is what releases handling.
-    kill_group(pgid);
+    support::kill_group(pgid);
     let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
         .await
         .expect("end of handling is reported once the group is gone")

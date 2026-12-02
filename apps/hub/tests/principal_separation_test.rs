@@ -3,15 +3,10 @@
 
 mod common;
 
-use common::{read_frame, start_with_config};
+use common::{claim_body, read_frame, start_with_config};
 use myrlet_protocol::WorkerId;
-use serde_json::json;
 
 const COLLIDING_TOKEN: &str = "one-shared-bearer-value";
-
-fn claim_body(task_id: &str) -> String {
-    json!({ "taskId": task_id, "slotId": "slot-1" }).to_string()
-}
 
 #[tokio::test]
 async fn a_colliding_admin_token_never_authenticates_as_a_worker() {

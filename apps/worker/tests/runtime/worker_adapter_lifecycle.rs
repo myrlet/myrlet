@@ -4,7 +4,7 @@
 
 #![cfg(unix)]
 
-pub mod support;
+use crate::support;
 
 use std::time::Duration;
 

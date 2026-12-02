@@ -1,9 +1,8 @@
 //! Worker configuration, credential handling, mandatory TLS verification, and HTTP
 //! reporting against a stub Hub.
-
 #![cfg(unix)]
 
-pub mod support;
+use crate::support;
 
 use std::os::unix::fs::PermissionsExt;
 

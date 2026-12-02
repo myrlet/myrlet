@@ -18,14 +18,7 @@ use myrlet_worker::{
 };
 use tokio::sync::mpsc;
 
-/// A `worker/tasks/` directory prepared as the daemon prepares it.
-fn tasks_dir(root: &Path) -> PathBuf {
-    let worker_dir = root.join("worker");
-    myrlet_protocol::ensure_private_dir(&worker_dir).unwrap();
-    let tasks = worker_dir.join("tasks");
-    myrlet_protocol::ensure_private_dir(&tasks).unwrap();
-    tasks
-}
+mod support;
 
 fn record(root: &Path, task: &str, slot: &str) -> LocalTaskRecord {
     let dir = root.join(task);
@@ -57,7 +50,7 @@ fn submit_request_with(task_dir: &Path, task_id: &str) -> SubmitRequest {
 #[test]
 fn task_store_registration_is_idempotent_durable_and_write_through() {
     let temp = tempfile::tempdir().unwrap();
-    let store = TaskStore::open(tasks_dir(temp.path())).unwrap();
+    let store = TaskStore::open(support::tasks_dir(temp.path())).unwrap();
     let first = record(
         temp.path().join("worker/tasks").as_path(),
         "task_01",
@@ -80,7 +73,7 @@ fn task_store_registration_is_idempotent_durable_and_write_through() {
         .unwrap();
 
     // A second store instance sees the same durable state (restart path).
-    let reopened = TaskStore::open(tasks_dir(temp.path())).unwrap();
+    let reopened = TaskStore::open(support::tasks_dir(temp.path())).unwrap();
     let loaded = reopened.load_all();
     assert_eq!(loaded.len(), 1);
     assert!(loaded[0].finish_pending());
@@ -107,7 +100,7 @@ fn task_store_registration_is_idempotent_durable_and_write_through() {
 fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("worker/tasks").to_path_buf();
-    let store = TaskStore::open(tasks_dir(temp.path())).unwrap();
+    let store = TaskStore::open(support::tasks_dir(temp.path())).unwrap();
     store
         .register_if_absent(record(&root, "task_01", "slot-1"))
         .unwrap();
@@ -152,7 +145,7 @@ fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
 fn a_no_op_update_does_not_rewrite_task_json() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("worker/tasks").to_path_buf();
-    let store = TaskStore::open(tasks_dir(temp.path())).unwrap();
+    let store = TaskStore::open(support::tasks_dir(temp.path())).unwrap();
     store
         .register_if_absent(record(&root, "task_01", "slot-1"))
         .unwrap();
@@ -186,7 +179,7 @@ fn a_no_op_update_does_not_rewrite_task_json() {
 #[test]
 fn a_slot_stays_occupied_until_finish_is_acked_or_the_group_is_gone() {
     let temp = tempfile::tempdir().unwrap();
-    let store = TaskStore::open(tasks_dir(temp.path())).unwrap();
+    let store = TaskStore::open(support::tasks_dir(temp.path())).unwrap();
     store
         .register_if_absent(record(
             temp.path().join("worker/tasks").as_path(),

@@ -2,10 +2,9 @@
 //! every crash window (before send, during send, after the Hub commit but before the local
 //! acknowledgement, and after the local acknowledgement) converges without local/Hub
 //! divergence. A newer local value always supersedes a stale pending intent.
-
 #![cfg(unix)]
 
-pub mod support;
+use crate::support;
 
 use std::time::{Duration, Instant};
 

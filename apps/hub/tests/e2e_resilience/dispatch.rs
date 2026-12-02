@@ -6,8 +6,13 @@ use std::time::Duration;
 
 use crate::fixtures::{
     bare_yaml, clear_trust_gates, create_task, finished, finished_with_progress,
-    gpu_two_executor_yaml, gpu_yaml, line_count, resync_yaml, show, status, submit_task_preferring,
+    gpu_two_executor_yaml, gpu_yaml, line_count, resync_yaml, show, show_status, status,
+    submit_task_preferring,
 };
+/// Negative wait: an incompatible or absent Worker must not claim in this window. It never
+/// decides ordering; a positive event is observed before the subsequent assertion.
+const NO_MATCH_WINDOW: Duration = Duration::from_millis(500);
+
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability,
     registered_task_count, run_worker, shutdown, spawn_daemon, start_hub, write_script,
@@ -26,10 +31,10 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
 
     // Submission authorizes the Task; with no Worker online it simply stays queued.
     let task = create_task(&cli, "queue-create", "Queued GPU work", "gpu");
-    assert_eq!(status(&show(&cli, &task)), "queued");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(show_status(&show(&cli, &task)), "queued");
+    tokio::time::sleep(NO_MATCH_WINDOW).await;
     assert_eq!(
-        status(&show(&cli, &task)),
+        show_status(&show(&cli, &task)),
         "queued",
         "a queued Task waits; no Worker means no claim"
     );
@@ -51,9 +56,9 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
         online(&cli)
     });
     clear_trust_gates(&cli);
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(NO_MATCH_WINDOW).await;
     assert_eq!(
-        status(&show(&cli, &task)),
+        show_status(&show(&cli, &task)),
         "queued",
         "a Worker that does not report the required capability claims nothing"
     );
@@ -89,7 +94,15 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
     let home = directory.path().join("home");
     myrlet_protocol::ensure_private_dir(&home).expect("create home");
     let counter = directory.path().join("counter.txt");
-    let sleep_script = write_script(directory.path(), "sleep.sh", "#!/bin/sh\nexec sleep 30\n");
+    let pi_started = directory.path().join("pi-started");
+    let sleep_script = write_script(
+        directory.path(),
+        "sleep.sh",
+        &format!(
+            "#!/bin/sh\ntouch '{}'\nexec sleep 30\n",
+            pi_started.display()
+        ),
+    );
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let cli = cli(&cli_bin, &home, &hub_url);
     let env_home = home.to_str().expect("utf-8 home");
@@ -117,16 +130,20 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
     // Worker is killed; capabilities and Slots are Worker-level, so no Slot is pinned.
     let sleeping = submit_task_preferring(&cli, "resync-b", "Sleep", "shell", "pi");
     poll("Task B to be claimed", Duration::from_secs(15), || {
-        (status(&show(&cli, &sleeping)) == "dispatched").then_some(())
+        (show_status(&show(&cli, &sleeping)) == "dispatched").then_some(())
     });
     let tasks_dir = home.join("worker/tasks");
     poll("Task B registered", Duration::from_secs(10), || {
         let registered = registered_task_count(&tasks_dir) >= 2;
         registered.then_some(())
     });
-    // Registration precedes adapter submit; wait for the running sleep to be durable
-    // before killing the Worker, rather than racing its own start.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Wait for the preferred Executor to actually start before killing the Worker, rather
+    // than racing its adapter's own startup with a fixed delay.
+    poll(
+        "the preferred executor to start",
+        Duration::from_secs(10),
+        || pi_started.exists().then_some(()),
+    );
 
     first.0.kill().expect("kill worker instance 1");
     first.0.wait().expect("wait worker instance 1");
@@ -135,8 +152,8 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
             .then_some(())
     });
     // The killed Worker cannot flush a Finish queued just as it died; resync/retry on the
-    // reconnect must carry the outcome without rerunning the completed Task A.
-    tokio::time::sleep(Duration::from_millis(1000)).await;
+    // reconnect must carry the outcome without rerunning the completed Task A. The offline
+    // observation above is the positive event; no fixed pause is needed before cancelling.
     let cancel_args = [
         "--json",
         "tasks",

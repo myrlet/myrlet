@@ -1,9 +1,8 @@
 //! `credential-import` replaces the credential document only while holding the Worker
 //! single-instance lock, so it can never swap the credential under a running daemon.
-
 #![cfg(unix)]
 
-pub mod support;
+use crate::support;
 
 use std::path::Path;
 use std::process::{Command, Output};

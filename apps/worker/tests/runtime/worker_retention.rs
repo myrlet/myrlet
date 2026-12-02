@@ -1,5 +1,6 @@
 //! Local retention: a Task directory is pruned only once its handling is fully settled,
 //! and a running, recovering, or still-reporting Task is never removed.
+use crate::support;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -10,7 +11,6 @@ use myrlet_worker::{LocalTaskRecord, PendingProgress, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
 
-pub mod support;
 use support::{eventually, temp_home, Report};
 
 fn tasks_dir(home: &MyrletHome) -> PathBuf {

@@ -92,7 +92,10 @@ async fn enrolled_capabilities(store: &HubStore, capabilities: &[&str]) -> Worke
             serde_json::json!({ "name": name, "description": "test capability" }),
         )
         .unwrap();
-        let _ = store.add_capability(request, T0).await;
+        match store.add_capability(request, T0).await {
+            Ok(_) | Err(StoreError::CapabilityExists) => {}
+            Err(error) => panic!("register capability {name}: {error}"),
+        }
     }
     pair(store).await;
     store

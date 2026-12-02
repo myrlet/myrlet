@@ -3,10 +3,18 @@
 //! module reads on its own.
 
 mod all_in_one;
+
 mod dispatch;
+mod e2e_process;
 mod fixtures;
 mod harness;
+/// The shared HTTP/SSE Harness from the integration-test `common` module. The SSE reader
+/// is reused here rather than copied into this binary.
+#[path = "../common/mod.rs"]
+mod hub_common;
 mod idempotency;
+mod lock;
 mod long_task;
 mod progress;
 mod result_boundary;
+mod sse_shutdown;

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::fixtures::{
     clear_trust_gates, create_task, create_task_with_timeout, finished_with_result, line_count,
-    show, silent_long_yaml, status,
+    show, show_status, silent_long_yaml,
 };
 use crate::harness::{
     binaries, cli, enroll_and_pair, hub_url, online, poll, record, register_capability, shutdown,
@@ -110,11 +110,11 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
     poll(
         "the long task to be claimed",
         Duration::from_secs(15),
-        || (status(&show(&cli, &task)) == "dispatched").then_some(()),
+        || (show_status(&show(&cli, &task)) == "dispatched").then_some(()),
     );
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(
-        status(&show(&cli, &task)),
+        show_status(&show(&cli, &task)),
         "dispatched",
         "a >2h timeout must not be shortened by any intermediate fence"
     );
@@ -224,7 +224,7 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
 
     let task = create_task(&cli, "long-outage", "Long task across outage", "shell");
     poll("the task to be claimed", Duration::from_secs(15), || {
-        (status(&show(&cli, &task)) == "dispatched").then_some(())
+        (show_status(&show(&cli, &task)) == "dispatched").then_some(())
     });
     poll("the task to launch once", Duration::from_secs(10), || {
         (line_count(&launches) == 1).then_some(())

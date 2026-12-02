@@ -1,10 +1,9 @@
 //! Recovery semantics: a lost claim acknowledgement is replayed without a second
 //! submission; a `409 StaleWrite` retries under the new connection token; and a retryable
 //! ambiguous Result write replays its durable intent without dropping the live session.
-
 #![cfg(unix)]
 
-pub mod support;
+use crate::support;
 
 use std::time::Duration;
 
@@ -14,21 +13,8 @@ use myrlet_worker::RunFacts;
 use myrlet_worker::{ActivityCheckpoint, LocalTaskRecord, PendingToolCall, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
-use support::{temp_home, write_config, Report};
+use support::{temp_home, write_config, write_script, Report};
 use tokio::sync::watch;
-
-/// Write one executable stand-in for a Harness CLI.
-fn write_script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
-    std::fs::create_dir_all(dir).expect("script dir");
-    let path = dir.join(name);
-    std::fs::write(&path, body).expect("write script");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
-    path
-}
 
 /// Rotate the live token, then wait for the Worker to reconnect and welcome it with the
 /// new token. The old token is now `409 StaleWrite`.
