@@ -15,7 +15,6 @@ use crate::harness::{
 /// The Worker opens the Result file `O_NOFOLLOW` and accepts only an owner-only mode, so the
 /// second content reads as `Unreadable` and must leave the Hub copy untouched.
 const BOUNDARY_SCRIPT: &str = r#"#!/bin/sh
-umask 077
 task=""
 result=""
 while IFS= read -r line; do
