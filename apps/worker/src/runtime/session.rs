@@ -51,10 +51,28 @@ impl RuntimeCore {
         shutdown: &mut watch::Receiver<bool>,
     ) -> Result<Outcome, RuntimeError> {
         let hub_url = self.hub_url();
-        let socket = wss::connect(&hub_url, &self.creds.credential, &self.tls).await?;
-        let (mut sink, mut source) = wss::split(socket);
-        self.send_hello(&mut sink).await?;
-        let welcome = await_welcome(&mut source).await?;
+        // A pending connect, hello, or welcome has no frame to observe shutdown, so select on
+        // the shutdown channel itself. Without this a `SIGTERM` during the handshake leaves the
+        // session future pending until an external bound fires, and `drain` never runs.
+        let handshake = async {
+            let socket = wss::connect(&hub_url, &self.creds.credential, &self.tls).await?;
+            let (mut sink, mut source) = wss::split(socket);
+            self.send_hello(&mut sink).await?;
+            let welcome = await_welcome(&mut source).await?;
+            Ok::<_, RuntimeError>((sink, source, welcome))
+        };
+        tokio::pin!(handshake);
+        let (mut sink, mut source, welcome) = loop {
+            let closed = tokio::select! {
+                result = &mut handshake => break result?,
+                changed = shutdown.changed() => changed.is_err(),
+            };
+            if closed || *shutdown.borrow() {
+                self.shutting_down
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                return Ok(Outcome::Shutdown);
+            }
+        };
         if welcome.worker_id != self.creds.worker_id {
             return Err(RuntimeError::WorkerMismatch {
                 reported: welcome.worker_id,

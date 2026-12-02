@@ -151,6 +151,73 @@ async fn shutdown_reaps_owned_groups_within_a_below_bound_budget() {
     );
 }
 
+/// Shutdown preempts a handshake that is waiting for `hub.welcome`. The runtime must enter
+/// the drain instead of blocking on the uncompleted handshake, so an execution owned by the
+/// previous session is still reaped.
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_preempts_a_stalled_handshake_and_runs_drain() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let pid_file = home.worker_dir().join("leader.pid");
+    let script = format!(
+        "trap 'exit 0' TERM; echo $$ > {}; while :; do sleep 0.05; done",
+        pid_file.display()
+    );
+    write_config(
+        &home,
+        &format!(
+            "hub: {}\nshutdownTimeoutMs: 5000\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: [\"-c\", {}]\n",
+            hub.url,
+            serde_json::to_string(&script).expect("script string")
+        ),
+    );
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    // A short lease drops this session, so the Worker reconnects and reaches a handshake the
+    // stub deliberately leaves unanswered.
+    hub.send_frame(support::welcome_frame_with(
+        support::CONNECTION_ID,
+        100,
+        200,
+    ));
+    hub.send_frame(support::wakeup_frame("task_one"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    let leader = poll_leader(&pid_file);
+    let _guard = KillOnDrop(leader);
+
+    hub.expect_authorized().await;
+    while hub.next_frame().await["kind"] != "worker.hello" {}
+    // No `hub.welcome` follows: the Worker is now inside `await_welcome`.
+
+    let started = Instant::now();
+    shutdown.send(true).expect("signal shutdown");
+    let result = tokio::time::timeout(Duration::from_secs(3), worker)
+        .await
+        .expect("shutdown must preempt a pending handshake")
+        .expect("worker task");
+    let elapsed = started.elapsed();
+    assert!(result.is_ok(), "clean shutdown: {result:?}");
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "shutdown must not wait out a handshake timeout: {elapsed:?}"
+    );
+    assert!(
+        !process_alive(leader),
+        "the drain ran after the preempted handshake and reaped the owned group"
+    );
+    assert!(
+        !hub.saw_finish(),
+        "shutdown must not fabricate a Finish after a stalled handshake"
+    );
+}
+
 /// A budget below `CANCEL_ACK_BOUND` with a group that ignores TERM cannot be confirmed
 /// stopped before the deadline. Shutdown still records no cancellation answer: the Hub never
 /// asked for one. After a restart, the Hub's silence produces no `task.cancelled`; only a real
