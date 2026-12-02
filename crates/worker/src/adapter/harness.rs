@@ -110,10 +110,6 @@ impl HarnessCliAdapter {
             runner: ProcessRunner::new(),
         }
     }
-
-    pub fn kind(&self) -> ExecutorKind {
-        self.kind.executor_kind()
-    }
 }
 
 #[async_trait]
@@ -150,19 +146,73 @@ impl ExecutorAdapter for HarnessCliAdapter {
 mod tests {
     use super::*;
 
+    /// The documented non-interactive launch commands, independent of the implementation.
+    fn documented_launch_args(kind: HarnessKind) -> Vec<&'static str> {
+        match kind {
+            HarnessKind::Claude => vec![
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--dangerously-skip-permissions",
+            ],
+            HarnessKind::Codex => vec![
+                "exec",
+                "--json",
+                "--dangerously-bypass-approvals-and-sandbox",
+            ],
+            HarnessKind::Pi => vec!["-p", "--mode", "json"],
+        }
+    }
+
+    fn owned(args: Vec<&str>) -> Vec<String> {
+        args.into_iter().map(str::to_owned).collect()
+    }
+
     #[test]
-    fn every_harness_passes_the_same_assembled_prompt_as_its_final_argument() {
+    fn launch_arguments_are_the_documented_non_interactive_invocations() {
         for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
-            let args = kind.command_args("assembled prompt", Some("model-x"));
+            let mut expected = owned(documented_launch_args(kind));
+            expected.push("assembled prompt".to_owned());
             assert_eq!(
-                args.last().map(String::as_str),
-                Some("assembled prompt"),
-                "{kind:?} passes the shared builder output unchanged"
+                kind.command_args("assembled prompt", None),
+                expected,
+                "{kind:?} must use exactly its documented launch arguments"
             );
+        }
+    }
+
+    #[test]
+    fn the_startup_prompt_is_always_the_final_argument() {
+        for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
+            for model in [None, Some("model-x")] {
+                let args = kind.command_args("assembled prompt", model);
+                assert_eq!(
+                    args.last().map(String::as_str),
+                    Some("assembled prompt"),
+                    "{kind:?} must pass the startup prompt unchanged as its final argument"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_model_is_passed_only_through_the_supported_flag_before_the_prompt() {
+        for (kind, expected_model) in [
+            (HarnessKind::Claude, Some("model-x")),
+            (HarnessKind::Codex, Some("model-x")),
+            (HarnessKind::Pi, None),
+        ] {
+            let mut expected = owned(documented_launch_args(kind));
+            if let Some(model) = expected_model {
+                expected.push("--model".to_owned());
+                expected.push(model.to_owned());
+            }
+            expected.push("assembled prompt".to_owned());
             assert_eq!(
-                args.iter().any(|arg| arg == "model-x"),
-                kind != HarnessKind::Pi,
-                "{kind:?} uses only its documented model flag"
+                kind.command_args("assembled prompt", Some("model-x")),
+                expected,
+                "{kind:?} must accept a model only through its documented flag"
             );
         }
     }

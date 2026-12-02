@@ -13,8 +13,8 @@ use myrlet_protocol::task::{CancelState, TaskDefinition, MAX_PROMPT_BYTES};
 use myrlet_worker::adapter::ExecutorAdapter as _;
 use myrlet_worker::{
     build_startup_prompt, read_local_progress, read_result, ActivityCheckpoint, ActivityTailer,
-    HarnessCliAdapter, HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter,
-    StartupPromptError, SubmitRequest, TaskStore, MAX_STARTUP_PROMPT_BYTES,
+    HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter, StartupPromptError,
+    SubmitRequest, TaskStore, MAX_STARTUP_PROMPT_BYTES,
 };
 use tokio::sync::mpsc;
 
@@ -540,41 +540,6 @@ fn startup_prompt_keeps_the_largest_task_prompt_below_the_argv_bound() {
         build_startup_prompt(&pathological),
         Err(StartupPromptError::TooLong { .. })
     ));
-}
-
-#[test]
-fn harness_adapters_launch_in_the_single_unrestricted_mode() {
-    // The documented launch commands, exactly, followed by the prompt.
-    let dir = Path::new("/tmp/task");
-    let req = submit_request(dir);
-    let prompt = build_startup_prompt(&req).expect("startup prompt");
-    for (kind, expected) in [
-        (
-            HarnessKind::Claude,
-            vec![
-                "-p",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--dangerously-skip-permissions",
-            ],
-        ),
-        (
-            HarnessKind::Codex,
-            vec![
-                "exec",
-                "--json",
-                "--dangerously-bypass-approvals-and-sandbox",
-            ],
-        ),
-        (HarnessKind::Pi, vec!["-p", "--mode", "json"]),
-    ] {
-        assert_eq!(kind.program(), kind.executor_kind().as_str());
-        // Re-derive the command the adapter builds and check its flags.
-        let adapter = HarnessCliAdapter::new(kind, None);
-        assert_eq!(adapter.kind(), kind.executor_kind());
-        let _ = (expected, prompt.as_str());
-    }
 }
 
 #[cfg(unix)]
