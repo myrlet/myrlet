@@ -101,6 +101,8 @@ export function useHub() {
   const [snapshot, setSnapshot] = useState<GlobalSnapshot | null>(null);
   const [eventCursor, setEventCursor] = useState(0);
   const [settings, setSettings] = useState<SecurityTrustSettings | null>(null);
+  /** A failed Security & Trust read; the last successfully read pair stays visible. */
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   /** Bumped whenever Worker view data must be dropped with the session. */
   const [viewGeneration, setViewGeneration] = useState(0);
   /** Bumped when a `capability.changed` hint asks for a fresh list read. */
@@ -111,8 +113,15 @@ export function useHub() {
   const clientRef = useRef<HubClient | null>(null);
   const streamRef = useRef<AbortController | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
+  /** Bounded backoff for a Snapshot refresh that failed; never shared with debounce. */
+  const retryTimerRef = useRef<number | null>(null);
+  const refreshAttemptRef = useRef(0);
+  /** Latest Snapshot refresh, so a retry timer does not need to depend on it. */
+  const refreshAllRef = useRef<() => Promise<void>>(async () => undefined);
   const cursorRef = useRef(0);
   const activityRevisionRef = useRef(0);
+  /** Whether the SSE stream is open, so a recovered read can restore `connected`. */
+  const streamOpenRef = useRef(false);
   /** Unmount fences the SSE loop, whose `finally` runs after cleanup refs clear. */
   const unmountedRef = useRef(false);
 
@@ -126,11 +135,18 @@ export function useHub() {
 
   /** Drop every non-detail fact tied to the previous Hub session. */
   const clearViewData = useCallback(() => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    refreshAttemptRef.current = 0;
+    streamOpenRef.current = false;
     cursorRef.current = 0;
     activityRevisionRef.current = 0;
     setSnapshot(null);
     setEventCursor(0);
     setSettings(null);
+    setSettingsError(null);
     setCapabilityRevision(0);
     setActivityHint(null);
     // Worker commands watch this to drop a stale enrollment code and its owner.
@@ -222,6 +238,67 @@ export function useHub() {
     setActivityHint({ taskId: null, revision: activityRevisionRef.current });
   }, []);
 
+  /**
+   * Read the session-wide policies. A transient failure keeps the last pair
+   * visible and records why; a rejected token ends the session.
+   */
+  const loadSettings = useCallback(
+    async (client: HubClient): Promise<void> => {
+      try {
+        const stored = await client.getSecurityTrust();
+        if (clientRef.current !== client) {
+          return;
+        }
+        setSettings(stored);
+        setSettingsError(null);
+      } catch (settingsReadError) {
+        if (clientRef.current !== client) {
+          return;
+        }
+        if (settingsReadError instanceof HubApiError && settingsReadError.status === 401) {
+          failSession(client);
+          return;
+        }
+        if (settingsReadError instanceof HubApiError && settingsReadError.status === 403) {
+          setSettings(null);
+        }
+        setSettingsError(
+          settingsReadError instanceof Error
+            ? settingsReadError.message
+            : "The Security & Trust settings could not be loaded.",
+        );
+      }
+    },
+    [failSession],
+  );
+
+  /**
+   * Re-queue a failed Snapshot refresh on the same bounded backoff the SSE loop
+   * uses. Only the newest failure owns the timer, so overlapping refreshes
+   * cannot stack retries.
+   */
+  const scheduleRefreshRetry = useCallback((client: HubClient) => {
+    if (clientRef.current !== client) {
+      return;
+    }
+    setConnection("reconnecting");
+    refreshAttemptRef.current = Math.min(refreshAttemptRef.current + 1, 4);
+    const delay = Math.min(
+      RECONNECT_BASE_MS * 2 ** (refreshAttemptRef.current - 1),
+      RECONNECT_MAX_MS,
+    );
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+    }
+    retryTimerRef.current = window.setTimeout(() => {
+      retryTimerRef.current = null;
+      if (clientRef.current !== client) {
+        return;
+      }
+      void refreshAllRef.current();
+    }, delay);
+  }, []);
+
   const reloadSnapshot = useCallback(
     async (client: HubClient): Promise<boolean> => {
       try {
@@ -230,29 +307,30 @@ export function useHub() {
           return false;
         }
         applySnapshot(next);
-        // The policies are session-wide facts; a read failure leaves the last pair visible.
-        try {
-          const stored = await client.getSecurityTrust();
-          if (clientRef.current === client) {
-            setSettings(stored);
-          }
-        } catch {
-          // Keep the previous policies; the next refresh retries.
+        refreshAttemptRef.current = 0;
+        if (retryTimerRef.current !== null) {
+          window.clearTimeout(retryTimerRef.current);
+          retryTimerRef.current = null;
         }
-        return true;
+        if (streamOpenRef.current) {
+          setConnection("connected");
+        }
+        await loadSettings(client);
+        return clientRef.current === client;
       } catch (reloadError) {
         if (clientRef.current !== client) {
           return false;
         }
         if (reloadError instanceof HubApiError && reloadError.status === 401) {
           failSession(client);
+          return false;
         }
-        // A transient read failure leaves the last Snapshot in place; the SSE
-        // reconnect loop will retry. Snapshot is never fabricated.
+        // The last Snapshot stays visible (never fabricated). The refresh path
+        // owns the retry so the SSE loop's own reconnect does not double it.
         return false;
       }
     },
-    [applySnapshot, failSession],
+    [applySnapshot, failSession, loadSettings],
   );
 
   const refreshAll = useCallback(async (): Promise<void> => {
@@ -262,10 +340,17 @@ export function useHub() {
     }
     const reloaded = await reloadSnapshot(client);
     if (!reloaded) {
+      if (clientRef.current === client) {
+        scheduleRefreshRetry(client);
+      }
       return;
     }
     await refreshSelected();
-  }, [reloadSnapshot, refreshSelected]);
+  }, [reloadSnapshot, refreshSelected, scheduleRefreshRetry]);
+
+  useEffect(() => {
+    refreshAllRef.current = refreshAll;
+  }, [refreshAll]);
 
   const handleEvent = useCallback(
     (envelope: HubEventEnvelope) => {
@@ -308,16 +393,31 @@ export function useHub() {
             controller.signal,
             {
               onOpen: () => {
+                const reconnected = attempt > 0;
                 attempt = 0;
                 if (!controller.signal.aborted && clientRef.current === client) {
+                  streamOpenRef.current = true;
                   setConnection("connected");
                   // A reconnect may have missed hints while the stream was down.
                   noteActivityReconnect();
+                  if (reconnected) {
+                    // Re-read the Snapshot so a refresh that failed while the
+                    // stream was down cannot leave stale state marked connected.
+                    void refreshAll();
+                  }
                 }
               },
-              onEvent: handleEvent,
+              onEvent: (envelope) => {
+                if (clientRef.current === client) {
+                  handleEvent(envelope);
+                }
+              },
             },
           );
+
+          if (streamRef.current === controller) {
+            streamOpenRef.current = false;
+          }
 
           if (controller.signal.aborted || clientRef.current !== client) {
             return;
@@ -358,7 +458,7 @@ export function useHub() {
 
       void run();
     },
-    [failSession, handleEvent, noteActivityReconnect, refreshSelected, reloadSnapshot],
+    [failSession, handleEvent, noteActivityReconnect, refreshAll, refreshSelected, reloadSnapshot],
   );
 
   const disconnect = useCallback(() => {
@@ -405,13 +505,9 @@ export function useHub() {
           return false;
         }
         applySnapshot(initial);
-        try {
-          const stored = await client.getSecurityTrust();
-          if (clientRef.current === client) {
-            setSettings(stored);
-          }
-        } catch {
-          // The connection itself succeeded; policies refresh with the next Snapshot.
+        await loadSettings(client);
+        if (clientRef.current !== client) {
+          return false;
         }
         setSession({ baseUrl: client.baseUrl });
         setConnection("connected");
@@ -429,7 +525,7 @@ export function useHub() {
         return false;
       }
     },
-    [applySnapshot, resetViewState, startEventLoop],
+    [applySnapshot, loadSettings, resetViewState, startEventLoop],
   );
 
   /**
@@ -483,6 +579,7 @@ export function useHub() {
         const stored = await client.updateSecurityTrust(request);
         if (clientRef.current === client) {
           setSettings(stored);
+          setSettingsError(null);
         }
         return stored;
       }),
@@ -507,6 +604,10 @@ export function useHub() {
       if (refreshTimerRef.current !== null) {
         window.clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = null;
+      }
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
       }
     },
     [],
@@ -544,6 +645,7 @@ export function useHub() {
     fetchWorkerDetail,
     capabilities,
     settings,
+    settingsError,
     updateSecurityTrust,
   };
 }

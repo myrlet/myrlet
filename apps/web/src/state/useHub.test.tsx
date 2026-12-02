@@ -1,0 +1,307 @@
+/**
+ * Snapshot refresh failure recovery.
+ *
+ * A Snapshot refresh is the only way stale view state is replaced. A transient
+ * failure must therefore degrade the reported connection, keep the last
+ * Snapshot visible, and retry with bounded backoff; a rejected token stays
+ * terminal, and a refresh that belongs to a replaced session must never touch
+ * the new session's state.
+ */
+
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { HubApiError } from "../api/client";
+import type { GlobalSnapshot, SecurityTrustSettings } from "../api/types";
+import { useHub } from "./useHub";
+
+const control = vi.hoisted(() => ({
+  snapshot: vi.fn(),
+  settings: vi.fn(),
+  openEvents: vi.fn(),
+}));
+
+vi.mock("../api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/client")>();
+
+  class MockHubClient {
+    readonly baseUrl: string;
+
+    constructor(options: { baseUrl: string }) {
+      this.baseUrl = options.baseUrl;
+    }
+
+    getSnapshot(): Promise<GlobalSnapshot> {
+      return control.snapshot(this);
+    }
+
+    getSecurityTrust(): Promise<SecurityTrustSettings> {
+      return control.settings(this);
+    }
+
+    openEvents(
+      cursor: number | null,
+      signal: AbortSignal,
+      handlers: {
+        onOpen?: () => void;
+        onEvent: (event: { seq: number }) => void;
+      },
+    ): Promise<string> {
+      return control.openEvents(this, cursor, signal, handlers);
+    }
+  }
+
+  return { ...actual, HubClient: MockHubClient };
+});
+
+const RECONNECT_BASE_MS = 1_000;
+
+function snapshot(eventCursor: number): GlobalSnapshot {
+  return {
+    schemaVersion: "myrlet.snapshot/v1",
+    generatedAtMs: 1,
+    eventCursor,
+    tasksTruncated: false,
+    totalTasks: 0,
+    workers: [],
+    tasks: [],
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  control.snapshot.mockReset();
+  control.settings.mockReset();
+  control.openEvents.mockReset();
+
+  control.settings.mockResolvedValue({ requireWorkerApproval: false });
+  control.openEvents.mockImplementation(
+    (
+      _client: unknown,
+      _cursor: number | null,
+      signal: AbortSignal,
+      handlers: { onOpen?: () => void },
+    ) =>
+      new Promise<string>((resolve) => {
+        handlers.onOpen?.();
+        if (signal.aborted) {
+          resolve("aborted");
+          return;
+        }
+        signal.addEventListener("abort", () => resolve("aborted"), { once: true });
+      }),
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+async function connect(result: { current: ReturnType<typeof useHub> }): Promise<void> {
+  control.snapshot.mockResolvedValueOnce(snapshot(1));
+  await act(async () => {
+    const connected = await result.current.connect("http://hub.example", "token");
+    expect(connected).toBe(true);
+  });
+  expect(result.current.connection).toBe("connected");
+}
+
+describe("useHub Snapshot refresh recovery", () => {
+  it("reports reconnecting and retries a transient refresh failure", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+
+    control.snapshot.mockRejectedValueOnce(
+      new HubApiError(503, "ServiceUnavailable", "temporarily unavailable"),
+    );
+    await act(async () => {
+      await result.current.refresh();
+    });
+
+    expect(result.current.connection).toBe("reconnecting");
+    // The last known Snapshot stays visible rather than being fabricated away.
+    expect(result.current.snapshot?.eventCursor).toBe(1);
+
+    control.snapshot.mockResolvedValueOnce(snapshot(2));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS);
+    });
+
+    expect(result.current.connection).toBe("connected");
+    expect(result.current.snapshot?.eventCursor).toBe(2);
+  });
+
+  it("re-reads the Snapshot when the SSE stream reconnects", async () => {
+    let endFirstStream: (outcome: string) => void = () => undefined;
+    control.openEvents
+      .mockImplementationOnce(
+        (
+          _client: unknown,
+          _cursor: number | null,
+          _signal: AbortSignal,
+          handlers: { onOpen?: () => void },
+        ) =>
+          new Promise<string>((resolve) => {
+            handlers.onOpen?.();
+            endFirstStream = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        (
+          _client: unknown,
+          _cursor: number | null,
+          signal: AbortSignal,
+          handlers: { onOpen?: () => void },
+        ) =>
+          new Promise<string>((resolve) => {
+            handlers.onOpen?.();
+            signal.addEventListener("abort", () => resolve("aborted"), { once: true });
+          }),
+      );
+
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+
+    control.snapshot.mockResolvedValueOnce(snapshot(2));
+    await act(async () => {
+      endFirstStream("disconnected");
+      await Promise.resolve();
+    });
+    expect(result.current.connection).toBe("reconnecting");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS);
+    });
+
+    // The reconnect is not "connected" with stale data: it re-reads the Snapshot.
+    expect(result.current.snapshot?.eventCursor).toBe(2);
+    expect(result.current.connection).toBe("connected");
+  });
+
+  it("keeps a rejected token terminal and never retries it", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+
+    control.snapshot.mockRejectedValueOnce(
+      new HubApiError(401, "Unauthorized", "the token was rejected"),
+    );
+    await act(async () => {
+      await result.current.refresh();
+    });
+
+    expect(result.current.session).toBeNull();
+    expect(result.current.connection).toBe("disconnected");
+    expect(result.current.error).not.toBeNull();
+
+    const reads = control.snapshot.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(control.snapshot.mock.calls.length).toBe(reads);
+  });
+
+  it("backs off instead of looping when the retry also fails", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+
+    control.snapshot
+      .mockRejectedValueOnce(new HubApiError(503, "ServiceUnavailable", "down"))
+      .mockRejectedValueOnce(new HubApiError(503, "ServiceUnavailable", "down"))
+      .mockResolvedValue(snapshot(3));
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+    const afterFirstFailure = control.snapshot.mock.calls.length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS - 1);
+    });
+    expect(control.snapshot.mock.calls.length).toBe(afterFirstFailure);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(control.snapshot.mock.calls.length).toBe(afterFirstFailure + 1);
+
+    // The second failure doubles the delay; nothing happens one millisecond early.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS * 2 - 1);
+    });
+    expect(control.snapshot.mock.calls.length).toBe(afterFirstFailure + 1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(control.snapshot.mock.calls.length).toBe(afterFirstFailure + 2);
+    expect(result.current.connection).toBe("connected");
+  });
+
+  it("surfaces a settings read failure without ending the session", async () => {
+    const { result } = renderHook(() => useHub());
+    control.snapshot.mockResolvedValueOnce(snapshot(1));
+    control.settings.mockRejectedValueOnce(
+      new HubApiError(503, "ServiceUnavailable", "settings are unavailable"),
+    );
+
+    await act(async () => {
+      const connected = await result.current.connect("http://hub.example", "token");
+      expect(connected).toBe(true);
+    });
+
+    // A readable Snapshot and unreadable policy settings are distinct results.
+    expect(result.current.session).not.toBeNull();
+    expect(result.current.settings).toBeNull();
+    expect(result.current.settingsError).toContain("settings are unavailable");
+
+    control.snapshot.mockResolvedValueOnce(snapshot(2));
+    control.settings.mockResolvedValueOnce({ requireWorkerApproval: true });
+    await act(async () => {
+      await result.current.refresh();
+    });
+
+    expect(result.current.settingsError).toBeNull();
+    expect(result.current.settings?.requireWorkerApproval).toBe(true);
+  });
+
+  it("ignores a late refresh failure from a replaced session", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+
+    let rejectRefresh: (error: unknown) => void = () => undefined;
+    control.snapshot.mockImplementationOnce(
+      () =>
+        new Promise<GlobalSnapshot>((_resolve, reject) => {
+          rejectRefresh = reject;
+        }),
+    );
+
+    let firstRefresh: Promise<void> = Promise.resolve();
+    act(() => {
+      firstRefresh = result.current.refresh();
+    });
+
+    control.snapshot.mockResolvedValueOnce(snapshot(2));
+    await act(async () => {
+      const connected = await result.current.connect("http://hub.example", "token");
+      expect(connected).toBe(true);
+    });
+    expect(result.current.snapshot?.eventCursor).toBe(2);
+
+    await act(async () => {
+      rejectRefresh(new HubApiError(503, "ServiceUnavailable", "old session failed"));
+      await firstRefresh;
+    });
+
+    // The replaced session's failure must not degrade the live one or queue a retry.
+    expect(result.current.connection).toBe("connected");
+    expect(result.current.snapshot?.eventCursor).toBe(2);
+
+    const reads = control.snapshot.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(control.snapshot.mock.calls.length).toBe(reads);
+  });
+});

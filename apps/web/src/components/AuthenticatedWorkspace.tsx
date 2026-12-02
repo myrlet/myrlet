@@ -54,7 +54,7 @@ type WorkspaceHub = Pick<ReturnType<typeof useHub>,
   | "selectTask" | "retrySelected" | "clearDetailError" | "refresh" | "disconnect"
   | "enrollmentCode" | "issuingCode" | "createEnrollmentCode" | "rotateWorker" | "revokeWorker"
   | "approveWorker" | "updateWorker" | "fetchWorkerDetail" | "capabilities"
-  | "settings" | "updateSecurityTrust" | "clientRef" | "activityHint"
+  | "settings" | "settingsError" | "updateSecurityTrust" | "clientRef" | "activityHint"
 >;
 
 interface AuthenticatedWorkspaceProps {
@@ -669,7 +669,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             onOpenCapabilities={() => setCapabilitiesOpen(true)}
             settings={hub.settings}
             settingsBusy={settingsBusy}
-            settingsError={settingsError}
+            settingsError={settingsError ?? hub.settingsError}
             onChangeSecurityTrust={changeSecurityTrust}
           />
         </div>
