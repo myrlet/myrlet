@@ -97,18 +97,18 @@ impl ProcessRunner {
         // restarted Worker can prove or disprove that this group is still its execution.
         let identity = pgid.and_then(ProcessIdentity::capture);
         if let Some(text) = spec.stdin_prompt {
-            let Some(mut stdin) = child.stdin.take() else {
+            let Some(stdin) = child.stdin.take() else {
                 let _ = child.start_kill();
                 return Err(AdapterError::UncontrollableProcess(executor.to_owned()));
             };
-            let bytes = text.as_bytes().to_vec();
             // A short startup prompt fits the pipe buffer; a Harness that exits early
-            // closes stdin, which is not a submission failure.
-            tokio::spawn(async move {
-                use tokio::io::AsyncWriteExt;
-                let _ = stdin.write_all(&bytes).await;
-                let _ = stdin.shutdown().await;
-            });
+            // closes stdin, which is not a submission failure, but an undelivered prompt
+            // must leave a trace instead of vanishing.
+            tokio::spawn(deliver_startup_prompt(
+                task_id.clone(),
+                stdin,
+                text.as_bytes().to_vec(),
+            ));
         }
 
         // Without a captured identity the reference cannot be resolved after a restart, so
@@ -257,6 +257,31 @@ impl ProcessRunner {
     }
 }
 
+/// Hand the startup prompt to the child's stdin and close it.
+///
+/// Delivery stays off the submission path because the prompt fits the pipe buffer and a
+/// Harness may exit before reading it. A failure is still recorded with the Task ID: the
+/// Harness may be running without its instructions, and that must never be silent.
+async fn deliver_startup_prompt(
+    task_id: TaskId,
+    mut stdin: tokio::process::ChildStdin,
+    bytes: Vec<u8>,
+) {
+    use tokio::io::AsyncWriteExt;
+    let delivered = async {
+        stdin.write_all(&bytes).await?;
+        stdin.shutdown().await
+    }
+    .await;
+    if let Err(error) = delivered {
+        tracing::warn!(
+            task = %task_id,
+            %error,
+            "startup prompt was not fully delivered"
+        );
+    }
+}
+
 /// Cancel an execution this process did not spawn, proving identity before any signal.
 async fn cancel_foreign_execution(execution_ref: &ExecutionRef) -> CancelState {
     #[cfg(unix)]
@@ -316,7 +341,9 @@ mod tests {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
-    use super::open_append;
+    use myrlet_protocol::id::TaskId;
+
+    use super::{deliver_startup_prompt, open_append};
 
     #[test]
     fn capture_files_are_private_and_append() {
@@ -340,6 +367,83 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&path).expect("read capture file"),
             "one\ntwo\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_undelivered_startup_prompt_is_logged_and_does_not_abort_the_run() {
+        use std::sync::{Arc, Mutex};
+
+        use tracing_subscriber::fmt::MakeWriter;
+
+        #[derive(Clone, Default)]
+        struct Captured(Arc<Mutex<Vec<u8>>>);
+
+        impl std::io::Write for Captured {
+            fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .extend_from_slice(buffer);
+                Ok(buffer.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        impl<'a> MakeWriter<'a> for Captured {
+            type Writer = Captured;
+
+            fn make_writer(&'a self) -> Self::Writer {
+                self.clone()
+            }
+        }
+
+        let captured = Captured::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(captured.clone())
+            .finish();
+        tracing::subscriber::set_global_default(subscriber)
+            .expect("install the capturing subscriber for this test binary");
+
+        // A child that exits before reading closes the read end of the pipe, so the prompt
+        // write fails once the child has been reaped.
+        let mut child = tokio::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("exit 0")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn a child that exits without reading stdin");
+        let stdin = child.stdin.take().expect("piped stdin");
+        child.wait().await.expect("reap the child");
+
+        deliver_startup_prompt(
+            TaskId::new("task_undelivered_prompt"),
+            stdin,
+            b"startup prompt".to_vec(),
+        )
+        .await;
+
+        let logs = String::from_utf8(
+            captured
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        )
+        .expect("captured logs are UTF-8");
+        assert!(
+            logs.contains("startup prompt was not fully delivered"),
+            "the failed delivery must be logged, captured: {logs:?}"
+        );
+        assert!(
+            logs.contains("task_undelivered_prompt"),
+            "the log must name the Task, captured: {logs:?}"
         );
     }
 
