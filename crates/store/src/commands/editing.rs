@@ -3,7 +3,8 @@
 use rusqlite::{params, Connection, Transaction};
 
 use myrlet_protocol::{
-    SubmitTaskResponse, TaskDefinition, TaskId, TaskRecord, TaskStatus, UpdateTaskRequest, WorkerId,
+    SubmitTaskResponse, TaskDefinition, TaskId, TaskRecord, TaskStatus, UpdateTaskRequest,
+    WorkerId, MAX_TREE_DEPTH,
 };
 
 use super::queue_event;
@@ -15,7 +16,7 @@ use crate::task_row::load_task;
 use crate::tasks::{
     build_record, generate_task_id, insert_task, recompute_readiness, require_authority,
     status_str, validate_definition, validate_source_task, NewTask, EVENT_TASK_CREATED,
-    EVENT_TASK_UPDATED, MAX_TREE_DEPTH,
+    EVENT_TASK_UPDATED,
 };
 use crate::TaskMutation;
 

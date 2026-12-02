@@ -11,8 +11,6 @@ use crate::error::StoreError;
 use crate::reads;
 use crate::task_row::{load_task, TaskRow};
 
-pub const MAX_TREE_DEPTH: u8 = 5;
-
 pub const EVENT_TASK_CREATED: &str = "task.created";
 pub const EVENT_TASK_QUEUED: &str = "task.queued";
 pub const EVENT_TASK_UPDATED: &str = "task.updated";
