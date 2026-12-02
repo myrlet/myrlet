@@ -2,7 +2,7 @@
 
 use rusqlite::Connection;
 
-use myrlet_protocol::{PermissionTier, WorkerId};
+use myrlet_protocol::WorkerId;
 
 use crate::error::StoreError;
 use crate::task_row::TaskRow;
@@ -39,8 +39,8 @@ pub fn require_coordinator(
         return Ok(());
     };
     let worker = require_active_worker(conn, worker_id)?;
-    if worker.permission_tier != PermissionTier::Owner {
-        return Err(StoreError::NotTaskOwner);
+    if !worker.permission_tier.is_global() {
+        return Err(StoreError::OwnerTierRequired);
     }
     Ok(())
 }

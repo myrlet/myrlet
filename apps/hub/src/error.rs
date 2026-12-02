@@ -135,6 +135,13 @@ impl From<StoreError> for ApiError {
                 "CapabilityInUse",
                 "a non-terminal task still requires this capability",
             ),
+            StoreError::OwnerTierRequired => {
+                return Self::forbidden(
+                    "the owner or admin tier is required for coordination",
+                    "worker",
+                    "owner",
+                );
+            }
             StoreError::NotTaskOwner => (
                 StatusCode::FORBIDDEN,
                 "NotTaskOwner",

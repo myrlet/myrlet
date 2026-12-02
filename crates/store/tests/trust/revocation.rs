@@ -156,7 +156,7 @@ async fn a_demoted_owner_can_no_longer_coordinate_tasks() {
         .create_task("child".into(), child(&root.id), Some(worker_id.clone()), T0)
         .await;
     assert!(
-        matches!(denied, Err(StoreError::NotTaskOwner)),
+        matches!(denied, Err(StoreError::OwnerTierRequired)),
         "{denied:?}"
     );
 }

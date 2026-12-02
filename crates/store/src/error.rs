@@ -15,6 +15,8 @@ pub enum StoreError {
     AlreadyClaimed,
     #[error("a superseded connection or an older report stamp was rejected")]
     StaleWrite,
+    #[error("the worker lacks owner-tier coordination authority")]
+    OwnerTierRequired,
     #[error("the worker is not the effective owner of this task or an ancestor")]
     NotTaskOwner,
     #[error("a capability with this name already exists")]
