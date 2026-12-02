@@ -72,26 +72,24 @@ impl RuntimeCore {
                 "hub or hubCaFile changes need a Worker restart; keeping the live connection"
             );
         }
-        let scheduling_changed = {
-            let state = self.state();
-            state.inventory != config.inventory()
-        };
         let mut next = config;
         next.hub = current_hub; // the live connection target never moves
         next.hub_ca_file = current_ca;
         let inventory = next.inventory();
         let adapters = next.build_adapters().into_iter().collect();
-        {
+        let scheduling_changed = {
             let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+            let changed = state.inventory != inventory;
+            if changed {
+                self.clear_connection();
+            }
             state.config = next;
             state.inventory = inventory;
             state.adapters = adapters;
-        }
+            changed
+        };
         if scheduling_changed {
-            // Reconnect so `worker.hello` carries the new inventory to the Hub. Clearing the
-            // session token makes the session loop treat this as a lost connection.
             tracing::info!("worker.yaml scheduling change activated; reconnecting");
-            self.clear_connection();
             self.reconnect.notify_one();
         } else {
             tracing::info!("worker.yaml reloaded; the reported inventory is unchanged");

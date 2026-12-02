@@ -88,6 +88,47 @@ async fn a_scheduling_change_reconnects_with_the_new_inventory() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_scheduling_change_between_hello_and_welcome_reconnects_with_the_new_inventory() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
+    let config = WorkerConfig::load(&home.worker_config()).unwrap();
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
+    let observer = runtime.clone();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    let hello = hub.next_frame().await;
+    assert_eq!(hello["kind"], "worker.hello");
+    assert_eq!(hello["payload"]["inventory"]["slots"], 1);
+
+    // The timeout and Slot count change in one reload. Observe that reload before welcome.
+    let yaml = support::process_yaml(&hub.url, 2, &["sleep 5"]);
+    write_config(&home, &format!("{yaml}shutdownTimeoutMs: 1234\n"));
+    assert!(
+        eventually(
+            || observer.shutdown_timeout_ms() == 1234,
+            Duration::from_secs(5)
+        )
+        .await
+    );
+
+    hub.send_frame(support::welcome_frame());
+    hub.expect_authorized().await;
+    let hello = next_frame_of(&mut hub, "worker.hello").await;
+    assert_eq!(hello["payload"]["inventory"]["slots"], 2);
+
+    shutdown.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("worker stopped")
+        .expect("worker joined")
+        .expect("clean shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_local_only_change_keeps_the_live_connection() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();

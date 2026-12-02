@@ -15,6 +15,7 @@ use myrlet_protocol::TaskCancelledAckPayload;
 use myrlet_protocol::WorkerByePayload;
 use myrlet_protocol::WorkerHeartbeatPayload;
 use myrlet_protocol::WorkerHelloPayload;
+use myrlet_protocol::WorkerInventory;
 use myrlet_protocol::WorkerWireEnvelope;
 use myrlet_protocol::WorkerWireKind;
 use myrlet_protocol::WORKER_PROTOCOL_VERSION;
@@ -57,11 +58,13 @@ impl RuntimeCore {
         let handshake = async {
             let socket = wss::connect(&hub_url, &self.creds.credential, &self.tls).await?;
             let (mut sink, mut source) = wss::split(socket);
-            self.send_hello(&mut sink).await?;
+            // Record the inventory this `worker.hello` reports, so a scheduling change that
+            // lands before `hub.welcome` is not mistaken for an already-current session.
+            let sent_inventory = self.send_hello(&mut sink).await?;
             let welcome = await_welcome(&mut source).await?;
-            Ok::<_, RuntimeError>((sink, source, welcome))
+            Ok::<_, RuntimeError>((sink, source, welcome, sent_inventory))
         };
-        let (mut sink, mut source, welcome) = tokio::select! {
+        let (mut sink, mut source, welcome, sent_inventory) = tokio::select! {
             _ = shutdown.wait_for(|requested| *requested) => {
                 self.shutting_down.store(true, std::sync::atomic::Ordering::SeqCst);
                 return Ok(Outcome::Shutdown);
@@ -92,7 +95,14 @@ impl RuntimeCore {
         if welcome.connection_id.is_empty() {
             return Err(RuntimeError::NoConnectionId);
         }
-        self.set_connection(welcome.connection_id.clone());
+        {
+            // The config writer invalidates the token under this same inventory lock.
+            let state = self.state();
+            if state.inventory != sent_inventory {
+                return Ok(self.lost());
+            }
+            self.set_connection(welcome.connection_id.clone());
+        }
         tracing::info!(
             connection = %welcome.connection_id,
             "worker session established"
@@ -138,8 +148,7 @@ impl RuntimeCore {
                     return Ok(Outcome::Shutdown);
                 }
                 Step::Reconnect => {
-                    // A notification from a superseded connection may still be queued; the
-                    // current token decides.
+                    // A queued notification may belong to the previous session.
                     if self.connection_id().is_none() {
                         return Ok(self.lost());
                     }
@@ -215,14 +224,15 @@ impl RuntimeCore {
         Ok(true)
     }
 
-    async fn send_hello(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
+    /// Send `worker.hello` and return the inventory it reported.
+    async fn send_hello(&self, sink: &mut HubSink) -> Result<WorkerInventory, RuntimeError> {
         let payload = WorkerHelloPayload {
             inventory: self.inventory(),
             retained_task_ids: self.store.retained_task_ids(),
         };
         let envelope = self.envelope(WorkerWireKind::WorkerHello, None, payload);
         wss::send(sink, &envelope).await?;
-        Ok(())
+        Ok(envelope.payload.inventory)
     }
 
     async fn send_heartbeat(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
