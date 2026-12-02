@@ -32,7 +32,10 @@ pub(super) fn label<T: Serialize>(value: &T) -> String {
 }
 
 pub(super) fn optional<T: std::fmt::Display>(value: Option<&T>) -> String {
-    value.map_or_else(|| "none".to_string(), |value| value.to_string())
+    value.map_or_else(
+        || "none".to_string(),
+        |value| sanitize_terminal(&value.to_string()),
+    )
 }
 
 pub(super) fn list<T: std::fmt::Display>(values: &[T]) -> String {
@@ -41,7 +44,7 @@ pub(super) fn list<T: std::fmt::Display>(values: &[T]) -> String {
     }
     values
         .iter()
-        .map(|value| value.to_string())
+        .map(|value| sanitize_terminal(&value.to_string()))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -53,6 +56,21 @@ pub(super) fn truncate(text: &str, width: usize) -> String {
     let mut truncated: String = text.chars().take(width.saturating_sub(1)).collect();
     truncated.push('…');
     truncated
+}
+
+/// Neutralize terminal control characters in untrusted text.
+///
+/// Newlines and tabs are kept so intended multiline rendering still works; every
+/// other Unicode control character (C0, DEL, and C1) becomes `U+FFFD`. Human output
+/// uses this; `--json` keeps the raw value and lets JSON escaping carry the controls.
+pub(crate) fn sanitize_terminal(text: &str) -> String {
+    text.chars()
+        .map(|character| match character {
+            '\n' | '\t' => character,
+            control if control.is_control() => '\u{FFFD}',
+            other => other,
+        })
+        .collect()
 }
 
 /// `resolved/total` and the reported estimate for one Progress summary.

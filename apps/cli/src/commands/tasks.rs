@@ -7,7 +7,7 @@ use myrlet_protocol::{
     CancelTaskRequest, FinishTaskRequest, TaskBundleImportRequest, TaskId, UpdateTaskRequest,
 };
 
-use super::{new_key, read_json, render, runtime};
+use super::{new_key, read_json, render, runtime, runtime_idempotent};
 use crate::args::Command;
 use crate::output;
 use crate::CliError;
@@ -90,7 +90,7 @@ pub(super) async fn execute<W: Write>(
             let record = client
                 .create_task(&key, &definition)
                 .await
-                .map_err(runtime)?;
+                .map_err(|error| runtime_idempotent(error, &key))?;
             render(output::task_record(stdout, &record, json))
         }
         Command::TasksRetry {
@@ -115,7 +115,7 @@ pub(super) async fn execute<W: Write>(
             let record = client
                 .create_task(&key, &definition)
                 .await
-                .map_err(runtime)?;
+                .map_err(|error| runtime_idempotent(error, &key))?;
             render(output::task_record(stdout, &record, json))
         }
         Command::TasksImport {
@@ -127,7 +127,7 @@ pub(super) async fn execute<W: Write>(
             let response = client
                 .import_bundle(&key, &request)
                 .await
-                .map_err(runtime)?;
+                .map_err(|error| runtime_idempotent(error, &key))?;
             render(output::bundle_import(stdout, &response, json))
         }
         Command::TasksUpdate {
