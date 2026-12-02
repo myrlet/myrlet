@@ -4,10 +4,10 @@ use std::fmt;
 
 use myrlet_protocol::{
     ActivityPage, CancelTaskRequest, FinishTaskRequest, GlobalSnapshot, HealthResponse,
-    StatsResponse, TakeOwnershipRequest, TaskBundleImportRequest, TaskBundleImportResponse,
-    TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
-    TaskRecord, TaskStatus, TaskTreeDirection, TaskTreeResponse, UpdateTaskRequest,
-    SNAPSHOT_SCHEMA_VERSION,
+    PendingTaskUpdate, StatsResponse, TakeOwnershipRequest, TaskBundleImportRequest,
+    TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
+    TaskListResponse, TaskReadResponse, TaskRecord, TaskStatus, TaskTreeDirection,
+    TaskTreeResponse, SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 
@@ -198,7 +198,7 @@ impl<T: Transport> Client<T> {
         &self,
         idempotency_key: &str,
         id: &TaskId,
-        req: &UpdateTaskRequest,
+        req: &PendingTaskUpdate,
     ) -> Result<TaskRecord, ClientError> {
         if !id.is_valid_segment() {
             return Err(invalid_segment());

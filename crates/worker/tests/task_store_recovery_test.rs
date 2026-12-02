@@ -8,10 +8,10 @@
 use std::os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use myrlet_protocol::id::{SlotId, TaskId};
-use myrlet_protocol::inventory::ExecutorKind;
-use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic};
+use myrlet_protocol::ExecutorKind;
+use myrlet_protocol::{ensure_private_dir, write_private_file_atomic};
 use myrlet_protocol::{ClaimPromptContext, WorkspaceId};
+use myrlet_protocol::{SlotId, TaskId};
 use myrlet_worker::{LocalTaskRecord, StoreError, TaskStore};
 
 /// A `worker/tasks/` directory prepared exactly as the daemon prepares it.

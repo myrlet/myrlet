@@ -17,7 +17,7 @@ use std::sync::Arc;
 use myrlet_protocol::{
     ClaimPromptContext, ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId, TaskId,
 };
-use myrlet_worker::activity::tail::ActivityCheckpoint;
+use myrlet_worker::ActivityCheckpoint;
 use myrlet_worker::ActivityTailer;
 use myrlet_worker::{build_startup_prompt, HarnessKind, LocalTaskRecord, SubmitRequest};
 

@@ -167,7 +167,7 @@ fn parse_submit(scanner: &mut Scanner) -> Result<Command, CliError> {
                 workspace_id: raw
                     .single("--workspace")
                     .map(WorkspaceId::new)
-                    .unwrap_or_else(|| WorkspaceId::new("general")),
+                    .unwrap_or_else(myrlet_protocol::default_workspace_id),
                 tags: raw.list("--tag"),
                 title,
                 prompt,

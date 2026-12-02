@@ -141,9 +141,8 @@ pub fn task_read_for_worker(
 ) -> Result<Option<TaskReadResponse>, StoreError> {
     if worker_claimed(conn, worker_id, task_id)? {
         let (related, related_truncated) = related_summaries(conn, task_id)?;
-        return Ok(Some(TaskReadResponse {
-            task: Some(reads::get_task(conn, task_id)?),
-            summary: None,
+        return Ok(Some(TaskReadResponse::Full {
+            task: reads::get_task(conn, task_id)?,
             related,
             related_truncated,
         }));
@@ -151,11 +150,8 @@ pub fn task_read_for_worker(
     if !related_to_assignment(conn, worker_id, task_id)? {
         return Ok(None);
     }
-    Ok(Some(TaskReadResponse {
-        task: None,
-        summary: Some(related_summary(conn, task_id)?),
-        related: Vec::new(),
-        related_truncated: false,
+    Ok(Some(TaskReadResponse::Related {
+        summary: related_summary(conn, task_id)?,
     }))
 }
 

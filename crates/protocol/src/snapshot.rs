@@ -152,20 +152,6 @@ mod tests {
         assert_eq!(value["workers"][0]["unknownCapabilities"][0], "gone");
         assert_eq!(value["workers"][0]["name"], "builder");
         assert_eq!(value["workers"][0]["roles"][0], "gpu");
-        for removed in [
-            "connectionEpoch",
-            "host",
-            "configurationPending",
-            "activeDeliveries",
-            "reportedRevision",
-            "appliedRevision",
-            "appliedConfig",
-        ] {
-            assert!(
-                value["workers"][0].get(removed).is_none(),
-                "{removed} must not be on the wire"
-            );
-        }
         let decoded: GlobalSnapshot = serde_json::from_value(value).unwrap();
         assert!(decoded.tasks.is_empty());
         assert!(decoded.workers[0].may_receive_work());
@@ -201,10 +187,6 @@ mod tests {
         assert_eq!(value["executorKind"], "claude");
         assert_eq!(value["cancelState"], "uncertain");
         assert_eq!(value["activityCount"], 3);
-        assert!(value.get("harnessSummary").is_none());
-        assert!(value.get("ownerWorkerId").is_none());
-        assert!(value.get("version").is_none());
-        assert!(value.get("currentDelivery").is_none());
     }
 
     #[test]

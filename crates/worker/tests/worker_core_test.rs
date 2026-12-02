@@ -5,12 +5,12 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use myrlet_protocol::id::{ExecutionRef, SlotId, TaskId};
-use myrlet_protocol::inventory::ExecutorKind;
-use myrlet_protocol::progress::MAX_PROGRESS_FILE_BYTES;
-use myrlet_protocol::result::MAX_RESULT_BYTES;
-use myrlet_protocol::task::{CancelState, TaskDefinition, MAX_PROMPT_BYTES};
-use myrlet_worker::adapter::ExecutorAdapter as _;
+use myrlet_protocol::ExecutorKind;
+use myrlet_protocol::MAX_PROGRESS_FILE_BYTES;
+use myrlet_protocol::MAX_RESULT_BYTES;
+use myrlet_protocol::{CancelState, TaskDefinition, MAX_PROMPT_BYTES};
+use myrlet_protocol::{ExecutionRef, SlotId, TaskId};
+use myrlet_worker::ExecutorAdapter as _;
 use myrlet_worker::{
     build_startup_prompt, read_local_progress, read_result, ActivityCheckpoint, ActivityTailer,
     HarnessCliAdapter, HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter,
@@ -21,15 +21,15 @@ use tokio::sync::mpsc;
 /// A `worker/tasks/` directory prepared as the daemon prepares it.
 fn tasks_dir(root: &Path) -> PathBuf {
     let worker_dir = root.join("worker");
-    myrlet_protocol::paths::ensure_private_dir(&worker_dir).unwrap();
+    myrlet_protocol::ensure_private_dir(&worker_dir).unwrap();
     let tasks = worker_dir.join("tasks");
-    myrlet_protocol::paths::ensure_private_dir(&tasks).unwrap();
+    myrlet_protocol::ensure_private_dir(&tasks).unwrap();
     tasks
 }
 
 fn record(root: &Path, task: &str, slot: &str) -> LocalTaskRecord {
     let dir = root.join(task);
-    myrlet_protocol::paths::ensure_private_dir(&dir).unwrap();
+    myrlet_protocol::ensure_private_dir(&dir).unwrap();
     LocalTaskRecord::new(
         TaskId::new(task),
         SlotId::new(slot),
@@ -131,7 +131,7 @@ fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
 
     // Restoring the path (private mode included) lets the same update succeed.
     std::fs::remove_dir(&record_path).unwrap();
-    myrlet_protocol::paths::write_private_file_atomic(&record_path, &before).unwrap();
+    myrlet_protocol::write_private_file_atomic(&record_path, &before).unwrap();
     store
         .update(&TaskId::new("task_01"), |record| {
             record.progress_acked_sha256 = Some("cafebabe".to_owned())
@@ -345,14 +345,14 @@ fn result_read_is_bounded_utf8_and_never_creates_the_file() {
         "the Worker must never create the result file"
     );
 
-    myrlet_protocol::paths::write_private_file_atomic(&path, b"   \n").unwrap();
+    myrlet_protocol::write_private_file_atomic(&path, b"   \n").unwrap();
     assert_eq!(
         read_result(&path),
         LocalResult::Empty,
         "blank output is no result"
     );
 
-    myrlet_protocol::paths::write_private_file_atomic(&path, b"# Findings\n\n- one\n").unwrap();
+    myrlet_protocol::write_private_file_atomic(&path, b"# Findings\n\n- one\n").unwrap();
     assert_eq!(
         read_result(&path),
         LocalResult::Content("# Findings\n\n- one\n".to_string())
@@ -376,7 +376,7 @@ fn result_read_is_bounded_utf8_and_never_creates_the_file() {
         );
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
-    myrlet_protocol::paths::write_private_file_atomic(&path, &[0xff, 0xfe]).unwrap();
+    myrlet_protocol::write_private_file_atomic(&path, &[0xff, 0xfe]).unwrap();
     assert_eq!(
         read_result(&path),
         LocalResult::Unreadable,
@@ -384,7 +384,7 @@ fn result_read_is_bounded_utf8_and_never_creates_the_file() {
     );
 
     let oversized = vec![b'x'; MAX_RESULT_BYTES + 1];
-    myrlet_protocol::paths::write_private_file_atomic(&path, &oversized).unwrap();
+    myrlet_protocol::write_private_file_atomic(&path, &oversized).unwrap();
     assert_eq!(
         read_result(&path),
         LocalResult::Unreadable,
@@ -409,7 +409,7 @@ fn result_read_refuses_a_file_still_being_written() {
     let path = dir.join("delivery_01.md");
 
     // A settled file is relayed immediately and in full.
-    myrlet_protocol::paths::write_private_file_atomic(&path, b"# Findings\n\n- one\n").unwrap();
+    myrlet_protocol::write_private_file_atomic(&path, b"# Findings\n\n- one\n").unwrap();
     assert_eq!(
         read_result(&path),
         LocalResult::Content("# Findings\n\n- one\n".to_string()),
@@ -423,7 +423,7 @@ fn result_read_refuses_a_file_still_being_written() {
     // below the 64 KiB Result cap so the file is still growing while the reads run and the
     // settled file is a legitimate Result rather than an oversized `Unreadable` (which
     // would make the final assertion vacuous).
-    let cap = myrlet_protocol::result::MAX_RESULT_BYTES / 2;
+    let cap = myrlet_protocol::MAX_RESULT_BYTES / 2;
     let stop = Arc::new(AtomicBool::new(false));
     let writer = {
         let path = path.clone();

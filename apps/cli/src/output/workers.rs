@@ -97,9 +97,6 @@ pub fn worker_detail<W: Write>(
         "UnknownCapabilities: {}",
         list(&worker.unknown_capabilities)
     )?;
-    if let Some(tier) = &detail.permission_tier {
-        writeln!(out, "StoredPermissionTier: {}", tier.as_str())?;
-    }
     if let Some(created_at_ms) = detail.created_at_ms {
         writeln!(out, "CreatedAtMs: {created_at_ms}")?;
     }

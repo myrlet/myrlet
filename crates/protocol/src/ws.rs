@@ -1,8 +1,8 @@
 //! Worker WSS frame envelope and typed payloads for the closed V1 9-kind matrix
 //! (`worker-protocol.md#minimal-wss-frame-matrix`).
 //!
-//! There is no connection epoch and no resync frame: the Hub keeps one in-memory current
-//! connection per Worker and hands it an opaque `connectionId` in `hub.welcome`.
+//! The Hub keeps one in-memory current connection per Worker and hands it an opaque
+//! `connectionId` in `hub.welcome`.
 
 /// Maximum silence before the Worker or Hub retries the WSS connection.
 pub const LEASE_TTL_MS: u64 = 15_000;
@@ -181,7 +181,7 @@ mod tests {
     }
 
     #[test]
-    fn envelope_is_camel_case_without_an_epoch_and_rejects_one() {
+    fn envelope_is_camel_case_and_rejects_unknown_fields() {
         let value = serde_json::to_value(envelope(
             WorkerWireKind::WorkerBye,
             WorkerByePayload { reason: None },
@@ -191,11 +191,10 @@ mod tests {
         assert_eq!(value["messageId"], "msg_1");
         assert_eq!(value["sentAtMs"], 1_764_070_000_000_i64);
         assert!(value.get("slotId").is_none());
-        assert!(value.get("connectionEpoch").is_none());
         assert!(value.get("connectionId").is_none());
-        let mut with_epoch = value.clone();
-        with_epoch["connectionEpoch"] = serde_json::json!(2);
-        assert!(serde_json::from_value::<WorkerWireEnvelope>(with_epoch).is_err());
+        let mut unknown = value.clone();
+        unknown["unknownField"] = serde_json::json!(2);
+        assert!(serde_json::from_value::<WorkerWireEnvelope>(unknown).is_err());
     }
 
     #[test]
@@ -211,7 +210,6 @@ mod tests {
         assert_eq!(value["connectionId"], "conn_1");
         assert_eq!(value["heartbeatIntervalMs"], 5_000);
         assert_eq!(value["leaseTtlMs"], 15_000);
-        assert!(value.get("connectionEpoch").is_none());
         assert_eq!(
             serde_json::from_value::<HubWelcomePayload>(value).unwrap(),
             welcome
@@ -231,11 +229,14 @@ mod tests {
         let value = serde_json::to_value(&hello).unwrap();
         assert_eq!(value["inventory"]["slots"], 2);
         assert_eq!(value["retainedTaskIds"][0], "task_1");
-        assert!(value.get("activeDeliveryIds").is_none());
         assert_eq!(
             serde_json::from_value::<WorkerHelloPayload>(value).unwrap(),
             hello
         );
+        assert!(serde_json::from_str::<WorkerHelloPayload>(
+            r#"{"inventory":{"slots":1,"executorKinds":["claude"]},"unknownField":true}"#
+        )
+        .is_err());
     }
 
     #[test]
@@ -252,13 +253,8 @@ mod tests {
     fn heartbeat_is_an_empty_liveness_payload() {
         let heartbeat: WorkerHeartbeatPayload = serde_json::from_str("{}").unwrap();
         assert_eq!(heartbeat, WorkerHeartbeatPayload {});
-        // A heartbeat never resends the full inventory or retained Task IDs.
         assert!(
-            serde_json::from_str::<WorkerHeartbeatPayload>(r#"{"activeDeliveryIds":["d"]}"#)
-                .is_err()
-        );
-        assert!(
-            serde_json::from_str::<WorkerHeartbeatPayload>(r#"{"retainedTaskIds":["t"]}"#).is_err()
+            serde_json::from_str::<WorkerHeartbeatPayload>(r#"{"unknownField":true}"#).is_err()
         );
     }
 
@@ -270,7 +266,6 @@ mod tests {
         };
         let value = serde_json::to_value(&cancel).unwrap();
         assert_eq!(value["taskId"], "task_1");
-        assert!(value.get("deliveryId").is_none());
         let ack = TaskCancelledAckPayload {
             task_id: TaskId::new("task_1"),
             recorded: true,
@@ -280,7 +275,7 @@ mod tests {
             serde_json::json!({ "taskId": "task_1", "recorded": true })
         );
         assert!(serde_json::from_str::<TaskCancelledPayload>(
-            r#"{"taskId":"t","deliveryId":"d","state":"confirmed","reason":null}"#
+            r#"{"taskId":"t","unknownField":"d","state":"confirmed","reason":null}"#
         )
         .is_err());
     }

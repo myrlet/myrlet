@@ -82,7 +82,7 @@ pub(super) async fn prune_record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::inventory::ExecutorKind;
+    use myrlet_protocol::ExecutorKind;
     use myrlet_protocol::{SlotId, TaskId};
     use tokio::sync::oneshot;
 
@@ -94,13 +94,13 @@ mod tests {
     async fn store_work_runs_off_the_async_runtime_thread() {
         let directory = tempfile::tempdir().expect("temp dir");
         let tasks = directory.path().join("tasks");
-        myrlet_protocol::paths::ensure_private_dir(&tasks).expect("tasks dir");
+        myrlet_protocol::ensure_private_dir(&tasks).expect("tasks dir");
         let store = Arc::new(TaskStore::open(tasks.clone()).expect("store"));
         let task_id = TaskId::new("task_offload");
         // The record's `taskDir` must be the canonical `tasks/<taskId>` directory; the store
         // now rejects a path outside that root.
         let dir = tasks.join(task_id.as_str());
-        myrlet_protocol::paths::ensure_private_dir(&dir).expect("task dir");
+        myrlet_protocol::ensure_private_dir(&dir).expect("task dir");
         store
             .register_if_absent(myrlet_worker::LocalTaskRecord::new(
                 task_id.clone(),

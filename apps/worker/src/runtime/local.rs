@@ -69,7 +69,7 @@ async fn handle(core: Arc<RuntimeCore>, stream: UnixStream) {
 
 /// Resolve one command against the local store and local files.
 async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
-    let task_id = TaskId::new(command.task_id());
+    let task_id = command.task_id().clone();
     let Some(record) = core.store.get(&task_id) else {
         return LocalReply::rejected(
             &command,

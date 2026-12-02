@@ -11,8 +11,7 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use myrlet_protocol::{
-    progress::{ProgressFileDocument, ProgressValidationError, MAX_PROGRESS_FILE_BYTES},
-    sha256_hex,
+    sha256_hex, ProgressFileDocument, ProgressValidationError, MAX_PROGRESS_FILE_BYTES,
 };
 
 /// One Worker-side reading of the Progress file.
@@ -121,7 +120,6 @@ pub fn read_local_progress(path: &Path) -> LocalProgress {
     }
 }
 
-#[cfg(unix)]
 fn open_progress(path: &Path) -> io::Result<File> {
     use rustix::fs::{open, openat, Mode, OFlags};
     use std::os::unix::fs::PermissionsExt;
@@ -145,12 +143,6 @@ fn open_progress(path: &Path) -> io::Result<File> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(file)
-}
-
-#[cfg(not(unix))]
-fn open_progress(path: &Path) -> io::Result<File> {
-    myrlet_protocol::paths::verify_private_file(path).map_err(io::Error::other)?;
-    File::open(path)
 }
 
 /// Whether two `fstat` readings describe the same file state.

@@ -7,10 +7,10 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::id::ExecutionRef;
-use myrlet_protocol::task::CancelState;
-use myrlet_worker::process_group::{probe_identity, Probe, ProcessIdentity};
+use myrlet_protocol::CancelState;
+use myrlet_protocol::ExecutionRef;
 use myrlet_worker::ProcessRunner;
+use myrlet_worker::{probe_identity, Probe, ProcessIdentity};
 
 /// Spawn a script in its own process group outside any runner, the way an execution
 /// started by a Worker that has since restarted looks from the outside.

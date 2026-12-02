@@ -16,14 +16,12 @@
 
 use std::path::PathBuf;
 
-use myrlet_protocol::activity::{
-    ActivityItem, ActivityKind, ActivityUploadRequest, RunRecord, Usage,
-};
-use myrlet_protocol::inventory::ExecutorKind;
-use myrlet_worker::activity::tail::ActivityCheckpoint;
-use myrlet_worker::activity::RunFacts;
+use myrlet_protocol::ExecutorKind;
+use myrlet_protocol::{ActivityItem, ActivityKind, ActivityUploadRequest, RunRecord, Usage};
+use myrlet_worker::ActivityCheckpoint;
 use myrlet_worker::ActivityTailer;
 use myrlet_worker::LocalTaskRecord;
+use myrlet_worker::RunFacts;
 
 /// One bounded upload: the encoded request and the checkpoint to persist once the whole queue
 /// is drained.

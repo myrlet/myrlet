@@ -237,7 +237,7 @@ mod tests {
         assert!(upload.items.is_empty());
         assert!(upload.run.is_none());
         assert_eq!(upload.harness_summary.as_deref(), Some("done"));
-        assert!(serde_json::from_str::<ActivityUploadRequest>(r#"{"deliveryId":"d"}"#).is_err());
+        assert!(serde_json::from_str::<ActivityUploadRequest>(r#"{"unknownField":"d"}"#).is_err());
     }
 
     #[test]

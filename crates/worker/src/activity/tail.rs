@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use myrlet_protocol::activity::{ActivityItem, ActivityKind, ActivityStatus};
+use myrlet_protocol::{ActivityItem, ActivityKind, ActivityStatus};
 
 use super::{Activity, ActivityParser, RunFacts, ToolStatus};
 use crate::HarnessKind;

@@ -7,7 +7,7 @@ mod support;
 
 use std::time::Duration;
 
-use myrlet_protocol::paths::{ensure_private_dir, MyrletHome};
+use myrlet_protocol::{ensure_private_dir, MyrletHome};
 use myrlet_protocol::{LocalCommand, TaskId};
 use myrlet_worker_daemon::credentials::save_credentials;
 use myrlet_worker_daemon::runtime::WorkerRuntime;
@@ -23,7 +23,7 @@ fn temp_home() -> (tempfile::TempDir, MyrletHome) {
 }
 
 fn write_config(home: &MyrletHome, yaml: &str) {
-    myrlet_protocol::paths::write_private_file_atomic(&home.worker_config(), yaml.as_bytes())
+    myrlet_protocol::write_private_file_atomic(&home.worker_config(), yaml.as_bytes())
         .expect("write config");
 }
 
@@ -307,12 +307,12 @@ async fn activity_seq0_is_the_prompt_then_messages_and_tool_calls_before_finish(
         })
         .collect();
     let prompt = items.iter().find(|item| item.seq == 0).expect("seq 0");
-    assert_eq!(prompt.kind, myrlet_protocol::activity::ActivityKind::Prompt);
+    assert_eq!(prompt.kind, myrlet_protocol::ActivityKind::Prompt);
     let prompt_text = prompt.text.as_deref().expect("prompt text");
     assert!(prompt_text.contains("Task ID: task_activity"));
     let messages: Vec<_> = items
         .iter()
-        .filter(|item| item.kind == myrlet_protocol::activity::ActivityKind::Message)
+        .filter(|item| item.kind == myrlet_protocol::ActivityKind::Message)
         .collect();
     assert!(
         messages
@@ -322,11 +322,11 @@ async fn activity_seq0_is_the_prompt_then_messages_and_tool_calls_before_finish(
     );
     let tool: Vec<_> = items
         .iter()
-        .filter(|item| item.kind == myrlet_protocol::activity::ActivityKind::ToolCall)
+        .filter(|item| item.kind == myrlet_protocol::ActivityKind::ToolCall)
         .collect();
     assert!(tool
         .iter()
-        .any(|item| item.status == Some(myrlet_protocol::activity::ActivityStatus::Completed)));
+        .any(|item| item.status == Some(myrlet_protocol::ActivityStatus::Completed)));
     assert!(
         items.iter().any(|item| item.seq > 0),
         "seq 0 is followed by more items"
@@ -338,7 +338,7 @@ async fn activity_seq0_is_the_prompt_then_messages_and_tool_calls_before_finish(
     });
     assert_eq!(
         run.map(|run| run.executor_kind),
-        Some(myrlet_protocol::inventory::ExecutorKind::Claude),
+        Some(myrlet_protocol::ExecutorKind::Claude),
     );
 
     support::stop_worker(worker, shutdown).await;
@@ -402,7 +402,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let unknown = myrlet_protocol::send(
         &socket_path,
         &LocalCommand::Done {
-            task_id: "task_missing".into(),
+            task_id: TaskId::new("task_missing"),
         },
     )
     .expect("control socket reachable");
@@ -412,7 +412,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let done = myrlet_protocol::send(
         &socket_path,
         &LocalCommand::Done {
-            task_id: "task_one".into(),
+            task_id: TaskId::new("task_one"),
         },
     )
     .expect("control socket reachable");
@@ -423,7 +423,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let check = myrlet_protocol::send(
         &socket_path,
         &LocalCommand::ResultCheck {
-            task_id: "task_one".into(),
+            task_id: TaskId::new("task_one"),
         },
     )
     .expect("control socket reachable");
@@ -433,7 +433,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let status = myrlet_protocol::send(
         &socket_path,
         &LocalCommand::ResultStatus {
-            task_id: "task_one".into(),
+            task_id: TaskId::new("task_one"),
         },
     )
     .expect("control socket reachable");
@@ -676,7 +676,7 @@ async fn a_committed_claim_replays_until_local_registration_succeeds() {
     // The Hub will commit the claim, but the canonical Task entry is currently a regular file,
     // so preparing the private Task directory fails after the successful Hub response.
     let blocked = home.worker_tasks_dir().join("task_admission_retry");
-    myrlet_protocol::paths::write_private_file_atomic(&blocked, b"blocked").expect("blocker");
+    myrlet_protocol::write_private_file_atomic(&blocked, b"blocked").expect("blocker");
     hub.send_frame(support::wakeup_frame("task_admission_retry"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     assert!(

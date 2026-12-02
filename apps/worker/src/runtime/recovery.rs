@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use myrlet_protocol::{CancelState, ExecutionRef};
 
-use myrlet_worker::process_group::{probe_identity, Probe, ProcessIdentity};
+use myrlet_worker::{probe_identity, Probe, ProcessIdentity};
 use myrlet_worker::{ActivityTailer, HarnessKind, LocalTaskRecord};
 
 use super::activity::ActivityTracker;

@@ -113,7 +113,7 @@ fn pass_stage(signals: &Path, done: &str, next: &str) {
 }
 
 fn assert_receipt(reply: &Value, task: &str, hub_confirmed: bool) {
-    assert_eq!(reply["operation"], "progress.sync", "{reply}");
+    assert_eq!(reply["operation"], "progress_sync", "{reply}");
     assert_eq!(reply["taskId"], task, "{reply}");
     assert_eq!(
         reply["localReceipt"], true,
@@ -183,7 +183,7 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     register_capability(&client, "shell");
 
     enroll_and_pair(&client, &worker_bin, &home, &hub_url);
-    myrlet_protocol::paths::write_private_file_atomic(
+    myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         progress_yaml(&hub_url, &script).as_bytes(),
     )

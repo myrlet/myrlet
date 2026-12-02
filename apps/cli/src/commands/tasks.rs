@@ -4,7 +4,8 @@ use std::io::Write;
 
 use myrlet_client::{Client, NativeTransport};
 use myrlet_protocol::{
-    CancelTaskRequest, FinishTaskRequest, TaskBundleImportRequest, TaskId, UpdateTaskRequest,
+    CancelTaskRequest, FinishTaskRequest, PendingTaskUpdate, TaskBundleImportRequest, TaskId,
+    TaskReadResponse,
 };
 
 use super::{new_key, read_json, render, runtime, runtime_idempotent};
@@ -99,13 +100,16 @@ pub(super) async fn execute<W: Write>(
         } => {
             let source_id = TaskId::new(id);
             let read = client.get_task(&source_id).await.map_err(runtime)?;
-            let source = read.task.ok_or_else(|| {
-                CliError::Runtime(
-                    "the source Task is not readable in full; a business retry needs its \
-                     definition"
-                        .to_string(),
-                )
-            })?;
+            let source = match read {
+                TaskReadResponse::Full { task, .. } => task,
+                TaskReadResponse::Related { .. } => {
+                    return Err(CliError::Runtime(
+                        "the source Task is not readable in full; a business retry needs its \
+                         definition"
+                            .to_string(),
+                    ))
+                }
+            };
             // A retry repeats the source definition as a brand-new Task; it never touches
             // the source itself and always links back to it.
             let mut definition = source.task;
@@ -143,7 +147,7 @@ pub(super) async fn execute<W: Write>(
             let task_id = TaskId::new(id);
             // `--file` carries any editable field as a JSON `PendingTaskUpdate`; the
             // dedicated flags override the same fields from the file.
-            let mut update: myrlet_protocol::PendingTaskUpdate = match file {
+            let mut update: PendingTaskUpdate = match file {
                 Some(path) => read_json(&path)?,
                 None => Default::default(),
             };
@@ -164,17 +168,19 @@ pub(super) async fn execute<W: Write>(
             // Task only when a routing flag was actually supplied.
             if !routing.is_empty() {
                 let read = client.get_task(&task_id).await.map_err(runtime)?;
-                let record = read.task.ok_or_else(|| {
-                    CliError::Runtime(
-                        "the Task is not readable in full; a routing edit needs its current \
-                         routing"
-                            .to_string(),
-                    )
-                })?;
+                let record =
+                    match read {
+                        TaskReadResponse::Full { task, .. } => task,
+                        TaskReadResponse::Related { .. } => return Err(CliError::Runtime(
+                            "the Task is not readable in full; a routing edit needs its current \
+                             routing"
+                                .to_string(),
+                        )),
+                    };
                 let current = update.routing.clone().unwrap_or(record.task.routing);
                 update.routing = Some(routing.apply_to(&current));
             }
-            let request = UpdateTaskRequest { update };
+            let request = update;
             let key = idempotency_key.unwrap_or_else(new_key);
             let record = client
                 .update_task(&key, &task_id, &request)

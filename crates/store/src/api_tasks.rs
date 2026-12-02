@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use myrlet_protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, CancelTaskRequest,
     CapabilityListResponse, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot,
-    HubEventEnvelope, StatsResponse, TaskBundleImportRequest, TaskDefinition, TaskEligibility,
-    TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection,
-    TaskTreeResponse, UpdateTaskRequest, WorkerId,
+    HubEventEnvelope, PendingTaskUpdate, StatsResponse, TaskBundleImportRequest, TaskDefinition,
+    TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord,
+    TaskTreeDirection, TaskTreeResponse, WorkerId,
 };
 
 use crate::{
@@ -84,7 +84,7 @@ impl HubStore {
         &self,
         idempotency_key: String,
         task_id: TaskId,
-        request: UpdateTaskRequest,
+        request: PendingTaskUpdate,
         caller: Option<WorkerId>,
         now_ms: i64,
     ) -> Result<TaskMutation, StoreError> {

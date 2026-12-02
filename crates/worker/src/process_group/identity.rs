@@ -65,27 +65,18 @@ pub enum Probe {
 
 /// Prove or disprove that `identity` still names a live execution. Never signals.
 pub fn probe_identity(identity: &ProcessIdentity) -> Probe {
-    #[cfg(unix)]
-    {
-        let Some(current) = boot_id() else {
-            return Probe::Unprovable;
-        };
-        if current != identity.boot_id {
-            return Probe::Gone;
-        }
-        if !group_exists(identity.pgid) {
-            return Probe::Gone;
-        }
-        if leader_matches(identity) {
-            Probe::Alive
-        } else {
-            Probe::Unprovable
-        }
+    let Some(current) = boot_id() else {
+        return Probe::Unprovable;
+    };
+    if current != identity.boot_id {
+        return Probe::Gone;
     }
-    #[cfg(not(unix))]
-    {
-        let _ = identity;
-        // No portable process-group or boot identity exists here, so nothing is provable.
+    if !group_exists(identity.pgid) {
+        return Probe::Gone;
+    }
+    if leader_matches(identity) {
+        Probe::Alive
+    } else {
         Probe::Unprovable
     }
 }

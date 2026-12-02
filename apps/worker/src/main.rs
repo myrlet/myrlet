@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use myrlet_protocol::paths::MyrletHome;
+use myrlet_protocol::MyrletHome;
 use myrlet_protocol::{InstanceLock, WorkerId};
 use myrlet_worker_daemon::credentials::{self, WorkerCredentials};
 use myrlet_worker_daemon::{wait_for_shutdown_signal, WorkerConfig, WorkerRuntime};

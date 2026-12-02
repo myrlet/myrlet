@@ -1,23 +1,26 @@
 //! Canonical Myrlet V1 domain types, HTTP/WSS wire DTOs, and runtime path safety.
 
-pub mod activity;
-pub mod api;
-pub mod bundle;
-pub mod capability;
-pub mod credentials;
-pub mod id;
-pub mod inventory;
-pub mod local;
-pub mod lock;
-pub mod paths;
-pub mod progress;
-pub mod result;
-pub mod snapshot;
-pub mod task;
-pub mod trust;
-pub mod worker_api;
-pub mod workspace;
-pub mod ws;
+#[cfg(not(unix))]
+compile_error!("Myrlet V1 is Unix-only");
+
+mod activity;
+mod api;
+mod bundle;
+mod capability;
+mod credentials;
+mod id;
+mod inventory;
+mod local;
+mod lock;
+mod paths;
+mod progress;
+mod result;
+mod snapshot;
+mod task;
+mod trust;
+mod worker_api;
+mod workspace;
+mod ws;
 
 /// Protocol version identifier for the Myrlet Worker WSS channel.
 pub const WORKER_PROTOCOL_VERSION: &str = "myrlet.worker/1";

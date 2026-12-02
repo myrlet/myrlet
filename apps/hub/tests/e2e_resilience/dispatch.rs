@@ -41,7 +41,7 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
     // A Worker that reports no `gpu` cannot run it: it connects and stays approved, but the
     // Task remains queued because capability fit is a hard constraint.
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    myrlet_protocol::paths::write_private_file_atomic(
+    myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         bare_yaml(&hub_url).as_bytes(),
     )
@@ -60,7 +60,7 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
     shutdown(&mut bare_worker.0, "worker");
 
     // The same identity reconfigured with `gpu` reconnects and claims the Task.
-    myrlet_protocol::paths::write_private_file_atomic(
+    myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         gpu_yaml(&hub_url).as_bytes(),
     )
@@ -97,7 +97,7 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     let yaml = home.join("worker/worker.yaml");
-    myrlet_protocol::paths::write_private_file_atomic(
+    myrlet_protocol::write_private_file_atomic(
         &yaml,
         resync_yaml(&hub_url, &counter, &sleep_script).as_bytes(),
     )
@@ -181,7 +181,7 @@ async fn a_task_preferring_the_non_default_executor_runs_on_that_kind() {
     // `process` is the default (first) Executor; the Task soft-prefers `pi`, which the Worker
     // also reports, so the Hub resolves `pi` for the claim without blocking it.
     let sleep_script = write_script(dir.path(), "sleep.sh", "#!/bin/sh\nexec sleep 30\n");
-    myrlet_protocol::paths::write_private_file_atomic(
+    myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         gpu_two_executor_yaml(&url, &sleep_script).as_bytes(),
     )

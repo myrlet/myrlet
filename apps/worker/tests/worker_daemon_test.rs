@@ -7,7 +7,7 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 
-use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_protocol::{ResultReportRequest, TaskId};
 use myrlet_worker_daemon::credentials::{load_credentials, save_credentials};
 use myrlet_worker_daemon::reporting::{HubReporter, ReportError};

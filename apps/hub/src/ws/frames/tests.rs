@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 
 use crate::config::HubConfig;
 use crate::state::{LiveWorker, CONNECTION_QUEUE};
-use myrlet_protocol::paths::MyrletHome;
+use myrlet_protocol::MyrletHome;
 
 const ADMIN: &str = "hub-test-admin-token";
 const WORKER: &str = "wkr_000000000000";

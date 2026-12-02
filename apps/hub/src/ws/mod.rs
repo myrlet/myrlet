@@ -23,7 +23,7 @@ use crate::config::HEARTBEAT_INTERVAL_MS;
 use crate::error::ApiError;
 use crate::state::{now_ms, HubState, LiveWorker, CONNECTION_QUEUE};
 use crate::wakeup::spawn_wakeup;
-use myrlet_protocol::ws::LEASE_TTL_MS;
+use myrlet_protocol::LEASE_TTL_MS;
 
 mod frames;
 

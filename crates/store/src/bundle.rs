@@ -130,7 +130,9 @@ pub fn import_bundle(
             return Err(StoreError::invalid("bundle parent references form a cycle"));
         };
         if depth > MAX_TREE_DEPTH {
-            return Err(StoreError::invalid("task tree cannot exceed 5 levels"));
+            return Err(StoreError::invalid(format!(
+                "task tree cannot exceed {MAX_TREE_DEPTH} levels"
+            )));
         }
         let root = raw_roots[index]
             .clone()

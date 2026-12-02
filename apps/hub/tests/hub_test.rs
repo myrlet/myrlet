@@ -538,7 +538,6 @@ async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
     let command = read_frame(&mut socket).await;
     assert_eq!(command["kind"], "task.cancel");
     assert_eq!(command["payload"]["taskId"], task_id);
-    assert!(command["payload"].get("deliveryId").is_none());
     // The Worker answers keyed by `taskId`; the Hub acknowledges idempotently.
     let answer = json!({
         "v": myrlet_protocol::WORKER_PROTOCOL_VERSION,

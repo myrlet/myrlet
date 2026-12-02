@@ -62,7 +62,7 @@ pub struct WorkerInventory {
 }
 
 impl WorkerInventory {
-    /// Enforce the flat inventory bounds and reject an unordered or duplicated kind list.
+    /// Enforce the flat inventory bounds and reject a duplicated kind list.
     pub fn validate(&self) -> Result<(), InventoryValidationError> {
         if self.slots > MAX_SLOTS {
             return Err(InventoryValidationError::TooManySlots {
@@ -175,14 +175,9 @@ mod tests {
     }
 
     #[test]
-    fn removed_inventory_fields_are_rejected() {
-        let raw = r#"{"slots":1,"executorKinds":["claude"],"revision":2,
-            "observedAtMs":0,"host":{"os":"linux","arch":"x86_64","deploymentMode":"native"}}"#;
+    fn unknown_inventory_fields_are_rejected() {
+        let raw = r#"{"slots":1,"executorKinds":["claude"],"unknownField":true}"#;
         assert!(serde_json::from_str::<WorkerInventory>(raw).is_err());
-        assert!(serde_json::from_str::<WorkerInventory>(
-            r#"{"slots":1,"executorKinds":["claude"],"extra":true}"#
-        )
-        .is_err());
     }
 
     #[test]

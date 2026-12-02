@@ -8,9 +8,9 @@ mod support;
 
 use std::time::Duration;
 
-use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_protocol::{SlotId, TaskId};
-use myrlet_worker::activity::RunFacts;
+use myrlet_worker::RunFacts;
 use myrlet_worker::{ActivityCheckpoint, LocalTaskRecord, PendingToolCall, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
@@ -216,7 +216,7 @@ async fn an_ambiguous_timed_out_result_write_retries_with_a_new_stamp() {
     hub.send_frame(support::wakeup_frame("task_result"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 
-    myrlet_protocol::paths::ensure_private_dir(result.parent().unwrap()).unwrap();
+    myrlet_protocol::ensure_private_dir(result.parent().unwrap()).unwrap();
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -282,8 +282,8 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         &support::claude_yaml(&hub.url, 1, &program.display().to_string()),
     );
     let events_dir = home.worker_tasks_dir().join("task_restart");
-    myrlet_protocol::paths::ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
-    myrlet_protocol::paths::ensure_private_dir(&events_dir).expect("task dir");
+    myrlet_protocol::ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+    myrlet_protocol::ensure_private_dir(&events_dir).expect("task dir");
 
     // The previous process accepted the init and the start of `t1`, and then stopped.
     let accepted = concat!(
@@ -296,7 +296,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     let mut record = LocalTaskRecord::new(
         TaskId::new("task_restart"),
         SlotId::new("slot-1"),
-        myrlet_protocol::inventory::ExecutorKind::Claude,
+        myrlet_protocol::ExecutorKind::Claude,
         events_dir.clone(),
     );
     record.startup_prompt = "startup prompt".to_owned();
@@ -409,7 +409,7 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
     let record = LocalTaskRecord::new(
         TaskId::new("task_unproven"),
         SlotId::new("slot-1"),
-        myrlet_protocol::inventory::ExecutorKind::Process,
+        myrlet_protocol::ExecutorKind::Process,
         events_dir,
     );
     // Registered before `submit`, with neither an execution reference nor a start failure or
@@ -487,7 +487,7 @@ async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
     let mut record = LocalTaskRecord::new(
         TaskId::new("task_failed_submit"),
         SlotId::new("slot-1"),
-        myrlet_protocol::inventory::ExecutorKind::Claude,
+        myrlet_protocol::ExecutorKind::Claude,
         task_dir,
     );
     record.startup_prompt = "prompt no Harness ever received".to_owned();
@@ -540,7 +540,7 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
     let mut record = LocalTaskRecord::new(
         TaskId::new("task_unproven_activity"),
         SlotId::new("slot-1"),
-        myrlet_protocol::inventory::ExecutorKind::Claude,
+        myrlet_protocol::ExecutorKind::Claude,
         task_dir,
     );
     record.startup_prompt = "prompt whose delivery cannot be proven".to_owned();

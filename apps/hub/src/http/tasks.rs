@@ -9,9 +9,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
-    CancelTaskRequest, FinishTaskRequest, SubmitTaskResponse, TakeOwnershipRequest,
-    TaskBundleImportRequest, TaskCancelPayload, TaskCursor, TaskDefinition, TaskEligibility,
-    TaskId, TaskListQuery, TaskReadResponse, TaskStatus, TaskTreeDirection, UpdateTaskRequest,
+    CancelTaskRequest, FinishTaskRequest, PendingTaskUpdate, SubmitTaskResponse,
+    TakeOwnershipRequest, TaskBundleImportRequest, TaskCancelPayload, TaskCursor, TaskDefinition,
+    TaskEligibility, TaskId, TaskListQuery, TaskReadResponse, TaskStatus, TaskTreeDirection,
     WorkerId, WorkerWireKind, MAX_TREE_DEPTH,
 };
 
@@ -140,9 +140,8 @@ pub async fn get_task(
     let task_id = TaskId::new(task_id);
     if caller.is_global() {
         let task = state.store.get_task(task_id).await?;
-        return Ok(Json(TaskReadResponse {
-            task: Some(task),
-            summary: None,
+        return Ok(Json(TaskReadResponse::Full {
+            task,
             related: Vec::new(),
             related_truncated: false,
         })
@@ -274,7 +273,7 @@ pub async fn update_task(
 ) -> Result<Response, ApiError> {
     let (key, caller) = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: UpdateTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let request: PendingTaskUpdate = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (record, events, _) = state
             .store
             .update_task(key, TaskId::new(task_id), request, caller, now_ms())

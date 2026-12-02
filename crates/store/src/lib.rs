@@ -99,7 +99,6 @@ impl HubStore {
     }
 }
 
-#[cfg(unix)]
 fn restrict_database_mode(db_path: &Path) -> Result<(), StoreError> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(db_path, std::fs::Permissions::from_mode(0o600)).map_err(
@@ -108,10 +107,5 @@ fn restrict_database_mode(db_path: &Path) -> Result<(), StoreError> {
             source,
         },
     )?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn restrict_database_mode(_db_path: &Path) -> Result<(), StoreError> {
     Ok(())
 }

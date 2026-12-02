@@ -5,7 +5,7 @@ use std::fs::{File, Metadata};
 use std::io::{self, Read};
 use std::path::Path;
 
-use myrlet_protocol::result::MAX_RESULT_BYTES;
+use myrlet_protocol::MAX_RESULT_BYTES;
 
 /// One Worker-side reading of the Result file.
 ///
@@ -37,7 +37,6 @@ impl LocalResult {
     }
 }
 
-#[cfg(unix)]
 fn open_result(path: &Path) -> io::Result<File> {
     use rustix::fs::{open, openat, Mode, OFlags};
     use std::os::unix::fs::PermissionsExt;
@@ -61,12 +60,6 @@ fn open_result(path: &Path) -> io::Result<File> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(file)
-}
-
-#[cfg(not(unix))]
-fn open_result(path: &Path) -> io::Result<File> {
-    myrlet_protocol::paths::verify_private_file(path).map_err(io::Error::other)?;
-    File::open(path)
 }
 
 /// Read the current Result file, classifying absence separately from an unsafe read.

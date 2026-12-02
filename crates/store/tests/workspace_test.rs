@@ -1,9 +1,9 @@
 //! Workspace catalog, Task reference, and claim-prompt tests over an in-memory Hub.
 
 use myrlet_protocol::{
-    ClaimTaskRequest, CreateWorkspaceRequest, PairWorkerRequest, TaskBundleImportRequest,
-    TaskDefinition, TaskId, UpdateTaskRequest, UpdateWorkspaceRequest, WorkerId, WorkerInventory,
-    WorkspaceId,
+    ClaimTaskRequest, CreateWorkspaceRequest, PairWorkerRequest, PendingTaskUpdate,
+    TaskBundleImportRequest, TaskDefinition, TaskId, UpdateWorkspaceRequest, WorkerId,
+    WorkerInventory, WorkspaceId,
 };
 use myrlet_store::{HubStore, StoreError};
 
@@ -186,7 +186,7 @@ async fn task_writes_reject_an_unknown_workspace_reference() {
     assert!(matches!(create, StoreError::InvalidInput(_)));
 
     let task_id = submit(&store, "good", definition("good")).await;
-    let update: UpdateTaskRequest =
+    let update: PendingTaskUpdate =
         serde_json::from_value(serde_json::json!({ "workspaceId": "missing" })).unwrap();
     let edit = store
         .update_task("edit".into(), task_id, update, None, T0 + 1)

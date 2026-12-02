@@ -5,13 +5,19 @@
 //! resolves the recorded Task ID and rereads its own files. A Task ID from an old
 //! execution therefore cannot affect a newer Task that happens to reuse the same Slot.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::WorkspaceId;
+use crate::id::{TaskId, WorkspaceId};
+
+/// Bound on one control request, matching the Hub's fixed request timeout.
+const LOCAL_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Bound on one control reply line: both claim prompts at their maximum encoded size.
+const MAX_LOCAL_REPLY_BYTES: u64 = 256 * 1024;
 
 /// Prompt context captured by the first committed claim and kept in the Worker's local
 /// Task record. It is returned only through the execution-local control channel.
@@ -32,22 +38,22 @@ pub struct ClaimPromptContext {
 )]
 pub enum LocalCommand {
     /// Return the prompt context captured by this Task's first committed claim.
-    ContextShow { task_id: String },
+    ContextShow { task_id: TaskId },
     /// The Harness globally rewrote its Progress file: request one reconciliation.
-    ProgressSync { task_id: String },
+    ProgressSync { task_id: TaskId },
     /// The Harness finished its own work: request Result reconciliation, never termination.
-    Done { task_id: String },
+    Done { task_id: TaskId },
     /// Advisory Markdown/format feedback; never blocks sync or Finish.
-    ResultCheck { task_id: String },
+    ResultCheck { task_id: TaskId },
     /// Request one reconciliation and report its outcome.
-    ResultSync { task_id: String },
+    ResultSync { task_id: TaskId },
     /// Compare local and Hub content without writing either side.
-    ResultStatus { task_id: String },
+    ResultStatus { task_id: TaskId },
 }
 
 impl LocalCommand {
     /// The Task this operation is scoped to.
-    pub fn task_id(&self) -> &str {
+    pub fn task_id(&self) -> &TaskId {
         match self {
             Self::ContextShow { task_id }
             | Self::ProgressSync { task_id }
@@ -61,12 +67,12 @@ impl LocalCommand {
     /// Stable operation label used in replies and `--json` output.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::ContextShow { .. } => "context.show",
-            Self::ProgressSync { .. } => "progress.sync",
+            Self::ContextShow { .. } => "context_show",
+            Self::ProgressSync { .. } => "progress_sync",
             Self::Done { .. } => "done",
-            Self::ResultCheck { .. } => "result.check",
-            Self::ResultSync { .. } => "result.sync",
-            Self::ResultStatus { .. } => "result.status",
+            Self::ResultCheck { .. } => "result_check",
+            Self::ResultSync { .. } => "result_sync",
+            Self::ResultStatus { .. } => "result_status",
         }
     }
 }
@@ -138,10 +144,31 @@ impl LocalReply {
 
 /// Send one command to the running Worker and read its reply.
 pub fn send(socket: &Path, command: &LocalCommand) -> Result<LocalReply, LocalChannelError> {
+    send_with(
+        socket,
+        command,
+        LOCAL_REQUEST_TIMEOUT,
+        MAX_LOCAL_REPLY_BYTES,
+    )
+}
+
+fn send_with(
+    socket: &Path,
+    command: &LocalCommand,
+    timeout: Duration,
+    max_reply_bytes: u64,
+) -> Result<LocalReply, LocalChannelError> {
     let mut stream = UnixStream::connect(socket).map_err(|source| LocalChannelError::Connect {
         path: socket.to_path_buf(),
         source,
     })?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .and_then(|()| stream.set_write_timeout(Some(timeout)))
+        .map_err(|source| LocalChannelError::Io {
+            path: socket.to_path_buf(),
+            source,
+        })?;
     let line = serde_json::to_string(command).map_err(LocalChannelError::Encode)?;
     stream
         .write_all(format!("{line}\n").as_bytes())
@@ -149,7 +176,7 @@ pub fn send(socket: &Path, command: &LocalCommand) -> Result<LocalReply, LocalCh
             path: socket.to_path_buf(),
             source,
         })?;
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream).take(max_reply_bytes);
     let mut reply = String::new();
     reader
         .read_line(&mut reply)
@@ -191,10 +218,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn commands_are_tagged_by_task_id() {
+    fn commands_are_tagged_by_task_id_and_use_canonical_kind_names() {
         let command: LocalCommand = parse_request(r#"{"operation":"done","taskId":"task_1"}"#)
             .expect("task-scoped request");
-        assert_eq!(command.task_id(), "task_1");
+        assert_eq!(command.task_id(), &TaskId::new("task_1"));
         assert_eq!(command.kind(), "done");
         for operation in [
             "context_show",
@@ -205,38 +232,26 @@ mod tests {
         ] {
             let raw = format!(r#"{{"operation":"{operation}","taskId":"task_1"}}"#);
             let command = parse_request(&raw).unwrap();
-            assert_eq!(command.task_id(), "task_1");
+            assert_eq!(command.task_id(), &TaskId::new("task_1"));
+            assert_eq!(command.kind(), operation);
         }
         assert_eq!(
-            parse_request(r#"{"operation":"progress_sync","taskId":"task_1"}"#)
-                .unwrap()
-                .kind(),
-            "progress.sync"
-        );
-        assert_eq!(
-            parse_request(r#"{"operation":"context_show","taskId":"task_1"}"#)
-                .unwrap()
-                .kind(),
-            "context.show"
-        );
-        assert_eq!(
             serde_json::to_value(LocalCommand::Done {
-                task_id: "task_1".into()
+                task_id: TaskId::new("task_1")
             })
             .unwrap(),
             serde_json::json!({ "operation": "done", "taskId": "task_1" })
         );
-        // A delivery-scoped request from before #41 no longer decodes.
-        assert!(parse_request(r#"{"operation":"done","deliveryId":"delivery_1"}"#).is_err());
+        assert!(parse_request(r#"{"operation":"done","unknownField":true}"#).is_err());
     }
 
     #[test]
     fn replies_name_the_task_and_keep_the_operation_label() {
         let command = LocalCommand::ResultStatus {
-            task_id: "task_1".into(),
+            task_id: TaskId::new("task_1"),
         };
         let reply = LocalReply::accepted(&command, "equal");
-        assert_eq!(reply.operation, "result.status");
+        assert_eq!(reply.operation, "result_status");
         assert_eq!(reply.task_id, "task_1");
         let value = serde_json::to_value(&reply).unwrap();
         assert_eq!(value["taskId"], "task_1");
@@ -257,5 +272,69 @@ mod tests {
         assert_eq!(value["context"]["workspaceId"], "ops");
         assert_eq!(value["context"]["workspacePrompt"], "workspace");
         assert_eq!(value["context"]["workerPrompt"], "worker");
+    }
+
+    #[cfg(unix)]
+    fn test_socket() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("control.sock");
+        (dir, path)
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn send_times_out_when_the_worker_never_replies() {
+        use std::os::unix::net::UnixListener;
+
+        let (_dir, socket) = test_socket();
+        let listener = UnixListener::bind(&socket).expect("bind");
+        let server = std::thread::spawn(move || {
+            let (_stream, _) = listener.accept().expect("accept");
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        let error = send_with(
+            &socket,
+            &LocalCommand::Done {
+                task_id: TaskId::new("task_1"),
+            },
+            Duration::from_millis(25),
+            MAX_LOCAL_REPLY_BYTES,
+        )
+        .expect_err("a stalled Worker must not block forever");
+        assert!(matches!(
+            error,
+            LocalChannelError::Io { source, .. }
+                if matches!(source.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+        ));
+        server.join().expect("server thread");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn send_rejects_an_oversized_reply_line() {
+        use std::os::unix::net::UnixListener;
+
+        let (_dir, socket) = test_socket();
+        let listener = UnixListener::bind(&socket).expect("bind");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = String::new();
+            BufReader::new(stream.try_clone().expect("clone"))
+                .read_line(&mut request)
+                .expect("read request");
+            stream.write_all(&[b'x'; 256]).expect("write reply");
+            stream.write_all(b"\n").expect("write newline");
+        });
+        let error = send_with(
+            &socket,
+            &LocalCommand::Done {
+                task_id: TaskId::new("task_1"),
+            },
+            Duration::from_secs(1),
+            32,
+        )
+        .expect_err("a reply longer than the cap must not decode");
+        assert!(matches!(error, LocalChannelError::Decode(_)));
+        server.join().expect("server thread");
     }
 }

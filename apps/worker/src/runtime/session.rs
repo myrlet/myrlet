@@ -69,7 +69,7 @@ impl RuntimeCore {
                 self.shutting_down.store(true, std::sync::atomic::Ordering::SeqCst);
                 return Ok(Outcome::Shutdown);
             }
-            result = tokio::time::timeout(Duration::from_millis(myrlet_protocol::ws::LEASE_TTL_MS), handshake) => {
+            result = tokio::time::timeout(Duration::from_millis(myrlet_protocol::LEASE_TTL_MS), handshake) => {
                 match result {
                     Ok(result) => result?,
                     Err(_) => {

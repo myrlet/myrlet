@@ -1,8 +1,7 @@
 //! Durable Task domain types: five-state lifecycle, immutable definition, and Hub record.
 //!
 //! A Task carries its own claim (Worker, Slot, Executor kind, cancel state) and its latest
-//! Result, activity summary, and run record. There is no separate Delivery identity and no
-//! Task version (`task-model.md`).
+//! Result, activity summary, and run record (`task-model.md`).
 
 use crate::activity::RunRecord;
 use crate::id::{is_workspace_id, SlotId, TaskId, WorkerId, WorkspaceId};
@@ -167,7 +166,8 @@ impl TaskDefinition {
     }
 }
 
-fn default_workspace_id() -> WorkspaceId {
+/// The default Workspace for a Task definition that omits `workspaceId`.
+pub fn default_workspace_id() -> WorkspaceId {
     WorkspaceId::new("general")
 }
 
@@ -222,7 +222,7 @@ pub struct BlockingDependency {
 ///
 /// The claim fields are written by the one committed claim; the Result fields hold the
 /// latest Markdown value and its SHA-256; the activity fields hold the Summary, count, and
-/// one run record. There is no Task `version`.
+/// one run record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskRecord {
@@ -336,8 +336,9 @@ mod tests {
         let task = definition();
         assert_eq!(task.workspace_id.as_str(), "general");
         assert!(task.validate().is_ok());
-        let unknown =
-            serde_json::from_str::<TaskDefinition>(r#"{"title":"t","prompt":"p","priority":7}"#);
+        let unknown = serde_json::from_str::<TaskDefinition>(
+            r#"{"title":"t","prompt":"p","unknownField":7}"#,
+        );
         assert!(unknown.is_err());
         let mut task = definition();
         task.title = "  ".into();

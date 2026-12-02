@@ -180,10 +180,10 @@ mod tests {
         let request: UpdateSecurityTrustRequest =
             serde_json::from_str(r#"{"requireWorkerApproval":false}"#).unwrap();
         assert!(!request.merged_over(current).require_worker_approval);
-        assert!(serde_json::from_str::<UpdateSecurityTrustRequest>(
-            r#"{"requireConfigurationApply":false}"#
-        )
-        .is_err());
+        assert!(
+            serde_json::from_str::<UpdateSecurityTrustRequest>(r#"{"unknownField":false}"#)
+                .is_err()
+        );
     }
 
     #[test]

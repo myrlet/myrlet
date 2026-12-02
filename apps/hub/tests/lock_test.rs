@@ -209,7 +209,7 @@ fn enroll_and_pair(
         "pair failed: {}",
         String::from_utf8_lossy(&paired.stderr)
     );
-    myrlet_protocol::paths::write_private_file_atomic(
+    myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         worker_yaml(&hub_url).as_bytes(),
     )
