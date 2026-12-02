@@ -13,18 +13,23 @@ use thiserror::Error;
 /// Maximum accepted result text length in bytes (64 KiB).
 pub const MAX_RESULT_BYTES: usize = 64 * 1024;
 
-/// Lowercase hex SHA-256 of the exact UTF-8 result bytes.
-///
-/// The digest covers the Markdown text only; links inside it are text, and there is no
-/// separate reference or attachment model to hash.
-pub fn result_sha256(text: &str) -> String {
-    let digest = Sha256::digest(text.as_bytes());
+/// Lowercase hex SHA-256 of the exact bytes.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
         use std::fmt::Write;
         let _ = write!(hex, "{byte:02x}");
     }
     hex
+}
+
+/// Lowercase hex SHA-256 of the exact UTF-8 result bytes.
+///
+/// The digest covers the Markdown text only; links inside it are text, and there is no
+/// separate reference or attachment model to hash.
+pub fn result_sha256(text: &str) -> String {
+    sha256_hex(text.as_bytes())
 }
 
 /// Worker HTTP result reconciliation for one Task.
@@ -141,6 +146,15 @@ mod tests {
         assert_eq!(hex.len(), 64);
         assert!(hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_ne!(hex, result_sha256("# Findings\n\n- one"));
+    }
+
+    #[test]
+    fn sha256_hex_matches_a_known_lowercase_vector() {
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(result_sha256("abc"), sha256_hex(b"abc"));
     }
 
     #[test]

@@ -5,13 +5,12 @@ use rusqlite::{params, Connection, OptionalExtension};
 use subtle::ConstantTimeEq;
 
 use myrlet_protocol::{
-    CreateEnrollmentCodeResponse, HubEventEnvelope, PairWorkerRequest, PermissionTier,
+    sha256_hex, CreateEnrollmentCodeResponse, HubEventEnvelope, PairWorkerRequest, PermissionTier,
     WorkerApprovalStatus, WorkerCredentials, WorkerId,
 };
 
 use crate::error::StoreError;
 use crate::events::insert_event;
-use crate::idempotency::sha256_hex;
 use crate::settings::load_settings;
 use crate::workers::{
     approval_str, parse_permission_tier, random_hex, CREDENTIAL_BYTES, DEFAULT_TTL_SECS,

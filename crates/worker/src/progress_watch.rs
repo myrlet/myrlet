@@ -10,10 +10,10 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-use myrlet_protocol::progress::{
-    ProgressFileDocument, ProgressValidationError, MAX_PROGRESS_FILE_BYTES,
+use myrlet_protocol::{
+    progress::{ProgressFileDocument, ProgressValidationError, MAX_PROGRESS_FILE_BYTES},
+    sha256_hex,
 };
-use sha2::{Digest, Sha256};
 
 /// One Worker-side reading of the Progress file.
 ///
@@ -52,7 +52,7 @@ impl ProgressSnapshot {
     pub fn of(document: &ProgressFileDocument) -> Result<Self, ProgressValidationError> {
         let canonical = document.canonical_bytes()?;
         Ok(Self {
-            sha256: hex_digest(&canonical),
+            sha256: sha256_hex(&canonical),
             canonical,
             document: document.clone(),
         })
@@ -156,15 +156,4 @@ fn open_progress(path: &Path) -> io::Result<File> {
 /// Whether two `fstat` readings describe the same file state.
 fn unchanged(before: &std::fs::Metadata, after: &std::fs::Metadata) -> bool {
     before.len() == after.len() && before.modified().ok() == after.modified().ok()
-}
-
-/// Lowercase hex SHA-256 of the exact bytes.
-pub fn hex_digest(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut hex = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        use std::fmt::Write;
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
 }

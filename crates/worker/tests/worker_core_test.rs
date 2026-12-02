@@ -268,6 +268,7 @@ fn progress_watch_validates_normalizes_and_never_creates_the_file() {
         other => panic!("a valid report reads: {other:?}"),
     };
     assert_eq!(first.sha256.len(), 64);
+    assert_eq!(first.sha256, myrlet_protocol::sha256_hex(&first.canonical));
     assert_eq!(
         first.document.estimated_remaining_ms,
         Some(0),

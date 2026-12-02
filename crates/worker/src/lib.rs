@@ -16,8 +16,6 @@ pub use adapter::{
     build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec,
     StartupPromptError, SubmitRequest, EXIT_CHANNEL_CAPACITY, MAX_STARTUP_PROMPT_BYTES,
 };
-pub use progress_watch::{
-    hex_digest, read_local_progress, LocalProgress, ProgressReadError, ProgressSnapshot,
-};
+pub use progress_watch::{read_local_progress, LocalProgress, ProgressReadError, ProgressSnapshot};
 pub use result_watch::{read_result, LocalResult, LocalResultError};
 pub use task_store::{LocalTaskRecord, PendingProgress, PendingResult, StoreError, TaskStore};
