@@ -90,6 +90,7 @@ pub fn build_router(state: HubState) -> Router {
             "/v1/worker/tasks/:task_id/activity",
             post(reports::report_activity),
         )
+        .method_not_allowed_fallback(|| async { ApiError::method_not_allowed() })
         .fallback(ui::serve_ui)
         .with_state(state)
 }
