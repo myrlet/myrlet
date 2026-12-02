@@ -41,8 +41,10 @@ impl RuntimeCore {
                 continue;
             }
             let entry = self.registry.entry(&record.task_id);
-            // A persisted execution or an acknowledged events prefix is evidence of a launch.
-            let submitted = record.execution_ref.is_some() || record.activity.offset > 0;
+            // An observed exit or an accepted events prefix can outlive the execution reference.
+            let submitted = record.execution_ref.is_some()
+                || record.group_observed_gone
+                || record.activity.offset > 0;
             if let Some(harness) = HarnessKind::for_kind(record.executor_kind)
                 .filter(|_| submitted && record.submit_error.is_none())
             {
