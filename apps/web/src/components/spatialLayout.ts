@@ -10,9 +10,8 @@
  * - **Standalone active Tasks** (Zone 2): `dispatched`, `queued`, and `held`
  *   Tasks that own no tree and connect to nothing visible are laid out in a
  *   readable column beside Zone 1.
- * - **Archive** (Zone 3): terminal Tasks (`finished`, `cancelled`) with no
- *   relation to a non-terminal Task leave the canvas entirely and are listed in
- *   the Completed Dock.
+ * - The Completed Dock is an index only. Every matched Task, including terminal
+ *   history, remains locatable on the canvas.
  *
  * Pure functions only: the same Task list and collapse set always produce the
  * same positions.
@@ -23,9 +22,6 @@ import { compareTasks, indexTasks } from "../model/taskIndex";
 import { shortId } from "../model/shortId";
 import { NODE_HEIGHT, NODE_WIDTH, computeAtlasEdges } from "./workAtlasLayout";
 import type { AtlasEdge, AtlasNode, AtlasPosition } from "./workAtlasLayout";
-
-/** Terminal states belong to the archive unless an active Task still needs them. */
-const TERMINAL: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["finished", "cancelled"]);
 
 /** Gaps inside a group frame: header band, side padding, and inter-card spacing. */
 export const GROUP_HEADER_HEIGHT = 44;
@@ -91,26 +87,6 @@ function relatedIds(task: SnapshotTaskSummary, byId: ReadonlyMap<string, Snapsho
     }
   }
   return ids;
-}
-
-/**
- * A terminal Task stays on the canvas only when an active Task still points at
- * it; otherwise its card is archive material.
- */
-function isArchivable(
-  task: SnapshotTaskSummary,
-  byId: ReadonlyMap<string, SnapshotTaskSummary>,
-): boolean {
-  if (!TERMINAL.has(task.status)) {
-    return false;
-  }
-  for (const relatedId of relatedIds(task, byId)) {
-    const related = byId.get(relatedId);
-    if (related && !TERMINAL.has(related.status)) {
-      return false;
-    }
-  }
-  return true;
 }
 
 interface GroupDraft {
@@ -211,14 +187,10 @@ export function buildSpatialLayout(
 ): SpatialLayout {
   const byId = new Map<string, SnapshotTaskSummary>(tasks.map((task) => [task.id, task]));
 
-  const archived: SnapshotTaskSummary[] = [];
-  const onCanvas: SnapshotTaskSummary[] = [];
-  for (const task of tasks) {
-    if (isArchivable(task, byId)) archived.push(task);
-    else onCanvas.push(task);
-  }
-  archived.sort((a, b) => (b.finishedAtMs ?? b.updatedAtMs) - (a.finishedAtMs ?? a.updatedAtMs));
-
+  /* All view contract: every Task in the supplied zero-result-filtered set is
+     a canvas node. The Completed Dock remains as an index, never as the only
+     place a terminal Task may exist. */
+  const onCanvas = [...tasks];
   const onCanvasIds = new Set(onCanvas.map((task) => task.id));
   const byRoot = new Map<string, SnapshotTaskSummary[]>();
   for (const task of onCanvas) {
@@ -314,7 +286,7 @@ export function buildSpatialLayout(
     nodes,
     positions,
     groups,
-    archived,
+    archived: [],
     standalone,
     width: Math.max(leftWidth, standaloneX + standaloneWidth, NODE_WIDTH),
     height: Math.max(

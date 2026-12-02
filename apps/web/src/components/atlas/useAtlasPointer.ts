@@ -6,7 +6,7 @@
  * to storage once, at drag end, never during the gesture.
  */
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 
 import type { AtlasPosition, AtlasView } from "../workAtlasLayout";
@@ -32,6 +32,9 @@ type DragState =
       startOffset: AtlasPosition;
       scale: number;
       active: boolean;
+      latestClientX: number;
+      latestClientY: number;
+      frame: number | null;
     };
 
 interface UseAtlasPointerArgs {
@@ -74,7 +77,13 @@ export function useAtlasPointer({
   const handlePointerDown = (event: ReactPointerEvent<HTMLElement>): void => {
     if (event.button !== 0) return;
     const target = event.target as HTMLElement;
-    if (target.closest("button, .atlas-minimap, .atlas-zoom")) return;
+    if (
+      target.closest(
+        "button, .atlas-cluster, .atlas-group-head, .completed-dock, .status-pill-layer, .atlas-minimap, .atlas-zoom",
+      )
+    ) {
+      return;
+    }
     const nodeElement = target.closest<HTMLElement>(".atlas-node");
     const taskId = nodeElement?.dataset.taskId;
     if (taskId) {
@@ -87,6 +96,9 @@ export function useAtlasPointer({
         startOffset: offsetsRef.current[taskId] ?? { x: 0, y: 0 },
         scale: view.scale,
         active: false,
+        latestClientX: event.clientX,
+        latestClientY: event.clientY,
+        frame: null,
       };
       return;
     }
@@ -101,6 +113,26 @@ export function useAtlasPointer({
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     setPanning(true);
+  };
+
+  const applyNodeDrag = (drag: Extract<DragState, { mode: "node" }>): void => {
+    const rawX = drag.latestClientX - drag.startX;
+    const rawY = drag.latestClientY - drag.startY;
+    setOffsets({
+      ...offsetsRef.current,
+      [drag.taskId]: {
+        x: drag.startOffset.x + rawX / drag.scale,
+        y: drag.startOffset.y + rawY / drag.scale,
+      },
+    });
+  };
+
+  const scheduleNodeDrag = (drag: Extract<DragState, { mode: "node" }>): void => {
+    if (drag.frame !== null) return;
+    drag.frame = window.requestAnimationFrame(() => {
+      drag.frame = null;
+      if (dragRef.current === drag) applyNodeDrag(drag);
+    });
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLElement>): void => {
@@ -121,13 +153,9 @@ export function useAtlasPointer({
       setNodeDragId(drag.taskId);
       stageRef.current?.setPointerCapture(event.pointerId);
     }
-    setOffsets({
-      ...offsetsRef.current,
-      [drag.taskId]: {
-        x: drag.startOffset.x + rawX / drag.scale,
-        y: drag.startOffset.y + rawY / drag.scale,
-      },
-    });
+    drag.latestClientX = event.clientX;
+    drag.latestClientY = event.clientY;
+    scheduleNodeDrag(drag);
   };
 
   const releaseCapture = (pointerId: number): void => {
@@ -139,6 +167,10 @@ export function useAtlasPointer({
   const finishDrag = (event: ReactPointerEvent<HTMLElement>, clearSelection: boolean): void => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.mode === "node" && drag.frame !== null) {
+      window.cancelAnimationFrame(drag.frame);
+      drag.frame = null;
+    }
     dragRef.current = null;
     setPanning(false);
     releaseCapture(event.pointerId);
@@ -148,12 +180,25 @@ export function useAtlasPointer({
     }
     setNodeDragId(null);
     if (!drag.active) return;
+    drag.latestClientX = event.clientX;
+    drag.latestClientY = event.clientY;
+    applyNodeDrag(drag);
     const base = basePositions.get(drag.taskId);
     const offset = offsetsRef.current[drag.taskId];
     if (!base || !offset) return;
     const next = { ...offsetsRef.current, [drag.taskId]: settleOffset(base, offset) };
     saveOffsets(next);
   };
+
+  useEffect(
+    () => () => {
+      const drag = dragRef.current;
+      if (drag?.mode === "node" && drag.frame !== null) {
+        window.cancelAnimationFrame(drag.frame);
+      }
+    },
+    [],
+  );
 
   return { panning, nodeDragId, handlePointerDown, handlePointerMove, finishDrag };
 }

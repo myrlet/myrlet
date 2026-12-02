@@ -22,6 +22,7 @@
   overflow: hidden;
   text-align: left;
   cursor: grab;
+  transform: translate3d(0, 0, 0);
   transition: border-color 180ms var(--atlas-ease), box-shadow 180ms var(--atlas-ease),
     opacity 180ms var(--atlas-ease);
 }
@@ -35,12 +36,14 @@
 .atlas-node[data-selected="true"] {
   border: 1.5px solid var(--accent);
   box-shadow: var(--atlas-card-selected-shadow);
+  z-index: 5;
 }
 
 .atlas-node[data-dragging="true"] {
   cursor: grabbing;
   box-shadow: var(--shadow-overlay);
   z-index: 10;
+  will-change: transform;
 }
 
 /* Terminal states recede, so live work leads the eye. Any deliberate contact

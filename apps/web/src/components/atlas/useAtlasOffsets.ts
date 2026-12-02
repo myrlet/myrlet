@@ -1,9 +1,8 @@
 /**
  * Board card offsets: persisted manual positions plus Arrange / Restore.
  *
- * `Arrange` returns every card to the deterministic layout and stashes the
- * manual offsets so `Restore` can put them back. Storage failures never block
- * either action.
+ * `Arrange` and `Restore` both return every card to the deterministic layout.
+ * `Restore` is a one-click reset for any drag sequence, not a snapshot rollback.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -23,7 +22,7 @@ interface UseAtlasOffsetsResult {
   readonly setOffsets: (next: AtlasOffsets) => void;
   readonly restoreSnapshot: AtlasOffsets | null;
   readonly saveOffsets: (next: AtlasOffsets) => void;
-  /** Snapshot the pre-gesture layout so `Restore` can undo the first drag. */
+  /** Mark that a drag changed the layout and `Restore` is available. */
   readonly captureRestore: () => void;
   readonly arrange: () => void;
   readonly restore: () => void;
@@ -50,13 +49,9 @@ export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
     setRestoreSnapshot(null);
   }, [storageKey]);
 
-  /**
-   * `Restore` needs the layout *before* a gesture, so the first drag captures it
-   * here. Capturing at drag end would snapshot the moved card and make Restore a
-   * no-op.
-   */
+  /** A drag makes the deterministic-layout reset available. */
   const captureRestore = useCallback(() => {
-    setRestoreSnapshot((current) => current ?? manualOffsets(offsetsRef.current));
+    setRestoreSnapshot((current) => current ?? {});
   }, []);
 
   const saveOffsets = useCallback((next: AtlasOffsets) => {
@@ -66,16 +61,17 @@ export function useAtlasOffsets(storageKey: string): UseAtlasOffsetsResult {
 
   const arrange = useCallback(() => {
     const manual = manualOffsets(offsetsRef.current);
-    setRestoreSnapshot(Object.keys(manual).length > 0 ? manual : null);
+    setRestoreSnapshot(Object.keys(manual).length > 0 ? {} : null);
     setOffsets({});
     clearStoredOffsets(storageKeyRef.current);
   }, [setOffsets]);
 
   const restore = useCallback(() => {
     if (restoreSnapshot === null) return;
-    saveOffsets(restoreSnapshot);
+    setOffsets({});
+    clearStoredOffsets(storageKeyRef.current);
     setRestoreSnapshot(null);
-  }, [restoreSnapshot, saveOffsets]);
+  }, [restoreSnapshot, setOffsets]);
 
   return {
     offsets,

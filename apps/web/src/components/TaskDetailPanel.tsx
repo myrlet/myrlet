@@ -153,6 +153,8 @@ export interface TaskDetailPanelProps {
   readonly onToggleExpanded?: () => void;
   readonly activeTab?: DetailTab;
   readonly onTabChange?: (tab: DetailTab) => void;
+  readonly restoreScrollTop?: number;
+  readonly onScrollPositionChange?: (tab: DetailTab, scrollTop: number) => void;
   readonly wideActivitySeq?: number | null;
   readonly onOpenWideActivity?: (seq: number | null) => void;
 }
@@ -186,6 +188,8 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     onToggleExpanded,
     activeTab,
     onTabChange,
+    restoreScrollTop,
+    onScrollPositionChange,
     wideActivitySeq = null,
     onOpenWideActivity,
   } = props;
@@ -222,9 +226,10 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
 
   useLayoutEffect(() => {
     if (detailBodyRef.current !== null) {
-      detailBodyRef.current.scrollTop = tabScrollRef.current[tab];
+      detailBodyRef.current.scrollTop =
+        restoreScrollTop ?? tabScrollRef.current[tab];
     }
-  }, [selectionId, tab]);
+  }, [restoreScrollTop, selectionId, tab]);
 
   useEffect(() => {
     if (!loading || task !== null) {
@@ -496,6 +501,10 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           role="tabpanel"
           aria-labelledby={`${tabIdPrefix}-tab-${tab}`}
           ref={detailBodyRef}
+          onScroll={(event) => {
+            tabScrollRef.current[tab] = event.currentTarget.scrollTop;
+            onScrollPositionChange?.(tab, event.currentTarget.scrollTop);
+          }}
         >
           {error === null ? null : (
             <DetailErrorNotice

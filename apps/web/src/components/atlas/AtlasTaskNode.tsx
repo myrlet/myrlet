@@ -32,7 +32,7 @@ import {
   FileText,
   GitBranch,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { shortId } from "../../model/shortId";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
@@ -329,7 +329,7 @@ function StepSegments({
   );
 }
 
-export function AtlasTaskNode(props: AtlasTaskNodeProps) {
+function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const {
     task, x, y, selected, hovered, dragging, dimmed, filteredOut = false, density, worker,
   taskDetail, taskTitles, taskContext, onHover, onSelect,
@@ -438,7 +438,13 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
       data-filtered={filteredOut ? "out" : undefined}
       aria-label={accessibleParts.join(" — ")}
       title={`${title} (${task.id})`}
-      style={{ ...NODE_STYLE, left: x, top: y, cursor: dragging ? "grabbing" : "grab" }}
+      style={{
+        ...NODE_STYLE,
+        left: 0,
+        top: 0,
+        transform: `translate3d(${x}px, ${y}px, 0)`,
+        cursor: dragging ? "grabbing" : "grab",
+      }}
       onClick={() => {
         if (!filteredOut) onSelect(task.id);
       }}
@@ -571,3 +577,5 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
     </div>
   );
 }
+
+export const AtlasTaskNode = memo(AtlasTaskNodeView);
