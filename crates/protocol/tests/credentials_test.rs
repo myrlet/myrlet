@@ -98,6 +98,7 @@ fn refuses_a_symlinked_credential_file() {
 
     assert!(matches!(
         load_worker_credentials(&path),
-        Err(CredentialsError::Path(PathError::Symlink))
+        Err(CredentialsError::Path(PathError::Symlink { path: rejected }))
+            if rejected == path
     ));
 }

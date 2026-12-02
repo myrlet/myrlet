@@ -39,7 +39,9 @@ impl InstanceLock {
     /// Take the exclusive non-blocking lock at `path`, creating the private parent and a
     /// `0600` lock file when absent. A held lock fails closed naming the recorded PID.
     pub fn acquire(path: &Path) -> Result<Self, LockError> {
-        let parent = path.parent().ok_or(PathError::NotDirectory)?;
+        let parent = path.parent().ok_or_else(|| PathError::NotDirectory {
+            path: path.to_path_buf(),
+        })?;
         ensure_private_dir(parent)?;
         verify_private_file(path)?;
 
