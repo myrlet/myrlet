@@ -130,7 +130,7 @@ A settings write takes effect for subsequent decisions and leaves existing decis
 
 ## Workspace Catalog
 
-Logical Workspaces are Hub-managed Task grouping data, not Worker inventory or Harness state. Reads require the Owner/Admin global-read tier; every write requires the Admin principal. A `worker`-tier principal never lists the catalog, but it receives the applicable Workspace prompt only in the committed claim response for a Task it claims. The model, routes, delete protection, and prompt visibility are owned by [Workspaces](workspaces.md).
+Logical Workspaces are Hub-managed Task grouping data, not Worker inventory or Harness state. Reads require the Owner/Admin global-read tier; every write requires the Admin principal. A `worker`-tier principal never lists the catalog. It receives the applicable Workspace prompt only in the committed claim response for a Task it claims, and the Harness later reads that claim-captured value through the Worker-local `myrlet context show <task-id>` command. The model, routes, delete protection, and prompt visibility are owned by [Workspaces](workspaces.md).
 
 ## Capability List
 Capabilities are Admin-managed Hub data that name environment constraints a Worker provides and a Task may require. The Hub keeps one table `capabilities(name, description, created_at_ms)`.

@@ -91,6 +91,7 @@ Admin (Worker and system administration):
   policy set [--auto-approve <bool>]       Enable/disable automatic Worker approval
 
 Execution-local (no Hub credential; uses the local Worker control socket):
+  context show <task-id>                 Read claim-captured Workspace and Worker prompts
   progress sync <task-id>                The Harness rewrote its Progress file; request reconciliation
   done <task-id>                         Harness finished its work
   result check <task-id>                 Advisory Markdown feedback

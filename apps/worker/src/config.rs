@@ -31,8 +31,8 @@ pub struct WorkerConfig {
     pub hub_ca_file: Option<PathBuf>,
     /// Drain bound on `SIGTERM` / `SIGINT`.
     pub shutdown_timeout_ms: Option<u64>,
-    /// Optional Worker-level prompt prepended to every Task's startup prompt. Local-only:
-    /// it is never reported in `worker.hello` inventory.
+    /// Optional Worker-level prompt captured by every Task claim and read on demand through
+    /// the local `context show` command. It is never reported in `worker.hello` inventory.
     pub prompt: Option<String>,
     /// Slot count; the derived Slot IDs are `slot-1` … `slot-N`.
     #[serde(default)]

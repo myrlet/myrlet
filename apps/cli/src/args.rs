@@ -167,6 +167,10 @@ pub enum Command {
         cursor: Option<u64>,
         limit: Option<usize>,
     },
+    /// Read the Workspace and Worker prompts captured by this Task's claim.
+    ContextShow {
+        task_id: String,
+    },
     /// The Harness rewrote its Progress file: request one reconciliation.
     ProgressSync {
         task_id: String,
@@ -342,6 +346,7 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
         Some("stats") => setup::parse_stats(scanner),
         Some("policy") => setup::parse_policy(scanner),
         Some("events") => setup::parse_events(scanner),
+        Some("context") => local::parse_context(scanner),
         Some("result") => local::parse_result(scanner),
         Some("progress") => local::parse_progress(scanner),
         Some("done") => local::parse_done(scanner),

@@ -13,8 +13,8 @@ pub use adapter::harness::{HarnessCliAdapter, HarnessKind};
 pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::ProcessRunner;
 pub use adapter::{
-    build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, SubmitRequest,
-    EXIT_CHANNEL_CAPACITY,
+    build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec,
+    StartupPromptError, SubmitRequest, EXIT_CHANNEL_CAPACITY, MAX_STARTUP_PROMPT_BYTES,
 };
 pub use progress_watch::{
     hex_digest, read_local_progress, LocalProgress, ProgressReadError, ProgressSnapshot,

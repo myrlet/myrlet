@@ -21,6 +21,7 @@ use myrlet_protocol::paths::{
 };
 use myrlet_protocol::progress::{ProgressFileDocument, ProgressReportRequest};
 use myrlet_protocol::task::CancelState;
+use myrlet_protocol::ClaimPromptContext;
 use serde::{Deserialize, Serialize};
 
 /// Name of the Worker-private record inside each Task directory.
@@ -152,6 +153,10 @@ pub struct LocalTaskRecord {
     /// restart and remains byte-identical.
     #[serde(default)]
     pub startup_prompt: String,
+    /// Workspace and Worker prompt values captured by the first committed claim. The
+    /// execution-local CLI reads this snapshot; it never follows later catalog or YAML edits.
+    #[serde(default)]
+    pub claim_prompt_context: Option<ClaimPromptContext>,
     /// Why the local Adapter could not start the Harness, kept for diagnosis. The Task is
     /// still converged through the ordinary Finish report; this is an observation, never a
     /// success/failure verdict.
@@ -189,6 +194,7 @@ impl LocalTaskRecord {
             cancel_acked: false,
             activity: ActivityCheckpoint::fresh(),
             startup_prompt: String::new(),
+            claim_prompt_context: None,
             submit_error: None,
             terminal_at_ms: None,
         }

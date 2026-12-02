@@ -14,7 +14,9 @@ use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use myrlet_protocol::{ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId, TaskId};
+use myrlet_protocol::{
+    ClaimPromptContext, ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId, TaskId,
+};
 use myrlet_worker::activity::tail::ActivityCheckpoint;
 use myrlet_worker::ActivityTailer;
 use myrlet_worker::{build_startup_prompt, HarnessKind, LocalTaskRecord, SubmitRequest};
@@ -134,6 +136,11 @@ impl RuntimeCore {
             workspace_prompt,
         } = response;
         let worker_prompt = self.state().config.prompt.clone();
+        let claim_prompt_context = ClaimPromptContext {
+            workspace_id: task.task.workspace_id.clone(),
+            workspace_prompt,
+            worker_prompt,
+        };
         let Some((pending_request, adapters)) = self.session.pending_admission() else {
             tracing::warn!(task = %task.id, "committed claim has no pending admission");
             return;
@@ -170,7 +177,8 @@ impl RuntimeCore {
                     return;
                 }
             };
-        let record = LocalTaskRecord::new(task.id.clone(), slot_id, kind, task_dir.clone());
+        let mut record = LocalTaskRecord::new(task.id.clone(), slot_id, kind, task_dir.clone());
+        record.claim_prompt_context = Some(claim_prompt_context);
         // The claim is already committed at the Hub, so registration before submission is
         // what makes a replayed claim reply safe: a known `taskId` is never run twice.
         match blocking::register_record(Arc::clone(&self.store), record).await {
@@ -218,13 +226,18 @@ impl RuntimeCore {
             task: task.task,
             task_dir: task_dir.clone(),
             executor_kind: kind,
-            workspace_prompt,
-            worker_prompt,
             startup_prompt: String::new(),
         };
         // Build the prompt once, so Activity `seq 0` is byte-identical to what the Harness
         // receives.
-        let startup_prompt = build_startup_prompt(&request);
+        let startup_prompt = match build_startup_prompt(&request) {
+            Ok(prompt) => prompt,
+            Err(error) => {
+                tracing::warn!(task = %task.id, %error, "startup prompt exceeds the argv bound");
+                self.record_start_failure(&task.id, error.to_string()).await;
+                return;
+            }
+        };
         let request = SubmitRequest {
             startup_prompt: startup_prompt.clone(),
             ..request

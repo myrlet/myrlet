@@ -1,4 +1,4 @@
-//! Issue #96: scoped startup-prompt delivery and truthful Activity `seq 0`.
+//! Issue #96: claim-scoped prompt retrieval and truthful Activity `seq 0`.
 //! Stand-ins record the actual final argv and stdin, so no paid model is invoked.
 
 #![cfg(unix)]
@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::LocalCommand;
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
 use serde_json::json;
@@ -91,6 +92,28 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
     ));
     hub.send_frame(support::wakeup_frame(TASK_ID));
 
+    let capture_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !capture.join("prompt").exists() {
+        assert!(
+            tokio::time::Instant::now() < capture_deadline,
+            "{} never received its startup prompt",
+            kind.as_str()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let context = myrlet_protocol::send(
+        &home.worker_control_socket(),
+        &LocalCommand::ContextShow {
+            task_id: TASK_ID.into(),
+        },
+    )
+    .expect("control socket reachable");
+    assert!(context.local_receipt);
+    let context = context.context.expect("claim-captured prompt context");
+    assert_eq!(context.workspace_id.as_str(), WORKSPACE_ID);
+    assert_eq!(context.workspace_prompt.as_deref(), Some(WORKSPACE_PROMPT));
+    assert_eq!(context.worker_prompt.as_deref(), Some(WORKER_PROMPT));
+
     // Finish follows the final Activity flush, so this captures seq 0.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let mut seq_zero = None;
@@ -121,7 +144,7 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
         "{} must receive the startup prompt on argv with stdin at /dev/null",
         kind.as_str()
     );
-    assert_composition(&captured);
+    assert_startup_prompt(&captured);
     assert_eq!(
         seq_zero.as_deref(),
         Some(captured.as_str()),
@@ -137,14 +160,14 @@ fn stand_in(dir: &Path, capture: &Path) -> PathBuf {
     let path = dir.join("stand-in");
     let capture = capture.display().to_string().replace('\'', "'\\''");
     let script = format!(
-        "#!/bin/sh\ncat > '{capture}/stdin'\nfor arg in \"$@\"; do last=\"$arg\"; done\nprintf '%s' \"$last\" > '{capture}/prompt'\n"
+        "#!/bin/sh\ncat > '{capture}/stdin'\nfor arg in \"$@\"; do last=\"$arg\"; done\nprintf '%s' \"$last\" > '{capture}/prompt'\nsleep 1\n"
     );
     std::fs::write(&path, script).expect("write stand-in");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     path
 }
 
-fn assert_composition(prompt: &str) {
+fn assert_startup_prompt(prompt: &str) {
     let at = |text: &str| {
         prompt
             .find(text)
@@ -152,14 +175,15 @@ fn assert_composition(prompt: &str) {
     };
     let operational = at("You may report Progress.");
     let done = at(&format!("myrlet done {TASK_ID}"));
-    let workspace = at(WORKSPACE_PROMPT);
-    let worker = at(WORKER_PROMPT);
+    let context = at(&format!("myrlet --json context show {TASK_ID}"));
     let task = at("ORIGINAL-TASK-PROMPT-96");
 
     assert!(
-        operational < workspace && done < workspace && workspace < worker && worker < task,
-        "operational instructions, Workspace prompt, Worker prompt, then the Task prompt:\n{prompt}"
+        operational < done && done < context && context < task,
+        "operational instructions, context read command, then the Task prompt:\n{prompt}"
     );
+    assert!(!prompt.contains(WORKSPACE_PROMPT));
+    assert!(!prompt.contains(WORKER_PROMPT));
     assert!(
         prompt.ends_with(TASK_PROMPT),
         "the original Task prompt must be preserved verbatim, including whitespace:\n{prompt:?}"

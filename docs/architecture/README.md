@@ -44,7 +44,7 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Task lifecycle and legal transitions | [Task model — Lifecycle](task-model.md#lifecycle) |
 | Task Bundle import, copy/retry, coordination-only parents | [Task model](task-model.md) |
 | Workspace model, Task `workspaceId`, catalog CRUD, delete protection | [Workspaces](workspaces.md) |
-| Workspace prompt field, catalog visibility, and claim delivery | [Workspaces](workspaces.md) |
+| Workspace prompt field, catalog visibility, claim capture, and local read | [Workspaces](workspaces.md) |
 | Startup prompt composition and Activity `seq 0` visibility | [Harness integration — Startup prompt](harness-integration.md#startup-prompt) |
 | Principals, permission tiers, authentication rules | [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers) |
 | Task ownership, per-Task authority, takeover | [Authorization — Task ownership](authorization.md#task-ownership) |

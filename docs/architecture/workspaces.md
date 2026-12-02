@@ -10,10 +10,10 @@ Tasks reference exactly one Workspace through `workspaceId`. The default Workspa
 | --- | --- |
 | `id` | Stable identifier. ASCII token of 1–64 characters: ASCII alphanumerics and `.`, `_`, `:`, `+`, `-`. The exact values `.` and `..` are rejected because they cannot round-trip as one URL path segment. Immutable. |
 | `name` | Operator-facing display name, nonblank, at most 128 characters. Not unique. |
-| `prompt` | Optional reusable execution context, nonblank when present, at most 64 KiB of UTF-8, and never containing NUL. Delivered only to the claiming Worker. |
+| `prompt` | Optional reusable execution context, nonblank when present, at most 64 KiB of UTF-8, and never containing NUL. Captured by the claiming Worker; read by the Harness on demand. |
 | `createdAtMs` / `updatedAtMs` | Hub-owned timestamps. |
 
-A Workspace prompt is context, never a Task definition field. It must not contain secrets or credentials: the composed startup prompt is visible through Activity `seq 0` to every principal allowed to read that Task (see [Harness integration — Startup prompt](harness-integration.md#startup-prompt)).
+A Workspace prompt is context, never a Task definition field. It must not contain secrets or credentials: the Harness can read it locally for the claimed Task. It is not copied into the startup prompt or Activity `seq 0` (see [Harness integration — Startup prompt](harness-integration.md#startup-prompt)).
 
 ## Task reference
 
@@ -37,7 +37,7 @@ The Workspace catalog is Hub data, not Worker inventory.
 
 Every change appends one `workspace.changed { id, removed }` event. Request validation is enforced at the storage interface, so no direct store caller can bypass the id, name, or prompt rules. The catalog read exposes prompts to Owner/Admin.
 
-The **first committed claim captures** the applicable prompt on the Task row in the same transaction as the claim. A replayed claim returns that captured value — including a captured `null` — even if an Admin has since edited or cleared the Workspace; the effective execution context of a claimed Task never changes mid-handoff. The captured value is a private claim artifact: it is absent from Task reads, Task lists, the Global Snapshot, Worker inventory, and SSE payloads. A Worker receives it only in the response to its committed claim.
+The **first committed claim captures** the applicable prompt on the Task row in the same transaction as the claim. A replayed claim returns that captured value — including a captured `null` — even if an Admin has since edited or cleared the Workspace. The claiming Worker persists the returned value together with its local Worker prompt in `task.json`, so `myrlet --json context show <task-id>` returns the same claim-scoped context during execution and after Worker restart. The effective execution context of a claimed Task never changes mid-handoff. The Hub-side captured value is a private claim artifact: it is absent from Task reads, Task lists, the Global Snapshot, Worker inventory, and SSE payloads.
 
 ## Non-goals
 

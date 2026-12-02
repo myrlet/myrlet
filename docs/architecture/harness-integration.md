@@ -18,15 +18,14 @@ Every adapter passes the same reporting instructions along with the Task ID, ori
 All adapters share one startup-prompt builder. Its sections are composed in this fixed order:
 
 1. the Myrlet operational and reporting instructions, including the optional structured-context pointer;
-2. the applicable [Workspace](workspaces.md) prompt, as a `Workspace prompt:` section, when that Workspace has one;
-3. the optional local Worker prompt from `worker.yaml`, as a `Worker prompt:` section, when configured;
-4. a `Task prompt:` section containing the original Task prompt **verbatim**.
+2. the concrete `myrlet --json context show <task-id>` retrieval instruction;
+3. a `Task prompt:` section containing the original Task prompt **verbatim**.
 
-Absent optional sections add nothing. The Workspace prompt is delivered only with the committed claim; the first claim captures it on the Task row, so a replayed claim returns the same execution context even if the catalog is edited or cleared later. The Worker prompt is local configuration and is never reported as Worker inventory. The assembled text is one byte-stable string passed unchanged to every Executor kind.
+Workspace and Worker prompts are **not inlined**. The first committed claim captures both values in the Worker's local Task record; the Harness actively reads that claim snapshot through `myrlet --json context show <task-id>` when it needs the context. A replayed claim cannot change the snapshot even if the catalog or `worker.yaml` changes later, and the snapshot survives Worker restart in `task.json`. The Worker prompt remains local configuration and is never reported as Worker inventory. The assembled startup text is one byte-stable string passed unchanged to every Executor kind.
 
 ### Prompt visibility and size
 
-Activity `seq 0` records the exact assembled startup prompt passed to the Harness. Prompt text is therefore visible to every principal already allowed to read that Task: the claiming Worker, Owner, and Admin. Workspace and Worker prompts must not contain secrets or credentials. Each Workspace and Worker prompt is bounded to 64 KiB of UTF-8 (see [Configuration](configuration.md#fixed-constants)); when the indivisible assembled prompt exceeds the Hub request bound, the explicit bounded-batch placeholder for `seq 0` applies exactly as described in [Activity capture](#activity-capture).
+Activity `seq 0` records the exact assembled startup prompt passed to the Harness. It contains the operational instructions, the context-read command, and the original Task prompt, but not the Workspace or Worker prompt bodies. Workspace and Worker prompts are still execution context and must not contain secrets or credentials. Each is bounded to 64 KiB of UTF-8 (see [Configuration](configuration.md#fixed-constants)); the startup prompt passed as one argv value is independently bounded to 112 KiB with Linux `MAX_ARG_STRLEN` headroom. When the indivisible startup prompt exceeds the Hub request bound, the explicit bounded-batch placeholder for `seq 0` applies exactly as described in [Activity capture](#activity-capture).
 
 The following is the required content of the Progress portion of the prompt:
 

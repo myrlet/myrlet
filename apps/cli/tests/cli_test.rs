@@ -1362,6 +1362,7 @@ async fn capabilities_list_add_and_remove() {
 async fn execution_local_commands_require_a_worker_socket() {
     let url = "http://127.0.0.1:1";
     for args in [
+        vec!["context", "show", "task_01"],
         vec!["progress", "sync", "task_01"],
         vec!["result", "check", "task_01"],
         vec!["result", "sync", "task_01"],
@@ -1371,6 +1372,71 @@ async fn execution_local_commands_require_a_worker_socket() {
         assert_eq!(code, ExitCode::from(2u8), "result {args:?}");
         assert!(err.contains("MYRLET_HOME"), "result {args:?}: {err}");
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn context_show_reads_the_claim_snapshot_from_the_worker_socket() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    let home = format!(
+        "/tmp/myrlet-context-{}-{}",
+        std::process::id(),
+        &uuid::Uuid::new_v4().simple().to_string()[..8]
+    );
+    let worker_dir = PathBuf::from(&home).join("worker");
+    std::fs::create_dir_all(&worker_dir).unwrap();
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&worker_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = PathBuf::from(&home).join("worker/control.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = String::new();
+        BufReader::new(stream.try_clone().unwrap())
+            .read_line(&mut request)
+            .unwrap();
+        let request: Value = serde_json::from_str(request.trim()).unwrap();
+        assert_eq!(request["operation"], "context_show");
+        assert_eq!(request["taskId"], "task_01");
+        stream
+            .write_all(
+                json!({
+                    "operation": "context.show",
+                    "taskId": "task_01",
+                    "localReceipt": true,
+                    "hubConfirmed": null,
+                    "outcome": "claim-captured prompt context",
+                    "warnings": [],
+                    "context": {
+                        "workspaceId": "ops",
+                        "workspacePrompt": "workspace snapshot",
+                        "workerPrompt": "worker snapshot"
+                    }
+                })
+                .to_string()
+                .as_bytes(),
+            )
+            .unwrap();
+        stream.write_all(b"\n").unwrap();
+    });
+
+    let (code, stdout, stderr) = run_with_home(
+        &["--json", "context", "show", "task_01"],
+        "http://127.0.0.1:1",
+        None,
+        &home,
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    let reply: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(reply["context"]["workspaceId"], "ops");
+    assert_eq!(reply["context"]["workspacePrompt"], "workspace snapshot");
+    assert_eq!(reply["context"]["workerPrompt"], "worker snapshot");
+    server.join().unwrap();
+    std::fs::remove_dir_all(home).unwrap();
 }
 
 /// Run one command against a fixed home directory, so a Worker credential is available.
@@ -1920,11 +1986,9 @@ async fn the_prompt_structured_context_command_reads_the_stored_input() {
         task,
         task_dir: PathBuf::from("/tmp/myrlet-structured-context"),
         executor_kind: ExecutorKind::Process,
-        workspace_prompt: None,
-        worker_prompt: None,
         startup_prompt: String::new(),
     };
-    let prompt = build_startup_prompt(&request);
+    let prompt = build_startup_prompt(&request).expect("startup prompt");
     let command = prompt
         .lines()
         .map(str::trim)

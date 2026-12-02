@@ -25,6 +25,11 @@ pub mod runner;
 /// and producers never block on a consumer that is merely a tick behind.
 pub const EXIT_CHANNEL_CAPACITY: usize = 2 * myrlet_protocol::id::MAX_SLOTS as usize;
 
+/// Safe bound for the single startup-prompt argv value. Linux commonly caps one argument
+/// at 128 KiB (`MAX_ARG_STRLEN`) on 4 KiB-page systems; this leaves headroom while staying
+/// above the 64 KiB Task prompt limit.
+pub const MAX_STARTUP_PROMPT_BYTES: usize = 112 * 1024;
+
 /// One claimed Task handed to an Adapter, with its private per-Task directory and the exact
 /// startup prompt the runtime also records as Activity `seq 0`.
 #[derive(Debug, Clone)]
@@ -34,10 +39,6 @@ pub struct SubmitRequest {
     /// `worker/tasks/<taskId>/`; the Harness writes `progress.json` and `result.md` here.
     pub task_dir: PathBuf,
     pub executor_kind: ExecutorKind,
-    /// Applicable Workspace prompt delivered with the claim, when it has one.
-    pub workspace_prompt: Option<String>,
-    /// Optional Worker-level prompt from local `worker.yaml`.
-    pub worker_prompt: Option<String>,
     /// The exact startup prompt; the adapter passes it and Activity `seq 0` is identical.
     pub startup_prompt: String,
 }
@@ -118,23 +119,22 @@ pub enum AdapterError {
 }
 
 /// The exact startup prompt: Task identification, the Task directory, the operational
-/// reporting instructions from [`harness-integration.md`], the optional Workspace prompt,
-/// the optional Worker prompt, and the original Task prompt verbatim.
+/// reporting instructions from [`harness-integration.md`], a command to read the
+/// claim-captured Workspace and Worker prompts locally, and the original Task prompt
+/// verbatim.
 ///
-/// Composition order is fixed: operational instructions (including the structured-context
-/// pointer), Workspace prompt, Worker prompt, then `Task prompt:` followed by the Task's
-/// own prompt byte for byte. The block is self-contained and byte-stable so Activity
-/// `seq 0` records exactly what the Harness received.
-pub fn build_startup_prompt(req: &SubmitRequest) -> String {
+/// Workspace and Worker prompts are deliberately not inlined. The Harness reads their
+/// claim-captured values through `myrlet --json context show <task-id>`. The resulting
+/// string is byte-stable and checked against the argv-safe bound so Activity `seq 0`
+/// records exactly what the Harness received.
+pub fn build_startup_prompt(req: &SubmitRequest) -> Result<String, StartupPromptError> {
     let task = &req.task_id;
     let dir = req.task_dir.display();
     let progress = req.progress_path().display().to_string();
     let result_path = req.result_path();
     let result = result_path.display();
     let context = structured_context(req);
-    let workspace = prompt_section("Workspace prompt", req.workspace_prompt.as_deref());
-    let worker = prompt_section("Worker prompt", req.worker_prompt.as_deref());
-    format!(
+    let prompt = format!(
         "Myrlet Task ID: {task}\n\
 Task directory: {dir}\n\
 Progress file: {progress}\n\
@@ -164,19 +164,30 @@ file at or below 64 KiB and the compact report at or below 16 KiB.\n\
 \n\
 Optionally write the final Markdown result (private mode 0600, up to 64 KiB) to {result}\n\
 Before exiting, run: myrlet done {task}\n\
-{context}{workspace}{worker}\n\
+{context}\n\
+Before starting work, read the Workspace and Worker context captured by this Task's claim:\n\
+  myrlet --json context show {task}\n\
+Follow the returned `workspacePrompt` and `workerPrompt` when present. They are not\n\
+repeated in this startup prompt.\n\
+\n\
 Task prompt:\n\
 {prompt}",
         prompt = req.task.prompt,
-    )
+    );
+    if prompt.len() > MAX_STARTUP_PROMPT_BYTES {
+        return Err(StartupPromptError::TooLong {
+            actual: prompt.len(),
+            max: MAX_STARTUP_PROMPT_BYTES,
+        });
+    }
+    Ok(prompt)
 }
 
-/// One optional prompt section, kept separate from the original Task prompt.
-fn prompt_section(title: &str, prompt: Option<&str>) -> String {
-    match prompt {
-        Some(prompt) => format!("\n{title}:\n{prompt}\n"),
-        None => String::new(),
-    }
+/// The startup prompt cannot be passed as the single Harness argv element.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StartupPromptError {
+    #[error("startup prompt is {actual} bytes; the maximum argv-safe size is {max}")]
+    TooLong { actual: usize, max: usize },
 }
 
 /// The structured-context block appended before the Task prompt.

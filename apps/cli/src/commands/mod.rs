@@ -75,7 +75,8 @@ pub async fn execute<W: Write>(
         | Command::WorkspacesRemove { .. }) => {
             workspaces::execute(&client, command, json, stdout).await
         }
-        Command::ProgressSync { .. }
+        Command::ContextShow { .. }
+        | Command::ProgressSync { .. }
         | Command::Done { .. }
         | Command::ResultCheck { .. }
         | Command::ResultSync { .. }
@@ -180,6 +181,7 @@ impl Command {
             Command::PolicyShow => "policy show",
             Command::PolicySet { .. } => "policy set",
             Command::EventsWatch { .. } => "events watch",
+            Command::ContextShow { .. } => "context show",
             Command::ProgressSync { .. } => "progress sync",
             Command::Done { .. } => "done",
             Command::ResultCheck { .. } => "result check",
