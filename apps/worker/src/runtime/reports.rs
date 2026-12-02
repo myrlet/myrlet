@@ -381,5 +381,5 @@ impl RuntimeCore {
     }
 }
 
-/// Conservative per-request Activity budget, below the Hub's fixed 2 MiB request-body bound.
-const MAX_ACTIVITY_REQUEST_BYTES: usize = 2 * 1024 * 1024 - 16 * 1024;
+/// Conservative per-request Activity budget, below the shared Hub request-body bound.
+const MAX_ACTIVITY_REQUEST_BYTES: usize = myrlet_protocol::MAX_REQUEST_BODY_BYTES - 16 * 1024;

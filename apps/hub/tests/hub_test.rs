@@ -186,6 +186,47 @@ async fn submit_authorizes_ready_work_and_holds_blocked_work() {
 }
 
 #[tokio::test]
+async fn task_tree_supports_the_documented_query_parameters() {
+    let hub = start().await;
+    let root = json!({ "title": "Root", "prompt": "p" }).to_string();
+    let root = hub
+        .post_admin("/v1/tasks", Some("tree-root"), Some(&root))
+        .await;
+    assert_eq!(root.0, 201, "{}", root.1);
+    let root_id = root.1["task"]["id"].as_str().unwrap().to_string();
+    let child = json!({ "title": "Child", "prompt": "p", "parentTaskId": root_id }).to_string();
+    let child = hub
+        .post_admin("/v1/tasks", Some("tree-child"), Some(&child))
+        .await;
+    assert_eq!(child.0, 201, "{}", child.1);
+    let child_id = child.1["task"]["id"].as_str().unwrap().to_string();
+
+    // The Web, CLI, and client all send direction/maxDepth/limit; exercise the cap.
+    let (status, body) = hub
+        .get_admin(&format!(
+            "/v1/tasks/{root_id}/tree?direction=descendants&maxDepth=1&limit=1"
+        ))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["rootTaskId"], root_id);
+    assert_eq!(body["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(body["tasks"][0]["id"], root_id);
+    assert_eq!(body["truncated"], true);
+
+    let (status, body) = hub
+        .get_admin(&format!(
+            "/v1/tasks/{child_id}/tree?direction=ancestors&maxDepth=1&limit=10"
+        ))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["tasks"].as_array().unwrap().len(), 2);
+    let bad = hub
+        .get_admin(&format!("/v1/tasks/{root_id}/tree?direction=sideways"))
+        .await;
+    assert_eq!(bad.0, 400, "{}", bad.1);
+}
+
+#[tokio::test]
 async fn waking_a_worker_creates_no_claim_and_a_claim_commits_one() {
     let hub = start().await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
@@ -297,6 +338,7 @@ async fn ineligible_slots_and_unmet_capabilities_are_claim_conflicts() {
         .await;
     assert_eq!(rejected.0, 400, "{}", rejected.1);
     assert_eq!(rejected.1["error"], "InvalidInput");
+    assert_eq!(rejected.1["message"], "the request is not valid");
 }
 
 #[tokio::test]

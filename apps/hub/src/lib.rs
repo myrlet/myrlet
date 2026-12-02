@@ -32,6 +32,8 @@ pub enum HubError {
     Store(#[from] myrlet_store::StoreError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error("background task {task} stopped unexpectedly: {reason}")]
+    Background { task: &'static str, reason: String },
 }
 
 /// Take the single-instance lock, then open the Hub store and serve until
@@ -43,12 +45,44 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     let state = HubState::new(config.clone(), Arc::new(store), hub_id);
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(bind = %config.bind_addr, hub_id = %state.hub_id, "myrlet hub listening");
-    wakeup::spawn_wakeup_loop(&state);
-    maintenance::spawn_maintenance(&state);
-    axum::serve(listener, build_router(state.clone()))
-        .with_graceful_shutdown(shutdown_signal(state))
-        .await?;
-    Ok(())
+    let mut wakeup = wakeup::spawn_wakeup_loop(&state);
+    let mut maintenance = maintenance::spawn_maintenance(&state);
+    let server = std::future::IntoFuture::into_future(
+        axum::serve(listener, build_router(state.clone()))
+            .with_graceful_shutdown(shutdown_signal(state.clone())),
+    );
+    tokio::pin!(server);
+    let mut wakeup_running = true;
+    let mut maintenance_running = true;
+    loop {
+        tokio::select! {
+            result = &mut server => {
+                result?;
+                return Ok(());
+            }
+            result = &mut wakeup, if wakeup_running => {
+                wakeup_running = false;
+                if result.is_err() || !state.is_shutting_down() {
+                    return Err(background_failure("wakeup", result));
+                }
+            }
+            result = &mut maintenance, if maintenance_running => {
+                maintenance_running = false;
+                if result.is_err() || !state.is_shutting_down() {
+                    return Err(background_failure("maintenance", result));
+                }
+            }
+        }
+    }
+}
+
+/// Turn an unexpected background-task exit into a serving error.
+fn background_failure(task: &'static str, result: Result<(), tokio::task::JoinError>) -> HubError {
+    let reason = match result {
+        Ok(()) => "task exited".to_string(),
+        Err(error) => error.to_string(),
+    };
+    HubError::Background { task, reason }
 }
 
 async fn shutdown_signal(state: HubState) {
@@ -83,4 +117,36 @@ async fn wait_for_signal() {
         }
     }
     let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A background task that returns without a shutdown is still an unexpected exit, so
+    /// supervision turns it into a serving error rather than silently dropping it.
+    #[test]
+    fn a_background_task_that_returns_is_a_serving_error() {
+        match background_failure("wakeup", Ok(())) {
+            HubError::Background { task, reason } => {
+                assert_eq!(task, "wakeup");
+                assert_eq!(reason, "task exited");
+            }
+            other => panic!("expected a background failure, got {other:?}"),
+        }
+    }
+
+    /// A panicking or cancelled background task keeps its reason in the serving error.
+    #[tokio::test]
+    async fn a_cancelled_background_task_is_a_serving_error() {
+        let handle = tokio::spawn(async { std::future::pending::<()>().await });
+        handle.abort();
+        match background_failure("maintenance", handle.await) {
+            HubError::Background { task, reason } => {
+                assert_eq!(task, "maintenance");
+                assert!(!reason.is_empty(), "the exit reason is preserved");
+            }
+            other => panic!("expected a background failure, got {other:?}"),
+        }
+    }
 }

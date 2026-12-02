@@ -5,7 +5,7 @@
 
 use crate::activity::RunRecord;
 use crate::id::{is_workspace_id, SlotId, TaskId, WorkerId, WorkspaceId};
-use crate::inventory::ExecutorKind;
+use crate::inventory::{ExecutorKind, WorkerInventory};
 use crate::progress::ProgressStep;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -122,6 +122,18 @@ pub struct TaskRouting {
     pub preferred_worker_id: Option<WorkerId>,
     pub preferred_role: Option<String>,
     pub preferred_executor_kind: Option<ExecutorKind>,
+}
+
+impl TaskRouting {
+    /// Whether a Worker with this inventory can take the Task right now: it has a free
+    /// Slot and reports every required capability. Soft preferences never affect this.
+    pub fn is_supported_by(&self, inventory: &WorkerInventory) -> bool {
+        inventory.slots > 0
+            && self
+                .required_capabilities
+                .iter()
+                .all(|required| inventory.capabilities.contains(required))
+    }
 }
 
 /// Execution hints passed through to the Harness without Hub interpretation.
@@ -420,6 +432,23 @@ mod tests {
             serde_json::to_value(TaskRouting::default()).unwrap()["preferredExecutorKind"],
             serde_json::Value::Null
         );
+    }
+
+    /// Task routing is hard only for Slot availability and required capabilities.
+    #[test]
+    fn routing_requires_a_free_slot_and_every_capability() {
+        let mut routing = TaskRouting::default();
+        routing.required_capabilities = vec!["shell".into(), "gpu".into()];
+        let mut inventory = WorkerInventory {
+            slots: 1,
+            capabilities: vec!["shell".into()],
+            executor_kinds: vec![ExecutorKind::Claude],
+        };
+        assert!(!routing.is_supported_by(&inventory));
+        inventory.capabilities.push("gpu".into());
+        assert!(routing.is_supported_by(&inventory));
+        inventory.slots = 0;
+        assert!(!routing.is_supported_by(&inventory));
     }
 
     #[test]

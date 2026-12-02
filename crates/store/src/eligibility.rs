@@ -27,9 +27,10 @@ fn is_online(worker: &SnapshotWorker) -> bool {
 /// required capability.
 fn is_fully_eligible(worker: &SnapshotWorker, definition: &TaskDefinition) -> bool {
     is_online(worker)
-        && worker.inventory.as_ref().is_some_and(|inventory| {
-            inventory.slots > 0 && crate::claim::supports(&definition.routing, inventory)
-        })
+        && worker
+            .inventory
+            .as_ref()
+            .is_some_and(|inventory| definition.routing.is_supported_by(inventory))
 }
 
 /// The base eligibility plus read-only diagnostics for one Task.
@@ -39,9 +40,8 @@ pub fn diagnose(
     online_map: &HashSet<WorkerId>,
     now_ms: i64,
 ) -> Result<TaskEligibility, StoreError> {
-    let mut eligibility = reads::eligibility(conn, task_id)?;
-    eligibility.diagnostics = diagnostics(conn, task_id, online_map, now_ms)?;
-    Ok(eligibility)
+    let diagnostics = diagnostics(conn, task_id, online_map, now_ms)?;
+    reads::eligibility(conn, task_id, diagnostics)
 }
 
 /// Compute the diagnostic hints for one Task over two separate worker sets.

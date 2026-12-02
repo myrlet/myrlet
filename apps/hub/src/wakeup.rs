@@ -15,6 +15,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use tokio::task::JoinHandle;
+
 use crate::state::{now_ms, HubState};
 use crate::ws::build_hub_frame;
 use myrlet_protocol::{
@@ -182,8 +184,7 @@ fn next_in_rotation(eligible: &[&SnapshotWorker], previous: &WorkerId) -> Option
 }
 
 pub(crate) fn spawn_wakeup(state: &HubState) {
-    let state = state.clone();
-    tokio::spawn(async move { wake_eligible(&state).await });
+    state.wakeup_notify.notify_one();
 }
 
 /// One bounded wakeup pass, for deterministic tests of scan progress.
@@ -192,35 +193,89 @@ pub async fn wake_once(state: &HubState) {
     wake_eligible(state).await;
 }
 
+/// Wait for the next scheduled tick or a coalesced command wakeup.
+async fn wait_for_wakeup(state: &HubState, ticker: &mut tokio::time::Interval) {
+    tokio::select! {
+        _ = ticker.tick() => {}
+        _ = state.wakeup_notify.notified() => {}
+    }
+}
+
 /// Retry unanswered hints while their Tasks remain queued.
 #[doc(hidden)]
-pub fn spawn_wakeup_loop(state: &HubState) {
+pub fn spawn_wakeup_loop(state: &HubState) -> JoinHandle<()> {
     let state = state.clone();
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(WAKEUP_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            ticker.tick().await;
+            wait_for_wakeup(&state, &mut ticker).await;
             if state.is_shutting_down() {
                 return;
             }
             wake_eligible(&state).await;
         }
-    });
+    })
 }
 
-/// Whether a Worker's latest inventory has Slots and every required capability.
+/// Whether a Worker's latest inventory can take the Task's hard routing constraints.
 fn can_run(worker: &SnapshotWorker, definition: &TaskDefinition) -> bool {
-    let Some(inventory) = worker.inventory.as_ref() else {
-        return false;
-    };
-    inventory.slots > 0 && myrlet_store::claim::supports(&definition.routing, inventory)
+    worker
+        .inventory
+        .as_ref()
+        .is_some_and(|inventory| definition.routing.is_supported_by(inventory))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use myrlet_protocol::{ExecutorKind, PermissionTier, WorkerApprovalStatus, WorkerInventory};
+    use myrlet_store::HubStore;
+    use std::sync::Arc;
+
+    fn test_state() -> (tempfile::TempDir, HubState) {
+        let home = tempfile::tempdir().unwrap();
+        let config = crate::config::HubConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            admin_token: "admin".into(),
+            home: myrlet_protocol::MyrletHome::resolve(Some(home.path())).unwrap(),
+            shutdown_timeout_ms: 1_000,
+            ui_enabled: false,
+        };
+        let state = HubState::new(
+            config,
+            Arc::new(HubStore::open_in_memory().unwrap()),
+            "hub_test".to_string(),
+        );
+        (home, state)
+    }
+
+    /// A burst of command notifications leaves only one pending wakeup, so the loop runs
+    /// one scan for the burst rather than one scan per command.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_burst_of_wakeups_is_coalesced_into_one_signal() {
+        let (_home, state) = test_state();
+        let mut ticker = tokio::time::interval(Duration::from_secs(3600));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ticker.tick().await;
+
+        for _ in 0..16 {
+            spawn_wakeup(&state);
+        }
+        tokio::time::timeout(Duration::from_secs(1), wait_for_wakeup(&state, &mut ticker))
+            .await
+            .expect("the burst leaves one pending wakeup signal");
+
+        let extra = tokio::time::timeout(
+            Duration::from_millis(100),
+            wait_for_wakeup(&state, &mut ticker),
+        )
+        .await;
+        assert!(
+            extra.is_err(),
+            "the burst coalesces into a single scan signal"
+        );
+    }
 
     fn worker(id: &str) -> SnapshotWorker {
         SnapshotWorker {

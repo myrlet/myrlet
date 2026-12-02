@@ -14,6 +14,7 @@ use myrlet_protocol::{
     TaskEligibility, TaskId, TaskListQuery, TaskReadResponse, TaskStatus, TaskTreeDirection,
     WorkerId, WorkerWireKind, MAX_TREE_DEPTH,
 };
+use serde::Serialize;
 
 use crate::auth::{authenticate, require_global_reader};
 use crate::config::{MAX_BODY_BYTES, MAX_BUNDLE_BYTES};
@@ -22,9 +23,6 @@ use crate::http::{authorize_command, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
 use crate::ws::build_hub_frame;
-
-/// Stored free text; an absent value reads as `None`.
-type Text = String;
 
 const DEFAULT_TREE_LIMIT: usize = 200;
 const MAX_TREE_LIMIT: usize = 500;
@@ -141,11 +139,7 @@ pub async fn get_task(
         .into_response());
     }
     let worker_id = caller.worker_scope()?;
-    match state.store.worker_task_read(worker_id, task_id).await? {
-        Some(read) => Ok(Json(read).into_response()),
-        // Conceal a Task outside the Worker's visibility boundary.
-        None => Err(ApiError::from(myrlet_store::StoreError::NotFound)),
-    }
+    concealed(state.store.worker_task_read(worker_id, task_id).await?)
 }
 
 /// `GET /v1/tasks/{id}/activity`: a `seq`-ordered Activity page. Owner/Admin for any Task;
@@ -174,21 +168,18 @@ pub async fn task_activity(
         return Ok(Json(page).into_response());
     }
     let worker_id = caller.worker_scope()?;
-    match state
-        .store
-        .worker_task_activity(worker_id, task_id, after, limit)
-        .await?
-    {
-        Some(page) => Ok(Json(page).into_response()),
-        None => Err(ApiError::from(myrlet_store::StoreError::NotFound)),
-    }
+    concealed(
+        state
+            .store
+            .worker_task_activity(worker_id, task_id, after, limit)
+            .await?,
+    )
 }
 
 /// `GET /v1/tasks/{id}/eligibility`: whether this Task can be claimed, and why not.
 ///
-/// Owner/Admin receive the base claimability plus read-only fleet diagnostics. A Worker
-/// receives the base fields for its claimed or directly related Task (its view does not
-/// include the global fleet).
+/// Owner/Admin and a Worker both receive read-only fleet diagnostics. Worker visibility is
+/// checked first, and a Task outside that boundary is concealed as `404`.
 pub async fn task_eligibility(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -204,14 +195,12 @@ pub async fn task_eligibility(
         return Ok(Json(eligibility).into_response());
     }
     let worker_id = caller.worker_scope()?;
-    match state
-        .store
-        .worker_task_eligibility(worker_id, task_id)
-        .await?
-    {
-        Some(eligibility) => Ok(Json(eligibility).into_response()),
-        None => Err(ApiError::from(myrlet_store::StoreError::NotFound)),
-    }
+    concealed(
+        state
+            .store
+            .worker_task_eligibility(worker_id, task_id, state.online_map(), now_ms())
+            .await?,
+    )
 }
 
 pub async fn get_task_tree(
@@ -246,10 +235,14 @@ pub async fn get_task_tree(
         return Ok(Json(tree).into_response());
     }
     let worker_id = caller.worker_scope()?;
-    match state.store.worker_task_tree(worker_id, task_id).await? {
-        Some(tree) => Ok(Json(tree).into_response()),
-        None => Err(ApiError::from(myrlet_store::StoreError::NotFound)),
-    }
+    concealed(state.store.worker_task_tree(worker_id, task_id).await?)
+}
+
+/// Map an optional Worker-scoped read to JSON, concealing an out-of-scope Task as `404`.
+fn concealed<T: Serialize>(value: Option<T>) -> Result<Response, ApiError> {
+    value
+        .map(|value| Json(value).into_response())
+        .ok_or_else(ApiError::not_found)
 }
 
 fn bounded(raw: &str, name: &str) -> Result<usize, ApiError> {
@@ -344,7 +337,7 @@ pub async fn take_ownership(
 }
 
 /// Best-effort `task.cancel` for the live connection of a just-cancelled Task.
-fn send_cancel(state: &HubState, task_id: &TaskId, worker_id: &WorkerId, reason: Option<Text>) {
+fn send_cancel(state: &HubState, task_id: &TaskId, worker_id: &WorkerId, reason: Option<String>) {
     let payload = TaskCancelPayload {
         task_id: task_id.clone(),
         reason,

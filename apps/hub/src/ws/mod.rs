@@ -96,9 +96,13 @@ pub fn build_hub_frame<T: Serialize>(
 }
 
 async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: WebSocket) {
-    let Some(hello) = read_hello(&mut socket, &worker_id).await else {
-        close(&mut socket, 1008, "expected a valid worker.hello").await;
-        return;
+    let hello = match read_hello(&mut socket, &worker_id).await {
+        Ok(hello) => hello,
+        Err(reason) => {
+            tracing::warn!(%worker_id, reason, "worker.hello rejected");
+            close(&mut socket, 1008, reason).await;
+            return;
+        }
     };
     let WorkerHelloPayload {
         inventory,
@@ -234,32 +238,53 @@ async fn lease_loop(
     close(socket, 1000, "connection closed").await;
 }
 
-async fn read_hello(socket: &mut WebSocket, expected: &WorkerId) -> Option<WorkerHelloPayload> {
+async fn read_hello(
+    socket: &mut WebSocket,
+    expected: &WorkerId,
+) -> Result<WorkerHelloPayload, &'static str> {
     let handshake = async {
         loop {
-            let message = next_message(socket).await?.ok()?;
+            let message = next_message(socket)
+                .await
+                .ok_or("connection closed before worker.hello")?
+                .map_err(|_| "worker.hello could not be read")?;
             let text = match message {
                 Message::Text(text) => text,
+                Message::Close(_) => return Err("connection closed before worker.hello"),
                 _ => continue,
             };
-            let frame: WorkerWireEnvelope<WorkerHelloPayload> = serde_json::from_str(&text).ok()?;
-            if frame.kind != WorkerWireKind::WorkerHello
-                || &frame.worker_id != expected
-                || frame.v != WORKER_PROTOCOL_VERSION
-            {
-                return None;
-            }
-            // The payload cap is measured on the encoded inventory, not on the frame:
-            // `validate` enforces both the 256 KiB inventory bound and the Slot bound.
-            frame.payload.inventory.validate().ok()?;
-            return Some(frame.payload);
+            return parse_hello(&text, expected);
         }
     };
     let timeout = Duration::from_millis(HANDSHAKE_TIMEOUT_MS);
-    tokio::time::timeout(timeout, handshake)
-        .await
-        .ok()
-        .flatten()
+    match tokio::time::timeout(timeout, handshake).await {
+        Ok(result) => result,
+        Err(_) => Err("worker.hello timed out"),
+    }
+}
+
+/// Decode one Worker handshake frame, keeping every rejection cause distinguishable so it
+/// can be reported in both the close reason and the Hub log.
+fn parse_hello(text: &str, expected: &WorkerId) -> Result<WorkerHelloPayload, &'static str> {
+    let frame: WorkerWireEnvelope<WorkerHelloPayload> =
+        serde_json::from_str(text).map_err(|_| "worker.hello was not valid JSON")?;
+    if frame.kind != WorkerWireKind::WorkerHello {
+        return Err("expected a worker.hello frame");
+    }
+    if &frame.worker_id != expected {
+        return Err("worker.hello names a different worker");
+    }
+    if frame.v != WORKER_PROTOCOL_VERSION {
+        return Err("worker.hello protocol version mismatch");
+    }
+    // The payload cap is measured on the encoded inventory, not on the frame:
+    // `validate` enforces both the 256 KiB inventory bound and the Slot bound.
+    frame
+        .payload
+        .inventory
+        .validate()
+        .map_err(|_| "worker.hello inventory is invalid")?;
+    Ok(frame.payload)
 }
 
 pub(super) async fn send_frame<T: Serialize>(
@@ -280,4 +305,92 @@ async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
         reason: reason.into(),
     };
     let _ = send_message(socket, Message::Close(Some(frame))).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WORKER: &str = "wkr_000000000000";
+
+    fn hello(kind: &str, version: &str, worker_id: &str, inventory: serde_json::Value) -> String {
+        serde_json::json!({
+            "v": version,
+            "kind": kind,
+            "messageId": "msg_000000000000",
+            "workerId": worker_id,
+            "sentAtMs": 0,
+            "payload": {
+                "inventory": inventory,
+                "retainedTaskIds": [],
+            },
+        })
+        .to_string()
+    }
+
+    fn inventory() -> serde_json::Value {
+        serde_json::json!({
+            "slots": 1,
+            "capabilities": [],
+            "executorKinds": ["claude"],
+        })
+    }
+
+    /// A valid handshake is accepted.
+    #[test]
+    fn a_valid_hello_is_accepted() {
+        let expected = WorkerId::new(WORKER);
+        assert!(parse_hello(
+            &hello("worker.hello", WORKER_PROTOCOL_VERSION, WORKER, inventory()),
+            &expected
+        )
+        .is_ok());
+    }
+
+    /// Each rejection cause keeps a distinct reason for the close frame and the log.
+    #[test]
+    fn hello_rejections_keep_distinct_reasons() {
+        let expected = WorkerId::new(WORKER);
+        let cases = [
+            ("not-json".to_string(), "worker.hello was not valid JSON"),
+            (
+                hello(
+                    "worker.heartbeat",
+                    WORKER_PROTOCOL_VERSION,
+                    WORKER,
+                    inventory(),
+                ),
+                "expected a worker.hello frame",
+            ),
+            (
+                hello(
+                    "worker.hello",
+                    WORKER_PROTOCOL_VERSION,
+                    "wkr_000000000001",
+                    inventory(),
+                ),
+                "worker.hello names a different worker",
+            ),
+            (
+                hello("worker.hello", "myrlet.worker/0", WORKER, inventory()),
+                "worker.hello protocol version mismatch",
+            ),
+            (
+                hello(
+                    "worker.hello",
+                    WORKER_PROTOCOL_VERSION,
+                    WORKER,
+                    serde_json::json!({
+                        "slots": 1,
+                        "capabilities": ["not a capability"],
+                        "executorKinds": ["claude"],
+                    }),
+                ),
+                "worker.hello inventory is invalid",
+            ),
+        ];
+        for (raw, reason) in cases {
+            assert_eq!(parse_hello(&raw, &expected), Err(reason), "{raw}");
+        }
+    }
 }

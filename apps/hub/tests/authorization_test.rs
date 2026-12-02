@@ -412,6 +412,38 @@ async fn admin_cannot_impersonate_worker_execution_operations() {
 }
 
 #[tokio::test]
+async fn worker_eligibility_reports_real_fleet_diagnostics() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "worker-diagnostics")
+        .await;
+
+    let (status, body) = hub
+        .request(
+            "GET",
+            &format!("/v1/tasks/{task_id}/eligibility"),
+            Some(&credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["taskId"], task_id);
+    assert_eq!(body["diagnostics"]["onlineEligibleWorkerCount"], 1);
+    assert!(body["diagnostics"]["missingCapabilities"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(body["diagnostics"]["queuedForMs"], serde_json::Value::Null);
+    assert_eq!(
+        body["diagnostics"]["workerWithPreferredRoleOnline"],
+        serde_json::Value::Null
+    );
+    let _ = worker_id;
+}
+
+#[tokio::test]
 async fn insufficient_credentials_are_distinguished_from_invalid_ones() {
     let hub = start().await;
     assert_eq!(

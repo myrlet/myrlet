@@ -38,9 +38,9 @@ pub const CONNECTION_ID: &str = "conn_stub";
 pub const SLOT_ID: &str = "slot-1";
 pub const TASK_ID: &str = "task_one";
 
-/// The Hub's fixed request-body bound echoed by the stub, so an oversized Activity upload is
-/// rejected with `413` exactly as the real Hub would reject it.
-pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// The Hub's shared request-body bound echoed by the stub, so an oversized Activity upload
+/// is rejected with `413` exactly as the real Hub would reject it.
+pub const MAX_BODY_BYTES: usize = myrlet_protocol::MAX_REQUEST_BODY_BYTES;
 
 /// One HTTP write the Worker posted to the stub Hub.
 #[derive(Debug, Clone, PartialEq)]

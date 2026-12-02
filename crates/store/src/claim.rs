@@ -23,10 +23,7 @@ use crate::workers::load_worker;
 /// `preferredExecutorKind` never blocks a claim; it only picks the Executor when the
 /// Worker reports that kind. The Hub never rejects a report for an unknown capability name.
 pub fn supports(routing: &TaskRouting, inventory: &WorkerInventory) -> bool {
-    routing
-        .required_capabilities
-        .iter()
-        .all(|required| inventory.capabilities.contains(required))
+    routing.is_supported_by(inventory)
 }
 
 /// Resolve the Executor kind a claim runs: the request's kind, else the Task's soft

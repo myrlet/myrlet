@@ -13,7 +13,7 @@ use crate::error::ApiError;
 use crate::http::{read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
 
-/// `GET /v1/settings/security-trust`: the two stored policy booleans. Admin only.
+/// `GET /v1/settings/security-trust`: the stored Worker-approval policy. Admin only.
 pub async fn read_settings(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -23,7 +23,7 @@ pub async fn read_settings(
     Ok(Json(settings).into_response())
 }
 
-/// `PATCH /v1/settings/security-trust`: update one or both policies.
+/// `PATCH /v1/settings/security-trust`: update the Worker-approval policy.
 pub async fn update_settings(
     State(state): State<HubState>,
     headers: HeaderMap,

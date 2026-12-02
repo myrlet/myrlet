@@ -7,15 +7,18 @@
 //! one ordered unit against connection replacement. A request that passed the early check
 //! but was superseded before its mutation therefore commits nothing.
 
+use std::future::Future;
+use std::sync::Arc;
+
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use myrlet_protocol::{
-    ActivityUploadRequest, FinishReportRequest, ProgressReportRequest, ResultReportRequest, TaskId,
-    WorkerId,
-};
+use myrlet_protocol::{HubEventEnvelope, TaskId, WorkerId};
+use myrlet_store::{HubStore, StoreError};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 
 use crate::auth;
 use crate::config::MAX_BODY_BYTES;
@@ -37,12 +40,50 @@ async fn authorized_write(state: &HubState, headers: &HeaderMap) -> Result<Autho
     let worker = auth::require_worker(state, headers).await?;
     let presented = connection_id(headers)?;
     if !state.is_current_connection(&worker.worker_id, &presented) {
-        return Err(myrlet_store::StoreError::StaleWrite.into());
+        return Err(ApiError::stale_write());
     }
     Ok(Authorized {
         worker_id: worker.worker_id,
         presented,
     })
+}
+
+/// Read, authorize, fence, and commit one Worker HTTP write.
+///
+/// The operation receives the Store handle, the authenticated Worker, the decoded request,
+/// and the commit timestamp. It returns the response DTO plus the events its transaction
+/// committed, which this wrapper publishes only after the fenced mutation succeeds.
+pub(crate) async fn worker_write<Req, Out, F, Fut>(
+    state: HubState,
+    headers: HeaderMap,
+    body: Body,
+    op: F,
+) -> Result<Response, ApiError>
+where
+    Req: DeserializeOwned,
+    Out: Serialize,
+    F: FnOnce(Arc<HubStore>, WorkerId, Req, i64) -> Fut,
+    Fut: Future<Output = Result<(Out, Vec<HubEventEnvelope>), StoreError>>,
+{
+    let authorized = authorized_write(&state, &headers).await?;
+    run_bounded(state.clone(), async move {
+        let request: Req = read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let worker_id = authorized.worker_id;
+        let presented = authorized.presented;
+        let (output, events) = fenced_write(&state, &worker_id, &presented, || {
+            let store = state.store.clone();
+            let worker_id = worker_id.clone();
+            async move {
+                op(store, worker_id, request, now_ms())
+                    .await
+                    .map_err(ApiError::from)
+            }
+        })
+        .await?;
+        state.publish_events(events);
+        Ok(Json(output).into_response())
+    })
+    .await
 }
 
 /// `POST /v1/worker/tasks/{taskId}/progress`: latest-value Progress only.
@@ -52,26 +93,18 @@ pub async fn report_progress(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let authorized = authorized_write(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let task_id = TaskId::new(task_id);
-        let request: ProgressReportRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let worker_id = authorized.worker_id;
-        let (receipt, event) = fenced_write(&state, &worker_id, &authorized.presented, || {
-            let state = state.clone();
-            let worker_id = worker_id.clone();
-            async move {
-                state
-                    .store
-                    .record_progress(worker_id, task_id, request, now_ms())
-                    .await
-                    .map_err(ApiError::from)
-            }
-        })
-        .await?;
-        state.publish_event(event);
-        Ok(Json(receipt).into_response())
-    })
+    let task_id = TaskId::new(task_id);
+    worker_write(
+        state,
+        headers,
+        body,
+        move |store, worker_id, request, now_ms| async move {
+            store
+                .record_progress(worker_id, task_id, request, now_ms)
+                .await
+                .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+        },
+    )
     .await
 }
 
@@ -82,28 +115,21 @@ pub async fn report_finish(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let authorized = authorized_write(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let task_id = TaskId::new(task_id);
-        let request: FinishReportRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let worker_id = authorized.worker_id;
-        let (receipt, events) = fenced_write(&state, &worker_id, &authorized.presented, || {
-            let state = state.clone();
-            let worker_id = worker_id.clone();
-            async move {
-                state
-                    .store
-                    .record_finish(worker_id, task_id, request, now_ms())
-                    .await
-                    .map_err(ApiError::from)
-            }
-        })
-        .await?;
-        state.publish_events(events);
-        spawn_wakeup(&state);
-        Ok(Json(receipt).into_response())
-    })
-    .await
+    let wake = state.clone();
+    let task_id = TaskId::new(task_id);
+    let response = worker_write(
+        state,
+        headers,
+        body,
+        move |store, worker_id, request, now_ms| async move {
+            store
+                .record_finish(worker_id, task_id, request, now_ms)
+                .await
+        },
+    )
+    .await?;
+    spawn_wakeup(&wake);
+    Ok(response)
 }
 
 /// `POST /v1/worker/tasks/{taskId}/result`: reconcile the latest Markdown.
@@ -113,26 +139,18 @@ pub async fn report_result(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let authorized = authorized_write(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let task_id = TaskId::new(task_id);
-        let request: ResultReportRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let worker_id = authorized.worker_id;
-        let (receipt, event) = fenced_write(&state, &worker_id, &authorized.presented, || {
-            let state = state.clone();
-            let worker_id = worker_id.clone();
-            async move {
-                state
-                    .store
-                    .record_result(worker_id, task_id, request, now_ms())
-                    .await
-                    .map_err(ApiError::from)
-            }
-        })
-        .await?;
-        state.publish_event(event);
-        Ok(Json(receipt).into_response())
-    })
+    let task_id = TaskId::new(task_id);
+    worker_write(
+        state,
+        headers,
+        body,
+        move |store, worker_id, request, now_ms| async move {
+            store
+                .record_result(worker_id, task_id, request, now_ms)
+                .await
+                .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+        },
+    )
     .await
 }
 
@@ -143,26 +161,18 @@ pub async fn report_activity(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let authorized = authorized_write(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let task_id = TaskId::new(task_id);
-        let request: ActivityUploadRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let worker_id = authorized.worker_id;
-        let (receipt, event) = fenced_write(&state, &worker_id, &authorized.presented, || {
-            let state = state.clone();
-            let worker_id = worker_id.clone();
-            async move {
-                state
-                    .store
-                    .record_activity(worker_id, task_id, request, now_ms())
-                    .await
-                    .map_err(ApiError::from)
-            }
-        })
-        .await?;
-        state.publish_event(event);
-        Ok(Json(receipt).into_response())
-    })
+    let task_id = TaskId::new(task_id);
+    worker_write(
+        state,
+        headers,
+        body,
+        move |store, worker_id, request, now_ms| async move {
+            store
+                .record_activity(worker_id, task_id, request, now_ms)
+                .await
+                .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+        },
+    )
     .await
 }
 
