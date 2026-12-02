@@ -2,11 +2,12 @@
 
 use rusqlite::{params, Connection};
 
-use myrlet_protocol::{HubEventEnvelope, WorkerApprovalStatus, WorkerCredentials, WorkerId};
+use myrlet_protocol::{
+    sha256_hex, HubEventEnvelope, WorkerApprovalStatus, WorkerCredentials, WorkerId,
+};
 
 use crate::error::StoreError;
 use crate::events::insert_event;
-use crate::idempotency::sha256_hex;
 use crate::workers::{
     load_worker, random_hex, CREDENTIAL_BYTES, EVENT_WORKER_APPROVED, EVENT_WORKER_REVOKED,
     EVENT_WORKER_ROTATED,

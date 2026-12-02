@@ -2,7 +2,6 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 use crate::error::StoreError;
 
@@ -24,14 +23,9 @@ pub fn hex(bytes: &[u8]) -> String {
     out
 }
 
-/// SHA-256 verifier of a bearer token or pairing code; plaintext is never stored.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    hex(Sha256::digest(bytes).as_slice())
-}
-
 /// Digest the canonical JSON of a request body so replays with different bodies conflict.
 pub fn digest_request<T: Serialize>(request: &T) -> Result<String, StoreError> {
-    Ok(sha256_hex(&serde_json::to_vec(request)?))
+    Ok(myrlet_protocol::sha256_hex(&serde_json::to_vec(request)?))
 }
 
 /// The effective idempotency caller: `admin` for the Admin principal, else the Worker ID.
@@ -139,4 +133,19 @@ pub fn prune_idempotency_keys(
         params![cutoff],
     )?;
     Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_digest_matches_the_shared_sha256_hex() {
+        let body = serde_json::json!({ "z": 1, "a": "x" });
+        let encoded = serde_json::to_vec(&body).unwrap();
+        assert_eq!(
+            digest_request(&body).unwrap(),
+            myrlet_protocol::sha256_hex(&encoded)
+        );
+    }
 }
