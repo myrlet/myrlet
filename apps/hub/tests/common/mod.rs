@@ -65,7 +65,7 @@ pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    myrlet_hub::wakeup::spawn_wakeup_loop(&state);
+    let _wakeup = myrlet_hub::wakeup::spawn_wakeup_loop(&state);
     let served = state.clone();
     tokio::spawn(async move { axum::serve(listener, build_router(served)).await.unwrap() });
     Hub {

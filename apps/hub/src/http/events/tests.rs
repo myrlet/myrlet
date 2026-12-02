@@ -313,3 +313,38 @@ async fn an_admin_stream_ignores_the_safety_tick() {
     let next = tokio::time::timeout(Duration::from_millis(150), stream.next()).await;
     assert!(next.is_err(), "an idle Admin stream never ends on the tick");
 }
+
+fn event(kind: &str, payload: serde_json::Value) -> HubEventEnvelope {
+    HubEventEnvelope {
+        seq: 1,
+        kind: kind.to_string(),
+        created_at_ms: 1,
+        payload,
+    }
+}
+
+/// Trust-event classification is tied to the store's exported event names, so renaming a
+/// constant cannot silently leave a stream without revalidation.
+#[test]
+fn trust_events_are_classified_by_store_event_constants() {
+    for kind in [
+        EVENT_WORKER_REVOKED,
+        EVENT_WORKER_ROTATED,
+        EVENT_WORKER_PAIRED,
+        EVENT_WORKER_APPROVED,
+    ] {
+        assert!(is_trust_event(&event(kind, serde_json::json!({}))));
+    }
+    assert!(is_trust_event(&event(
+        EVENT_WORKER_UPDATED,
+        serde_json::json!({ "changedFields": ["permissionTier"] })
+    )));
+    assert!(!is_trust_event(&event(
+        EVENT_WORKER_UPDATED,
+        serde_json::json!({ "changedFields": ["name"] })
+    )));
+    assert!(!is_trust_event(&event(
+        "task.queued",
+        serde_json::json!({})
+    )));
+}

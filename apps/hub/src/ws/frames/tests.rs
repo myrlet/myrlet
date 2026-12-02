@@ -287,6 +287,32 @@ async fn a_revoked_workers_heartbeat_closes_the_session() {
     );
 }
 
+/// Only valid worker-originated frames may extend the lease. Hub-to-Worker frames and a
+/// duplicate hello are ignored instead of being treated as accepted liveness.
+#[tokio::test(flavor = "multi_thread")]
+async fn unexpected_frames_are_ignored_without_refreshing_the_lease() {
+    let (_home, state, worker_id) = hub_with_worker().await;
+    let _conn = install(&state, &worker_id, "conn_live").await;
+    let before = last_seen(&state, &worker_id).await;
+
+    for kind in [
+        WorkerWireKind::WorkerHello,
+        WorkerWireKind::HubWelcome,
+        WorkerWireKind::HubHeartbeatAck,
+        WorkerWireKind::HubWakeup,
+        WorkerWireKind::TaskCancel,
+        WorkerWireKind::TaskCancelledAck,
+    ] {
+        let outcome = dispatch(&state, &worker_id, "conn_live", kind, json!({}), i64::MAX).await;
+        assert_eq!(outcome, Dispatched::Ignored, "{kind:?}");
+    }
+    assert_eq!(
+        last_seen(&state, &worker_id).await,
+        before,
+        "an unexpected frame never refreshes the lease"
+    );
+}
+
 /// A confirmed loss of authority closes the session, while a transient Store failure
 /// neither acknowledges an uncommitted observation nor pretends authority was lost.
 #[test]

@@ -269,7 +269,7 @@ pub fn claimable_for_worker(
         for (id, created_at_ms, definition_json) in rows {
             let definition: myrlet_protocol::TaskDefinition =
                 serde_json::from_str(&definition_json)?;
-            if crate::claim::supports(&definition.routing, inventory) {
+            if definition.routing.is_supported_by(inventory) {
                 claimable.push(TaskId::new(id.clone()));
                 if claimable.len() >= limit {
                     return Ok(claimable);

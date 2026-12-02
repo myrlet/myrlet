@@ -36,8 +36,6 @@ pub(super) enum FrameOutcome {
 /// Effect of one frame after the fencing decision, before any socket write.
 #[derive(Debug, PartialEq)]
 pub(super) enum Dispatched {
-    /// Accepted with no reply (e.g. an out-of-matrix population kind).
-    Accepted,
     /// Malformed, foreign, or otherwise inapplicable; no mutation and no reply.
     Ignored,
     /// The session was superseded before mutation: no mutation and no reply.
@@ -76,7 +74,6 @@ pub(super) async fn handle_frame(
     )
     .await
     {
-        Dispatched::Accepted => FrameOutcome::Accepted,
         Dispatched::Ignored | Dispatched::Superseded => FrameOutcome::Ignored,
         Dispatched::Close => FrameOutcome::Close,
         Dispatched::Reply { kind, payload } => {
@@ -109,7 +106,7 @@ pub(super) async fn dispatch(
             cancelled(state, worker_id, connection_id, payload, now).await
         }
         WorkerWireKind::WorkerBye => Dispatched::Close,
-        _ => Dispatched::Accepted,
+        _ => Dispatched::Ignored,
     }
 }
 

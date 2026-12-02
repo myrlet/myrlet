@@ -10,6 +10,10 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use futures::{Stream, StreamExt};
 use myrlet_protocol::{HubEventEnvelope, WorkerId};
+use myrlet_store::workers::{
+    EVENT_WORKER_APPROVED, EVENT_WORKER_PAIRED, EVENT_WORKER_REVOKED, EVENT_WORKER_ROTATED,
+    EVENT_WORKER_UPDATED,
+};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -218,8 +222,14 @@ struct StreamAuth {
 /// or role change never affects who may read the global stream.
 fn is_trust_event(event: &HubEventEnvelope) -> bool {
     match event.kind.as_str() {
-        "worker.revoked" | "worker.rotated" | "worker.paired" | "worker.approved" => true,
-        "worker.updated" => event
+        kind if kind == EVENT_WORKER_REVOKED
+            || kind == EVENT_WORKER_ROTATED
+            || kind == EVENT_WORKER_PAIRED
+            || kind == EVENT_WORKER_APPROVED =>
+        {
+            true
+        }
+        kind if kind == EVENT_WORKER_UPDATED => event
             .payload
             .get("changedFields")
             .and_then(|fields| fields.as_array())

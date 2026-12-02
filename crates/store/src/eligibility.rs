@@ -27,9 +27,10 @@ fn is_online(worker: &SnapshotWorker) -> bool {
 /// required capability.
 fn is_fully_eligible(worker: &SnapshotWorker, definition: &TaskDefinition) -> bool {
     is_online(worker)
-        && worker.inventory.as_ref().is_some_and(|inventory| {
-            inventory.slots > 0 && crate::claim::supports(&definition.routing, inventory)
-        })
+        && worker
+            .inventory
+            .as_ref()
+            .is_some_and(|inventory| definition.routing.is_supported_by(inventory))
 }
 
 /// The base eligibility plus read-only diagnostics for one Task.
