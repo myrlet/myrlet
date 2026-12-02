@@ -24,6 +24,7 @@ import {
   formatStaleEstimate,
 } from "../../format";
 import { shortId } from "../../model/shortId";
+import { descendantUnfinishedCount } from "../../model/subtree";
 import { taskProgressSummary } from "../../model/taskIndex";
 import type { TreeRow } from "../../model/taskTree";
 import type { TaskWorkContext } from "../../model/taskContext";
@@ -78,7 +79,7 @@ export function OutlineRow(props: OutlineRowProps) {
   const workerRecord = claimedWorkerId ? workerById.get(claimedWorkerId) : undefined;
   const online = isWorkerOnline(workerRecord);
   const subtree = rowSubtree(row);
-  const unfinishedChildren = subtree.held + subtree.queued + subtree.dispatched;
+  const unfinishedChildren = descendantUnfinishedCount(subtree, row.status);
   const visibleContext =
     taskContext?.kind === "parent" && row.depth > 0 ? null : taskContext;
   const childPresenceContext =

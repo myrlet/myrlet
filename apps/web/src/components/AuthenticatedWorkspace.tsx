@@ -205,17 +205,26 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       if (category !== undefined && currentCategory !== ALL_TASKS && category !== currentCategory) {
         changeCategory(category);
       }
+      /* The target may be hidden by any active narrowing. A jump is an explicit
+         request to see it, so clear the filter rather than reopening it and
+         letting the hidden-selection rule close it again. */
+      clearStatuses();
+      setQuery("");
+      setPerspective("all");
       if (focusWorkerId !== null) setFocusWorkerId(null);
       revealTask(taskId);
       /* The canvas consumes this once and animates the camera to the card. */
       setFlyToTaskId(taskId);
     },
     [
+      clearStatuses,
       currentCategory,
       effectiveCategoryByTaskId,
       focusWorkerId,
       changeCategory,
       revealTask,
+      setPerspective,
+      setQuery,
     ],
   );
 
