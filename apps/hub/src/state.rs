@@ -1,6 +1,7 @@
 //! Shared Hub state: store handle, credentials, live Worker connections, and event fan-out.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use myrlet_protocol::WorkerId;
@@ -39,10 +40,9 @@ pub struct HubState {
     pub hub_id: String,
     pub store: Arc<HubStore>,
     pub admin: AdminVerifier,
-    /// Coalesced wakeup carrying the newest committed event sequence. Subscribers re-read
-    /// the durable event log; notification order is never a delivery guarantee.
+    /// A commit wakes subscribers to re-read the ordered event log.
     pub events_tx: watch::Sender<u64>,
-    pub connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
+    connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
     /// One fence per Worker, created on first use and retained for the process lifetime so
     /// a frame and a concurrent `register_connection` always contend on the same lock.
     fences: Arc<Mutex<HashMap<WorkerId, Fence>>>,
@@ -146,9 +146,41 @@ impl HubState {
     /// session can observe "current" and then mutate after this replacement commits.
     pub async fn register_connection(&self, worker_id: WorkerId, live: LiveWorker) {
         let _fence = self.fence(&worker_id).await;
+        self.install_connection(worker_id, live);
+    }
+
+    /// Install a session for a Worker; the caller must already hold the per-Worker fence.
+    ///
+    /// A handshake uses this after re-authenticating and storing the reported inventory
+    /// inside the same fence, so inventory and current connection always come from one
+    /// session and a rotate/revoke that committed first is observed before admission.
+    pub(crate) fn install_connection(&self, worker_id: WorkerId, live: LiveWorker) {
         if let Ok(mut guard) = self.connections.write() {
             let _previous = guard.insert(worker_id, live);
         }
+    }
+
+    /// Run `f` while holding the per-Worker fence and confirming `connection_id` is still
+    /// the Worker's current connection. `None` means a newer connection was installed.
+    ///
+    /// This is the one fence entry shared by Worker HTTP writes and state-mutating WSS
+    /// frames: the current-connection re-check and the mutation are one critical section
+    /// with `register_connection`, so a superseded session can never commit.
+    pub async fn fenced<T, F, Fut>(
+        &self,
+        worker_id: &WorkerId,
+        connection_id: &str,
+        mutate: F,
+    ) -> Option<T>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = T>,
+    {
+        let _fence = self.fence(worker_id).await;
+        if !self.is_current_connection(worker_id, connection_id) {
+            return None;
+        }
+        Some(mutate().await)
     }
 
     /// Remove a session only while it is still the Worker's current one.

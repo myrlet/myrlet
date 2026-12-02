@@ -45,6 +45,9 @@ pub fn import_bundle(
         let response: TaskBundleImportResponse = serde_json::from_str(&hit.response_json)?;
         return Ok((response, Vec::new(), true));
     }
+    // Importing is a coordination write for its owner, including root Tasks that never hit
+    // `require_authority` through a parent.
+    crate::access::require_coordinator(&tx, owner_worker_id)?;
 
     // Hub owns every ID; bundle-local `clientRef` strings resolve to them.
     let mut ref_to_id: BTreeMap<String, TaskId> = BTreeMap::new();

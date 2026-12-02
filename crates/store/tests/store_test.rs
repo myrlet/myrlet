@@ -121,6 +121,35 @@ fn pair_request_for(enrollment_code: String, worker_id: &str) -> PairWorkerReque
     serde_json::from_value(body).unwrap()
 }
 
+/// Pair a second Worker so a test can exercise two distinct coordination callers.
+async fn enrolled_other(store: &HubStore) -> WorkerId {
+    let issued = store
+        .create_enrollment_code(Some(600), None, T0)
+        .await
+        .unwrap();
+    let request = pair_request_for(issued.enrollment_code, OTHER);
+    store
+        .redeem_pairing_code("hub_1".into(), request, T0)
+        .await
+        .unwrap();
+    other()
+}
+
+/// Promote a Worker to the `owner` tier Task coordination requires.
+async fn promote(store: &HubStore, worker_id: WorkerId) {
+    store
+        .update_worker_attributes(
+            worker_id,
+            myrlet_protocol::WorkerUpdateRequest {
+                permission_tier: Some(PermissionTier::Owner),
+                ..Default::default()
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+}
+
 async fn submit(store: &HubStore, key: &str, definition: TaskDefinition) -> TaskRecord {
     submit_as(store, key, definition, None).await
 }
@@ -293,6 +322,9 @@ async fn a_duplicate_cancellation_report_is_recorded_without_a_second_event() {
 async fn idempotency_is_scoped_to_the_effective_caller() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
+    promote(&store, worker()).await;
+    let _ = enrolled_other(&store).await;
+    promote(&store, other()).await;
 
     // Same caller, same key, same request replays the original Task.
     let (first, _, replay) = store
@@ -331,6 +363,9 @@ async fn idempotency_is_scoped_to_the_effective_caller() {
 async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
+    promote(&store, worker()).await;
+    let _ = enrolled_other(&store).await;
+    promote(&store, other()).await;
     let task = submit(&store, "take-scope", definition("take-scope")).await;
 
     // Worker A takes ownership under a key; replaying it returns the same result.
@@ -1634,6 +1669,9 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
 async fn takeover_is_unconditional_and_emits_owner_changed() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
+    promote(&store, worker()).await;
+    let _ = enrolled_other(&store).await;
+    promote(&store, other()).await;
     let task = submit(&store, "take", definition("take")).await;
     let (record, event, _) = store
         .take_ownership("takeover".into(), task.id.clone(), Some(other()), T0)

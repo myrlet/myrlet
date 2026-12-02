@@ -244,3 +244,33 @@ async fn a_current_session_heartbeats() {
     ));
     assert_eq!(last_seen(&state, &worker_id).await, Some(i64::MAX));
 }
+
+/// A heartbeat from a session whose Worker is no longer trusted is refused and the
+/// session closes, instead of acknowledging a liveness write that stored nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_workers_heartbeat_closes_the_session() {
+    let (_home, state, worker_id) = hub_with_worker().await;
+    let _conn = install(&state, &worker_id, "conn_live").await;
+    let before = last_seen(&state, &worker_id).await;
+    state
+        .store
+        .revoke_worker(worker_id.clone(), now_ms())
+        .await
+        .unwrap();
+
+    let outcome = dispatch(
+        &state,
+        &worker_id,
+        "conn_live",
+        WorkerWireKind::WorkerHeartbeat,
+        json!({}),
+        i64::MAX,
+    )
+    .await;
+    assert_eq!(outcome, Dispatched::Close);
+    assert_eq!(
+        last_seen(&state, &worker_id).await,
+        before,
+        "a revoked Worker's heartbeat stores no liveness"
+    );
+}

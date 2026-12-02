@@ -153,11 +153,10 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<T, ApiError>>,
 {
-    let _fence = state.fence(worker_id).await;
-    if !state.is_current_connection(worker_id, presented_connection_id) {
-        return Err(myrlet_store::StoreError::StaleWrite.into());
-    }
-    mutate().await
+    state
+        .fenced(worker_id, presented_connection_id, mutate)
+        .await
+        .unwrap_or_else(|| Err(myrlet_store::StoreError::StaleWrite.into()))
 }
 
 /// Buffer and decode one bounded JSON body. Callers authenticate **before** calling this.

@@ -258,8 +258,10 @@ pub fn validate_source_task(conn: &Connection, def: &TaskDefinition) -> Result<(
 
 /// The Worker's effective ownership of `task_id`: it owns the Task itself or any ancestor.
 ///
-/// Authority inherits down the tree; a claim grants none. `None` is the Admin principal,
-/// which may perform every coordination action.
+/// Authority inherits down the tree; a claim grants none. Only an unrevoked, `owner`-tier
+/// Worker is an effective owner, so a revoked or demoted Worker keeps the stored
+/// `ownerWorkerId` but never matches here. `None` is the Admin principal, which may perform
+/// every coordination action.
 pub fn effective_owner(
     conn: &Connection,
     task_id: &TaskId,
@@ -272,7 +274,9 @@ pub fn effective_owner(
              SELECT t.id, t.parent_task_id, t.owner_worker_id \
              FROM tasks t JOIN ancestors a ON t.id = a.parent_task_id \
          ) \
-         SELECT COUNT(*) FROM ancestors WHERE owner_worker_id = ?2",
+         SELECT COUNT(*) FROM ancestors a \
+         JOIN workers w ON w.worker_id = a.owner_worker_id \
+         WHERE a.owner_worker_id = ?2 AND w.revoked = 0 AND w.permission_tier = 'owner'",
         params![task_id.as_str(), worker_id.as_str()],
         |row| row.get(0),
     )?;
@@ -288,6 +292,8 @@ pub fn require_authority(
     let Some(worker_id) = worker_id else {
         return Ok(()); // the Admin principal may perform every coordination action
     };
+    // Recheck the caller's current trust and tier with the write, not the earlier snapshot.
+    crate::access::require_coordinator(conn, Some(worker_id))?;
     if effective_owner(conn, task_id, worker_id)? {
         return Ok(());
     }

@@ -30,6 +30,8 @@ pub fn record_cancellation_report(
     now_ms: i64,
 ) -> Result<(bool, Option<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
+    // A revoked credential cannot answer even a cancellation it once owned.
+    crate::access::require_active_worker(&tx, worker_id)?;
     let Ok(task) = load_task(&tx, &payload.task_id) else {
         return Ok((false, None));
     };

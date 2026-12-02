@@ -6,6 +6,7 @@ use rusqlite::Connection;
 
 use myrlet_protocol::{ensure_private_dir, verify_sqlite_sidecars, PathError, TaskRecord};
 
+pub mod access;
 pub mod activity;
 pub mod api_tasks;
 pub mod api_workers;

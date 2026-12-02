@@ -209,9 +209,7 @@ pub fn record_activity(
 ) -> Result<(ActivityUploadReceipt, Option<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
     let task = load_task(&tx, task_id)?;
-    if task.claimed_worker_id.as_ref() != Some(worker_id) {
-        return Err(StoreError::Unauthorized);
-    }
+    crate::access::require_claimant(&tx, &task, worker_id)?;
     let mut changed = false;
     for item in &request.items {
         changed |= upsert_item(&tx, task_id, item)?;

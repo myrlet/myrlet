@@ -160,12 +160,17 @@ pub async fn rotate_worker(
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
         let worker_id = WorkerId::new(worker_id);
+        // The credential commit and the disconnect share the per-Worker fence with
+        // `register_connection`, so a hello already in flight cannot install a session the
+        // rotation has just invalidated.
+        let fence = state.fence(&worker_id).await;
         let (rotated, event) = state
             .store
             .rotate_worker_credential(state.hub_id.clone(), worker_id.clone(), now_ms())
             .await?;
         state.publish_event(Some(event));
         state.disconnect_worker(&worker_id);
+        drop(fence);
         spawn_wakeup(&state);
         Ok(Json(rotated).into_response())
     })
@@ -181,12 +186,16 @@ pub async fn revoke_worker(
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
         let worker_id = WorkerId::new(worker_id);
+        // Revocation commits and drops the current session inside one fence, so no hello
+        // can install itself after the trust decision without observing it.
+        let fence = state.fence(&worker_id).await;
         let event = state
             .store
             .revoke_worker(worker_id.clone(), now_ms())
             .await?;
         state.publish_event(Some(event));
         state.disconnect_worker(&worker_id);
+        drop(fence);
         spawn_wakeup(&state);
         Ok(StatusCode::NO_CONTENT.into_response())
     })

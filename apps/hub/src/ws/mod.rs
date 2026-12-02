@@ -51,10 +51,16 @@ pub async fn connect_worker(
         Ok(worker) => worker,
         Err(error) => return error.into_response(),
     };
+    // The bearer is revalidated at `worker.hello` inside the per-Worker fence: an Admin
+    // rotate or revoke may commit while this upgrade waits for the handshake.
+    let Some(token) = crate::auth::extract_bearer(&headers) else {
+        return ApiError::unauthorized().into_response();
+    };
+    let token = token.to_string();
     let Some(upgrade) = upgrade else {
         return ApiError::bad_request("a WebSocket upgrade request is required").into_response();
     };
-    upgrade.on_upgrade(move |socket| run(state, worker.worker_id, socket))
+    upgrade.on_upgrade(move |socket| run(state, worker.worker_id, token, socket))
 }
 
 /// Encode one Hub frame envelope for a Worker session.
@@ -83,38 +89,55 @@ pub fn build_hub_frame<T: Serialize>(
     }
 }
 
-async fn run(state: HubState, worker_id: WorkerId, mut socket: WebSocket) {
+async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: WebSocket) {
     let Some(hello) = read_hello(&mut socket, &worker_id).await else {
         close(&mut socket, 1008, "expected a valid worker.hello").await;
         return;
     };
-    match state
-        .store
-        .record_inventory(worker_id.clone(), hello.inventory, now_ms())
-        .await
-    {
-        Ok(event) => state.publish_event(event),
-        Err(error) => {
-            tracing::warn!(%error, %worker_id, "worker connection refused");
-            close(&mut socket, 1011, "connection refused").await;
-            return;
-        }
-    };
+    let WorkerHelloPayload {
+        inventory,
+        retained_task_ids,
+    } = hello;
     let connection_id = format!("conn_{}", Uuid::new_v4().simple());
     let (tx, mut rx) = mpsc::channel(CONNECTION_QUEUE);
-    // Installing this session supersedes any older one: dropping the previous sender
-    // closes that socket's queue, so its lease loop ends and the connection is closed.
-    // The install is fenced against in-flight frame handling for the same Worker (see
-    // `HubState::register_connection`), so a superseded session cannot mutate after this.
-    state
-        .register_connection(
+    // Admission, inventory, and installation are one critical section with Admin rotate and
+    // revoke (which commit under this same fence): the presented credential is revalidated
+    // after the upgrade, and the stored inventory and current connection always come from
+    // the same admitted session. Installing this session supersedes any older one: dropping
+    // the previous sender closes that socket's queue, so its lease loop ends and closes.
+    {
+        let fence = state.fence(&worker_id).await;
+        let admitted = matches!(
+            state.store.authenticate_worker(token).await,
+            Ok(authenticated) if authenticated.worker_id == worker_id
+        );
+        if !admitted {
+            drop(fence);
+            close(&mut socket, 1008, "worker credential is no longer valid").await;
+            return;
+        }
+        match state
+            .store
+            .record_inventory(worker_id.clone(), inventory, now_ms())
+            .await
+        {
+            Ok(event) => state.publish_event(event),
+            Err(error) => {
+                tracing::warn!(%error, %worker_id, "worker connection refused");
+                drop(fence);
+                close(&mut socket, 1011, "connection refused").await;
+                return;
+            }
+        };
+        state.install_connection(
             worker_id.clone(),
             LiveWorker {
                 connection_id: connection_id.clone(),
                 tx,
             },
-        )
-        .await;
+        );
+        drop(fence);
+    }
     let welcome = HubWelcomePayload {
         hub_id: state.hub_id.clone(),
         worker_id: worker_id.clone(),
@@ -123,7 +146,7 @@ async fn run(state: HubState, worker_id: WorkerId, mut socket: WebSocket) {
         lease_ttl_ms: LEASE_TTL_MS,
     };
     if send_frame(&mut socket, WorkerWireKind::HubWelcome, &worker_id, welcome).await {
-        replay_cancels(&state, &worker_id, hello.retained_task_ids).await;
+        replay_cancels(&state, &worker_id, retained_task_ids).await;
         spawn_wakeup(&state);
         lease_loop(&state, &worker_id, &connection_id, &mut socket, &mut rx).await;
     }

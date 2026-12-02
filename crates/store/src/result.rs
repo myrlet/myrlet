@@ -33,9 +33,7 @@ pub fn record_result(
         .map_err(|source| StoreError::invalid(source.to_string()))?;
     let tx = conn.transaction()?;
     let task = load_task(&tx, task_id)?;
-    if task.claimed_worker_id.as_ref() != Some(worker_id) {
-        return Err(StoreError::Unauthorized);
-    }
+    crate::access::require_claimant(&tx, &task, worker_id)?;
     if let Some(observed) = task.result_observed_at_ms {
         if request.observed_at_ms < observed {
             return Err(StoreError::StaleWrite);
@@ -120,8 +118,6 @@ pub fn worker_result(
     task_id: &TaskId,
 ) -> Result<WorkerResultView, StoreError> {
     let row = load_task(conn, task_id)?;
-    if row.claimed_worker_id.as_ref() != Some(worker_id) {
-        return Err(StoreError::Unauthorized);
-    }
+    crate::access::require_claimant(conn, &row, worker_id)?;
     Ok(result_view(&row))
 }

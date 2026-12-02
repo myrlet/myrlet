@@ -57,15 +57,21 @@ pub fn record_inventory(
 }
 
 /// Refresh liveness for a Worker with a live connection.
+///
+/// A revoked Worker has no liveness to record: the update touches no row, which the frame
+/// handler treats as a refused session so it closes instead of staying online.
 pub fn touch_worker_seen(
     conn: &rusqlite::Connection,
     worker_id: &WorkerId,
     now_ms: i64,
 ) -> Result<(), StoreError> {
-    conn.execute(
-        "UPDATE workers SET last_seen_at_ms = ?1 WHERE worker_id = ?2",
+    let changed = conn.execute(
+        "UPDATE workers SET last_seen_at_ms = ?1 WHERE worker_id = ?2 AND revoked = 0",
         params![now_ms, worker_id.as_str()],
     )?;
+    if changed == 0 {
+        return Err(StoreError::Unauthorized);
+    }
     Ok(())
 }
 

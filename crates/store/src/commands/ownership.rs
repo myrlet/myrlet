@@ -32,6 +32,9 @@ pub fn take_ownership(
         let record: TaskRecord = serde_json::from_str(&hit.response_json)?;
         return Ok((record, Vec::new(), true));
     }
+    // Takeover is itself an authority grant: only a currently trusted owner-tier Worker may
+    // perform it.
+    crate::access::require_coordinator(&tx, caller)?;
     let row = load_task(&tx, task_id)?;
     let previous = row.owner_worker_id.clone();
     if previous.as_ref() != caller {
