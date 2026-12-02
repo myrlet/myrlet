@@ -105,7 +105,7 @@ pub async fn run_with_io<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
             let message = match &error {
                 CliError::Usage(message) | CliError::Runtime(message) => message,
             };
-            let _ = writeln!(stderr, "error: {message}");
+            let _ = writeln!(stderr, "error: {}", output::sanitize_terminal(message));
             ExitCode::from(error.exit_code())
         }
     }

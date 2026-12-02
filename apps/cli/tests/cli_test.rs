@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use myrlet_protocol::inventory::ExecutorKind;
@@ -28,6 +28,18 @@ enum EventsMode {
     ExpireFirst,
 }
 
+/// How the stub answers `POST /v1/tasks`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SubmitReply {
+    /// A normal created Task.
+    #[default]
+    Ok,
+    /// An ambiguous server failure: the request may already have committed.
+    ServerError,
+    /// A success status whose response body cannot be decoded.
+    InvalidJson,
+}
+
 #[derive(Clone, Default)]
 struct Hub {
     log: Arc<Mutex<Vec<Recorded>>>,
@@ -35,6 +47,7 @@ struct Hub {
     task_input: Arc<Mutex<Option<Value>>>,
     events_mode: Arc<Mutex<EventsMode>>,
     events_requests: Arc<Mutex<usize>>,
+    submit_reply: Arc<Mutex<SubmitReply>>,
 }
 
 impl Hub {
@@ -106,14 +119,38 @@ async fn capture(
 
 fn router(hub: Hub) -> Router {
     let task_input = Arc::clone(&hub.task_input);
+    let submit_reply = Arc::clone(&hub.submit_reply);
     let events_hub = hub.clone();
     Router::new()
         .route("/v1/snapshot", get(|| async { Json(snapshot_value()) }))
         .route("/v1/stats", get(|| async { Json(stats_value()) }))
         .route(
             "/v1/tasks",
-            get(|| async { Json(task_list()) }).post(|| async {
-                Json(json!({ "task": task("queued", Value::Null), "eligible": true }))
+            get(|| async { Json(task_list()) }).post(move || {
+                let submit_reply = Arc::clone(&submit_reply);
+                async move {
+                    match *submit_reply.lock().unwrap() {
+                        SubmitReply::Ok => Json(json!({
+                            "task": task("queued", Value::Null),
+                            "eligible": true,
+                        }))
+                        .into_response(),
+                        SubmitReply::ServerError => (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({
+                                "error": "InternalError",
+                                "message": "the request failed",
+                            })),
+                        )
+                            .into_response(),
+                        SubmitReply::InvalidJson => (
+                            StatusCode::CREATED,
+                            [(axum::http::header::CONTENT_TYPE, "application/json")],
+                            "not-json",
+                        )
+                            .into_response(),
+                    }
+                }
             }),
         )
         .route(
@@ -640,6 +677,58 @@ async fn submit_show_and_update() {
     .await;
     let from_file = hub.all().pop().unwrap();
     assert_eq!(from_file.body["title"], "From file");
+}
+
+#[tokio::test]
+async fn ambiguous_submit_errors_preserve_the_generated_idempotency_key() {
+    let hub = Hub::default();
+    *hub.submit_reply.lock().unwrap() = SubmitReply::ServerError;
+    let url = start(hub.clone()).await;
+    let (code, _, err) = run(
+        &["tasks", "submit", "--title", "T", "--prompt", "P"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    let key = hub
+        .all()
+        .pop()
+        .expect("the submit request was sent")
+        .key
+        .expect("submit always sends an idempotency key");
+    assert!(
+        err.contains(&format!("retry with --idempotency-key {key}")),
+        "an ambiguous submit must report the exact key it used: {err}"
+    );
+}
+
+#[tokio::test]
+async fn undecodable_successful_submit_reports_the_exact_idempotency_key() {
+    let hub = Hub::default();
+    *hub.submit_reply.lock().unwrap() = SubmitReply::InvalidJson;
+    let url = start(hub).await;
+    let (code, _, err) = run(
+        &[
+            "tasks",
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--idempotency-key",
+            "fixed-key-1",
+        ],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("could not decode a Hub response"), "{err}");
+    assert!(
+        err.contains("retry with --idempotency-key fixed-key-1"),
+        "a success whose body cannot be decoded must keep the key: {err}"
+    );
 }
 
 /// Run one `tasks update` against the stub and return the recorded update request body.

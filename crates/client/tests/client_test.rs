@@ -223,6 +223,42 @@ async fn open_events_streams_fragmented_utf8_with_last_event_id() {
     assert_eq!(seen.0.lock().unwrap().as_deref(), Some("42"));
 }
 
+#[tokio::test]
+async fn a_single_chunk_with_many_events_is_not_rejected() {
+    let app = Router::new().route(
+        "/v1/events",
+        get(|| async {
+            let mut body = String::new();
+            for seq in 1..=300u64 {
+                let data = format!(
+                    r#"{{"seq":{seq},"kind":"task.status_changed","createdAtMs":{seq},"payload":{{}}}}"#
+                );
+                body.push_str(&format!(
+                    "id: {seq}\nevent: task.status_changed\ndata: {data}\n\n"
+                ));
+            }
+            // One transport chunk carrying every frame; chunking must not bound the page.
+            let stream = futures::stream::iter(vec![Ok::<Vec<u8>, std::io::Error>(
+                body.into_bytes(),
+            )]);
+            Response::builder()
+                .status(StatusCode::OK)
+                .header("content-type", "text/event-stream")
+                .body(Body::from_stream(stream))
+                .unwrap()
+        }),
+    );
+    let client = Client::new(spawn(app).await, "admin-token").unwrap();
+
+    let mut stream = client.open_events(None).await.unwrap();
+    let mut count = 0;
+    while let Some(item) = stream.next().await {
+        item.expect("a large single chunk must stream without a frame-count cap");
+        count += 1;
+    }
+    assert_eq!(count, 300);
+}
+
 #[test]
 fn invalid_base_urls_are_rejected() {
     assert!(matches!(

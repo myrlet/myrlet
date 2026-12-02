@@ -7,7 +7,7 @@ use myrlet_protocol::{
     TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeResponse,
 };
 
-use super::{label, list, optional, progress_summary, to_json, truncate};
+use super::{label, list, optional, progress_summary, sanitize_terminal, to_json, truncate};
 
 /// Print one Task read within the credential's visibility.
 pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse, as_json: bool) -> io::Result<()> {
@@ -27,7 +27,7 @@ pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse, as_json: bool) 
                 "  {}  {}  {}",
                 related.id,
                 label(&related.status),
-                truncate(&related.title, 40)
+                truncate(&sanitize_terminal(&related.title), 40)
             )?;
         }
         if read.related_truncated {
@@ -39,7 +39,7 @@ pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse, as_json: bool) 
 
 fn related_summary<W: Write>(out: &mut W, summary: &RelatedTaskSummary) -> io::Result<()> {
     writeln!(out, "Task: {}", summary.id)?;
-    writeln!(out, "Title: {}", summary.title)?;
+    writeln!(out, "Title: {}", sanitize_terminal(&summary.title))?;
     writeln!(out, "Status: {}", label(&summary.status))?;
     writeln!(out, "Parent: {}", optional(summary.parent_task_id.as_ref()))?;
     writeln!(out, "Depth: {}", summary.depth)?;
@@ -53,7 +53,7 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord, as_json: bool) ->
         return to_json(out, record);
     }
     writeln!(out, "Task: {}", record.id)?;
-    writeln!(out, "Title: {}", record.task.title)?;
+    writeln!(out, "Title: {}", sanitize_terminal(&record.task.title))?;
     writeln!(out, "Status: {}", label(&record.status))?;
     writeln!(out, "Owner: {}", optional(record.owner_worker_id.as_ref()))?;
     writeln!(out, "Root: {}", record.root_task_id)?;
@@ -83,11 +83,11 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord, as_json: bool) ->
             writeln!(out, "  Sha256: {sha256}")?;
         }
         for line in result.lines() {
-            writeln!(out, "  {line}")?;
+            writeln!(out, "  {}", sanitize_terminal(line))?;
         }
     }
     if let Some(summary) = &record.harness_summary {
-        writeln!(out, "HarnessSummary: {summary}")?;
+        writeln!(out, "HarnessSummary: {}", sanitize_terminal(summary))?;
     }
     writeln!(out, "ActivityCount: {}", record.activity_count)?;
     if let Some(run) = &record.run {
@@ -135,12 +135,14 @@ fn write_progress<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> 
             .detail
             .as_deref()
             .filter(|detail| !detail.is_empty())
-            .map_or_else(String::new, |detail| format!("  detail: {detail}"));
+            .map_or_else(String::new, |detail| {
+                format!("  detail: {}", sanitize_terminal(detail))
+            });
         writeln!(
             out,
             "  {} {} [{}]{detail}",
             step.index,
-            step.title,
+            sanitize_terminal(&step.title),
             label(&step.status)
         )?;
         if step.started_at_ms.is_some()
@@ -214,7 +216,7 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse, as_json: bool) 
             label(&task.status),
             claim,
             task.activity_count,
-            truncate(&task.title, 24),
+            truncate(&sanitize_terminal(&task.title), 24),
             progress,
             blocked
         )?;
@@ -239,7 +241,7 @@ pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse, as_json: bool) 
             "{indent}{}  {}  {}",
             task.id,
             label(&task.status),
-            task.task.title
+            sanitize_terminal(&task.task.title)
         )?;
     }
     for related in &tree.related {
@@ -248,7 +250,7 @@ pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse, as_json: bool) 
             "  related {}  {}  {}",
             related.id,
             label(&related.status),
-            truncate(&related.title, 40)
+            truncate(&sanitize_terminal(&related.title), 40)
         )?;
     }
     if tree.related_truncated {
@@ -297,7 +299,11 @@ pub fn bundle_import<W: Write>(
             .find(|task| &task.id == id)
             .map(|task| label(&task.status))
             .unwrap_or_default();
-        writeln!(out, "  {client_ref} -> {id} ({status})")?;
+        writeln!(
+            out,
+            "  {} -> {id} ({status})",
+            sanitize_terminal(client_ref)
+        )?;
     }
     Ok(())
 }
@@ -328,12 +334,14 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
             let error = item
                 .is_error
                 .map_or_else(|| "unknown".to_string(), |is_error| is_error.to_string());
+            let name = item
+                .name
+                .as_deref()
+                .map_or_else(|| "none".to_string(), sanitize_terminal);
             writeln!(
                 out,
                 "  [{}] {} {} status={status} error={error}",
-                item.seq,
-                kind,
-                optional(item.name.as_ref())
+                item.seq, kind, name
             )?;
         }
         _ => writeln!(
@@ -341,7 +349,7 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
             "  [{}] {} {}",
             item.seq,
             kind,
-            item.text.as_deref().unwrap_or_default()
+            sanitize_terminal(item.text.as_deref().unwrap_or_default())
         )?,
     }
     Ok(())

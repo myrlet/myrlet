@@ -17,7 +17,7 @@ pub mod workers;
 
 pub use error::ClientError;
 pub use ops::{decode_direct, Client};
-pub use sse::{decode_hub_event, SseFrame, SseParser, MAX_BUFFERED_EVENTS, MAX_FRAME_BYTES};
+pub use sse::{decode_hub_event, SseFrame, SseParser, MAX_FRAME_BYTES};
 #[cfg(feature = "native")]
 pub use stream::{EventStream, EVENT_CHANNEL_CAPACITY};
 #[cfg(feature = "native")]
