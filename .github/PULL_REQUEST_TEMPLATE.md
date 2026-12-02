@@ -1,5 +1,7 @@
 ## Summary
-<!-- 1-3 concise sentences: what changed and why? -->
+<!-- 1-3 concise sentences in one normal paragraph: what changed and why? Do not default to a list.
+     If multiple items are truly necessary, keep each list item on a single line.
+     Put longer explanation in its own paragraph, separated by a blank line; never hard-wrap a long paragraph inside a list item. -->
 
 ## Linked Issue
 <!-- Closes #123 / Part of #123 / Refs #123 -->
