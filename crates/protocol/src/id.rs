@@ -2,7 +2,6 @@
 
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::fmt;
 
 /// Maximum Slot count per Worker. Slots are `slot-1` … `slot-N` where `N <= MAX_SLOTS`.
@@ -134,14 +133,7 @@ const CROCKFORD_BASE32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 impl WorkerId {
     /// Generate a random Worker ID formatted as `wkr_` + 12 Crockford Base32 chars (60 bits).
     pub fn generate() -> Self {
-        let mut seed = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut seed);
-        let digest = Sha256::digest(seed);
-        let mut bits: u64 = 0;
-        for byte in &digest[..8] {
-            bits = (bits << 8) | u64::from(*byte);
-        }
-        bits >>= 4; // keep 60 bits
+        let bits = rand::thread_rng().next_u64() >> 4; // keep 60 bits
 
         let mut out = String::with_capacity(16);
         out.push_str("wkr_");

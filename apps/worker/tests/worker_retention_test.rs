@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_protocol::{SlotId, TaskId};
 use myrlet_worker::{LocalTaskRecord, PendingProgress, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
@@ -41,7 +41,7 @@ fn record(home: &MyrletHome, task_id: &str) -> LocalTaskRecord {
     LocalTaskRecord::new(
         TaskId::new(task_id),
         SlotId::new("slot-1"),
-        myrlet_protocol::inventory::ExecutorKind::Process,
+        myrlet_protocol::ExecutorKind::Process,
         dir,
     )
 }

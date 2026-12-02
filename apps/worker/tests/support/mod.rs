@@ -18,9 +18,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::{SinkExt, StreamExt};
-use myrlet_protocol::activity::{
-    ActivityItem, ActivityUploadReceipt, ActivityUploadRequest, RunRecord,
-};
+use myrlet_protocol::{ActivityItem, ActivityUploadReceipt, ActivityUploadRequest, RunRecord};
 use myrlet_protocol::{
     ClaimTaskRequest, ClaimTaskResponse, FinishReceipt, FinishReportRequest, ProgressFileDocument,
     ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, SlotId, TaskId,
@@ -111,7 +109,7 @@ struct HubState {
     finish_fails: bool,
     scoped_claim: Option<ScopedClaim>,
     /// The Executor kind the Hub resolves for a claim.
-    executor_kind: myrlet_protocol::inventory::ExecutorKind,
+    executor_kind: myrlet_protocol::ExecutorKind,
     /// Return a server error for the first N Progress writes (a lost acknowledgement).
     progress_failures: Arc<AtomicUsize>,
     /// Reject or ambiguously fail the Nth Activity request (1-based attempt index).
@@ -322,7 +320,7 @@ pub async fn start_with_held_codex_claim() -> StubHub {
     let gate = Arc::new(tokio::sync::Notify::new());
     launch(Options {
         claim_gate: Some(gate),
-        executor_kind: Some(myrlet_protocol::inventory::ExecutorKind::Codex),
+        executor_kind: Some(myrlet_protocol::ExecutorKind::Codex),
         ..Options::default()
     })
     .await
@@ -350,7 +348,7 @@ pub async fn start_with_scoped_claim(
 /// Resolve claims as the `claude` Executor kind.
 pub async fn start_with_claude_executor() -> StubHub {
     launch(Options {
-        executor_kind: Some(myrlet_protocol::inventory::ExecutorKind::Claude),
+        executor_kind: Some(myrlet_protocol::ExecutorKind::Claude),
         ..Options::default()
     })
     .await
@@ -405,7 +403,7 @@ struct Options {
     claim_gate: Option<Arc<tokio::sync::Notify>>,
     claim_refused: bool,
     finish_fails: bool,
-    executor_kind: Option<myrlet_protocol::inventory::ExecutorKind>,
+    executor_kind: Option<myrlet_protocol::ExecutorKind>,
     progress_failures: usize,
     activity_fail_at: Option<(usize, StatusCode)>,
     /// A Result the stub already holds, so a replay is answered as a duplicate.
@@ -439,7 +437,7 @@ async fn launch(options: Options) -> StubHub {
         scoped_claim: options.scoped_claim,
         executor_kind: options
             .executor_kind
-            .unwrap_or(myrlet_protocol::inventory::ExecutorKind::Process),
+            .unwrap_or(myrlet_protocol::ExecutorKind::Process),
         progress_failures: Arc::new(AtomicUsize::new(options.progress_failures)),
         activity_fail_at: options.activity_fail_at,
         activity_attempts: Arc::new(AtomicUsize::new(0)),
@@ -848,7 +846,7 @@ async fn read_result(
 fn stub_task(
     task_id: &TaskId,
     slot_id: &SlotId,
-    executor_kind: myrlet_protocol::inventory::ExecutorKind,
+    executor_kind: myrlet_protocol::ExecutorKind,
 ) -> TaskRecord {
     let definition: myrlet_protocol::TaskDefinition = serde_json::from_value(json!({
         "title": "Stub task",
@@ -896,7 +894,7 @@ pub fn progress_report(
             progress: vec![myrlet_protocol::ProgressStep {
                 index,
                 title: title.to_owned(),
-                status: myrlet_protocol::progress::StepStatus::Running,
+                status: myrlet_protocol::StepStatus::Running,
                 detail: None,
                 started_at_ms: None,
                 ended_at_ms: None,
@@ -996,7 +994,7 @@ pub fn claude_yaml(hub_url: &str, slots: u16, program: &str) -> String {
 }
 
 /// The Task directory path for one Task inside a Home.
-pub fn task_dir(home: &myrlet_protocol::paths::MyrletHome, task_id: &str) -> std::path::PathBuf {
+pub fn task_dir(home: &myrlet_protocol::MyrletHome, task_id: &str) -> std::path::PathBuf {
     home.worker_tasks_dir().join(task_id)
 }
 

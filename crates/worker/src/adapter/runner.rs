@@ -9,8 +9,8 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use myrlet_protocol::id::{ExecutionRef, TaskId};
-use myrlet_protocol::task::CancelState;
+use myrlet_protocol::CancelState;
+use myrlet_protocol::{ExecutionRef, TaskId};
 use tokio::process::Command;
 use tokio::sync::mpsc::Sender;
 use tokio::sync::oneshot;
@@ -284,28 +284,20 @@ async fn deliver_startup_prompt(
 
 /// Cancel an execution this process did not spawn, proving identity before any signal.
 async fn cancel_foreign_execution(execution_ref: &ExecutionRef) -> CancelState {
-    #[cfg(unix)]
-    {
-        let Some(identity) = ProcessIdentity::parse(execution_ref.as_str()) else {
-            return CancelState::Uncertain;
-        };
-        match probe_identity(&identity) {
-            Probe::Gone => CancelState::Confirmed,
-            // Only a proven live group is signalled, and only its observed disappearance
-            // confirms the cancel.
-            Probe::Alive if terminate_foreign_group(&identity).await => {
-                match probe_identity(&identity) {
-                    Probe::Gone => CancelState::Confirmed,
-                    _ => CancelState::Uncertain,
-                }
+    let Some(identity) = ProcessIdentity::parse(execution_ref.as_str()) else {
+        return CancelState::Uncertain;
+    };
+    match probe_identity(&identity) {
+        Probe::Gone => CancelState::Confirmed,
+        // Only a proven live group is signalled, and only its observed disappearance
+        // confirms the cancel.
+        Probe::Alive if terminate_foreign_group(&identity).await => {
+            match probe_identity(&identity) {
+                Probe::Gone => CancelState::Confirmed,
+                _ => CancelState::Uncertain,
             }
-            _ => CancelState::Uncertain,
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = execution_ref;
-        CancelState::Uncertain
+        _ => CancelState::Uncertain,
     }
 }
 
@@ -341,7 +333,7 @@ mod tests {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
-    use myrlet_protocol::id::TaskId;
+    use myrlet_protocol::TaskId;
 
     use super::{deliver_startup_prompt, open_append};
 

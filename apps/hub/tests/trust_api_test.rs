@@ -28,10 +28,6 @@ async fn the_policy_defaults_on_and_is_admin_only() {
     let admin = hub.get_admin("/v1/settings/security-trust").await;
     assert_eq!(admin.0, 200, "{}", admin.1);
     assert_eq!(admin.1["requireWorkerApproval"], true);
-    assert!(
-        admin.1.get("requireConfigurationApply").is_none(),
-        "the removed policy is not on the wire"
-    );
 
     // Even an owner-tier Worker cannot read or change system security configuration.
     hub.set_tier(&worker_id, "owner").await;
@@ -88,8 +84,6 @@ async fn a_pending_worker_cannot_claim_and_approval_is_idempotent() {
     let listed = hub.get_admin("/v1/workers").await;
     assert_eq!(listed.1["workers"][0]["approval"], "pending");
     assert_eq!(listed.1["workers"][0]["inventory"]["slots"], 1);
-    assert!(listed.1["workers"][0].get("connectionEpoch").is_none());
-    assert!(listed.1["workers"][0].get("reportedRevision").is_none());
 
     // A pending Worker is never woken; the claim gate is the Hub's, not a local check.
     let task_id = queued_task(&hub, "pending").await;

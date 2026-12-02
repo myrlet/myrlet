@@ -9,8 +9,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use myrlet_protocol::{CancelState, TaskId};
-use myrlet_worker::process_group::Probe;
 use myrlet_worker::LocalTaskRecord;
+use myrlet_worker::Probe;
 use tokio::task::JoinHandle;
 
 use super::blocking;

@@ -3,9 +3,9 @@
 //! interactive steering/input are deliberately absent (`harness-integration.md`).
 
 use async_trait::async_trait;
-use myrlet_protocol::id::{ExecutionRef, TaskId};
-use myrlet_protocol::inventory::ExecutorKind;
-use myrlet_protocol::task::{CancelState, TaskDefinition};
+use myrlet_protocol::ExecutorKind;
+use myrlet_protocol::{CancelState, TaskDefinition};
+use myrlet_protocol::{ExecutionRef, TaskId};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
@@ -23,7 +23,7 @@ pub mod runner;
 /// ceiling (a non-terminal Task occupies a Slot). Two events per execution leaves headroom
 /// for the exit handler briefly lagging a burst of simultaneous exits, so nothing is dropped
 /// and producers never block on a consumer that is merely a tick behind.
-pub const EXIT_CHANNEL_CAPACITY: usize = 2 * myrlet_protocol::id::MAX_SLOTS as usize;
+pub const EXIT_CHANNEL_CAPACITY: usize = 2 * myrlet_protocol::MAX_SLOTS as usize;
 
 /// Safe bound for the single startup-prompt argv value. Linux commonly caps one argument
 /// at 128 KiB (`MAX_ARG_STRLEN`) on 4 KiB-page systems; this leaves headroom while staying

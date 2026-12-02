@@ -6,9 +6,9 @@ use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use myrlet_protocol::credentials::{load_worker_credentials, CredentialsError};
-use myrlet_protocol::paths::ensure_private_dir;
+use myrlet_protocol::ensure_private_dir;
 use myrlet_protocol::PathError;
+use myrlet_protocol::{load_worker_credentials, CredentialsError};
 
 fn private_parent(root: &Path) -> PathBuf {
     let parent = root.join("worker");

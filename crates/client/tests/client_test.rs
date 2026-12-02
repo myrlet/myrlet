@@ -409,7 +409,10 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
     let read = client.get_task(&TaskId::new("task_01-a.b")).await.unwrap();
-    assert_eq!(read.task.unwrap().id, TaskId::new("task_01"));
+    let myrlet_protocol::TaskReadResponse::Full { task, .. } = read else {
+        panic!("the stub returns a full Task");
+    };
+    assert_eq!(task.id, TaskId::new("task_01"));
     let worker = client
         .get_worker(&WorkerId::new("wkr_000000000000"))
         .await

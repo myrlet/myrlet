@@ -9,9 +9,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use myrlet_protocol::inventory::ExecutorKind;
-use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
-use myrlet_protocol::LocalCommand;
+use myrlet_protocol::ExecutorKind;
+use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::{LocalCommand, TaskId};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
 use serde_json::json;
@@ -104,7 +104,7 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
     let context = myrlet_protocol::send(
         &home.worker_control_socket(),
         &LocalCommand::ContextShow {
-            task_id: TASK_ID.into(),
+            task_id: TaskId::new(TASK_ID),
         },
     )
     .expect("control socket reachable");

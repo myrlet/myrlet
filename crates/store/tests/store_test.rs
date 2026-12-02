@@ -4,10 +4,10 @@ use std::collections::HashSet;
 
 use myrlet_protocol::{
     ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest, CancelTaskRequest,
-    ClaimTaskRequest, FinishReportRequest, FinishTaskRequest, PairWorkerRequest, PermissionTier,
-    ProgressReportRequest, ResultReportRequest, RunRecord, TaskBundleImportRequest,
+    ClaimTaskRequest, FinishReportRequest, FinishTaskRequest, PairWorkerRequest, PendingTaskUpdate,
+    PermissionTier, ProgressReportRequest, ResultReportRequest, RunRecord, TaskBundleImportRequest,
     TaskCancelledPayload, TaskDefinition, TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus,
-    TaskTreeDirection, UpdateTaskRequest, Usage, WorkerId, WorkerInventory,
+    TaskTreeDirection, Usage, WorkerId, WorkerInventory,
 };
 use myrlet_store::{HubStore, StoreError};
 
@@ -50,7 +50,7 @@ fn finish_request() -> FinishTaskRequest {
     serde_json::from_value(serde_json::json!({})).unwrap()
 }
 
-fn update_request(dependencies: Vec<TaskId>) -> UpdateTaskRequest {
+fn update_request(dependencies: Vec<TaskId>) -> PendingTaskUpdate {
     serde_json::from_value(serde_json::json!({ "dependencies": dependencies })).unwrap()
 }
 
@@ -518,7 +518,7 @@ async fn an_unclaimed_task_accepts_edits_to_any_mutable_field() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let root = submit(&store, "root", definition("root")).await;
-    let request: UpdateTaskRequest = serde_json::from_value(serde_json::json!({
+    let request: PendingTaskUpdate = serde_json::from_value(serde_json::json!({
         "title": "renamed",
         "prompt": "a sharper prompt",
         "tags": ["urgent"],

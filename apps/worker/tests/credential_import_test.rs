@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use myrlet_protocol::paths::{write_private_file_atomic, MyrletHome};
+use myrlet_protocol::{write_private_file_atomic, MyrletHome};
 use myrlet_protocol::{InstanceLock, WorkerCredentials, WorkerId};
 use myrlet_worker_daemon::credentials::{load_credentials, save_credentials};
 

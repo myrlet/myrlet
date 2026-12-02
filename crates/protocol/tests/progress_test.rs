@@ -1,11 +1,11 @@
 //! Progress contract coverage: file validation, normalization, stable digest bytes,
 //! summary derivation, flat wire envelope, and the local `progress sync` command.
 
-use myrlet_protocol::progress::{
+use myrlet_protocol::{LocalCommand, ProgressStep, TaskId};
+use myrlet_protocol::{
     ProgressFileDocument, ProgressReportRequest, ProgressSummary, ProgressValidationError,
     StepStatus, MAX_PROGRESS_FILE_BYTES, MAX_PROGRESS_REPORT_BYTES,
 };
-use myrlet_protocol::{LocalCommand, ProgressStep};
 use sha2::{Digest, Sha256};
 
 fn sample() -> &'static str {
@@ -287,35 +287,13 @@ fn report_envelope_rejects_unknown_top_level_fields() {
     // The HTTP envelope stays wire-shape strict. Unknown members are tolerated only in the
     // Harness-owned file, never beside `observedAtMs`/`progress` on the wire.
     let cases = [
-        (
-            r#"{"observedAtMs":1,"progress":[],"epoch":7}"#,
-            "old epoch field",
-        ),
-        (
-            r#"{"epoch":7,"observedAtMs":1,"progress":[]}"#,
-            "leading epoch field",
-        ),
-        (
-            r#"{"observedAtMs":1,"progress":[],"text":"legacy"}"#,
-            "old text field",
-        ),
-        (
-            r#"{"observedAtMs":1,"text":"legacy"}"#,
-            "text instead of progress",
-        ),
-        (
-            r#"{"observedAtMs":1,"progress":[],"deliveryId":"d"}"#,
-            "delivery id",
-        ),
-        (
-            r#"{"observedAtMs":1,"progress":[],"detail":"t"}"#,
-            "step field hoisted onto the envelope",
-        ),
+        r#"{"observedAtMs":1,"progress":[],"unknownField":7}"#,
+        r#"{"unknownField":7,"observedAtMs":1,"progress":[]}"#,
     ];
-    for (raw, label) in cases {
+    for raw in cases {
         assert!(
             serde_json::from_str::<ProgressReportRequest>(raw).is_err(),
-            "{label} must be rejected on the HTTP envelope"
+            "unknown top-level fields must be rejected on the HTTP envelope"
         );
     }
 }
@@ -427,15 +405,14 @@ fn normalized_limit_counts_a_nullable_task_estimate() {
 
 #[test]
 fn local_progress_sync_command_is_task_scoped_and_snake_case() {
-    let command = myrlet_protocol::local::parse_request(
-        r#"{"operation":"progress_sync","taskId":"task_01"}"#,
-    )
-    .expect("progress sync request");
-    assert_eq!(command.task_id(), "task_01");
-    assert_eq!(command.kind(), "progress.sync");
+    let command =
+        myrlet_protocol::parse_request(r#"{"operation":"progress_sync","taskId":"task_01"}"#)
+            .expect("progress sync request");
+    assert_eq!(command.task_id(), &TaskId::new("task_01"));
+    assert_eq!(command.kind(), "progress_sync");
     assert_eq!(
         serde_json::to_value(LocalCommand::ProgressSync {
-            task_id: "task_01".into()
+            task_id: TaskId::new("task_01")
         })
         .unwrap(),
         serde_json::json!({ "operation": "progress_sync", "taskId": "task_01" })

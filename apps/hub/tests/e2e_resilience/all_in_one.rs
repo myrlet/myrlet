@@ -613,7 +613,7 @@ async fn a_separately_enrolled_worker_connects_but_stays_pending() {
         "hub: '{}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - {{kind: process, path: /bin/sh, args: ['-c', 'true']}}\n",
         entry.hub_url
     );
-    myrlet_protocol::paths::write_private_file_atomic(
+    myrlet_protocol::write_private_file_atomic(
         &other_home.join("worker/worker.yaml"),
         worker_yaml.as_bytes(),
     )

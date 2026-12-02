@@ -2,8 +2,8 @@
 
 use std::fs;
 
-use myrlet_protocol::lock::LockError;
-use myrlet_protocol::paths::ensure_private_dir;
+use myrlet_protocol::ensure_private_dir;
+use myrlet_protocol::LockError;
 use myrlet_protocol::{InstanceLock, MyrletHome};
 
 #[cfg(unix)]

@@ -3,7 +3,7 @@
 
 use std::io::Write;
 
-use myrlet_protocol::LocalCommand;
+use myrlet_protocol::{LocalCommand, TaskId};
 
 use super::{render, Env};
 use crate::args::Command;
@@ -45,9 +45,8 @@ pub(super) fn run_local<W: Write>(
 }
 
 fn to_local(command: Command) -> LocalCommand {
-    let task_id = local_only(&command)
-        .expect("only local commands reach the control socket")
-        .to_string();
+    let task_id =
+        TaskId::new(local_only(&command).expect("only local commands reach the control socket"));
     match command {
         Command::ContextShow { .. } => LocalCommand::ContextShow { task_id },
         Command::ProgressSync { .. } => LocalCommand::ProgressSync { task_id },

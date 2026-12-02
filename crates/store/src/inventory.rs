@@ -236,7 +236,6 @@ pub fn worker_detail_view(
     let worker = into_snapshot(conn, row.clone(), online_map)?;
     Ok(WorkerDetailView {
         worker,
-        permission_tier: admin.then_some(row.permission_tier),
         created_at_ms: admin.then_some(row.created_at_ms),
         rotated_at_ms: if admin { row.rotated_at_ms } else { None },
         claimable_task_ids,

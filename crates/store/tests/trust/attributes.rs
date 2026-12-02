@@ -53,7 +53,7 @@ async fn name_and_roles_are_stored_and_exposed_on_the_owner_and_admin_views() {
         .await
         .unwrap();
     assert_eq!(admin.worker.name.as_deref(), Some("builder"));
-    assert_eq!(admin.permission_tier, Some(PermissionTier::Worker));
+    assert_eq!(admin.worker.permission_tier, PermissionTier::Worker);
     assert_eq!(admin.created_at_ms, Some(T0));
 
     let owner = store
@@ -61,10 +61,7 @@ async fn name_and_roles_are_stored_and_exposed_on_the_owner_and_admin_views() {
         .await
         .unwrap();
     assert_eq!(owner.worker.name.as_deref(), Some("builder"));
-    assert!(
-        owner.permission_tier.is_none(),
-        "the Owner view hides administration-only fields"
-    );
+    assert_eq!(owner.worker.permission_tier, PermissionTier::Worker);
     assert!(owner.created_at_ms.is_none());
     assert!(owner.claimable_task_ids.is_empty());
 }

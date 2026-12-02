@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use myrlet_protocol::inventory::ExecutorKind;
+use myrlet_protocol::ExecutorKind;
 use myrlet_protocol::TaskDefinition;
 use myrlet_worker::{build_startup_prompt, SubmitRequest};
 use serde_json::{json, Value};
@@ -486,7 +486,6 @@ fn worker_value() -> Value {
 fn worker_detail_value() -> Value {
     json!({
         "worker": worker_value(),
-        "permissionTier": "worker",
         "createdAtMs": 5,
         "rotatedAtMs": 6,
         "claimableTaskIds": ["task_02"],
@@ -680,7 +679,6 @@ async fn submit_show_and_update() {
     assert_eq!(update.method, "POST");
     assert_eq!(update.path, "/v1/tasks/task_01");
     assert_eq!(update.body["dependencies"], json!(["task_a"]));
-    assert!(update.body.get("expectedTaskVersion").is_none());
 
     // Every `--expected-version` flag is gone.
     let (code, _, err) = ok_err(
@@ -988,7 +986,6 @@ async fn cancel_finish_and_take_write_without_a_version_fetch() {
     let requests = hub.all();
     assert_eq!(requests.len(), 1, "cancel no longer pre-reads the Task");
     assert_eq!(requests[0].path, "/v1/tasks/task_01/cancel");
-    assert!(requests[0].body.get("expectedTaskVersion").is_none());
     assert_eq!(requests[0].body["reason"], "no longer needed");
     assert!(
         requests[0]
@@ -1173,7 +1170,6 @@ async fn list_import_workers_show_and_events_watch() {
     assert_eq!(patch.method, "PATCH");
     assert_eq!(patch.path, "/v1/settings/security-trust");
     assert_eq!(patch.body["requireWorkerApproval"], false);
-    assert!(patch.body.get("requireConfigurationApply").is_none());
 
     let (code, _, err) = run(&["policy", "set"], Some(url.as_str()), Some("admin-token")).await;
     assert_eq!(code, ExitCode::from(2u8));
@@ -1404,7 +1400,7 @@ async fn context_show_reads_the_claim_snapshot_from_the_worker_socket() {
         stream
             .write_all(
                 json!({
-                    "operation": "context.show",
+                    "operation": "context_show",
                     "taskId": "task_01",
                     "localReceipt": true,
                     "hubConfirmed": null,
@@ -1543,7 +1539,7 @@ async fn progress_sync_uses_only_the_local_control_socket() {
     let (server, _socket) = serve_one_local_request(
         &home,
         json!({
-            "operation": "progress.sync",
+            "operation": "progress_sync",
             "taskId": "task_01",
             "localReceipt": true,
             "hubConfirmed": true,
@@ -1568,7 +1564,7 @@ async fn progress_sync_uses_only_the_local_control_socket() {
     assert_eq!(request.as_object().map(serde_json::Map::len), Some(2));
 
     let reply: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(reply["operation"], "progress.sync");
+    assert_eq!(reply["operation"], "progress_sync");
     assert_eq!(reply["localReceipt"], true);
     assert_eq!(reply["hubConfirmed"], true);
 
@@ -1577,7 +1573,7 @@ async fn progress_sync_uses_only_the_local_control_socket() {
     let (server, _socket) = serve_one_local_request(
         &home,
         json!({
-            "operation": "progress.sync",
+            "operation": "progress_sync",
             "taskId": "task_01",
             "localReceipt": true,
             "hubConfirmed": false,
@@ -1593,7 +1589,7 @@ async fn progress_sync_uses_only_the_local_control_socket() {
     .await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     server.join().unwrap();
-    assert!(out.contains("Operation: progress.sync"), "{out}");
+    assert!(out.contains("Operation: progress_sync"), "{out}");
     assert!(out.contains("HubConfirmed: false"), "{out}");
     assert!(
         out.contains("Outcome: valid report; delivery pending"),

@@ -3,7 +3,7 @@
 use rusqlite::{params, Connection, Transaction};
 
 use myrlet_protocol::{
-    SubmitTaskResponse, TaskDefinition, TaskId, TaskRecord, TaskStatus, UpdateTaskRequest,
+    PendingTaskUpdate, SubmitTaskResponse, TaskDefinition, TaskId, TaskRecord, TaskStatus,
     WorkerId, MAX_TREE_DEPTH,
 };
 
@@ -55,7 +55,9 @@ pub fn create_task(
             require_authority(&tx, parent_id, owner_worker_id)?;
             let parent = load_task(&tx, parent_id)?;
             if parent.depth >= MAX_TREE_DEPTH {
-                return Err(StoreError::invalid("task tree cannot exceed 5 levels"));
+                return Err(StoreError::invalid(format!(
+                    "task tree cannot exceed {MAX_TREE_DEPTH} levels"
+                )));
             }
             (parent.root_task_id, parent.depth + 1)
         }
@@ -128,7 +130,7 @@ pub fn update_task(
     conn: &mut Connection,
     idempotency_key: &str,
     task_id: &TaskId,
-    request: &UpdateTaskRequest,
+    request: &PendingTaskUpdate,
     caller: Option<&WorkerId>,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
@@ -195,8 +197,8 @@ pub fn update_task(
     Ok((record, events, false))
 }
 
-fn apply_pending_update(def: &mut TaskDefinition, request: &UpdateTaskRequest) {
-    let update = request.update.clone();
+fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {
+    let update = update.clone();
     if let Some(value) = update.dependencies {
         def.dependencies = value;
     }

@@ -29,8 +29,7 @@ async fn a_new_pairing_defaults_to_the_worker_tier() {
     let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
     assert_eq!(detail.0, 200, "{}", detail.1);
     assert_eq!(detail.1["worker"]["permissionTier"], "worker");
-    // The Admin view carries the stored tier; the Owner view does not.
-    assert_eq!(detail.1["permissionTier"], "worker");
+    assert!(detail.1.get("permissionTier").is_none());
 }
 
 #[tokio::test]

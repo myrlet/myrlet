@@ -9,9 +9,9 @@ mod support;
 
 use std::time::Duration;
 
-use myrlet_protocol::activity::{ActivityItem, ActivityKind, RunRecord};
-use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_protocol::TaskId;
+use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::{ActivityItem, ActivityKind, RunRecord};
 use myrlet_worker::{ActivityCheckpoint, LocalTaskRecord, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
@@ -69,7 +69,7 @@ fn seed_finished_claude_task(
     let mut record = LocalTaskRecord::new(
         TaskId::new(task_id),
         myrlet_protocol::SlotId::new("slot-1"),
-        myrlet_protocol::inventory::ExecutorKind::Claude,
+        myrlet_protocol::ExecutorKind::Claude,
         dir,
     );
     record.startup_prompt = startup_prompt.to_owned();

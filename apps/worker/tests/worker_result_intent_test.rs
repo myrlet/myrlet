@@ -9,7 +9,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_protocol::{result_sha256, SlotId, TaskId};
 use myrlet_worker::{LocalTaskRecord, PendingResult, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
@@ -55,7 +55,7 @@ fn seed_task(
     let mut record = LocalTaskRecord::new(
         TaskId::new(task_id),
         SlotId::new("slot-1"),
-        myrlet_protocol::inventory::ExecutorKind::Process,
+        myrlet_protocol::ExecutorKind::Process,
         dir,
     );
     record.result_pending = pending;
@@ -338,7 +338,7 @@ async fn result_sync_names_an_exhausted_observation_stamp() {
         let reply = myrlet_protocol::send(
             &socket,
             &myrlet_protocol::LocalCommand::ResultSync {
-                task_id: "task_exhausted".into(),
+                task_id: TaskId::new("task_exhausted"),
             },
         )
         .expect("control socket reachable");

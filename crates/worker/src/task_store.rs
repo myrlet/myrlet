@@ -13,15 +13,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock};
 
-use myrlet_protocol::id::{ExecutionRef, SlotId, TaskId};
-use myrlet_protocol::inventory::ExecutorKind;
-use myrlet_protocol::paths::{
+use myrlet_protocol::CancelState;
+use myrlet_protocol::ClaimPromptContext;
+use myrlet_protocol::ExecutorKind;
+use myrlet_protocol::{
     ensure_private_dir, verify_private_dir, verify_private_file, write_private_file_atomic,
     PathError,
 };
-use myrlet_protocol::progress::{ProgressFileDocument, ProgressReportRequest};
-use myrlet_protocol::task::CancelState;
-use myrlet_protocol::ClaimPromptContext;
+use myrlet_protocol::{ExecutionRef, SlotId, TaskId};
+use myrlet_protocol::{ProgressFileDocument, ProgressReportRequest};
 use serde::{Deserialize, Serialize};
 
 /// Name of the Worker-private record inside each Task directory.

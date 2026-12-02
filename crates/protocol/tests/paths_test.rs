@@ -1,6 +1,6 @@
 //! Fail-closed coverage for `MYRLET_HOME` resolution and managed-path checks.
 
-use myrlet_protocol::paths::{
+use myrlet_protocol::{
     ensure_private_dir, verify_private_file, verify_sqlite_sidecars, write_private_file_atomic,
 };
 use myrlet_protocol::{MyrletHome, PathError, TaskId};
@@ -209,6 +209,35 @@ fn creates_private_dir_and_writes_atomic_0600_files() {
         verify_sqlite_sidecars(&db),
         Err(PathError::PermissiveMode { .. })
     ));
+}
+
+#[test]
+#[cfg(unix)]
+fn operator_root_may_be_shared_or_sticky_but_children_stay_private() {
+    let dir = tempdir();
+    let root = dir.path().join("shared-root");
+    fs::create_dir(&root).expect("create root");
+    set_mode(&root, 0o1777);
+
+    let home = MyrletHome::resolve(Some(&root)).expect("a shared/sticky operator root is allowed");
+    assert_eq!(mode_of(&root), 0o777, "the root mode is never rewritten");
+    assert_ne!(
+        fs::symlink_metadata(&root)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o1000,
+        0,
+        "the sticky bit remains set"
+    );
+
+    ensure_private_dir(&home.worker_dir()).expect("managed child is created privately");
+    assert_eq!(mode_of(&home.worker_dir()), 0o700);
+    assert_eq!(
+        mode_of(&root),
+        0o777,
+        "managed children never widen the root"
+    );
 }
 
 #[test]

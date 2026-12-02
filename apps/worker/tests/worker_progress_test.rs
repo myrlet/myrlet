@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_protocol::{LocalCommand, LocalReply, TaskId};
 use myrlet_worker::LocalTaskRecord;
 use myrlet_worker_daemon::runtime::WorkerRuntime;
@@ -50,7 +50,7 @@ fn sync(home: &MyrletHome, task_id: &str) -> LocalReply {
     myrlet_protocol::send(
         &home.worker_control_socket(),
         &LocalCommand::ProgressSync {
-            task_id: task_id.to_owned(),
+            task_id: TaskId::new(task_id),
         },
     )
     .expect("control socket reachable")
@@ -64,7 +64,7 @@ fn seed_task(home: &MyrletHome, task_id: &str) {
     let record = LocalTaskRecord::new(
         TaskId::new(task_id),
         myrlet_protocol::SlotId::new("slot-1"),
-        myrlet_protocol::inventory::ExecutorKind::Process,
+        myrlet_protocol::ExecutorKind::Process,
         dir,
     );
     // A registered, still-running Task: the Slot is occupied and no Finish was posted.
@@ -563,10 +563,9 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
     );
 
     // Simulate the previous process: persist the pending intent with a fixed stamp/hash.
-    let document = myrlet_protocol::progress::ProgressFileDocument::parse_bounded(
-        &std::fs::read(&path).unwrap(),
-    )
-    .expect("valid");
+    let document =
+        myrlet_protocol::ProgressFileDocument::parse_bounded(&std::fs::read(&path).unwrap())
+            .expect("valid");
     let snapshot = myrlet_worker::ProgressSnapshot::of(&document).expect("digest");
     let intent = myrlet_worker::PendingProgress::new(4_000, &snapshot);
     myrlet_worker::TaskStore::open(home.worker_tasks_dir())

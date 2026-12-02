@@ -4,7 +4,7 @@
 //! tests use only the public tailer API and the same fixtures as before.
 
 use super::*;
-use myrlet_protocol::activity::ActivityUploadRequest;
+use myrlet_protocol::ActivityUploadRequest;
 use serde_json::json;
 
 fn append(path: &Path, value: &serde_json::Value) {

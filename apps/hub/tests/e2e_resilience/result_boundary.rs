@@ -63,11 +63,8 @@ async fn an_unreadable_result_file_never_clears_the_hub_copy() {
 
     enroll_and_pair(&client, &worker_bin, &home, &hub_url);
     let yaml = boundary_yaml(&hub_url, &script);
-    myrlet_protocol::paths::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        yaml.as_bytes(),
-    )
-    .expect("write worker.yaml");
+    myrlet_protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
+        .expect("write worker.yaml");
     run_worker(&worker_bin, &home, &["check-config"]);
     let cli_path = cli_bin.to_str().expect("cli path").to_owned();
     let mut worker_guard = spawn_daemon(

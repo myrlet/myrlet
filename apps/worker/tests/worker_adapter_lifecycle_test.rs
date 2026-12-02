@@ -8,8 +8,8 @@ mod support;
 
 use std::time::Duration;
 
-use myrlet_protocol::inventory::ExecutorKind;
-use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::ExecutorKind;
+use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_protocol::{SlotId, TaskId};
 use myrlet_worker::{LocalTaskRecord, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
@@ -415,8 +415,7 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
         .spawn()
         .expect("spawn a process that outlives recovery");
     let pgid = child.id();
-    let mut identity =
-        myrlet_worker::process_group::ProcessIdentity::capture(pgid).expect("capture identity");
+    let mut identity = myrlet_worker::ProcessIdentity::capture(pgid).expect("capture identity");
     identity.leader_start = "mismatched-start-time".to_owned();
     seed_record(&home, "task_probe", "slot-1", &identity.encode(), false).await;
 

@@ -14,25 +14,30 @@ pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse, as_json: bool) 
     if as_json {
         return to_json(out, read);
     }
-    match (&read.task, &read.summary) {
-        (Some(record), _) => task_record(out, record, false)?,
-        (None, Some(summary)) => related_summary(out, summary)?,
-        (None, None) => writeln!(out, "Task: (not visible)")?,
-    }
-    if !read.related.is_empty() {
-        writeln!(out, "RelatedTasks:")?;
-        for related in &read.related {
-            writeln!(
-                out,
-                "  {}  {}  {}",
-                related.id,
-                label(&related.status),
-                truncate(&sanitize_terminal(&related.title), 40)
-            )?;
+    match read {
+        TaskReadResponse::Full {
+            task,
+            related,
+            related_truncated,
+        } => {
+            task_record(out, task, false)?;
+            if !related.is_empty() {
+                writeln!(out, "RelatedTasks:")?;
+                for related in related {
+                    writeln!(
+                        out,
+                        "  {}  {}  {}",
+                        related.id,
+                        label(&related.status),
+                        truncate(&sanitize_terminal(&related.title), 40)
+                    )?;
+                }
+                if *related_truncated {
+                    writeln!(out, "  (more related Tasks exist than shown)")?;
+                }
+            }
         }
-        if read.related_truncated {
-            writeln!(out, "  (more related Tasks exist than shown)")?;
-        }
+        TaskReadResponse::Related { summary } => related_summary(out, summary)?,
     }
     Ok(())
 }

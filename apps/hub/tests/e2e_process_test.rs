@@ -317,7 +317,7 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         "pair wrote no credentials"
     );
     let sleep_script = write_script(directory.path(), "sleep.sh", "#!/bin/sh\nexec sleep 30\n");
-    myrlet_protocol::paths::write_private_file_atomic(
+    myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         worker_yaml(&hub_url, &sleep_script).as_bytes(),
     )
@@ -457,7 +457,7 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
         &home,
         &["pair", "--hub-url", &hub_url, "--code", code],
     );
-    myrlet_protocol::paths::write_private_file_atomic(
+    myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         done_yaml(&hub_url, &cli_bin, &home).as_bytes(),
     )

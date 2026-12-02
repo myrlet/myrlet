@@ -5,16 +5,16 @@
 //! only the native `reqwest`/Tokio transport; there is no browser transport and
 //! `wasm32-unknown-unknown` is not a supported target.
 
-pub mod capabilities;
-pub mod error;
-pub mod ops;
-pub mod sse;
+mod capabilities;
+mod error;
+mod ops;
+mod sse;
 #[cfg(feature = "native")]
-pub mod stream;
-pub mod transport;
+mod stream;
+mod transport;
 mod wire;
-pub mod workers;
-pub mod workspaces;
+mod workers;
+mod workspaces;
 
 pub use error::ClientError;
 pub use ops::{decode_direct, Client};

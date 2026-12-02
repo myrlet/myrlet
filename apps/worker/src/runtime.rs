@@ -39,8 +39,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
-use myrlet_protocol::inventory::{ExecutorKind, WorkerInventory};
-use myrlet_protocol::paths::{ensure_private_dir, MyrletHome, PathError};
+use myrlet_protocol::{ensure_private_dir, MyrletHome, PathError};
+use myrlet_protocol::{ExecutorKind, WorkerInventory};
 use myrlet_protocol::{InstanceLock, SlotId, WorkerId};
 use myrlet_worker::{ExecutorAdapter, HandlingEnded, StoreError, TaskStore};
 use tokio::sync::{mpsc, watch, Notify};
@@ -236,23 +236,16 @@ impl WorkerRuntime {
 
 /// Resolve when the process receives `SIGTERM` or `SIGINT`.
 pub async fn wait_for_shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        let (Ok(mut terminate), Ok(mut interrupt)) = (
-            signal(SignalKind::terminate()),
-            signal(SignalKind::interrupt()),
-        ) else {
-            return;
-        };
-        tokio::select! {
-            _ = terminate.recv() => {}
-            _ = interrupt.recv() => {}
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
+    use tokio::signal::unix::{signal, SignalKind};
+    let (Ok(mut terminate), Ok(mut interrupt)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        return;
+    };
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = interrupt.recv() => {}
     }
 }
 
@@ -311,21 +304,14 @@ impl RuntimeCore {
     /// Drain is a lighter step than shutdown: the Worker stays connected and finishes its
     /// in-flight Tasks, but takes no new ones. `SIGTERM` / `SIGINT` still ends the process.
     pub(super) async fn watch_drain_signal(self: Arc<Self>) {
-        #[cfg(unix)]
-        {
-            use tokio::signal::unix::{signal, SignalKind};
-            match signal(SignalKind::user_defined1()) {
-                Ok(mut drain) => {
-                    while drain.recv().await.is_some() {
-                        self.begin_drain();
-                    }
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::user_defined1()) {
+            Ok(mut drain) => {
+                while drain.recv().await.is_some() {
+                    self.begin_drain();
                 }
-                Err(error) => tracing::warn!(%error, "SIGUSR1 listener unavailable"),
             }
-        }
-        #[cfg(not(unix))]
-        {
-            std::future::pending::<()>().await;
+            Err(error) => tracing::warn!(%error, "SIGUSR1 listener unavailable"),
         }
     }
 

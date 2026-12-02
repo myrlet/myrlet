@@ -1,8 +1,8 @@
 //! Harness stdout parsers: Claude Code, Codex, and Pi JSONL normalize into one activity
 //! timeline plus run facts, and malformed input is skipped rather than fatal.
 
-use myrlet_worker::activity::{Activity, ActivityParser, RunFacts, ToolCall, ToolStatus, Usage};
 use myrlet_worker::HarnessKind;
+use myrlet_worker::{Activity, ActivityParser, RunFacts, ToolCall, ToolStatus, Usage};
 use serde_json::json;
 
 const CLAUDE: &str = include_str!("fixtures/activity/claude.jsonl");

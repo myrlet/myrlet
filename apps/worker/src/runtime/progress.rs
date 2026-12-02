@@ -1,24 +1,8 @@
-//! Progress reconciliation: the Harness writes one complete `progress.json`; the Worker
-//! validates and normalizes it, persists the observation stamp and digest **before** any
-//! send, and advances the confirmed digest only on acknowledgement.
+//! Progress reconciliation: validate and normalize the Harness's complete `progress.json`,
+//! persist the observation stamp and digest before sending, then advance only on acknowledgement.
 //!
-//! The rules are owned by [Worker protocol — Progress sync] and
-//! [Harness integration — Progress steps]:
-//!
-//! - a local `progress sync`, the fallback poll, a reconnect flush, and restart recovery all
-//!   enter this same per-Task serialized path;
-//! - an already confirmed snapshot with no outstanding write sends nothing and rewrites
-//!   nothing;
-//! - a newer valid snapshot always sends with a newer stamp, even when it matches an older
-//!   confirmed digest;
-//! - a missing or invalid file defers, preserving pending intent and the last accepted value;
-//! - an outstanding intent replays byte-identically under the same stamp, so a lost
-//!   acknowledgement can never move Progress backwards;
-//! - an estimate-only report and an explicit empty plan follow the same rules as any other
-//!   snapshot.
-//!
-//! The local store is disk-first: a stamp exists only once it is durable, so a failed write
-//! sends nothing and reports the failure honestly.
+//! Rules: [Worker protocol — Progress sync](../../../docs/architecture/worker-protocol.md#progress-sync) and
+//! [Harness integration — Progress steps](../../../docs/architecture/harness-integration.md#progress-steps).
 
 use std::sync::Arc;
 
@@ -214,8 +198,8 @@ fn next_progress_stamp(record: &LocalTaskRecord) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::id::SlotId;
-    use myrlet_protocol::inventory::ExecutorKind;
+    use myrlet_protocol::ExecutorKind;
+    use myrlet_protocol::SlotId;
     use std::path::PathBuf;
 
     fn record() -> LocalTaskRecord {
