@@ -154,7 +154,9 @@ impl<T: Transport> Client<T> {
     /// A global reader receives the full record; a `worker`-tier Worker may receive a
     /// one-hop related summary instead.
     pub async fn get_task(&self, id: &TaskId) -> Result<TaskReadResponse, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         decode_direct(&self.get(&format!("/v1/tasks/{id}")).await?)
     }
 
@@ -166,7 +168,9 @@ impl<T: Transport> Client<T> {
         max_depth: Option<u8>,
         limit: Option<usize>,
     ) -> Result<TaskTreeResponse, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         let direction = match direction {
             TaskTreeDirection::Ancestors => "ancestors",
             TaskTreeDirection::Descendants => "descendants",
@@ -183,7 +187,9 @@ impl<T: Transport> Client<T> {
 
     /// Read one Task's claimability diagnostics (`GET /v1/tasks/{id}/eligibility`).
     pub async fn get_task_eligibility(&self, id: &TaskId) -> Result<TaskEligibility, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         decode_direct(&self.get(&format!("/v1/tasks/{id}/eligibility")).await?)
     }
 
@@ -194,7 +200,9 @@ impl<T: Transport> Client<T> {
         id: &TaskId,
         req: &UpdateTaskRequest,
     ) -> Result<TaskRecord, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         let path = format!("/v1/tasks/{id}");
         let body = self
             .post(&path, Some(idempotency_key), encode_json(req)?)
@@ -209,7 +217,9 @@ impl<T: Transport> Client<T> {
         id: &TaskId,
         req: &CancelTaskRequest,
     ) -> Result<TaskRecord, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         let path = format!("/v1/tasks/{id}/cancel");
         let body = self
             .post(&path, Some(idempotency_key), encode_json(req)?)
@@ -224,7 +234,9 @@ impl<T: Transport> Client<T> {
         id: &TaskId,
         req: &FinishTaskRequest,
     ) -> Result<TaskRecord, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         let path = format!("/v1/tasks/{id}/finish");
         let body = self
             .post(&path, Some(idempotency_key), encode_json(req)?)
@@ -238,7 +250,9 @@ impl<T: Transport> Client<T> {
         idempotency_key: &str,
         id: &TaskId,
     ) -> Result<TaskRecord, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         let path = format!("/v1/tasks/{id}/owner");
         let body = self
             .post(
@@ -257,7 +271,9 @@ impl<T: Transport> Client<T> {
         after: Option<u64>,
         limit: Option<usize>,
     ) -> Result<ActivityPage, ClientError> {
-        ensure_path_segment(id.as_str())?;
+        if !id.is_valid_segment() {
+            return Err(invalid_segment());
+        }
         let mut path = format!("/v1/tasks/{id}/activity");
         let mut separator = '?';
         if let Some(after) = after {
@@ -334,18 +350,14 @@ pub fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, ClientError>
     serde_json::from_slice(body).map_err(|error| ClientError::Decode(error.to_string()))
 }
 
-/// Reject IDs that could escape their single URL path segment.
-pub(crate) fn ensure_path_segment(segment: &str) -> Result<(), ClientError> {
-    let safe = !segment.is_empty()
-        && segment != "."
-        && segment != ".."
-        && !segment.contains(['/', '\\', '?', '#']);
-    if !safe {
-        return Err(ClientError::InvalidUrl(format!(
-            "invalid path segment {segment:?}"
-        )));
-    }
-    Ok(())
+/// Reject an ID or capability name that is not one validated URL path segment.
+///
+/// Every ID and capability route interpolates its argument into the URL path, so each
+/// value is checked against the protocol rule for its kind before that happens.
+/// Percent-encoded dot segments (`%2e`, `%2e%2e`) fail every rule because `%` is never a
+/// legal ID or capability character. The message never echoes the rejected value.
+pub(crate) fn invalid_segment() -> ClientError {
+    ClientError::InvalidUrl("invalid path segment".to_string())
 }
 
 /// Canonical wire token for a Task status filter.

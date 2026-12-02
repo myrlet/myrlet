@@ -12,7 +12,8 @@ use axum::{Json, Router};
 use futures::StreamExt;
 use myrlet_client::{Client, ClientError};
 use myrlet_protocol::{
-    PermissionTier, TaskDefinition, TaskId, WorkerId, WorkerUpdateRequest, SNAPSHOT_SCHEMA_VERSION,
+    PermissionTier, TaskDefinition, TaskId, WorkerId, WorkerUpdateRequest, WorkspaceId,
+    SNAPSHOT_SCHEMA_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -271,11 +272,182 @@ fn invalid_base_urls_are_rejected() {
     ));
 }
 
+/// Rejection is shared by every ID route: the value must be one protocol path segment,
+/// so dot segments, the percent-encoded dot segments a URL parser would collapse,
+/// separators, query/fragment delimiters, non-ASCII, and over-long values never reach a
+/// request. The error message states the rule without echoing the rejected value.
 #[tokio::test]
-async fn path_traversal_ids_are_rejected_client_side() {
+async fn path_segments_that_could_escape_the_route_are_rejected_client_side() {
     let client = Client::new("http://127.0.0.1:1", "token").unwrap();
-    let bad = client.get_task(&TaskId::new("../workers")).await;
-    assert!(matches!(bad, Err(ClientError::InvalidUrl(_))));
+    let mut bad = [
+        "",
+        ".",
+        "..",
+        "%2e",
+        "%2e%2e",
+        "%2E%2E",
+        ".%2e",
+        "..%2fworkers",
+        "tasks/../workers",
+        "a/b",
+        "a\\b",
+        "a?x=1",
+        "a#fragment",
+        "a b",
+        "wkr_Ünicode",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    bad.push("a".repeat(129));
+
+    for raw in bad {
+        let rejected = || Err(ClientError::InvalidUrl("invalid path segment".to_string()));
+        assert_eq!(
+            client
+                .get_task(&TaskId::new(raw.as_str()))
+                .await
+                .map(|_| ()),
+            rejected(),
+            "Task ID {raw:?}"
+        );
+        assert_eq!(
+            client
+                .get_worker(&WorkerId::new(raw.as_str()))
+                .await
+                .map(|_| ()),
+            rejected(),
+            "Worker ID {raw:?}"
+        );
+        assert_eq!(
+            client
+                .get_workspace(&WorkspaceId::new(raw.as_str()))
+                .await
+                .map(|_| ()),
+            rejected(),
+            "Workspace ID {raw:?}"
+        );
+        assert_eq!(
+            client.remove_capability(raw.as_str()).await.map(|_| ()),
+            rejected(),
+            "capability name {raw:?}"
+        );
+    }
+}
+
+/// Valid IDs and capability names still reach the Hub unchanged, including Workspace IDs
+/// with the `+` and `:` characters their own identifier rule allows.
+#[tokio::test]
+async fn valid_ids_and_capability_names_still_reach_the_hub() {
+    let seen = SeenPaths::default();
+    let app = Router::new()
+        .route(
+            "/v1/tasks/:id",
+            get(
+                |State(seen): State<SeenPaths>, uri: axum::http::Uri| async move {
+                    seen.0
+                        .lock()
+                        .unwrap()
+                        .push(("GET".to_string(), uri.to_string(), None));
+                    Json(json!({ "task": task_record() }))
+                },
+            ),
+        )
+        .route(
+            "/v1/workers/:id",
+            get(
+                |State(seen): State<SeenPaths>, uri: axum::http::Uri| async move {
+                    seen.0
+                        .lock()
+                        .unwrap()
+                        .push(("GET".to_string(), uri.to_string(), None));
+                    Json(json!({ "worker": {
+                        "workerId": "wkr_000000000000",
+                        "online": true,
+                        "revoked": false,
+                        "approval": "approved",
+                        "permissionTier": "owner",
+                        "lastSeenAtMs": 1,
+                        "activeTasks": 0,
+                        "inventory": null,
+                        "name": null,
+                        "roles": []
+                    }}))
+                },
+            ),
+        )
+        .route(
+            "/v1/workspaces/:id",
+            get(
+                |State(seen): State<SeenPaths>, uri: axum::http::Uri| async move {
+                    seen.0
+                        .lock()
+                        .unwrap()
+                        .push(("GET".to_string(), uri.to_string(), None));
+                    Json(json!({
+                        "id": "build+ops:prod",
+                        "name": "Build ops",
+                        "prompt": null,
+                        "createdAtMs": 1,
+                        "updatedAtMs": 2
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/capabilities/:name",
+            axum::routing::delete(
+                |State(seen): State<SeenPaths>, uri: axum::http::Uri| async move {
+                    seen.0
+                        .lock()
+                        .unwrap()
+                        .push(("DELETE".to_string(), uri.to_string(), None));
+                    Json(json!({ "name": "docker-build", "removed": true }))
+                },
+            ),
+        )
+        .with_state(seen.clone());
+    let client = Client::new(spawn(app).await, "admin-token").unwrap();
+
+    let read = client.get_task(&TaskId::new("task_01-a.b")).await.unwrap();
+    assert_eq!(read.task.unwrap().id, TaskId::new("task_01"));
+    let worker = client
+        .get_worker(&WorkerId::new("wkr_000000000000"))
+        .await
+        .unwrap();
+    assert_eq!(worker.worker.worker_id, WorkerId::new("wkr_000000000000"));
+    let workspace = client
+        .get_workspace(&WorkspaceId::new("build+ops:prod"))
+        .await
+        .unwrap();
+    assert_eq!(workspace.id, WorkspaceId::new("build+ops:prod"));
+    let removed = client.remove_capability("docker-build").await.unwrap();
+    assert!(removed.removed);
+
+    let paths: Vec<(String, String)> = seen
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| (request.0.clone(), request.1.clone()))
+        .collect();
+    assert_eq!(
+        paths,
+        vec![
+            ("GET".to_string(), "/v1/tasks/task_01-a.b".to_string()),
+            (
+                "GET".to_string(),
+                "/v1/workers/wkr_000000000000".to_string()
+            ),
+            (
+                "GET".to_string(),
+                "/v1/workspaces/build+ops:prod".to_string()
+            ),
+            (
+                "DELETE".to_string(),
+                "/v1/capabilities/docker-build".to_string()
+            ),
+        ]
+    );
 }
 
 /// One recorded request: method, path, and an optional key or body payload.
