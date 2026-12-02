@@ -200,9 +200,10 @@ async fn a_progress_value_that_reverts_to_an_older_confirmed_one_is_reported() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_lost_progress_acknowledgement_replays_the_same_report() {
-    // The stub observes the first write but answers with a server error, so the Worker treats
-    // the outcome as unknown and keeps its durable intent for an identical replay.
+async fn a_lost_progress_acknowledgement_replays_the_same_report_without_reconnecting() {
+    // The stub observes the first write but answers with a retryable server error, so the
+    // Worker keeps its durable intent for an identical replay on a later poll. A retryable
+    // failure must not drop the live control socket.
     let mut hub = support::start_with_lost_progress_ack(1).await;
     let (_directory, home) = temp_home();
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
@@ -220,23 +221,33 @@ async fn a_lost_progress_acknowledgement_replays_the_same_report() {
             Err(_) => panic!("the fallback poll never relayed Progress"),
         }
     };
-    // An ambiguous write makes the Worker reconnect; answer each handshake, then the flush
-    // replays the same durable intent. The replay must be byte-identical to the first try.
-    let retry = wait_for_progress(&mut hub).await;
+    // The retryable 5xx leaves the session up; the same durable intent replays byte-identically
+    // under the same connection token on a later fallback poll.
+    let (retry, saw_reconnect) = wait_for_progress(&mut hub).await;
+    assert!(
+        !saw_reconnect,
+        "a retryable Progress failure must not reconnect the WSS session"
+    );
     match (&first, &retry) {
         (
             Report::Progress {
                 report: first_report,
                 task_id: first_id,
+                connection_id: first_connection,
                 ..
             },
             Report::Progress {
                 report: retry_report,
                 task_id: retry_id,
+                connection_id: retry_connection,
                 ..
             },
         ) => {
             assert_eq!(first_id, retry_id);
+            assert_eq!(
+                first_connection, retry_connection,
+                "the replay stays on the same live session token"
+            );
             assert_eq!(
                 first_report, retry_report,
                 "the replay is byte-identical to the first attempt"
@@ -248,14 +259,16 @@ async fn a_lost_progress_acknowledgement_replays_the_same_report() {
     support::stop_worker(worker, shutdown).await;
 }
 
-/// Wait for the next Progress report, answering any reconnect handshake the Worker performs
-/// after an ambiguous write.
-async fn wait_for_progress(hub: &mut support::StubHub) -> Report {
+/// Wait for the next Progress report. Returns whether a reconnect handshake was observed, so a
+/// test can assert that a retryable failure kept the session up.
+async fn wait_for_progress(hub: &mut support::StubHub) -> (Report, bool) {
     let deadline = Instant::now() + Duration::from_secs(12);
+    let mut saw_reconnect = false;
     while Instant::now() < deadline {
         if let Ok(frame) = tokio::time::timeout(Duration::from_millis(300), hub.next_frame()).await
         {
             if frame["kind"] == "worker.hello" {
+                saw_reconnect = true;
                 hub.send_frame(support::welcome_frame());
             }
         }
@@ -263,7 +276,7 @@ async fn wait_for_progress(hub: &mut support::StubHub) -> Report {
             tokio::time::timeout(Duration::from_millis(300), hub.next_report()).await
         {
             if matches!(&report, Report::Progress { .. }) {
-                return report;
+                return (report, saw_reconnect);
             }
         }
     }

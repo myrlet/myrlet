@@ -140,19 +140,18 @@ impl ActivityTracker {
         self.tailer.facts()
     }
 
-    /// The Task's one run record; only Harness Executors seed an Activity tracker.
-    pub(crate) fn run_record(
-        &self,
-        record: &LocalTaskRecord,
-        started_at_ms: Option<i64>,
-    ) -> RunRecord {
+    /// The Task's one run record, built only from the locally observed times persisted in
+    /// `task.json`: `startedAtMs` is the recorded spawn stamp and `endedAtMs` the moment the
+    /// Worker observed handling end — never the time an upload attempt happens to run, so a
+    /// retried or post-restart upload still reports the real run window.
+    pub(crate) fn run_record(&self, record: &LocalTaskRecord) -> RunRecord {
         let facts = self.facts();
         RunRecord {
             executor_kind: record.executor_kind,
             model: facts.model.clone(),
             session_id: facts.session_id.clone(),
-            started_at_ms,
-            ended_at_ms: record.finish_pending().then(crate::now_ms),
+            started_at_ms: record.started_at_ms,
+            ended_at_ms: record.ended_at_ms,
             usage: Some(facts.usage),
         }
     }
@@ -329,6 +328,32 @@ mod tests {
             std::path::PathBuf::from("/tmp/nonexistent-events.jsonl"),
             "startup prompt".to_owned(),
         )
+    }
+
+    #[test]
+    fn the_run_record_uses_the_observed_spawn_and_end_times_from_the_record() {
+        let mut record = LocalTaskRecord::new(
+            myrlet_protocol::TaskId::new("task_run"),
+            myrlet_protocol::SlotId::new("slot-1"),
+            myrlet_protocol::inventory::ExecutorKind::Claude,
+            std::path::PathBuf::from("/tmp/task_run"),
+        );
+        record.started_at_ms = Some(1_700_000_000_000);
+        record.ended_at_ms = Some(1_700_000_060_000);
+        record.mark_finish_pending();
+
+        let run = tracker().run_record(&record);
+
+        assert_eq!(
+            run.started_at_ms,
+            Some(1_700_000_000_000),
+            "the recorded spawn time is reported instead of an in-memory or upload-time value"
+        );
+        assert_eq!(
+            run.ended_at_ms,
+            Some(1_700_000_060_000),
+            "the observed end time is reported, not the upload attempt time"
+        );
     }
 
     #[test]

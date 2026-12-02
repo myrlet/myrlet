@@ -23,11 +23,10 @@
 use std::sync::Arc;
 
 use myrlet_protocol::TaskId;
-use myrlet_worker::{
-    read_local_progress, LocalProgress, LocalTaskRecord, PendingProgress, ProgressSnapshot,
-};
+use myrlet_worker::{read_local_progress, LocalProgress, PendingProgress};
 
 use super::blocking;
+use super::intent::{classify, next_stamp, PendingIntent};
 use super::RuntimeCore;
 use crate::reporting::ReportError;
 
@@ -80,7 +79,11 @@ impl RuntimeCore {
             LocalProgress::Invalid(error) => return ProgressOutcome::Invalid(error.to_string()),
         };
 
-        let pending = match pending_intent(&record, &snapshot) {
+        let pending = match classify(
+            record.progress_pending.clone(),
+            |pending| pending.sha256 == snapshot.sha256,
+            record.progress_acked_sha256.as_deref() == Some(snapshot.sha256.as_str()),
+        ) {
             // Replay the outstanding intent byte-identically to recover a lost ack.
             PendingIntent::Replay(pending) => pending,
             // Nothing to send: the Hub already holds this snapshot and no write is pending.
@@ -89,7 +92,10 @@ impl RuntimeCore {
             PendingIntent::New => {
                 // A stamp that cannot strictly advance would be treated as an idempotent
                 // duplicate by the Hub, silently dropping new content; refuse instead.
-                let Some(stamp) = next_progress_stamp(&record) else {
+                let Some(stamp) = next_stamp(
+                    record.last_progress_observed_ms,
+                    record.progress_pending.as_ref().map(|p| p.observed_at_ms),
+                ) else {
                     return ProgressOutcome::StampExhausted;
                 };
                 // Persist the intent before sending. A failed write leaves the record (and its
@@ -153,9 +159,10 @@ impl RuntimeCore {
                 }
             }
             Err(error) => {
-                // Keep the intent and stamp for an identical replay. A stale token or an
-                // ambiguous failure also drops the live connection so the next flush retries.
-                if matches!(error, ReportError::StaleWrite(_)) || error.is_retryable() {
+                // Keep the intent and stamp for an identical replay on a later poll. Only a
+                // superseded token tears the session down; a retryable transport/5xx/429
+                // failure leaves the live socket and the durable intent in place.
+                if matches!(error, ReportError::StaleWrite(_)) {
                     self.stale_write(&connection_id);
                 }
                 tracing::debug!(task = %task_id, %error, "progress deferred; pending intent kept");
@@ -169,51 +176,12 @@ impl RuntimeCore {
     }
 }
 
-/// What the current snapshot requires with respect to Progress reporting.
-enum PendingIntent {
-    /// A durable intent matches this snapshot: replay it under its persisted stamp.
-    Replay(PendingProgress),
-    /// The Hub already holds exactly this snapshot and nothing is pending.
-    Confirmed,
-    /// A newer snapshot (or a first one) needs a fresh intent and stamp.
-    New,
-}
-
-/// Classify the current snapshot against the record's durable Progress state.
-///
-/// A pending intent for different content means the Harness wrote a newer snapshot before
-/// the older one was acknowledged; it is superseded with a newer stamp.
-fn pending_intent(record: &LocalTaskRecord, snapshot: &ProgressSnapshot) -> PendingIntent {
-    match &record.progress_pending {
-        Some(pending) if pending.sha256 == snapshot.sha256 => {
-            PendingIntent::Replay(pending.clone())
-        }
-        None if record.progress_acked_sha256.as_deref() == Some(snapshot.sha256.as_str()) => {
-            PendingIntent::Confirmed
-        }
-        _ => PendingIntent::New,
-    }
-}
-
-/// A stamp strictly after everything already persisted for this Task.
-///
-/// `None` only when the persisted stamp is already `i64::MAX`: a clock regression still
-/// advances, but no representable value can move past the ceiling.
-fn next_progress_stamp(record: &LocalTaskRecord) -> Option<i64> {
-    let previous = record.last_progress_observed_ms.unwrap_or(0).max(
-        record
-            .progress_pending
-            .as_ref()
-            .map_or(0, |p| p.observed_at_ms),
-    );
-    Some(crate::now_ms().max(previous.checked_add(1)?))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use myrlet_protocol::id::SlotId;
     use myrlet_protocol::inventory::ExecutorKind;
+    use myrlet_worker::LocalTaskRecord;
     use std::path::PathBuf;
 
     fn record() -> LocalTaskRecord {
@@ -226,11 +194,17 @@ mod tests {
     }
 
     #[test]
-    fn a_backwards_clock_still_advances_the_stamp() {
+    fn the_progress_stamp_reads_both_persisted_high_water_fields() {
         let mut record = record();
         let future = crate::now_ms() + 60_000;
         record.last_progress_observed_ms = Some(future);
-        assert_eq!(next_progress_stamp(&record), Some(future + 1));
+        assert_eq!(
+            next_stamp(
+                record.last_progress_observed_ms,
+                record.progress_pending.as_ref().map(|p| p.observed_at_ms)
+            ),
+            Some(future + 1)
+        );
 
         // A pending intent is part of the high-water mark too.
         record.last_progress_observed_ms = None;
@@ -239,13 +213,23 @@ mod tests {
             sha256: "00".repeat(32),
             report: Default::default(),
         });
-        assert_eq!(next_progress_stamp(&record), Some(future + 1));
-    }
+        assert_eq!(
+            next_stamp(
+                record.last_progress_observed_ms,
+                record.progress_pending.as_ref().map(|p| p.observed_at_ms)
+            ),
+            Some(future + 1)
+        );
 
-    #[test]
-    fn the_stamp_ceiling_is_reported_instead_of_repeating_a_duplicate() {
-        let mut record = record();
+        // The ceiling is reported, never a repeated duplicate stamp.
+        record.progress_pending = None;
         record.last_progress_observed_ms = Some(i64::MAX);
-        assert_eq!(next_progress_stamp(&record), None);
+        assert_eq!(
+            next_stamp(
+                record.last_progress_observed_ms,
+                record.progress_pending.as_ref().map(|p| p.observed_at_ms)
+            ),
+            None
+        );
     }
 }

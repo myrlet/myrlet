@@ -1,6 +1,6 @@
 //! Recovery semantics: a lost claim acknowledgement is replayed without a second
-//! submission; a `409 StaleWrite` retries under the new connection token; and an ambiguous
-//! Result write is retried with a fresh monotonic stamp.
+//! submission; a `409 StaleWrite` retries under the new connection token; and a retryable
+//! ambiguous Result write replays its durable intent without dropping the live session.
 
 #![cfg(unix)]
 
@@ -184,7 +184,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_ambiguous_timed_out_result_write_retries_with_a_new_stamp() {
+async fn an_ambiguous_timed_out_result_write_replays_without_dropping_the_session() {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let gate = std::sync::Arc::new(tokio::sync::Notify::new());
@@ -219,19 +219,26 @@ async fn an_ambiguous_timed_out_result_write_retries_with_a_new_stamp() {
     let first_a = hub.next_report().await;
     assert!(matches!(&first_a, Report::Result { text: Some(t), .. } if t == "A"));
 
-    // Release a 504 without touching WSS: the Worker must reconnect and retry.
+    // Release a 504 without touching WSS. A 504 is retryable, so the control socket stays up
+    // and the durable intent replays on the next Result poll under the same connection token.
     gate.notify_one();
-    reconnect_with_new_token(&mut hub, &format!("conn-{}", 1)).await;
 
     let retry = loop {
-        let report = hub.next_report().await;
-        if matches!(report, Report::Result { .. }) {
-            break report;
+        match tokio::time::timeout(Duration::from_secs(10), hub.next_report()).await {
+            Ok(report @ Report::Result { .. }) => break report,
+            Ok(_) => continue,
+            Err(_) => panic!("the timed-out Result intent was never replayed"),
         }
     };
     assert!(
-        matches!(&retry, Report::Result { task_id, text: Some(text), .. } if task_id == "task_result" && text == "A"),
-        "the ambiguous write is retried with the current content: {retry:?}"
+        matches!(
+            &retry,
+            Report::Result { task_id, text: Some(text), connection_id, .. }
+                if task_id == "task_result"
+                    && text == "A"
+                    && connection_id.as_deref() == Some(support::CONNECTION_ID)
+        ),
+        "the ambiguous write is retried on the live session: {retry:?}"
     );
 
     support::stop_worker(worker, shutdown).await;

@@ -88,21 +88,20 @@ impl RuntimeCore {
         }
     }
 
-    /// Handling ended: a recorded cancel is confirmed, else a Finish is pending.
+    /// Handling ended: record the same observed-gone state the live Slot probe uses, then
+    /// wake the exit handler so the ordinary Finish path converges it.
     async fn observed_gone(&self, record: &LocalTaskRecord) {
-        if record.cancel.is_some() {
-            if let Err(error) =
-                blocking::update_record(Arc::clone(&self.store), record.task_id.clone(), |record| {
-                    if let Some(cancel) = &mut record.cancel {
-                        cancel.state = CancelState::Confirmed;
-                        cancel.reason = None;
-                    }
-                })
-                .await
-            {
-                tracing::warn!(task = %record.task_id, %error, "confirmed cancel was not saved");
-            }
-        } else {
+        let settled = blocking::update_record(
+            Arc::clone(&self.store),
+            record.task_id.clone(),
+            settle_observed_gone,
+        )
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(task = %record.task_id, %error, "observed-gone state was not saved");
+            None
+        });
+        if settled.is_some() {
             self.mark_ended(&record.task_id).await;
         }
     }
@@ -132,7 +131,7 @@ impl RuntimeCore {
     /// Record local end of handling and wake the exit handler.
     pub(super) async fn mark_ended(&self, task_id: &myrlet_protocol::TaskId) {
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
-            record.mark_finish_pending()
+            record.mark_finish_pending_at(crate::now_ms())
         })
         .await
         {
@@ -167,6 +166,21 @@ impl RuntimeCore {
     }
 }
 
+/// The one "the original process group is gone" record transition, shared by restart
+/// recovery and the live Slot probe: the Slot may be reused, handling ended, and a recorded
+/// cancel is confirmed without losing its reason.
+pub(super) fn settle_observed_gone(record: &mut LocalTaskRecord) {
+    record.group_observed_gone = true;
+    // Handling has ended whether or not anyone asked for it: an operator may have killed the
+    // group by hand and no exit handler will ever report it for this process.
+    record.mark_finish_pending_at(crate::now_ms());
+    if let Some(cancel) = &mut record.cancel {
+        if cancel.state != CancelState::Confirmed {
+            cancel.state = CancelState::Confirmed;
+        }
+    }
+}
+
 /// Probe a recorded `executionRef` without ever signalling an unproven group.
 pub(super) fn probe(execution_ref: &str) -> Probe {
     match ProcessIdentity::parse(execution_ref) {
@@ -179,11 +193,59 @@ pub(super) fn probe(execution_ref: &str) -> Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use myrlet_worker::CancelReport;
+
+    fn record() -> LocalTaskRecord {
+        LocalTaskRecord::new(
+            myrlet_protocol::TaskId::new("task_cancelled"),
+            myrlet_protocol::SlotId::new("slot-1"),
+            myrlet_protocol::inventory::ExecutorKind::Process,
+            std::path::PathBuf::from("/tmp/task_cancelled"),
+        )
+    }
 
     #[test]
     fn opaque_and_malformed_refs_are_unprovable() {
         assert_eq!(probe("exec_1234"), Probe::Unprovable);
         assert_eq!(probe("pg:boot:0:start"), Probe::Unprovable);
         assert_eq!(probe(""), Probe::Unprovable);
+    }
+
+    /// Restart recovery and the live Slot probe share one transition, so a cancel keeps its
+    /// reason and the record ends up with the same pending flags on either path.
+    #[test]
+    fn the_shared_observed_gone_settlement_keeps_the_cancel_reason_and_pending_flags() {
+        let mut record = record();
+        record.cancel = Some(CancelReport {
+            state: CancelState::Uncertain,
+            reason: Some("operator request".to_owned()),
+            acked: false,
+        });
+
+        settle_observed_gone(&mut record);
+
+        assert!(record.group_observed_gone);
+        assert!(record.finish_pending());
+        assert!(
+            record.ended_at_ms.is_some(),
+            "the observed end time is stamped"
+        );
+        let cancel = record.cancel.expect("the cancel answer is kept");
+        assert_eq!(cancel.state, CancelState::Confirmed);
+        assert_eq!(
+            cancel.reason.as_deref(),
+            Some("operator request"),
+            "the recorded reason survives the observed-gone transition"
+        );
+        assert!(!cancel.acked, "confirmation is not an acknowledgement");
+    }
+
+    #[test]
+    fn observed_gone_without_a_cancel_still_pends_the_finish() {
+        let mut record = record();
+        settle_observed_gone(&mut record);
+        assert!(record.group_observed_gone);
+        assert!(record.finish_pending());
+        assert!(record.cancel.is_none());
     }
 }

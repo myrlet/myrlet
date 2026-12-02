@@ -243,13 +243,21 @@ impl RuntimeCore {
             startup_prompt: startup_prompt.clone(),
             ..request
         };
+        let started_at_ms = crate::now_ms();
         if let Err(error) = blocking::update_record(Arc::clone(&self.store), task.id.clone(), {
             let startup_prompt = startup_prompt.clone();
-            move |record| record.startup_prompt = startup_prompt
+            move |record| {
+                record.startup_prompt = startup_prompt;
+                record.started_at_ms = Some(started_at_ms);
+            }
         })
         .await
         {
-            tracing::warn!(task = %task.id, %error, "startup prompt was not saved");
+            tracing::warn!(
+                task = %task.id,
+                %error,
+                "startup prompt and observed start time were not saved"
+            );
         }
         if let Some(harness) = HarnessKind::for_kind(kind) {
             entry.seed_activity(ActivityTracker::new(
@@ -258,7 +266,7 @@ impl RuntimeCore {
                 startup_prompt,
             ));
         }
-        entry.set_started_at(crate::now_ms());
+        entry.set_started_at(started_at_ms);
         match adapter.submit(request, self.on_exit.clone()).await {
             Ok(execution_ref) => {
                 if let Err(error) = blocking::update_record(
@@ -304,7 +312,7 @@ impl RuntimeCore {
     async fn record_start_failure(&self, task_id: &TaskId, message: String) {
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
             record.submit_error = Some(message);
-            record.mark_finish_pending();
+            record.mark_finish_pending_at(crate::now_ms());
             record.group_observed_gone = true;
         })
         .await

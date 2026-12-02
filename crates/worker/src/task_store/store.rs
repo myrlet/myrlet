@@ -56,6 +56,20 @@ impl TaskStore {
         self.read().keys().cloned().collect()
     }
 
+    /// Task IDs that still owe a Hub report: every retained Task except a fully settled one.
+    ///
+    /// The poll loops use this so a settled record retained for the 24 h window is neither
+    /// cloned nor made to re-read `result.md`/`progress.json` on every tick. A settled record
+    /// by definition has an acknowledged Finish, no pending Progress/Result intent, and no
+    /// unacknowledged cancel, so nothing can still be owed for it.
+    pub fn unsettled_task_ids(&self) -> Vec<TaskId> {
+        self.read()
+            .values()
+            .filter(|record| !record.settled())
+            .map(|record| record.task_id.clone())
+            .collect()
+    }
+
     /// Number of retained Task records.
     pub fn len(&self) -> usize {
         self.read().len()

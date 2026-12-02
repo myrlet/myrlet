@@ -151,6 +151,12 @@ pub struct LocalTaskRecord {
     pub submit_error: Option<String>,
     /// When this Task's local handling reached its terminal report, for retention pruning.
     pub terminal_at_ms: Option<i64>,
+    /// When the Worker spawned the Harness, observed locally at submit time. Persisted so a
+    /// recovered Task still reports its real start instead of `startedAtMs: None`.
+    pub started_at_ms: Option<i64>,
+    /// When the Worker observed local handling end (exit, group gone, or start failure),
+    /// persisted so the run record's `endedAtMs` never reflects a later upload attempt.
+    pub ended_at_ms: Option<i64>,
 }
 
 impl LocalTaskRecord {
@@ -181,6 +187,8 @@ impl LocalTaskRecord {
             claim_prompt_context: None,
             submit_error: None,
             terminal_at_ms: None,
+            started_at_ms: None,
+            ended_at_ms: None,
         }
     }
 
@@ -219,6 +227,16 @@ impl LocalTaskRecord {
         if self.finish != Some(FinishState::Acked) {
             self.finish = Some(FinishState::Pending);
         }
+    }
+
+    /// Record end of handling together with the locally observed time, once.
+    ///
+    /// The timestamp is the moment the Worker saw the Harness end, not the moment a later
+    /// upload attempt happens to run, so a retried or post-restart Activity upload still
+    /// reports the observed run window.
+    pub fn mark_finish_pending_at(&mut self, ended_at_ms: i64) {
+        self.mark_finish_pending();
+        self.ended_at_ms.get_or_insert(ended_at_ms);
     }
 
     /// Record an accepted Finish.

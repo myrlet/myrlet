@@ -19,13 +19,15 @@
 //! Executor `path` / `args`) applies without reconnecting.
 //!
 //! `RuntimeCore` methods live beside their concern under `runtime/`: session, claims,
-//! reports, progress, results, recovery, maintenance, cancel, shutdown, local, config_watch.
+//! reports, progress, results, recovery, maintenance, cancel, shutdown, local, config_watch,
+//! and the shared pending-intent/stamp rules in `intent`.
 
 mod activity;
 mod blocking;
 mod cancel;
 mod claims;
 mod config_watch;
+mod intent;
 mod local;
 mod maintenance;
 mod progress;
