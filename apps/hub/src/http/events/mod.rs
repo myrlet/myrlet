@@ -18,9 +18,6 @@ use crate::config::{EVENT_RETENTION_WINDOW, SNAPSHOT_MAX_TASKS};
 use crate::error::ApiError;
 use crate::state::{now_ms, HubState};
 
-/// Committed rows read per catch-up; a valid cursor never leaves more than the retained
-/// window behind it, and the store fails closed beyond that window.
-const BACKFILL_LIMIT: usize = 10_000;
 /// Period of SSE keepalive comments.
 const KEEPALIVE_SECS: u64 = 15;
 /// Safety-net period: recheck a Worker stream's credential even without a trust event.
@@ -74,7 +71,7 @@ pub async fn events(
     let shutdown = state.shutdown_signal();
     let backfill = state
         .store
-        .list_events_after(cursor, BACKFILL_LIMIT, EVENT_RETENTION_WINDOW)
+        .list_events_after(cursor, EVENT_RETENTION_WINDOW, EVENT_RETENTION_WINDOW)
         .await?;
 
     let stream = event_stream(
@@ -131,12 +128,9 @@ fn event_stream(
         // Armed before replay: a long backfill must not defer the periodic recheck.
         let mut deadline = Instant::now() + interval;
         let mut tick = Box::pin(tokio::time::sleep_until(deadline));
-        // Committed rows read but not yet emitted. A live wakeup appends to the same queue,
-        // so replay and live share one ordered emission path.
-        let mut pending: std::collections::VecDeque<HubEventEnvelope> =
-            backfill.into_iter().collect();
+        let mut pending = backfill.into_iter();
         loop {
-            while let Some(event) = pending.pop_front() {
+            for event in pending.by_ref() {
                 if event.seq <= last_sent {
                     continue;
                 }
@@ -158,14 +152,13 @@ fn event_stream(
                 last_sent = event.seq;
                 yield event;
             }
-            let woke = tokio::select! {
+            tokio::select! {
                 // The Hub's shutdown drain must not wait for an open stream, so end it.
                 _ = shutdown.changed() => break,
                 changed = wakeup.changed() => {
                     if changed.is_err() {
                         break;
                     }
-                    true
                 }
                 () = &mut tick, if stream_auth.is_some() => {
                     deadline = Instant::now() + interval;
@@ -173,20 +166,17 @@ fn event_stream(
                     if !reauthorized(&state, stream_auth.as_ref()).await {
                         return;
                     }
-                    false
+                    continue;
                 }
-            };
-            if !woke {
-                continue;
             }
             // The wakeup is only a hint: read every committed row after `last_sent`, in
             // durable sequence order, so a newer notification reveals earlier rows too.
             match state
                 .store
-                .list_events_after(last_sent, BACKFILL_LIMIT, EVENT_RETENTION_WINDOW)
+                .list_events_after(last_sent, EVENT_RETENTION_WINDOW, EVENT_RETENTION_WINDOW)
                 .await
             {
-                Ok(events) => pending.extend(events),
+                Ok(events) => pending = events.into_iter(),
                 // Lost retention or a store failure: end the stream. Reconnecting lets the
                 // Hub answer `410 CursorExpired` so the client reloads the Snapshot.
                 Err(_) => break,
