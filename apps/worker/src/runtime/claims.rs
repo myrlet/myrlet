@@ -104,9 +104,13 @@ impl RuntimeCore {
             Ok(None) => {
                 self.session.take_pending();
             }
-            Err(error) if error.is_retryable() => {
+            Err(error)
+                if error.is_retryable()
+                    || matches!(error, crate::reporting::ReportError::Decode(_)) =>
+            {
                 // The outcome is unknown: keep the same Task, Slot, and pinned adapter so
-                // the session replays this claim after reconnecting.
+                // the session replays this claim after reconnecting. An undecodable success
+                // reply is also unknown — the Hub may have committed it.
                 self.session.mark_outcome_unknown();
                 return Err(error.into());
             }

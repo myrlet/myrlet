@@ -118,6 +118,8 @@ struct HubState {
     activity_attempts: Arc<AtomicUsize>,
     /// The digest the stub currently stores as the Task's Result.
     result_sha: Arc<std::sync::Mutex<Option<String>>>,
+    /// Answer a Result write with `200` and a body that is not a Result receipt.
+    malformed_result_reply: bool,
 }
 
 /// A running stub Hub with channels for observing and driving one Worker.
@@ -281,6 +283,15 @@ pub async fn start_with_refused_claim() -> StubHub {
     .await
 }
 
+/// Start a stub Hub that answers a Result write with an undecodable success body.
+pub async fn start_with_malformed_result_reply() -> StubHub {
+    launch(Options {
+        malformed_result_reply: true,
+        ..Options::default()
+    })
+    .await
+}
+
 /// Start a stub Hub that accepts claims and cancellations but fails every `/finish`.
 pub async fn start_with_failing_finish() -> StubHub {
     launch(Options {
@@ -374,6 +385,8 @@ struct Options {
     activity_fail_at: Option<(usize, StatusCode)>,
     /// A Result the stub already holds, so a replay is answered as a duplicate.
     initial_result: Option<String>,
+    /// Answer a Result write with `200` and a body that is not a Result receipt.
+    malformed_result_reply: bool,
 }
 
 async fn launch(options: Options) -> StubHub {
@@ -410,6 +423,7 @@ async fn launch(options: Options) -> StubHub {
                 .as_deref()
                 .map(myrlet_protocol::result_sha256),
         )),
+        malformed_result_reply: options.malformed_result_reply,
     };
     let router = Router::new()
         .route("/v1/workers/connect", get(ws_handler))
@@ -694,6 +708,9 @@ async fn result(
                 }
             }
         }
+    }
+    if state.malformed_result_reply {
+        return (StatusCode::OK, Json(json!("not a Result receipt")));
     }
     (
         StatusCode::OK,

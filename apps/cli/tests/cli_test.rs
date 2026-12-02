@@ -155,7 +155,8 @@ fn router(hub: Hub) -> Router {
                         "taskId": id,
                         "items": [
                             { "seq": 0, "kind": "prompt", "text": "do the thing" },
-                            { "seq": 1, "kind": "toolCall", "name": "Read", "status": "completed" }
+                            { "seq": 1, "kind": "toolCall", "name": "Read", "status": "completed" },
+                            { "seq": 2, "kind": "toolCall", "name": "Bash", "status": "completed", "isError": true }
                         ],
                         "nextSeq": query.get("after").map(|_| 2),
                         "truncated": query.contains_key("after"),
@@ -911,6 +912,14 @@ async fn activity_reads_the_task_scoped_timeline() {
     assert!(human.contains("Task: task_01"), "{human}");
     assert!(human.contains("[0] prompt do the thing"), "{human}");
     assert!(human.contains("[1] toolCall Read"), "{human}");
+    assert!(
+        human.contains("[1] toolCall Read status=completed error=unknown"),
+        "a missing isError must not render as false: {human}"
+    );
+    assert!(
+        human.contains("[2] toolCall Bash status=completed error=true"),
+        "a reported error must stay true: {human}"
+    );
     assert_eq!(hub.all().pop().unwrap().path, "/v1/tasks/task_01/activity");
 
     let (paged, _) = ok(

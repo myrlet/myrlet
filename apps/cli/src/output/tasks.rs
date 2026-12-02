@@ -325,7 +325,9 @@ fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
                 .status
                 .as_ref()
                 .map_or_else(|| "unknown".to_string(), label);
-            let error = item.is_error.unwrap_or(false);
+            let error = item
+                .is_error
+                .map_or_else(|| "unknown".to_string(), |is_error| is_error.to_string());
             writeln!(
                 out,
                 "  [{}] {} {} status={status} error={error}",

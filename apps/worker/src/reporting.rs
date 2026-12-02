@@ -75,7 +75,7 @@ impl HubReporter {
         if status.is_success() {
             return serde_json::from_slice(&bytes)
                 .map(Some)
-                .map_err(|error| ReportError::Transport(format!("invalid claim reply: {error}")));
+                .map_err(|error| ReportError::Decode(format!("invalid claim reply: {error}")));
         }
         if status.as_u16() == 409 {
             let error = serde_json::from_slice::<ErrorResponse>(&bytes).ok();
@@ -99,7 +99,7 @@ impl HubReporter {
             .post(connection_id, task_id, "progress", request)
             .await?;
         serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Transport(format!("invalid Progress receipt: {error}")))
+            .map_err(|error| ReportError::Decode(format!("invalid Progress receipt: {error}")))
     }
 
     /// Upload Activity items, the run record, and the optional Summary
@@ -114,7 +114,7 @@ impl HubReporter {
             .post(connection_id, task_id, "activity", request)
             .await?;
         serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Transport(format!("invalid Activity receipt: {error}")))
+            .map_err(|error| ReportError::Decode(format!("invalid Activity receipt: {error}")))
     }
 
     /// Report end of handling (`POST .../finish`). `Ok(None)` means an identical report
@@ -141,7 +141,7 @@ impl HubReporter {
             .post(connection_id, task_id, "finish", &FinishReportRequest {})
             .await?;
         let receipt: FinishReceipt = serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Transport(format!("invalid Finish receipt: {error}")))?;
+            .map_err(|error| ReportError::Decode(format!("invalid Finish receipt: {error}")))?;
         Ok(Some(receipt))
     }
 
@@ -155,7 +155,7 @@ impl HubReporter {
         request.validate()?;
         let body = self.post(connection_id, task_id, "result", request).await?;
         serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Transport(format!("invalid Result receipt: {error}")))
+            .map_err(|error| ReportError::Decode(format!("invalid Result receipt: {error}")))
     }
 
     /// Read the Hub's current Result copy for one owned Task without writing.
@@ -177,7 +177,7 @@ impl HubReporter {
             return Err(self.classify(task_id.as_str(), status.as_u16(), &bytes));
         }
         serde_json::from_slice(&bytes)
-            .map_err(|error| ReportError::Transport(format!("invalid result view: {error}")))
+            .map_err(|error| ReportError::Decode(format!("invalid result view: {error}")))
     }
 
     async fn post<B: Serialize>(
@@ -248,8 +248,13 @@ pub enum ReportError {
     /// The local Task record could not be saved, so nothing was sent. Not a Hub failure.
     #[error("local Task record could not be saved: {0}")]
     Local(String),
+    /// The request could not be sent or its response body could not be read.
     #[error("Hub request failed: {0}")]
     Transport(String),
+    /// The Hub answered successfully, but the reply body was not the expected shape.
+    /// Retrying the same request cannot fix a malformed body, and the connection is fine.
+    #[error("Hub reply could not be decoded: {0}")]
+    Decode(String),
     #[error("Hub responded with status {status}: {message}")]
     Response { status: u16, message: String },
     #[error(transparent)]
