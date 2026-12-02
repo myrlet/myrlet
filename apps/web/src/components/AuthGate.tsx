@@ -2,10 +2,12 @@
  * Sign-in surface for a same-origin (or explicit) Myrlet Hub.
  *
  * The Admin Bearer Token is held in component state for the lifetime of the
- * page only: it is never written to `localStorage`, URLs, or logs, and the card
- * says so explicitly. The Hub origin field gets a debounced, live
- * `probeHubHealth` reachability read so an operator can tell "wrong origin"
- * from "wrong token" before submitting.
+ * page and, so a reload does not ask for it again, in one origin-bound
+ * `sessionStorage` entry for at most two hours (`authTokenCache`). It is never
+ * written to `localStorage`, URLs, or logs, and the card says so explicitly.
+ * The Hub origin field gets a debounced, live `probeHubHealth` reachability
+ * read so an operator can tell "wrong origin" from "wrong token" before
+ * submitting.
  */
 
 import { useEffect, useState } from "react";
@@ -235,7 +237,10 @@ export function AuthGate(props: AuthGateProps) {
 
             <p className="auth-note" id="auth-token-note">
               <ShieldCheck size={13} aria-hidden="true" />
-              <span>Token is kept in browser memory only and cleared on page reload.</span>
+              <span>
+                Token is saved in this tab for up to two hours, tied to this Hub origin.
+                Disconnecting or a rejected token clears it.
+              </span>
             </p>
 
             {error ? (

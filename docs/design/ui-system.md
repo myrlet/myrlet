@@ -24,7 +24,7 @@ Explain `held` with the blocking dependency IDs and statuses, and `queued` with 
 - **Spacing scale**: `4px`, `8px`, `12px`, `16px`, `24px`. Compact desktop controls `28–32px`; dense rows `28–38px`.
 - **Typography**: System sans for UI, monospace only for IDs, shortcuts, and aligned numbers.
 - **Motion**: `120ms` / `180ms` for state changes; instant command palette; respect `prefers-reduced-motion`. No ambient animation.
-- **Storage**: only the non-sensitive appearance preference (`myrlet.theme`) and Board layout offsets (`myrlet.atlas.positions`) are persisted; **never** store bearer tokens in `localStorage`, URLs, or packaged assets (keep credentials in memory only).
+- **Storage**: only the non-sensitive appearance preference (`myrlet.theme`), Board layout offsets (`myrlet.atlas.positions`), and the origin-bound Admin session (`myrlet.authToken`: one token, two-hour expiry, cleared on disconnect or `401`) are persisted; **never** store bearer tokens in `localStorage`, URLs, or packaged assets.
 - **Controls**: no native `<select>` anywhere. Segmented controls (`.mode-switch`, `.theme-segment`), pills, and buttons carry every choice.
 
 ## 3. V1 Workspace Information Architecture
