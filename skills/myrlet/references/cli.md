@@ -13,7 +13,7 @@ Executable: `myrlet`.
 | `myrlet [--json] tasks activity <id> [--after <seq>] [--limit <n>]` | Worker, Owner, or Admin | The Task's ordered Activity timeline; the claiming Worker for its own Task, Owner/Admin for any Task |
 | `myrlet [--json] workers list` | Owner or Admin | Enrolled Workers, tier, approval, and scheduling inventory |
 | `myrlet [--json] workers show <id>` | Owner or Admin | One Worker, tier, approval, scheduling inventory (with derived `unknownCapabilities`), and claimable Task IDs |
-| `myrlet [--json] events watch [--cursor <seq>] [--limit <n>]` | Owner or Admin | NDJSON snapshots and SSE invalidation hints |
+| `myrlet [--json] events watch [--cursor <seq>] [--limit <n>]` | Owner or Admin | Long-running Snapshot and event lines plus the SSE event stream; `--json` emits NDJSON, the default is human-readable; reconnects on EOF and transient errors (see [Events Watch](#events-watch)) |
 | `myrlet [--json] tasks submit --idempotency-key <key> --title <t> --prompt <p>` | Owner or Admin | Submit inline; add `--parent-task-id`, `--workspace` (default `general`), `--depends-on`, `--capability` (names from the Hub capability list), `--input`/`--expected-output` (JSON values), `--ref` (repeatable), `--preferred-executor-kind` |
 | `myrlet [--json] tasks submit --file <def.json> --idempotency-key <key>` | Owner or Admin | Submit from a full `TaskDefinition` |
 | `myrlet [--json] tasks retry <id> [--idempotency-key <key>]` | Owner or Admin | Business retry: read `<id>`'s definition and submit a **new** Task with the same definition and `sourceTaskId` = `<id>`; never cancels or replaces the source |
@@ -45,6 +45,19 @@ Executable: `myrlet`.
 | `myrlet [--json] policy set [--auto-approve <bool>]` | Admin | Enable/disable automatic Worker approval |
 
 `--json` may appear before or after the subcommand. Diagnostics write to `stderr`; structured output writes to `stdout`.
+
+## Events Watch
+
+`myrlet events watch` is a long-running Owner or Admin command that follows the Hub event log. It prints one Snapshot line, then one line per event, and keeps streaming until `--limit` is reached or the process is stopped. The current end of the log is not an exit condition.
+
+- **Output.** `--json` prints one JSON object per line: `{"type":"snapshot","snapshot":…}` first, then `{"type":"event","event":…}`. Without `--json` the lines are `snapshot: <n> task(s), <n> worker(s), eventCursor <seq>` and `event <seq> <kind> at <createdAtMs>`. Snapshot lines are never events and never count toward `--limit`.
+- **Start and cursor.** The command always reads `GET /v1/snapshot` first and prints that Snapshot line. `--cursor <seq>` resumes after that sequence (sent as `Last-Event-ID`); without it, the initial Snapshot's `eventCursor` is the starting point. A failure to read a Snapshot is fatal (`exit 1`), even when the underlying error would be retryable on the event stream.
+- **Clean EOF.** A closed event stream is a normal reconnect, not an exit: the command reopens `GET /v1/events` with the last sequence it printed and continues, without printing another Snapshot line. The stream resumes after the last printed event, and the reopen waits for the current reconnect delay (below).
+- **Transient errors and backoff.** Transport failures (connect, DNS, TLS, or response-read failures) and HTTP `408`, `429`, `502`, `503`, and `504` are retried indefinitely from the last printed sequence. These retries print no diagnostic line. The delay starts at 500 ms and doubles — 500 ms, 1 s, 2 s, 4 s, 8 s, then 10 s — with a **10 s cap on the delay**, not on the number of attempts. A stream that delivered at least one event restarts the delay at 500 ms; a stream that closed without delivering keeps the current delay growing. There is no finite retry limit or give-up timer.
+- **Expired cursor.** HTTP `410 CursorExpired` is the only reconnect that re-anchors: the command re-reads the Snapshot, prints a new Snapshot line, resets the delay, and resumes after the new Snapshot's `eventCursor`. Events between the expired cursor and the new cursor are not emitted as event lines; the new Snapshot carries their resulting state. This is the only case that prints a second or later Snapshot line.
+- **Fatal errors.** Any other error exits immediately with code `1` and an `error: …` line on `stderr`: for example `401 Unauthorized`, `403` for an insufficient tier, other non-retryable HTTP statuses such as `500`, an undecodable Snapshot or SSE frame, an SSE frame over the buffer limit, an invalid Hub URL, or a write failure. These are never retried.
+- **Stopping.** There is no shutdown command and the CLI installs no signal handler. `Ctrl-C` (`SIGINT`) or `SIGTERM` terminates the process; a shell reports status `130` or `143`. The command writes each line to `stdout` and never calls `flush()` itself, so termination by signal is not a synchronized stop: no guarantee is made that a line written immediately before it has already reached the reader. `--limit <n>` is the clean stop: it exits `0` immediately after the n-th event of this invocation, counting replayed events and never Snapshot lines. `--limit 0` prints the initial Snapshot and exits `0` without opening the event stream. `--limit` is not a Hub query parameter, and reconnects neither reset the count nor cause an early exit.
+- **Exit codes.** `0` after `--limit` is satisfied; `1` for a fatal Hub, network, decode, or I/O error; `2` for CLI usage. Reaching the end of the log alone is not an exit.
 
 ## Credentials and Tiers
 
