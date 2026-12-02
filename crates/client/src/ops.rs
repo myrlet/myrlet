@@ -1,4 +1,4 @@
-//! Hub Task control-plane operations over any [`Transport`].
+//! Hub Task control-plane operations over the native [`Client`].
 
 use std::fmt;
 
@@ -6,36 +6,23 @@ use myrlet_protocol::{
     ActivityPage, CancelTaskRequest, FinishTaskRequest, GlobalSnapshot, HealthResponse,
     StatsResponse, TakeOwnershipRequest, TaskBundleImportRequest, TaskBundleImportResponse,
     TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
-    TaskRecord, TaskStatus, TaskTreeDirection, TaskTreeResponse, UpdateTaskRequest,
-    SNAPSHOT_SCHEMA_VERSION,
+    TaskRecord, TaskTreeDirection, TaskTreeResponse, UpdateTaskRequest, SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 
 use crate::error::ClientError;
-#[cfg(feature = "native")]
 use crate::stream::EventStream;
-#[cfg(feature = "native")]
-use crate::transport::NativeTransport;
-use crate::transport::Transport;
+use crate::transport;
 use crate::wire::encode_json;
 
 /// Authenticated Hub client. `Debug` never reveals the bearer credential.
-#[cfg(feature = "native")]
-pub struct Client<T = NativeTransport> {
+pub struct Client {
     pub(crate) base_url: String,
     pub(crate) bearer: String,
-    pub(crate) transport: T,
+    pub(crate) http: reqwest::Client,
 }
 
-/// Authenticated Hub client for transports supplied by the embedder.
-#[cfg(not(feature = "native"))]
-pub struct Client<T> {
-    pub(crate) base_url: String,
-    pub(crate) bearer: String,
-    pub(crate) transport: T,
-}
-
-impl<T> fmt::Debug for Client<T> {
+impl fmt::Debug for Client {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Client")
             .field("base_url", &self.base_url)
@@ -44,17 +31,16 @@ impl<T> fmt::Debug for Client<T> {
     }
 }
 
-impl<T: Transport> Client<T> {
-    /// Build a client over an existing transport, validating and normalizing the base URL.
-    pub fn with_transport(
+impl Client {
+    /// Build a native client with a fresh verifying `reqwest` transport.
+    pub fn new(
         base_url: impl Into<String>,
         bearer: impl Into<String>,
-        transport: T,
     ) -> Result<Self, ClientError> {
         Ok(Self {
             base_url: normalize_base_url(&base_url.into())?,
             bearer: bearer.into(),
-            transport,
+            http: transport::client()?,
         })
     }
 
@@ -84,37 +70,33 @@ impl<T: Transport> Client<T> {
     /// Readable with either credential. The path is built from the query so a filter value
     /// is carried verbatim; server-side authorization still decides what it may return.
     pub async fn list_tasks(&self, query: &TaskListQuery) -> Result<TaskListResponse, ClientError> {
-        let mut pairs: Vec<(&str, String)> = Vec::new();
-        if let Some(status) = query.status {
-            pairs.push(("status", status_token(status).to_owned()));
+        let mut url = url::Url::parse(&format!("{}/v1/tasks", self.base_url))
+            .map_err(|_| ClientError::InvalidUrl(self.base_url.clone()))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            if let Some(status) = query.status {
+                pairs.append_pair("status", status.as_str());
+            }
+            if let Some(parent) = &query.parent_task_id {
+                pairs.append_pair("parentTaskId", parent.as_str());
+            }
+            if let Some(workspace_id) = &query.workspace_id {
+                pairs.append_pair("workspaceId", workspace_id.as_str());
+            }
+            if let Some(worker) = &query.claimed_worker_id {
+                pairs.append_pair("claimedWorkerId", worker.as_str());
+            }
+            if let Some(worker) = &query.owner_worker_id {
+                pairs.append_pair("ownerWorkerId", worker.as_str());
+            }
+            if let Some(cursor) = &query.cursor {
+                pairs.append_pair("cursor", cursor);
+            }
+            if let Some(limit) = query.limit {
+                pairs.append_pair("limit", &limit.to_string());
+            }
         }
-        if let Some(parent) = &query.parent_task_id {
-            pairs.push(("parentTaskId", parent.as_str().to_owned()));
-        }
-        if let Some(workspace_id) = &query.workspace_id {
-            pairs.push(("workspaceId", workspace_id.as_str().to_owned()));
-        }
-        if let Some(worker) = &query.claimed_worker_id {
-            pairs.push(("claimedWorkerId", worker.as_str().to_owned()));
-        }
-        if let Some(worker) = &query.owner_worker_id {
-            pairs.push(("ownerWorkerId", worker.as_str().to_owned()));
-        }
-        if let Some(cursor) = &query.cursor {
-            pairs.push(("cursor", cursor.clone()));
-        }
-        if let Some(limit) = query.limit {
-            pairs.push(("limit", limit.to_string()));
-        }
-        let path = if pairs.is_empty() {
-            "/v1/tasks".to_string()
-        } else {
-            let encoded: Vec<String> = pairs
-                .iter()
-                .map(|(key, value)| format!("{key}={}", url_encode(value)))
-                .collect();
-            format!("/v1/tasks?{}", encoded.join("&"))
-        };
+        let path = url[url::Position::BeforePath..].to_owned();
         decode_direct(&self.get(&path).await?)
     }
 
@@ -130,7 +112,7 @@ impl<T: Transport> Client<T> {
         def: &TaskDefinition,
     ) -> Result<TaskRecord, ClientError> {
         let body = self
-            .post("/v1/tasks", Some(idempotency_key), encode_json(def)?)
+            .post("/v1/tasks", Some(idempotency_key), encode_json(def))
             .await?;
         let response: myrlet_protocol::SubmitTaskResponse = decode_direct(&body)?;
         Ok(response.task)
@@ -144,7 +126,7 @@ impl<T: Transport> Client<T> {
     ) -> Result<TaskBundleImportResponse, ClientError> {
         let path = "/v1/task-bundles/import";
         let body = self
-            .post(path, Some(idempotency_key), encode_json(req)?)
+            .post(path, Some(idempotency_key), encode_json(req))
             .await?;
         decode_direct(&body)
     }
@@ -171,10 +153,7 @@ impl<T: Transport> Client<T> {
         if !id.is_valid_segment() {
             return Err(invalid_segment());
         }
-        let direction = match direction {
-            TaskTreeDirection::Ancestors => "ancestors",
-            TaskTreeDirection::Descendants => "descendants",
-        };
+        let direction = direction.as_str();
         let mut path = format!("/v1/tasks/{id}/tree?direction={direction}");
         if let Some(depth) = max_depth {
             path.push_str(&format!("&maxDepth={depth}"));
@@ -205,7 +184,7 @@ impl<T: Transport> Client<T> {
         }
         let path = format!("/v1/tasks/{id}");
         let body = self
-            .post(&path, Some(idempotency_key), encode_json(req)?)
+            .post(&path, Some(idempotency_key), encode_json(req))
             .await?;
         decode_direct(&body)
     }
@@ -222,7 +201,7 @@ impl<T: Transport> Client<T> {
         }
         let path = format!("/v1/tasks/{id}/cancel");
         let body = self
-            .post(&path, Some(idempotency_key), encode_json(req)?)
+            .post(&path, Some(idempotency_key), encode_json(req))
             .await?;
         decode_direct(&body)
     }
@@ -239,7 +218,7 @@ impl<T: Transport> Client<T> {
         }
         let path = format!("/v1/tasks/{id}/finish");
         let body = self
-            .post(&path, Some(idempotency_key), encode_json(req)?)
+            .post(&path, Some(idempotency_key), encode_json(req))
             .await?;
         decode_direct(&body)
     }
@@ -258,7 +237,7 @@ impl<T: Transport> Client<T> {
             .post(
                 &path,
                 Some(idempotency_key),
-                encode_json(&TakeOwnershipRequest {})?,
+                encode_json(&TakeOwnershipRequest {}),
             )
             .await?;
         decode_direct(&body)
@@ -302,6 +281,13 @@ impl<T: Transport> Client<T> {
             .await
     }
 
+    /// Resumable SSE stream (`GET /v1/events`), resuming from `cursor` when given.
+    pub async fn open_events(&self, cursor: Option<u64>) -> Result<EventStream, ClientError> {
+        let url = format!("{}/v1/events", self.base_url);
+        let cursor = cursor.map(|seq| seq.to_string());
+        transport::open_sse(&self.http, &url, &self.bearer, cursor.as_deref()).await
+    }
+
     /// Send one request and map non-2xx responses onto typed [`ClientError`]s.
     pub(crate) async fn exchange(
         &self,
@@ -313,35 +299,12 @@ impl<T: Transport> Client<T> {
     ) -> Result<Vec<u8>, ClientError> {
         let url = format!("{}{path}", self.base_url);
         let bearer = authenticated.then_some(self.bearer.as_str());
-        let response = self
-            .transport
-            .send(method, &url, bearer, idempotency_key, body)
-            .await?;
-        if (200..300).contains(&response.status) {
-            return Ok(response.body);
+        let (status, body) =
+            transport::send(&self.http, method, &url, bearer, idempotency_key, body).await?;
+        if (200..300).contains(&status) {
+            return Ok(body);
         }
-        let status = response.status;
-        Err(ClientError::from_http_response(status, &response.body))
-    }
-}
-
-#[cfg(feature = "native")]
-impl Client<NativeTransport> {
-    /// Build a native client with a fresh verifying `reqwest` transport.
-    pub fn new(
-        base_url: impl Into<String>,
-        bearer: impl Into<String>,
-    ) -> Result<Self, ClientError> {
-        Self::with_transport(base_url, bearer, NativeTransport::new()?)
-    }
-
-    /// Resumable SSE stream (`GET /v1/events`), resuming from `cursor` when given.
-    pub async fn open_events(&self, cursor: Option<u64>) -> Result<EventStream, ClientError> {
-        let url = format!("{}/v1/events", self.base_url);
-        let cursor = cursor.map(|seq| seq.to_string());
-        self.transport
-            .open_sse(&url, &self.bearer, cursor.as_deref())
-            .await
+        Err(ClientError::from_http_response(status, &body))
     }
 }
 
@@ -358,31 +321,6 @@ pub fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, ClientError>
 /// legal ID or capability character. The message never echoes the rejected value.
 pub(crate) fn invalid_segment() -> ClientError {
     ClientError::InvalidUrl("invalid path segment".to_string())
-}
-
-/// Canonical wire token for a Task status filter.
-fn status_token(status: TaskStatus) -> &'static str {
-    match status {
-        TaskStatus::Held => "held",
-        TaskStatus::Queued => "queued",
-        TaskStatus::Dispatched => "dispatched",
-        TaskStatus::Finished => "finished",
-        TaskStatus::Cancelled => "cancelled",
-    }
-}
-
-/// Percent-encode one query value so filters and cursors survive the URL unchanged.
-fn url_encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char)
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
 }
 
 /// Require an absolute `http(s)` Hub URL with no query or fragment; trailing `/` is trimmed.

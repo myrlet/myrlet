@@ -22,7 +22,7 @@ pub use tasks::{
     bundle_import, task_activity, task_eligibility, task_list, task_read, task_record, task_tree,
 };
 
-pub(super) fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {
+pub(crate) fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {
     serde_json::to_writer(&mut *out, value).map_err(io::Error::other)?;
     writeln!(out)
 }
@@ -94,10 +94,7 @@ pub(super) fn progress_summary(summary: &ProgressSummary) -> String {
 }
 
 /// Print the result of one execution-local command.
-pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply, as_json: bool) -> io::Result<()> {
-    if as_json {
-        return to_json(out, reply);
-    }
+pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply) -> io::Result<()> {
     writeln!(out, "Operation: {}", reply.operation)?;
     writeln!(out, "Task: {}", reply.task_id)?;
     writeln!(out, "LocalReceipt: {}", reply.local_receipt)?;

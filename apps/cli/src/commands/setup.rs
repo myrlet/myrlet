@@ -3,55 +3,68 @@
 
 use std::io::Write;
 
-use myrlet_client::{Client, NativeTransport};
+use myrlet_client::Client;
 
 use super::watch::watch;
+use super::workspaces;
 use super::{render, runtime};
-use crate::args::Command;
+use crate::args::SetupCommand;
 use crate::output;
 use crate::CliError;
 
-type NativeClient = Client<NativeTransport>;
+type NativeClient = Client;
 
 pub(super) async fn execute<W: Write>(
     client: &NativeClient,
-    command: Command,
+    command: SetupCommand,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     match command {
-        Command::PolicyShow => {
-            let settings = client.security_trust().await.map_err(runtime)?;
-            render(output::policy(stdout, &settings, json))
+        SetupCommand::Workspaces(command) => {
+            workspaces::execute(client, command, json, stdout).await
         }
-        Command::PolicySet { auto_approve } => {
+        SetupCommand::PolicyShow => {
+            let settings = client.security_trust().await.map_err(runtime)?;
+            render(stdout, &settings, json, |out| {
+                output::policy(out, &settings)
+            })
+        }
+        SetupCommand::PolicySet { auto_approve } => {
             let request = myrlet_protocol::UpdateSecurityTrustRequest {
-                require_worker_approval: auto_approve.map(|enabled| !enabled),
+                require_worker_approval: Some(!auto_approve),
             };
             let stored = client
                 .update_security_trust(&request)
                 .await
                 .map_err(runtime)?;
-            render(output::policy(stdout, &stored, json))
+            render(stdout, &stored, json, |out| output::policy(out, &stored))
         }
-        Command::CapabilitiesList => {
+        SetupCommand::CapabilitiesList => {
             let list = client.list_capabilities().await.map_err(runtime)?;
-            render(output::capability_list(stdout, &list, json))
+            render(stdout, &list, json, |out| {
+                output::capability_list(out, &list)
+            })
         }
-        Command::Stats => {
+        SetupCommand::Stats => {
             let overview = client.stats().await.map_err(runtime)?;
-            render(output::stats(stdout, &overview, json))
+            render(stdout, &overview, json, |out| output::stats(out, &overview))
         }
-        Command::CapabilitiesAdd { name, description } => {
+        SetupCommand::CapabilitiesAdd { name, description } => {
             let request = myrlet_protocol::CreateCapabilityRequest { name, description };
             let response = client.create_capability(&request).await.map_err(runtime)?;
-            render(output::capability_added(stdout, &response, json))
+            render(stdout, &response, json, |out| {
+                output::capability_added(out, &response)
+            })
         }
-        Command::CapabilitiesRemove { name } => {
+        SetupCommand::CapabilitiesRemove { name } => {
             let response = client.remove_capability(&name).await.map_err(runtime)?;
-            render(output::capability_removed(stdout, &response, json))
+            render(stdout, &response, json, |out| {
+                output::capability_removed(out, &response)
+            })
         }
-        Command::EventsWatch { cursor, limit } => watch(client, cursor, limit, json, stdout).await,
-        _ => unreachable!("only setup commands reach the setup executor"),
+        SetupCommand::EventsWatch { cursor, limit } => {
+            watch(client, cursor, limit, json, stdout).await
+        }
     }
 }

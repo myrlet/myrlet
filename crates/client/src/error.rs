@@ -13,6 +13,8 @@ pub enum ClientError {
         status: u16,
         code: String,
         message: String,
+        /// The caller's tier when the Hub rejected a tier-gated request.
+        current_tier: Option<String>,
     },
     #[error("event cursor is older than the retained window; reload the snapshot")]
     CursorExpired,
@@ -45,15 +47,24 @@ impl ClientError {
             return Self::CursorExpired;
         }
         match serde_json::from_slice::<ErrorResponse>(body) {
-            Ok(error) => Self::Http {
-                status,
-                code: error.error,
-                message: error.message,
-            },
+            Ok(error) => {
+                let current_tier = error.current_tier;
+                let message = match &current_tier {
+                    Some(tier) => format!("{} (current tier: {tier})", error.message),
+                    None => error.message,
+                };
+                Self::Http {
+                    status,
+                    code: error.error,
+                    message,
+                    current_tier,
+                }
+            }
             Err(_) => Self::Http {
                 status,
                 code: status_code(status).to_string(),
                 message: format!("Hub returned HTTP {status}"),
+                current_tier: None,
             },
         }
     }
@@ -76,5 +87,29 @@ fn status_code(status: u16) -> &'static str {
         503 => "Unavailable",
         504 => "GatewayTimeout",
         _ => "HttpError",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tier_errors_keep_the_current_tier() {
+        let error = ClientError::from_http_response(
+            403,
+            br#"{"error":"Forbidden","message":"owner tier required","requiredTier":"owner","currentTier":"worker"}"#,
+        );
+        let ClientError::Http {
+            message,
+            current_tier,
+            ..
+        } = &error
+        else {
+            panic!("expected an HTTP error");
+        };
+        assert_eq!(current_tier.as_deref(), Some("worker"));
+        assert!(message.contains("owner tier required"), "{message}");
+        assert!(message.contains("current tier: worker"), "{message}");
     }
 }

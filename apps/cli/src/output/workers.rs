@@ -35,14 +35,7 @@ fn inventory_line(inventory: Option<&WorkerInventory>) -> String {
 }
 
 /// Print the Worker list.
-pub fn worker_list<W: Write>(
-    out: &mut W,
-    response: &WorkerListResponse,
-    as_json: bool,
-) -> io::Result<()> {
-    if as_json {
-        return to_json(out, response);
-    }
+pub fn worker_list<W: Write>(out: &mut W, response: &WorkerListResponse) -> io::Result<()> {
     writeln!(
         out,
         "WORKER | TIER | APPROVAL | ONLINE | ACTIVE | NAME | ROLES | UNKNOWN-CAPABILITIES"
@@ -65,14 +58,7 @@ pub fn worker_list<W: Write>(
 }
 
 /// Print one Worker's detail, including its reported inventory and claimable Tasks.
-pub fn worker_detail<W: Write>(
-    out: &mut W,
-    detail: &WorkerDetailView,
-    as_json: bool,
-) -> io::Result<()> {
-    if as_json {
-        return to_json(out, detail);
-    }
+pub fn worker_detail<W: Write>(out: &mut W, detail: &WorkerDetailView) -> io::Result<()> {
     let worker = &detail.worker;
     writeln!(out, "Worker: {}", worker.worker_id)?;
     writeln!(out, "Name: {}", optional(worker.name.as_ref()))?;
@@ -123,14 +109,7 @@ pub fn worker_detail<W: Write>(
 }
 
 /// Print the stored Worker attributes after `workers update`.
-pub fn worker_updated<W: Write>(
-    out: &mut W,
-    response: &WorkerUpdateResponse,
-    as_json: bool,
-) -> io::Result<()> {
-    if as_json {
-        return to_json(out, response);
-    }
+pub fn worker_updated<W: Write>(out: &mut W, response: &WorkerUpdateResponse) -> io::Result<()> {
     writeln!(out, "Worker: {}", response.worker_id)?;
     writeln!(out, "PermissionTier: {}", response.permission_tier.as_str())?;
     writeln!(out, "Name: {}", optional(response.name.as_ref()))?;
@@ -141,11 +120,7 @@ pub fn worker_updated<W: Write>(
 pub fn enrollment<W: Write>(
     out: &mut W,
     response: &myrlet_protocol::CreateEnrollmentCodeResponse,
-    as_json: bool,
 ) -> io::Result<()> {
-    if as_json {
-        return to_json(out, response);
-    }
     writeln!(out, "EnrollmentCode: {}", response.enrollment_code)?;
     writeln!(out, "ExpiresAtMs: {}", response.expires_at_ms)?;
     writeln!(
@@ -159,11 +134,7 @@ pub fn enrollment<W: Write>(
 pub fn rotate<W: Write>(
     out: &mut W,
     response: &myrlet_protocol::WorkerCredentials,
-    as_json: bool,
 ) -> io::Result<()> {
-    if as_json {
-        return to_json(out, response);
-    }
     writeln!(out, "Worker: {}", response.worker_id)?;
     writeln!(out, "Hub: {}", response.hub_id)?;
     writeln!(out, "Credential: {}", response.credential)

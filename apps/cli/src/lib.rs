@@ -49,9 +49,12 @@ Hub reads (Owner or Admin; Worker only for its own Task and direct related Tasks
 
 Task coordination (Owner or Admin):
   tasks submit --file <def.json> | --title <t> --prompt <p> [--idempotency-key <k>]
-               [--parent-task-id <id>] [--workspace <id>] [--depends-on <id>]...
-               [--capability <name>]... [--input <json>] [--expected-output <json>]
-               [--ref <string>]... [--preferred-executor-kind claude|codex|pi|process]
+               [--parent-task-id <id>] [--source-task-id <id>] [--workspace <id>]
+               [--depends-on <id>]... [--tag <tag>]... [--input <json>]
+               [--expected-output <json>] [--ref <string>]... [--capability <name>]...
+               [--preferred-worker-id <wkr_…>] [--preferred-role <role>]
+               [--preferred-executor-kind claude|codex|pi|process]
+               [--preferred-model <model>] [--timeout-seconds <n>]
   tasks retry <id> [--idempotency-key <k>]
                Resubmit <id>'s definition as a new Task linked by sourceTaskId
   tasks import --file <bundle.json> [--idempotency-key <k>]

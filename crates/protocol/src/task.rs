@@ -32,6 +32,17 @@ pub enum TaskStatus {
 }
 
 impl TaskStatus {
+    /// Canonical wire token.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Held => "held",
+            Self::Queued => "queued",
+            Self::Dispatched => "dispatched",
+            Self::Finished => "finished",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
     /// `finished` and `cancelled` never change again.
     pub fn is_terminal(&self) -> bool {
         matches!(self, Self::Finished | Self::Cancelled)
@@ -313,6 +324,11 @@ mod tests {
     fn statuses_and_transitions_follow_the_contract() {
         let json = serde_json::to_string(&TaskStatus::Dispatched).unwrap();
         assert_eq!(json, "\"dispatched\"");
+        assert_eq!(TaskStatus::Held.as_str(), "held");
+        assert_eq!(TaskStatus::Queued.as_str(), "queued");
+        assert_eq!(TaskStatus::Dispatched.as_str(), "dispatched");
+        assert_eq!(TaskStatus::Finished.as_str(), "finished");
+        assert_eq!(TaskStatus::Cancelled.as_str(), "cancelled");
         assert!(TaskStatus::Cancelled.is_terminal());
         assert!(!TaskStatus::Held.is_terminal());
         assert!(TaskStatus::Held.can_transition_to(TaskStatus::Queued));

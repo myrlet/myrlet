@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use myrlet_client::ClientError;
 
-use super::{render, runtime};
+use super::{render_result, runtime};
 use crate::output;
 use crate::CliError;
 
-type NativeClient = myrlet_client::Client<myrlet_client::NativeTransport>;
+type NativeClient = myrlet_client::Client;
 
 /// Delay before reopening the stream after it ends; doubles up to the cap.
 const INITIAL_RECONNECT_BACKOFF: Duration = Duration::from_millis(500);
@@ -23,7 +23,7 @@ pub(super) async fn watch<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let mut snapshot = client.snapshot().await.map_err(runtime)?;
-    render(output::snapshot_line(stdout, &snapshot, json))?;
+    render_result(output::snapshot_line(stdout, &snapshot, json))?;
     if limit == Some(0) {
         return Ok(());
     }
@@ -36,7 +36,7 @@ pub(super) async fn watch<W: Write>(
             Err(ClientError::CursorExpired) => {
                 snapshot = client.snapshot().await.map_err(runtime)?;
                 cursor = snapshot.event_cursor;
-                render(output::snapshot_line(stdout, &snapshot, json))?;
+                render_result(output::snapshot_line(stdout, &snapshot, json))?;
                 backoff = INITIAL_RECONNECT_BACKOFF;
                 continue;
             }
@@ -51,7 +51,7 @@ pub(super) async fn watch<W: Write>(
         loop {
             match stream.next().await {
                 Some(Ok(event)) => {
-                    render(output::event_line(stdout, &event, json))?;
+                    render_result(output::event_line(stdout, &event, json))?;
                     cursor = event.seq;
                     delivered = true;
                     emitted += 1;
