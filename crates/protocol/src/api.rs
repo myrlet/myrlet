@@ -3,6 +3,8 @@
 //! Task mutations carry no `expectedTaskVersion`: safety comes from the single SQLite
 //! writer checking preconditions inside each transaction, plus the unique claim.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::id::{TaskId, WorkerId};
@@ -43,7 +45,7 @@ pub struct CreateEnrollmentCodeRequest {
 }
 
 /// `POST /v1/enrollment-codes` response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateEnrollmentCodeResponse {
     pub enrollment_code: String,
@@ -51,30 +53,33 @@ pub struct CreateEnrollmentCodeResponse {
     pub suggested_worker_id: Option<WorkerId>,
 }
 
+impl fmt::Debug for CreateEnrollmentCodeResponse {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CreateEnrollmentCodeResponse")
+            .field("enrollment_code", &"<redacted>")
+            .field("expires_at_ms", &self.expires_at_ms)
+            .field("suggested_worker_id", &self.suggested_worker_id)
+            .finish()
+    }
+}
+
 /// `POST /v1/pair` request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PairWorkerRequest {
     pub enrollment_code: String,
     pub worker_id: Option<WorkerId>,
 }
 
-/// `POST /v1/pair` response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PairWorkerResponse {
-    pub hub_id: String,
-    pub worker_id: WorkerId,
-    pub credential: String,
-}
-
-/// `POST /v1/workers/{id}/rotate` response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RotateWorkerCredentialResponse {
-    pub hub_id: String,
-    pub worker_id: WorkerId,
-    pub credential: String,
+impl fmt::Debug for PairWorkerRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PairWorkerRequest")
+            .field("enrollment_code", &"<redacted>")
+            .field("worker_id", &self.worker_id)
+            .finish()
+    }
 }
 
 /// `POST /v1/tasks` response: the authorized Task and whether it became `queued`.
@@ -324,6 +329,50 @@ pub struct QueuedStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::credentials::WorkerCredentials;
+
+    #[test]
+    fn pairing_and_enrollment_debug_redacts_plaintext_codes() {
+        let request = PairWorkerRequest {
+            enrollment_code: "pair-code-plaintext".into(),
+            worker_id: None,
+        };
+        let debug = format!("{request:?}");
+        assert!(debug.contains("<redacted>"), "{debug}");
+        assert!(!debug.contains("pair-code-plaintext"), "{debug}");
+
+        let response = CreateEnrollmentCodeResponse {
+            enrollment_code: "enrollment-code-plaintext".into(),
+            expires_at_ms: 1_700_000_000_000,
+            suggested_worker_id: None,
+        };
+        let debug = format!("{response:?}");
+        assert!(debug.contains("<redacted>"), "{debug}");
+        assert!(!debug.contains("enrollment-code-plaintext"), "{debug}");
+        assert!(debug.contains("1700000000000"), "{debug}");
+    }
+
+    #[test]
+    fn pair_and_rotate_responses_use_the_canonical_credentials_wire_shape() {
+        let credentials = WorkerCredentials {
+            hub_id: "hub_abcd".into(),
+            worker_id: WorkerId::new("wkr_000000000000"),
+            credential: "bearer-plaintext".into(),
+        };
+        let wire = serde_json::to_value(&credentials).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({
+                "hubId": "hub_abcd",
+                "workerId": "wkr_000000000000",
+                "credential": "bearer-plaintext",
+            })
+        );
+        let round_trip: WorkerCredentials = serde_json::from_value(wire).unwrap();
+        assert_eq!(round_trip, credentials);
+        let debug = format!("{round_trip:?}");
+        assert!(!debug.contains("bearer-plaintext"), "{debug}");
+    }
 
     #[test]
     fn pending_edits_cover_every_mutable_field_but_never_the_immutable_three() {

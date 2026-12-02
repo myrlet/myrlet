@@ -158,7 +158,7 @@ pub fn enrollment<W: Write>(
 /// Print a rotated Worker credential.
 pub fn rotate<W: Write>(
     out: &mut W,
-    response: &myrlet_protocol::RotateWorkerCredentialResponse,
+    response: &myrlet_protocol::WorkerCredentials,
     as_json: bool,
 ) -> io::Result<()> {
     if as_json {

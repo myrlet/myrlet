@@ -132,6 +132,7 @@ fn import_credential(options: &[String]) -> Result<(), String> {
     let credentials: WorkerCredentials = serde_json::from_str(&json)
         .map_err(|error| format!("invalid credential document: {error}"))?;
     let home = owned(MyrletHome::resolve(None))?;
+    let _lock = owned(InstanceLock::acquire(&home.worker_lock()))?;
     owned(credentials::save_credentials(
         &home.worker_credentials(),
         &credentials,

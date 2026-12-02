@@ -2,9 +2,7 @@
 
 use rusqlite::{params, Connection};
 
-use myrlet_protocol::{
-    HubEventEnvelope, RotateWorkerCredentialResponse, WorkerApprovalStatus, WorkerId,
-};
+use myrlet_protocol::{HubEventEnvelope, WorkerApprovalStatus, WorkerCredentials, WorkerId};
 
 use crate::error::StoreError;
 use crate::events::insert_event;
@@ -22,7 +20,7 @@ pub fn rotate_worker_credential(
     hub_id: &str,
     worker_id: &WorkerId,
     now_ms: i64,
-) -> Result<(RotateWorkerCredentialResponse, HubEventEnvelope), StoreError> {
+) -> Result<(WorkerCredentials, HubEventEnvelope), StoreError> {
     let tx = conn.transaction()?;
     let worker = load_worker(&tx, worker_id)?;
     if worker.revoked {
@@ -45,7 +43,7 @@ pub fn rotate_worker_credential(
     )?;
     tx.commit()?;
     Ok((
-        RotateWorkerCredentialResponse {
+        WorkerCredentials {
             hub_id: hub_id.to_string(),
             worker_id: worker_id.clone(),
             credential,
