@@ -1897,6 +1897,86 @@ async fn activity_pages_are_ordered_and_truncated() {
 }
 
 #[tokio::test]
+async fn activity_rejects_out_of_range_sequence_and_usage_without_partial_writes() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("bounded"), "bounded").await;
+
+    // A valid item precedes an unrepresentable `seq`: the whole transaction rolls back, so no
+    // row and no `task.activity` event survive.
+    let out_of_range_seq = store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            activity(vec![prompt(0, "stored"), prompt(u64::MAX, "wraps")]),
+            T0,
+        )
+        .await;
+    assert!(matches!(out_of_range_seq, Err(StoreError::InvalidInput(_))));
+    let page = store
+        .task_activity(record.id.clone(), None, 100)
+        .await
+        .unwrap();
+    assert!(page.items.is_empty(), "the earlier item rolled back");
+    assert_eq!(
+        store
+            .get_task(record.id.clone())
+            .await
+            .unwrap()
+            .activity_count,
+        0
+    );
+    let events = store.list_events_after(0, 100, 10_000).await.unwrap();
+    assert!(
+        events.iter().all(|event| event.kind != "task.activity"),
+        "a rejected upload emits no event"
+    );
+
+    // The same holds when the item is valid but a usage counter in the run record is not.
+    let run = RunRecord {
+        executor_kind: myrlet_protocol::ExecutorKind::Claude,
+        model: None,
+        session_id: None,
+        started_at_ms: None,
+        ended_at_ms: None,
+        usage: Some(Usage {
+            input_tokens: Some(u64::MAX),
+            output_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            reasoning_tokens: None,
+        }),
+    };
+    let out_of_range_usage = store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            ActivityUploadRequest {
+                run: Some(run),
+                items: vec![prompt(1, "stored")],
+                harness_summary: None,
+            },
+            T0 + 1,
+        )
+        .await;
+    assert!(matches!(
+        out_of_range_usage,
+        Err(StoreError::InvalidInput(_))
+    ));
+    let page = store
+        .task_activity(record.id.clone(), None, 100)
+        .await
+        .unwrap();
+    assert!(
+        page.items.is_empty(),
+        "the earlier item rolled back with the usage"
+    );
+    assert_eq!(store.get_task(record.id).await.unwrap().activity_count, 0);
+    let events = store.list_events_after(0, 100, 10_000).await.unwrap();
+    assert!(events.iter().all(|event| event.kind != "task.activity"));
+}
+
+#[tokio::test]
 async fn activity_requires_the_claiming_worker() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
