@@ -1,6 +1,6 @@
-# Platform: Workspace, Binaries, and Clients
+# Platform: Crates, Binaries, and Clients
 
-## Workspace Layout and Crate Boundaries
+## Cargo Workspace Layout and Crate Boundaries
 
 Myrlet uses single-word directory names under `crates/` and `apps/`, shipping three binaries over four shared crates with strict one-way dependencies (zero duplicated domain vs. wire structs):
 
@@ -61,7 +61,7 @@ The Workers page identifies and filters pending Workers and offers Approve and R
 
 ### Execution-local CLI commands
 
-`progress sync <task-id>`, `done <task-id>`, `result check <task-id>`, `result sync <task-id>`, and `result status <task-id>` take no Hub credential. They write one JSON request to `worker/control.sock` under `MYRLET_HOME` and read one `LocalReply` (see [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown)). [Progress sync](worker-protocol.md#progress-sync) validates the complete local report and requests reconciliation. Each reply separates **local receipt** (the Worker received and acted on the command) from **Hub confirmation** (the Hub stored the resulting value); `result status` reports `equal`, `different`, `missing_locally`, `missing_remotely`, `absent`, or `unknown` (Hub unreachable) and never writes. A Task ID the Worker never registered is rejected locally, so a stale command cannot act on a newer Task reusing the same Slot.
+`context show <task-id>`, `progress sync <task-id>`, `done <task-id>`, `result check <task-id>`, `result sync <task-id>`, and `result status <task-id>` take no Hub credential. They write one JSON request to `worker/control.sock` under `MYRLET_HOME` and read one `LocalReply` (see [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown)). `context show` returns the Workspace and Worker prompts captured by the committed claim, never current catalog or YAML values. [Progress sync](worker-protocol.md#progress-sync) validates the complete local report and requests reconciliation. Each reply separates **local receipt** (the Worker received and acted on the command) from **Hub confirmation** (the Hub stored the resulting value); `result status` reports `equal`, `different`, `missing_locally`, `missing_remotely`, `absent`, or `unknown` (Hub unreachable) and never writes. A Task ID the Worker never registered is rejected locally, so a stale command cannot act on a newer Task reusing the same Slot.
 
 ### Desktop Shell (next iteration)
 

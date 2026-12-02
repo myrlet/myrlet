@@ -6,6 +6,20 @@
 use super::{usage, Command, RawArgs, Scanner};
 use crate::CliError;
 
+/// `context show <task-id>`; returns the claim-captured Workspace and Worker prompts.
+pub(super) fn parse_context(scanner: &mut Scanner) -> Result<Command, CliError> {
+    match scanner.take_token().as_deref() {
+        Some("show") => {
+            let mut raw = RawArgs::parse(scanner)?;
+            let task_id = raw.positional("context show <task-id>")?;
+            raw.finish("context show")?;
+            Ok(Command::ContextShow { task_id })
+        }
+        Some(other) => Err(usage(format!("unknown context command {other:?}"))),
+        None => Err(usage("context requires a command")),
+    }
+}
+
 /// `progress sync <task-id>`; the CLI supplies neither a path nor a report body.
 pub(super) fn parse_progress(scanner: &mut Scanner) -> Result<Command, CliError> {
     match scanner.take_token().as_deref() {

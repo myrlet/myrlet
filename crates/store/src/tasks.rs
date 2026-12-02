@@ -70,7 +70,7 @@ pub fn insert_task(
         new.status,
     );
     tx.execute(
-        "INSERT INTO tasks (id, parent_task_id, root_task_id, depth, source_task_id, category, \
+        "INSERT INTO tasks (id, parent_task_id, root_task_id, depth, source_task_id, workspace_id, \
          title, definition_json, status, owner_worker_id, created_at_ms, updated_at_ms, \
          finished_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, NULL)",
         params![
@@ -79,7 +79,7 @@ pub fn insert_task(
             root_task_id.as_str(),
             i64::from(depth),
             def.source_task_id.as_ref().map(TaskId::as_str),
-            def.category,
+            def.workspace_id.as_str(),
             def.title,
             serde_json::to_string(def)?,
             status_str(status),

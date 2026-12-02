@@ -1,7 +1,7 @@
 /**
- * Shared category scope control for Board and List.
+ * Shared workspace scope control for Board and List.
  *
- * A custom menu, not a native select: the trigger keeps the current category
+ * A custom menu, not a native select: the trigger keeps the current workspace
  * and task count visible, while the menu supports pointer, arrow, Home/End,
  * Enter/Space, Escape, outside-click dismissal, and focus return.
  */
@@ -19,11 +19,11 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 
-import { ALL_TASKS } from "../model/taskCategories";
-import type { TaskCategorySummary } from "../model/taskCategories";
+import { ALL_TASKS } from "../model/taskWorkspaces";
+import type { TaskWorkspaceSummary } from "../model/taskWorkspaces";
 
-/** One row in the menu: the reserved "All Tasks" scope plus each category. */
-interface CategoryOption {
+/** One row in the menu: the reserved "All Tasks" scope plus each workspace. */
+interface WorkspaceOption {
   readonly value: string;
   readonly name: string;
   readonly taskCount: number;
@@ -39,26 +39,26 @@ interface MenuPosition {
   readonly width: number;
 }
 
-export interface CategoryPickerProps {
-  readonly categories: readonly TaskCategorySummary[];
-  readonly currentCategory: string | null;
+export interface WorkspacePickerProps {
+  readonly workspaces: readonly TaskWorkspaceSummary[];
+  readonly currentWorkspace: string | null;
   /** Every loaded Task, so `All Tasks` states its own honest count. */
   readonly totalTaskCount: number;
-  readonly onSelectCategory: (category: string) => void;
+  readonly onSelectWorkspace: (workspace: string) => void;
 }
 
-function optionLabel(option: CategoryOption): string {
+function optionLabel(option: WorkspaceOption): string {
   return `${option.name}, ${option.taskCount} ${
     option.taskCount === 1 ? "task" : "tasks"
   }`;
 }
 
-export function CategoryPicker({
-  categories,
-  currentCategory,
+export function WorkspacePicker({
+  workspaces,
+  currentWorkspace,
   totalTaskCount,
-  onSelectCategory,
-}: CategoryPickerProps) {
+  onSelectWorkspace,
+}: WorkspacePickerProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [position, setPosition] = useState<MenuPosition>({
@@ -75,18 +75,18 @@ export function CategoryPicker({
   /* Listed first, because it is both the reset and the widest scope. Memoized:
      the menu-position effect keys on this list, and a new array each render
      would re-run it forever. */
-  const options = useMemo<readonly CategoryOption[]>(
+  const options = useMemo<readonly WorkspaceOption[]>(
     () => [
       { value: ALL_TASKS, name: "All Tasks", taskCount: totalTaskCount },
-      ...categories.map((category) => ({
-        value: category.name,
-        name: category.name,
-        taskCount: category.taskCount,
+      ...workspaces.map((workspace) => ({
+        value: workspace.id,
+        name: workspace.name,
+        taskCount: workspace.taskCount,
       })),
     ],
-    [categories, totalTaskCount],
+    [workspaces, totalTaskCount],
   );
-  const current = options.find((option) => option.value === currentCategory) ?? null;
+  const current = options.find((option) => option.value === currentWorkspace) ?? null;
 
   const optionCount = options.length;
 
@@ -98,10 +98,10 @@ export function CategoryPicker({
   }, []);
 
   const openMenu = useCallback(() => {
-    const selectedIndex = options.findIndex((option) => option.value === currentCategory);
+    const selectedIndex = options.findIndex((option) => option.value === currentWorkspace);
     setActiveIndex(selectedIndex < 0 ? 0 : selectedIndex);
     setOpen(true);
-  }, [currentCategory, options]);
+  }, [currentWorkspace, options]);
 
   const focusOption = useCallback((index: number) => {
     const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
@@ -133,11 +133,11 @@ export function CategoryPicker({
   );
 
   const choose = useCallback(
-    (option: CategoryOption) => {
-      onSelectCategory(option.value);
+    (option: WorkspaceOption) => {
+      onSelectWorkspace(option.value);
       close(true);
     },
-    [close, onSelectCategory],
+    [close, onSelectWorkspace],
   );
 
   useEffect(() => {
@@ -182,11 +182,11 @@ export function CategoryPicker({
         ? below
         : above;
     setPosition({ left, top, width });
-    const selectedIndex = options.findIndex((option) => option.value === currentCategory);
+    const selectedIndex = options.findIndex((option) => option.value === currentWorkspace);
     const targetIndex = selectedIndex < 0 ? 0 : selectedIndex;
     const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
     items?.[targetIndex]?.focus();
-  }, [currentCategory, open, optionCount, options]);
+  }, [currentWorkspace, open, optionCount, options]);
 
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -234,22 +234,22 @@ export function CategoryPicker({
   );
 
   return (
-    <div className="category-picker" ref={rootRef} onKeyDown={handleKeyDown}>
+    <div className="workspace-picker" ref={rootRef} onKeyDown={handleKeyDown}>
       <button
         ref={triggerRef}
         type="button"
-        className="category-picker-trigger"
+        className="workspace-picker-trigger"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-label={
           current === null
-            ? "Category: none. Choose category"
-            : `Category: ${current.name}, ${current.taskCount} ${
+            ? "Workspace: none. Choose workspace"
+            : `Workspace: ${current.name}, ${current.taskCount} ${
                 current.taskCount === 1 ? "task" : "tasks"
-              }. Choose category`
+              }. Choose workspace`
         }
-        title={current === null ? "No categories" : `Category: ${current.name}`}
+        title={current === null ? "No workspaces" : `Workspace: ${current.name}`}
         disabled={options.length === 0}
         onClick={() => {
           if (open) {
@@ -259,14 +259,14 @@ export function CategoryPicker({
           }
         }}
       >
-        <span className="category-picker-kicker">根任务分类</span>
-        <span className="category-picker-value truncate">
+        <span className="workspace-picker-kicker">工作区</span>
+        <span className="workspace-picker-value truncate">
           {current?.name ?? "None"}
         </span>
         {current === null ? null : (
-          <span className="category-picker-count tabular">{current.taskCount}</span>
+          <span className="workspace-picker-count tabular">{current.taskCount}</span>
         )}
-        <ChevronDown size={12} aria-hidden="true" className="category-picker-chevron" />
+        <ChevronDown size={12} aria-hidden="true" className="workspace-picker-chevron" />
       </button>
 
       {open
@@ -274,19 +274,19 @@ export function CategoryPicker({
             <div
               ref={menuRef}
               id={menuId}
-              className="category-picker-menu"
+              className="workspace-picker-menu"
               role="menu"
-              aria-label="Task category"
+              aria-label="Workspace"
               style={{ left: position.left, top: position.top, width: position.width }}
             >
               {options.map((option, index) => {
-                const selected = option.value === currentCategory;
+                const selected = option.value === currentWorkspace;
                 const allScope = option.value === ALL_TASKS;
                 return (
                   <button
                     key={allScope ? "__all__" : option.value}
                     type="button"
-                    className="category-picker-option"
+                    className="workspace-picker-option"
                     data-all={allScope ? "true" : undefined}
                     role="menuitemradio"
                     aria-checked={selected}
@@ -296,14 +296,14 @@ export function CategoryPicker({
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => choose(option)}
                   >
-                    <span className="category-picker-option-name truncate">
+                    <span className="workspace-picker-option-name truncate">
                       {option.name}
                     </span>
-                    <span className="category-picker-option-count tabular">
+                    <span className="workspace-picker-option-count tabular">
                       {option.taskCount}
                     </span>
                     {/* Reserved in both states, so selecting never shifts text. */}
-                    <span className="category-picker-check" aria-hidden="true">
+                    <span className="workspace-picker-check" aria-hidden="true">
                       {selected ? <Check size={12} /> : null}
                     </span>
                   </button>

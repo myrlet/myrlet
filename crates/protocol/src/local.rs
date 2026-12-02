@@ -11,6 +11,18 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::id::WorkspaceId;
+
+/// Prompt context captured by the first committed claim and kept in the Worker's local
+/// Task record. It is returned only through the execution-local control channel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClaimPromptContext {
+    pub workspace_id: WorkspaceId,
+    pub workspace_prompt: Option<String>,
+    pub worker_prompt: Option<String>,
+}
+
 /// One execution-local request the CLI hands to the running Worker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -19,6 +31,8 @@ use serde::{Deserialize, Serialize};
     rename_all_fields = "camelCase"
 )]
 pub enum LocalCommand {
+    /// Return the prompt context captured by this Task's first committed claim.
+    ContextShow { task_id: String },
     /// The Harness globally rewrote its Progress file: request one reconciliation.
     ProgressSync { task_id: String },
     /// The Harness finished its own work: request Result reconciliation, never termination.
@@ -35,7 +49,8 @@ impl LocalCommand {
     /// The Task this operation is scoped to.
     pub fn task_id(&self) -> &str {
         match self {
-            Self::ProgressSync { task_id }
+            Self::ContextShow { task_id }
+            | Self::ProgressSync { task_id }
             | Self::Done { task_id }
             | Self::ResultCheck { task_id }
             | Self::ResultSync { task_id }
@@ -46,6 +61,7 @@ impl LocalCommand {
     /// Stable operation label used in replies and `--json` output.
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::ContextShow { .. } => "context.show",
             Self::ProgressSync { .. } => "progress.sync",
             Self::Done { .. } => "done",
             Self::ResultCheck { .. } => "result.check",
@@ -77,6 +93,9 @@ pub struct LocalReply {
     /// SHA-256 of the local content, when present.
     #[serde(default)]
     pub local_sha256: Option<String>,
+    /// Claim-captured prompt context, present only for `context show`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ClaimPromptContext>,
 }
 
 impl LocalReply {
@@ -90,6 +109,7 @@ impl LocalReply {
             warnings: Vec::new(),
             hub_sha256: None,
             local_sha256: None,
+            context: None,
         }
     }
 
@@ -111,6 +131,7 @@ impl LocalReply {
             warnings: Vec::new(),
             hub_sha256: None,
             local_sha256: None,
+            context: None,
         }
     }
 }
@@ -176,6 +197,7 @@ mod tests {
         assert_eq!(command.task_id(), "task_1");
         assert_eq!(command.kind(), "done");
         for operation in [
+            "context_show",
             "progress_sync",
             "result_check",
             "result_sync",
@@ -190,6 +212,12 @@ mod tests {
                 .unwrap()
                 .kind(),
             "progress.sync"
+        );
+        assert_eq!(
+            parse_request(r#"{"operation":"context_show","taskId":"task_1"}"#)
+                .unwrap()
+                .kind(),
+            "context.show"
         );
         assert_eq!(
             serde_json::to_value(LocalCommand::Done {
@@ -216,5 +244,18 @@ mod tests {
         let rejected = LocalReply::rejected_unknown("bad");
         assert!(!rejected.local_receipt);
         assert!(rejected.task_id.is_empty());
+
+        let context = LocalReply {
+            context: Some(ClaimPromptContext {
+                workspace_id: WorkspaceId::new("ops"),
+                workspace_prompt: Some("workspace".into()),
+                worker_prompt: Some("worker".into()),
+            }),
+            ..LocalReply::accepted(&command, "context")
+        };
+        let value = serde_json::to_value(&context).unwrap();
+        assert_eq!(value["context"]["workspaceId"], "ops");
+        assert_eq!(value["context"]["workspacePrompt"], "workspace");
+        assert_eq!(value["context"]["workerPrompt"], "worker");
     }
 }

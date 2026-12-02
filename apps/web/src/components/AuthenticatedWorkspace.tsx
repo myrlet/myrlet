@@ -18,14 +18,14 @@ import { useTaskFilters } from "../state/useTaskFilters";
 import type { Theme } from "../state/useAppearance";
 import { useInspectorPanel } from "../state/useInspectorPanel";
 import type { useHub } from "../state/useHub";
-import { ALL_TASKS } from "../model/taskCategories";
+import { ALL_TASKS } from "../model/taskWorkspaces";
 import { buildTaskContextIndex } from "../model/taskContext";
-import { useTaskCategories } from "../state/useTaskCategories";
+import { useTaskWorkspaces } from "../state/useTaskWorkspaces";
 import { useCancelReasons } from "../state/useCancelReasons";
 import { useWorkspaceOutline } from "../state/useWorkspaceOutline";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { CommandPalette } from "./CommandPalette";
-import { CategoryPicker } from "./CategoryPicker";
+import { WorkspacePicker } from "./WorkspacePicker";
 import { CenterIsland, LeftIsland, RightIsland } from "./CanvasIslands";
 import { CapabilitiesPanel } from "./CapabilitiesPanel";
 import { InspectorSlot } from "./InspectorSlot";
@@ -53,7 +53,8 @@ type WorkspaceHub = Pick<ReturnType<typeof useHub>,
   | "selectedTaskId" | "selectedTask" | "selectedTree" | "detailLoading" | "detailError"
   | "selectTask" | "retrySelected" | "clearDetailError" | "refresh" | "disconnect"
   | "enrollmentCode" | "issuingCode" | "createEnrollmentCode" | "rotateWorker" | "revokeWorker"
-  | "approveWorker" | "updateWorker" | "fetchWorkerDetail" | "capabilities"
+  | "approveWorker" | "updateWorker" | "fetchWorkerDetail" | "capabilities" | "workspaces"
+  | "workspacesError"
   | "settings" | "settingsError" | "updateSecurityTrust" | "clientRef" | "activityHint"
 >;
 
@@ -69,12 +70,13 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const { tasks, workers } = hub;
   const tasksTruncated = hub.snapshot?.tasksTruncated ?? false;
   const {
-    categories,
-    effectiveCategoryByTaskId,
-    currentCategory,
-    setCategory,
+    workspaces,
+    workspaceIdByTaskId,
+    nameByWorkspaceId,
+    currentWorkspace,
+    setWorkspace,
     scopedTasks,
-  } = useTaskCategories(tasks);
+  } = useTaskWorkspaces(tasks, hub.workspaces);
   /* Tasks in the current scope, and every Task loaded: the picker's `All Tasks`
      row states the second, the status bar the first. */
   const allTasksCount = tasks.length;
@@ -127,7 +129,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [focusWorkerId, setFocusWorkerId] = useState<string | null>(null);
   const [taskReturn, setTaskReturn] = useState<{
     readonly taskId: string;
-    readonly category: string | null;
+    readonly workspace: string | null;
     readonly perspective: "active" | "all";
     readonly statuses: ReadonlySet<TaskStatus>;
     readonly query: string;
@@ -136,7 +138,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   } | null>(null);
   const [paletteReturn, setPaletteReturn] = useState<{
     readonly taskId: string | null;
-    readonly category: string | null;
+    readonly workspace: string | null;
     readonly perspective: "active" | "all";
     readonly statuses: ReadonlySet<TaskStatus>;
     readonly query: string;
@@ -151,17 +153,17 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     [focusWorkerId, sortedTasks],
   );
   const { rows, allExpanded, hasTreeRows, toggleExpand, toggleExpandAll } =
-    useWorkspaceOutline(focusFilteredTasks, currentCategory, selection);
+    useWorkspaceOutline(focusFilteredTasks, currentWorkspace, selection);
 
   /* Switching scope clears the status narrowing: the new set is a fresh view,
-     not the old category's filter applied to unfamiliar Tasks. */
-  const changeCategory = useCallback(
-    (category: string) => {
+     not the old workspace's filter applied to unfamiliar Tasks. */
+  const changeWorkspace = useCallback(
+    (workspace: string) => {
       clearStatuses();
       setQuery("");
-      setCategory(category);
+      setWorkspace(workspace);
     },
-    [clearStatuses, setCategory, setQuery],
+    [clearStatuses, setWorkspace, setQuery],
   );
   const clearFilter = useCallback(() => {
     clearStatuses();
@@ -185,7 +187,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   /**
    * Selecting a Task reveals its detail in the Inspector and never moves the
-   * category scope: an operator browsing `All Tasks` keeps that context.
+   * workspace scope: an operator browsing `All Tasks` keeps that context.
    */
   const revealTask = useCallback(
     (taskId: string) => {
@@ -202,9 +204,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
    */
   const jumpToTask = useCallback(
     (taskId: string) => {
-      const category = effectiveCategoryByTaskId.get(taskId);
-      if (category !== undefined && currentCategory !== ALL_TASKS && category !== currentCategory) {
-        changeCategory(category);
+      const workspaceId = workspaceIdByTaskId.get(taskId);
+      if (workspaceId !== undefined && currentWorkspace !== ALL_TASKS && workspaceId !== currentWorkspace) {
+        changeWorkspace(workspaceId);
       }
       /* The target may be hidden by any active narrowing. A jump is an explicit
          request to see it, so clear the filter rather than reopening it and
@@ -219,10 +221,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     },
     [
       clearStatuses,
-      currentCategory,
-      effectiveCategoryByTaskId,
+      currentWorkspace,
+      workspaceIdByTaskId,
       focusWorkerId,
-      changeCategory,
+      changeWorkspace,
       revealTask,
       setPerspective,
       setQuery,
@@ -243,7 +245,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       if (hub.selectedTaskId !== null && taskId !== hub.selectedTaskId) {
         setTaskReturn({
           taskId: hub.selectedTaskId,
-          category: currentCategory,
+          workspace: currentWorkspace,
           perspective,
           statuses,
           query,
@@ -257,7 +259,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       jumpToTask(taskId);
     },
     [
-      currentCategory,
+      currentWorkspace,
       focusWorkerId,
       hub.selectedTaskId,
       jumpToTask,
@@ -275,32 +277,32 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     (taskId: string) => {
       setPaletteReturn({
         taskId: hub.selectedTaskId,
-        category: currentCategory,
+        workspace: currentWorkspace,
         perspective,
         statuses,
         query,
         focusWorkerId,
         mode,
       });
-      const category = effectiveCategoryByTaskId.get(taskId);
+      const workspaceId = workspaceIdByTaskId.get(taskId);
       setStatuses(new Set());
       setPerspective("all");
       setQuery("");
       setFocusWorkerId(null);
-      if (category !== undefined) setCategory(category);
+      if (workspaceId !== undefined) setWorkspace(workspaceId);
       revealTask(taskId);
       setFlyToTaskId(taskId);
     },
     [
-      currentCategory,
-      effectiveCategoryByTaskId,
+      currentWorkspace,
+      workspaceIdByTaskId,
       focusWorkerId,
       hub.selectedTaskId,
       mode,
       perspective,
       query,
       revealTask,
-      setCategory,
+      setWorkspace,
       setPerspective,
       setQuery,
       setStatuses,
@@ -312,7 +314,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     if (paletteReturn === null) return;
     const source = paletteReturn;
     setPaletteReturn(null);
-    setCategory(source.category ?? ALL_TASKS);
+    setWorkspace(source.workspace ?? ALL_TASKS);
     setPerspective(source.perspective);
     setStatuses(new Set(source.statuses));
     setQuery(source.query);
@@ -330,7 +332,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     inspector.close,
     inspector.reveal,
     paletteReturn,
-    setCategory,
+    setWorkspace,
     setMode,
     setPerspective,
     setQuery,
@@ -341,7 +343,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     if (taskReturn === null) return;
     const source = taskReturn;
     setTaskReturn(null);
-    setCategory(source.category ?? ALL_TASKS);
+    setWorkspace(source.workspace ?? ALL_TASKS);
     setPerspective(source.perspective);
     setStatuses(new Set(source.statuses));
     setQuery(source.query);
@@ -352,7 +354,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   }, [
     hub.selectTask,
     inspector.reveal,
-    setCategory,
+    setWorkspace,
     setFocusWorkerId,
     setMode,
     setPerspective,
@@ -366,12 +368,12 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       clearStatuses();
       setQuery("");
       setPerspective("all");
-      setCategory(ALL_TASKS);
+      setWorkspace(ALL_TASKS);
       setMode("list");
       setFocusWorkerId(workerId);
       setWorkersOpen(false);
     },
-    [clearStatuses, setCategory, setMode, setPerspective, setQuery],
+    [clearStatuses, setWorkspace, setMode, setPerspective, setQuery],
   );
 
   const locateTaskInList = useCallback(
@@ -405,7 +407,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     void hub.selectTask(null);
   }, [inspector.close, hub.selectTask]);
 
-  /** A category switch or filter never leaves an Inspector open for a hidden Task. */
+  /** A workspace switch or filter never leaves an Inspector open for a hidden Task. */
   useEffect(() => {
     if (hub.selectedTaskId === null || visibleTaskIds.has(hub.selectedTaskId)) {
       return;
@@ -705,12 +707,21 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           />
           <div className="workspace-filter-scope">
                 <span className="workspace-context-kicker">筛选范围</span>
-                <CategoryPicker
-                  categories={categories}
-                  currentCategory={currentCategory}
+                <WorkspacePicker
+                  workspaces={workspaces}
+                  currentWorkspace={currentWorkspace}
                   totalTaskCount={allTasksCount}
-                  onSelectCategory={changeCategory}
+                  onSelectWorkspace={changeWorkspace}
                 />
+                {hub.workspacesError ? (
+                  <span
+                    className="workspace-catalog-error"
+                    role="status"
+                    title={hub.workspacesError}
+                  >
+                    Workspace catalog unavailable; showing Task Workspaces.
+                  </span>
+                ) : null}
           </div>
           <div className="mode-switch" role="group" aria-label="Task view">
                 <button
@@ -795,7 +806,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               selectedDetail={hub.selectedTask}
               inspectorOpen={inspector.open}
               activeStatusLabel={activeStatusLabel}
-              scopeKey={`${currentCategory ?? "none"}::${perspective}::${boardFilterMode}::${
+              scopeKey={`${currentWorkspace ?? "none"}::${perspective}::${boardFilterMode}::${
                 activeStatusLabel ?? "all"
               }::${focusWorkerId ?? "any"}`}
               onToggleInspector={toggleInspector}
@@ -826,7 +837,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               filterActive={filterActive}
               sort={sort}
               onSort={sortByColumn}
-              showCategory={currentCategory === null || currentCategory === ""}
+              showWorkspace={currentWorkspace === null || currentWorkspace === ""}
               onSelectTask={selectTaskFromList}
               onToggleExpand={toggleExpand}
               onToggleExpandAll={toggleExpandAll}
@@ -881,7 +892,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                 if (hub.selectedTaskId !== null) {
                   setTaskReturn({
                     taskId: hub.selectedTaskId,
-                    category: currentCategory,
+                    workspace: currentWorkspace,
                     perspective,
                     statuses,
                     query,
@@ -959,9 +970,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         open={paletteOpen}
         mode={mode}
         /* ⌘K searches every loaded Task, not just the current scope; selecting
-           one switches the scope to its category. */
+           one switches the scope to its workspace. */
         tasks={tasks}
-        effectiveCategoryByTaskId={effectiveCategoryByTaskId}
+        workspaceNameById={nameByWorkspaceId}
         selectedTask={hub.selectedTask}
         theme={theme}
         onClose={() => setPaletteOpen(false)}

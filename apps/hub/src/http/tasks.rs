@@ -101,7 +101,7 @@ pub async fn list_tasks(
             "limit" => request.limit = Some(bounded(value, "limit")?.clamp(1, MAX_TASK_LIST_LIMIT)),
             "status" => request.status = Some(parse_status(value)?),
             "parentTaskId" => request.parent_task_id = Some(TaskId::new(value)),
-            "category" => request.category = Some(value.clone()),
+            "workspaceId" => request.workspace_id = Some(myrlet_protocol::WorkspaceId::new(value)),
             "claimedWorkerId" => request.claimed_worker_id = Some(WorkerId::new(value)),
             "ownerWorkerId" => request.owner_worker_id = Some(WorkerId::new(value)),
             "cursor" => {

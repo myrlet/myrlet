@@ -32,7 +32,7 @@ Credentials:
                                token, Hub reads and Task coordination use this credential.
 
 Hub reads (Owner or Admin; Worker only for its own Task and direct related Tasks):
-  tasks list [--limit <n>] [--status <s>] [--parent-task-id <id>] [--category <c>]
+  tasks list [--limit <n>] [--status <s>] [--parent-task-id <id>] [--workspace <id>]
              [--claimed-worker-id <wkr_…>] [--owner-worker-id <wkr_…>] [--cursor <c>]
                                            Filtered, keyset-paginated Task summaries
   tasks show <id>                          One Task with its claim, Result, run record, and Summary
@@ -42,19 +42,22 @@ Hub reads (Owner or Admin; Worker only for its own Task and direct related Tasks
   workers list                             Enrolled Workers, approval, inventory, and roles
   workers show <id>                        One Worker with inventory, unknownCapabilities, and claimable Tasks
   capabilities list                        The Hub's Admin-managed capability list
+  workspaces list                          The Workspace catalog (Owner or Admin)
+  workspaces show <id>                     One Workspace, including its prompt
   stats                                    Hub operations overview: Workers, Task counts, queue backlog
   events watch [--cursor <seq>] [--limit <n>]
 
 Task coordination (Owner or Admin):
   tasks submit --file <def.json> | --title <t> --prompt <p> [--idempotency-key <k>]
-               [--parent-task-id <id>] [--depends-on <id>]... [--capability <name>]...
-               [--input <json>] [--expected-output <json>] [--ref <string>]...
-               [--preferred-executor-kind claude|codex|pi|process]
+               [--parent-task-id <id>] [--workspace <id>] [--depends-on <id>]...
+               [--capability <name>]... [--input <json>] [--expected-output <json>]
+               [--ref <string>]... [--preferred-executor-kind claude|codex|pi|process]
   tasks retry <id> [--idempotency-key <k>]
                Resubmit <id>'s definition as a new Task linked by sourceTaskId
   tasks import --file <bundle.json> [--idempotency-key <k>]
   tasks update <id> [options]             Edit an unclaimed Task; omitted fields stay unchanged
-      Content:  [--title <t>] [--prompt <p>] [--depends-on <id>]... [--file <update.json>]
+      Content:  [--title <t>] [--prompt <p>] [--workspace <id>] [--depends-on <id>]...
+                [--file <update.json>]
       Routing:  [--capability <name>]...       Replace requiredCapabilities
                 [--clear-capabilities]          Clear requiredCapabilities
                 [--preferred-worker-id <wkr_…>] Set preferred Worker
@@ -79,10 +82,16 @@ Admin (Worker and system administration):
                                            Set any present Worker attribute
   capabilities add <name> --description <text>
   capabilities remove <name>               Remove a capability name
+  workspaces add <id> --name <name> [--prompt <text>]
+                                           Create a Workspace (Admin)
+  workspaces update <id> [--name <name>] [--prompt <text> | --clear-prompt]
+                                           Update a Workspace (Admin)
+  workspaces remove <id>                   Delete an unreferenced Workspace (Admin)
   policy show                              Read the Worker approval policy
   policy set [--auto-approve <bool>]       Enable/disable automatic Worker approval
 
 Execution-local (no Hub credential; uses the local Worker control socket):
+  context show <task-id>                 Read claim-captured Workspace and Worker prompts
   progress sync <task-id>                The Harness rewrote its Progress file; request reconciliation
   done <task-id>                         Harness finished its work
   result check <task-id>                 Advisory Markdown feedback

@@ -34,7 +34,7 @@ interface UseAtlasViewportArgs {
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly selectedTaskId: string | null;
   /**
-   * Anything that should re-frame the automatic camera: the category scope and
+   * Anything that should re-frame the automatic camera: the workspace scope and
    * the status filter. A change means "show me this new set", so the frame is
    * recomputed even though the stage itself did not resize.
    */

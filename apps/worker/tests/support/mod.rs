@@ -109,6 +109,7 @@ struct HubState {
     claim_refused: bool,
     /// Fail every `/finish`, so only a cancellation ACK can end handling.
     finish_fails: bool,
+    scoped_claim: Option<ScopedClaim>,
     /// The Executor kind the Hub resolves for a claim.
     executor_kind: myrlet_protocol::inventory::ExecutorKind,
     /// Return a server error for the first N Progress writes (a lost acknowledgement).
@@ -327,6 +328,25 @@ pub async fn start_with_held_codex_claim() -> StubHub {
     .await
 }
 
+#[derive(Clone, Copy)]
+pub struct ScopedClaim {
+    pub workspace_id: &'static str,
+    pub workspace_prompt: &'static str,
+    pub task_prompt: &'static str,
+}
+
+pub async fn start_with_scoped_claim(
+    kind: myrlet_protocol::ExecutorKind,
+    claim: ScopedClaim,
+) -> StubHub {
+    launch(Options {
+        executor_kind: Some(kind),
+        scoped_claim: Some(claim),
+        ..Options::default()
+    })
+    .await
+}
+
 /// Resolve claims as the `claude` Executor kind.
 pub async fn start_with_claude_executor() -> StubHub {
     launch(Options {
@@ -377,6 +397,7 @@ pub async fn start_with_result_state(text: &str) -> StubHub {
 
 #[derive(Default)]
 struct Options {
+    scoped_claim: Option<ScopedClaim>,
     stale_first_connection: bool,
     result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
     progress_gate: Option<Arc<tokio::sync::Notify>>,
@@ -415,6 +436,7 @@ async fn launch(options: Options) -> StubHub {
         claim_held: Arc::clone(&claim_held),
         claim_refused: options.claim_refused,
         finish_fails: options.finish_fails,
+        scoped_claim: options.scoped_claim,
         executor_kind: options
             .executor_kind
             .unwrap_or(myrlet_protocol::inventory::ExecutorKind::Process),
@@ -750,7 +772,12 @@ async fn claim(
     // Replaying the same claim after a lost reply returns the committed Task.
     if let Some(committed) = state.committed.lock().await.clone() {
         if committed.id == body.task_id && committed.slot_id.as_ref() == Some(&body.slot_id) {
-            let response = ClaimTaskResponse { task: committed };
+            let response = ClaimTaskResponse {
+                task: committed,
+                workspace_prompt: state
+                    .scoped_claim
+                    .map(|claim| claim.workspace_prompt.into()),
+            };
             return (
                 StatusCode::OK,
                 Json(serde_json::to_value(response).expect("claim response json")),
@@ -761,7 +788,11 @@ async fn claim(
             Json(json!({ "error": "AlreadyClaimed", "message": "already committed" })),
         );
     }
-    let task = stub_task(&body.task_id, &body.slot_id, state.executor_kind);
+    let mut task = stub_task(&body.task_id, &body.slot_id, state.executor_kind);
+    if let Some(claim) = state.scoped_claim {
+        task.task.workspace_id = claim.workspace_id.into();
+        task.task.prompt = claim.task_prompt.into();
+    }
     let gate_this_claim = !losing && state.claim_held.load(Ordering::SeqCst);
     if gate_this_claim {
         if let Some(gate) = &state.claim_gate {
@@ -778,7 +809,15 @@ async fn claim(
     }
     (
         StatusCode::OK,
-        Json(serde_json::to_value(ClaimTaskResponse { task }).expect("claim response json")),
+        Json(
+            serde_json::to_value(ClaimTaskResponse {
+                task,
+                workspace_prompt: state
+                    .scoped_claim
+                    .map(|claim| claim.workspace_prompt.into()),
+            })
+            .expect("claim response json"),
+        ),
     )
 }
 

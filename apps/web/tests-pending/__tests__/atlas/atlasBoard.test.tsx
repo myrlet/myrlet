@@ -34,7 +34,7 @@ function task(overrides: Partial<SnapshotTaskSummary> & Pick<SnapshotTaskSummary
     sourceTaskId: null,
     dependencies: [],
     blockedBy: [],
-    category: "general",
+    workspaceId: "general",
     status: "held",
     ownerWorkerId: null,
     createdAtMs: CREATED_MS,
@@ -291,7 +291,7 @@ describe("Board canvas rendering", () => {
     );
 
     expect(
-      screen.getByText("No Tasks match the current filter in this category"),
+      screen.getByText("No Tasks match the current filter in this workspace"),
     ).toBeInTheDocument();
     expect(document.querySelectorAll(".atlas-node")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: /clear filter/i }));

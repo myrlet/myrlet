@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use myrlet_protocol::id::{SlotId, TaskId};
 use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic};
+use myrlet_protocol::{ClaimPromptContext, WorkspaceId};
 use myrlet_worker::{LocalTaskRecord, StoreError, TaskStore};
 
 /// A `worker/tasks/` directory prepared exactly as the daemon prepares it.
@@ -41,6 +42,25 @@ fn record(tasks: &Path, task: &str) -> LocalTaskRecord {
 fn write_record(dir: &Path, record: &LocalTaskRecord) {
     let bytes = serde_json::to_vec(record).unwrap();
     write_private_file_atomic(&dir.join("task.json"), &bytes).unwrap();
+}
+
+#[test]
+fn claim_prompt_context_survives_a_worker_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let tasks = tasks_dir(temp.path());
+    let mut task = record(&tasks, "task_prompt_context");
+    task.claim_prompt_context = Some(ClaimPromptContext {
+        workspace_id: WorkspaceId::new("ops"),
+        workspace_prompt: Some("workspace snapshot".into()),
+        worker_prompt: Some("worker snapshot".into()),
+    });
+    write_record(&task.task_dir, &task);
+
+    let store = TaskStore::open(tasks).expect("restart loads the Task record");
+    let loaded = store
+        .get(&TaskId::new("task_prompt_context"))
+        .expect("Task remains registered");
+    assert_eq!(loaded.claim_prompt_context, task.claim_prompt_context);
 }
 
 #[test]

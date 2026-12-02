@@ -54,7 +54,7 @@ describe("Workspace shortcuts", () => {
         ?.getAttribute("data-task-id");
       expect(next).not.toBe(selectedOnce);
     });
-    // Keyboard movement opens the Inspector and never changes the category.
+    // Keyboard movement opens the Inspector and never changes the workspace.
     expect(document.querySelector(".detail-pane")).not.toBeNull();
   });
 

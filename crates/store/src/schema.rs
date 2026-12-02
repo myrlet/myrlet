@@ -6,6 +6,9 @@
 use rusqlite::Connection;
 
 /// Apply the durability pragmas and create the V1 schema on a fresh file.
+///
+/// The DDL runs in one SQLite transaction: a database that cannot accept the new
+/// schema fails without leaving a partially created catalog or seed row behind.
 pub fn initialize(conn: &Connection) -> Result<(), rusqlite::Error> {
     for pragma in [
         "PRAGMA journal_mode = WAL",
@@ -15,7 +18,9 @@ pub fn initialize(conn: &Connection) -> Result<(), rusqlite::Error> {
     ] {
         apply(conn, pragma)?;
     }
-    conn.execute_batch(SCHEMA)
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(SCHEMA)?;
+    tx.commit()
 }
 
 /// Execute one statement and drain any result rows, since pragmas differ in what they report.
@@ -27,13 +32,24 @@ fn apply(conn: &Connection, sql: &str) -> Result<(), rusqlite::Error> {
 }
 
 const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS workspaces (
+    id            TEXT PRIMARY KEY NOT NULL,
+    name          TEXT NOT NULL,
+    prompt        TEXT,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+
+INSERT OR IGNORE INTO workspaces (id, name, prompt, created_at_ms, updated_at_ms)
+VALUES ('general', 'General', NULL, 0, 0);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id                     TEXT PRIMARY KEY NOT NULL,
     parent_task_id         TEXT,
     root_task_id           TEXT NOT NULL,
     depth                  INTEGER NOT NULL,
     source_task_id         TEXT,
-    category               TEXT NOT NULL,
+    workspace_id           TEXT NOT NULL REFERENCES workspaces(id),
     title                  TEXT NOT NULL,
     definition_json        TEXT NOT NULL,
     status                 TEXT NOT NULL,
@@ -42,6 +58,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     slot_id                TEXT,
     executor_kind          TEXT,
     claimed_at_ms          INTEGER,
+    claimed_workspace_prompt TEXT,
     cancel_state           TEXT,
     cancel_reason          TEXT,
     result_markdown        TEXT,
@@ -149,8 +166,79 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at_ms);
+CREATE INDEX IF NOT EXISTS idx_tasks_workspace ON tasks(workspace_id);
 -- Worker-scoped reads and task reads authorize by the committing claim.
 CREATE INDEX IF NOT EXISTS idx_tasks_claimed ON tasks(claimed_worker_id);
 -- Reverse dependency lookups (a Task's direct dependents) need their own index.
 CREATE INDEX IF NOT EXISTS idx_task_deps_depends_on ON task_deps(depends_on_task_id);
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table_names(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        stmt.query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[test]
+    fn a_legacy_schema_fails_without_partially_rewriting_the_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tasks (
+                 id TEXT PRIMARY KEY,
+                 parent_task_id TEXT,
+                 root_task_id TEXT,
+                 status TEXT,
+                 created_at_ms INTEGER,
+                 category TEXT
+             );",
+        )
+        .unwrap();
+
+        let error = initialize(&conn).expect_err("the legacy tasks table has no workspace_id");
+        assert!(error.to_string().contains("workspace_id"), "{error}");
+
+        // The failed DDL batch left no new table or seed row behind.
+        assert!(!table_names(&conn).contains(&"workspaces".to_string()));
+        let workspaces: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'workspaces'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(workspaces, 0);
+
+        // The operator's legacy data is untouched: no destructive rewrite or drop.
+        let mut stmt = conn.prepare("PRAGMA table_info(tasks)").unwrap();
+        let columns: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(columns.contains(&"category".to_string()));
+        assert!(!columns.contains(&"workspace_id".to_string()));
+    }
+
+    #[test]
+    fn a_fresh_database_gets_the_catalog_and_seed_in_one_commit() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn).unwrap();
+        assert!(table_names(&conn).contains(&"workspaces".to_string()));
+        let general: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM workspaces WHERE id = 'general'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(general, 1);
+    }
+}

@@ -987,23 +987,30 @@ async fn socket_send(socket: &mut common::Socket, frame: &serde_json::Value) {
 #[tokio::test]
 async fn task_list_filters_paginates_and_validates_input() {
     let hub = start().await;
-    for (key, category) in [("a", "build"), ("b", "build"), ("c", "deploy")] {
-        let body = json!({ "title": key, "prompt": "p", "category": category }).to_string();
+    for id in ["build", "deploy"] {
+        let body = json!({ "id": id, "name": id }).to_string();
+        assert_eq!(
+            hub.post_admin("/v1/workspaces", None, Some(&body)).await.0,
+            201
+        );
+    }
+    for (key, workspace_id) in [("a", "build"), ("b", "build"), ("c", "deploy")] {
+        let body = json!({ "title": key, "prompt": "p", "workspaceId": workspace_id }).to_string();
         assert_eq!(
             hub.post_admin("/v1/tasks", Some(key), Some(&body)).await.0,
             201
         );
     }
 
-    // A category filter narrows the page and reports the filtered total.
-    let filtered = hub.get_admin("/v1/tasks?category=build").await;
+    // A Workspace filter narrows the page and reports the filtered total.
+    let filtered = hub.get_admin("/v1/tasks?workspaceId=build").await;
     assert_eq!(filtered.0, 200, "{}", filtered.1);
     assert_eq!(filtered.1["totalTasks"], 2);
     assert!(filtered.1["tasks"]
         .as_array()
         .unwrap()
         .iter()
-        .all(|task| task["category"] == "build"));
+        .all(|task| task["workspaceId"] == "build"));
 
     // Paging with `limit` yields a `nextCursor` that continues without repeating a Task,
     // and `totalTasks` stays the full match count on every page.

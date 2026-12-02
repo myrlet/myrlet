@@ -1,7 +1,7 @@
 /*
  * Dense desktop outline: one scroll container, a sticky column header, and a
  * direct Task tree instead of repeated cards. Title leads; status, latest
- * Progress, Worker, category, and last-write age align on one row.
+ * Progress, Worker, workspace, and last-write age align on one row.
  */
 .list-outline {
   display: flex;
@@ -23,7 +23,7 @@
 }
 
 /*
- * Columns: TASK flex | STATUS 120 | PROGRESS 130 | WORKER 160 | CATEGORY 110 |
+ * Columns: TASK flex | STATUS 120 | PROGRESS 130 | WORKER 160 | WORKSPACE 110 |
  * UPDATED 90 | ACTIONS 30. Optional columns drop out by variant so no empty
  * track is left behind and the table never overflows horizontally.
  */
@@ -39,9 +39,9 @@
 /* Variant tracks are desktop-only: phones stack in named areas, and this rule
    would otherwise win on specificity over the responsive layout. */
 @media (min-width: 821px) {
-  /* CATEGORY only in the All Tasks scope. */
-  .list-outline[data-show-category="true"] .list-columns,
-  .list-outline[data-show-category="true"] .list-row {
+  /* WORKSPACE only in the All Tasks scope. */
+  .list-outline[data-show-workspace="true"] .list-columns,
+  .list-outline[data-show-workspace="true"] .list-row {
     grid-template-columns: minmax(200px, 1fr) 120px 130px 160px 110px 30px;
   }
 
@@ -52,8 +52,8 @@
   }
 
   /* Both optional columns: the full ops table. */
-  .list-outline[data-show-category="true"][data-show-updated="true"] .list-columns,
-  .list-outline[data-show-category="true"][data-show-updated="true"] .list-row {
+  .list-outline[data-show-workspace="true"][data-show-updated="true"] .list-columns,
+  .list-outline[data-show-workspace="true"][data-show-updated="true"] .list-row {
     grid-template-columns: minmax(200px, 1fr) 120px 130px 160px 110px 90px 30px;
   }
 }
@@ -190,13 +190,13 @@
   overflow: hidden;
 }
 
-.list-cell-category,
+.list-cell-workspace,
 .list-cell-updated {
   min-width: 0;
   overflow: hidden;
 }
 
-.list-category-text {
+.list-workspace-text {
   color: var(--text-secondary);
   font-size: 11px;
   overflow: hidden;

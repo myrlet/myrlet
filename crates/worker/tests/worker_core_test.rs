@@ -9,12 +9,12 @@ use myrlet_protocol::id::{ExecutionRef, SlotId, TaskId};
 use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_protocol::progress::MAX_PROGRESS_FILE_BYTES;
 use myrlet_protocol::result::MAX_RESULT_BYTES;
-use myrlet_protocol::task::{CancelState, TaskDefinition};
+use myrlet_protocol::task::{CancelState, TaskDefinition, MAX_PROMPT_BYTES};
 use myrlet_worker::adapter::ExecutorAdapter as _;
 use myrlet_worker::{
     build_startup_prompt, read_local_progress, read_result, ActivityCheckpoint, ActivityTailer,
     HarnessCliAdapter, HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter,
-    SubmitRequest, TaskStore,
+    StartupPromptError, SubmitRequest, TaskStore, MAX_STARTUP_PROMPT_BYTES,
 };
 use tokio::sync::mpsc;
 
@@ -479,7 +479,7 @@ fn result_read_refuses_a_file_still_being_written() {
 #[test]
 fn startup_prompt_names_the_task_directory_and_the_done_command() {
     let task_dir = Path::new("/var/lib/myrlet/worker/tasks/task_01");
-    let prompt = build_startup_prompt(&submit_request(task_dir));
+    let prompt = build_startup_prompt(&submit_request(task_dir)).expect("startup prompt");
     assert!(prompt.contains("Task ID: task_01"));
     assert!(prompt.contains("/var/lib/myrlet/worker/tasks/task_01"));
     assert!(prompt.contains("/var/lib/myrlet/worker/tasks/task_01/progress.json"));
@@ -508,11 +508,46 @@ fn startup_prompt_names_the_task_directory_and_the_done_command() {
 }
 
 #[test]
+fn startup_prompt_directs_the_harness_to_read_claim_captured_prompts() {
+    let dir = Path::new("/tmp/task");
+    let prompt = build_startup_prompt(&submit_request(dir)).expect("startup prompt");
+    let context = prompt
+        .find("myrlet --json context show task_01")
+        .expect("claim-scoped context command");
+    let task = prompt
+        .find("\nTask prompt:\nRun the test suite.")
+        .expect("verbatim Task prompt section");
+    assert!(context < task, "read instructions precede the Task prompt");
+    assert!(!prompt.contains("Workspace prompt:"));
+    assert!(!prompt.contains("Worker prompt:"));
+    assert!(
+        prompt.ends_with("Task prompt:\nRun the test suite."),
+        "the original Task prompt stays verbatim and last"
+    );
+}
+
+#[test]
+fn startup_prompt_keeps_the_largest_task_prompt_below_the_argv_bound() {
+    let dir = Path::new("/tmp/task");
+    let mut req = submit_request(dir);
+    req.task.prompt = "x".repeat(MAX_PROMPT_BYTES);
+    let prompt = build_startup_prompt(&req).expect("the maximum valid Task prompt");
+    assert!(prompt.len() <= MAX_STARTUP_PROMPT_BYTES);
+
+    let mut pathological = submit_request(dir);
+    pathological.task_dir = PathBuf::from("x".repeat(MAX_STARTUP_PROMPT_BYTES));
+    assert!(matches!(
+        build_startup_prompt(&pathological),
+        Err(StartupPromptError::TooLong { .. })
+    ));
+}
+
+#[test]
 fn harness_adapters_launch_in_the_single_unrestricted_mode() {
     // The documented launch commands, exactly, followed by the prompt.
     let dir = Path::new("/tmp/task");
     let req = submit_request(dir);
-    let prompt = build_startup_prompt(&req);
+    let prompt = build_startup_prompt(&req).expect("startup prompt");
     for (kind, expected) in [
         (
             HarnessKind::Claude,
@@ -727,7 +762,7 @@ fn activity_tailer_resumes_from_a_persisted_offset() {
 fn startup_prompt_points_at_structured_context_only_when_present() {
     let dir = Path::new("/var/lib/myrlet/worker/tasks/task_01");
     // No structured context: the prompt is unchanged and points nowhere extra.
-    let plain = build_startup_prompt(&submit_request(dir));
+    let plain = build_startup_prompt(&submit_request(dir)).expect("startup prompt");
     assert!(!plain.contains("structured context"), "{plain}");
     assert!(!plain.contains("myrlet --json tasks show"), "{plain}");
 
@@ -735,7 +770,7 @@ fn startup_prompt_points_at_structured_context_only_when_present() {
     // through the structured CLI command.
     let mut req = submit_request(dir);
     req.task.input = Some(serde_json::json!({"path": "src/lib.rs", "secret": "do-not-inline"}));
-    let prompt = build_startup_prompt(&req);
+    let prompt = build_startup_prompt(&req).expect("startup prompt");
     assert!(prompt.contains("structured context: input."), "{prompt}");
     assert!(
         prompt.contains("\n  myrlet --json tasks show task_01\n"),
@@ -751,7 +786,7 @@ fn startup_prompt_points_at_structured_context_only_when_present() {
     req.task.input = Some(serde_json::json!({}));
     req.task.expected_output = Some(serde_json::json!({"ok": true}));
     req.task.external_references = vec!["https://example.test/spec".into()];
-    let prompt = build_startup_prompt(&req);
+    let prompt = build_startup_prompt(&req).expect("startup prompt");
     assert!(
         prompt.contains("structured context: input, expectedOutput, externalReferences."),
         "{prompt}"
@@ -760,12 +795,9 @@ fn startup_prompt_points_at_structured_context_only_when_present() {
         prompt.contains("\n  myrlet --json tasks show task_01\n"),
         "{prompt}"
     );
-    // The Task prompt still follows the context block verbatim.
-    assert_eq!(
-        prompt
-            .rsplit_once("myrlet --json tasks show task_01")
-            .unwrap()
-            .1,
-        "\n\nRun the test suite."
+    // The Task prompt remains verbatim and last after both context pointers.
+    assert!(
+        prompt.ends_with("\nTask prompt:\nRun the test suite."),
+        "{prompt}"
     );
 }

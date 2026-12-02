@@ -101,12 +101,12 @@
   flex: 1 0 100%;
 }
 
-.island-left .category-picker {
+.island-left .workspace-picker {
   flex: 1 1 220px;
   min-width: 0;
 }
 
-.island-left .category-picker-trigger {
+.island-left .workspace-picker-trigger {
   width: 100%;
   min-width: 0;
 }
@@ -832,11 +832,11 @@
     justify-content: center;
   }
 
-  .island-left .category-picker {
+  .island-left .workspace-picker {
     flex-basis: 132px;
   }
 
-  .island-left .category-picker-trigger {
+  .island-left .workspace-picker-trigger {
     max-width: 168px;
   }
 

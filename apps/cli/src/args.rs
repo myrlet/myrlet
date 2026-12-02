@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use myrlet_protocol::{
     ExecutorKind, PermissionTier, TaskDefinition, TaskId, TaskStatus, TaskTreeDirection, WorkerId,
+    WorkspaceId,
 };
 
 use crate::CliError;
@@ -28,6 +29,7 @@ const BOOLEAN_FLAGS: &[&str] = &[
     "--clear-preferred-worker",
     "--clear-preferred-role",
     "--clear-preferred-executor-kind",
+    "--clear-prompt",
 ];
 
 /// Parsed command line: the global `--json` flag plus the selected command.
@@ -45,7 +47,7 @@ pub enum Command {
         limit: Option<usize>,
         status: Option<TaskStatus>,
         parent_task_id: Option<TaskId>,
-        category: Option<String>,
+        workspace_id: Option<WorkspaceId>,
         claimed_worker_id: Option<WorkerId>,
         owner_worker_id: Option<WorkerId>,
         cursor: Option<String>,
@@ -84,6 +86,7 @@ pub enum Command {
         id: String,
         idempotency_key: Option<String>,
         dependencies: Option<Vec<String>>,
+        workspace_id: Option<WorkspaceId>,
         title: Option<String>,
         prompt: Option<String>,
         routing: TaskRoutingUpdate,
@@ -135,6 +138,23 @@ pub enum Command {
         name: Option<String>,
         roles: Option<Vec<String>>,
     },
+    WorkspacesList,
+    WorkspacesShow {
+        id: String,
+    },
+    WorkspacesAdd {
+        id: String,
+        name: String,
+        prompt: Option<String>,
+    },
+    WorkspacesUpdate {
+        id: String,
+        name: Option<String>,
+        prompt: Option<Option<String>>,
+    },
+    WorkspacesRemove {
+        id: String,
+    },
     CapabilitiesList,
     CapabilitiesAdd {
         name: String,
@@ -146,6 +166,10 @@ pub enum Command {
     EventsWatch {
         cursor: Option<u64>,
         limit: Option<usize>,
+    },
+    /// Read the Workspace and Worker prompts captured by this Task's claim.
+    ContextShow {
+        task_id: String,
     },
     /// The Harness rewrote its Progress file: request one reconciliation.
     ProgressSync {
@@ -317,10 +341,12 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
     match scanner.take_token().as_deref() {
         Some("tasks") => tasks::parse(scanner),
         Some("workers") => workers::parse(scanner),
+        Some("workspaces") => setup::parse_workspaces(scanner),
         Some("capabilities") => setup::parse_capabilities(scanner),
         Some("stats") => setup::parse_stats(scanner),
         Some("policy") => setup::parse_policy(scanner),
         Some("events") => setup::parse_events(scanner),
+        Some("context") => local::parse_context(scanner),
         Some("result") => local::parse_result(scanner),
         Some("progress") => local::parse_progress(scanner),
         Some("done") => local::parse_done(scanner),

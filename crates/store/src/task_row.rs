@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use myrlet_protocol::{
     CancelState, ExecutorKind, RunRecord, SlotId, TaskCursor, TaskDefinition, TaskId,
-    TaskListQuery, TaskStatus, Usage, WorkerId,
+    TaskListQuery, TaskStatus, Usage, WorkerId, WorkspaceId,
 };
 
 use crate::error::StoreError;
@@ -17,7 +17,7 @@ use crate::tasks::status_str;
 pub type Text = String;
 
 pub(crate) const TASK_COLUMNS: &str =
-    "id, parent_task_id, root_task_id, depth, source_task_id, category, \
+    "id, parent_task_id, root_task_id, depth, source_task_id, workspace_id, \
      title, definition_json, status, owner_worker_id, claimed_worker_id, slot_id, executor_kind, \
      claimed_at_ms, cancel_state, cancel_reason, result_markdown, result_sha256, \
      result_observed_at_ms, result_recorded_at_ms, harness_summary, run_executor_kind, run_model, \
@@ -109,7 +109,7 @@ pub struct TaskRow {
     pub root_task_id: TaskId,
     pub depth: u8,
     pub source_task_id: Option<TaskId>,
-    pub category: String,
+    pub workspace_id: WorkspaceId,
     pub title: String,
     pub definition_json: String,
     pub status: TaskStatus,
@@ -222,7 +222,7 @@ pub(crate) fn to_task_row(raw: RawTask) -> Result<TaskRow, StoreError> {
         depth: u8::try_from(raw.3)
             .map_err(|_| StoreError::invalid("stored depth is out of range"))?,
         source_task_id: raw.4.map(TaskId::new),
-        category: raw.5,
+        workspace_id: WorkspaceId::new(raw.5),
         title: raw.6,
         definition_json: raw.7,
         status: parse_status(&raw.8)?,
@@ -303,10 +303,10 @@ impl TaskFilter {
                 rusqlite::types::Value::Text(parent.as_str().to_owned()),
             ));
         }
-        if let Some(category) = &query.category {
+        if let Some(workspace_id) = &query.workspace_id {
             predicates.push((
-                "t.category = ?",
-                rusqlite::types::Value::Text(category.clone()),
+                "t.workspace_id = ?",
+                rusqlite::types::Value::Text(workspace_id.as_str().to_owned()),
             ));
         }
         if let Some(worker) = &query.claimed_worker_id {

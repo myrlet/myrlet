@@ -24,7 +24,7 @@ export function AtlasEmptyBoard({
       {activeStatusLabel !== null || filterActive ? (
         <>
           <span className="pane-empty-title">
-            No Tasks match the current filter in this category
+            No Tasks match the current filter in this workspace
           </span>
           <button type="button" className="button button-sm" onClick={onClearFilter}>
             Clear filter
@@ -32,9 +32,9 @@ export function AtlasEmptyBoard({
         </>
       ) : (
         <>
-          <span className="pane-empty-title">No Tasks in this category</span>
+          <span className="pane-empty-title">No Tasks in this workspace</span>
           <span>
-            Choose another category, or submit Tasks from the Myrlet CLI or an
+            Choose another workspace, or submit Tasks from the Myrlet CLI or an
             enrolled agent.
           </span>
         </>

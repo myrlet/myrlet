@@ -79,9 +79,34 @@ define_id!(
     SlotId
 );
 define_id!(
+    /// Stable identifier of one logical Workspace.
+    WorkspaceId
+);
+define_id!(
     /// Opaque Worker-local handle to one submitted Harness process.
     ExecutionRef
 );
+
+/// Maximum Workspace identifier length in characters.
+pub const MAX_WORKSPACE_ID_CHARS: usize = 64;
+
+/// Whether `raw` is a stable Workspace identifier: ASCII token, 1–64 characters.
+pub fn is_workspace_id(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw != "."
+        && raw != ".."
+        && raw.len() <= MAX_WORKSPACE_ID_CHARS
+        && raw.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'+' | b'-')
+        })
+}
+
+impl WorkspaceId {
+    /// Whether this value is a stable Workspace identifier.
+    pub fn is_canonical(&self) -> bool {
+        is_workspace_id(&self.0)
+    }
+}
 
 impl SlotId {
     /// The 1-based Slot index, when this is a canonical `slot-1` … `slot-256` value.

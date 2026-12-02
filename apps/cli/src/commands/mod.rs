@@ -16,6 +16,7 @@ mod setup;
 mod tasks;
 mod watch;
 mod workers;
+mod workspaces;
 
 use local::{local_only, run_local};
 
@@ -67,7 +68,15 @@ pub async fn execute<W: Write>(
         | Command::CapabilitiesRemove { .. }
         | Command::Stats
         | Command::EventsWatch { .. }) => setup::execute(&client, command, json, stdout).await,
-        Command::ProgressSync { .. }
+        command @ (Command::WorkspacesList
+        | Command::WorkspacesShow { .. }
+        | Command::WorkspacesAdd { .. }
+        | Command::WorkspacesUpdate { .. }
+        | Command::WorkspacesRemove { .. }) => {
+            workspaces::execute(&client, command, json, stdout).await
+        }
+        Command::ContextShow { .. }
+        | Command::ProgressSync { .. }
         | Command::Done { .. }
         | Command::ResultCheck { .. }
         | Command::ResultSync { .. }
@@ -130,6 +139,9 @@ impl Command {
                 | Command::WorkersUpdate { .. }
                 | Command::CapabilitiesAdd { .. }
                 | Command::CapabilitiesRemove { .. }
+                | Command::WorkspacesAdd { .. }
+                | Command::WorkspacesUpdate { .. }
+                | Command::WorkspacesRemove { .. }
                 // Security & Trust policy writes are Admin system configuration.
                 | Command::PolicySet { .. }
         )
@@ -158,12 +170,18 @@ impl Command {
             Command::WorkersApprove { .. } => "workers approve",
             Command::WorkersUpdate { .. } => "workers update",
             Command::CapabilitiesList => "capabilities list",
+            Command::WorkspacesList => "workspaces list",
+            Command::WorkspacesShow { .. } => "workspaces show",
+            Command::WorkspacesAdd { .. } => "workspaces add",
+            Command::WorkspacesUpdate { .. } => "workspaces update",
+            Command::WorkspacesRemove { .. } => "workspaces remove",
             Command::Stats => "stats",
             Command::CapabilitiesAdd { .. } => "capabilities add",
             Command::CapabilitiesRemove { .. } => "capabilities remove",
             Command::PolicyShow => "policy show",
             Command::PolicySet { .. } => "policy set",
             Command::EventsWatch { .. } => "events watch",
+            Command::ContextShow { .. } => "context show",
             Command::ProgressSync { .. } => "progress sync",
             Command::Done { .. } => "done",
             Command::ResultCheck { .. } => "result check",

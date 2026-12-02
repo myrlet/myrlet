@@ -12,12 +12,13 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HubApiError } from "../api/client";
-import type { GlobalSnapshot, SecurityTrustSettings } from "../api/types";
+import type { GlobalSnapshot, SecurityTrustSettings, Workspace } from "../api/types";
 import { useHub } from "./useHub";
 
 const control = vi.hoisted(() => ({
   snapshot: vi.fn(),
   settings: vi.fn(),
+  workspaces: vi.fn(),
   openEvents: vi.fn(),
 }));
 
@@ -37,6 +38,10 @@ vi.mock("../api/client", async (importOriginal) => {
 
     getSecurityTrust(): Promise<SecurityTrustSettings> {
       return control.settings(this);
+    }
+
+    listWorkspaces(): Promise<{ workspaces: Workspace[] }> {
+      return control.workspaces(this);
     }
 
     openEvents(
@@ -68,13 +73,27 @@ function snapshot(eventCursor: number): GlobalSnapshot {
   };
 }
 
+function workspace(id: string, name: string): Workspace {
+  return {
+    id,
+    name,
+    prompt: null,
+    createdAtMs: 1,
+    updatedAtMs: 1,
+  };
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   control.snapshot.mockReset();
   control.settings.mockReset();
+  control.workspaces.mockReset();
   control.openEvents.mockReset();
 
   control.settings.mockResolvedValue({ requireWorkerApproval: false });
+  control.workspaces.mockResolvedValue({
+    workspaces: [workspace("general", "General")],
+  });
   control.openEvents.mockImplementation(
     (
       _client: unknown,
@@ -108,6 +127,78 @@ async function connect(result: { current: ReturnType<typeof useHub> }): Promise<
 }
 
 describe("useHub Snapshot refresh recovery", () => {
+  it("surfaces a Workspace catalog read failure without ending the session", async () => {
+    control.workspaces.mockRejectedValueOnce(
+      new HubApiError(503, "ServiceUnavailable", "catalog temporarily unavailable"),
+    );
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+
+    expect(result.current.session).not.toBeNull();
+    expect(result.current.workspaces).toBeNull();
+    expect(result.current.workspacesError).toContain("catalog temporarily unavailable");
+  });
+
+  it("loads the Workspace catalog after login and reloads it on a stream resync", async () => {
+    let endFirstStream: (outcome: string) => void = () => undefined;
+    control.openEvents
+      .mockImplementationOnce(
+        (
+          _client: unknown,
+          _cursor: number | null,
+          _signal: AbortSignal,
+          handlers: { onOpen?: () => void },
+        ) =>
+          new Promise<string>((resolve) => {
+            handlers.onOpen?.();
+            endFirstStream = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        (
+          _client: unknown,
+          _cursor: number | null,
+          signal: AbortSignal,
+          handlers: { onOpen?: () => void },
+        ) =>
+          new Promise<string>((resolve) => {
+            handlers.onOpen?.();
+            signal.addEventListener("abort", () => resolve("aborted"), { once: true });
+          }),
+      );
+
+    control.workspaces.mockResolvedValueOnce({
+      workspaces: [workspace("general", "General"), workspace("empty", "Empty")],
+    });
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+
+    expect(control.workspaces).toHaveBeenCalledTimes(1);
+    expect(result.current.workspaces?.map((entry) => entry.id)).toEqual([
+      "general",
+      "empty",
+    ]);
+
+    control.workspaces.mockResolvedValueOnce({
+      workspaces: [
+        workspace("general", "General"),
+        workspace("empty", "Empty"),
+        workspace("ops", "Operations"),
+      ],
+    });
+    control.snapshot.mockResolvedValueOnce(snapshot(2));
+    await act(async () => {
+      endFirstStream("disconnected");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS);
+    });
+
+    expect(control.workspaces).toHaveBeenCalledTimes(2);
+    expect(result.current.workspaces?.map((entry) => entry.id)).toContain("ops");
+  });
+
   it("reports reconnecting and retries a transient refresh failure", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);

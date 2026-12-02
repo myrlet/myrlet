@@ -11,7 +11,10 @@ mod setup;
 mod tasks;
 mod workers;
 
-pub use self::setup::{capability_added, capability_list, capability_removed, policy, stats};
+pub use self::setup::{
+    capability_added, capability_list, capability_removed, policy, stats, workspace_list,
+    workspace_record, workspace_removed,
+};
 pub use self::workers::{
     approved, enrollment, revoked, rotate, worker_detail, worker_list, worker_updated,
 };
@@ -107,6 +110,27 @@ pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply, as_json: bool) -> 
     }
     if let Some(hub) = &reply.hub_sha256 {
         writeln!(out, "HubSha256: {hub}")?;
+    }
+    if let Some(context) = &reply.context {
+        writeln!(out, "Workspace: {}", context.workspace_id)?;
+        writeln!(
+            out,
+            "WorkspacePrompt:\n{}",
+            context
+                .workspace_prompt
+                .as_deref()
+                .map(sanitize_terminal)
+                .unwrap_or_else(|| "(none)".to_string())
+        )?;
+        writeln!(
+            out,
+            "WorkerPrompt:\n{}",
+            context
+                .worker_prompt
+                .as_deref()
+                .map(sanitize_terminal)
+                .unwrap_or_else(|| "(none)".to_string())
+        )?;
     }
     for warning in &reply.warnings {
         writeln!(out, "Warning: {warning}")?;

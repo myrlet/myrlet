@@ -48,7 +48,8 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 
 | Table | Holds |
 | --- | --- |
-| `tasks` | Task definition and relationship fields, status, owner, claim fields (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, `cancelState`, `cancelReason`), Result (`resultMarkdown`, `resultSha256`, `resultRecordedAtMs`), activity summary and run record (`harness_summary`, `executor_kind`, `model`, `session_id`, `started_at_ms`, `ended_at_ms`, the five token-usage columns), and timestamps. No `version`. |
+| `workspaces` | Logical Workspace catalog (`id`, `name`, optional `prompt`, `created_at_ms`, `updated_at_ms`). The `general` row always exists. Owned by [Workspaces](workspaces.md). |
+| `tasks` | Task definition and relationship fields, the referenced `workspace_id`, status, owner, claim fields (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, `claimed_workspace_prompt`, `cancelState`, `cancelReason`), Result (`resultMarkdown`, `resultSha256`, `resultRecordedAtMs`), activity summary and run record (`harness_summary`, `executor_kind`, `model`, `session_id`, `started_at_ms`, `ended_at_ms`, the five token-usage columns), and timestamps. `claimed_workspace_prompt` is a private claim artifact captured by the first claim and never read by Task/Snapshot projections. No `version`. |
 | `task_deps` | Sibling dependency edges. |
 | `task_progress` | One latest Progress row per Task (Task ID, normalized steps and nullable Harness estimate from the same report, Worker observation stamp, latest and first Hub receipt times). |
 | `task_activity` | One Activity row per `(task_id, seq)` (`task_id`, `seq`, `kind`, `name`, `input`, `output`, `is_error`, `status`, `text`), upserted on `seq`. |
@@ -59,7 +60,11 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `hub_events` | Append-only `seq`, `kind`, `payload_json`, `created_at_ms` event log. |
 | `idempotency_keys` | Replayed submit/import/coordination requests, keyed by `(op, caller, key)` so one caller cannot replay another's committed result. |
 
-The `workers` row holds the server-controlled `permissionTier` (`worker` or `owner`), the Admin-set display `name` and `roles`, approval, and `inventory_json`, the Worker's latest reported `worker.hello` inventory. New pairing defaults to `worker`; only Admin can change the tier, `name`, or `roles`. Trust decisions, inventory reports, Admin updates, and their associated Pair or tier change are serialized by the existing SQLite writer. The `capabilities` table is owned by [Authorization — Capability list](authorization.md#capability-list). The authority rules for these facts live in [Authorization](authorization.md).
+The `workers` row holds the server-controlled `permissionTier` (`worker` or `owner`), the Admin-set display `name` and `roles`, approval, and `inventory_json`, the Worker's latest reported `worker.hello` inventory. New pairing defaults to `worker`; only Admin can change the tier, `name`, or `roles`. Trust decisions, inventory reports, Admin updates, and their associated Pair or tier change are serialized by the existing SQLite writer. The `capabilities` table is owned by [Authorization — Capability list](authorization.md#capability-list). The `workspaces` table and its `general` seed row are owned by [Workspaces](workspaces.md). The authority rules for these facts live in [Authorization](authorization.md).
+
+### Schema cutover
+
+Myrlet `0.1.0` is pre-release: this schema change is applied in place and there is no migration, compatibility column, dual-read path, or data rewrite. A Hub database created before the Workspace cutover is neither rewritten nor deleted; the operator must start the new Hub from a fresh `hub.sqlite` to obtain the `workspaces` table and `tasks.workspace_id`. Task grouping data from the removed `category` field is not migrated. Initialization applies the complete DDL and seed rows in one SQLite transaction, so an incompatible existing schema fails without leaving any partially created table, index, or seed row behind.
 
 ### Retention
 
@@ -73,11 +78,11 @@ Retention deletes only rows that can no longer be observed or replayed; it never
 
 ## Worker Per-Task Directory and `task.json`
 
-The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, pending Progress/Finish/cancel/Result intent, the outstanding Progress stamp and hash, and confirmed content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory.
+The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, the claim-captured Workspace and Worker prompt context, pending Progress/Finish/cancel/Result intent, the outstanding Progress stamp and hash, and confirmed content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory.
 
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. The file-ownership and size rules are owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files).
 
-`task.json` also records the `executionRef` that identifies one submitted Harness process (boot ID, process-group ID, and group-leader start time) so restart recovery can prove or disprove process identity. See [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery). It also records a local `submitError` observation when the Adapter could not start the Harness after registration, and a `terminalAtMs` stamp once handling reached its terminal report; the maintenance sweep uses that stamp for the retention below and never prunes by wall-clock guesswork.
+`task.json` also records the `executionRef` that identifies one submitted Harness process (boot ID, process-group ID, and group-leader start time) so restart recovery can prove or disprove process identity. See [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery). The `claimPromptContext` object contains the `workspaceId` and the Workspace/Worker prompts captured by the first committed claim; `myrlet context show <task-id>` reads this snapshot rather than mutable Hub or YAML state. It also records a local `submitError` observation when the Adapter could not start the Harness after registration, and a `terminalAtMs` stamp once handling reached its terminal report; the maintenance sweep uses that stamp for the retention below and never prunes by wall-clock guesswork.
 
 ### Worker Task-directory retention
 

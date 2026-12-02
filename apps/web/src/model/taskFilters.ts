@@ -43,7 +43,7 @@ export interface TaskFilterSelection {
   readonly perspective: TaskPerspective;
   /** Narrowing within the perspective; empty means all states. */
   readonly statuses: ReadonlySet<TaskStatus>;
-  /** Case-insensitive substring over title, id, category, and Worker id. */
+  /** Case-insensitive substring over title, id, Workspace id, and Worker id. */
   readonly query: string;
 }
 
@@ -89,7 +89,7 @@ export function matchesTaskFilters(
   if (query === "") {
     return true;
   }
-  return [task.id, task.title, task.category, task.claimedWorkerId ?? ""].some((value) =>
+  return [task.id, task.title, task.workspaceId, task.claimedWorkerId ?? ""].some((value) =>
     value.toLowerCase().includes(query),
   );
 }

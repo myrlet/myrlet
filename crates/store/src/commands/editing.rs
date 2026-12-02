@@ -47,6 +47,7 @@ pub fn create_task(
     let id = generate_task_id();
     validate_source_task(&tx, def)?;
     validate_capabilities(&tx, def)?;
+    crate::workspace::require_workspace(&tx, def)?;
     let (root_task_id, depth) = match &def.parent_task_id {
         Some(parent_id) => {
             // Creating a child requires authority on the parent.
@@ -154,13 +155,14 @@ pub fn update_task(
     apply_pending_update(&mut def, request);
     validate_definition(&def)?;
     validate_capabilities(&tx, &def)?;
+    crate::workspace::require_workspace(&tx, &def)?;
     connect_dependencies(&tx, task_id, &def.parent_task_id, &def.dependencies)?;
     tx.execute(
-        "UPDATE tasks SET definition_json = ?1, category = ?2, title = ?3, updated_at_ms = ?4 \
+        "UPDATE tasks SET definition_json = ?1, workspace_id = ?2, title = ?3, updated_at_ms = ?4 \
          WHERE id = ?5",
         params![
             serde_json::to_string(&def)?,
-            def.category,
+            def.workspace_id.as_str(),
             def.title,
             now_ms,
             task_id.as_str()
@@ -197,8 +199,8 @@ fn apply_pending_update(def: &mut TaskDefinition, request: &UpdateTaskRequest) {
     if let Some(value) = update.dependencies {
         def.dependencies = value;
     }
-    if let Some(value) = update.category {
-        def.category = value;
+    if let Some(value) = update.workspace_id {
+        def.workspace_id = value;
     }
     if let Some(value) = update.tags {
         def.tags = value;

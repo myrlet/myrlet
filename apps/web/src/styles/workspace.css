@@ -161,13 +161,13 @@
   padding-block: 0;
 }
 
-.workspace-nav-secondary .island-left .category-picker,
-.workspace-filter-scope .category-picker {
+.workspace-nav-secondary .island-left .workspace-picker,
+.workspace-filter-scope .workspace-picker {
   width: 190px;
   flex: 0 1 190px;
 }
 
-.workspace-filter-scope .category-picker-trigger {
+.workspace-filter-scope .workspace-picker-trigger {
   width: 100%;
   min-width: 0;
   max-width: 100%;
@@ -180,6 +180,14 @@
   flex: none;
   flex-shrink: 0;
   min-width: 0;
+}
+
+.workspace-catalog-error {
+  color: #b42318;
+  font-size: 10px;
+  line-height: 1.2;
+  max-width: 220px;
+  white-space: normal;
 }
 
 .workspace-context-kicker {
@@ -518,7 +526,7 @@
     display: none;
   }
 
-  .workspace-filter-scope .category-picker {
+  .workspace-filter-scope .workspace-picker {
     width: 100%;
     flex: 1 1 auto;
   }

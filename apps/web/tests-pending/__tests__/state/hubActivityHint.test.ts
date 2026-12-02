@@ -47,7 +47,7 @@ function stubSelectedTask(): void {
         parentTaskId: null,
         sourceTaskId: null,
         dependencies: [],
-        category: "general",
+        workspaceId: "general",
         tags: [],
         title: taskId,
         prompt: `Work on ${taskId}.`,

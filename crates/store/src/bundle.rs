@@ -121,6 +121,7 @@ pub fn import_bundle(
     for def in &resolved {
         crate::tasks::validate_source_task(&tx, def)?;
         validate_required_capabilities(&tx, def)?;
+        crate::workspace::require_workspace(&tx, def)?;
     }
 
     let mut placement = Vec::with_capacity(ids.len());

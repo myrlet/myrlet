@@ -77,6 +77,16 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
         );
     };
     match command {
+        LocalCommand::ContextShow { .. } => match record.claim_prompt_context.clone() {
+            Some(context) => LocalReply {
+                context: Some(context),
+                ..LocalReply::accepted(&command, "claim-captured prompt context")
+            },
+            None => LocalReply::rejected(
+                &command,
+                "this Task has no claim-captured Workspace and Worker prompt context",
+            ),
+        },
         LocalCommand::ProgressSync { .. } => progress_sync(core, &command, &task_id).await,
         LocalCommand::Done { .. } => {
             if core.connection_id().is_none() {

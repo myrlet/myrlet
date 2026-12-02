@@ -30,6 +30,7 @@ import type {
   WorkerDetail,
   WorkerUpdateRequest,
   WorkerUpdateResponse,
+  WorkspaceListResponse,
 } from "./types";
 
 export interface HubClientOptions {
@@ -346,6 +347,11 @@ export class HubClient {
   /** The Admin-managed capability list, available to any authenticated tier. */
   async listCapabilities(): Promise<CapabilityListResponse> {
     return this.request<CapabilityListResponse>("GET", "/v1/capabilities");
+  }
+
+  /** The Workspace catalog (Owner/Admin). */
+  async listWorkspaces(): Promise<WorkspaceListResponse> {
+    return this.request<WorkspaceListResponse>("GET", "/v1/workspaces");
   }
 
   /** Add one capability; a duplicate name returns `409`. */

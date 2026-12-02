@@ -32,7 +32,7 @@ const started = observedAt - stages[2].elapsed * minute;
 const worker = workerRecord({ name: "build-mini" });
 const baseTask = {
   claimedWorkerId: worker.workerId, executorKind: "claude" as const,
-  status: "dispatched" as const, category: "implementation",
+  status: "dispatched" as const, workspaceId: "implementation",
   createdAtMs: started, updatedAtMs: started,
   subtree: { total: 1, held: 0, queued: 0, dispatched: 1, finished: 0, cancelled: 0 },
 };

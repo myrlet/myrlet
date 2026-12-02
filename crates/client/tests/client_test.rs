@@ -476,7 +476,7 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
 
     let query = myrlet_protocol::TaskListQuery {
         status: Some(myrlet_protocol::TaskStatus::Queued),
-        category: Some("build stuff".into()),
+        workspace_id: Some(myrlet_protocol::WorkspaceId::new("build+ops:prod")),
         claimed_worker_id: Some(WorkerId::new("wkr_000000000000")),
         limit: Some(25),
         cursor: Some("1764070000000:task_01".into()),
@@ -490,8 +490,8 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
     assert!(recorded.1.starts_with("/v1/tasks?"), "{}", recorded.1);
     assert!(recorded.1.contains("status=queued"), "{}", recorded.1);
     assert!(
-        recorded.1.contains("category=build%20stuff"),
-        "a value with a space is percent-encoded: {}",
+        recorded.1.contains("workspaceId=build%2Bops%3Aprod"),
+        "`+` and `:` are percent-encoded and stay one filter value: {}",
         recorded.1
     );
     assert!(recorded.1.contains("claimedWorkerId=wkr_000000000000"));

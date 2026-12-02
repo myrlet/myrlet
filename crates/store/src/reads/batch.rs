@@ -56,7 +56,7 @@ impl Derived {
             source_task_id: row.source_task_id.clone(),
             dependencies: self.dependencies.get(id).cloned().unwrap_or_default(),
             blocked_by: self.blocked_by.get(id).cloned().unwrap_or_default(),
-            category: row.category.clone(),
+            workspace_id: row.workspace_id.clone(),
             title: row.title.clone(),
             status: row.status,
             created_at_ms: row.created_at_ms,
