@@ -561,6 +561,63 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
     );
 }
 
+/// Slot busyness is Worker-local state, not a Hub precondition: the Hub checks only that
+/// `slotId` is in range, so a Worker may commit an independent Task on the same Slot while
+/// the previous Task on that Slot is still `dispatched`. Nothing reserves a Slot before a
+/// claim, and removing the occupancy check must not weaken the per-Task single claim.
+#[tokio::test]
+async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    // Report two Slots so `slot-2` is a valid range check for the later assertion below.
+    store
+        .record_inventory(worker(), inventory(&["shell"], 2), T0)
+        .await
+        .unwrap();
+
+    let first = submit(&store, "first", definition("first on slot-1")).await;
+    let second = submit(&store, "second", definition("second on slot-1")).await;
+
+    let (dispatched_first, first_event) = store
+        .claim_task(worker(), claim(&first.id), T0)
+        .await
+        .unwrap();
+    assert_eq!(dispatched_first.task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        dispatched_first.task.slot_id.as_ref().unwrap().as_str(),
+        SLOT
+    );
+    assert!(first_event.is_some());
+
+    // The first Task is still `dispatched` on `slot-1`; the Hub must not treat the Slot as
+    // occupied, because which Slots are busy is the Worker's local state.
+    let (dispatched_second, second_event) = store
+        .claim_task(worker(), claim(&second.id), T0)
+        .await
+        .expect("Slot occupancy is not a Hub precondition");
+    assert_eq!(dispatched_second.task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        dispatched_second.task.slot_id.as_ref().unwrap().as_str(),
+        SLOT
+    );
+    assert!(second_event.is_some());
+    assert_ne!(dispatched_first.task.id, dispatched_second.task.id);
+
+    // Each Task still has exactly one committed claim: a replay on the same Slot returns the
+    // committed Task without a new claim, and the same Task cannot be recovered through a
+    // different Slot.
+    let (replayed, replayed_event) = store
+        .claim_task(worker(), claim(&first.id), T0)
+        .await
+        .unwrap();
+    assert_eq!(replayed.task.id, first.id);
+    assert!(replayed_event.is_none(), "a replay commits nothing new");
+    let other_slot = store
+        .claim_task(worker(), claim_slot(&first.id, "slot-2"), T0)
+        .await;
+    assert!(matches!(other_slot, Err(StoreError::AlreadyClaimed)));
+}
+
 #[tokio::test]
 async fn claim_requires_slot_range_and_a_configured_executor_kind() {
     let store = HubStore::open_in_memory().unwrap();

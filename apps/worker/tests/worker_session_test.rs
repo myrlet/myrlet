@@ -217,9 +217,14 @@ async fn a_wakeup_with_no_free_slot_claims_nothing() {
     hub.send_frame(support::welcome_frame());
     hub.send_frame(support::wakeup_frame("task_one"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    // The one Slot is busy, so a second hint is declined locally.
+    // The one Slot is busy, so a second hint is declined locally: no claim is posted and
+    // `task_one` keeps the Slot.
     hub.send_frame(support::wakeup_frame("task_two"));
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let second_claim = tokio::time::timeout(Duration::from_millis(500), hub.next_report()).await;
+    assert!(
+        second_claim.is_err(),
+        "a busy Slot must not produce a claim: {second_claim:?}"
+    );
 
     shutdown.send(true).expect("signal shutdown");
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
