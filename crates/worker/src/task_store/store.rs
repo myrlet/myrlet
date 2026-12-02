@@ -1,0 +1,272 @@
+//! The in-memory Task index and its write-through operations.
+
+use super::filesystem::{canonical_task_dir, load_record, TASK_RECORD};
+use super::LocalTaskRecord;
+use myrlet_protocol::id::{ExecutionRef, SlotId, TaskId};
+use myrlet_protocol::paths::{
+    ensure_private_dir, verify_private_dir, write_private_file_atomic, PathError,
+};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{PoisonError, RwLock};
+
+/// Per-Task store rooted at `worker/tasks/`: an in-memory index loaded once at startup,
+/// with write-through on every change. Slot selection, report flushes, and cancels read
+/// this index, never a disk rescan.
+#[derive(Debug)]
+pub struct TaskStore {
+    tasks_dir: PathBuf,
+    index: RwLock<BTreeMap<TaskId, LocalTaskRecord>>,
+}
+
+impl TaskStore {
+    /// Verify `worker/tasks/` is private and load every existing Task record into memory.
+    /// Corrupt or unsafe records fail closed instead of being silently dropped.
+    pub fn open(tasks_dir: PathBuf) -> Result<Self, StoreError> {
+        ensure_private_dir(&tasks_dir)?;
+        let mut index = BTreeMap::new();
+        for entry in std::fs::read_dir(&tasks_dir).map_err(|source| StoreError::Io {
+            path: tasks_dir.clone(),
+            source,
+        })? {
+            let dir = entry
+                .map_err(|source| StoreError::Io {
+                    path: tasks_dir.clone(),
+                    source,
+                })?
+                .path();
+            if let Some(record) = load_record(&tasks_dir, &dir)? {
+                index.insert(record.task_id.clone(), record);
+            }
+        }
+        Ok(Self {
+            tasks_dir,
+            index: RwLock::new(index),
+        })
+    }
+
+    /// Every retained record, ordered by `taskId`. Callers that only need identity or a
+    /// count must use [`Self::task_ids`] or [`Self::len`] instead of cloning full records.
+    pub fn load_all(&self) -> Vec<LocalTaskRecord> {
+        self.read().values().cloned().collect()
+    }
+
+    /// Every retained Task ID, ordered by `taskId`.
+    pub fn task_ids(&self) -> Vec<TaskId> {
+        self.read().keys().cloned().collect()
+    }
+
+    /// Task IDs that still owe a Hub report: every retained Task except a fully settled one.
+    ///
+    /// The poll loops use this so a settled record retained for the 24 h window is neither
+    /// cloned nor made to re-read `result.md`/`progress.json` on every tick. A settled record
+    /// by definition has an acknowledged Finish, no pending Progress/Result intent, and no
+    /// unacknowledged cancel, so nothing can still be owed for it.
+    pub fn unsettled_task_ids(&self) -> Vec<TaskId> {
+        self.read()
+            .values()
+            .filter(|record| !record.settled())
+            .map(|record| record.task_id.clone())
+            .collect()
+    }
+
+    /// Number of retained Task records.
+    pub fn len(&self) -> usize {
+        self.read().len()
+    }
+
+    /// Whether the store retains no Task records.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The recorded process group for one Task that still needs a disappearance probe.
+    pub fn pending_group_probe(&self, task_id: &TaskId) -> Option<ExecutionRef> {
+        let index = self.read();
+        let record = index.get(task_id)?;
+        (!record.group_observed_gone)
+            .then(|| record.execution_ref.clone())
+            .flatten()
+    }
+
+    /// One retained Task, or `None` when this Worker never registered it.
+    pub fn get(&self, task_id: &TaskId) -> Option<LocalTaskRecord> {
+        self.read().get(task_id).cloned()
+    }
+
+    /// Durably register a claimed Task **before** invoking the Harness. Returns `false`
+    /// when the `taskId` is already registered, so a replayed claim reply can never launch
+    /// a second execution.
+    pub fn register_if_absent(&self, record: LocalTaskRecord) -> Result<bool, StoreError> {
+        let mut index = self.write_guard();
+        if index.contains_key(&record.task_id) {
+            return Ok(false);
+        }
+        self.write(&record)?;
+        index.insert(record.task_id.clone(), record);
+        Ok(true)
+    }
+
+    /// Read-modify-write one record **disk-first**: the mutated copy is persisted before it
+    /// replaces the in-memory value, so memory never claims durable state that was not
+    /// written. Returns `Ok(None)` when the Task is not registered, and an error (with the
+    /// previous in-memory value intact) when the write fails.
+    ///
+    /// Callers that coordinate a Hub write with local state must treat `Err` as "nothing
+    /// changed" and never send on the strength of an unpersisted intent.
+    pub fn update(
+        &self,
+        task_id: &TaskId,
+        mutate: impl FnOnce(&mut LocalTaskRecord),
+    ) -> Result<Option<LocalTaskRecord>, StoreError> {
+        let mut index = self.write_guard();
+        let Some(record) = index.get(task_id) else {
+            return Ok(None);
+        };
+        let mut next = record.clone();
+        mutate(&mut next);
+        if &next == record {
+            // A no-op poll never rewrites `task.json`.
+            return Ok(Some(next));
+        }
+        self.write(&next)?;
+        index.insert(task_id.clone(), next.clone());
+        Ok(Some(next))
+    }
+
+    /// Slots still occupied by local handling.
+    pub fn occupied_slots(&self) -> Vec<SlotId> {
+        self.read()
+            .values()
+            .filter(|record| record.occupies_slot())
+            .map(|record| record.slot_id.clone())
+            .collect()
+    }
+
+    /// Task IDs still bound to this Worker (no acknowledged Finish), for `worker.hello`.
+    pub fn retained_task_ids(&self) -> Vec<TaskId> {
+        self.read()
+            .values()
+            .filter(|record| !record.finish_acked())
+            .map(|record| record.task_id.clone())
+            .collect()
+    }
+
+    /// Forget one fully settled Task: remove its in-memory record and its per-Task
+    /// directory. The caller must have proven the Task is terminal and that nothing is
+    /// still pending (Finish acknowledged, no outstanding Progress/Result/Activity intent).
+    /// Missing files are not an error; the record is dropped last so a failure leaves a
+    /// retryable state.
+    pub fn prune(&self, task_id: &TaskId) -> Result<bool, StoreError> {
+        if !task_id.is_valid_segment() {
+            return Err(StoreError::InvalidTaskId(task_id.to_string()));
+        }
+        // Serialize the filesystem removal with every register/update. A concurrent `update`
+        // must either finish before the directory disappears or observe the removed index.
+        let mut index = self.write_guard();
+        let dir = self.tasks_dir.join(task_id.as_str());
+        // Re-verify the exact canonical entry immediately before removal: a symlinked,
+        // non-directory, or over-permissive path is never traversed or `remove_dir_all`-ed.
+        match std::fs::symlink_metadata(&dir) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(StoreError::UnsafeTaskDir {
+                    path: dir,
+                    reason: "refusing to prune a symlinked Task directory".to_string(),
+                });
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(StoreError::UnsafeTaskDir {
+                    path: dir,
+                    reason: "refusing to prune a non-directory Task entry".to_string(),
+                });
+            }
+            Ok(_) => verify_private_dir(&dir).map_err(|error| StoreError::UnsafeTaskDir {
+                path: dir.clone(),
+                reason: error.to_string(),
+            })?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => return Err(StoreError::Io { path: dir, source }),
+        }
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => return Err(StoreError::Io { path: dir, source }),
+        }
+        Ok(index.remove(task_id).is_some())
+    }
+
+    /// The private directory for one Task, verified `0700` and created if absent.
+    pub fn task_dir(&self, task_id: &TaskId) -> Result<PathBuf, StoreError> {
+        if !task_id.is_valid_segment() {
+            return Err(StoreError::InvalidTaskId(task_id.to_string()));
+        }
+        let dir = self.tasks_dir.join(task_id.as_str());
+        ensure_private_dir(&dir)?;
+        Ok(dir)
+    }
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<TaskId, LocalTaskRecord>> {
+        self.index.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write_guard(&self) -> std::sync::RwLockWriteGuard<'_, BTreeMap<TaskId, LocalTaskRecord>> {
+        self.index.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Persist one record atomically under its Task directory (`0600` file, `0700` dir).
+    fn write(&self, record: &LocalTaskRecord) -> Result<(), StoreError> {
+        // A record may never carry a `taskDir` that differs from its canonical private
+        // directory; a recovered record is re-validated before it can be written back.
+        let expected = canonical_task_dir(&self.tasks_dir, &record.task_id)?;
+        if record.task_dir != expected {
+            return Err(StoreError::TaskDirMismatch {
+                task_id: record.task_id.clone(),
+                found: record.task_dir.clone(),
+                expected,
+            });
+        }
+        // Re-verify the exact directory entry before writing, so a swapped symlink or a
+        // widened mode fails closed rather than receiving a write.
+        verify_private_dir(&record.task_dir)?;
+        let path = record.task_dir.join(TASK_RECORD);
+        let bytes = serde_json::to_vec(record).map_err(|source| StoreError::Record {
+            path: path.clone(),
+            source,
+        })?;
+        write_private_file_atomic(&path, &bytes)?;
+        Ok(())
+    }
+}
+
+/// Failures of the local per-Task store.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("task id {0:?} is not a safe single path segment")]
+    InvalidTaskId(String),
+    #[error("task record at {path:?} is not a valid record document")]
+    Record {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("task store I/O error at {path:?}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    /// An entry under `worker/tasks/` is not a safe private Task directory. Recovery fails
+    /// closed instead of adopting, `chmod`-ing, or skipping it.
+    #[error("unsafe Task directory {path:?}: {reason}")]
+    UnsafeTaskDir { path: PathBuf, reason: String },
+    /// A recovered record's `taskDir` is not the canonical private directory for its ID
+    /// (traversal, symlink, relative, or external path) or disagrees with its directory name.
+    #[error("task record for {task_id:?} names taskDir {found:?}, expected {expected:?}")]
+    TaskDirMismatch {
+        task_id: TaskId,
+        found: PathBuf,
+        expected: PathBuf,
+    },
+    #[error(transparent)]
+    Path(#[from] PathError),
+}

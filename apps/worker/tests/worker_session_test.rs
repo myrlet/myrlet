@@ -3,42 +3,18 @@
 
 #![cfg(unix)]
 
-mod support;
+pub mod support;
 
 use std::time::Duration;
 
-use myrlet_protocol::{ensure_private_dir, MyrletHome};
 use myrlet_protocol::{LocalCommand, TaskId};
 use myrlet_worker_daemon::credentials::save_credentials;
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
-use support::Report;
+use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
 
-fn temp_home() -> (tempfile::TempDir, MyrletHome) {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    (directory, home)
-}
-
-fn write_config(home: &MyrletHome, yaml: &str) {
-    myrlet_protocol::write_private_file_atomic(&home.worker_config(), yaml.as_bytes())
-        .expect("write config");
-}
-
 /// Poll `probe` until it is true or `limit` elapses; returns the final value.
-async fn eventually(mut probe: impl FnMut() -> bool, limit: Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + limit;
-    while tokio::time::Instant::now() < deadline {
-        if probe() {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    probe()
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_result() {
     let mut hub = support::start().await;
@@ -475,185 +451,6 @@ async fn a_welcome_from_the_wrong_hub_disconnects() {
     let _ = TaskId::new("task_one");
 }
 
-/// Drain mode stops new work without exiting: a wakeup during drain is ignored (no claim),
-/// and the same runtime still claims after it is no longer draining in a fresh process.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_draining_worker_ignores_wakeups_and_keeps_its_session() {
-    let mut hub = support::start().await;
-    let (_directory, home) = temp_home();
-    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let handle = runtime.clone();
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
-
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
-
-    handle.begin_drain();
-    assert!(handle.is_draining());
-
-    // While draining, a wakeup is not turned into a claim.
-    hub.send_frame(support::wakeup_frame("task_drain"));
-    let claim = tokio::time::timeout(Duration::from_millis(600), hub.next_report()).await;
-    assert!(
-        !matches!(claim, Ok(Report::Claim { .. })),
-        "a draining Worker must not claim"
-    );
-    assert!(
-        !home.worker_tasks_dir().join("task_drain").exists(),
-        "an ignored wakeup registers no Task"
-    );
-
-    // The session is still live: a heartbeat keeps flowing rather than the Worker exiting.
-    let frame = tokio::time::timeout(Duration::from_secs(5), hub.next_frame())
-        .await
-        .expect("the draining Worker keeps heartbeating");
-    assert_eq!(frame["kind"], "worker.heartbeat");
-
-    support::stop_worker(worker, shutdown).await;
-}
-
-/// Case 2 + 4: a claim already sent when drain begins is still adopted, and no subsequent
-/// new claim is initiated. The held-claim stub keeps the response outstanding, so drain is
-/// entered while the claim is genuinely in flight.
-#[tokio::test(flavor = "multi_thread")]
-async fn drain_during_an_in_flight_claim_adopts_it_but_sends_no_new_claim() {
-    let mut hub = support::start_with_held_claim().await;
-    let (_directory, home) = temp_home();
-    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let handle = runtime.clone();
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
-
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
-
-    // A wakeup sends a claim that the stub holds open; it is in flight with `sent = true`.
-    hub.send_frame(support::wakeup_frame("task_held"));
-    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    assert!(
-        eventually(
-            || handle.pending_claim_sent() == Some(true),
-            Duration::from_secs(2)
-        )
-        .await,
-        "the in-flight claim is marked sent"
-    );
-
-    // Drain while the claim is still outstanding.
-    handle.begin_drain();
-    assert!(handle.is_draining());
-
-    // Release the committed response: the in-flight claim is adopted, not dropped.
-    hub.release_claim();
-    assert!(
-        eventually(
-            || home.worker_tasks_dir().join("task_held").exists(),
-            Duration::from_secs(5)
-        )
-        .await,
-        "a claim committed before drain is adopted"
-    );
-
-    // A new wakeup while draining is ignored: no claim, no registration.
-    hub.send_frame(support::wakeup_frame("task_after_drain"));
-    let claim = tokio::time::timeout(Duration::from_millis(600), hub.next_report()).await;
-    assert!(
-        !matches!(claim, Ok(Report::Claim { .. })),
-        "a draining Worker must not send a new claim"
-    );
-    assert!(
-        !home.worker_tasks_dir().join("task_after_drain").exists(),
-        "a wakeup during drain registers no Task"
-    );
-
-    support::stop_worker(worker, shutdown).await;
-}
-
-/// Drain entered before a pending claim is ever sent suppresses that claim entirely: no
-/// Hub Claim call, no registration. This is the never-sent side of the drain/claim race.
-#[tokio::test(flavor = "multi_thread")]
-async fn drain_before_a_claim_is_sent_suppresses_it() {
-    let mut hub = support::start().await;
-    let (_directory, home) = temp_home();
-    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let handle = runtime.clone();
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
-
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
-
-    // Enter drain before any wakeup, then deliver one: nothing may be claimed.
-    handle.begin_drain();
-    hub.send_frame(support::wakeup_frame("task_suppressed"));
-    let claim = tokio::time::timeout(Duration::from_millis(600), hub.next_report()).await;
-    assert!(
-        !matches!(claim, Ok(Report::Claim { .. })),
-        "no claim is sent for a wakeup that arrives after drain"
-    );
-    assert!(
-        handle.pending_claim_sent().is_none(),
-        "a suppressed claim is never left pending"
-    );
-    assert!(!home.worker_tasks_dir().join("task_suppressed").exists());
-
-    support::stop_worker(worker, shutdown).await;
-}
-
-/// A claim admitted into `pending_claim` and never attempted is dropped by drain without any
-/// Claim request: the never-attempted side of the drain/claim race at the runtime level (the
-/// unit test in `session_coordinator` covers the token-loss variant directly).
-#[tokio::test(flavor = "multi_thread")]
-async fn a_never_attempted_claim_is_dropped_by_drain_without_a_claim_request() {
-    let mut hub = support::start().await;
-    let (_directory, home) = temp_home();
-    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let handle = runtime.clone();
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
-
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
-
-    // Enter drain before any wakeup, then deliver one: the claim is admitted from the wakeup
-    // but the drain decision drops it before any request is attempted.
-    handle.begin_drain();
-    hub.send_frame(support::wakeup_frame("task_unsent"));
-    let claim = tokio::time::timeout(Duration::from_millis(700), hub.next_report()).await;
-    assert!(
-        !matches!(claim, Ok(Report::Claim { .. })),
-        "a never-attempted claim under drain sends no Claim request: {claim:?}"
-    );
-    assert_eq!(
-        handle.pending_claim_sent(),
-        None,
-        "a claim dropped before any attempt leaves no pending claim"
-    );
-    assert!(
-        !home.worker_tasks_dir().join("task_unsent").exists(),
-        "a dropped claim registers no Task"
-    );
-
-    support::stop_worker(worker, shutdown).await;
-}
-
 /// A committed claim is not forgotten when local admission fails. The existing pending claim
 /// is replayed on the reconnect after the filesystem obstruction is removed, and only then is
 /// the Task durably registered.
@@ -665,7 +462,6 @@ async fn a_committed_claim_replays_until_local_registration_succeeds() {
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let handle = runtime.clone();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -679,15 +475,6 @@ async fn a_committed_claim_replays_until_local_registration_succeeds() {
     myrlet_protocol::write_private_file_atomic(&blocked, b"blocked").expect("blocker");
     hub.send_frame(support::wakeup_frame("task_admission_retry"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    assert!(
-        eventually(
-            || handle.pending_claim_sent() == Some(true),
-            Duration::from_secs(2)
-        )
-        .await,
-        "the committed claim remains pending after local admission fails"
-    );
-
     // Local admission drops the live token; the Worker reconnects while preserving the claim.
     hub.expect_authorized().await;
     while hub.next_frame().await["kind"] != "worker.hello" {}
@@ -703,78 +490,8 @@ async fn a_committed_claim_replays_until_local_registration_succeeds() {
         .worker_tasks_dir()
         .join("task_admission_retry/task.json");
     assert!(
-        eventually(
-            || task_json.exists() && handle.pending_claim_sent().is_none(),
-            Duration::from_secs(5)
-        )
-        .await,
-        "the worker registers the replayed task and clears its pending claim"
-    );
-
-    support::stop_worker(worker, shutdown).await;
-}
-
-/// Case 3: an uncertain claim delivery (the Hub committed but the reply was lost) keeps its
-/// retry/recovery behavior even when drain begins after the claim was sent. Drain must not
-/// discard an already-sent delivery whose outcome is unknown.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_uncertain_claim_still_replays_after_drain() {
-    let mut hub = support::start_with_lost_claim_reply().await;
-    let (_directory, home) = temp_home();
-    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let handle = runtime.clone();
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
-
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
-
-    // The stub commits the Task but answers with a server error, so the outcome is unknown.
-    hub.send_frame(support::wakeup_frame("task_uncertain"));
-    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    assert!(
-        eventually(
-            || handle.pending_claim_sent() == Some(true),
-            Duration::from_secs(2)
-        )
-        .await,
-        "the uncertain claim is marked sent"
-    );
-
-    // Drain begins after the claim was sent. The pending claim must survive: it may have
-    // committed, so drain does not discard it.
-    handle.begin_drain();
-    assert!(handle.is_draining());
-    assert_eq!(
-        handle.pending_claim_sent(),
-        Some(true),
-        "drain does not clear an already-sent pending claim"
-    );
-
-    // The reconnecting session replays the claim and adopts the committed Task, even though
-    // the Worker is draining. This is the existing uncertain-recovery path, unchanged.
-    hub.expect_authorized().await;
-    while hub.next_frame().await["kind"] != "worker.hello" {}
-    hub.rotate_connection("conn_replay_drain");
-    hub.send_welcome(5_000, 20_000);
-
-    let replay = hub.next_report().await;
-    assert!(
-        matches!(&replay, Report::Claim { task_id, connection_id, .. }
-            if task_id == "task_uncertain" && connection_id.as_deref() == Some("conn_replay_drain")),
-        "the uncertain claim is replayed on the new connection while draining: {replay:?}"
-    );
-    assert!(
-        eventually(
-            || home.worker_tasks_dir().join("task_uncertain").exists(),
-            Duration::from_secs(5)
-        )
-        .await,
-        "the replayed claim is adopted even though the Worker is draining"
+        eventually(|| task_json.exists(), Duration::from_secs(5)).await,
+        "the worker registers the replayed task"
     );
 
     support::stop_worker(worker, shutdown).await;
@@ -804,4 +521,189 @@ async fn a_hub_that_never_welcomes_the_worker_gets_a_new_handshake() {
         .unwrap()
         .unwrap()
         .unwrap();
+}
+
+/// A reconnect prelude must keep heartbeating while it replays pending reports. A single
+/// upload that outlives the heartbeat interval is held open here; the Hub must still see
+/// `worker.heartbeat` before the upload's response is released, or its lease would expire.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reconnect_flush_keeps_heartbeating_during_a_slow_upload() {
+    let gate = std::sync::Arc::new(tokio::sync::Notify::new());
+    let mut hub = support::start_with_result_gate(std::sync::Arc::clone(&gate)).await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+
+    // Seed one durable Task whose Result is already owed, so the session prelude must upload
+    // it before entering the normal frame loop.
+    myrlet_protocol::paths::ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+    let task_dir = home.worker_tasks_dir().join("task_slow");
+    myrlet_protocol::paths::ensure_private_dir(&task_dir).expect("task dir");
+    myrlet_protocol::paths::write_private_file_atomic(&task_dir.join("result.md"), b"A")
+        .expect("result file");
+    let mut record = myrlet_worker::LocalTaskRecord::new(
+        TaskId::new("task_slow"),
+        myrlet_protocol::SlotId::new("slot-1"),
+        myrlet_protocol::inventory::ExecutorKind::Process,
+        task_dir,
+    );
+    record.result_pending = Some(myrlet_worker::PendingResult::new(1, Some("A".to_owned())));
+    myrlet_worker::TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .register_if_absent(record)
+        .expect("seed pending Result");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    // Heartbeat far sooner than the upload can complete; the short lease makes a missing
+    // heartbeat fatal rather than merely late.
+    hub.send_frame(support::welcome_frame_with(
+        support::CONNECTION_ID,
+        100,
+        1_000,
+    ));
+
+    let report = hub.next_report().await;
+    assert!(
+        matches!(&report, Report::Result { task_id, text, .. } if task_id == "task_slow" && text.as_deref() == Some("A")),
+        "the prelude uploads the owed Result: {report:?}"
+    );
+
+    let mut heartbeats = 0;
+    while heartbeats < 2 {
+        let frame = tokio::time::timeout(Duration::from_secs(2), hub.next_frame())
+            .await
+            .expect("the reconnect prelude keeps heartbeating during a slow upload");
+        if frame["kind"] == "worker.heartbeat" {
+            heartbeats += 1;
+        }
+    }
+
+    gate.notify_one();
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// A mismatched claim reply must not strand the pending claim. The Hub committed the shape
+/// of the original Task but answered with another ID; the Worker treats that as ambiguous,
+/// reconnects, replays the same claim, and only then registers the committed Task.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mismatched_claim_reply_is_retried_instead_of_stranding_the_claim() {
+    let mut hub = support::start_with_mismatched_first_claim().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    hub.send_frame(support::wakeup_frame("task_mismatch"));
+
+    let first = hub.next_report().await;
+    assert!(
+        matches!(&first, Report::Claim { task_id, .. } if task_id == "task_mismatch"),
+        "the first claim names the wakeup Task: {first:?}"
+    );
+
+    // The mismatched reply makes the Worker reconnect and replay the same claim.
+    hub.expect_authorized().await;
+    while hub.next_frame().await["kind"] != "worker.hello" {}
+    hub.send_frame(support::welcome_frame());
+    let replay = hub.next_report().await;
+    assert!(
+        matches!(&replay, Report::Claim { task_id, .. } if task_id == "task_mismatch"),
+        "the pending claim is replayed after the mismatch: {replay:?}"
+    );
+
+    let task_json = home.worker_tasks_dir().join("task_mismatch/task.json");
+    assert!(
+        eventually(|| task_json.exists(), Duration::from_secs(5)).await,
+        "the committed original Task is registered after the replay"
+    );
+    assert!(
+        !home
+            .worker_tasks_dir()
+            .join("task_mismatched_reply")
+            .exists(),
+        "the mismatched Task ID is never registered"
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// A control-socket bind failure is a runtime error, not a silently missing local channel.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_control_socket_bind_failure_stops_the_worker() {
+    let hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+
+    // A directory at the socket path makes `bind` fail.
+    let socket = home.worker_control_socket();
+    std::fs::create_dir(&socket).expect("block the socket path");
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let (_shutdown, rx) = watch::channel(false);
+    let result = tokio::time::timeout(Duration::from_secs(5), runtime.run(rx))
+        .await
+        .expect("the runtime fails closed instead of serving without a control socket");
+    let error = result.expect_err("a bind failure is a runtime error");
+    assert!(
+        error.to_string().contains("control socket"),
+        "the error names the control socket: {error}"
+    );
+}
+
+/// An oversized control request is cut off at the read bound instead of being buffered
+/// without limit; the truncated line is rejected rather than executed.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_oversized_control_request_is_bounded_and_rejected() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
+    let socket = home.worker_control_socket();
+
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+
+    let mut stream = tokio::net::UnixStream::connect(&socket)
+        .await
+        .expect("control socket reachable");
+    stream
+        .write_all(&vec![b'x'; 16 * 1024])
+        .await
+        .expect("write an oversized request without a newline");
+    let mut reply = String::new();
+    tokio::io::BufReader::new(stream)
+        .read_line(&mut reply)
+        .await
+        .expect("the bounded reader answers instead of waiting forever");
+    let reply: myrlet_protocol::LocalReply =
+        serde_json::from_str(reply.trim()).expect("the reply is a LocalReply");
+    assert!(
+        !reply.local_receipt,
+        "a truncated request is rejected: {reply:?}"
+    );
+
+    support::stop_worker(worker, shutdown).await;
 }

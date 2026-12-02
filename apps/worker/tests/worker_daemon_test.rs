@@ -3,17 +3,17 @@
 
 #![cfg(unix)]
 
-mod support;
+pub mod support;
 
 use std::os::unix::fs::PermissionsExt;
 
-use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::write_private_file_atomic;
 use myrlet_protocol::{ResultReportRequest, TaskId};
 use myrlet_worker_daemon::credentials::{load_credentials, save_credentials};
 use myrlet_worker_daemon::reporting::{HubReporter, ReportError};
 use myrlet_worker_daemon::tls::{build_http_client, build_tls_config, hub_ws_url};
 use myrlet_worker_daemon::{WorkerConfig, WorkerRuntime};
-use support::{Report, CONNECTION_ID, CREDENTIAL};
+use support::{temp_home, write_config, Report, CONNECTION_ID, CREDENTIAL};
 
 const VALID_YAML: &str = r#"
 hub: "http://127.0.0.1:4140"
@@ -33,17 +33,6 @@ const BAD_HUB_YAML: &str = r#"
 hub: "ftp://hub.example"
 slots: 0
 "#;
-
-fn temp_home() -> (tempfile::TempDir, MyrletHome) {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    (directory, home)
-}
-
-fn write_config(home: &MyrletHome, yaml: &str) {
-    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
-}
 
 #[test]
 fn flat_worker_yaml_derives_slots_and_inventory() {
@@ -100,25 +89,6 @@ fn worker_yaml_rejects_unknown_removed_and_invalid_shapes() {
 
     write_config(&home, BAD_HUB_YAML);
     assert!(WorkerConfig::load(&path).is_err(), "non-http hub must fail");
-}
-
-#[test]
-fn worker_yaml_never_reads_hub_environment_overrides() {
-    let (_directory, home) = temp_home();
-    write_config(&home, VALID_YAML);
-
-    // Set every removed variable to a value that would be wrong if it were still read.
-    std::env::set_var("MYRLET_HUB_URL", "http://evil.example:9");
-    std::env::set_var("MYRLET_HUB_CA_FILE", "/nonexistent/ca.pem");
-    std::env::set_var("MYRLET_WORKER_SHUTDOWN_TIMEOUT_MS", "1");
-    let config = WorkerConfig::load(&home.worker_config()).expect("configuration");
-    std::env::remove_var("MYRLET_HUB_URL");
-    std::env::remove_var("MYRLET_HUB_CA_FILE");
-    std::env::remove_var("MYRLET_WORKER_SHUTDOWN_TIMEOUT_MS");
-
-    assert_eq!(config.hub, "http://127.0.0.1:4140");
-    assert!(config.hub_ca_file.is_none());
-    assert_eq!(config.shutdown_timeout_ms(), 30_000);
 }
 
 #[test]

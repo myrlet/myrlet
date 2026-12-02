@@ -1,9 +1,7 @@
 //! In-process Hub stub: Task-centric Worker HTTP endpoints plus one WSS control socket.
 //!
 //! Shared by several test binaries; each exercises a subset of these helpers, so helpers a
-//! given binary does not touch are expected rather than dead.
-
-#![allow(dead_code)]
+//! given binary does not touch remain public to the test crate rather than being dead code.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -18,7 +16,10 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::{SinkExt, StreamExt};
-use myrlet_protocol::{ActivityItem, ActivityUploadReceipt, ActivityUploadRequest, RunRecord};
+use myrlet_protocol::{
+    ensure_private_dir, write_private_file_atomic, ActivityItem, ActivityUploadReceipt,
+    ActivityUploadRequest, MyrletHome, RunRecord,
+};
 use myrlet_protocol::{
     ClaimTaskRequest, ClaimTaskResponse, FinishReceipt, FinishReportRequest, ProgressFileDocument,
     ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, SlotId, TaskId,
@@ -30,6 +31,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex;
 
+use myrlet_worker::TaskStore;
 use myrlet_worker_daemon::credentials::WorkerCredentials;
 
 pub const WORKER_ID: &str = "wkr_000000000000";
@@ -98,6 +100,8 @@ struct HubState {
     progress_gate: Option<Arc<tokio::sync::Notify>>,
     /// Truncate the first claim acknowledgement after committing the Task.
     lose_first_claim_reply: Arc<Mutex<bool>>,
+    /// Commit the first claim but answer with a different Task ID (a mismatched reply).
+    mismatch_first_claim: Arc<AtomicBool>,
     /// The committed Task, replayed to the owning Worker on a repeated claim.
     committed: Arc<Mutex<Option<TaskRecord>>>,
     /// Hold one successful claim response until `claim_held` is cleared.
@@ -235,13 +239,38 @@ impl StubHub {
     }
 }
 
+/// A temporary `MYRLET_HOME` with its private `worker/` directory already created.
+pub fn temp_home() -> (tempfile::TempDir, MyrletHome) {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
+    ensure_private_dir(&home.worker_dir()).expect("worker dir");
+    (directory, home)
+}
+
+/// Write `yaml` as the private `worker.yaml` under `home`.
+pub fn write_config(home: &MyrletHome, yaml: &str) {
+    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
+}
+
+/// Poll `probe` until it is true or `limit` elapses; returns the final value.
+pub async fn eventually(mut probe: impl FnMut() -> bool, limit: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + limit;
+    while tokio::time::Instant::now() < deadline {
+        if probe() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    probe()
+}
+
 /// Start the stub Hub in its default mode.
 pub async fn start() -> StubHub {
     launch(Options::default()).await
 }
 
-/// A stub Hub that rejects every Progress write with a stale connection token, so the
-/// Worker must reconnect and retry with the new one.
+/// A stub Hub whose first welcome advertises a stale connection token, so the first Progress
+/// write is rejected and the Worker must reconnect and retry with the new one.
 pub async fn start_with_stale_first_connection() -> StubHub {
     launch(Options {
         stale_first_connection: true,
@@ -272,6 +301,16 @@ pub async fn start_with_result_gate(gate: Arc<tokio::sync::Notify>) -> StubHub {
 pub async fn start_with_lost_claim_reply() -> StubHub {
     launch(Options {
         lose_first_claim_reply: true,
+        ..Options::default()
+    })
+    .await
+}
+
+/// Start a stub Hub whose first claim commits the requested Task but replies with a different
+/// Task ID, so the Worker must treat the admission as ambiguous and replay the claim.
+pub async fn start_with_mismatched_first_claim() -> StubHub {
+    launch(Options {
+        mismatch_first_claim: true,
         ..Options::default()
     })
     .await
@@ -400,6 +439,7 @@ struct Options {
     result_gate: Option<(Arc<tokio::sync::Notify>, StatusCode)>,
     progress_gate: Option<Arc<tokio::sync::Notify>>,
     lose_first_claim_reply: bool,
+    mismatch_first_claim: bool,
     claim_gate: Option<Arc<tokio::sync::Notify>>,
     claim_refused: bool,
     finish_fails: bool,
@@ -429,6 +469,7 @@ async fn launch(options: Options) -> StubHub {
         result_gate_used: Arc::new(AtomicBool::new(false)),
         progress_gate: options.progress_gate,
         lose_first_claim_reply: Arc::new(Mutex::new(options.lose_first_claim_reply)),
+        mismatch_first_claim: Arc::new(AtomicBool::new(options.mismatch_first_claim)),
         committed: Arc::default(),
         claim_gate: options.claim_gate.clone(),
         claim_held: Arc::clone(&claim_held),
@@ -767,6 +808,29 @@ async fn claim(
         );
     }
     let losing = std::mem::take(&mut *state.lose_first_claim_reply.lock().await);
+    if state.mismatch_first_claim.swap(false, Ordering::SeqCst) {
+        // The Hub commits the requested Task but answers with a different one. The Worker
+        // must keep the pending claim and replay it rather than strand it in `Attempting`.
+        let committed = stub_task(&body.task_id, &body.slot_id, state.executor_kind);
+        *state.committed.lock().await = Some(committed);
+        let mismatched = stub_task(
+            &TaskId::new("task_mismatched_reply"),
+            &body.slot_id,
+            state.executor_kind,
+        );
+        return (
+            StatusCode::OK,
+            Json(
+                serde_json::to_value(ClaimTaskResponse {
+                    task: mismatched,
+                    workspace_prompt: state
+                        .scoped_claim
+                        .map(|claim| claim.workspace_prompt.into()),
+                })
+                .expect("claim response json"),
+            ),
+        );
+    }
     // Replaying the same claim after a lost reply returns the committed Task.
     if let Some(committed) = state.committed.lock().await.clone() {
         if committed.id == body.task_id && committed.slot_id.as_ref() == Some(&body.slot_id) {
@@ -996,6 +1060,30 @@ pub fn claude_yaml(hub_url: &str, slots: u16, program: &str) -> String {
 /// The Task directory path for one Task inside a Home.
 pub fn task_dir(home: &myrlet_protocol::MyrletHome, task_id: &str) -> std::path::PathBuf {
     home.worker_tasks_dir().join(task_id)
+}
+
+/// Read the durable per-Task record the Worker wrote to `tasks/<id>/task.json`.
+pub fn stored_record(
+    home: &myrlet_protocol::paths::MyrletHome,
+    task_id: &str,
+) -> Option<myrlet_worker::LocalTaskRecord> {
+    TaskStore::open(home.worker_tasks_dir())
+        .ok()
+        .and_then(|store| store.get(&myrlet_protocol::TaskId::new(task_id)))
+}
+
+/// Occupied Slots as recorded in the durable per-Task `task.json` files.
+pub fn occupied_slots(home: &myrlet_protocol::paths::MyrletHome) -> Vec<SlotId> {
+    TaskStore::open(home.worker_tasks_dir())
+        .map(|store| store.occupied_slots())
+        .unwrap_or_default()
+}
+
+/// Number of Task records retained in the durable store.
+pub fn retained_task_count(home: &myrlet_protocol::paths::MyrletHome) -> usize {
+    TaskStore::open(home.worker_tasks_dir())
+        .map(|store| store.len())
+        .unwrap_or_default()
 }
 
 /// Allow more than the Worker's default 30 s `shutdownTimeoutMs` drain bound so a test fails

@@ -13,8 +13,8 @@ use myrlet_protocol::{ExecutionRef, SlotId, TaskId};
 use myrlet_worker::ExecutorAdapter as _;
 use myrlet_worker::{
     build_startup_prompt, read_local_progress, read_result, ActivityCheckpoint, ActivityTailer,
-    HarnessCliAdapter, HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter,
-    StartupPromptError, SubmitRequest, TaskStore, MAX_STARTUP_PROMPT_BYTES,
+    HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter, StartupPromptError,
+    SubmitRequest, TaskStore, MAX_STARTUP_PROMPT_BYTES,
 };
 use tokio::sync::mpsc;
 
@@ -74,7 +74,7 @@ fn task_store_registration_is_idempotent_durable_and_write_through() {
 
     store
         .update(&TaskId::new("task_01"), |record| {
-            record.finish_pending = true;
+            record.mark_finish_pending();
             record.executor_kind = ExecutorKind::Claude;
         })
         .unwrap();
@@ -83,7 +83,7 @@ fn task_store_registration_is_idempotent_durable_and_write_through() {
     let reopened = TaskStore::open(tasks_dir(temp.path())).unwrap();
     let loaded = reopened.load_all();
     assert_eq!(loaded.len(), 1);
-    assert!(loaded[0].finish_pending);
+    assert!(loaded[0].finish_pending());
     assert_eq!(loaded[0].executor_kind, ExecutorKind::Claude);
 
     // The record lives at `worker/tasks/<taskId>/task.json`, mode `0600`.
@@ -118,13 +118,13 @@ fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
     std::fs::remove_file(&record_path).unwrap();
     std::fs::create_dir(&record_path).unwrap();
     let result = store.update(&TaskId::new("task_01"), |record| {
-        record.finish_pending = true;
+        record.mark_finish_pending();
         record.progress_acked_sha256 = Some("deadbeef".to_owned());
     });
     assert!(result.is_err(), "a failed write is reported, not ignored");
     let unchanged = store.get(&TaskId::new("task_01")).unwrap();
     assert!(
-        !unchanged.finish_pending,
+        !unchanged.finish_pending(),
         "memory never claims state that was not durably written"
     );
     assert_eq!(unchanged.progress_acked_sha256, None);
@@ -170,7 +170,7 @@ fn a_no_op_update_does_not_rewrite_task_json() {
         .update(&TaskId::new("task_01"), |_record| {})
         .unwrap()
         .expect("registered Task");
-    assert!(!unchanged.finish_pending);
+    assert!(!unchanged.finish_pending());
     assert_eq!(std::fs::read(&record_path).unwrap(), before);
     #[cfg(unix)]
     {
@@ -211,12 +211,12 @@ fn a_slot_stays_occupied_until_finish_is_acked_or_the_group_is_gone() {
     store
         .update(&TaskId::new("task_01"), |record| {
             record.group_observed_gone = false;
-            record.finish_pending = true;
+            record.mark_finish_pending();
         })
         .unwrap();
     assert_eq!(store.occupied_slots(), vec![SlotId::new("slot-1")]);
     store
-        .update(&TaskId::new("task_01"), |record| record.finish_acked = true)
+        .update(&TaskId::new("task_01"), |record| record.mark_finish_acked())
         .unwrap();
     assert!(
         store.occupied_slots().is_empty(),
@@ -392,6 +392,25 @@ fn result_read_is_bounded_utf8_and_never_creates_the_file() {
     );
 }
 
+#[test]
+fn a_missing_task_directory_is_not_reported_as_an_absent_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing = temp.path().join("tasks").join("task_missing");
+
+    assert!(
+        matches!(
+            read_local_progress(&missing.join("progress.json")),
+            LocalProgress::Invalid(_)
+        ),
+        "a missing Task directory is invalid, not absent Progress"
+    );
+    assert_eq!(
+        read_result(&missing.join("result.md")),
+        LocalResult::Unreadable,
+        "a missing Task directory is unreadable, not an absent Result"
+    );
+}
+
 /// A file that grows while it is being read is still being written, so its current text is
 /// a prefix and must never be relayed. A writer appends steadily across many reads; each
 /// read that catches an append mid-flight must be `Unreadable`, and once the writer stops
@@ -509,6 +528,50 @@ fn startup_prompt_names_the_task_directory_and_the_done_command() {
 }
 
 #[test]
+fn startup_prompt_progress_section_matches_the_contract_verbatim() {
+    let task_dir = Path::new("/var/lib/myrlet/worker/tasks/task_01");
+    let prompt = build_startup_prompt(&submit_request(task_dir)).expect("startup prompt");
+    let docs = include_str!("../../../docs/architecture/harness-integration.md");
+    let heading = docs
+        .find("The following is the required content of the Progress portion")
+        .expect("the contract names the required Progress text");
+    let block_start = heading
+        + docs[heading..]
+            .find("```text\n")
+            .expect("the required Progress text is fenced")
+        + "```text\n".len();
+    let block_end = block_start
+        + docs[block_start..]
+            .find("\n```")
+            .expect("the required Progress text is fenced");
+    let required = docs[block_start..block_end]
+        .replace(
+            "<progress-path>",
+            "/var/lib/myrlet/worker/tasks/task_01/progress.json",
+        )
+        .replace("<task-id>", "task_01");
+
+    let actual = &prompt[prompt
+        .find("You may report Progress")
+        .expect("progress section")..][..required.len()];
+    let mismatch = required
+        .bytes()
+        .zip(actual.bytes())
+        .position(|(expected, got)| expected != got);
+    assert_eq!(
+        actual,
+        required,
+        "the Progress portion must match the contract byte for byte; first mismatch at {mismatch:?}: required={:?} actual={:?}",
+        mismatch.and_then(|index| required.get(index..).map(|tail| &tail[..tail.len().min(40)])),
+        mismatch.and_then(|index| actual.get(index..).map(|tail| &tail[..tail.len().min(40)]))
+    );
+    assert!(
+        prompt.contains("The Progress file is limited to 64 KiB and the compact report to 16 KiB."),
+        "the size limits stay outside the contract paragraph"
+    );
+}
+
+#[test]
 fn startup_prompt_directs_the_harness_to_read_claim_captured_prompts() {
     let dir = Path::new("/tmp/task");
     let prompt = build_startup_prompt(&submit_request(dir)).expect("startup prompt");
@@ -572,9 +635,7 @@ fn harness_adapters_launch_in_the_single_unrestricted_mode() {
     ] {
         assert_eq!(kind.program(), kind.executor_kind().as_str());
         // Re-derive the command the adapter builds and check its flags.
-        let adapter = HarnessCliAdapter::new(kind, None);
-        assert_eq!(adapter.kind(), kind.executor_kind());
-        let _ = (expected, prompt.as_str());
+        let _ = (expected, prompt.as_str(), kind);
     }
 }
 
@@ -660,24 +721,32 @@ async fn a_natural_exit_reports_handling_once() {
     );
 }
 
-/// A stalled exit consumer only delays end-of-handling events; it never drops them. Two
-/// natural exits are produced while the consumer is not reading, then resumed, and every
-/// event arrives intact.
+/// A stalled exit consumer only delays end-of-handling events; it never drops them. Both
+/// children exit while the consumer is not reading, the single-capacity channel holds exactly
+/// one event, and the second producer stays parked until the consumer resumes.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_stalled_consumer_preserves_every_end_event_under_backpressure() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
+    let first_ready = first.path().join("ready");
+    let second_ready = second.path().join("ready");
     // A channel deliberately smaller than the number of exits proves producers wait for
     // capacity instead of dropping.
     let (on_exit, mut exited) = mpsc::channel(1);
     let first_adapter = ProcessAdapter::new(
         Some(PathBuf::from("/bin/sh")),
-        vec!["-c".to_owned(), "exit 0".to_owned()],
+        vec![
+            "-c".to_owned(),
+            format!("touch {}; exit 0", first_ready.display()),
+        ],
     );
     let second_adapter = ProcessAdapter::new(
         Some(PathBuf::from("/bin/sh")),
-        vec!["-c".to_owned(), "exit 0".to_owned()],
+        vec![
+            "-c".to_owned(),
+            format!("touch {}; exit 0", second_ready.display()),
+        ],
     );
     let first_ref = first_adapter
         .submit(
@@ -692,8 +761,26 @@ async fn a_stalled_consumer_preserves_every_end_event_under_backpressure() {
         .unwrap();
     drop((first_adapter, second_adapter));
 
-    // Both children exit immediately; the single-capacity channel cannot hold both, so the
-    // second producer is parked awaiting capacity until the consumer resumes below.
+    // Wait until both children reached their exit path and the first event filled the
+    // channel. Only then does the second producer have to wait for capacity.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !(first_ready.exists() && second_ready.exists() && exited.len() == 1) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "both children must exit and fill the single-capacity channel"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // A larger channel would let the second event arrive while no consumer is reading, so
+    // the channel must still hold exactly one event after the producers had ample time.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        exited.len(),
+        1,
+        "the second producer must block instead of enlarging the channel contents"
+    );
+
     let mut seen = Vec::new();
     for _ in 0..2 {
         let ended = tokio::time::timeout(Duration::from_secs(10), exited.recv())

@@ -1,0 +1,263 @@
+//! Durable per-Task record and the state transitions it permits.
+
+use crate::activity::tail::ActivityCheckpoint;
+use crate::progress_watch::ProgressSnapshot;
+use crate::task_store::TaskPaths;
+use myrlet_protocol::id::{ExecutionRef, SlotId, TaskId};
+use myrlet_protocol::inventory::ExecutorKind;
+use myrlet_protocol::progress::{ProgressFileDocument, ProgressReportRequest};
+use myrlet_protocol::task::CancelState;
+use myrlet_protocol::ClaimPromptContext;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// One Progress write the Worker has decided to send and not yet had acknowledged.
+///
+/// The intent stores the whole normalized report, so a replay after a lost acknowledgement or
+/// a Worker restart sends exactly the same body under the same `observedAtMs` without
+/// depending on the current `progress.json`. A newer valid snapshot from the file supersedes
+/// it with a newer stamp.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingProgress {
+    pub observed_at_ms: i64,
+    /// Lowercase hex SHA-256 of the canonical report encoding.
+    pub sha256: String,
+    /// Canonical known-field report to send.
+    pub report: ProgressFileDocument,
+}
+
+impl PendingProgress {
+    /// Build the durable intent for one validated snapshot at a fixed stamp.
+    pub fn new(observed_at_ms: i64, snapshot: &ProgressSnapshot) -> Self {
+        Self {
+            observed_at_ms,
+            sha256: snapshot.sha256.clone(),
+            report: snapshot.document.clone(),
+        }
+    }
+
+    /// The HTTP report this intent sends: the exact stored report under its stored stamp.
+    pub fn report(&self) -> ProgressReportRequest {
+        ProgressReportRequest {
+            observed_at_ms: self.observed_at_ms,
+            report: self.report.clone(),
+        }
+    }
+}
+
+/// One Result write the Worker has decided to send and not yet had acknowledged.
+///
+/// The intent stores the exact body (`text`, and the digest of that text) under the exact
+/// `observedAtMs` so a replay after a crash, a lost acknowledgement, or a Worker restart
+/// sends byte-identical content instead of inventing a newer stamp. A crash after the Hub
+/// committed but before the local acknowledgement therefore replays the same intent (an
+/// idempotent duplicate) rather than letting a stale local hash skip a needed write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingResult {
+    pub observed_at_ms: i64,
+    /// Lowercase hex SHA-256 of `text`; `None` means the intent clears the Hub copy.
+    pub sha256: Option<String>,
+    /// The exact body to replay (`None` states that there is no Result).
+    pub text: Option<String>,
+}
+
+impl PendingResult {
+    /// Build the durable intent for one Result body at a fixed stamp.
+    pub fn new(observed_at_ms: i64, text: Option<String>) -> Self {
+        Self {
+            observed_at_ms,
+            sha256: text.as_deref().map(myrlet_protocol::result_sha256),
+            text,
+        }
+    }
+
+    /// Whether this intent already carries the content with `sha256` (`None` = no Result).
+    pub fn matches(&self, sha256: Option<&str>) -> bool {
+        self.sha256.as_deref() == sha256
+    }
+}
+
+/// Where the local Finish report is: still owed to the Hub, or acknowledged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FinishState {
+    /// Local handling ended; the Finish report is still outstanding.
+    Pending,
+    /// The Hub accepted the Finish.
+    Acked,
+}
+
+/// The one cancel answer recorded for a Task, whether it was already sent, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CancelReport {
+    pub state: CancelState,
+    pub reason: Option<String>,
+    /// The Hub stored this answer.
+    pub acked: bool,
+}
+
+/// One locally retained Task: durable correlation, pending report intent, and the last
+/// content hashes and Activity offset reconciled with the Hub.
+///
+/// The Worker is the Task's single Progress, Result, and Activity writer, so the record
+/// keeps only "what the Hub last confirmed", never a revision or a history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalTaskRecord {
+    pub task_id: TaskId,
+    pub slot_id: SlotId,
+    pub executor_kind: ExecutorKind,
+    /// `worker/tasks/<taskId>/`; the Harness writes `progress.json` and `result.md` here.
+    pub task_dir: PathBuf,
+    /// Durable identity of the submitted Harness process group.
+    pub execution_ref: Option<ExecutionRef>,
+    /// `None` until local handling ends; then either owed (`Pending`) or accepted (`Acked`).
+    pub finish: Option<FinishState>,
+    /// The Worker itself observed the original process group disappear, so its Slot may be
+    /// reused even before the Finish is acknowledged.
+    pub group_observed_gone: bool,
+    /// SHA-256 of the Result text the Hub confirmed; `None` means "Hub holds no Result".
+    pub result_acked_sha256: Option<String>,
+    /// The exact Result body persisted **before** sending. It is cleared only in the same
+    /// durable write that records the confirmed digest, so a crash in between replays it.
+    pub result_pending: Option<PendingResult>,
+    /// SHA-256 of the Progress snapshot the Hub confirmed.
+    pub progress_acked_sha256: Option<String>,
+    /// The observation stamp and digest persisted **before** sending, so a lost
+    /// acknowledgement replays byte-identically. Advanced only on a newer snapshot.
+    pub progress_pending: Option<PendingProgress>,
+    /// Highest `observedAtMs` already persisted for a Progress write.
+    pub last_progress_observed_ms: Option<i64>,
+    /// Highest `observedAtMs` already used for a Result report; the Hub rejects regressions.
+    pub last_result_observed_ms: Option<i64>,
+    /// Backend cancel answer (and optional reason) kept until acknowledged.
+    pub cancel: Option<CancelReport>,
+    /// Durable Activity progress: accepted byte offset, next free `seq`, unresolved tool
+    /// calls, and run facts. Persisted after every accepted upload so a restart resumes
+    /// without reusing a `seq` or losing a pending tool completion.
+    pub activity: ActivityCheckpoint,
+    /// The exact startup prompt passed to the Harness, so Activity `seq 0` survives a
+    /// restart and remains byte-identical.
+    pub startup_prompt: String,
+    /// Workspace and Worker prompt values captured by the first committed claim. The
+    /// execution-local CLI reads this snapshot; it never follows later catalog or YAML edits.
+    pub claim_prompt_context: Option<ClaimPromptContext>,
+    /// Why the local Adapter could not start the Harness, kept for diagnosis. The Task is
+    /// still converged through the ordinary Finish report; this is an observation, never a
+    /// success/failure verdict.
+    pub submit_error: Option<String>,
+    /// When this Task's local handling reached its terminal report, for retention pruning.
+    pub terminal_at_ms: Option<i64>,
+    /// When the Worker spawned the Harness, observed locally at submit time. Persisted so a
+    /// recovered Task still reports its real start instead of `startedAtMs: None`.
+    pub started_at_ms: Option<i64>,
+    /// When the Worker observed local handling end (exit, group gone, or start failure),
+    /// persisted so the run record's `endedAtMs` never reflects a later upload attempt.
+    pub ended_at_ms: Option<i64>,
+}
+
+impl LocalTaskRecord {
+    /// A freshly claimed Task with nothing executed or reported yet.
+    pub fn new(
+        task_id: TaskId,
+        slot_id: SlotId,
+        executor_kind: ExecutorKind,
+        task_dir: PathBuf,
+    ) -> Self {
+        Self {
+            task_id,
+            slot_id,
+            executor_kind,
+            task_dir,
+            execution_ref: None,
+            finish: None,
+            group_observed_gone: false,
+            result_acked_sha256: None,
+            result_pending: None,
+            progress_acked_sha256: None,
+            progress_pending: None,
+            last_progress_observed_ms: None,
+            last_result_observed_ms: None,
+            cancel: None,
+            activity: ActivityCheckpoint::fresh(),
+            startup_prompt: String::new(),
+            claim_prompt_context: None,
+            submit_error: None,
+            terminal_at_ms: None,
+            started_at_ms: None,
+            ended_at_ms: None,
+        }
+    }
+
+    /// Harness-authored Progress file.
+    pub fn progress_path(&self) -> PathBuf {
+        TaskPaths::new(&self.task_dir).progress_path()
+    }
+
+    /// Harness-authored Markdown Result file.
+    pub fn result_path(&self) -> PathBuf {
+        TaskPaths::new(&self.task_dir).result_path()
+    }
+
+    /// Captured Harness stdout.
+    pub fn events_path(&self) -> PathBuf {
+        TaskPaths::new(&self.task_dir).events_path()
+    }
+
+    /// Captured Harness stderr.
+    pub fn stderr_path(&self) -> PathBuf {
+        TaskPaths::new(&self.task_dir).stderr_path()
+    }
+
+    /// Whether local handling has ended and the Finish report is still owed.
+    pub fn finish_pending(&self) -> bool {
+        self.finish == Some(FinishState::Pending)
+    }
+
+    /// Whether the Hub accepted the Finish.
+    pub fn finish_acked(&self) -> bool {
+        self.finish == Some(FinishState::Acked)
+    }
+
+    /// Record end of handling without ever downgrading an acknowledged Finish.
+    pub fn mark_finish_pending(&mut self) {
+        if self.finish != Some(FinishState::Acked) {
+            self.finish = Some(FinishState::Pending);
+        }
+    }
+
+    /// Record end of handling together with the locally observed time, once.
+    ///
+    /// The timestamp is the moment the Worker saw the Harness end, not the moment a later
+    /// upload attempt happens to run, so a retried or post-restart Activity upload still
+    /// reports the observed run window.
+    pub fn mark_finish_pending_at(&mut self, ended_at_ms: i64) {
+        self.mark_finish_pending();
+        self.ended_at_ms.get_or_insert(ended_at_ms);
+    }
+
+    /// Record an accepted Finish.
+    pub fn mark_finish_acked(&mut self) {
+        self.finish = Some(FinishState::Acked);
+    }
+
+    /// Whether the Task's Slot is still occupied. A Slot frees only once the Finish is
+    /// acknowledged or the Worker observed the original process group gone.
+    pub fn occupies_slot(&self) -> bool {
+        !self.finish_acked() && !self.group_observed_gone
+    }
+
+    /// Whether nothing is still owed to the Hub for this Task: the Finish is acknowledged
+    /// and no Progress intent, Result intent, or unacked cancel remains. Only a settled Task
+    /// may be pruned, so a running, recovering, or still-reporting Task directory is never
+    /// removed.
+    pub fn settled(&self) -> bool {
+        self.finish_acked()
+            && self.progress_pending.is_none()
+            && self.result_pending.is_none()
+            && self.cancel.as_ref().is_none_or(|cancel| cancel.acked)
+    }
+}

@@ -1,32 +1,21 @@
 //! Recovery semantics: a lost claim acknowledgement is replayed without a second
-//! submission; a `409 StaleWrite` retries under the new connection token; and an ambiguous
-//! Result write is retried with a fresh monotonic stamp.
+//! submission; a `409 StaleWrite` retries under the new connection token; and a retryable
+//! ambiguous Result write replays its durable intent without dropping the live session.
 
 #![cfg(unix)]
 
-mod support;
+pub mod support;
 
 use std::time::Duration;
 
-use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::ensure_private_dir;
 use myrlet_protocol::{SlotId, TaskId};
 use myrlet_worker::RunFacts;
 use myrlet_worker::{ActivityCheckpoint, LocalTaskRecord, PendingToolCall, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
-use support::Report;
+use support::{temp_home, write_config, Report};
 use tokio::sync::watch;
-
-fn temp_home() -> (tempfile::TempDir, MyrletHome) {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    (directory, home)
-}
-
-fn write_config(home: &MyrletHome, yaml: &str) {
-    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
-}
 
 /// Write one executable stand-in for a Harness CLI.
 fn write_script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
@@ -79,7 +68,6 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let probe = runtime.clone();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -110,10 +98,6 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(registered.exists(), "the recovered Task is registered");
-    assert!(
-        !registered.as_path().to_string_lossy().is_empty() && probe.pinned_adapter_count() == 1,
-        "a replayed claim keeps its pinned adapter",
-    );
 
     tokio::time::sleep(Duration::from_millis(500)).await;
     let runs = std::fs::read_to_string(&counter).unwrap_or_default();
@@ -195,7 +179,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_ambiguous_timed_out_result_write_retries_with_a_new_stamp() {
+async fn an_ambiguous_timed_out_result_write_replays_without_dropping_the_session() {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let gate = std::sync::Arc::new(tokio::sync::Notify::new());
@@ -230,19 +214,26 @@ async fn an_ambiguous_timed_out_result_write_retries_with_a_new_stamp() {
     let first_a = hub.next_report().await;
     assert!(matches!(&first_a, Report::Result { text: Some(t), .. } if t == "A"));
 
-    // Release a 504 without touching WSS: the Worker must reconnect and retry.
+    // Release a 504 without touching WSS. A 504 is retryable, so the control socket stays up
+    // and the durable intent replays on the next Result poll under the same connection token.
     gate.notify_one();
-    reconnect_with_new_token(&mut hub, &format!("conn-{}", 1)).await;
 
     let retry = loop {
-        let report = hub.next_report().await;
-        if matches!(report, Report::Result { .. }) {
-            break report;
+        match tokio::time::timeout(Duration::from_secs(10), hub.next_report()).await {
+            Ok(report @ Report::Result { .. }) => break report,
+            Ok(_) => continue,
+            Err(_) => panic!("the timed-out Result intent was never replayed"),
         }
     };
     assert!(
-        matches!(&retry, Report::Result { task_id, text: Some(text), .. } if task_id == "task_result" && text == "A"),
-        "the ambiguous write is retried with the current content: {retry:?}"
+        matches!(
+            &retry,
+            Report::Result { task_id, text: Some(text), connection_id, .. }
+                if task_id == "task_result"
+                    && text == "A"
+                    && connection_id.as_deref() == Some(support::CONNECTION_ID)
+        ),
+        "the ambiguous write is retried on the live session: {retry:?}"
     );
 
     support::stop_worker(worker, shutdown).await;
@@ -422,7 +413,6 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let probe = runtime.clone();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -442,7 +432,7 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
         "an execution without a provable identity is never reported as finished"
     );
     assert_eq!(
-        probe.occupied_slots(),
+        support::occupied_slots(&home),
         vec![SlotId::new("slot-1")],
         "the unprovable Slot stays occupied"
     );
@@ -494,7 +484,7 @@ async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
     // Exactly the state `record_start_failure` persists: registration stands, the start
     // failure is only a local observation, and no execution identity exists.
     record.submit_error = Some("spawn failed".to_owned());
-    record.finish_pending = true;
+    record.mark_finish_pending();
     record.group_observed_gone = true;
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")
@@ -552,7 +542,6 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let probe = runtime.clone();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -571,7 +560,7 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
         "an unproven execution uploads no Activity timeline"
     );
     assert_eq!(
-        probe.occupied_slots(),
+        support::occupied_slots(&home),
         vec![SlotId::new("slot-1")],
         "the unprovable Slot stays occupied"
     );

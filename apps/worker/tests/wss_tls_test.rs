@@ -1,6 +1,6 @@
 //! End-to-end proof of the mandatory verified-WSS path against a real in-process
 //! TLS + WebSocket Hub stub whose certificate is generated with `openssl`: an
-//! unknown chain fails closed, `MYRLET_HUB_CA_FILE` is honoured, and both a
+//! unknown chain fails closed, `hubCaFile` is honoured, and both a
 //! hostname mismatch and an unusable CA bundle still fail closed.
 
 use std::path::{Path, PathBuf};
@@ -60,11 +60,11 @@ async fn verify_wss_tls() {
         .expect("trust the test certificate");
     let socket = wss::connect(&hub_url, CREDENTIAL, &custom_tls)
         .await
-        .expect("a CA added through MYRLET_HUB_CA_FILE must be trusted");
+        .expect("a CA added through hubCaFile must be trusted");
     let limit = Some(myrlet_protocol::MAX_WS_FRAME_BYTES);
     assert_eq!(socket.get_config().max_message_size, limit);
     assert_eq!(socket.get_config().max_frame_size, limit);
-    let (mut sink, mut source) = wss::split(socket);
+    let (mut sink, mut source) = socket.split();
     let hello = hello_envelope(WorkerId::new("wkr_0000000000TLS"));
     wss::send(&mut sink, &hello)
         .await
@@ -127,7 +127,7 @@ async fn verify_ipv6_wss() {
     let socket = wss::connect(&hub_url, CREDENTIAL, &tls)
         .await
         .expect("an IPv6 literal Hub must accept the verified connection");
-    let (mut sink, mut source) = wss::split(socket);
+    let (mut sink, mut source) = socket.split();
     let hello = hello_envelope(WorkerId::new("wkr_0000000000IP6"));
     wss::send(&mut sink, &hello)
         .await
@@ -305,4 +305,102 @@ where
     if socket.send(Message::Text(text)).await.is_ok() {
         let _ = socket.close(None).await;
     }
+}
+
+/// The Hub HTTP client must share the WSS CA policy and must not follow redirects. A custom
+/// `hubCaFile` is trusted for an HTTPS read, and a `302` is returned to the caller instead of
+/// being followed to an unconfigured origin.
+#[tokio::test]
+async fn http_client_shares_the_wss_ca_and_refuses_redirects() {
+    tokio::time::timeout(TIMEOUT, async {
+        let dir = tempfile::tempdir().expect("create the temporary PKI directory");
+        let pki = issue_cert(dir.path(), "http", "DNS:localhost,IP:127.0.0.1");
+        let https_url = spawn_https(&pki).await;
+
+        let client = myrlet_worker_daemon::build_http_client(Some(pki.cert.as_path()))
+            .expect("the Hub HTTP client trusts the shared CA bundle");
+        let response = client
+            .get(format!("{https_url}/v1/ping"))
+            .send()
+            .await
+            .expect("an HTTPS request with the hubCaFile certificate succeeds");
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.text().await.expect("response body"),
+            "ok",
+            "the shared CA is used for Hub HTTP"
+        );
+
+        let redirect_url = spawn_redirect().await;
+        let client = myrlet_worker_daemon::build_http_client(None).expect("default HTTP client");
+        let response = client
+            .get(format!("{redirect_url}/v1/redirect"))
+            .send()
+            .await
+            .expect("a redirect is returned rather than followed into a failed connection");
+        assert_eq!(
+            response.status(),
+            reqwest::StatusCode::FOUND,
+            "the Worker never follows a Hub redirect"
+        );
+    })
+    .await
+    .expect("the HTTP policy test timed out");
+}
+
+/// Read one request and answer `200 ok` over verified TLS.
+async fn spawn_https(pki: &Pki) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let acceptor = TlsAcceptor::from(Arc::new(server_config(&pki.cert, &pki.key)));
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind the HTTPS listener");
+    let address = listener.local_addr().expect("HTTPS address");
+    tokio::spawn(async move {
+        loop {
+            let Ok((tcp, _peer)) = listener.accept().await else {
+                continue;
+            };
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                let Ok(mut tls) = acceptor.accept(tcp).await else {
+                    return;
+                };
+                let mut buffer = [0_u8; 1024];
+                let _ = tls.read(&mut buffer).await;
+                let _ = tls
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .await;
+                let _ = tls.shutdown().await;
+            });
+        }
+    });
+    format!("https://{address}")
+}
+
+/// Answer one plain-HTTP request with `302 Found` pointing at an unusable origin.
+async fn spawn_redirect() -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind the redirect listener");
+    let address = listener.local_addr().expect("redirect address");
+    tokio::spawn(async move {
+        let Ok((mut stream, _peer)) = listener.accept().await else {
+            return;
+        };
+        let mut buffer = [0_u8; 1024];
+        let _ = stream.read(&mut buffer).await;
+        let _ = stream
+            .write_all(
+                b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await;
+        let _ = stream.shutdown().await;
+    });
+    format!("http://{address}")
 }

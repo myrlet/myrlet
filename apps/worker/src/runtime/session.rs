@@ -3,9 +3,10 @@
 //! stopped. There is no epoch and no resync: `hub.welcome` carries the in-memory
 //! `connectionId` every HTTP write must present.
 
+use std::future::Future;
 use std::time::Duration;
 
-use futures::SinkExt;
+use futures::{SinkExt, StreamExt};
 use myrlet_protocol::HubHeartbeatAckPayload;
 use myrlet_protocol::HubWakeupPayload;
 use myrlet_protocol::HubWelcomePayload;
@@ -22,7 +23,7 @@ use myrlet_protocol::WORKER_PROTOCOL_VERSION;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::watch;
-use tokio::time::{Instant, MissedTickBehavior};
+use tokio::time::{Instant, Interval, MissedTickBehavior};
 
 use super::{RuntimeCore, RuntimeError};
 use crate::wss::{self, HubSink, HubSource, WssError};
@@ -57,7 +58,7 @@ impl RuntimeCore {
         // session future pending until an external bound fires, and `drain` never runs.
         let handshake = async {
             let socket = wss::connect(&hub_url, &self.creds.credential, &self.tls).await?;
-            let (mut sink, mut source) = wss::split(socket);
+            let (mut sink, mut source) = socket.split();
             // Record the inventory this `worker.hello` reports, so a scheduling change that
             // lands before `hub.welcome` is not mistaken for an already-current session.
             let sent_inventory = self.send_hello(&mut sink).await?;
@@ -101,21 +102,22 @@ impl RuntimeCore {
             if state.inventory != sent_inventory {
                 return Ok(self.lost());
             }
-            self.set_connection(welcome.connection_id.clone());
+            self.session.set_connection(welcome.connection_id.clone());
         }
-        tracing::info!(
-            connection = %welcome.connection_id,
-            "worker session established"
-        );
-        // Replay the outstanding claim and flush any unacknowledged reports under the new
-        // token before admitting anything else.
-        self.retry_pending_claim().await?;
-        self.flush_pending(&mut sink).await?;
-
+        tracing::info!("worker session established");
+        // The lease starts before the replay prelude. The ticker and the heartbeat helper are
+        // created first, so a large claim replay or report backlog still sends heartbeats and
+        // cannot let the Hub lease expire while the prelude runs serially.
         let lease_ttl = Duration::from_millis(welcome.lease_ttl_ms.max(1));
         let heartbeat = Duration::from_millis(welcome.heartbeat_interval_ms.max(100));
         let mut ticker = tokio::time::interval(heartbeat);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        // Replay the outstanding claim and flush any unacknowledged reports under the new
+        // token before admitting anything else.
+        self.heartbeat_while(&mut ticker, &mut sink, self.retry_pending_claim())
+            .await??;
+        self.flush_pending(&mut sink, &mut ticker).await?;
+
         let mut deadline = Instant::now() + lease_ttl;
 
         loop {
@@ -142,14 +144,14 @@ impl RuntimeCore {
                     // connection token. Dropping it first makes "shutdown never fabricates a
                     // Finish" hold even for an in-flight reconciliation that already passed
                     // the shutdown check before the socket closed.
-                    self.clear_connection();
+                    self.session.clear_connection();
                     self.send_bye(&mut sink).await;
                     let _ = sink.close().await;
                     return Ok(Outcome::Shutdown);
                 }
                 Step::Reconnect => {
                     // A queued notification may belong to the previous session.
-                    if self.connection_id().is_none() {
+                    if self.session.connection_id().is_none() {
                         return Ok(self.lost());
                     }
                 }
@@ -189,7 +191,7 @@ impl RuntimeCore {
 
     /// Drop the live session token; pending HTTP reports then wait for the next welcome.
     fn lost(&self) -> Outcome {
-        self.clear_connection();
+        self.session.clear_connection();
         Outcome::Lost
     }
 
@@ -219,9 +221,44 @@ impl RuntimeCore {
                 let cancel: TaskCancelPayload = serde_json::from_value(payload)?;
                 self.handle_cancel(sink, cancel, heartbeat).await?;
             }
-            _ => {}
+            // The closed matrix has exactly five remaining kinds. Four are Worker-direction
+            // frames that a Hub must never send, and `hub.welcome` after the handshake is a
+            // duplicate. None may be accepted silently.
+            WorkerWireKind::WorkerHello
+            | WorkerWireKind::WorkerHeartbeat
+            | WorkerWireKind::WorkerBye
+            | WorkerWireKind::TaskCancelled => {
+                tracing::debug!(
+                    kind = ?kind,
+                    "ignoring a Worker-direction frame received from the Hub"
+                );
+            }
+            WorkerWireKind::HubWelcome => {
+                tracing::debug!("ignoring a duplicate hub.welcome within a live session");
+            }
         }
         Ok(true)
+    }
+
+    /// Drive one future to completion while keeping the Hub lease alive.
+    ///
+    /// This is the shared heartbeat policy for serial work that would otherwise run without
+    /// the session loop: claim replay, reconnect report flushes, and adapter cancellation.
+    /// The future is pinned and polled repeatedly, so cancelling a heartbeat tick never drops
+    /// the work in progress.
+    pub(super) async fn heartbeat_while<T>(
+        &self,
+        ticker: &mut Interval,
+        sink: &mut HubSink,
+        future: impl Future<Output = T>,
+    ) -> Result<T, RuntimeError> {
+        let mut future = std::pin::pin!(future);
+        loop {
+            tokio::select! {
+                value = future.as_mut() => return Ok(value),
+                _ = ticker.tick() => self.send_heartbeat(sink).await?,
+            }
+        }
     }
 
     /// Send `worker.hello` and return the inventory it reported.
@@ -235,7 +272,7 @@ impl RuntimeCore {
         Ok(envelope.payload.inventory)
     }
 
-    async fn send_heartbeat(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
+    pub(super) async fn send_heartbeat(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
         self.send_frame(
             sink,
             WorkerWireKind::WorkerHeartbeat,
@@ -243,11 +280,6 @@ impl RuntimeCore {
             WorkerHeartbeatPayload {},
         )
         .await
-    }
-
-    /// Send one heartbeat on demand, e.g. while a long cancel holds the session loop.
-    pub(super) async fn heartbeat_now(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
-        self.send_heartbeat(sink).await
     }
 
     async fn send_bye(&self, sink: &mut HubSink) {

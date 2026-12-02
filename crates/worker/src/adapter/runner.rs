@@ -63,8 +63,8 @@ impl ProcessRunner {
         spec: SpawnSpec<'_>,
         on_exit: Sender<HandlingEnded>,
     ) -> Result<ExecutionRef, AdapterError> {
-        // Files, not pipes, so a Worker crash never breaks the Harness. Append keeps a
-        // re-adopted execution's earlier output when the same Task is submitted again.
+        // Files, not pipes, so a Worker crash never breaks the Harness. Append does not
+        // truncate output the Harness already wrote before a crash.
         let stdout = open_append(spec.stdout_path).map_err(|source| AdapterError::Spawn {
             executor: executor.to_owned(),
             source,
@@ -97,10 +97,10 @@ impl ProcessRunner {
         // restarted Worker can prove or disprove that this group is still its execution.
         let identity = pgid.and_then(ProcessIdentity::capture);
         if let Some(text) = spec.stdin_prompt {
-            let Some(stdin) = child.stdin.take() else {
-                let _ = child.start_kill();
-                return Err(AdapterError::UncontrollableProcess(executor.to_owned()));
-            };
+            let stdin = child
+                .stdin
+                .take()
+                .expect("stdin is piped when stdin_prompt is set");
             // A short startup prompt fits the pipe buffer; a Harness that exits early
             // closes stdin, which is not a submission failure, but an undelivered prompt
             // must leave a trace instead of vanishing.

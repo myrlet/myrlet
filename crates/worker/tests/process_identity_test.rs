@@ -180,7 +180,7 @@ async fn cancel_of_an_unprovable_execution_never_signals() {
 
 /// A reference this runner cannot decode is not an execution it may touch.
 #[tokio::test]
-async fn cancel_of_an_opaque_legacy_reference_is_uncertain() {
+async fn cancel_of_an_opaque_reference_is_uncertain() {
     let runner = ProcessRunner::new();
     let execution_ref = ExecutionRef::new("exec_0123456789abcdef");
     assert_eq!(runner.cancel(&execution_ref).await, CancelState::Uncertain);

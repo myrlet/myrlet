@@ -141,33 +141,20 @@ impl ActivityTracker {
         self.tailer.facts()
     }
 
-    /// The Task's one run record, for a Harness Executor; `None` for the plain process kind.
-    pub(crate) fn run_record(
-        &self,
-        record: &LocalTaskRecord,
-        started_at_ms: Option<i64>,
-    ) -> Option<RunRecord> {
-        if !matches!(
-            record.executor_kind,
-            ExecutorKind::Claude | ExecutorKind::Codex | ExecutorKind::Pi
-        ) {
-            return None;
-        }
+    /// The Task's one run record, built only from the locally observed times persisted in
+    /// `task.json`: `startedAtMs` is the recorded spawn stamp and `endedAtMs` the moment the
+    /// Worker observed handling end — never the time an upload attempt happens to run, so a
+    /// retried or post-restart upload still reports the real run window.
+    pub(crate) fn run_record(&self, record: &LocalTaskRecord) -> RunRecord {
         let facts = self.facts();
-        Some(RunRecord {
+        RunRecord {
             executor_kind: record.executor_kind,
             model: facts.model.clone(),
             session_id: facts.session_id.clone(),
-            started_at_ms,
-            ended_at_ms: record.finish_pending.then(crate::now_ms),
-            usage: Some(Usage {
-                input_tokens: facts.usage.input_tokens,
-                output_tokens: facts.usage.output_tokens,
-                cache_read_tokens: facts.usage.cache_read_tokens,
-                cache_write_tokens: facts.usage.cache_write_tokens,
-                reasoning_tokens: facts.usage.reasoning_tokens,
-            }),
-        })
+            started_at_ms: record.started_at_ms,
+            ended_at_ms: record.ended_at_ms,
+            usage: Some(facts.usage),
+        }
     }
 }
 
@@ -289,7 +276,7 @@ fn split_prefix(
 /// the same `name`/`status` (the name may be dropped only when it itself cannot fit), and
 /// exactly one short note where its content was.
 fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
-    let note = note_with_size("record", bytes);
+    let note = bounded_note("record", bytes);
     ActivityItem {
         seq: item.seq,
         kind: item.kind,
@@ -309,16 +296,11 @@ fn fit_placeholder(item: &ActivityItem, bytes: usize, budget: usize) -> Activity
         placeholder.name = None;
     }
     if item_wire_len(&placeholder) > budget {
-        placeholder.text = Some(note_with_size("record", bytes));
+        placeholder.text = Some(bounded_note("record", bytes));
         placeholder.input = None;
         placeholder.output = None;
     }
     placeholder
-}
-
-/// The deterministic omission note used for both records and envelope fields.
-fn note_with_size(field: &str, bytes: usize) -> String {
-    format!("[{field} omitted by Worker: {bytes} bytes exceeds the 2 MiB upload limit]")
 }
 
 #[cfg(test)]
@@ -347,6 +329,32 @@ mod tests {
             std::path::PathBuf::from("/tmp/nonexistent-events.jsonl"),
             "startup prompt".to_owned(),
         )
+    }
+
+    #[test]
+    fn the_run_record_uses_the_observed_spawn_and_end_times_from_the_record() {
+        let mut record = LocalTaskRecord::new(
+            myrlet_protocol::TaskId::new("task_run"),
+            myrlet_protocol::SlotId::new("slot-1"),
+            myrlet_protocol::inventory::ExecutorKind::Claude,
+            std::path::PathBuf::from("/tmp/task_run"),
+        );
+        record.started_at_ms = Some(1_700_000_000_000);
+        record.ended_at_ms = Some(1_700_000_060_000);
+        record.mark_finish_pending();
+
+        let run = tracker().run_record(&record);
+
+        assert_eq!(
+            run.started_at_ms,
+            Some(1_700_000_000_000),
+            "the recorded spawn time is reported instead of an in-memory or upload-time value"
+        );
+        assert_eq!(
+            run.ended_at_ms,
+            Some(1_700_000_060_000),
+            "the observed end time is reported, not the upload attempt time"
+        );
     }
 
     #[test]

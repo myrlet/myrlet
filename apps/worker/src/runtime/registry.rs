@@ -84,16 +84,6 @@ impl TaskEntry {
             .map(f)
     }
 
-    /// The Hub accepted one bounded Activity upload: drop exactly the acknowledged prefix and,
-    /// when this was the finalized run/summary payload, mark that debt converged.
-    pub(super) fn acknowledge_activity(
-        tracker: &mut ActivityTracker,
-        acknowledged: usize,
-        final_payload: bool,
-    ) {
-        tracker.acknowledged(acknowledged, final_payload);
-    }
-
     pub(super) fn set_started_at(&self, started_at_ms: i64) {
         *self
             .started_at
@@ -168,26 +158,6 @@ impl ActiveTaskRegistry {
             _ => false,
         }
     }
-
-    /// Tasks whose adapter is still pinned (observability + tests).
-    pub(super) fn pinned_adapter_count(&self) -> usize {
-        self.entries
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .filter(|entry| entry.has_adapter())
-            .count()
-    }
-
-    /// Tasks whose Harness start stamp is still held (observability + tests).
-    pub(super) fn started_count(&self) -> usize {
-        self.entries
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .filter(|entry| entry.started_at().is_some())
-            .count()
-    }
 }
 
 #[cfg(test)]
@@ -234,14 +204,14 @@ mod tests {
         assert!(!entry.has_no_pending_work());
 
         entry.release_adapter();
-        assert_eq!(registry.pinned_adapter_count(), 0);
+        assert!(!entry.has_adapter());
         assert!(
             !entry.has_no_pending_work(),
             "the start stamp is still held"
         );
 
         entry.release_started_at();
-        assert_eq!(registry.started_count(), 0);
+        assert!(entry.started_at().is_none());
         assert!(entry.has_no_pending_work());
     }
 

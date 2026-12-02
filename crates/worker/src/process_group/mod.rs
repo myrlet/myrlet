@@ -165,9 +165,11 @@ fn leader_exited(pid: i32) -> bool {
 /// Terminate a process group this process did not spawn: `SIGTERM`, a bounded wait, then
 /// `SIGKILL`, and report whether the group disappeared within [`TERMINATION_BOUND`].
 ///
-/// The caller must have proven identity with [`probe_identity`] first. Termination is
-/// observed through the platform process table, so no signal is ever sent to a group that
-/// might have been replaced by an unrelated process.
+/// The caller must have proven identity with [`probe_identity`] first. There is still a PID
+/// window between that probe and the signal: without `pidfd`, the leader can exit and the
+/// group ID be reused before `kill` runs. This is therefore best-effort against PID reuse;
+/// confirmation observes that the group disappeared, not that every signal reached the
+/// original process.
 #[cfg(unix)]
 pub async fn terminate_foreign_group(identity: &ProcessIdentity) -> bool {
     signal_group(identity.pgid, libc::SIGTERM);

@@ -16,6 +16,7 @@ use myrlet_protocol::{result_sha256, ResultReceipt, ResultReportRequest, TaskId}
 use myrlet_worker::{read_result, LocalResultError, LocalTaskRecord, PendingResult};
 
 use super::blocking::{self, BlockingError};
+use super::intent::{classify, next_stamp, PendingIntent};
 use super::RuntimeCore;
 use crate::reporting::ReportError;
 
@@ -28,7 +29,11 @@ impl RuntimeCore {
             Err(LocalResultError::Incomplete) => return,
         };
         let wanted_sha = wanted.as_deref().map(result_sha256);
-        let request = match pending_intent(record, wanted_sha.as_deref()) {
+        let request = match classify(
+            record.result_pending.clone(),
+            |pending| pending.matches(wanted_sha.as_deref()),
+            record.result_acked_sha256.as_deref() == wanted_sha.as_deref(),
+        ) {
             // An outstanding intent replays under its persisted stamp and body.
             PendingIntent::Replay(pending) => ResultReportRequest {
                 observed_at_ms: pending.observed_at_ms,
@@ -37,7 +42,10 @@ impl RuntimeCore {
             // Nothing to send: the Hub already holds this content and no write is pending.
             PendingIntent::Confirmed => return,
             PendingIntent::New => {
-                let Some(observed_at_ms) = monotonic_result_stamp(record) else {
+                let Some(observed_at_ms) = next_stamp(
+                    record.last_result_observed_ms,
+                    record.result_pending.as_ref().map(|p| p.observed_at_ms),
+                ) else {
                     tracing::warn!(task = %record.task_id, "result stamp cannot advance; nothing sent");
                     return;
                 };
@@ -115,8 +123,9 @@ impl RuntimeCore {
             Err(error) => {
                 // The intent stays durable: transport, decode, or 5xx ambiguity replays the
                 // same stamp and body, which the Hub treats as an idempotent duplicate when
-                // it did commit, and commits when it did not.
-                if matches!(error, ReportError::StaleWrite(_)) || error.is_retryable() {
+                // it did commit, and commits when it did not. Only a superseded token tears
+                // the live session down; a retryable failure is retried on a later poll.
+                if matches!(error, ReportError::StaleWrite(_)) {
                     self.stale_write(connection_id);
                 }
                 if matches!(error, ReportError::Transport(_))
@@ -152,7 +161,7 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return Ok(None);
         };
-        let Some(connection_id) = self.connection_id() else {
+        let Some(connection_id) = self.session.connection_id() else {
             return Err(ReportError::NoConnection);
         };
         let local = read_result(&record.result_path());
@@ -161,7 +170,11 @@ impl RuntimeCore {
             .map_err(|error| ReportError::LocalRead(task_id.to_string(), error.to_string()))?
             .map(str::to_owned);
         let wanted_sha = wanted.as_deref().map(result_sha256);
-        let request = match pending_intent(&record, wanted_sha.as_deref()) {
+        let request = match classify(
+            record.result_pending.clone(),
+            |pending| pending.matches(wanted_sha.as_deref()),
+            record.result_acked_sha256.as_deref() == wanted_sha.as_deref(),
+        ) {
             PendingIntent::Replay(pending) => ResultReportRequest {
                 observed_at_ms: pending.observed_at_ms,
                 text: pending.text,
@@ -169,8 +182,11 @@ impl RuntimeCore {
             // A manual `done` / `result sync` forces one reconciliation even when the Hub
             // already holds the same content: a fresh intent still replays safely.
             PendingIntent::Confirmed | PendingIntent::New => {
-                let observed_at_ms = monotonic_result_stamp(&record)
-                    .ok_or_else(|| ReportError::ResultStampExhausted(task_id.to_string()))?;
+                let observed_at_ms = next_stamp(
+                    record.last_result_observed_ms,
+                    record.result_pending.as_ref().map(|p| p.observed_at_ms),
+                )
+                .ok_or_else(|| ReportError::ResultStampExhausted(task_id.to_string()))?;
                 ResultReportRequest {
                     observed_at_ms,
                     text: wanted,
@@ -182,43 +198,7 @@ impl RuntimeCore {
     }
 }
 
-/// What the current local content requires with respect to Result reporting.
-enum PendingIntent {
-    /// A durable intent matches the current content: replay it under its persisted stamp.
-    Replay(PendingResult),
-    /// The Hub already holds exactly this content and nothing is pending.
-    Confirmed,
-    /// No matching intent (new content, or none yet): a fresh intent and stamp are needed.
-    New,
-}
-
-/// Classify the current content against the record's durable Result state.
-///
-/// A pending intent for different content means the Harness wrote a newer Result before the
-/// older one was acknowledged; it is superseded with a newer stamp by the caller, so stale
-/// content can never overwrite newer content.
-fn pending_intent(record: &LocalTaskRecord, wanted_sha: Option<&str>) -> PendingIntent {
-    match &record.result_pending {
-        Some(pending) if pending.matches(wanted_sha) => PendingIntent::Replay(pending.clone()),
-        None if record.result_acked_sha256.as_deref() == wanted_sha => PendingIntent::Confirmed,
-        _ => PendingIntent::New,
-    }
-}
-
 /// A local store failure before a Result write never reaches the Hub.
 fn result_store_error(error: BlockingError) -> ReportError {
     ReportError::Local(error.to_string())
-}
-
-/// A fresh, strictly increasing Result stamp so the Hub never sees a regression; `None` only
-/// at the `i64::MAX` ceiling, where no newer stamp exists.
-fn monotonic_result_stamp(record: &LocalTaskRecord) -> Option<i64> {
-    let previous = record.last_result_observed_ms.unwrap_or(0).max(
-        record
-            .result_pending
-            .as_ref()
-            .map_or(0, |pending| pending.observed_at_ms),
-    );
-    let next = previous.checked_add(1)?;
-    Some(crate::now_ms().max(next))
 }

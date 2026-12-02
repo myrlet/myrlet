@@ -3,21 +3,18 @@
 
 #![cfg(unix)]
 
+pub mod support;
+
 use std::path::Path;
 use std::process::{Command, Output};
 
 use myrlet_protocol::{write_private_file_atomic, MyrletHome};
 use myrlet_protocol::{InstanceLock, WorkerCredentials, WorkerId};
 use myrlet_worker_daemon::credentials::{load_credentials, save_credentials};
+use support::temp_home;
 
 const SENTINEL: &str = "sentinel-bearer-secret";
 const IMPORTED: &str = "imported-bearer-secret";
-
-fn temp_home() -> (tempfile::TempDir, MyrletHome) {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    (directory, home)
-}
 
 fn credentials(worker_id: &str, credential: &str) -> WorkerCredentials {
     WorkerCredentials {

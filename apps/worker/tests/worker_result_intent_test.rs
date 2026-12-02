@@ -5,7 +5,7 @@
 
 #![cfg(unix)]
 
-mod support;
+pub mod support;
 
 use std::time::{Duration, Instant};
 
@@ -14,21 +14,10 @@ use myrlet_protocol::{result_sha256, SlotId, TaskId};
 use myrlet_worker::{LocalTaskRecord, PendingResult, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
-use support::Report;
+use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
 
 const STAMP: i64 = 5_000;
-
-fn temp_home() -> (tempfile::TempDir, MyrletHome) {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    (directory, home)
-}
-
-fn write_config(home: &MyrletHome, yaml: &str) {
-    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
-}
 
 fn task_dir(home: &MyrletHome, task_id: &str) -> std::path::PathBuf {
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
@@ -71,17 +60,6 @@ fn stored(home: &MyrletHome, task_id: &str) -> Option<LocalTaskRecord> {
     TaskStore::open(home.worker_tasks_dir())
         .ok()
         .and_then(|store| store.get(&TaskId::new(task_id)))
-}
-
-async fn eventually(mut probe: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if probe() {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    probe()
 }
 
 /// Start the Worker against `hub` and answer the welcome handshake.
@@ -138,10 +116,13 @@ async fn an_intent_persisted_before_send_is_replayed_after_a_crash() {
     );
     let sha = result_sha256("B");
     assert!(
-        eventually(|| stored(&home, "task_b").is_some_and(|record| {
-            record.result_acked_sha256.as_deref() == Some(sha.as_str())
-                && record.result_pending.is_none()
-        }))
+        eventually(
+            || stored(&home, "task_b").is_some_and(|record| {
+                record.result_acked_sha256.as_deref() == Some(sha.as_str())
+                    && record.result_pending.is_none()
+            }),
+            Duration::from_secs(10)
+        )
         .await,
         "a confirmed receipt records the digest and clears the intent"
     );
@@ -175,10 +156,13 @@ async fn an_intent_lost_in_transit_is_retried_unchanged() {
     );
     let sha = result_sha256("B");
     assert!(
-        eventually(|| stored(&home, "task_lost_send").is_some_and(|record| {
-            record.result_acked_sha256.as_deref() == Some(sha.as_str())
-                && record.result_pending.is_none()
-        }))
+        eventually(
+            || stored(&home, "task_lost_send").is_some_and(|record| {
+                record.result_acked_sha256.as_deref() == Some(sha.as_str())
+                    && record.result_pending.is_none()
+            }),
+            Duration::from_secs(10)
+        )
         .await,
         "the retried intent converges"
     );
@@ -211,10 +195,13 @@ async fn a_hub_committed_but_locally_unacknowledged_result_replays_the_same_inte
     );
     let sha = result_sha256("B");
     assert!(
-        eventually(|| stored(&home, "task_diverged").is_some_and(|record| {
-            record.result_acked_sha256.as_deref() == Some(sha.as_str())
-                && record.result_pending.is_none()
-        }))
+        eventually(
+            || stored(&home, "task_diverged").is_some_and(|record| {
+                record.result_acked_sha256.as_deref() == Some(sha.as_str())
+                    && record.result_pending.is_none()
+            }),
+            Duration::from_secs(10)
+        )
         .await,
         "the stale hash converges to the Hub's intended value without divergence"
     );
@@ -270,9 +257,12 @@ async fn a_clear_intent_replays_and_keeps_the_hub_copy_cleared() {
         "the clear intent replays with `text: null`: {report:?}"
     );
     assert!(
-        eventually(|| stored(&home, "task_clear").is_some_and(|record| {
-            record.result_acked_sha256.is_none() && record.result_pending.is_none()
-        }))
+        eventually(
+            || stored(&home, "task_clear").is_some_and(|record| {
+                record.result_acked_sha256.is_none() && record.result_pending.is_none()
+            }),
+            Duration::from_secs(10)
+        )
         .await,
         "the cleared state converges and the intent is gone"
     );
@@ -314,10 +304,13 @@ async fn newer_local_content_supersedes_a_stale_pending_intent() {
     }
     let sha = result_sha256("C");
     assert!(
-        eventually(|| stored(&home, "task_stale").is_some_and(|record| {
-            record.result_acked_sha256.as_deref() == Some(sha.as_str())
-                && record.result_pending.is_none()
-        }))
+        eventually(
+            || stored(&home, "task_stale").is_some_and(|record| {
+                record.result_acked_sha256.as_deref() == Some(sha.as_str())
+                    && record.result_pending.is_none()
+            }),
+            Duration::from_secs(10)
+        )
         .await,
         "the newer content converges"
     );

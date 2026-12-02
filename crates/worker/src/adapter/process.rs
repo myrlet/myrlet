@@ -14,6 +14,7 @@ use tokio::sync::mpsc::Sender;
 
 use super::runner::ProcessRunner;
 use super::{AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, SubmitRequest};
+use crate::task_store::TaskPaths;
 
 /// Runs `path` (default `/bin/sh`) + `args` with the startup prompt on stdin.
 #[derive(Debug)]
@@ -42,10 +43,10 @@ impl ExecutorAdapter for ProcessAdapter {
         on_exit: Sender<HandlingEnded>,
     ) -> Result<ExecutionRef, AdapterError> {
         let prompt = req.startup_prompt.clone();
-        let events = req.events_path();
-        let stderr = req.stderr_path();
+        let events = TaskPaths::new(&req.task_dir).events_path();
+        let stderr = TaskPaths::new(&req.task_dir).stderr_path();
         let spec = SpawnSpec {
-            program: self.program.to_str().unwrap_or_default(),
+            program: &self.program,
             args: self.args.as_slice(),
             stdin_prompt: Some(prompt.as_str()),
             stdout_path: &events,

@@ -5,29 +5,17 @@
 
 #![cfg(unix)]
 
-mod support;
+pub mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_worker::TaskStore;
 use myrlet_worker_daemon::credentials::save_credentials;
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
-use support::Report;
+use support::{temp_home, write_config, Report};
 use tokio::sync::watch;
-
-fn temp_home() -> (tempfile::TempDir, MyrletHome) {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    (directory, home)
-}
-
-fn write_config(home: &MyrletHome, yaml: &str) {
-    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
-}
 
 /// Poll for the leader PID the harness script wrote.
 fn poll_leader(path: &std::path::Path) -> i32 {
@@ -286,10 +274,10 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
         .get(&myrlet_protocol::TaskId::new("task_one"))
         .expect("retained Task record");
     assert!(
-        record.cancel_report.is_none(),
+        record.cancel.is_none(),
         "shutdown records no cancellation answer"
     );
-    assert!(!record.finish_pending, "no Finish is fabricated");
+    assert!(!record.finish_pending(), "no Finish is fabricated");
     assert!(
         process_alive(leader),
         "the TERM-immune execution remains honestly unresolved"
@@ -299,7 +287,6 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let probe = runtime.clone();
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -315,7 +302,7 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
         "a restart must not replay an unsolicited cancellation"
     );
     assert_eq!(
-        probe.occupied_slots(),
+        support::occupied_slots(&home),
         vec![myrlet_protocol::SlotId::new("slot-1")],
         "an unprovable-later Slot stays occupied until the Hub asks"
     );

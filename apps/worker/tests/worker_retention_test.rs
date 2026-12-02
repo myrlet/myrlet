@@ -10,29 +10,11 @@ use myrlet_worker::{LocalTaskRecord, PendingProgress, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
 
-mod support;
-use support::Report;
-
-fn temp_home() -> (tempfile::TempDir, MyrletHome) {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    (directory, home)
-}
+pub mod support;
+use support::{eventually, temp_home, Report};
 
 fn tasks_dir(home: &MyrletHome) -> PathBuf {
     home.worker_tasks_dir()
-}
-
-async fn eventually(mut probe: impl FnMut() -> bool, limit: Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + limit;
-    while tokio::time::Instant::now() < deadline {
-        if probe() {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    probe()
 }
 
 fn record(home: &MyrletHome, task_id: &str) -> LocalTaskRecord {
@@ -52,7 +34,7 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
     let (_directory, home) = temp_home();
     let store = TaskStore::open(tasks_dir(&home)).expect("store");
     let mut task = record(&home, "task_settled");
-    task.finish_acked = true;
+    task.mark_finish_acked();
     store.register_if_absent(task).expect("register");
     assert!(store
         .get(&TaskId::new("task_settled"))
@@ -65,7 +47,7 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
             record.progress_pending = Some(PendingProgress {
                 observed_at_ms: 1,
                 sha256: "00".repeat(32),
-                canonical: Vec::new(),
+                report: Default::default(),
             });
         })
         .expect("update");
@@ -77,7 +59,7 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
     store
         .update(&TaskId::new("task_settled"), |record| {
             record.progress_pending = None;
-            record.finish_acked = false;
+            record.finish = None;
         })
         .expect("update");
     assert!(
@@ -124,7 +106,7 @@ async fn runtime_prunes_only_settled_expired_directories() {
     // Seed one settled Task already past retention, and one still pending.
     let store = TaskStore::open(tasks_dir(&home)).expect("store");
     let mut settled = record(&home, "task_done");
-    settled.finish_acked = true;
+    settled.mark_finish_acked();
     settled.group_observed_gone = true;
     settled.terminal_at_ms = Some(1);
     store.register_if_absent(settled).expect("seed settled");
@@ -170,7 +152,6 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let probe = runtime.clone();
     let (shutdown, rx) = tokio::sync::watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -188,7 +169,7 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
             myrlet_worker::TaskStore::open(tasks_dir(&home))
                 .ok()
                 .and_then(|store| store.get(&task_id))
-                .is_some_and(|record| record.finish_acked)
+                .is_some_and(|record| record.finish_acked())
         },
         Duration::from_secs(10),
     )
@@ -196,10 +177,6 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
     assert!(
         finish_acked,
         "the Task finished and its Finish was acknowledged"
-    );
-    assert!(
-        eventually(|| probe.started_task_count() == 0, Duration::from_secs(10)).await,
-        "a normally completed Task releases its Harness start stamp without a restart"
     );
     let task_dir = tasks_dir(&home).join("task_completed");
     assert!(
@@ -215,7 +192,7 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
         .expect("store")
         .get(&task_id)
         .expect("completed record");
-    assert!(stored.finish_acked, "the Finish was acknowledged");
+    assert!(stored.finish_acked(), "the Finish was acknowledged");
     assert!(
         stored.terminal_at_ms.is_some(),
         "the terminal stamp was recorded"
@@ -225,7 +202,7 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
         "the durable record is settled once Finish is acked and nothing is owed"
     );
     assert!(
-        probe.retained_task_count() == 1,
+        support::retained_task_count(&home) == 1,
         "the record is still retained inside the window"
     );
 

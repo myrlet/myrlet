@@ -3,13 +3,16 @@
 
 mod activity;
 mod adapter;
+mod private_file;
 mod process_group;
 mod progress_watch;
 mod result_watch;
 mod task_store;
 
 pub use activity::tail::{ActivityBatch, ActivityCheckpoint, ActivityTailer, PendingToolCall};
-pub use activity::{Activity, ActivityParser, RunFacts, ToolCall, ToolStatus, Usage};
+pub use activity::{
+    Activity, ActivityParser, ActivityStatus, RunFacts, ToolCall, Usage,
+};
 pub use adapter::harness::{HarnessCliAdapter, HarnessKind};
 pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::ProcessRunner;
@@ -20,4 +23,7 @@ pub use adapter::{
 pub use process_group::*;
 pub use progress_watch::{read_local_progress, LocalProgress, ProgressReadError, ProgressSnapshot};
 pub use result_watch::{read_result, LocalResult, LocalResultError};
-pub use task_store::{LocalTaskRecord, PendingProgress, PendingResult, StoreError, TaskStore};
+pub use task_store::{
+    CancelReport, FinishState, LocalTaskRecord, PendingProgress, PendingResult, StoreError,
+    TaskStore,
+};

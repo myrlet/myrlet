@@ -35,10 +35,10 @@ impl RuntimeCore {
     pub(super) async fn handle_wakeup(&self, wakeup: HubWakeupPayload) -> Result<(), RuntimeError> {
         // A draining Worker takes no new work: the wakeup hint reserves nothing, so
         // ignoring it simply lets another eligible Worker claim the Task.
-        if self.shutting_down.load(Ordering::SeqCst) || self.is_draining() {
+        if self.shutting_down.load(Ordering::SeqCst) || self.session.is_draining() {
             return Ok(());
         }
-        if self.connection_id().is_none() {
+        if self.session.connection_id().is_none() {
             return Ok(());
         }
         // The coordinator's pending claim already covers the "request outstanding" case.
@@ -151,6 +151,11 @@ impl RuntimeCore {
                 pending = %pending_request.task_id,
                 "committed claim reply does not match the pending Task"
             );
+            // The reply cannot be admitted, but it may have committed the original claim.
+            // Treat the mismatch like any other ambiguous admission failure so the pending
+            // claim is not stranded in `Attempting` and later wakeups are not ignored.
+            self.session.mark_outcome_unknown();
+            self.retry_committed_admission();
             return;
         }
         let Some(slot_id) = task.slot_id.clone() else {
@@ -179,6 +184,7 @@ impl RuntimeCore {
             };
         let mut record = LocalTaskRecord::new(task.id.clone(), slot_id, kind, task_dir.clone());
         record.claim_prompt_context = Some(claim_prompt_context);
+        let events_path = record.events_path();
         // The claim is already committed at the Hub, so registration before submission is
         // what makes a replayed claim reply safe: a known `taskId` is never run twice.
         match blocking::register_record(Arc::clone(&self.store), record).await {
@@ -242,22 +248,30 @@ impl RuntimeCore {
             startup_prompt: startup_prompt.clone(),
             ..request
         };
+        let started_at_ms = crate::now_ms();
         if let Err(error) = blocking::update_record(Arc::clone(&self.store), task.id.clone(), {
             let startup_prompt = startup_prompt.clone();
-            move |record| record.startup_prompt = startup_prompt
+            move |record| {
+                record.startup_prompt = startup_prompt;
+                record.started_at_ms = Some(started_at_ms);
+            }
         })
         .await
         {
-            tracing::warn!(task = %task.id, %error, "startup prompt was not saved");
+            tracing::warn!(
+                task = %task.id,
+                %error,
+                "startup prompt and observed start time were not saved"
+            );
         }
         if let Some(harness) = HarnessKind::for_kind(kind) {
             entry.seed_activity(ActivityTracker::new(
                 ActivityTailer::new(harness, ActivityCheckpoint::fresh()),
-                task_dir.join("events.jsonl"),
+                events_path,
                 startup_prompt,
             ));
         }
-        entry.set_started_at(crate::now_ms());
+        entry.set_started_at(started_at_ms);
         match adapter.submit(request, self.on_exit.clone()).await {
             Ok(execution_ref) => {
                 if let Err(error) = blocking::update_record(
@@ -303,7 +317,7 @@ impl RuntimeCore {
     async fn record_start_failure(&self, task_id: &TaskId, message: String) {
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
             record.submit_error = Some(message);
-            record.finish_pending = true;
+            record.mark_finish_pending_at(crate::now_ms());
             record.group_observed_gone = true;
         })
         .await
@@ -321,7 +335,7 @@ impl RuntimeCore {
     /// A Hub-committed claim is not locally admitted yet. Drop the live token so the session
     /// loop reconnects with backoff and replays the preserved pending claim.
     fn retry_committed_admission(&self) {
-        self.clear_connection();
+        self.session.clear_connection();
         self.reconnect.notify_one();
     }
 
