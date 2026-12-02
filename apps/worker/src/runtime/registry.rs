@@ -84,16 +84,6 @@ impl TaskEntry {
             .map(f)
     }
 
-    /// The Hub accepted one bounded Activity upload: drop exactly the acknowledged prefix and,
-    /// when this was the finalized run/summary payload, mark that debt converged.
-    pub(super) fn acknowledge_activity(
-        tracker: &mut ActivityTracker,
-        acknowledged: usize,
-        final_payload: bool,
-    ) {
-        tracker.acknowledged(acknowledged, final_payload);
-    }
-
     pub(super) fn set_started_at(&self, started_at_ms: i64) {
         *self
             .started_at

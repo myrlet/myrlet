@@ -291,7 +291,7 @@ fn split_prefix(
 /// the same `name`/`status` (the name may be dropped only when it itself cannot fit), and
 /// exactly one short note where its content was.
 fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
-    let note = note_with_size("record", bytes);
+    let note = bounded_note("record", bytes);
     ActivityItem {
         seq: item.seq,
         kind: item.kind,
@@ -311,16 +311,11 @@ fn fit_placeholder(item: &ActivityItem, bytes: usize, budget: usize) -> Activity
         placeholder.name = None;
     }
     if item_wire_len(&placeholder) > budget {
-        placeholder.text = Some(note_with_size("record", bytes));
+        placeholder.text = Some(bounded_note("record", bytes));
         placeholder.input = None;
         placeholder.output = None;
     }
     placeholder
-}
-
-/// The deterministic omission note used for both records and envelope fields.
-fn note_with_size(field: &str, bytes: usize) -> String {
-    format!("[{field} omitted by Worker: {bytes} bytes exceeds the 2 MiB upload limit]")
 }
 
 #[cfg(test)]

@@ -5,29 +5,17 @@
 
 #![cfg(unix)]
 
-mod support;
+pub mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_worker::TaskStore;
 use myrlet_worker_daemon::credentials::save_credentials;
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
-use support::Report;
+use support::{temp_home, write_config, Report};
 use tokio::sync::watch;
-
-fn temp_home() -> (tempfile::TempDir, MyrletHome) {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    (directory, home)
-}
-
-fn write_config(home: &MyrletHome, yaml: &str) {
-    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
-}
 
 /// Poll for the leader PID the harness script wrote.
 fn poll_leader(path: &std::path::Path) -> i32 {

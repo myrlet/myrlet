@@ -98,7 +98,7 @@ mod tests {
         let store = Arc::new(TaskStore::open(tasks.clone()).expect("store"));
         let task_id = TaskId::new("task_offload");
         // The record's `taskDir` must be the canonical `tasks/<taskId>` directory; the store
-        // now rejects a path outside that root.
+        // rejects a path outside that root.
         let dir = tasks.join(task_id.as_str());
         myrlet_protocol::paths::ensure_private_dir(&dir).expect("task dir");
         store

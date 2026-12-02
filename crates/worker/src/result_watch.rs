@@ -1,10 +1,10 @@
 //! Read-only access to the optional Harness-authored Markdown result file. The Worker
 //! creates `worker/tasks/<taskId>/` but never creates, writes, or edits `result.md`.
 
-use std::fs::{File, Metadata};
 use std::io::{self, Read};
 use std::path::Path;
 
+use crate::private_file::{open_private_readonly, unchanged};
 use myrlet_protocol::result::MAX_RESULT_BYTES;
 
 /// One Worker-side reading of the Result file.
@@ -37,38 +37,6 @@ impl LocalResult {
     }
 }
 
-#[cfg(unix)]
-fn open_result(path: &Path) -> io::Result<File> {
-    use rustix::fs::{open, openat, Mode, OFlags};
-    use std::os::unix::fs::PermissionsExt;
-
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let dir = File::from(open(
-        path.parent().ok_or(io::ErrorKind::InvalidInput)?,
-        flags | OFlags::DIRECTORY,
-        Mode::empty(),
-    )?);
-    if dir.metadata()?.permissions().mode() & 0o077 != 0 {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    let file = File::from(openat(
-        &dir,
-        path.file_name().ok_or(io::ErrorKind::InvalidInput)?,
-        flags | OFlags::NONBLOCK,
-        Mode::empty(),
-    )?);
-    if file.metadata()?.permissions().mode() & 0o077 != 0 {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    Ok(file)
-}
-
-#[cfg(not(unix))]
-fn open_result(path: &Path) -> io::Result<File> {
-    myrlet_protocol::paths::verify_private_file(path).map_err(io::Error::other)?;
-    File::open(path)
-}
-
 /// Read the current Result file, classifying absence separately from an unsafe read.
 ///
 /// A missing file is the normal "no Result" case. Anything else that prevents a complete
@@ -81,7 +49,7 @@ fn open_result(path: &Path) -> io::Result<File> {
 /// settled file whose checks agree and relays the complete text.
 pub fn read_result(path: &Path) -> LocalResult {
     let read = || -> io::Result<LocalResult> {
-        let file = open_result(path)?;
+        let file = open_private_readonly(path)?;
         let before = file.metadata()?;
         if !before.is_file() || before.len() > MAX_RESULT_BYTES as u64 {
             return Err(io::ErrorKind::InvalidData.into());
@@ -112,11 +80,6 @@ pub fn read_result(path: &Path) -> LocalResult {
             LocalResult::Unreadable
         }
     }
-}
-
-/// Whether two `fstat` readings describe the same file state.
-fn unchanged(before: &Metadata, after: &Metadata) -> bool {
-    before.len() == after.len() && before.modified().ok() == after.modified().ok()
 }
 
 /// Failure to establish the local Result value.

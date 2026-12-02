@@ -17,6 +17,9 @@
 //! `worker.yaml` is watched locally. A scheduling-relevant change reconnects so the next
 //! `worker.hello` carries the new inventory; a local-only change (`shutdownTimeoutMs`,
 //! Executor `path` / `args`) applies without reconnecting.
+//!
+//! `RuntimeCore` methods live beside their concern under `runtime/`: session, claims,
+//! reports, progress, results, recovery, maintenance, cancel, shutdown, local, config_watch.
 
 mod activity;
 mod blocking;
@@ -205,7 +208,7 @@ impl WorkerRuntime {
     /// Whether the Worker is currently draining (observability + tests).
     #[doc(hidden)]
     pub fn is_draining(&self) -> bool {
-        self.core.is_draining()
+        self.core.session.is_draining()
     }
 
     /// Whether a claim is currently pending, and whether any request was ever attempted for
@@ -274,21 +277,6 @@ impl RuntimeCore {
         self.state().config.shutdown_timeout_ms()
     }
 
-    /// The current connection token, or `None` while no session is established.
-    pub(super) fn connection_id(&self) -> Option<String> {
-        self.session.connection_id()
-    }
-
-    /// Record the token `hub.welcome` provided.
-    pub(super) fn set_connection(&self, connection_id: String) {
-        self.session.set_connection(connection_id);
-    }
-
-    /// Drop the session token. Reports then wait for the next `hub.welcome`.
-    pub(super) fn clear_connection(&self) {
-        self.session.clear_connection();
-    }
-
     /// Enter drain mode: stop taking new work, keep serving existing work.
     ///
     /// The flag is set under the same coordinator lock that decides whether a claim is sent.
@@ -299,11 +287,6 @@ impl RuntimeCore {
         if self.session.begin_drain() {
             tracing::info!("worker is draining: no new wakeup or claim, in-flight work continues");
         }
-    }
-
-    /// Whether the Worker is draining new work.
-    pub(super) fn is_draining(&self) -> bool {
-        self.session.is_draining()
     }
 
     /// Put the Worker into drain mode when the process receives `SIGUSR1`.
@@ -349,7 +332,7 @@ impl RuntimeCore {
                 Ok(session::Outcome::Lost) => backoff = INITIAL_BACKOFF,
                 Err(error) => tracing::warn!(%error, "worker session ended with an error"),
             }
-            self.clear_connection();
+            self.session.clear_connection();
             let closed = tokio::select! {
                 () = tokio::time::sleep(backoff) => {
                     backoff = (backoff * 2).min(MAX_BACKOFF);

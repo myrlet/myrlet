@@ -35,10 +35,10 @@ impl RuntimeCore {
     pub(super) async fn handle_wakeup(&self, wakeup: HubWakeupPayload) -> Result<(), RuntimeError> {
         // A draining Worker takes no new work: the wakeup hint reserves nothing, so
         // ignoring it simply lets another eligible Worker claim the Task.
-        if self.shutting_down.load(Ordering::SeqCst) || self.is_draining() {
+        if self.shutting_down.load(Ordering::SeqCst) || self.session.is_draining() {
             return Ok(());
         }
-        if self.connection_id().is_none() {
+        if self.session.connection_id().is_none() {
             return Ok(());
         }
         // The coordinator's pending claim already covers the "request outstanding" case.
@@ -321,7 +321,7 @@ impl RuntimeCore {
     /// A Hub-committed claim is not locally admitted yet. Drop the live token so the session
     /// loop reconnects with backoff and replays the preserved pending claim.
     fn retry_committed_admission(&self) {
-        self.clear_connection();
+        self.session.clear_connection();
         self.reconnect.notify_one();
     }
 

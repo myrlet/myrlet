@@ -45,7 +45,7 @@ impl ExecutorAdapter for ProcessAdapter {
         let events = req.events_path();
         let stderr = req.stderr_path();
         let spec = SpawnSpec {
-            program: self.program.to_str().unwrap_or_default(),
+            program: &self.program,
             args: self.args.as_slice(),
             stdin_prompt: Some(prompt.as_str()),
             stdout_path: &events,

@@ -3,6 +3,7 @@
 
 pub mod activity;
 pub mod adapter;
+mod private_file;
 pub mod process_group;
 pub mod progress_watch;
 pub mod result_watch;

@@ -42,7 +42,7 @@ impl RuntimeCore {
 
     /// Re-send unacknowledged cancel reports and reconcile every retained Task.
     pub(super) async fn flush_pending(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
-        if self.connection_id().is_none() {
+        if self.session.connection_id().is_none() {
             return Ok(());
         }
         for record in self.store.load_all() {
@@ -97,7 +97,7 @@ impl RuntimeCore {
         loop {
             tokio::select! {
                 _ = ticker.tick() => {
-                    if self.connection_id().is_none() {
+                    if self.session.connection_id().is_none() {
                         continue;
                     }
                     for record in self.store.load_all() {
@@ -105,7 +105,7 @@ impl RuntimeCore {
                     }
                 }
                 _ = progress_ticker.tick() => {
-                    if self.connection_id().is_none() {
+                    if self.session.connection_id().is_none() {
                         continue;
                     }
                     // One read per Task per tick inside reconciliation: a durable intent
@@ -200,7 +200,7 @@ impl RuntimeCore {
         }
         let entry = self.registry.entry(task_id);
         let _guard = entry.reconcile.lock().await;
-        let Some(connection_id) = self.connection_id() else {
+        let Some(connection_id) = self.session.connection_id() else {
             return;
         };
         let Some(record) = self.store.get(task_id) else {
@@ -237,7 +237,7 @@ impl RuntimeCore {
         }
         let entry = self.registry.entry(task_id);
         let _guard = entry.reconcile.lock().await;
-        let Some(connection_id) = self.connection_id() else {
+        let Some(connection_id) = self.session.connection_id() else {
             return;
         };
         let Some(record) = self.store.get(task_id) else {
@@ -346,11 +346,7 @@ impl RuntimeCore {
                     }
                 }
                 entry.with_activity(|tracker| {
-                    TaskEntry::acknowledge_activity(
-                        tracker,
-                        upload.acknowledged,
-                        record.finish_pending,
-                    )
+                    tracker.acknowledged(upload.acknowledged, record.finish_pending)
                 });
                 entry.activity_drained()
             }

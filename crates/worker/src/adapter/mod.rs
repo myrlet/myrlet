@@ -93,7 +93,7 @@ pub struct HandlingEnded {
 /// the Task's own execution timeout.
 #[derive(Debug, Clone, Copy)]
 pub struct SpawnSpec<'a> {
-    pub program: &'a str,
+    pub program: &'a Path,
     pub args: &'a [String],
     /// Startup prompt handed over stdin, or `None` when stdin is `/dev/null`.
     pub stdin_prompt: Option<&'a str>,
@@ -114,8 +114,6 @@ pub enum AdapterError {
         #[source]
         source: std::io::Error,
     },
-    #[error("executor {0} produced no controllable process handle")]
-    UncontrollableProcess(String),
 }
 
 /// The exact startup prompt: Task identification, the Task directory, the operational
@@ -140,8 +138,8 @@ Task directory: {dir}\n\
 Progress file: {progress}\n\
 \n\
 You may report Progress. Write UTF-8 JSON to {progress}. After each complete\n\
-write, including an estimate-only update or an empty plan, close the file and run:\n\
-  myrlet progress sync {task}\n\
+write, including an estimate-only update or an empty plan, close the file and run:\n  \
+myrlet progress sync {task}\n\
 \n\
 Write one object with a required progress array and optional estimatedRemainingMs.\n\
 Each write replaces the whole report. Include the other steps when one changes.\n\
@@ -158,15 +156,16 @@ at or after start when both are known. Omit unknown step times.\n\
 \n\
 Supply your own estimate of remaining time for the whole Task, in nonnegative\n\
 integer milliseconds. Revise estimatedRemainingMs when your estimate changes;\n\
-omit it or use null when unknown. Zero is valid. A local sync receipt alone does\n\
-not confirm Hub storage. Send Progress only through the local Worker. Keep the\n\
-file at or below 64 KiB and the compact report at or below 16 KiB.\n\
+omit it or use null when unknown. Zero is valid. A local sync receipt alone\n\
+does not confirm Hub storage. Send Progress only through the local Worker.\n\
+\n\
+The Progress file is limited to 64 KiB and the compact report to 16 KiB.\n\
 \n\
 Optionally write the final Markdown result (private mode 0600, up to 64 KiB) to {result}\n\
 Before exiting, run: myrlet done {task}\n\
 {context}\n\
-Before starting work, read the Workspace and Worker context captured by this Task's claim:\n\
-  myrlet --json context show {task}\n\
+Before starting work, read the Workspace and Worker context captured by this Task's claim:\n  \
+myrlet --json context show {task}\n\
 Follow the returned `workspacePrompt` and `workerPrompt` when present. They are not\n\
 repeated in this startup prompt.\n\
 \n\

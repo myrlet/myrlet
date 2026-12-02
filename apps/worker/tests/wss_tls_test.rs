@@ -1,6 +1,6 @@
 //! End-to-end proof of the mandatory verified-WSS path against a real in-process
 //! TLS + WebSocket Hub stub whose certificate is generated with `openssl`: an
-//! unknown chain fails closed, `MYRLET_HUB_CA_FILE` is honoured, and both a
+//! unknown chain fails closed, `hubCaFile` is honoured, and both a
 //! hostname mismatch and an unusable CA bundle still fail closed.
 
 use std::path::{Path, PathBuf};
@@ -60,11 +60,11 @@ async fn verify_wss_tls() {
         .expect("trust the test certificate");
     let socket = wss::connect(&hub_url, CREDENTIAL, &custom_tls)
         .await
-        .expect("a CA added through MYRLET_HUB_CA_FILE must be trusted");
+        .expect("a CA added through hubCaFile must be trusted");
     let limit = Some(myrlet_protocol::MAX_WS_FRAME_BYTES);
     assert_eq!(socket.get_config().max_message_size, limit);
     assert_eq!(socket.get_config().max_frame_size, limit);
-    let (mut sink, mut source) = wss::split(socket);
+    let (mut sink, mut source) = socket.split();
     let hello = hello_envelope(WorkerId::new("wkr_0000000000TLS"));
     wss::send(&mut sink, &hello)
         .await
@@ -127,7 +127,7 @@ async fn verify_ipv6_wss() {
     let socket = wss::connect(&hub_url, CREDENTIAL, &tls)
         .await
         .expect("an IPv6 literal Hub must accept the verified connection");
-    let (mut sink, mut source) = wss::split(socket);
+    let (mut sink, mut source) = socket.split();
     let hello = hello_envelope(WorkerId::new("wkr_0000000000IP6"));
     wss::send(&mut sink, &hello)
         .await

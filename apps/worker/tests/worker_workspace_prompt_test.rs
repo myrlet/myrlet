@@ -3,7 +3,7 @@
 
 #![cfg(unix)]
 
-mod support;
+pub mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

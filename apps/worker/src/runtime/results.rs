@@ -152,7 +152,7 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return Ok(None);
         };
-        let Some(connection_id) = self.connection_id() else {
+        let Some(connection_id) = self.session.connection_id() else {
             return Err(ReportError::NoConnection);
         };
         let local = read_result(&record.result_path());

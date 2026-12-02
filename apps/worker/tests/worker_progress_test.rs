@@ -4,7 +4,7 @@
 
 #![cfg(unix)]
 
-mod support;
+pub mod support;
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -17,19 +17,8 @@ use myrlet_protocol::{LocalCommand, LocalReply, TaskId};
 use myrlet_worker::LocalTaskRecord;
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
-use support::Report;
+use support::{temp_home, write_config, Report};
 use tokio::sync::watch;
-
-fn temp_home() -> (tempfile::TempDir, MyrletHome) {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    (directory, home)
-}
-
-fn write_config(home: &MyrletHome, yaml: &str) {
-    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
-}
 
 /// Write the Harness-owned Progress file with a private mode, as a Harness would.
 fn write_progress(path: &Path, body: &str) {

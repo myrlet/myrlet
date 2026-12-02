@@ -81,7 +81,7 @@ impl RuntimeCore {
             let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
             let changed = state.inventory != inventory;
             if changed {
-                self.clear_connection();
+                self.session.clear_connection();
             }
             state.config = next;
             state.inventory = inventory;

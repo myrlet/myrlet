@@ -13,13 +13,13 @@ use tokio::sync::mpsc;
 
 /// Spawn a leader that immediately exits after starting a descendant, so the descendant
 /// survives in the leader's original process group.
-fn surviving_child_script() -> &'static str {
+fn surviving_child_script() -> &'static std::path::Path {
     // `&` puts the sleep in the same process group; the shell then exits.
-    "/bin/sh"
+    std::path::Path::new("/bin/sh")
 }
 
 fn spec<'a>(
-    program: &'a str,
+    program: &'a std::path::Path,
     args: &'a [String],
     events: &'a std::path::Path,
     stderr: &'a std::path::Path,
@@ -109,7 +109,12 @@ async fn a_spawned_child_gets_an_owner_only_umask() {
         .spawn(
             "process",
             &TaskId::new("task_umask"),
-            spec("/bin/sh", &args, events.as_path(), stderr.as_path()),
+            spec(
+                std::path::Path::new("/bin/sh"),
+                &args,
+                events.as_path(),
+                stderr.as_path(),
+            ),
             tx,
         )
         .expect("spawn the leader");
@@ -137,7 +142,12 @@ async fn a_leader_exit_with_no_descendants_reports_handling_ended() {
         .spawn(
             "process",
             &TaskId::new("task_plain_exit"),
-            spec("/bin/sh", &args, events.as_path(), stderr.as_path()),
+            spec(
+                std::path::Path::new("/bin/sh"),
+                &args,
+                events.as_path(),
+                stderr.as_path(),
+            ),
             tx,
         )
         .expect("spawn the leader");

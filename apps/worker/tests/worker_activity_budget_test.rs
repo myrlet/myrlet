@@ -5,30 +5,19 @@
 
 #![cfg(unix)]
 
-mod support;
+pub mod support;
 
 use std::time::Duration;
 
 use myrlet_protocol::activity::{ActivityItem, ActivityKind, RunRecord};
-use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::paths::{ensure_private_dir, MyrletHome};
 use myrlet_protocol::TaskId;
 use myrlet_worker::{ActivityCheckpoint, LocalTaskRecord, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
 use serde_json::json;
-use support::Report;
+use support::{temp_home, write_config, Report};
 use tokio::sync::watch;
-
-fn temp_home() -> (tempfile::TempDir, MyrletHome) {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    (directory, home)
-}
-
-fn write_config(home: &MyrletHome, yaml: &str) {
-    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
-}
 
 /// A fake `claude` event line carrying one assistant message.
 fn message_line(text: &str) -> String {

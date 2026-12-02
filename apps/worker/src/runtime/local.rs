@@ -89,7 +89,7 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
         },
         LocalCommand::ProgressSync { .. } => progress_sync(core, &command, &task_id).await,
         LocalCommand::Done { .. } => {
-            if core.connection_id().is_none() {
+            if core.session.connection_id().is_none() {
                 return LocalReply::rejected(&command, "no live Hub connection; sync will resume");
             }
             // `done` requests reconciliation; it never authorizes Finish, which remains
@@ -125,7 +125,7 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             }
         }
         LocalCommand::ResultSync { .. } => {
-            if core.connection_id().is_none() {
+            if core.session.connection_id().is_none() {
                 return LocalReply::rejected(&command, "no live Hub connection; retry later");
             }
             match core.sync_result_now(&task_id).await {

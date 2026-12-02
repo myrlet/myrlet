@@ -1,9 +1,7 @@
 //! In-process Hub stub: Task-centric Worker HTTP endpoints plus one WSS control socket.
 //!
 //! Shared by several test binaries; each exercises a subset of these helpers, so helpers a
-//! given binary does not touch are expected rather than dead.
-
-#![allow(dead_code)]
+//! given binary does not touch remain public to the test crate rather than being dead code.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -21,6 +19,7 @@ use futures::{SinkExt, StreamExt};
 use myrlet_protocol::activity::{
     ActivityItem, ActivityUploadReceipt, ActivityUploadRequest, RunRecord,
 };
+use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_protocol::{
     ClaimTaskRequest, ClaimTaskResponse, FinishReceipt, FinishReportRequest, ProgressFileDocument,
     ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, SlotId, TaskId,
@@ -237,13 +236,38 @@ impl StubHub {
     }
 }
 
+/// A temporary `MYRLET_HOME` with its private `worker/` directory already created.
+pub fn temp_home() -> (tempfile::TempDir, MyrletHome) {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
+    ensure_private_dir(&home.worker_dir()).expect("worker dir");
+    (directory, home)
+}
+
+/// Write `yaml` as the private `worker.yaml` under `home`.
+pub fn write_config(home: &MyrletHome, yaml: &str) {
+    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
+}
+
+/// Poll `probe` until it is true or `limit` elapses; returns the final value.
+pub async fn eventually(mut probe: impl FnMut() -> bool, limit: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + limit;
+    while tokio::time::Instant::now() < deadline {
+        if probe() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    probe()
+}
+
 /// Start the stub Hub in its default mode.
 pub async fn start() -> StubHub {
     launch(Options::default()).await
 }
 
-/// A stub Hub that rejects every Progress write with a stale connection token, so the
-/// Worker must reconnect and retry with the new one.
+/// A stub Hub whose first welcome advertises a stale connection token, so the first Progress
+/// write is rejected and the Worker must reconnect and retry with the new one.
 pub async fn start_with_stale_first_connection() -> StubHub {
     launch(Options {
         stale_first_connection: true,

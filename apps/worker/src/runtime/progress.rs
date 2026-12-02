@@ -119,7 +119,7 @@ impl RuntimeCore {
         task_id: &TaskId,
         pending: &PendingProgress,
     ) -> ProgressOutcome {
-        let Some(connection_id) = self.connection_id() else {
+        let Some(connection_id) = self.session.connection_id() else {
             return ProgressOutcome::Disconnected;
         };
         let Some(request) = pending.report() else {

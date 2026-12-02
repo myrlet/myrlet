@@ -73,11 +73,6 @@ pub type HubSocket = WebSocketStream<HubStream>;
 pub type HubSink = SplitSink<HubSocket, Message>;
 pub type HubSource = SplitStream<HubSocket>;
 
-/// Split one socket into a sending half and a receiving half.
-pub fn split(socket: HubSocket) -> (HubSink, HubSource) {
-    socket.split()
-}
-
 /// Open the authenticated Worker WSS connection. `wss://` always verifies the Hub
 /// certificate chain and hostname against `tls`; no insecure path exists.
 pub async fn connect(

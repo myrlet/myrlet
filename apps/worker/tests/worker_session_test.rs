@@ -3,42 +3,18 @@
 
 #![cfg(unix)]
 
-mod support;
+pub mod support;
 
 use std::time::Duration;
 
-use myrlet_protocol::paths::{ensure_private_dir, MyrletHome};
 use myrlet_protocol::{LocalCommand, TaskId};
 use myrlet_worker_daemon::credentials::save_credentials;
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
-use support::Report;
+use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
 
-fn temp_home() -> (tempfile::TempDir, MyrletHome) {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    (directory, home)
-}
-
-fn write_config(home: &MyrletHome, yaml: &str) {
-    myrlet_protocol::paths::write_private_file_atomic(&home.worker_config(), yaml.as_bytes())
-        .expect("write config");
-}
-
 /// Poll `probe` until it is true or `limit` elapses; returns the final value.
-async fn eventually(mut probe: impl FnMut() -> bool, limit: Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + limit;
-    while tokio::time::Instant::now() < deadline {
-        if probe() {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    probe()
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_result() {
     let mut hub = support::start().await;

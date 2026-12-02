@@ -93,7 +93,7 @@ impl RuntimeCore {
         loop {
             tokio::select! {
                 state = &mut cancel => return Ok(state),
-                () = tokio::time::sleep(heartbeat) => self.heartbeat_now(sink).await?,
+                () = tokio::time::sleep(heartbeat) => self.send_heartbeat(sink).await?,
             }
         }
     }

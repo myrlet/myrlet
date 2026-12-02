@@ -10,29 +10,11 @@ use myrlet_worker::{LocalTaskRecord, PendingProgress, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
 
-mod support;
-use support::Report;
-
-fn temp_home() -> (tempfile::TempDir, MyrletHome) {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    (directory, home)
-}
+pub mod support;
+use support::{eventually, temp_home, Report};
 
 fn tasks_dir(home: &MyrletHome) -> PathBuf {
     home.worker_tasks_dir()
-}
-
-async fn eventually(mut probe: impl FnMut() -> bool, limit: Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + limit;
-    while tokio::time::Instant::now() < deadline {
-        if probe() {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    probe()
 }
 
 fn record(home: &MyrletHome, task_id: &str) -> LocalTaskRecord {

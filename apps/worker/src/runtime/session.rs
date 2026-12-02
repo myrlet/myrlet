@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use futures::SinkExt;
+use futures::{SinkExt, StreamExt};
 use myrlet_protocol::HubHeartbeatAckPayload;
 use myrlet_protocol::HubWakeupPayload;
 use myrlet_protocol::HubWelcomePayload;
@@ -57,7 +57,7 @@ impl RuntimeCore {
         // session future pending until an external bound fires, and `drain` never runs.
         let handshake = async {
             let socket = wss::connect(&hub_url, &self.creds.credential, &self.tls).await?;
-            let (mut sink, mut source) = wss::split(socket);
+            let (mut sink, mut source) = socket.split();
             // Record the inventory this `worker.hello` reports, so a scheduling change that
             // lands before `hub.welcome` is not mistaken for an already-current session.
             let sent_inventory = self.send_hello(&mut sink).await?;
@@ -101,7 +101,7 @@ impl RuntimeCore {
             if state.inventory != sent_inventory {
                 return Ok(self.lost());
             }
-            self.set_connection(welcome.connection_id.clone());
+            self.session.set_connection(welcome.connection_id.clone());
         }
         tracing::info!(
             connection = %welcome.connection_id,
@@ -142,14 +142,14 @@ impl RuntimeCore {
                     // connection token. Dropping it first makes "shutdown never fabricates a
                     // Finish" hold even for an in-flight reconciliation that already passed
                     // the shutdown check before the socket closed.
-                    self.clear_connection();
+                    self.session.clear_connection();
                     self.send_bye(&mut sink).await;
                     let _ = sink.close().await;
                     return Ok(Outcome::Shutdown);
                 }
                 Step::Reconnect => {
                     // A queued notification may belong to the previous session.
-                    if self.connection_id().is_none() {
+                    if self.session.connection_id().is_none() {
                         return Ok(self.lost());
                     }
                 }
@@ -189,7 +189,7 @@ impl RuntimeCore {
 
     /// Drop the live session token; pending HTTP reports then wait for the next welcome.
     fn lost(&self) -> Outcome {
-        self.clear_connection();
+        self.session.clear_connection();
         Outcome::Lost
     }
 
@@ -235,7 +235,7 @@ impl RuntimeCore {
         Ok(envelope.payload.inventory)
     }
 
-    async fn send_heartbeat(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
+    pub(super) async fn send_heartbeat(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
         self.send_frame(
             sink,
             WorkerWireKind::WorkerHeartbeat,
@@ -243,11 +243,6 @@ impl RuntimeCore {
             WorkerHeartbeatPayload {},
         )
         .await
-    }
-
-    /// Send one heartbeat on demand, e.g. while a long cancel holds the session loop.
-    pub(super) async fn heartbeat_now(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
-        self.send_heartbeat(sink).await
     }
 
     async fn send_bye(&self, sink: &mut HubSink) {

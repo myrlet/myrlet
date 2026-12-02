@@ -130,7 +130,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
         let events = req.events_path();
         let stderr = req.stderr_path();
         let spec = SpawnSpec {
-            program: self.program.to_str().unwrap_or_default(),
+            program: &self.program,
             args: args.as_slice(),
             stdin_prompt: None,
             stdout_path: &events,
