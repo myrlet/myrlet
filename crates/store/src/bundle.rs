@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use rusqlite::Connection;
 
 use myrlet_protocol::{
-    TaskBundleImportRequest, TaskBundleImportResponse, TaskId, TaskStatus, WorkerId,
+    TaskBundleImportRequest, TaskBundleImportResponse, TaskId, TaskStatus, WorkerId, MAX_TREE_DEPTH,
 };
 
 use crate::capability::validate_required_capabilities;
@@ -18,7 +18,7 @@ use crate::idempotency::{check_idempotency, digest_request, record_idempotency, 
 use crate::task_row::load_task;
 use crate::tasks::{
     build_record, generate_task_id, insert_task, recompute_readiness, require_authority,
-    status_str, NewTask, EVENT_TASK_CREATED, EVENT_TASK_QUEUED, MAX_TREE_DEPTH,
+    status_str, NewTask, EVENT_TASK_CREATED, EVENT_TASK_QUEUED,
 };
 use crate::BundleOutcome;
 

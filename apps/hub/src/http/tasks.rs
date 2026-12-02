@@ -12,7 +12,7 @@ use myrlet_protocol::{
     CancelTaskRequest, FinishTaskRequest, SubmitTaskResponse, TakeOwnershipRequest,
     TaskBundleImportRequest, TaskCancelPayload, TaskCursor, TaskDefinition, TaskEligibility,
     TaskId, TaskListQuery, TaskReadResponse, TaskStatus, TaskTreeDirection, UpdateTaskRequest,
-    WorkerId, WorkerWireKind,
+    WorkerId, WorkerWireKind, MAX_TREE_DEPTH,
 };
 
 use crate::auth::{authenticate, require_global_reader};
@@ -26,7 +26,6 @@ use crate::ws::build_hub_frame;
 /// Stored free text; an absent value reads as `None`.
 type Text = String;
 
-const MAX_TREE_DEPTH: u8 = 5;
 const DEFAULT_TREE_LIMIT: usize = 200;
 const MAX_TREE_LIMIT: usize = 500;
 const DEFAULT_TASK_LIST_LIMIT: usize = 500;
