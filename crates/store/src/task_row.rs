@@ -6,15 +6,11 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use myrlet_protocol::{
-    CancelState, ExecutorKind, RunRecord, SlotId, TaskCursor, TaskDefinition, TaskId,
-    TaskListQuery, TaskStatus, Usage, WorkerId, WorkspaceId,
+    CancelState, ExecutorKind, RunRecord, SlotId, TaskDefinition, TaskId, TaskStatus, Usage,
+    WorkerId, WorkspaceId,
 };
 
 use crate::error::StoreError;
-use crate::tasks::status_str;
-
-/// Stored free text; an absent column reads as `None`.
-pub type Text = String;
 
 pub(crate) const TASK_COLUMNS: &str =
     "id, parent_task_id, root_task_id, depth, source_task_id, workspace_id, \
@@ -25,42 +21,12 @@ pub(crate) const TASK_COLUMNS: &str =
      usage_cache_read_tokens, usage_cache_write_tokens, usage_reasoning_tokens, created_at_ms, \
      updated_at_ms, finished_at_ms";
 
-pub(crate) fn parse_status(raw: &str) -> Result<TaskStatus, StoreError> {
-    match raw {
-        "held" => Ok(TaskStatus::Held),
-        "queued" => Ok(TaskStatus::Queued),
-        "dispatched" => Ok(TaskStatus::Dispatched),
-        "finished" => Ok(TaskStatus::Finished),
-        "cancelled" => Ok(TaskStatus::Cancelled),
-        other => Err(StoreError::invalid(format!("unknown task status {other}"))),
-    }
-}
-
-fn parse_cancel_state(raw: &str) -> Result<CancelState, StoreError> {
-    match raw {
-        "confirmed" => Ok(CancelState::Confirmed),
-        "failed" => Ok(CancelState::Failed),
-        "uncertain" => Ok(CancelState::Uncertain),
-        "unsupported" => Ok(CancelState::Unsupported),
-        other => Err(StoreError::invalid(format!("unknown cancel state {other}"))),
-    }
-}
-
-fn parse_executor_kind(raw: &str) -> Result<ExecutorKind, StoreError> {
-    ExecutorKind::parse(raw)
-        .ok_or_else(|| StoreError::invalid(format!("unknown executor kind {raw}")))
-}
-
-fn usage_count(raw: Option<i64>) -> Option<u64> {
-    raw.and_then(|value| u64::try_from(value).ok())
-}
-
 /// The Task's one run record as stored across the Task row's run columns.
 #[derive(Debug, Clone, Default)]
 pub struct RunRow {
     pub executor_kind: Option<ExecutorKind>,
-    pub model: Option<Text>,
-    pub session_id: Option<Text>,
+    pub model: Option<String>,
+    pub session_id: Option<String>,
     pub started_at_ms: Option<i64>,
     pub ended_at_ms: Option<i64>,
     pub usage_input_tokens: Option<u64>,
@@ -119,13 +85,13 @@ pub struct TaskRow {
     pub executor_kind: Option<ExecutorKind>,
     pub claimed_at_ms: Option<i64>,
     pub cancel_state: Option<CancelState>,
-    pub cancel_reason: Option<Text>,
-    pub result_markdown: Option<Text>,
-    pub result_sha256: Option<Text>,
+    pub cancel_reason: Option<String>,
+    pub result_markdown: Option<String>,
+    pub result_sha256: Option<String>,
     /// The Worker stamp ordering Result writes; never exposed on the wire.
     pub result_observed_at_ms: Option<i64>,
     pub result_recorded_at_ms: Option<i64>,
-    pub harness_summary: Option<Text>,
+    pub harness_summary: Option<String>,
     pub run: RunRow,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
@@ -138,131 +104,140 @@ impl TaskRow {
     }
 }
 
-type RawTask = (
-    String,
-    Option<Text>,
-    String,
-    i64,
-    Option<Text>,
-    String,
-    String,
-    String,
-    String,
-    Option<Text>,
-    Option<Text>,
-    Option<Text>,
-    Option<Text>,
-    Option<i64>,
-    Option<Text>,
-    Option<Text>,
-    Option<Text>,
-    Option<Text>,
-    Option<i64>,
-    Option<i64>,
-    Option<Text>,
-    Option<Text>,
-    Option<Text>,
-    Option<Text>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    Option<i64>,
-    i64,
-    i64,
-    Option<i64>,
-);
-
-pub(crate) fn map_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawTask> {
-    Ok((
-        row.get(0)?,
-        row.get(1)?,
-        row.get(2)?,
-        row.get(3)?,
-        row.get(4)?,
-        row.get(5)?,
-        row.get(6)?,
-        row.get(7)?,
-        row.get(8)?,
-        row.get(9)?,
-        row.get(10)?,
-        row.get(11)?,
-        row.get(12)?,
-        row.get(13)?,
-        row.get(14)?,
-        row.get(15)?,
-        row.get(16)?,
-        row.get(17)?,
-        row.get(18)?,
-        row.get(19)?,
-        row.get(20)?,
-        row.get(21)?,
-        row.get(22)?,
-        row.get(23)?,
-        row.get(24)?,
-        row.get(25)?,
-        row.get(26)?,
-        row.get(27)?,
-        row.get(28)?,
-        row.get(29)?,
-        row.get(30)?,
-        row.get(31)?,
-        row.get(32)?,
-        row.get(33)?,
-    ))
+/// Read one Task row by column name.
+///
+/// Every column is named, so reordering `SELECT` columns cannot silently shift a value
+/// into the wrong field. A stored value that no longer parses is a conversion failure,
+/// which the Hub reports as an internal storage error rather than client input.
+pub(crate) fn task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
+    let depth: i64 = row.get("depth")?;
+    let depth = u8::try_from(depth)
+        .map_err(|_| corrupt("depth", format!("stored depth {depth} is out of range")))?;
+    let status: String = row.get("status")?;
+    let status = TaskStatus::parse(&status)
+        .ok_or_else(|| corrupt("status", format!("unknown task status {status}")))?;
+    let cancel_state: Option<String> = row.get("cancel_state")?;
+    let cancel_state = cancel_state
+        .as_deref()
+        .map(|raw| {
+            CancelState::parse(raw)
+                .ok_or_else(|| corrupt("cancel_state", format!("unknown cancel state {raw}")))
+        })
+        .transpose()?;
+    let executor_kind: Option<String> = row.get("executor_kind")?;
+    let executor_kind = executor_kind
+        .as_deref()
+        .map(|raw| parse_executor_kind("executor_kind", raw))
+        .transpose()?;
+    let run_executor_kind: Option<String> = row.get("run_executor_kind")?;
+    let run_executor_kind = run_executor_kind
+        .as_deref()
+        .map(|raw| parse_executor_kind("run_executor_kind", raw))
+        .transpose()?;
+    Ok(TaskRow {
+        id: TaskId::new(row.get::<_, String>("id")?),
+        parent_task_id: row
+            .get::<_, Option<String>>("parent_task_id")?
+            .map(TaskId::new),
+        root_task_id: TaskId::new(row.get::<_, String>("root_task_id")?),
+        depth,
+        source_task_id: row
+            .get::<_, Option<String>>("source_task_id")?
+            .map(TaskId::new),
+        workspace_id: WorkspaceId::new(row.get::<_, String>("workspace_id")?),
+        title: row.get("title")?,
+        definition_json: row.get("definition_json")?,
+        status,
+        owner_worker_id: row
+            .get::<_, Option<String>>("owner_worker_id")?
+            .map(WorkerId::new),
+        claimed_worker_id: row
+            .get::<_, Option<String>>("claimed_worker_id")?
+            .map(WorkerId::new),
+        slot_id: row.get::<_, Option<String>>("slot_id")?.map(SlotId::new),
+        executor_kind,
+        claimed_at_ms: row.get("claimed_at_ms")?,
+        cancel_state,
+        cancel_reason: row.get("cancel_reason")?,
+        result_markdown: row.get("result_markdown")?,
+        result_sha256: row.get("result_sha256")?,
+        result_observed_at_ms: row.get("result_observed_at_ms")?,
+        result_recorded_at_ms: row.get("result_recorded_at_ms")?,
+        harness_summary: row.get("harness_summary")?,
+        run: RunRow {
+            executor_kind: run_executor_kind,
+            model: row.get("run_model")?,
+            session_id: row.get("run_session_id")?,
+            started_at_ms: row.get("run_started_at_ms")?,
+            ended_at_ms: row.get("run_ended_at_ms")?,
+            usage_input_tokens: usage_count("usage_input_tokens", row.get("usage_input_tokens")?)?,
+            usage_output_tokens: usage_count(
+                "usage_output_tokens",
+                row.get("usage_output_tokens")?,
+            )?,
+            usage_cache_read_tokens: usage_count(
+                "usage_cache_read_tokens",
+                row.get("usage_cache_read_tokens")?,
+            )?,
+            usage_cache_write_tokens: usage_count(
+                "usage_cache_write_tokens",
+                row.get("usage_cache_write_tokens")?,
+            )?,
+            usage_reasoning_tokens: usage_count(
+                "usage_reasoning_tokens",
+                row.get("usage_reasoning_tokens")?,
+            )?,
+        },
+        created_at_ms: row.get("created_at_ms")?,
+        updated_at_ms: row.get("updated_at_ms")?,
+        finished_at_ms: row.get("finished_at_ms")?,
+    })
 }
 
-pub(crate) fn to_task_row(raw: RawTask) -> Result<TaskRow, StoreError> {
-    Ok(TaskRow {
-        id: TaskId::new(raw.0),
-        parent_task_id: raw.1.map(TaskId::new),
-        root_task_id: TaskId::new(raw.2),
-        depth: u8::try_from(raw.3)
-            .map_err(|_| StoreError::invalid("stored depth is out of range"))?,
-        source_task_id: raw.4.map(TaskId::new),
-        workspace_id: WorkspaceId::new(raw.5),
-        title: raw.6,
-        definition_json: raw.7,
-        status: parse_status(&raw.8)?,
-        owner_worker_id: raw.9.map(WorkerId::new),
-        claimed_worker_id: raw.10.map(WorkerId::new),
-        slot_id: raw.11.map(SlotId::new),
-        executor_kind: raw.12.as_deref().map(parse_executor_kind).transpose()?,
-        claimed_at_ms: raw.13,
-        cancel_state: raw.14.as_deref().map(parse_cancel_state).transpose()?,
-        cancel_reason: raw.15,
-        result_markdown: raw.16,
-        result_sha256: raw.17,
-        result_observed_at_ms: raw.18,
-        result_recorded_at_ms: raw.19,
-        harness_summary: raw.20,
-        run: RunRow {
-            executor_kind: raw.21.as_deref().map(parse_executor_kind).transpose()?,
-            model: raw.22,
-            session_id: raw.23,
-            started_at_ms: raw.24,
-            ended_at_ms: raw.25,
-            usage_input_tokens: usage_count(raw.26),
-            usage_output_tokens: usage_count(raw.27),
-            usage_cache_read_tokens: usage_count(raw.28),
-            usage_cache_write_tokens: usage_count(raw.29),
-            usage_reasoning_tokens: usage_count(raw.30),
-        },
-        created_at_ms: raw.31,
-        updated_at_ms: raw.32,
-        finished_at_ms: raw.33,
+/// A stored value that no longer parses: reported as SQLite conversion failure so the
+/// Hub maps it to a logged internal error, never to client `InvalidInput`.
+#[derive(Debug)]
+struct StoredValueError {
+    column: &'static str,
+    message: String,
+}
+
+impl std::fmt::Display for StoredValueError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "stored {}: {}", self.column, self.message)
+    }
+}
+
+impl std::error::Error for StoredValueError {}
+
+fn corrupt(column: &'static str, message: impl Into<String>) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(
+        0,
+        rusqlite::types::Type::Text,
+        Box::new(StoredValueError {
+            column,
+            message: message.into(),
+        }),
+    )
+}
+
+fn parse_executor_kind(column: &'static str, raw: &str) -> rusqlite::Result<ExecutorKind> {
+    ExecutorKind::parse(raw).ok_or_else(|| corrupt(column, format!("unknown executor kind {raw}")))
+}
+
+fn usage_count(column: &'static str, raw: Option<i64>) -> rusqlite::Result<Option<u64>> {
+    raw.map(|value| {
+        u64::try_from(value)
+            .map_err(|_| corrupt(column, format!("stored usage count {value} is negative")))
     })
+    .transpose()
 }
 
 pub fn load_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRow, StoreError> {
     let sql = format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = ?1");
-    let raw = conn
-        .query_row(&sql, params![task_id.as_str()], map_task)
+    conn.query_row(&sql, params![task_id.as_str()], task_row)
         .optional()?
-        .ok_or(StoreError::NotFound)?;
-    to_task_row(raw)
+        .ok_or(StoreError::NotFound)
 }
 
 /// Newest Tasks first; the Snapshot page bound is applied by the caller.
@@ -270,146 +245,10 @@ pub fn list_task_rows(conn: &Connection, limit: usize) -> Result<Vec<TaskRow>, S
     let sql =
         format!("SELECT {TASK_COLUMNS} FROM tasks ORDER BY created_at_ms DESC, id DESC LIMIT ?1");
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![i64::try_from(limit).unwrap_or(i64::MAX)], map_task)?;
+    let rows = stmt.query_map(params![i64::try_from(limit).unwrap_or(i64::MAX)], task_row)?;
     let mut tasks = Vec::new();
     for row in rows {
-        tasks.push(to_task_row(row?)?);
+        tasks.push(row?);
     }
     Ok(tasks)
-}
-
-/// Optional user filters over the `tasks` alias `t`, plus an optional keyset continuation.
-///
-/// The filter predicates and the cursor continuation are kept separate: `totalTasks` counts
-/// every Task matching the filters and must not shrink as paging advances, so only the list
-/// query applies the cursor.
-struct TaskFilter {
-    predicates: Vec<(&'static str, rusqlite::types::Value)>,
-    cursor: Option<TaskCursor>,
-}
-
-impl TaskFilter {
-    fn from(query: &TaskListQuery) -> Self {
-        let mut predicates = Vec::new();
-        if let Some(status) = query.status {
-            predicates.push((
-                "t.status = ?",
-                rusqlite::types::Value::Text(status_str(status).to_owned()),
-            ));
-        }
-        if let Some(parent) = &query.parent_task_id {
-            predicates.push((
-                "t.parent_task_id = ?",
-                rusqlite::types::Value::Text(parent.as_str().to_owned()),
-            ));
-        }
-        if let Some(workspace_id) = &query.workspace_id {
-            predicates.push((
-                "t.workspace_id = ?",
-                rusqlite::types::Value::Text(workspace_id.as_str().to_owned()),
-            ));
-        }
-        if let Some(worker) = &query.claimed_worker_id {
-            predicates.push((
-                "t.claimed_worker_id = ?",
-                rusqlite::types::Value::Text(worker.as_str().to_owned()),
-            ));
-        }
-        if let Some(worker) = &query.owner_worker_id {
-            predicates.push((
-                "t.owner_worker_id = ?",
-                rusqlite::types::Value::Text(worker.as_str().to_owned()),
-            ));
-        }
-        Self {
-            predicates,
-            cursor: query.cursor.as_deref().and_then(TaskCursor::decode),
-        }
-    }
-
-    /// The user-filter `WHERE` clause; `""` when nothing filters.
-    fn filter_clause(&self) -> String {
-        if self.predicates.is_empty() {
-            String::new()
-        } else {
-            let clauses: Vec<&str> = self.predicates.iter().map(|(clause, _)| *clause).collect();
-            format!(" WHERE {}", clauses.join(" AND "))
-        }
-    }
-
-    /// The cursor predicate, applied only when a page continues past the first.
-    const CURSOR_CLAUSE: &'static str =
-        "(t.created_at_ms < ? OR (t.created_at_ms = ? AND t.id < ?))";
-
-    /// The list-query `WHERE` clause: the user filters **and** the cursor continuation.
-    fn page_clause(&self) -> String {
-        let mut clauses: Vec<&str> = self.predicates.iter().map(|(clause, _)| *clause).collect();
-        if self.cursor.is_some() {
-            clauses.push(Self::CURSOR_CLAUSE);
-        }
-        if clauses.is_empty() {
-            String::new()
-        } else {
-            format!(" WHERE {}", clauses.join(" AND "))
-        }
-    }
-
-    /// The user-filter values, then the cursor values only when `cursor` is set, then an
-    /// optional limit. Callers pass `cursor` to match the clause they used.
-    fn values(&self, cursor: bool, limit: Option<usize>) -> Vec<rusqlite::types::Value> {
-        let mut values: Vec<rusqlite::types::Value> = self
-            .predicates
-            .iter()
-            .map(|(_, value)| value.clone())
-            .collect();
-        if cursor {
-            if let Some(cursor) = &self.cursor {
-                values.push(cursor.created_at_ms.into());
-                values.push(cursor.created_at_ms.into());
-                values.push(rusqlite::types::Value::Text(cursor.id.as_str().to_owned()));
-            }
-        }
-        if let Some(limit) = limit {
-            values.push(i64::try_from(limit).unwrap_or(i64::MAX).into());
-        }
-        values
-    }
-}
-
-/// Filtered, keyset-paginated Task rows plus whether more matches remain.
-pub fn list_filtered_task_rows(
-    conn: &Connection,
-    query: &TaskListQuery,
-) -> Result<(Vec<TaskRow>, bool), StoreError> {
-    let limit = query.limit.unwrap_or(usize::MAX);
-    let filter = TaskFilter::from(query);
-    let sql = format!(
-        "SELECT {TASK_COLUMNS} FROM tasks t{} \
-         ORDER BY t.created_at_ms DESC, t.id DESC LIMIT ?",
-        filter.page_clause()
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(
-        rusqlite::params_from_iter(filter.values(true, Some(limit.saturating_add(1)))),
-        map_task,
-    )?;
-    let mut tasks = Vec::new();
-    for row in rows {
-        tasks.push(to_task_row(row?)?);
-    }
-    let truncated = tasks.len() > limit;
-    tasks.truncate(limit);
-    Ok((tasks, truncated))
-}
-
-/// Total Tasks matching the user filters, ignoring both the cursor and the page bound.
-pub fn count_filtered_tasks(conn: &Connection, query: &TaskListQuery) -> Result<u64, StoreError> {
-    let filter = TaskFilter::from(query);
-    let sql = format!("SELECT COUNT(*) FROM tasks t{}", filter.filter_clause());
-    let mut stmt = conn.prepare(&sql)?;
-    let total: i64 = stmt.query_row(
-        rusqlite::params_from_iter(filter.values(false, None)),
-        |row| row.get(0),
-    )?;
-    Ok(u64::try_from(total).unwrap_or(0))
 }

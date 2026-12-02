@@ -9,7 +9,6 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 
 /// A previously committed response replayed for a repeated `Idempotency-Key`.
 pub struct IdempotencyHit {
-    pub status_code: u16,
     pub response_json: String,
 }
 
@@ -67,28 +66,19 @@ pub fn check_idempotency(
 ) -> Result<Option<IdempotencyHit>, StoreError> {
     let stored = tx
         .query_row(
-            "SELECT request_sha256, status_code, response_json \
+            "SELECT request_sha256, response_json \
              FROM idempotency_keys WHERE op = ?1 AND caller = ?2 AND key = ?3",
             params![scope.op, scope.caller, scope.key],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            },
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()?;
-    let Some((stored_sha256, status_code, response_json)) = stored else {
+    let Some((stored_sha256, response_json)) = stored else {
         return Ok(None);
     };
     if stored_sha256 != request_sha256 {
         return Err(StoreError::IdempotencyConflict);
     }
-    Ok(Some(IdempotencyHit {
-        status_code: u16::try_from(status_code).unwrap_or(200),
-        response_json,
-    }))
+    Ok(Some(IdempotencyHit { response_json }))
 }
 
 /// Persist the committed response of a mutating request under its caller-scoped
@@ -97,19 +87,17 @@ pub fn record_idempotency(
     tx: &Transaction<'_>,
     scope: IdempotencyScope<'_>,
     request_sha256: &str,
-    status_code: u16,
     response_json: &str,
     now_ms: i64,
 ) -> Result<(), StoreError> {
     tx.execute(
-        "INSERT INTO idempotency_keys (op, caller, key, request_sha256, status_code, \
-         response_json, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO idempotency_keys (op, caller, key, request_sha256, \
+         response_json, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             scope.op,
             scope.caller,
             scope.key,
             request_sha256,
-            i64::from(status_code),
             response_json,
             now_ms
         ],

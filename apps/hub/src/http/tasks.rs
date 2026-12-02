@@ -117,16 +117,9 @@ pub async fn list_tasks(
 
 /// Parse a `status` filter into one of the five Task states.
 fn parse_status(raw: &str) -> Result<TaskStatus, ApiError> {
-    match raw {
-        "held" => Ok(TaskStatus::Held),
-        "queued" => Ok(TaskStatus::Queued),
-        "dispatched" => Ok(TaskStatus::Dispatched),
-        "finished" => Ok(TaskStatus::Finished),
-        "cancelled" => Ok(TaskStatus::Cancelled),
-        _ => Err(ApiError::bad_request(
-            "status must be held, queued, dispatched, finished, or cancelled",
-        )),
-    }
+    TaskStatus::parse(raw).ok_or_else(|| {
+        ApiError::bad_request("status must be held, queued, dispatched, finished, or cancelled")
+    })
 }
 
 /// `GET /v1/tasks/{id}`: a global reader gets the full Task; a `worker`-tier credential

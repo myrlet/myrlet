@@ -31,6 +31,29 @@ pub enum TaskStatus {
 }
 
 impl TaskStatus {
+    /// Canonical wire token.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Held => "held",
+            Self::Queued => "queued",
+            Self::Dispatched => "dispatched",
+            Self::Finished => "finished",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    /// Parse the canonical wire token; anything else is refused.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "held" => Some(Self::Held),
+            "queued" => Some(Self::Queued),
+            "dispatched" => Some(Self::Dispatched),
+            "finished" => Some(Self::Finished),
+            "cancelled" => Some(Self::Cancelled),
+            _ => None,
+        }
+    }
+
     /// `finished` and `cancelled` never change again.
     pub fn is_terminal(&self) -> bool {
         matches!(self, Self::Finished | Self::Cancelled)
@@ -40,7 +63,8 @@ impl TaskStatus {
     ///
     /// Submission moves a Task straight to `queued` when its prerequisites are already
     /// `finished`, and leaves it `held` otherwise. A committed claim moves it to
-    /// `dispatched`.
+    /// `dispatched`. An unclaimed coordination-only Task may be finished directly from
+    /// `held` or `queued`; the store enforces that it was never claimed.
     pub fn can_transition_to(&self, next: TaskStatus) -> bool {
         use TaskStatus::*;
         if next == Cancelled {
@@ -48,7 +72,10 @@ impl TaskStatus {
         }
         matches!(
             (self, next),
-            (Held, Queued) | (Queued, Dispatched) | (Dispatched, Finished)
+            (Held, Queued)
+                | (Queued, Dispatched)
+                | (Dispatched, Finished)
+                | (Held | Queued, Finished)
         )
     }
 }
@@ -61,6 +88,29 @@ pub enum CancelState {
     Failed,
     Uncertain,
     Unsupported,
+}
+
+impl CancelState {
+    /// Canonical wire token.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Confirmed => "confirmed",
+            Self::Failed => "failed",
+            Self::Uncertain => "uncertain",
+            Self::Unsupported => "unsupported",
+        }
+    }
+
+    /// Parse the canonical wire token; anything else is refused.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "confirmed" => Some(Self::Confirmed),
+            "failed" => Some(Self::Failed),
+            "uncertain" => Some(Self::Uncertain),
+            "unsupported" => Some(Self::Unsupported),
+            _ => None,
+        }
+    }
 }
 
 /// Routing constraints; capabilities and Slot choice are hard, the rest are soft.
@@ -153,16 +203,6 @@ impl TaskDefinition {
             return Err(TaskValidationError::TooManyRequiredCapabilities);
         }
         Ok(())
-    }
-
-    /// The status submission gives this Task: `queued` only when every declared
-    /// dependency is already `finished`, otherwise `held`.
-    pub fn submitted_status(&self, dependencies_finished: bool) -> TaskStatus {
-        if dependencies_finished {
-            TaskStatus::Queued
-        } else {
-            TaskStatus::Held
-        }
     }
 }
 
@@ -317,6 +357,8 @@ mod tests {
         assert!(!TaskStatus::Held.is_terminal());
         assert!(TaskStatus::Held.can_transition_to(TaskStatus::Queued));
         assert!(!TaskStatus::Held.can_transition_to(TaskStatus::Dispatched));
+        assert!(TaskStatus::Held.can_transition_to(TaskStatus::Finished));
+        assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Finished));
         assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Dispatched));
         assert!(TaskStatus::Dispatched.can_transition_to(TaskStatus::Finished));
         assert!(TaskStatus::Dispatched.can_transition_to(TaskStatus::Cancelled));
@@ -325,10 +367,26 @@ mod tests {
     }
 
     #[test]
-    fn submission_authorizes_only_ready_tasks() {
-        let task = definition();
-        assert_eq!(task.submitted_status(true), TaskStatus::Queued);
-        assert_eq!(task.submitted_status(false), TaskStatus::Held);
+    fn status_and_cancel_state_tokens_round_trip() {
+        for status in [
+            TaskStatus::Held,
+            TaskStatus::Queued,
+            TaskStatus::Dispatched,
+            TaskStatus::Finished,
+            TaskStatus::Cancelled,
+        ] {
+            assert_eq!(TaskStatus::parse(status.as_str()), Some(status));
+        }
+        assert_eq!(TaskStatus::parse("running"), None);
+        for state in [
+            CancelState::Confirmed,
+            CancelState::Failed,
+            CancelState::Uncertain,
+            CancelState::Unsupported,
+        ] {
+            assert_eq!(CancelState::parse(state.as_str()), Some(state));
+        }
+        assert_eq!(CancelState::parse("running"), None);
     }
 
     #[test]

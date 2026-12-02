@@ -20,7 +20,7 @@ pub fn insert_event(
     )?;
     Ok(HubEventEnvelope {
         seq: u64::try_from(tx.last_insert_rowid())
-            .map_err(|_| StoreError::invalid("event sequence is negative"))?,
+            .map_err(|_| StoreError::corrupt("stored event sequence is negative"))?,
         kind: kind.to_string(),
         created_at_ms: now_ms,
         payload: payload.clone(),
@@ -32,7 +32,7 @@ pub fn latest_seq(conn: &Connection) -> Result<u64, StoreError> {
     let seq: i64 = conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM hub_events", [], |row| {
         row.get(0)
     })?;
-    u64::try_from(seq).map_err(|_| StoreError::invalid("event sequence is negative"))
+    u64::try_from(seq).map_err(|_| StoreError::corrupt("stored event sequence is negative"))
 }
 
 /// Delete events outside the retained window and return how many rows were removed.
@@ -83,7 +83,8 @@ pub fn list_events_after(
     for row in rows {
         let (seq, kind, payload_json, created_at_ms) = row?;
         events.push(HubEventEnvelope {
-            seq: u64::try_from(seq).map_err(|_| StoreError::invalid("sequence is negative"))?,
+            seq: u64::try_from(seq)
+                .map_err(|_| StoreError::corrupt("stored event sequence is negative"))?,
             kind,
             created_at_ms,
             payload: serde_json::from_str(&payload_json)?,

@@ -6,8 +6,8 @@ use myrlet_protocol::{
     ActivityPage, CancelTaskRequest, FinishTaskRequest, GlobalSnapshot, HealthResponse,
     PendingTaskUpdate, StatsResponse, TakeOwnershipRequest, TaskBundleImportRequest,
     TaskBundleImportResponse, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskStatus, TaskTreeDirection,
-    TaskTreeResponse, SNAPSHOT_SCHEMA_VERSION,
+    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
+    SNAPSHOT_SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 
@@ -86,7 +86,7 @@ impl<T: Transport> Client<T> {
     pub async fn list_tasks(&self, query: &TaskListQuery) -> Result<TaskListResponse, ClientError> {
         let mut pairs: Vec<(&str, String)> = Vec::new();
         if let Some(status) = query.status {
-            pairs.push(("status", status_token(status).to_owned()));
+            pairs.push(("status", status.as_str().to_owned()));
         }
         if let Some(parent) = &query.parent_task_id {
             pairs.push(("parentTaskId", parent.as_str().to_owned()));
@@ -358,17 +358,6 @@ pub fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, ClientError>
 /// legal ID or capability character. The message never echoes the rejected value.
 pub(crate) fn invalid_segment() -> ClientError {
     ClientError::InvalidUrl("invalid path segment".to_string())
-}
-
-/// Canonical wire token for a Task status filter.
-fn status_token(status: TaskStatus) -> &'static str {
-    match status {
-        TaskStatus::Held => "held",
-        TaskStatus::Queued => "queued",
-        TaskStatus::Dispatched => "dispatched",
-        TaskStatus::Finished => "finished",
-        TaskStatus::Cancelled => "cancelled",
-    }
 }
 
 /// Percent-encode one query value so filters and cursors survive the URL unchanged.

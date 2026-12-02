@@ -5,8 +5,8 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
+use crate::auth::require_global_reader;
 use crate::error::ApiError;
-use crate::http::require_global_reader;
 use crate::state::{now_ms, HubState};
 
 /// `GET /v1/stats`: Worker/task/queue counts computed from current store state.

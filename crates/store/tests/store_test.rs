@@ -225,6 +225,8 @@ async fn a_mutation_returns_every_event_its_transaction_committed_in_sequence_or
     assert!(!replay);
     let kinds: Vec<&str> = events.iter().map(|event| event.kind.as_str()).collect();
     assert_eq!(kinds, ["task.created", "task.queued"]);
+    assert_eq!(events[0].payload["status"], "queued");
+    assert_eq!(events[0].payload["taskId"], root.id.as_str());
     let seqs: Vec<u64> = events.iter().map(|event| event.seq).collect();
     assert_eq!(
         seqs[1],
@@ -443,6 +445,33 @@ async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
 }
 
 #[tokio::test]
+async fn coordination_finish_closes_held_and_queued_tasks() {
+    let store = HubStore::open_in_memory().unwrap();
+    let root = submit(&store, "root", definition("root")).await;
+    let prerequisite = submit(&store, "prereq", child("prereq", &root.id)).await;
+
+    let mut held_definition = child("held", &root.id);
+    held_definition.dependencies = vec![prerequisite.id.clone()];
+    let held = submit(&store, "held", held_definition).await;
+    assert_eq!(held.status, TaskStatus::Held);
+
+    // A queued coordination-only Task is the ordinary case.
+    let queued = submit(&store, "queued", child("queued", &root.id)).await;
+    assert_eq!(queued.status, TaskStatus::Queued);
+
+    for (key, task) in [("held-finish", held), ("queued-finish", queued)] {
+        let (finished, events, replay) = store
+            .finish_coordination_task(key.into(), task.id.clone(), finish_request(), None, T0)
+            .await
+            .unwrap();
+        assert!(!replay);
+        assert_eq!(finished.status, TaskStatus::Finished);
+        assert_eq!(finished.finished_at_ms, Some(T0));
+        assert_eq!(events[0].kind, "task.finished");
+    }
+}
+
+#[tokio::test]
 async fn finishing_a_prerequisite_promotes_only_its_ready_dependents() {
     let store = HubStore::open_in_memory().unwrap();
     let root = submit(&store, "root", definition("root")).await;
@@ -459,6 +488,38 @@ async fn finishing_a_prerequisite_promotes_only_its_ready_dependents() {
     let promoted = store.get_task(second.id.clone()).await.unwrap();
     assert_eq!(promoted.status, TaskStatus::Queued);
     assert!(promoted.blocked_by.is_empty());
+}
+
+#[tokio::test]
+async fn a_multi_dependency_dependent_waits_for_every_prerequisite() {
+    let store = HubStore::open_in_memory().unwrap();
+    let root = submit(&store, "root", definition("root")).await;
+    let first = submit(&store, "a", child("a", &root.id)).await;
+    let second = submit(&store, "b", child("b", &root.id)).await;
+    let mut dependent_definition = child("c", &root.id);
+    dependent_definition.dependencies = vec![first.id.clone(), second.id.clone()];
+    let dependent = submit(&store, "c", dependent_definition).await;
+    assert_eq!(dependent.status, TaskStatus::Held);
+
+    // The reverse dependency index finds the dependent for either prerequisite, but the
+    // readiness gate keeps it held until both are finished.
+    store
+        .finish_coordination_task("f1".into(), first.id.clone(), finish_request(), None, T0)
+        .await
+        .unwrap();
+    let waiting = store.get_task(dependent.id.clone()).await.unwrap();
+    assert_eq!(waiting.status, TaskStatus::Held);
+    assert_eq!(waiting.blocked_by.len(), 1);
+    assert_eq!(waiting.blocked_by[0].task_id, second.id);
+
+    store
+        .finish_coordination_task("f2".into(), second.id, finish_request(), None, T0)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(dependent.id).await.unwrap().status,
+        TaskStatus::Queued
+    );
 }
 
 #[tokio::test]
@@ -942,6 +1003,10 @@ async fn pairing_rotation_and_revocation_fence_credentials() {
         .await
         .unwrap();
     assert_eq!(event.kind, "worker.paired");
+    assert_eq!(
+        event.payload["approval"], "pending",
+        "the shared approval token is used for the pairing event"
+    );
     assert_eq!(
         (paired.worker_id.clone(), paired.credential.len()),
         (worker(), 64)

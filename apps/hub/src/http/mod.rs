@@ -209,9 +209,6 @@ pub(crate) async fn run_bounded<T>(
     outcome.map_err(|_| ApiError::request_timeout())?
 }
 
-/// Global read caller: the Admin principal or an `owner`-tier Worker.
-pub(crate) use crate::auth::require_global_reader;
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

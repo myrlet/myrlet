@@ -48,4 +48,10 @@ impl StoreError {
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::InvalidInput(message.into())
     }
+
+    /// A stored value that no longer decodes. Reuses the SQLite failure class so the Hub
+    /// reports a logged internal error and never blames the client for a corrupt database.
+    pub(crate) fn corrupt(message: impl Into<String>) -> Self {
+        Self::Sqlite(rusqlite::Error::InvalidParameterName(message.into()))
+    }
 }

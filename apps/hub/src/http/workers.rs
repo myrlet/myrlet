@@ -10,12 +10,10 @@ use myrlet_protocol::{
     WorkerDetailView, WorkerId, WorkerListResponse, WorkerUpdateRequest,
 };
 
-use crate::auth::{self, Caller};
+use crate::auth::{self, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{
-    connection_id, fenced_write, read_bounded_json, require_global_reader, run_bounded,
-};
+use crate::http::{connection_id, fenced_write, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
 
@@ -80,13 +78,12 @@ pub async fn get_worker(
     Path(worker_id): Path<String>,
 ) -> Result<Response, ApiError> {
     let caller = require_global_reader(&state, &headers).await?;
-    let admin = matches!(caller, Caller::Admin);
     let detail: WorkerDetailView = state
         .store
         .worker_detail(
             WorkerId::new(worker_id),
             state.online_map(),
-            admin,
+            caller.worker_id().cloned(),
             CLAIMABLE_LIMIT,
         )
         .await?;

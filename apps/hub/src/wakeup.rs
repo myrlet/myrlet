@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use crate::state::{now_ms, HubState};
 use crate::ws::build_hub_frame;
 use myrlet_protocol::{
-    HubWakeupPayload, SnapshotWorker, TaskDefinition, TaskId, WorkerId, WorkerWireKind,
+    HubWakeupPayload, SnapshotWorker, TaskCursor, TaskDefinition, TaskId, WorkerId, WorkerWireKind,
 };
 
 const WAKEUP_SCAN_LIMIT: usize = 100;
@@ -34,7 +34,7 @@ pub(crate) type WakeupRotation = tokio::sync::Mutex<HashMap<TaskId, (WorkerId, I
 #[derive(Debug, Default)]
 pub(crate) struct WakeupScanCursor {
     /// Resume strictly after this Task; `None` starts at the oldest queued Task.
-    after: Option<(i64, String)>,
+    after: Option<TaskCursor>,
     /// Task IDs seen since the last wrap, so rotation entries for Tasks that left the queue
     /// can be pruned without dropping the rotation of off-page but still-queued Tasks.
     seen: std::collections::HashSet<TaskId>,
@@ -46,7 +46,7 @@ impl WakeupScanCursor {
     /// scan on a stale cursor. Returns the IDs to keep rotation for at a wrap.
     fn advance(
         &mut self,
-        page_after: Option<(i64, String)>,
+        page_after: Option<TaskCursor>,
         scanned: impl IntoIterator<Item = TaskId>,
     ) -> Option<std::collections::HashSet<TaskId>> {
         self.seen.extend(scanned);
