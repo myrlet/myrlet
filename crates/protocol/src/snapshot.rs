@@ -7,7 +7,7 @@ use crate::id::{SlotId, TaskId, WorkerId};
 use crate::inventory::ExecutorKind;
 use crate::inventory::WorkerInventory;
 use crate::progress::ProgressSummary;
-use crate::task::{BlockingDependency, SubtreeCounts, TaskStatus};
+use crate::task::{BlockingDependency, CancelState, SubtreeCounts, TaskStatus};
 use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
 /// One Worker as it appears in the Global Snapshot and the Worker list.
@@ -75,6 +75,8 @@ pub struct SnapshotTaskSummary {
     pub claimed_worker_id: Option<WorkerId>,
     pub slot_id: Option<SlotId>,
     pub executor_kind: Option<ExecutorKind>,
+    /// The Worker's cancellation answer; `null` until one is reported.
+    pub cancel_state: Option<CancelState>,
     /// Derived Progress counts from the latest accepted report; `null` before any report.
     pub progress_summary: Option<ProgressSummary>,
     /// Number of stored Activity items; the Snapshot never carries item bodies or Summary.
@@ -188,6 +190,7 @@ mod tests {
             claimed_worker_id: Some(WorkerId::new("wkr_000000000000")),
             slot_id: Some(SlotId::new("slot-1")),
             executor_kind: Some(ExecutorKind::Claude),
+            cancel_state: Some(CancelState::Uncertain),
             progress_summary: None,
             activity_count: 3,
             subtree: SubtreeCounts::default(),
@@ -196,8 +199,10 @@ mod tests {
         assert_eq!(value["claimedWorkerId"], "wkr_000000000000");
         assert_eq!(value["slotId"], "slot-1");
         assert_eq!(value["executorKind"], "claude");
+        assert_eq!(value["cancelState"], "uncertain");
         assert_eq!(value["activityCount"], 3);
         assert!(value.get("harnessSummary").is_none());
+        assert!(value.get("ownerWorkerId").is_none());
         assert!(value.get("version").is_none());
         assert!(value.get("currentDelivery").is_none());
     }

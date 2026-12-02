@@ -4,10 +4,8 @@ use myrlet_protocol::HubEventEnvelope;
 
 use crate::error::ClientError;
 
-/// Hard cap on buffered unterminated SSE bytes.
+/// Hard cap on buffered unterminated SSE bytes and on one frame's `data` payload.
 pub const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
-/// Hard cap on frames produced by a single [`SseParser::feed`] batch.
-pub const MAX_BUFFERED_EVENTS: usize = 256;
 
 /// One complete SSE event as received on the wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,53 +26,50 @@ pub struct SseParser {
 }
 
 impl SseParser {
-    /// Fresh parser with an empty buffer.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Consume one transport chunk and return every frame it completed.
+    /// Collect the complete frames in this transport chunk.
     pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<SseFrame>, ClientError> {
-        let mut buffer = std::mem::take(&mut self.pending);
-        buffer.extend_from_slice(chunk);
-        let mut frames = Vec::new();
-        let mut cursor = 0;
-        let mut failure = None;
-        while let Some(offset) = buffer[cursor..].iter().position(|byte| *byte == b'\n') {
-            let end = cursor + offset;
-            let line = if end > cursor && buffer[end - 1] == b'\r' {
-                &buffer[cursor..end - 1]
-            } else {
-                &buffer[cursor..end]
-            };
-            cursor = end + 1;
-            if let Err(error) = self.consume_line(line, &mut frames) {
-                failure = Some(error);
-                break;
-            }
-            if frames.len() > MAX_BUFFERED_EVENTS {
-                failure = Some(ClientError::StreamOverflow);
-                break;
-            }
-        }
-        self.pending = buffer[cursor..].to_vec();
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        if self.pending.len() > MAX_FRAME_BYTES {
-            self.pending.clear();
-            return Err(ClientError::StreamOverflow);
-        }
-        Ok(frames)
+        self.frames(chunk).collect()
     }
 
-    fn consume_line(&mut self, line: &[u8], frames: &mut Vec<SseFrame>) -> Result<(), ClientError> {
+    /// The native reader awaits channel capacity between frames from the same chunk.
+    pub(crate) fn frames<'a>(
+        &'a mut self,
+        chunk: &'a [u8],
+    ) -> impl Iterator<Item = Result<SseFrame, ClientError>> + 'a {
+        chunk
+            .split_inclusive(|&byte| byte == b'\n')
+            .filter_map(move |part| self.fragment(part).transpose())
+    }
+
+    fn fragment(&mut self, part: &[u8]) -> Result<Option<SseFrame>, ClientError> {
+        let complete = part.strip_suffix(b"\n");
+        let bytes = complete.unwrap_or(part);
+        if self.pending.len().saturating_add(bytes.len()) > MAX_FRAME_BYTES {
+            return Err(ClientError::StreamOverflow);
+        }
+        if complete.is_none() {
+            self.pending.extend_from_slice(bytes);
+            return Ok(None);
+        }
+        // Borrow complete lines directly. Only lines split across reads need a buffer.
+        if self.pending.is_empty() {
+            return self.consume_line(bytes.strip_suffix(b"\r").unwrap_or(bytes));
+        }
+        let mut line = std::mem::take(&mut self.pending);
+        line.extend_from_slice(bytes);
+        self.consume_line(line.strip_suffix(b"\r").unwrap_or(&line))
+    }
+
+    fn consume_line(&mut self, line: &[u8]) -> Result<Option<SseFrame>, ClientError> {
         if line.is_empty() {
-            self.dispatch(frames);
-            return Ok(());
+            return Ok(self.dispatch());
         }
         if line[0] == b':' {
-            return Ok(());
+            return Ok(None);
         }
         let line = std::str::from_utf8(line)
             .map_err(|_| ClientError::Decode("SSE line is not valid UTF-8".to_string()))?;
@@ -87,6 +82,10 @@ impl SseParser {
         };
         match field {
             "data" => {
+                let length = self.data.len() + usize::from(self.has_data) + value.len();
+                if length > MAX_FRAME_BYTES {
+                    return Err(ClientError::StreamOverflow);
+                }
                 if self.has_data {
                     self.data.push('\n');
                 }
@@ -97,23 +96,20 @@ impl SseParser {
             "id" => self.last_id = Some(value.to_string()).filter(|id| !id.is_empty()),
             _ => {}
         }
-        if self.data.len() > MAX_FRAME_BYTES {
-            return Err(ClientError::StreamOverflow);
-        }
-        Ok(())
+        Ok(None)
     }
 
-    fn dispatch(&mut self, frames: &mut Vec<SseFrame>) {
+    fn dispatch(&mut self) -> Option<SseFrame> {
         let event = self.event.take();
         if !self.has_data {
-            return;
+            return None;
         }
-        frames.push(SseFrame {
+        self.has_data = false;
+        Some(SseFrame {
             id: self.last_id.clone(),
             event,
             data: std::mem::take(&mut self.data),
-        });
-        self.has_data = false;
+        })
     }
 }
 
@@ -125,4 +121,82 @@ pub fn decode_hub_event(frame: &SseFrame) -> Result<Option<HubEventEnvelope>, Cl
     serde_json::from_str::<HubEventEnvelope>(&frame.data)
         .map(Some)
         .map_err(|error| ClientError::Decode(format!("invalid Hub event: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_cross_arbitrary_chunk_boundaries() {
+        let mut parser = SseParser::new();
+        let wire = "id: 7\nevent: task.status_changed\ndata: {\"a\":1}\ndata: {\"b\":2}\n\n";
+        let mut frames = Vec::new();
+        for chunk in wire.as_bytes().chunks(3) {
+            for frame in parser.frames(chunk) {
+                frames.push(frame.unwrap());
+            }
+        }
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].id.as_deref(), Some("7"));
+        assert_eq!(frames[0].event.as_deref(), Some("task.status_changed"));
+        assert_eq!(frames[0].data, "{\"a\":1}\n{\"b\":2}");
+    }
+
+    #[test]
+    fn many_frames_in_one_chunk_are_streamed() {
+        let mut parser = SseParser::new();
+        let mut chunk = String::new();
+        for seq in 0..300u64 {
+            chunk.push_str(&format!("data: {{\"seq\":{seq}}}\n\n"));
+        }
+        let frames = parser
+            .frames(chunk.as_bytes())
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(frames.len(), 300);
+        assert_eq!(frames[299].data, "{\"seq\":299}");
+    }
+
+    #[test]
+    fn an_unterminated_frame_is_bounded() {
+        let mut parser = SseParser::new();
+        let chunk = vec![b'x'; MAX_FRAME_BYTES + 1];
+        let items: Vec<_> = parser.frames(&chunk).collect();
+        assert!(matches!(
+            items.as_slice(),
+            [Err(ClientError::StreamOverflow)]
+        ));
+    }
+
+    #[test]
+    fn a_terminated_frame_larger_than_the_cap_is_rejected() {
+        let mut parser = SseParser::new();
+        let mut chunk = b"data: ".to_vec();
+        chunk.extend(std::iter::repeat_n(b'a', MAX_FRAME_BYTES));
+        chunk.extend_from_slice(b"\n\n");
+        let items: Vec<_> = parser.frames(&chunk).collect();
+        assert!(matches!(
+            items.as_slice(),
+            [Err(ClientError::StreamOverflow)]
+        ));
+    }
+
+    #[test]
+    fn an_unterminated_data_field_is_bounded_across_chunks() {
+        let mut parser = SseParser::new();
+        let mut first = b"data: ".to_vec();
+        first.extend(std::iter::repeat_n(b'a', MAX_FRAME_BYTES - 64));
+        first.push(b'\n');
+        assert!(parser.frames(&first).next().is_none());
+        // The frame still has no terminating blank line; another data line pushes it over.
+        let mut second = b"data: ".to_vec();
+        second.extend(std::iter::repeat_n(b'b', 128));
+        second.push(b'\n');
+        let items: Vec<_> = parser.frames(&second).collect();
+        assert!(matches!(
+            items.as_slice(),
+            [Err(ClientError::StreamOverflow)]
+        ));
+    }
 }

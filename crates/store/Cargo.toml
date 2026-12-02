@@ -10,7 +10,6 @@ repository.workspace = true
 test-support = []
 
 [dependencies]
-jiff.workspace = true
 myrlet-protocol.workspace = true
 rand.workspace = true
 rusqlite.workspace = true

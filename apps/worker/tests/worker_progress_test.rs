@@ -112,14 +112,6 @@ async fn start_worker(
     (worker, shutdown)
 }
 
-async fn stop_worker(
-    worker: tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
-    shutdown: watch::Sender<bool>,
-) {
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn progress_sync_sends_a_normalized_report_and_confirms_it() {
     let mut hub = support::start().await;
@@ -151,7 +143,7 @@ async fn progress_sync_sends_a_normalized_report_and_confirms_it() {
         other => panic!("expected a Progress report, got {other:?}"),
     }
 
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -177,7 +169,7 @@ async fn an_unchanged_snapshot_confirms_without_a_second_write() {
         "an unchanged snapshot must not write the Hub again: {next:?}"
     );
 
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -215,7 +207,7 @@ async fn a_progress_value_that_reverts_to_an_older_confirmed_one_is_reported() {
         "A, B, then A again are all sent with the current content"
     );
 
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -264,7 +256,7 @@ async fn a_lost_progress_acknowledgement_replays_the_same_report() {
         _ => panic!("both reports must be Progress: {first:?} / {retry:?}"),
     }
 
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// Wait for the next Progress report, answering any reconnect handshake the Worker performs
@@ -354,7 +346,7 @@ async fn a_local_persistence_failure_sends_nothing_and_reports_it() {
     assert!(stored.last_progress_observed_ms.is_some());
     assert!(stored.progress_pending.is_none());
 
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -421,7 +413,7 @@ async fn a_failed_ack_save_keeps_the_exact_intent_for_an_idempotent_replay() {
     assert!(stored.progress_pending.is_none());
     assert!(stored.progress_acked_sha256.is_some());
 
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -452,7 +444,7 @@ async fn a_missing_or_invalid_file_defers_without_touching_the_hub() {
     let quiet = tokio::time::timeout(Duration::from_millis(700), hub.next_report()).await;
     assert!(quiet.is_err(), "missing/invalid input writes nothing");
 
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -501,7 +493,7 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
         "a disconnected sync keeps the durable intent for recovery"
     );
 
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -529,7 +521,7 @@ async fn an_explicit_empty_plan_is_forwarded_like_any_other_snapshot() {
         other => panic!("expected an empty Progress plan, got {other:?}"),
     }
 
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -555,7 +547,7 @@ async fn a_disconnected_live_claim_reports_an_honest_unconfirmed_receipt() {
         "a live connection confirms the current value"
     );
 
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -611,5 +603,5 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
         other => panic!("expected the replayed Progress, got {other:?}"),
     }
 
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }

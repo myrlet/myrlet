@@ -101,14 +101,6 @@ async fn start_worker(
     (worker, shutdown)
 }
 
-async fn stop_worker(
-    worker: tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
-    shutdown: watch::Sender<bool>,
-) {
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
-}
-
 /// Collect reports until Finish, answering any reconnect handshake in between. Returns every
 /// report observed, in order, excluding the final Finish.
 async fn collect_until_finish(hub: &mut support::StubHub) -> Vec<Report> {
@@ -194,7 +186,7 @@ async fn an_oversized_backlog_is_uploaded_as_ordered_bounded_batches_then_finish
         vec![0, 1, 2, 3],
         "the startup prompt and all messages arrive exactly once, in order"
     );
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -256,7 +248,7 @@ async fn a_rejected_middle_batch_is_retried_with_the_same_prefix_before_later_re
     all.sort_unstable();
     all.dedup();
     assert_eq!(all, vec![0, 1, 2, 3], "all records converge without gaps");
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -290,7 +282,7 @@ async fn a_lost_batch_acknowledgement_replays_the_same_batch_idempotently() {
         matches!(batches[0], Report::Activity { accepted: true, .. }),
         "the first attempt was accepted before its reply was lost"
     );
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -343,7 +335,7 @@ async fn an_individually_oversized_record_becomes_a_placeholder_and_later_items_
         run.is_some_and(|run: RunRecord| run.ended_at_ms.is_some()),
         "the final run record converges"
     );
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -382,7 +374,7 @@ async fn a_final_summary_and_run_record_are_uploaded_before_finish() {
             .is_some_and(|run: RunRecord| run.ended_at_ms.is_some()),
         "the finalized run record reaches the Hub"
     );
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A final Summary larger than the Hub's request bound must not produce a permanently rejected
@@ -402,7 +394,7 @@ async fn an_oversized_summary_is_bounded_and_finish_still_converges() {
 
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
     let reports = collect_until_finish(&mut hub).await;
-    stop_worker(worker, shutdown).await;
+    support::stop_worker(worker, shutdown).await;
 
     let mut saw_summary_note = false;
     for report in &reports {

@@ -1,0 +1,103 @@
+//! Fail-closed loading of the shared Worker credential document (`security.md`).
+
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use myrlet_protocol::credentials::{load_worker_credentials, CredentialsError};
+use myrlet_protocol::paths::ensure_private_dir;
+use myrlet_protocol::PathError;
+
+fn private_parent(root: &Path) -> PathBuf {
+    let parent = root.join("worker");
+    ensure_private_dir(&parent).expect("private parent");
+    parent
+}
+
+fn write_credentials(path: &Path, mode: u32) {
+    fs::write(
+        path,
+        r#"{"hubId":"hub_test","workerId":"wkr_000000000000","credential":"secret-token"}"#,
+    )
+    .expect("write credentials");
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
+}
+
+#[test]
+fn loads_a_credential_from_a_private_parent_and_file() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let path = private_parent(directory.path()).join("credentials.json");
+    write_credentials(&path, 0o600);
+
+    let credentials = load_worker_credentials(&path).expect("private credentials load");
+    assert_eq!(credentials.hub_id, "hub_test");
+    assert_eq!(credentials.worker_id.as_str(), "wkr_000000000000");
+    assert_eq!(credentials.credential, "secret-token");
+}
+
+#[test]
+fn an_absent_credential_is_reported_as_missing() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let parent = private_parent(directory.path());
+    let path = parent.join("credentials.json");
+    assert!(matches!(
+        load_worker_credentials(&path),
+        Err(CredentialsError::Missing(reported)) if reported == path
+    ));
+
+    let absent_parent = directory.path().join("unpaired").join("credentials.json");
+    assert!(matches!(
+        load_worker_credentials(&absent_parent),
+        Err(CredentialsError::Missing(_))
+    ));
+}
+
+#[test]
+fn refuses_a_permissive_parent_directory() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let parent = directory.path().join("worker");
+    fs::create_dir(&parent).expect("create parent");
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = parent.join("credentials.json");
+    write_credentials(&path, 0o600);
+
+    assert!(matches!(
+        load_worker_credentials(&path),
+        Err(CredentialsError::Path(PathError::PermissiveMode {
+            mode: 0o755,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn refuses_a_permissive_credential_file() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let path = private_parent(directory.path()).join("credentials.json");
+    write_credentials(&path, 0o644);
+
+    assert!(matches!(
+        load_worker_credentials(&path),
+        Err(CredentialsError::Path(PathError::PermissiveMode {
+            mode: 0o644,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn refuses_a_symlinked_credential_file() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let parent = private_parent(directory.path());
+    let target = parent.join("target.json");
+    write_credentials(&target, 0o600);
+    let path = parent.join("credentials.json");
+    symlink(&target, &path).expect("symlink credentials");
+
+    assert!(matches!(
+        load_worker_credentials(&path),
+        Err(CredentialsError::Path(PathError::Symlink))
+    ));
+}

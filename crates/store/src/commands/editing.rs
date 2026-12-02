@@ -57,7 +57,12 @@ pub fn create_task(
             }
             (parent.root_task_id, parent.depth + 1)
         }
-        None => (id.clone(), 1),
+        None => {
+            // A root Task is a coordination write: the Worker must still be an unrevoked
+            // owner-tier principal in this transaction.
+            crate::access::require_coordinator(&tx, owner_worker_id)?;
+            (id.clone(), 1)
+        }
     };
     for dependency in &def.dependencies {
         let dep = load_task(&tx, dependency)?;

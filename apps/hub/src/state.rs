@@ -1,11 +1,12 @@
 //! Shared Hub state: store handle, credentials, live Worker connections, and event fan-out.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use myrlet_protocol::WorkerId;
 use myrlet_store::HubStore;
-use tokio::sync::{broadcast, mpsc, watch, Mutex as AsyncMutex, Semaphore};
+use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Semaphore};
 
 use myrlet_protocol::HubEventEnvelope;
 
@@ -13,8 +14,6 @@ use crate::auth::AdminVerifier;
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS};
 use crate::wakeup::{WakeupRotation, WakeupScanCursor};
 
-/// Capacity of the in-process Hub event broadcast channel.
-const EVENTS_CHANNEL_CAPACITY: usize = 1024;
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
 
@@ -41,8 +40,9 @@ pub struct HubState {
     pub hub_id: String,
     pub store: Arc<HubStore>,
     pub admin: AdminVerifier,
-    pub events_tx: broadcast::Sender<HubEventEnvelope>,
-    pub connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
+    /// A commit wakes subscribers to re-read the ordered event log.
+    pub events_tx: watch::Sender<u64>,
+    connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
     /// One fence per Worker, created on first use and retained for the process lifetime so
     /// a frame and a concurrent `register_connection` always contend on the same lock.
     fences: Arc<Mutex<HashMap<WorkerId, Fence>>>,
@@ -59,7 +59,7 @@ pub struct HubState {
 impl HubState {
     /// Build the shared state, including the constant-time Admin verifier.
     pub fn new(config: HubConfig, store: Arc<HubStore>, hub_id: String) -> Self {
-        let (events_tx, _) = broadcast::channel(EVENTS_CHANNEL_CAPACITY);
+        let (events_tx, _) = watch::channel(0u64);
         Self {
             hub_id,
             store,
@@ -75,19 +75,23 @@ impl HubState {
         }
     }
 
-    /// Fan one committed event out to live subscribers; no receivers is not an error.
+    /// Signal live subscribers that the event log advanced to `event.seq`.
+    ///
+    /// The notification carries no order: subscribers re-read committed rows from their own
+    /// cursor, so concurrent handlers publishing out of commit order cannot hide a row.
     pub fn publish_event(&self, event: Option<HubEventEnvelope>) {
         if let Some(event) = event {
-            let _ = self.events_tx.send(event);
+            self.events_tx.send_replace(event.seq);
         }
     }
 
-    /// Fan every event a committed transaction wrote out **after** it committed, in durable
-    /// sequence order. A live subscriber therefore observes exactly the committed event set
-    /// that replay from the same cursor returns.
+    /// Signal live subscribers once for a transaction's committed events.
+    ///
+    /// Only the newest sequence is announced; the durable log is the source of truth, so a
+    /// coalesced or reordered wakeup still reveals every committed row after the cursor.
     pub fn publish_events(&self, events: impl IntoIterator<Item = HubEventEnvelope>) {
-        for event in events {
-            let _ = self.events_tx.send(event);
+        if let Some(seq) = events.into_iter().map(|event| event.seq).max() {
+            self.events_tx.send_replace(seq);
         }
     }
 
@@ -142,9 +146,41 @@ impl HubState {
     /// session can observe "current" and then mutate after this replacement commits.
     pub async fn register_connection(&self, worker_id: WorkerId, live: LiveWorker) {
         let _fence = self.fence(&worker_id).await;
+        self.install_connection(worker_id, live);
+    }
+
+    /// Install a session for a Worker; the caller must already hold the per-Worker fence.
+    ///
+    /// A handshake uses this after re-authenticating and storing the reported inventory
+    /// inside the same fence, so inventory and current connection always come from one
+    /// session and a rotate/revoke that committed first is observed before admission.
+    pub(crate) fn install_connection(&self, worker_id: WorkerId, live: LiveWorker) {
         if let Ok(mut guard) = self.connections.write() {
             let _previous = guard.insert(worker_id, live);
         }
+    }
+
+    /// Run `f` while holding the per-Worker fence and confirming `connection_id` is still
+    /// the Worker's current connection. `None` means a newer connection was installed.
+    ///
+    /// This is the one fence entry shared by Worker HTTP writes and state-mutating WSS
+    /// frames: the current-connection re-check and the mutation are one critical section
+    /// with `register_connection`, so a superseded session can never commit.
+    pub async fn fenced<T, F, Fut>(
+        &self,
+        worker_id: &WorkerId,
+        connection_id: &str,
+        mutate: F,
+    ) -> Option<T>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = T>,
+    {
+        let _fence = self.fence(worker_id).await;
+        if !self.is_current_connection(worker_id, connection_id) {
+            return None;
+        }
+        Some(mutate().await)
     }
 
     /// Remove a session only while it is still the Worker's current one.

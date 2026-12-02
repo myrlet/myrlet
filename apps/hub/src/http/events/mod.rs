@@ -8,10 +8,8 @@ use axum::http::HeaderMap;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use myrlet_protocol::{HubEventEnvelope, WorkerId};
-use tokio::sync::broadcast;
-use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -20,8 +18,6 @@ use crate::config::{EVENT_RETENTION_WINDOW, SNAPSHOT_MAX_TASKS};
 use crate::error::ApiError;
 use crate::state::{now_ms, HubState};
 
-/// Events replayed per SSE resume; the store fails closed beyond its retention window.
-const BACKFILL_LIMIT: usize = 10_000;
 /// Period of SSE keepalive comments.
 const KEEPALIVE_SECS: u64 = 15;
 /// Safety-net period: recheck a Worker stream's credential even without a trust event.
@@ -68,12 +64,14 @@ pub async fn events(
         }
     };
 
-    // Subscribe to the log before reading it so no committed event falls between the two.
-    let receiver = state.events_tx.subscribe();
+    // Subscribe to committed-event wakeups before reading the log, so no event committed
+    // between the two is lost: the read covers everything already committed, and any later
+    // commit bumps the wakeup this receiver is already listening to.
+    let wakeup = state.events_tx.subscribe();
     let shutdown = state.shutdown_signal();
     let backfill = state
         .store
-        .list_events_after(cursor, BACKFILL_LIMIT, EVENT_RETENTION_WINDOW)
+        .list_events_after(cursor, EVENT_RETENTION_WINDOW, EVENT_RETENTION_WINDOW)
         .await?;
 
     let stream = event_stream(
@@ -81,30 +79,36 @@ pub async fn events(
         stream_auth,
         cursor,
         backfill,
-        receiver,
+        wakeup,
         shutdown,
         REVALIDATE_INTERVAL,
-    );
+    )
+    .map(|event| Ok::<Event, Infallible>(sse_event(&event)));
     let keepalive = KeepAlive::new().interval(Duration::from_secs(KEEPALIVE_SECS));
     Ok(Sse::new(stream).keep_alive(keepalive).into_response())
 }
 
-/// Replay `backfill`, then stream live events, revalidating a Worker stream's credential
-/// before emitting anything it may no longer be allowed to see.
+/// Replay the committed rows after `cursor`, then re-read the durable event log whenever a
+/// commit is announced, emitting rows in sequence order.
 ///
-/// One deadline covers the whole lifecycle: the replay consults it between frames, so a
-/// long backfill cannot defer a due recheck, and the same timer then drives the live loop.
-/// A Worker stream's tick rechecks its credential; an Admin stream has no credential and
-/// ignores it. Both kinds end as soon as the Hub begins its shutdown drain.
+/// Replay and live delivery are one path: a wakeup only says "the log advanced", never what
+/// to emit. Concurrent handlers that announce the newest sequence first therefore cannot
+/// hide an earlier committed row, and a coalesced or reordered wakeup costs at most a
+/// redundant read. One deadline covers the whole lifecycle: replay and every live batch
+/// consult it between frames, so a long catch-up cannot defer a due recheck. A Worker
+/// stream's tick rechecks its credential; an Admin stream has no credential and ignores it.
+/// Both kinds end as soon as the Hub begins its shutdown drain. A cursor that falls outside
+/// retention ends the stream; the client's reconnect then surfaces `410 CursorExpired` so it
+/// reloads the Snapshot.
 fn event_stream(
     state: HubState,
     stream_auth: Option<StreamAuth>,
     cursor: u64,
     backfill: Vec<HubEventEnvelope>,
-    mut receiver: broadcast::Receiver<HubEventEnvelope>,
+    mut wakeup: watch::Receiver<u64>,
     mut shutdown: watch::Receiver<bool>,
     interval: Duration,
-) -> impl Stream<Item = Result<Event, Infallible>> {
+) -> impl Stream<Item = HubEventEnvelope> {
     async_stream::stream! {
         // A stream can be opened after the drain began: axum keeps accepting connections
         // until `shutdown_signal` finishes draining, and `GET /v1/events` does not go
@@ -121,38 +125,41 @@ fn event_stream(
                 return;
             }
         }
-        // Armed before replay: a long backfill must not defer the periodic recheck. A plain
-        // deadline check between frames is enough here, and avoids racing the live
-        // receiver; the same instant then arms the live loop's timer below.
+        // Armed before replay: a long backfill must not defer the periodic recheck.
         let mut deadline = Instant::now() + interval;
         let mut tick = Box::pin(tokio::time::sleep_until(deadline));
-        for event in backfill {
-            if event.seq <= last_sent {
-                continue;
-            }
-            // A drain ends the stream even mid-replay, so shutdown is never held up by a
-            // long backfill.
-            if state.is_shutting_down() {
-                return;
-            }
-            if stream_auth.is_some() && Instant::now() >= deadline {
-                deadline = Instant::now() + interval;
-                tick.as_mut().reset(deadline);
-                if !reauthorized(&state, stream_auth.as_ref()).await {
+        let mut pending = backfill.into_iter();
+        loop {
+            for event in pending.by_ref() {
+                if event.seq <= last_sent {
+                    continue;
+                }
+                // A drain ends the stream even mid-replay, so shutdown is never held up by
+                // a long backfill.
+                if state.is_shutting_down() {
                     return;
                 }
+                if stream_auth.is_some() && Instant::now() >= deadline {
+                    deadline = Instant::now() + interval;
+                    tick.as_mut().reset(deadline);
+                    if !reauthorized(&state, stream_auth.as_ref()).await {
+                        return;
+                    }
+                }
+                if !authorized_to_emit(&state, stream_auth.as_ref(), &event).await {
+                    return;
+                }
+                last_sent = event.seq;
+                yield event;
             }
-            if !authorized_to_emit(&state, stream_auth.as_ref(), &event).await {
-                return;
-            }
-            last_sent = event.seq;
-            yield Ok::<Event, Infallible>(sse_event(&event));
-        }
-        loop {
-            let received = tokio::select! {
+            tokio::select! {
                 // The Hub's shutdown drain must not wait for an open stream, so end it.
                 _ = shutdown.changed() => break,
-                received = receiver.recv() => received,
+                changed = wakeup.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                }
                 () = &mut tick, if stream_auth.is_some() => {
                     deadline = Instant::now() + interval;
                     tick.as_mut().reset(deadline);
@@ -161,19 +168,18 @@ fn event_stream(
                     }
                     continue;
                 }
-            };
-            match received {
-                Ok(event) if event.seq > last_sent => {
-                    if !authorized_to_emit(&state, stream_auth.as_ref(), &event).await {
-                        return;
-                    }
-                    last_sent = event.seq;
-                    yield Ok::<Event, Infallible>(sse_event(&event));
-                }
-                Ok(_) => {}
-                // A lagged receiver cannot be replayed; end the stream so the client
-                // reloads the Snapshot instead of silently missing events.
-                Err(RecvError::Lagged(_)) | Err(RecvError::Closed) => break,
+            }
+            // The wakeup is only a hint: read every committed row after `last_sent`, in
+            // durable sequence order, so a newer notification reveals earlier rows too.
+            match state
+                .store
+                .list_events_after(last_sent, EVENT_RETENTION_WINDOW, EVENT_RETENTION_WINDOW)
+                .await
+            {
+                Ok(events) => pending = events.into_iter(),
+                // Lost retention or a store failure: end the stream. Reconnecting lets the
+                // Hub answer `410 CursorExpired` so the client reloads the Snapshot.
+                Err(_) => break,
             }
         }
     }

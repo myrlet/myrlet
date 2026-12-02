@@ -4,7 +4,7 @@
 
 use rusqlite::{params, Connection};
 
-use myrlet_protocol::{HubEventEnvelope, TaskCancelledPayload, WorkerId};
+use myrlet_protocol::{HubEventEnvelope, TaskCancelledPayload, TaskStatus, WorkerId};
 
 use crate::error::StoreError;
 use crate::events::insert_event;
@@ -30,11 +30,19 @@ pub fn record_cancellation_report(
     now_ms: i64,
 ) -> Result<(bool, Option<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
+    // A revoked credential cannot answer even a cancellation it once owned.
+    crate::access::require_active_worker(&tx, worker_id)?;
     let Ok(task) = load_task(&tx, &payload.task_id) else {
         return Ok((false, None));
     };
     if task.claimed_worker_id.as_ref() != Some(worker_id) {
         return Err(StoreError::Unauthorized);
+    }
+    // An answer is only meaningful for a Task the Hub already holds as `cancelled`. Accepting
+    // one for any other status would pollute `cancel_state`, and a later real cancel would then
+    // replay the stale answer instead of signalling the Harness.
+    if task.status != TaskStatus::Cancelled {
+        return Ok((false, None));
     }
     // The requested state is already durably present: acknowledge it without a new event.
     if task.cancel_state == Some(payload.state) {

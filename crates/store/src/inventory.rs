@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use rusqlite::params;
 
 use myrlet_protocol::{
-    HubEventEnvelope, PermissionTier, SnapshotWorker, WorkerDetailView, WorkerId, WorkerInventory,
+    HubEventEnvelope, SnapshotWorker, WorkerDetailView, WorkerId, WorkerInventory,
     WorkerUpdateRequest, WorkerUpdateResponse,
 };
 
@@ -57,15 +57,21 @@ pub fn record_inventory(
 }
 
 /// Refresh liveness for a Worker with a live connection.
+///
+/// A revoked Worker has no liveness to record: the update touches no row, which the frame
+/// handler treats as a refused session so it closes instead of staying online.
 pub fn touch_worker_seen(
     conn: &rusqlite::Connection,
     worker_id: &WorkerId,
     now_ms: i64,
 ) -> Result<(), StoreError> {
-    conn.execute(
-        "UPDATE workers SET last_seen_at_ms = ?1 WHERE worker_id = ?2",
+    let changed = conn.execute(
+        "UPDATE workers SET last_seen_at_ms = ?1 WHERE worker_id = ?2 AND revoked = 0",
         params![now_ms, worker_id.as_str()],
     )?;
+    if changed == 0 {
+        return Err(StoreError::Unauthorized);
+    }
     Ok(())
 }
 
@@ -235,21 +241,4 @@ pub fn worker_detail_view(
         rotated_at_ms: if admin { row.rotated_at_ms } else { None },
         claimable_task_ids,
     })
-}
-
-/// The Owner view of one Worker: every administration-only field is absent.
-pub fn owner_detail_view(
-    conn: &rusqlite::Connection,
-    worker_id: &WorkerId,
-    online_map: &HashSet<WorkerId>,
-) -> Result<WorkerDetailView, StoreError> {
-    worker_detail_view(conn, worker_id, online_map, false, 0)
-}
-
-/// The tier an Admin may display for one Worker, when it exists.
-pub fn stored_permission_tier(
-    conn: &rusqlite::Connection,
-    worker_id: &WorkerId,
-) -> Result<PermissionTier, StoreError> {
-    Ok(load_worker(conn, worker_id)?.permission_tier)
 }

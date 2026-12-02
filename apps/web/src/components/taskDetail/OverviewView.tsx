@@ -23,8 +23,9 @@ import type {
   TaskTreeResponse,
   WorkerRecord,
 } from "../../api/types";
-import { TASK_STATUS_META, formatRelativeTime } from "../../format";
+import { CANCEL_STATE_LABELS, TASK_STATUS_META, formatRelativeTime } from "../../format";
 import { shortId } from "../../model/shortId";
+import { descendantCounts, descendantUnfinishedCount } from "../../model/subtree";
 import { displayCancelReason } from "../../model/taskContext";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import { ResultPreview } from "../ResultPreview";
@@ -215,7 +216,8 @@ function SubtaskSituation({
   readonly taskLabels?: ReadonlyMap<string, string>;
   readonly onSelectTask?: (taskId: string) => void;
 }) {
-  if (task.subtree.total <= 1) {
+  const descendants = descendantCounts(task.subtree, task.status);
+  if (descendants.total === 0) {
     return null;
   }
   const children = (tree?.tasks ?? []).filter(
@@ -224,22 +226,12 @@ function SubtaskSituation({
   const unfinished = children.filter((entry) =>
     ["held", "queued", "dispatched"].includes(entry.status),
   );
-  const executing = unfinished.filter(
-    (entry) =>
-      entry.status === "dispatched" &&
-      (entry.progress?.some((step) => step.status === "running") ?? false),
-  ).length;
-  const dispatchedOnly = unfinished.filter(
-    (entry) =>
-      entry.status === "dispatched" &&
-      !(entry.progress?.some((step) => step.status === "running") ?? false),
-  ).length;
+  const unfinishedCount = descendantUnfinishedCount(task.subtree, task.status);
   const rows = [
-    ["处理结束", task.subtree.finished],
-    ["执行中", executing],
-    ["已派发", children.length === 0 ? task.subtree.dispatched : dispatchedOnly],
-    ["等待", task.subtree.queued + task.subtree.held],
-    ["已取消", task.subtree.cancelled],
+    ["处理结束", descendants.finished],
+    ["已派发", descendants.dispatched],
+    ["等待", descendants.queued + descendants.held],
+    ["已取消", descendants.cancelled],
   ] as const;
   return (
     <section className="overview-situation overview-subtasks" aria-label="Subtask summary">
@@ -249,7 +241,7 @@ function SubtaskSituation({
             ? "父任务处理已结束"
             : `父任务：${TASK_STATUS_META[task.status].label}`}
         </strong>
-        <span>子树中仍有 {unfinished.length} 条未结束任务。</span>
+        <span>子树中仍有 {unfinishedCount} 条未结束任务。</span>
       </div>
       {unfinished.length === 0 ? null : unfinished.length === 1 ? (
         <button
@@ -290,13 +282,23 @@ function SubtaskSituation({
 }
 
 function CancellationNotice({ task }: { readonly task: TaskRecord }) {
-  if (task.status !== "cancelled" || !task.cancelReason) {
+  if (task.status !== "cancelled") {
+    return null;
+  }
+  const answer =
+    task.cancelState === null ? null : CANCEL_STATE_LABELS[task.cancelState];
+  const reason =
+    task.cancelReason === null || task.cancelReason === ""
+      ? null
+      : displayCancelReason(task.cancelReason);
+  if (answer === null && reason === null) {
     return null;
   }
   return (
-    <section className="overview-cancel-reason" aria-label="Recorded cancellation reason">
-      <span className="workspace-context-kicker">已记录取消原因</span>
-      <p>{displayCancelReason(task.cancelReason)}</p>
+    <section className="overview-cancel-reason" aria-label="Recorded cancellation">
+      <span className="workspace-context-kicker">取消记录</span>
+      {answer === null ? null : <p className="overview-cancel-state">{answer}</p>}
+      {reason === null ? null : <p>{reason}</p>}
     </section>
   );
 }
@@ -421,9 +423,7 @@ export function OverviewView({
     />
   ) : null;
   const hasBlocking = task.status === "held" || task.blockedBy.length > 0;
-  const hasUnfinishedChildren =
-    task.subtree.total > 1 &&
-    task.subtree.held + task.subtree.queued + task.subtree.dispatched > 0;
+  const hasUnfinishedChildren = descendantUnfinishedCount(task.subtree, task.status) > 0;
   const sourceSummary = (
     <SourceSummary
       task={task}

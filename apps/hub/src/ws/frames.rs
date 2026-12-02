@@ -112,6 +112,10 @@ pub(super) async fn dispatch(
 }
 
 /// Record liveness **only** while this session is still current, then acknowledge.
+///
+/// A refused liveness write (for example a Worker revoked since it connected) closes the
+/// session instead of answering `hub.heartbeat_ack`, so an untrusted session cannot stay
+/// online on its unchanged in-memory connection.
 async fn heartbeat(
     state: &HubState,
     worker_id: &WorkerId,
@@ -119,15 +123,16 @@ async fn heartbeat(
     now: i64,
 ) -> Dispatched {
     let worker = worker_id.clone();
-    let recorded = fenced_mutation(state, worker_id, connection_id, || async move {
-        state.store.touch_worker_seen(worker, now).await
-    })
-    .await;
+    let recorded = state
+        .fenced(worker_id, connection_id, || async move {
+            state.store.touch_worker_seen(worker, now).await
+        })
+        .await;
     let Some(seen) = recorded else {
         return Dispatched::Superseded;
     };
     if seen.is_err() {
-        tracing::debug!("worker heartbeat could not be recorded");
+        return Dispatched::Close;
     }
     Dispatched::Reply {
         kind: WorkerWireKind::HubHeartbeatAck,
@@ -150,13 +155,14 @@ async fn cancelled(
     };
     let worker = worker_id.clone();
     let report = cancelled.clone();
-    let record = fenced_mutation(state, worker_id, connection_id, || async move {
-        state
-            .store
-            .record_cancellation_report(worker, report, now)
-            .await
-    })
-    .await;
+    let record = state
+        .fenced(worker_id, connection_id, || async move {
+            state
+                .store
+                .record_cancellation_report(worker, report, now)
+                .await
+        })
+        .await;
     let Some(record) = record else {
         return Dispatched::Superseded;
     };
@@ -169,30 +175,6 @@ async fn cancelled(
             recorded,
         }),
     }
-}
-
-/// Run one Hub mutation under the per-Worker fence, but only when `connection_id` is still
-/// the Worker's current connection at the moment the fence is held. `None` means a newer
-/// connection was installed, so the frame must have no effect.
-///
-/// The re-check and the mutation share one critical section with
-/// `HubState::register_connection`; the future produced by `mutate` is polled under the
-/// fence, so installation cannot interleave between the check and the write.
-async fn fenced_mutation<T, F, Fut>(
-    state: &HubState,
-    worker_id: &WorkerId,
-    connection_id: &str,
-    mutate: F,
-) -> Option<T>
-where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = T>,
-{
-    let _fence = state.fence(worker_id).await;
-    if !state.is_current_connection(worker_id, connection_id) {
-        return None;
-    }
-    Some(mutate().await)
 }
 
 fn to_value<T: serde::Serialize>(payload: T) -> Value {

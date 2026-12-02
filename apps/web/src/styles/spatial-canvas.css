@@ -768,7 +768,7 @@
   white-space: nowrap;
 }
 
-.completed-dock-status svg {
+.completed-dock-status .status-glyph {
   flex: none;
   color: var(--text-muted);
 }

@@ -191,16 +191,14 @@ fn touch(tx: &Transaction<'_>, task_id: &TaskId, now_ms: i64) -> Result<(), Stor
     Ok(())
 }
 
-/// Load a Task only after verifying the authenticated Worker is its claimant.
+/// Load a Task only after verifying the authenticated Worker is still trusted and its claimant.
 fn claimed_task(
     conn: &Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,
 ) -> Result<TaskRow, StoreError> {
     let task = load_task(conn, task_id)?;
-    if task.claimed_worker_id.as_ref() != Some(worker_id) {
-        return Err(StoreError::Unauthorized);
-    }
+    crate::access::require_claimant(conn, &task, worker_id)?;
     Ok(task)
 }
 

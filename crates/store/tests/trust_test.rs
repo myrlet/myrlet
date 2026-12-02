@@ -11,4 +11,5 @@ mod trust {
     mod lifecycle;
     mod permission_tier;
     mod policies;
+    mod revocation;
 }

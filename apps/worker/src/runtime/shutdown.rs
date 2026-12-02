@@ -5,9 +5,10 @@
 //! enough to finish inside that same deadline and is additionally capped by it, so the
 //! process never runs past the configured bound.
 //!
-//! A cancellation that cannot be confirmed before the deadline is reported honestly as
-//! `uncertain`. The runtime never fabricates a Finish or a success/failure verdict, and never
-//! infers that an execution died just because a connection dropped or a timeout elapsed.
+//! A cancellation that cannot be confirmed before the deadline is left honestly unresolved:
+//! shutdown signals owned process groups and records no cancellation answer, because the Hub
+//! never requested one. The runtime never fabricates a Finish or a success/failure verdict, and
+//! never infers that an execution died just because a connection dropped or a timeout elapsed.
 
 use std::time::Duration;
 

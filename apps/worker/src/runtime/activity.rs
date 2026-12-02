@@ -25,20 +25,14 @@ use myrlet_worker::activity::RunFacts;
 use myrlet_worker::ActivityTailer;
 use myrlet_worker::LocalTaskRecord;
 
-/// One bounded upload: an ordered prefix of the queue and the checkpoint to persist once the
-/// whole queue is drained.
+/// One bounded upload: the encoded request and the checkpoint to persist once the whole queue
+/// is drained.
 pub(crate) struct ActivityUpload {
-    pub(crate) items: Vec<ActivityItem>,
-    /// The run record, degraded to a bounded marker if its fields alone would exceed the
-    /// request budget.
-    pub(crate) run: Option<RunRecord>,
-    /// The latest Summary, degraded to a bounded marker if it alone would exceed the budget.
-    pub(crate) summary: Option<String>,
+    pub(crate) request: ActivityUploadRequest,
     /// Number of queued items this upload covers (the acknowledged prefix length).
     pub(crate) acknowledged: usize,
-    /// This upload drains the queue, so `checkpoint` may become durable.
-    pub(crate) drained: bool,
-    pub(crate) checkpoint: ActivityCheckpoint,
+    /// Present only when this batch drains the queue, so it may become durable.
+    pub(crate) checkpoint: Option<ActivityCheckpoint>,
 }
 
 /// Activity state for one Task.
@@ -117,13 +111,15 @@ impl ActivityTracker {
         let (run, summary) = fit_envelope(run, self.summary.clone(), max_bytes);
         let envelope = envelope_bytes(run.as_ref(), summary.as_deref());
         let (acknowledged, items) = split_prefix(&self.queue, envelope, max_bytes);
+        let drained = acknowledged == self.queue.len();
         Some(ActivityUpload {
-            items,
-            run,
-            summary,
+            request: ActivityUploadRequest {
+                run,
+                items,
+                harness_summary: summary,
+            },
             acknowledged,
-            drained: acknowledged == self.queue.len(),
-            checkpoint: self.tailer.checkpoint(),
+            checkpoint: drained.then(|| self.tailer.checkpoint()),
         })
     }
 
@@ -424,16 +420,20 @@ mod tests {
         tracker.summary = Some("s".repeat(16 * 1024));
         let max = 8 * 1024;
         let upload = tracker.take_batch(None, max).expect("an upload");
-        let summary = upload.summary.as_deref().expect("a Summary field");
+        let summary = upload
+            .request
+            .harness_summary
+            .as_deref()
+            .expect("a Summary field");
         assert!(
             summary.contains("summary omitted by Worker"),
             "the oversized Summary is replaced by an explicit note: {summary}"
         );
-        assert!(!upload.items.is_empty(), "the record still uploads");
+        assert!(!upload.request.items.is_empty(), "the record still uploads");
         let encoded = serde_json::to_vec(&ActivityUploadRequest {
-            run: upload.run.clone(),
-            items: upload.items.clone(),
-            harness_summary: upload.summary.clone(),
+            run: upload.request.run.clone(),
+            items: upload.request.items.clone(),
+            harness_summary: upload.request.harness_summary.clone(),
         })
         .expect("encode the request");
         assert!(
@@ -452,7 +452,7 @@ mod tests {
         let upload = tracker
             .take_batch(None, 1024)
             .expect("the Summary is still owed");
-        assert!(upload.items.is_empty());
-        assert!(upload.drained);
+        assert!(upload.request.items.is_empty());
+        assert!(upload.checkpoint.is_some());
     }
 }

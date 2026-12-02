@@ -151,9 +151,6 @@ CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at_ms);
 -- Worker-scoped reads and task reads authorize by the committing claim.
 CREATE INDEX IF NOT EXISTS idx_tasks_claimed ON tasks(claimed_worker_id);
--- One Slot runs one Task: a live claim is unique per (Worker, Slot).
-CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_active_claim
-    ON tasks(claimed_worker_id, slot_id) WHERE status = 'dispatched';
 -- Reverse dependency lookups (a Task's direct dependents) need their own index.
 CREATE INDEX IF NOT EXISTS idx_task_deps_depends_on ON task_deps(depends_on_task_id);
 "#;

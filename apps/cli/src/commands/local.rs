@@ -3,7 +3,7 @@
 
 use std::io::Write;
 
-use myrlet_protocol::{LocalCommand, LocalReply};
+use myrlet_protocol::LocalCommand;
 
 use super::{render, Env};
 use crate::args::Command;
@@ -29,7 +29,7 @@ pub(super) fn run_local<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let socket = env.worker_socket.ok_or_else(|| {
+    let home = env.home.ok_or_else(|| {
         CliError::Usage(
             "MYRLET_HOME is required for execution-local commands; the Worker control socket is \
              under $MYRLET_HOME/worker"
@@ -37,15 +37,10 @@ pub(super) fn run_local<W: Write>(
         )
     })?;
     let request = to_local(command);
-    let reply = send_local(socket, &request)?;
+    let socket = super::resolve_home(home)?.worker_control_socket();
+    let reply = myrlet_protocol::send(&socket, &request)
+        .map_err(|error| CliError::Runtime(error.to_string()))?;
     render(output::local_reply(stdout, &reply, json))
-}
-
-/// Resolve the control-socket path from `MYRLET_HOME`, outside any Hub HTTP call.
-pub fn control_socket(home: &str) -> std::path::PathBuf {
-    std::path::Path::new(home)
-        .join("worker")
-        .join("control.sock")
 }
 
 fn to_local(command: Command) -> LocalCommand {
@@ -60,9 +55,4 @@ fn to_local(command: Command) -> LocalCommand {
         Command::ResultStatus { .. } => LocalCommand::ResultStatus { task_id },
         _ => unreachable!("only local commands reach the control socket"),
     }
-}
-
-fn send_local(socket: &str, request: &LocalCommand) -> Result<LocalReply, CliError> {
-    myrlet_protocol::send(std::path::Path::new(socket), request)
-        .map_err(|error| CliError::Runtime(error.to_string()))
 }

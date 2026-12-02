@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use myrlet_protocol::inventory::ExecutorKind;
@@ -16,29 +16,57 @@ use myrlet_protocol::TaskDefinition;
 use myrlet_worker::{build_startup_prompt, SubmitRequest};
 use serde_json::{json, Value};
 
+/// How the stub answers `GET /v1/events`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum EventsMode {
+    /// Replay two events and close, as a plain Hub would.
+    #[default]
+    Replay,
+    /// Replay from `Last-Event-ID`, delivering one further event on each reconnect.
+    Resume,
+    /// Reject the first request with `410 CursorExpired`, then deliver one event.
+    ExpireFirst,
+}
+
+/// How the stub answers `POST /v1/tasks`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SubmitReply {
+    /// A normal created Task.
+    #[default]
+    Ok,
+    /// An ambiguous server failure: the request may already have committed.
+    ServerError,
+    /// A success status whose response body cannot be decoded.
+    InvalidJson,
+}
+
 #[derive(Clone, Default)]
 struct Hub {
     log: Arc<Mutex<Vec<Recorded>>>,
     /// Structured `input` the stub reports on every full Task read.
     task_input: Arc<Mutex<Option<Value>>>,
+    events_mode: Arc<Mutex<EventsMode>>,
+    events_requests: Arc<Mutex<usize>>,
+    submit_reply: Arc<Mutex<SubmitReply>>,
 }
 
 impl Hub {
     fn with_task_input(input: Value) -> Self {
         Self {
-            log: Arc::default(),
             task_input: Arc::new(Mutex::new(Some(input))),
+            ..Self::default()
         }
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Recorded {
     method: String,
     path: String,
     key: Option<String>,
     authorization: Option<String>,
     body: Value,
+    last_event_id: Option<String>,
 }
 
 impl Hub {
@@ -64,6 +92,7 @@ async fn capture(
     };
     let key = header("idempotency-key");
     let authorization = header("authorization");
+    let last_event_id = header("last-event-id");
     let bytes = axum::body::to_bytes(body, usize::MAX)
         .await
         .unwrap_or_default();
@@ -82,6 +111,7 @@ async fn capture(
         key,
         authorization,
         body,
+        last_event_id,
     });
     next.run(axum::extract::Request::from_parts(parts, Body::from(bytes)))
         .await
@@ -89,13 +119,38 @@ async fn capture(
 
 fn router(hub: Hub) -> Router {
     let task_input = Arc::clone(&hub.task_input);
+    let submit_reply = Arc::clone(&hub.submit_reply);
+    let events_hub = hub.clone();
     Router::new()
         .route("/v1/snapshot", get(|| async { Json(snapshot_value()) }))
         .route("/v1/stats", get(|| async { Json(stats_value()) }))
         .route(
             "/v1/tasks",
-            get(|| async { Json(task_list()) }).post(|| async {
-                Json(json!({ "task": task("queued", Value::Null), "eligible": true }))
+            get(|| async { Json(task_list()) }).post(move || {
+                let submit_reply = Arc::clone(&submit_reply);
+                async move {
+                    match *submit_reply.lock().unwrap() {
+                        SubmitReply::Ok => Json(json!({
+                            "task": task("queued", Value::Null),
+                            "eligible": true,
+                        }))
+                        .into_response(),
+                        SubmitReply::ServerError => (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({
+                                "error": "InternalError",
+                                "message": "the request failed",
+                            })),
+                        )
+                            .into_response(),
+                        SubmitReply::InvalidJson => (
+                            StatusCode::CREATED,
+                            [(axum::http::header::CONTENT_TYPE, "application/json")],
+                            "not-json",
+                        )
+                            .into_response(),
+                    }
+                }
             }),
         )
         .route(
@@ -137,7 +192,8 @@ fn router(hub: Hub) -> Router {
                         "taskId": id,
                         "items": [
                             { "seq": 0, "kind": "prompt", "text": "do the thing" },
-                            { "seq": 1, "kind": "toolCall", "name": "Read", "status": "completed" }
+                            { "seq": 1, "kind": "toolCall", "name": "Read", "status": "completed" },
+                            { "seq": 2, "kind": "toolCall", "name": "Bash", "status": "completed", "isError": true }
                         ],
                         "nextSeq": query.get("after").map(|_| 2),
                         "truncated": query.contains_key("after"),
@@ -235,7 +291,15 @@ fn router(hub: Hub) -> Router {
                 },
             ),
         )
-        .route("/v1/events", get(events_route))
+        .route(
+            "/v1/events",
+            get(
+                move |headers: axum::http::HeaderMap| {
+                    let hub = events_hub.clone();
+                    async move { events_route(hub, headers).await }
+                },
+            ),
+        )
         .layer(axum::middleware::from_fn_with_state(hub, capture))
 }
 
@@ -400,10 +464,50 @@ fn worker_detail_value() -> Value {
     })
 }
 
-async fn events_route() -> Response {
-    let first = json!({"seq":42,"kind":"task.created","createdAtMs":1,"payload":{}});
-    let second = json!({"seq":43,"kind":"task.result","createdAtMs":2,"payload":{}});
-    let body = format!("data: {first}\n\ndata: {second}\n\n");
+async fn events_route(hub: Hub, headers: axum::http::HeaderMap) -> Response {
+    let last_event_id = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    let mode = *hub.events_mode.lock().unwrap();
+    let request = {
+        let mut count = hub.events_requests.lock().unwrap();
+        *count += 1;
+        *count
+    };
+    match mode {
+        EventsMode::Replay => events_body(&[42, 43]),
+        EventsMode::Resume => {
+            if last_event_id == Some(43) {
+                events_body(&[44])
+            } else {
+                events_body(&[42, 43])
+            }
+        }
+        EventsMode::ExpireFirst => {
+            if request == 1 {
+                Response::builder()
+                    .status(StatusCode::GONE)
+                    .body(Body::empty())
+                    .unwrap()
+            } else {
+                events_body(&[45])
+            }
+        }
+    }
+}
+
+fn events_body(seqs: &[u64]) -> Response {
+    let mut body = String::new();
+    for seq in seqs {
+        let event = json!({
+            "seq": seq,
+            "kind": "task.created",
+            "createdAtMs": seq,
+            "payload": {},
+        });
+        body.push_str(&format!("data: {event}\n\n"));
+    }
     Response::builder()
         .status(StatusCode::OK)
         .header("content-type", "text/event-stream")
@@ -573,6 +677,58 @@ async fn submit_show_and_update() {
     .await;
     let from_file = hub.all().pop().unwrap();
     assert_eq!(from_file.body["title"], "From file");
+}
+
+#[tokio::test]
+async fn ambiguous_submit_errors_preserve_the_generated_idempotency_key() {
+    let hub = Hub::default();
+    *hub.submit_reply.lock().unwrap() = SubmitReply::ServerError;
+    let url = start(hub.clone()).await;
+    let (code, _, err) = run(
+        &["tasks", "submit", "--title", "T", "--prompt", "P"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    let key = hub
+        .all()
+        .pop()
+        .expect("the submit request was sent")
+        .key
+        .expect("submit always sends an idempotency key");
+    assert!(
+        err.contains(&format!("retry with --idempotency-key {key}")),
+        "an ambiguous submit must report the exact key it used: {err}"
+    );
+}
+
+#[tokio::test]
+async fn undecodable_successful_submit_reports_the_exact_idempotency_key() {
+    let hub = Hub::default();
+    *hub.submit_reply.lock().unwrap() = SubmitReply::InvalidJson;
+    let url = start(hub).await;
+    let (code, _, err) = run(
+        &[
+            "tasks",
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--idempotency-key",
+            "fixed-key-1",
+        ],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("could not decode a Hub response"), "{err}");
+    assert!(
+        err.contains("retry with --idempotency-key fixed-key-1"),
+        "a success whose body cannot be decoded must keep the key: {err}"
+    );
 }
 
 /// Run one `tasks update` against the stub and return the recorded update request body.
@@ -845,6 +1001,14 @@ async fn activity_reads_the_task_scoped_timeline() {
     assert!(human.contains("Task: task_01"), "{human}");
     assert!(human.contains("[0] prompt do the thing"), "{human}");
     assert!(human.contains("[1] toolCall Read"), "{human}");
+    assert!(
+        human.contains("[1] toolCall Read status=completed error=unknown"),
+        "a missing isError must not render as false: {human}"
+    );
+    assert!(
+        human.contains("[2] toolCall Bash status=completed error=true"),
+        "a reported error must stay true: {human}"
+    );
     assert_eq!(hub.all().pop().unwrap().path, "/v1/tasks/task_01/activity");
 
     let (paged, _) = ok(
@@ -998,6 +1162,71 @@ async fn list_import_workers_show_and_events_watch() {
     assert_eq!(snapshot["type"], "snapshot");
     assert_eq!(event["type"], "event");
     assert_eq!(event["event"]["seq"], 42);
+}
+
+fn json_lines(output: &str) -> Vec<Value> {
+    output
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// A clean EOF must reopen the stream at the last delivered `seq`, not re-anchor.
+#[tokio::test]
+async fn events_watch_resumes_after_clean_eof_at_last_delivered_cursor() {
+    let hub = Hub::default();
+    *hub.events_mode.lock().unwrap() = EventsMode::Resume;
+    let url = start(hub.clone()).await;
+
+    let (events, _) = ok(&["events", "watch", "--limit", "3", "--json"], &url).await;
+    let lines = json_lines(&events);
+    assert_eq!(lines.len(), 4, "{events}");
+    assert_eq!(lines[0]["type"], "snapshot");
+    assert_eq!(lines[1]["event"]["seq"], 42);
+    assert_eq!(lines[2]["event"]["seq"], 43);
+    assert_eq!(lines[3]["event"]["seq"], 44);
+    // Reconnecting is not cursor expiration: only the initial snapshot is emitted.
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line["type"] == "snapshot")
+            .count(),
+        1,
+        "{events}"
+    );
+
+    let requests = hub.all();
+    let event_requests: Vec<&Recorded> = requests
+        .iter()
+        .filter(|request| request.path == "/v1/events")
+        .collect();
+    assert_eq!(event_requests.len(), 2, "{requests:?}");
+    assert_eq!(event_requests[0].last_event_id.as_deref(), Some("41"));
+    assert_eq!(event_requests[1].last_event_id.as_deref(), Some("43"));
+}
+
+/// Only `410 CursorExpired` re-anchors; the reopen uses the fresh snapshot cursor.
+#[tokio::test]
+async fn events_watch_reloads_snapshot_only_when_the_cursor_expires() {
+    let hub = Hub::default();
+    *hub.events_mode.lock().unwrap() = EventsMode::ExpireFirst;
+    let url = start(hub.clone()).await;
+
+    let (events, _) = ok(&["events", "watch", "--limit", "1", "--json"], &url).await;
+    let lines = json_lines(&events);
+    assert_eq!(lines.len(), 3, "{events}");
+    assert_eq!(lines[0]["type"], "snapshot");
+    assert_eq!(lines[1]["type"], "snapshot");
+    assert_eq!(lines[2]["event"]["seq"], 45);
+
+    let requests = hub.all();
+    let event_requests: Vec<&Recorded> = requests
+        .iter()
+        .filter(|request| request.path == "/v1/events")
+        .collect();
+    assert_eq!(event_requests.len(), 2, "{requests:?}");
+    assert_eq!(event_requests[0].last_event_id.as_deref(), Some("41"));
+    assert_eq!(event_requests[1].last_event_id.as_deref(), Some("41"));
 }
 
 #[tokio::test]
@@ -1360,8 +1589,9 @@ async fn worker_commands_fail_closed_without_any_credential() {
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("MYRLET_HOME"), "{err}");
     // A missing credential file is a runtime failure, never a silent anonymous request.
-    let home = std::env::temp_dir().join(format!("myrlet-cli-empty-{}", std::process::id()));
-    std::fs::create_dir_all(home.join("worker")).unwrap();
+    let home = std::env::temp_dir().join(format!("myrlet-cli-empty-{}", uuid::Uuid::new_v4()));
+    myrlet_protocol::ensure_private_dir(&home).unwrap();
+    myrlet_protocol::ensure_private_dir(&home.join("worker")).unwrap();
     let (code, _, err) =
         run_with_home(&["tasks", "list"], &url, None, home.to_str().unwrap()).await;
     assert_eq!(code, ExitCode::from(1u8));

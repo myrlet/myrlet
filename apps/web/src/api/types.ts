@@ -240,7 +240,6 @@ export interface SnapshotTaskSummary {
   category: string;
   title: string;
   status: TaskStatus;
-  ownerWorkerId: WorkerId | null;
   createdAtMs: number;
   updatedAtMs: number;
   finishedAtMs: number | null;
@@ -248,6 +247,7 @@ export interface SnapshotTaskSummary {
   claimedWorkerId: WorkerId | null;
   slotId: SlotId | null;
   executorKind: ExecutorKind | null;
+  /** The Worker's cancellation answer; `null` until one is reported. */
   cancelState: CancelState | null;
   /** Derived Progress counts; `null` before any accepted report. */
   progressSummary: ProgressSummary | null;

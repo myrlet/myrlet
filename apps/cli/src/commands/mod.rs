@@ -17,7 +17,6 @@ mod tasks;
 mod watch;
 mod workers;
 
-pub use local::control_socket;
 use local::{local_only, run_local};
 
 type NativeClient = Client<NativeTransport>;
@@ -27,7 +26,6 @@ pub struct Env<'a> {
     pub hub_url: &'a str,
     pub admin_token: Option<&'a str>,
     pub home: Option<&'a str>,
-    pub worker_socket: Option<&'a str>,
 }
 
 /// Execute one command, writing structured output to `stdout`.
@@ -109,11 +107,14 @@ fn worker_credential(env: &Env<'_>) -> Result<String, CliError> {
                 .to_string(),
         )
     })?;
-    let path = std::path::Path::new(home)
-        .join("worker")
-        .join("credentials.json");
-    load_worker_credentials(&path)
+    let home = resolve_home(home)?;
+    load_worker_credentials(&home.worker_credentials())
         .map(|credentials| credentials.credential)
+        .map_err(|error| CliError::Runtime(error.to_string()))
+}
+
+fn resolve_home(home: &str) -> Result<myrlet_protocol::MyrletHome, CliError> {
+    myrlet_protocol::MyrletHome::resolve(Some(std::path::Path::new(home)))
         .map_err(|error| CliError::Runtime(error.to_string()))
 }
 
@@ -181,6 +182,34 @@ pub(super) fn runtime(error: ClientError) -> CliError {
     CliError::Runtime(error.to_string())
 }
 
+/// Map a submit/retry/import failure whose outcome may be unknown.
+///
+/// Re-running such a request can create a duplicate Task, so the exact key used is
+/// always reported for the operator to retry with. Ambiguous outcomes are transport
+/// failures, an undecodable success response, request timeouts, rate limits, and
+/// server-side failures; a definitive rejection (4xx) needs no hint. No automatic
+/// retry happens here.
+pub(super) fn runtime_idempotent(error: ClientError, key: &str) -> CliError {
+    if error_may_have_committed(&error) {
+        CliError::Runtime(format!(
+            "{error}\nthe outcome is uncertain; retry with --idempotency-key {key}"
+        ))
+    } else {
+        CliError::Runtime(error.to_string())
+    }
+}
+
+fn error_may_have_committed(error: &ClientError) -> bool {
+    match error {
+        ClientError::Transport(_) | ClientError::Decode(_) => true,
+        ClientError::Http { status, .. } => matches!(*status, 408 | 429) || *status >= 500,
+        ClientError::InvalidUrl(_)
+        | ClientError::CursorExpired
+        | ClientError::Unauthorized
+        | ClientError::StreamOverflow => false,
+    }
+}
+
 pub(super) fn render(result: io::Result<()>) -> Result<(), CliError> {
     result.map_err(|error| CliError::Runtime(error.to_string()))
 }
@@ -190,4 +219,55 @@ pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &str) -> Result<T,
         .map_err(|error| CliError::Runtime(format!("failed to read {path}: {error}")))?;
     serde_json::from_str(&text)
         .map_err(|error| CliError::Runtime(format!("failed to decode {path}: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(error: ClientError) -> String {
+        match runtime_idempotent(error, "fixed-key-1") {
+            CliError::Runtime(message) => message,
+            CliError::Usage(message) => panic!("unexpected usage error: {message}"),
+        }
+    }
+
+    #[test]
+    fn only_ambiguous_outcomes_keep_the_idempotency_key_hint() {
+        let ambiguous = [
+            ClientError::Transport("connection reset".to_string()),
+            ClientError::Decode("bad response body".to_string()),
+            ClientError::Http {
+                status: 408,
+                code: "RequestTimeout".to_string(),
+                message: "timed out".to_string(),
+            },
+            ClientError::Http {
+                status: 429,
+                code: "TooManyRequests".to_string(),
+                message: "slow down".to_string(),
+            },
+            ClientError::Http {
+                status: 503,
+                code: "Unavailable".to_string(),
+                message: "draining".to_string(),
+            },
+        ];
+        for error in ambiguous {
+            let message = message(error);
+            assert!(
+                message.contains("retry with --idempotency-key fixed-key-1"),
+                "{message}"
+            );
+        }
+
+        for status in [400, 403, 404, 409, 413] {
+            let message = message(ClientError::Http {
+                status,
+                code: "Rejected".to_string(),
+                message: "rejected".to_string(),
+            });
+            assert!(!message.contains("--idempotency-key"), "{message}");
+        }
+    }
 }

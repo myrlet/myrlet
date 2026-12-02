@@ -47,7 +47,7 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     let progress = task_dir.join("progress.json");
     let result = task_dir.join("result.md");
     let script = format!(
-        "mkdir -p {}; umask 077; printf '{{\"progress\":[{{\"index\":1,\"title\":\"step one\",\"status\":\"running\"}}]}}' > {}; \
+        "mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"step one\",\"status\":\"running\"}}]}}' > {}; \
          printf '{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"working\"}}]}},\"parent_tool_use_id\":null}}\\n' >> {}; \
          printf '# Result\\n\\nFindings.' > {}; sleep 1.5",
         task_dir.display(),
@@ -165,8 +165,7 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
         "the lease must be refreshed during cleanup, saw {heartbeats} heartbeats"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// With `slots: 0` the Worker never claims, because it has no Slot to claim with.
@@ -195,8 +194,7 @@ async fn a_worker_with_zero_slots_never_claims() {
     let claimed = tokio::time::timeout(Duration::from_millis(500), hub.next_report()).await;
     assert!(claimed.is_err(), "no Slot means no claim: {claimed:?}");
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A wakeup with no free Slot claims nothing; the first Task's Slot stays occupied.
@@ -217,12 +215,16 @@ async fn a_wakeup_with_no_free_slot_claims_nothing() {
     hub.send_frame(support::welcome_frame());
     hub.send_frame(support::wakeup_frame("task_one"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    // The one Slot is busy, so a second hint is declined locally.
+    // The one Slot is busy, so a second hint is declined locally: no claim is posted and
+    // `task_one` keeps the Slot.
     hub.send_frame(support::wakeup_frame("task_two"));
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let second_claim = tokio::time::timeout(Duration::from_millis(500), hub.next_report()).await;
+    assert!(
+        second_claim.is_err(),
+        "a busy Slot must not produce a claim: {second_claim:?}"
+    );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -249,8 +251,7 @@ async fn two_slots_claim_two_tasks_on_distinct_slots() {
         matches!(hub.next_report().await, Report::Claim { slot_id, .. } if slot_id == "slot-2")
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A Harness Executor's stdout is tailed into an ordered Activity timeline: `seq 0` is the
@@ -340,8 +341,7 @@ async fn activity_seq0_is_the_prompt_then_messages_and_tool_calls_before_finish(
         Some(myrlet_protocol::inventory::ExecutorKind::Claude),
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// The plain `process` Executor captures no Activity and has no session: it uploads no
@@ -374,8 +374,7 @@ async fn the_process_executor_uploads_no_activity() {
     }
     assert!(!saw_activity, "the process Executor captures no Activity");
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -449,8 +448,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
         "the Worker never writes the result file"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A `hub.welcome` naming a different Hub must make the Worker disconnect.
@@ -473,8 +471,7 @@ async fn a_welcome_from_the_wrong_hub_disconnects() {
     hub.expect_authorized().await;
     while hub.next_frame().await["kind"] != "worker.hello" {}
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
     let _ = TaskId::new("task_one");
 }
 
@@ -517,8 +514,7 @@ async fn a_draining_worker_ignores_wakeups_and_keeps_its_session() {
         .expect("the draining Worker keeps heartbeating");
     assert_eq!(frame["kind"], "worker.heartbeat");
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// Case 2 + 4: a claim already sent when drain begins is still adopted, and no subsequent
@@ -579,8 +575,7 @@ async fn drain_during_an_in_flight_claim_adopts_it_but_sends_no_new_claim() {
         "a wakeup during drain registers no Task"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// Drain entered before a pending claim is ever sent suppresses that claim entirely: no
@@ -615,8 +610,7 @@ async fn drain_before_a_claim_is_sent_suppresses_it() {
     );
     assert!(!home.worker_tasks_dir().join("task_suppressed").exists());
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A claim admitted into `pending_claim` and never attempted is dropped by drain without any
@@ -657,8 +651,7 @@ async fn a_never_attempted_claim_is_dropped_by_drain_without_a_claim_request() {
         "a dropped claim registers no Task"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A committed claim is not forgotten when local admission fails. The existing pending claim
@@ -710,17 +703,15 @@ async fn a_committed_claim_replays_until_local_registration_succeeds() {
         .worker_tasks_dir()
         .join("task_admission_retry/task.json");
     assert!(
-        eventually(|| task_json.exists(), Duration::from_secs(5)).await,
-        "local registration succeeds after the obstruction is removed"
-    );
-    assert_eq!(
-        handle.pending_claim_sent(),
-        None,
-        "the pending claim is resolved only after local registration"
+        eventually(
+            || task_json.exists() && handle.pending_claim_sent().is_none(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the worker registers the replayed task and clears its pending claim"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// Case 3: an uncertain claim delivery (the Hub committed but the reply was lost) keeps its
@@ -786,6 +777,31 @@ async fn an_uncertain_claim_still_replays_after_drain() {
         "the replayed claim is adopted even though the Worker is draining"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_that_never_welcomes_the_worker_gets_a_new_handshake() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["true"]));
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        WorkerConfig::load(&home.worker_config()).unwrap(),
+        support::credentials(),
+    )
+    .unwrap();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    assert_eq!(
+        hub.next_frame_within(Duration::from_secs(20)).await["kind"],
+        "worker.hello"
+    );
+    shutdown.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), worker)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
 }

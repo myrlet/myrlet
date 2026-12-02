@@ -253,6 +253,26 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   );
 
   const relationFocusTaskRef = useRef<string | null>(null);
+  /* Framing is a request, not a mode: any camera gesture or selection change
+     retires it, so a later stage resize cannot pull the view back. */
+  useEffect(() => {
+    const element = stageRef.current;
+    if (!element) return;
+    const retire = (): void => {
+      relationFocusTaskRef.current = null;
+    };
+    element.addEventListener("pointerdown", retire, true);
+    element.addEventListener("wheel", retire, { capture: true, passive: true });
+    return () => {
+      element.removeEventListener("pointerdown", retire, true);
+      element.removeEventListener("wheel", retire, true);
+    };
+  }, [stageRef]);
+
+  useEffect(() => {
+    relationFocusTaskRef.current = null;
+  }, [selectedTaskId]);
+
   const inspectorWasOpenRef = useRef(false);
   useEffect(() => {
     if (inspectorOpen && !inspectorWasOpenRef.current && selectedTaskId !== null) {
@@ -263,13 +283,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     inspectorWasOpenRef.current = inspectorOpen;
     return;
   }, [focusRelations, inspectorOpen, selectedTaskId]);
-
-  useEffect(() => {
-    if (!inspectorOpen || relationFocusTaskRef.current === null) return;
-    const taskId = relationFocusTaskRef.current;
-    const frame = window.requestAnimationFrame(() => focusRelations(taskId));
-    return () => window.cancelAnimationFrame(frame);
-  }, [focusRelations, inspectorOpen, viewport.height, viewport.width]);
 
   useEffect(() => {
     if (!inspectorOpen) return;

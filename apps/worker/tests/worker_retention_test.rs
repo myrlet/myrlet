@@ -54,7 +54,10 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
     let mut task = record(&home, "task_settled");
     task.finish_acked = true;
     store.register_if_absent(task).expect("register");
-    assert!(store.settled(&TaskId::new("task_settled")));
+    assert!(store
+        .get(&TaskId::new("task_settled"))
+        .expect("registered")
+        .settled());
 
     // An outstanding Progress intent keeps it unsettled.
     store
@@ -66,7 +69,10 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
             });
         })
         .expect("update");
-    assert!(!store.settled(&TaskId::new("task_settled")));
+    assert!(!store
+        .get(&TaskId::new("task_settled"))
+        .expect("registered")
+        .settled());
 
     store
         .update(&TaskId::new("task_settled"), |record| {
@@ -75,7 +81,10 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
         })
         .expect("update");
     assert!(
-        !store.settled(&TaskId::new("task_settled")),
+        !store
+            .get(&TaskId::new("task_settled"))
+            .expect("registered")
+            .settled(),
         "an unacknowledged Finish is never settled"
     );
 }
@@ -142,8 +151,7 @@ async fn runtime_prunes_only_settled_expired_directories() {
         "a Task whose Finish is unacknowledged is never pruned"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A normally completed Task becomes pruneable in the same Worker process: once the Finish is
@@ -221,6 +229,5 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
         "the record is still retained inside the window"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }

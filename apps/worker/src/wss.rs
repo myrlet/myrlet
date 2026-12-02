@@ -18,9 +18,10 @@ use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{client_async, WebSocketStream};
-use url::Url;
+use tokio_tungstenite::{client_async_with_config, WebSocketStream};
+use url::{Host, Url};
 
 /// TCP stream carrying either plaintext (loopback) or verified TLS bytes.
 pub enum HubStream {
@@ -89,19 +90,16 @@ pub async fn connect(
         url: ws_url.clone(),
         message: error.to_string(),
     })?;
-    let host = url
-        .host_str()
-        .ok_or_else(|| WssError::Url {
-            url: ws_url.clone(),
-            message: "missing host".to_owned(),
-        })?
-        .to_owned();
     let port = url.port_or_known_default().ok_or_else(|| WssError::Url {
         url: ws_url.clone(),
         message: "missing port".to_owned(),
     })?;
+    let host = url.host().ok_or_else(|| WssError::Url {
+        url: ws_url.clone(),
+        message: "missing host".to_owned(),
+    })?;
     let target = format!("{host}:{port}");
-    let tcp = TcpStream::connect((host.as_str(), port))
+    let tcp = TcpStream::connect(target.as_str())
         .await
         .map_err(|source| WssError::Connect {
             target: target.clone(),
@@ -109,8 +107,12 @@ pub async fn connect(
         })?;
 
     let stream = if url.scheme() == "wss" {
-        let server_name =
-            ServerName::try_from(host.clone()).map_err(|_| WssError::ServerName(host.clone()))?;
+        let server_name = match host {
+            Host::Domain(domain) => ServerName::try_from(domain.to_owned())
+                .map_err(|_| WssError::ServerName(domain.to_owned()))?,
+            Host::Ipv4(ip) => ServerName::IpAddress(ip.into()),
+            Host::Ipv6(ip) => ServerName::IpAddress(ip.into()),
+        };
         let connector = TlsConnector::from(Arc::clone(tls));
         let tls_stream = connector
             .connect(server_name, tcp)
@@ -128,7 +130,14 @@ pub async fn connect(
     let bearer =
         HeaderValue::from_str(&format!("Bearer {credential}")).map_err(|_| WssError::Credential)?;
     request.headers_mut().insert("Authorization", bearer);
-    let (socket, _response) = client_async(request, stream)
+    // Bound the receive transport to the same cap the protocol checks, so the library never
+    // buffers a default 64 MiB message before the Worker can reject it.
+    let config = WebSocketConfig {
+        max_message_size: Some(MAX_WS_FRAME_BYTES),
+        max_frame_size: Some(MAX_WS_FRAME_BYTES),
+        ..WebSocketConfig::default()
+    };
+    let (socket, _response) = client_async_with_config(request, stream, Some(config))
         .await
         .map_err(|error| WssError::Handshake(error.to_string()))?;
     Ok(socket)

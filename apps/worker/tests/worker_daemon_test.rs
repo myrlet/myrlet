@@ -8,7 +8,7 @@ mod support;
 use std::os::unix::fs::PermissionsExt;
 
 use myrlet_protocol::paths::{ensure_private_dir, write_private_file_atomic, MyrletHome};
-use myrlet_protocol::TaskId;
+use myrlet_protocol::{ResultReportRequest, TaskId};
 use myrlet_worker_daemon::credentials::{load_credentials, save_credentials};
 use myrlet_worker_daemon::reporting::{HubReporter, ReportError};
 use myrlet_worker_daemon::tls::{build_http_client, build_tls_config, hub_ws_url};
@@ -287,5 +287,26 @@ async fn reporter_sends_the_connection_token_and_dedupes_finish() {
             task_id: "task_report".to_owned(),
             connection_id: Some(CONNECTION_ID.to_owned()),
         }
+    );
+}
+
+#[tokio::test]
+async fn an_undecodable_success_reply_is_not_a_retryable_transport_failure() {
+    let hub = support::start_with_malformed_result_reply().await;
+    let http = build_http_client(None).expect("http client");
+    let reporter = HubReporter::new(hub.url.clone(), CREDENTIAL, http);
+    let request = ResultReportRequest {
+        observed_at_ms: 10,
+        text: Some("result".to_owned()),
+    };
+
+    let error = reporter
+        .post_result(CONNECTION_ID, &TaskId::new("task_report"), &request)
+        .await
+        .expect_err("the reply body is not a Result receipt");
+    assert!(matches!(error, ReportError::Decode(_)), "{error}");
+    assert!(
+        !error.is_retryable(),
+        "an undecodable success reply must not tear down the WSS session"
     );
 }

@@ -65,18 +65,26 @@ fn parse_status(raw: &str) -> Result<ActivityStatus, StoreError> {
     }
 }
 
+/// Convert one wire `u64` into the nonnegative `i64` SQLite stores, refusing values that
+/// have no exact representation instead of wrapping them to a negative row.
+fn stored_i64(value: u64, field: &str) -> Result<i64, StoreError> {
+    i64::try_from(value)
+        .map_err(|_| StoreError::invalid(format!("activity {field} is out of range")))
+}
+
 /// Upsert one item by `(task_id, seq)`; returns whether the stored row changed.
 fn upsert_item(
     conn: &Connection,
     task_id: &TaskId,
     item: &ActivityItem,
 ) -> Result<bool, StoreError> {
+    let seq = stored_i64(item.seq, "sequence")?;
     let status = item.status.map(|status| status_str(status).to_string());
     let stored = conn
         .query_row(
             "SELECT kind, text, name, input, output, is_error, status FROM task_activity \
              WHERE task_id = ?1 AND seq = ?2",
-            params![task_id.as_str(), item.seq as i64],
+            params![task_id.as_str(), seq],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -112,7 +120,7 @@ fn upsert_item(
          is_error = excluded.is_error, status = excluded.status",
         params![
             task_id.as_str(),
-            item.seq as i64,
+            seq,
             kind_str(item.kind),
             item.text,
             item.name,
@@ -175,6 +183,7 @@ fn merge_run(
     if !changed {
         return Ok(false);
     }
+    let usage = |count: Option<u64>| count.map(|n| stored_i64(n, "usage count")).transpose();
     tx.execute(
         "UPDATE tasks SET run_executor_kind = ?1, run_model = ?2, run_session_id = ?3, \
          run_started_at_ms = ?4, run_ended_at_ms = ?5, usage_input_tokens = ?6, \
@@ -186,11 +195,11 @@ fn merge_run(
             next.session_id,
             next.started_at_ms,
             next.ended_at_ms,
-            next.usage_input_tokens.map(|v| v as i64),
-            next.usage_output_tokens.map(|v| v as i64),
-            next.usage_cache_read_tokens.map(|v| v as i64),
-            next.usage_cache_write_tokens.map(|v| v as i64),
-            next.usage_reasoning_tokens.map(|v| v as i64),
+            usage(next.usage_input_tokens)?,
+            usage(next.usage_output_tokens)?,
+            usage(next.usage_cache_read_tokens)?,
+            usage(next.usage_cache_write_tokens)?,
+            usage(next.usage_reasoning_tokens)?,
             task_id.as_str()
         ],
     )?;
@@ -209,9 +218,7 @@ pub fn record_activity(
 ) -> Result<(ActivityUploadReceipt, Option<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
     let task = load_task(&tx, task_id)?;
-    if task.claimed_worker_id.as_ref() != Some(worker_id) {
-        return Err(StoreError::Unauthorized);
-    }
+    crate::access::require_claimant(&tx, &task, worker_id)?;
     let mut changed = false;
     for item in &request.items {
         changed |= upsert_item(&tx, task_id, item)?;

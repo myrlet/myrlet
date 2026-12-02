@@ -38,14 +38,15 @@ pub fn connect(mut response: reqwest::Response) -> EventStream {
                     }
                 }
             };
-            let frames = match parser.feed(&chunk) {
-                Ok(frames) => frames,
-                Err(error) => {
-                    let _ = tx.send(Err(error)).await;
-                    return;
-                }
-            };
+            let frames = parser.frames(&chunk);
             for frame in frames {
+                let frame = match frame {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        let _ = tx.send(Err(error)).await;
+                        return;
+                    }
+                };
                 match decode_hub_event(&frame) {
                     Ok(Some(event)) => {
                         if tx.send(Ok(event)).await.is_err() {

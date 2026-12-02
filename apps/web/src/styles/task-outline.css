@@ -364,6 +364,20 @@
   color: var(--accent);
 }
 
+/* The Worker's cancellation answer beside the terminal status badge. Kept
+   visible because `cancelled` alone does not prove the process stopped. */
+.list-cancel-state {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--status-cancelled-border);
+  border-radius: var(--radius-xs);
+  background: var(--status-cancelled-bg);
+  color: var(--status-cancelled-fg);
+  font-size: 9.5px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
 .list-inline-counts {
   color: var(--text-muted);
   font-size: 10.5px;

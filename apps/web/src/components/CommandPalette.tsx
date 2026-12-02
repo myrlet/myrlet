@@ -48,6 +48,10 @@ const THEME_OPTIONS: readonly {
 
 const GROUP_ORDER: readonly CommandGroup[] = ["Tasks", "Views", "Appearance", "Actions"];
 
+function taskKeywords(task: SnapshotTaskSummary, category: string): string {
+  return `${task.id} ${taskTitle(task)} ${category}`.toLowerCase();
+}
+
 export interface CommandPaletteProps {
   readonly open: boolean;
   readonly mode: WorkspaceMode;
@@ -100,18 +104,28 @@ export function CommandPalette(props: CommandPaletteProps) {
     }
   }, [open]);
 
+  const trimmedQuery = query.trim().toLowerCase();
+
   const commands = useMemo<Command[]>(() => {
     /* A Task command also switches to that Task's category, so selecting a Task
        from outside the current scope lands on a visible Board/List instead of
-       an Inspector for a Task the workspace hides. */
-    const taskCommands: Command[] = tasks.slice(0, 30).map((task) => {
+       an Inspector for a Task the workspace hides. Matching happens over every
+       loaded Task; only the rendered Command list is bounded to 30. */
+    const matchedTasks =
+      trimmedQuery === ""
+        ? tasks
+        : tasks.filter((task) => {
+            const category = effectiveCategoryByTaskId?.get(task.id) ?? task.category;
+            return taskKeywords(task, category).includes(trimmedQuery);
+          });
+    const taskCommands: Command[] = matchedTasks.slice(0, 30).map((task) => {
       const category = effectiveCategoryByTaskId?.get(task.id) ?? task.category;
       return {
         id: `task:${task.id}`,
         group: "Tasks",
         label: taskTitle(task),
         hint: `${TASK_STATUS_META[task.status].label} · ${category} · ${task.id}`,
-        keywords: `${task.id} ${taskTitle(task)} ${category}`.toLowerCase(),
+        keywords: taskKeywords(task, category),
         run: () => onSelectTask(task.id),
       };
     });
@@ -177,6 +191,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     return [...taskCommands, ...viewCommands, ...actionCommands, ...themeCommands];
   }, [
     tasks,
+    trimmedQuery,
     effectiveCategoryByTaskId,
     mode,
     theme,
@@ -189,8 +204,6 @@ export function CommandPalette(props: CommandPaletteProps) {
     onArrangeBoard,
     onChangeTheme,
   ]);
-
-  const trimmedQuery = query.trim().toLowerCase();
 
   const visible = useMemo(
     () =>

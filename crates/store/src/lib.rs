@@ -6,6 +6,7 @@ use rusqlite::Connection;
 
 use myrlet_protocol::{ensure_private_dir, verify_sqlite_sidecars, PathError, TaskRecord};
 
+pub mod access;
 pub mod activity;
 pub mod api_tasks;
 pub mod api_workers;
@@ -36,7 +37,6 @@ pub mod workers;
 pub use api_tasks::RetentionSweep;
 pub use enrollment::AuthenticatedWorker;
 pub use error::StoreError;
-pub use myrlet_protocol::WORKER_PROTOCOL_VERSION;
 
 use blocking::BlockingSqlite;
 

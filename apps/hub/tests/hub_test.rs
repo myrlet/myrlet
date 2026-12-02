@@ -823,6 +823,42 @@ async fn snapshot_and_task_list_stay_bounded_and_camel_case() {
 }
 
 #[tokio::test]
+async fn unsupported_methods_return_json_and_advertise_allowed_methods() {
+    let hub = start().await;
+    let client = reqwest::Client::new();
+    for path in ["/v1/health", "/"] {
+        let response = client
+            .post(format!("{}{path}", hub.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 405, "{path}");
+        assert_eq!(
+            response.headers()["content-type"],
+            "application/json",
+            "{path}"
+        );
+        let allow = response.headers()["allow"].to_str().unwrap();
+        let methods: Vec<_> = allow.split(',').map(str::trim).collect();
+        assert!(
+            methods.contains(&"GET") && methods.contains(&"HEAD"),
+            "{path}: {allow}"
+        );
+        let body: serde_json::Value = response.json().await.unwrap();
+        assert_eq!(body["error"], "MethodNotAllowed");
+        assert!(body["message"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty()));
+    }
+    assert_eq!(
+        hub.request("POST", "/v1/no-such-route", None, None, None)
+            .await
+            .0,
+        404
+    );
+}
+
+#[tokio::test]
 async fn embedded_ui_never_shadows_the_api_and_respects_the_toggle() {
     let hub = start().await;
     let unknown = hub.get_admin("/v1/does-not-exist").await;

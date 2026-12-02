@@ -104,9 +104,13 @@ impl RuntimeCore {
             Ok(None) => {
                 self.session.take_pending();
             }
-            Err(error) if error.is_retryable() => {
+            Err(error)
+                if error.is_retryable()
+                    || matches!(error, crate::reporting::ReportError::Decode(_)) =>
+            {
                 // The outcome is unknown: keep the same Task, Slot, and pinned adapter so
-                // the session replays this claim after reconnecting.
+                // the session replays this claim after reconnecting. An undecodable success
+                // reply is also unknown — the Hub may have committed it.
                 self.session.mark_outcome_unknown();
                 return Err(error.into());
             }
@@ -244,7 +248,16 @@ impl RuntimeCore {
                 )
                 .await
                 {
-                    tracing::warn!(task = %task.id, %error, "execution reference was not saved");
+                    // The Harness was started, but its identity now exists only in memory. If
+                    // this process exits before the end-of-handling event is saved, a restart
+                    // cannot prove the group: the record stays without an `execution_ref`, the
+                    // Slot stays occupied, and recovery reports it as uncertain rather than
+                    // inventing a Finish or a cancellation answer.
+                    tracing::warn!(
+                        task = %task.id,
+                        %error,
+                        "execution reference was not saved; process identity is unproven after a restart"
+                    );
                 }
             }
             Err(error) => {

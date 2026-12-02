@@ -6,8 +6,9 @@
 //! `result_acked_sha256`, so a crash between the Hub commit and that write replays the same
 //! intent instead of letting a stale local hash skip a needed write. Equal content with no
 //! outstanding intent needs no write. A complete local recovery that finds no or empty
-//! content clears the Hub copy; an unreadable file is never treated as absence. A transport
-//! failure or a 5xx keeps the intent for an identical replay.
+//! content clears the Hub copy; an unreadable file is never treated as absence. A local
+//! failure, an undecodable success reply, a transport failure, or a 5xx leaves any
+//! outstanding intent in place for an identical replay.
 
 use std::sync::Arc;
 
@@ -81,7 +82,7 @@ impl RuntimeCore {
         })
         .await
         .map_err(result_store_error)?
-        .ok_or_else(|| ReportError::Transport("no locally recorded Task".into()))?;
+        .ok_or_else(|| ReportError::Local("no locally recorded Task".into()))?;
         match self
             .reporter
             .post_result(connection_id, task_id, request)
@@ -112,13 +113,14 @@ impl RuntimeCore {
                 Ok(receipt)
             }
             Err(error) => {
-                // The intent stays durable: transport/5xx ambiguity replays the same stamp
-                // and body, which the Hub treats as an idempotent duplicate when it did
-                // commit, and commits when it did not.
+                // The intent stays durable: transport, decode, or 5xx ambiguity replays the
+                // same stamp and body, which the Hub treats as an idempotent duplicate when
+                // it did commit, and commits when it did not.
                 if matches!(error, ReportError::StaleWrite(_)) || error.is_retryable() {
                     self.stale_write(connection_id);
                 }
                 if matches!(error, ReportError::Transport(_))
+                    || matches!(error, ReportError::Decode(_))
                     || matches!(error, ReportError::Response { status, .. } if status == 408 || status >= 500)
                 {
                     tracing::warn!(%task_id, "result write outcome unknown; the same intent will replay");
@@ -151,12 +153,12 @@ impl RuntimeCore {
             return Ok(None);
         };
         let Some(connection_id) = self.connection_id() else {
-            return Err(ReportError::Transport("no live Hub connection".into()));
+            return Err(ReportError::Local("no live Hub connection".into()));
         };
         let local = read_result(&record.result_path());
         let wanted = local
             .content()
-            .map_err(|_| ReportError::Transport("incomplete local read".into()))?
+            .map_err(|error| ReportError::Local(format!("incomplete local read: {error}")))?
             .map(str::to_owned);
         let wanted_sha = wanted.as_deref().map(result_sha256);
         let request = match pending_intent(&record, wanted_sha.as_deref()) {
@@ -168,7 +170,7 @@ impl RuntimeCore {
             // already holds the same content: a fresh intent still replays safely.
             PendingIntent::Confirmed | PendingIntent::New => {
                 let observed_at_ms = monotonic_result_stamp(&record).ok_or_else(|| {
-                    ReportError::Transport("Result observation stamp is exhausted".into())
+                    ReportError::Local("Result observation stamp is exhausted".into())
                 })?;
                 ResultReportRequest {
                     observed_at_ms,

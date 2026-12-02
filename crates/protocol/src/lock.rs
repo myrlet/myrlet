@@ -6,10 +6,12 @@
 //! is never trusted for logic.
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use crate::paths::{ensure_private_dir, verify_private_file, PathError};
+use crate::paths::{
+    ensure_private_dir, verify_private_file, verify_private_file_handle, PathError,
+};
 
 /// One held single-instance lock; dropping it (or exiting) releases the kernel lock.
 #[derive(Debug)]
@@ -44,7 +46,7 @@ impl InstanceLock {
         let mut file = open_private(path)?;
         match file.try_lock() {
             Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(held_error(path)),
+            Err(TryLockError::WouldBlock) => return Err(held_error(path, &mut file)),
             Err(TryLockError::Error(source)) => return Err(io_error(path, source)),
         }
         record_pid(&mut file, path)?;
@@ -52,7 +54,8 @@ impl InstanceLock {
     }
 }
 
-/// Open (never truncating) a private lock file, creating it `0600` when absent.
+/// Open (never truncating) a private lock file, creating it `0600` when absent. The opened
+/// handle is re-verified so the lock is held on the file that passed the checks.
 fn open_private(path: &Path) -> Result<File, LockError> {
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
@@ -63,10 +66,7 @@ fn open_private(path: &Path) -> Result<File, LockError> {
     let file = options
         .open(path)
         .map_err(|source| io_error(path, source))?;
-    let metadata = file.metadata().map_err(|source| io_error(path, source))?;
-    if !metadata.is_file() {
-        return Err(PathError::NotRegularFile.into());
-    }
+    verify_private_file_handle(path, &file)?;
     Ok(file)
 }
 
@@ -82,10 +82,13 @@ fn record_pid(file: &mut File, path: &Path) -> Result<(), LockError> {
 }
 
 /// Build the diagnostic error, reading the holder PID only if the file names one.
-fn held_error(path: &Path) -> LockError {
-    match std::fs::read_to_string(path)
+fn held_error(path: &Path, file: &mut File) -> LockError {
+    let mut text = String::new();
+    match file
+        .take(32)
+        .read_to_string(&mut text)
         .ok()
-        .and_then(|text| text.trim().parse::<u32>().ok())
+        .and_then(|_| text.trim().parse::<u32>().ok())
     {
         Some(pid) => LockError::HeldBy {
             path: path.to_path_buf(),

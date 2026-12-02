@@ -285,11 +285,22 @@ async fn cancel_foreign_execution(execution_ref: &ExecutionRef) -> CancelState {
 }
 
 /// Open an append-only capture file for the Harness's own stdout or stderr.
+///
+/// The file is created `0600`, never follows a final symlink, and an existing file must
+/// already be an owner-only regular file: Myrlet fails closed instead of widening it.
 fn open_append(path: &std::path::Path) -> std::io::Result<File> {
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    myrlet_protocol::verify_private_file_handle(path, &file).map_err(std::io::Error::other)?;
+    Ok(file)
 }
 
 /// Sleep for `timeout`, or never when the Task set no execution timeout.
@@ -297,5 +308,48 @@ async fn sleep_for(timeout: Option<Duration>) {
     match timeout {
         Some(duration) => tokio::time::sleep(duration).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::open_append;
+
+    #[test]
+    fn capture_files_are_private_and_append() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("events.jsonl");
+        {
+            let mut file = open_append(&path).expect("create capture file");
+            file.write_all(b"one\n").expect("write");
+        }
+        let mode = std::fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+
+        {
+            let mut file = open_append(&path).expect("reopen capture file");
+            file.write_all(b"two\n").expect("write");
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read capture file"),
+            "one\ntwo\n"
+        );
+    }
+
+    #[test]
+    fn an_existing_permissive_capture_file_fails_closed() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("stderr.log");
+        std::fs::write(&path, b"{}").expect("write capture file");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+
+        assert!(open_append(&path).is_err());
     }
 }

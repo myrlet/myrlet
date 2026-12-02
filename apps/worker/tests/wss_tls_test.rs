@@ -45,7 +45,7 @@ async fn wss_rejects_untrusted_cert_and_succeeds_with_custom_ca_bundle() {
 async fn verify_wss_tls() {
     let dir = tempfile::tempdir().expect("create the temporary PKI directory");
     let trusted = issue_cert(dir.path(), "trusted", "DNS:localhost,IP:127.0.0.1");
-    let (hub_url, mut observed, _hub) = spawn_hub(&trusted).await;
+    let (hub_url, mut observed, _hub) = spawn_hub("127.0.0.1:0", &trusted).await;
 
     // Case 1: the default Mozilla-roots client must reject the unknown chain.
     let default_tls = myrlet_worker_daemon::build_tls_config(None).expect("default TLS config");
@@ -61,6 +61,9 @@ async fn verify_wss_tls() {
     let socket = wss::connect(&hub_url, CREDENTIAL, &custom_tls)
         .await
         .expect("a CA added through MYRLET_HUB_CA_FILE must be trusted");
+    let limit = Some(myrlet_protocol::MAX_WS_FRAME_BYTES);
+    assert_eq!(socket.get_config().max_message_size, limit);
+    assert_eq!(socket.get_config().max_frame_size, limit);
     let (mut sink, mut source) = wss::split(socket);
     let hello = hello_envelope(WorkerId::new("wkr_0000000000TLS"));
     wss::send(&mut sink, &hello)
@@ -85,7 +88,7 @@ async fn verify_wss_tls() {
     let wrong = issue_cert(dir.path(), "mismatched", "DNS:hub.invalid");
     let wrong_tls = myrlet_worker_daemon::build_tls_config(Some(wrong.cert.as_path()))
         .expect("trust the mismatched certificate");
-    let (wrong_url, _observed, _wrong_hub) = spawn_hub(&wrong).await;
+    let (wrong_url, _observed, _wrong_hub) = spawn_hub("127.0.0.1:0", &wrong).await;
     match wss::connect(&wrong_url, CREDENTIAL, &wrong_tls).await {
         Err(WssError::Connect { .. }) => {}
         Err(error) => panic!("expected an IP/hostname mismatch, got {error}"),
@@ -100,6 +103,42 @@ async fn verify_wss_tls() {
         Err(error) => panic!("expected an unusable CA bundle, got {error}"),
         Ok(_) => panic!("an empty CA bundle must not be trusted"),
     }
+}
+
+/// An IPv6 Hub URL is an IP literal; it must connect to that address and verify the
+/// certificate against the same IP rather than feeding the bracketed host to DNS or rustls.
+#[tokio::test]
+async fn wss_connects_to_an_ipv6_loopback_literal() {
+    tokio::time::timeout(TIMEOUT, verify_ipv6_wss())
+        .await
+        .expect("the IPv6 WSS test timed out");
+}
+
+async fn verify_ipv6_wss() {
+    if TcpListener::bind("[::1]:0").await.is_err() {
+        eprintln!("IPv6 loopback is unavailable; skipping the IPv6 WSS test");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("create the temporary PKI directory");
+    let pki = issue_cert(dir.path(), "ipv6", "IP:::1");
+    let (hub_url, mut observed, _hub) = spawn_hub("[::1]:0", &pki).await;
+    let tls = myrlet_worker_daemon::build_tls_config(Some(pki.cert.as_path()))
+        .expect("trust the IPv6 certificate");
+    let socket = wss::connect(&hub_url, CREDENTIAL, &tls)
+        .await
+        .expect("an IPv6 literal Hub must accept the verified connection");
+    let (mut sink, mut source) = wss::split(socket);
+    let hello = hello_envelope(WorkerId::new("wkr_0000000000IP6"));
+    wss::send(&mut sink, &hello)
+        .await
+        .expect("send worker.hello over IPv6");
+    let reply = wss::next(&mut source).await.expect("read the Hub reply");
+    let reply = reply.expect("the Hub replies before closing");
+    assert_eq!(reply.kind, WorkerWireKind::HubWelcome);
+    assert_eq!(
+        observed.recv().await.expect("the Hub saw the upgrade"),
+        WorkerWireKind::WorkerHello
+    );
 }
 
 fn hello_envelope(worker_id: WorkerId) -> WorkerWireEnvelope<Value> {
@@ -178,15 +217,15 @@ fn server_config(cert: &Path, key: &Path) -> rustls::ServerConfig {
         .expect("install the server certificate")
 }
 
-async fn spawn_hub(pki: &Pki) -> (String, UnboundedReceiver<WorkerWireKind>, JoinHandle<()>) {
+async fn spawn_hub(
+    bind: &str,
+    pki: &Pki,
+) -> (String, UnboundedReceiver<WorkerWireKind>, JoinHandle<()>) {
     let acceptor = TlsAcceptor::from(Arc::new(server_config(&pki.cert, &pki.key)));
-    let listener = TcpListener::bind("127.0.0.1:0")
+    let listener = TcpListener::bind(bind)
         .await
         .expect("bind the loopback listener");
-    let port = listener
-        .local_addr()
-        .expect("read the loopback address")
-        .port();
+    let addr = listener.local_addr().expect("read the loopback address");
     let (observed, receiver) = mpsc::unbounded_channel();
     let hub = tokio::spawn(async move {
         loop {
@@ -209,7 +248,7 @@ async fn spawn_hub(pki: &Pki) -> (String, UnboundedReceiver<WorkerWireKind>, Joi
             });
         }
     });
-    (format!("https://127.0.0.1:{port}"), receiver, hub)
+    (format!("https://{addr}"), receiver, hub)
 }
 
 struct Authorize;

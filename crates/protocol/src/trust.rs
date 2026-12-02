@@ -65,17 +65,6 @@ impl PermissionTier {
     }
 }
 
-/// Admin-set, Hub-stored Worker attributes; never part of `worker.yaml`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkerAttributes {
-    /// Optional display name; never used for identity, authorization, or routing.
-    pub name: Option<String>,
-    /// Roles used only by the soft `preferredRole` match.
-    #[serde(default)]
-    pub roles: Vec<String>,
-}
-
 /// `PATCH /v1/workers/{id}` request; omitted fields retain their stored values.
 ///
 /// Admin only. `name` and `roles` are Worker attributes; `permissionTier` cannot be

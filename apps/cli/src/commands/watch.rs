@@ -1,6 +1,7 @@
 //! `events watch`: a Snapshot line, then the resumable SSE stream, re-anchoring on expiry.
 
 use std::io::Write;
+use std::time::Duration;
 
 use myrlet_client::ClientError;
 
@@ -9,6 +10,10 @@ use crate::output;
 use crate::CliError;
 
 type NativeClient = myrlet_client::Client<myrlet_client::NativeTransport>;
+
+/// Delay before reopening the stream after it ends; doubles up to the cap.
+const INITIAL_RECONNECT_BACKOFF: Duration = Duration::from_millis(500);
+const MAX_RECONNECT_BACKOFF: Duration = Duration::from_secs(10);
 
 pub(super) async fn watch<W: Write>(
     client: &NativeClient,
@@ -24,6 +29,7 @@ pub(super) async fn watch<W: Write>(
     }
     let mut cursor = cursor.unwrap_or(snapshot.event_cursor);
     let mut emitted = 0usize;
+    let mut backoff = INITIAL_RECONNECT_BACKOFF;
     loop {
         let mut stream = match client.open_events(Some(cursor)).await {
             Ok(stream) => stream,
@@ -31,32 +37,38 @@ pub(super) async fn watch<W: Write>(
                 snapshot = client.snapshot().await.map_err(runtime)?;
                 cursor = snapshot.event_cursor;
                 render(output::snapshot_line(stdout, &snapshot, json))?;
+                backoff = INITIAL_RECONNECT_BACKOFF;
+                continue;
+            }
+            Err(error) if error.is_retryable() => {
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(MAX_RECONNECT_BACKOFF);
                 continue;
             }
             Err(error) => return Err(runtime(error)),
         };
-        let mut expired = false;
-        while let Some(item) = stream.next().await {
-            match item {
-                Ok(event) => {
+        let mut delivered = false;
+        loop {
+            match stream.next().await {
+                Some(Ok(event)) => {
                     render(output::event_line(stdout, &event, json))?;
+                    cursor = event.seq;
+                    delivered = true;
                     emitted += 1;
                     if limit.is_some_and(|max| emitted >= max) {
                         return Ok(());
                     }
                 }
-                Err(ClientError::CursorExpired) => {
-                    expired = true;
-                    break;
-                }
-                Err(error) => return Err(runtime(error)),
+                Some(Err(error)) if error.is_retryable() => break,
+                Some(Err(error)) => return Err(runtime(error)),
+                None => break,
             }
         }
-        if !expired {
-            return Ok(());
+        // A stream that delivered events made progress; repeated empty ends keep backing off.
+        if delivered {
+            backoff = INITIAL_RECONNECT_BACKOFF;
         }
-        snapshot = client.snapshot().await.map_err(runtime)?;
-        cursor = snapshot.event_cursor;
-        render(output::snapshot_line(stdout, &snapshot, json))?;
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(MAX_RECONNECT_BACKOFF);
     }
 }

@@ -108,46 +108,6 @@ fn task_definition(title: &str) -> myrlet_protocol::TaskDefinition {
     }
 }
 
-/// A mutation that commits several events publishes all of them live, in the same order
-/// replay returns them from the same cursor.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_multi_event_mutation_publishes_every_committed_event_like_replay() {
-    let (state, _) = test_state();
-    let cursor = state.store.latest_seq().await.unwrap();
-    // Subscribe before the mutation so the live path sees everything it commits.
-    let mut live = state.events_tx.subscribe();
-
-    let (_, events, _) = state
-        .store
-        .create_task("created-queued".into(), task_definition("multi"), None, 10)
-        .await
-        .unwrap();
-    assert_eq!(events.len(), 2, "creation plus queueing commits two events");
-    state.publish_events(events);
-
-    let mut live_events = Vec::new();
-    for _ in 0..2 {
-        live_events.push(
-            tokio::time::timeout(Duration::from_secs(2), live.recv())
-                .await
-                .expect("the published event reaches the live subscriber")
-                .expect("broadcast stays open"),
-        );
-    }
-    let replay = state
-        .store
-        .list_events_after(cursor, 100, 10_000)
-        .await
-        .unwrap();
-
-    assert_eq!(
-        live_events, replay,
-        "live delivery matches replay from the same cursor exactly"
-    );
-    let kinds: Vec<&str> = replay.iter().map(|event| event.kind.as_str()).collect();
-    assert_eq!(kinds, ["task.created", "task.queued"]);
-}
-
 /// The safety tick must end a Worker stream whose authority changed with no trust event.
 ///
 /// The stream is established and proven live first; only then is the Worker demoted
@@ -187,7 +147,7 @@ async fn the_safety_tick_ends_a_stream_that_lost_authority_silently() {
             .await
             .expect("an authorized stream delivers a committed event");
         assert!(
-            matches!(first, Some(Ok(_))),
+            first.is_some(),
             "the live event reaches the stream: {first:?}"
         );
     }
@@ -251,7 +211,7 @@ async fn the_safety_tick_revalidates_during_backfill() {
         .await
         .expect("the replay delivers its first frame");
     assert!(
-        matches!(first, Some(Ok(_))),
+        first.is_some(),
         "the first replayed frame is delivered: {first:?}"
     );
 
@@ -276,6 +236,63 @@ async fn the_safety_tick_revalidates_during_backfill() {
         ended.is_none(),
         "the replay stops instead of delivering the remaining frames"
     );
+}
+
+/// Two committed rows must both reach the stream even when the newer sequence is announced
+/// first, as concurrent request handlers can publish out of commit order.
+///
+/// The durable log is the source of truth: a notification only says "re-read", so a
+/// higher-sequence wakeup delivers the earlier committed row too. Dropping the lower
+/// sequence would leave a permanent gap on the live stream.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_out_of_order_wakeup_still_emits_every_committed_row() {
+    let (state, _) = test_state();
+    // Both rows are already committed before the stream starts; only their notification
+    // order is adversarial.
+    let (_, events, _) = state
+        .store
+        .create_task(
+            "created-queued".into(),
+            task_definition("ordered"),
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 2, "creation plus queueing commits two events");
+    let cursor = events[0].seq.saturating_sub(1);
+
+    let stream = event_stream(
+        state.clone(),
+        None,
+        cursor,
+        Vec::new(),
+        state.events_tx.subscribe(),
+        state.shutdown_signal(),
+        Duration::from_secs(300),
+    );
+    tokio::pin!(stream);
+
+    // Announce only the newer row first, as a handler that committed later can.
+    state.publish_events([events[1].clone()]);
+    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("the announced row reaches the stream")
+        .expect("the stream stays open");
+    let second = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("the earlier committed row reaches the stream too")
+        .expect("the stream stays open");
+    assert_eq!(
+        vec![first, second],
+        events,
+        "committed rows arrive in durable sequence order despite the wakeup order"
+    );
+
+    // A late announcement of the older row must not duplicate or reorder anything.
+    state.publish_events([events[0].clone()]);
+    let stale = tokio::time::timeout(Duration::from_millis(200), stream.next()).await;
+    assert!(stale.is_err(), "a stale wakeup emits no further frame");
 }
 
 /// An Admin stream (no credential) ignores the periodic tick and keeps running.

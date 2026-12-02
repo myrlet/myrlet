@@ -11,8 +11,9 @@
 //! re-sent honestly.
 //!
 //! Shutdown uses one absolute [`ShutdownBudget`]: cancellation began inside the same deadline
-//! as the wait, and a cancel that cannot be confirmed before that deadline is reported as
-//! `uncertain`, never as a fabricated terminal outcome.
+//! as the wait. Shutdown only signals and waits for owned process groups; it records no
+//! cancellation answer, because the Hub never requested one. A later restart's process-identity
+//! probe alone decides the true state.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,7 +23,7 @@ use myrlet_protocol::{
 };
 use myrlet_worker::{ExecutorAdapter, LocalTaskRecord};
 
-use super::blocking::{self, BlockingError};
+use super::blocking;
 use super::shutdown::ShutdownBudget;
 use super::{RuntimeCore, RuntimeError};
 use crate::wss::HubSink;
@@ -197,37 +198,10 @@ impl RuntimeCore {
         }
     }
 
-    /// Cancel every owned execution together, within the remaining budget. A cancel that the
-    /// deadline cuts short is recorded as `uncertain`, never as a confirmed termination.
+    /// Cancel every owned execution together, within the remaining budget. Shutdown records no
+    /// cancellation answer: the Hub never asked, and a signalled execution whose group is not
+    /// observed gone stays honestly unresolved.
     async fn cancel_executions(&self, records: Vec<LocalTaskRecord>, budget: ShutdownBudget) {
-        let remaining = budget.remaining();
-        if remaining.is_zero() {
-            tracing::warn!("shutdown deadline reached before uncertainty could be persisted");
-            return;
-        }
-        // Reserve a bounded persistence window before signalling. The conservative uncertain
-        // answer is durable before the cancellation result can become unknowable; a failed
-        // cancellation therefore never needs a post-deadline fsync to preserve honest state.
-        let reserve = remaining.min(Duration::from_millis(500));
-        let persisted = match tokio::time::timeout(
-            reserve,
-            self.record_cancel_state(&records, CancelState::Uncertain),
-        )
-        .await
-        {
-            Ok(Ok(())) => true,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "shutdown uncertainty could not be persisted");
-                false
-            }
-            Err(_) => {
-                tracing::warn!("shutdown uncertainty persistence exhausted its reserved budget");
-                false
-            }
-        };
-        if !persisted || budget.expired() {
-            return;
-        }
         let remaining = budget.remaining();
         if remaining.is_zero() {
             return;
@@ -242,70 +216,18 @@ impl RuntimeCore {
         .await;
         match cancelled {
             Ok(states) => {
-                let mut confirmed = Vec::new();
                 for (record, state) in records.iter().zip(states) {
                     tracing::info!(
                         task = %record.task_id,
                         ?state,
                         "owned execution cancelled while shutting down"
                     );
-                    if state == CancelState::Confirmed {
-                        confirmed.push(record.clone());
-                    }
-                }
-                // The conservative uncertain record is already durable. Upgrade confirmed
-                // outcomes only while the same absolute deadline still leaves room.
-                if !confirmed.is_empty() && !budget.remaining().is_zero() {
-                    match tokio::time::timeout(
-                        budget.remaining(),
-                        self.record_cancel_state(&confirmed, CancelState::Confirmed),
-                    )
-                    .await
-                    {
-                        Ok(Ok(())) => {}
-                        Ok(Err(error)) => {
-                            tracing::warn!(
-                                %error,
-                                "confirmed shutdown cancellation was not persisted"
-                            )
-                        }
-                        Err(_) => {
-                            tracing::warn!("confirmed shutdown cancellation persistence timed out")
-                        }
-                    }
                 }
             }
             Err(_) => {
-                tracing::warn!(
-                    "shutdown deadline reached before cancellation was confirmed; \
-                     recording honest uncertainty"
-                );
-                // The uncertain intent was written before the signal was sent.
+                tracing::warn!("shutdown deadline reached before cancellation was confirmed");
             }
         }
-    }
-
-    /// Persist one conservative cancel observation for executions whose termination is not yet
-    /// confirmed. This is never a terminal verdict and never a fabricated Finish.
-    async fn record_cancel_state(
-        &self,
-        records: &[LocalTaskRecord],
-        state: CancelState,
-    ) -> Result<(), BlockingError> {
-        for record in records {
-            if state == CancelState::Uncertain && record.cancel_report.is_some() {
-                continue;
-            }
-            blocking::update_record(
-                Arc::clone(&self.store),
-                record.task_id.clone(),
-                move |record| {
-                    apply_cancel_state(record, state);
-                },
-            )
-            .await?;
-        }
-        Ok(())
     }
 
     /// Tasks whose adapter execution is still owned locally: not ended and not cancelled.
@@ -330,46 +252,5 @@ impl RuntimeCore {
             return CancelState::Uncertain;
         };
         adapter.cancel(execution_ref).await
-    }
-}
-
-/// Preserve a stronger observation already made by the group probe. A conservative shutdown
-/// `Uncertain` write must never downgrade a durable `Confirmed` result.
-fn apply_cancel_state(record: &mut LocalTaskRecord, state: CancelState) {
-    if state == CancelState::Uncertain
-        && matches!(record.cancel_report, Some((CancelState::Confirmed, _)))
-    {
-        return;
-    }
-    record.cancel_report = Some((state, None));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use myrlet_protocol::{SlotId, TaskId};
-    use myrlet_worker::LocalTaskRecord;
-    use std::path::PathBuf;
-
-    fn record() -> LocalTaskRecord {
-        LocalTaskRecord::new(
-            TaskId::new("task_cancel_state"),
-            SlotId::new("slot-1"),
-            myrlet_protocol::inventory::ExecutorKind::Process,
-            PathBuf::from("/private/task_cancel_state"),
-        )
-    }
-
-    #[test]
-    fn shutdown_uncertain_never_downgrades_a_confirmed_observation() {
-        let mut record = record();
-        record.cancel_report = Some((CancelState::Confirmed, Some("probe".to_owned())));
-
-        apply_cancel_state(&mut record, CancelState::Uncertain);
-
-        assert_eq!(
-            record.cancel_report,
-            Some((CancelState::Confirmed, Some("probe".to_owned())))
-        );
     }
 }

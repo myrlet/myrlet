@@ -90,6 +90,7 @@ pub fn build_router(state: HubState) -> Router {
             "/v1/worker/tasks/:task_id/activity",
             post(reports::report_activity),
         )
+        .method_not_allowed_fallback(|| async { ApiError::method_not_allowed() })
         .fallback(ui::serve_ui)
         .with_state(state)
 }
@@ -153,11 +154,10 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<T, ApiError>>,
 {
-    let _fence = state.fence(worker_id).await;
-    if !state.is_current_connection(worker_id, presented_connection_id) {
-        return Err(myrlet_store::StoreError::StaleWrite.into());
-    }
-    mutate().await
+    state
+        .fenced(worker_id, presented_connection_id, mutate)
+        .await
+        .unwrap_or_else(|| Err(myrlet_store::StoreError::StaleWrite.into()))
 }
 
 /// Buffer and decode one bounded JSON body. Callers authenticate **before** calling this.

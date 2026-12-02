@@ -118,6 +118,8 @@ struct HubState {
     activity_attempts: Arc<AtomicUsize>,
     /// The digest the stub currently stores as the Task's Result.
     result_sha: Arc<std::sync::Mutex<Option<String>>>,
+    /// Answer a Result write with `200` and a body that is not a Result receipt.
+    malformed_result_reply: bool,
 }
 
 /// A running stub Hub with channels for observing and driving one Worker.
@@ -147,7 +149,11 @@ impl StubHub {
 
     /// Next frame the Worker sent.
     pub async fn next_frame(&mut self) -> Value {
-        tokio::time::timeout(Duration::from_secs(5), self.frames.recv())
+        self.next_frame_within(Duration::from_secs(5)).await
+    }
+
+    pub async fn next_frame_within(&mut self, timeout: Duration) -> Value {
+        tokio::time::timeout(timeout, self.frames.recv())
             .await
             .expect("worker sent no frame")
             .expect("frame channel closed")
@@ -211,6 +217,15 @@ impl StubHub {
         seen
     }
 
+    /// Drain pending Worker frames and report whether any was a `task.cancelled`.
+    pub fn saw_cancelled(&mut self) -> bool {
+        let mut seen = false;
+        while let Ok(frame) = self.frames.try_recv() {
+            seen |= frame["kind"] == "task.cancelled";
+        }
+        seen
+    }
+
     /// Drain pending reports and report whether any of them was an Activity upload.
     pub fn saw_activity(&mut self) -> bool {
         let mut seen = false;
@@ -267,6 +282,15 @@ pub async fn start_with_lost_claim_reply() -> StubHub {
 pub async fn start_with_refused_claim() -> StubHub {
     launch(Options {
         claim_refused: true,
+        ..Options::default()
+    })
+    .await
+}
+
+/// Start a stub Hub that answers a Result write with an undecodable success body.
+pub async fn start_with_malformed_result_reply() -> StubHub {
+    launch(Options {
+        malformed_result_reply: true,
         ..Options::default()
     })
     .await
@@ -365,6 +389,8 @@ struct Options {
     activity_fail_at: Option<(usize, StatusCode)>,
     /// A Result the stub already holds, so a replay is answered as a duplicate.
     initial_result: Option<String>,
+    /// Answer a Result write with `200` and a body that is not a Result receipt.
+    malformed_result_reply: bool,
 }
 
 async fn launch(options: Options) -> StubHub {
@@ -401,6 +427,7 @@ async fn launch(options: Options) -> StubHub {
                 .as_deref()
                 .map(myrlet_protocol::result_sha256),
         )),
+        malformed_result_reply: options.malformed_result_reply,
     };
     let router = Router::new()
         .route("/v1/workers/connect", get(ws_handler))
@@ -686,6 +713,9 @@ async fn result(
             }
         }
     }
+    if state.malformed_result_reply {
+        return (StatusCode::OK, Json(json!("not a Result receipt")));
+    }
     (
         StatusCode::OK,
         Json(serde_json::to_value(receipt).expect("result receipt json")),
@@ -929,4 +959,26 @@ pub fn claude_yaml(hub_url: &str, slots: u16, program: &str) -> String {
 /// The Task directory path for one Task inside a Home.
 pub fn task_dir(home: &myrlet_protocol::paths::MyrletHome, task_id: &str) -> std::path::PathBuf {
     home.worker_tasks_dir().join(task_id)
+}
+
+/// Allow more than the Worker's default 30 s `shutdownTimeoutMs` drain bound so a test fails
+/// on a drain that never returns rather than on ordinary process-group cleanup.
+const SHUTDOWN_BOUND: Duration = Duration::from_secs(35);
+
+/// Wait for the Worker runtime task to exit cleanly after `shutdown` is signalled.
+///
+/// Each failure mode is asserted separately so a shutdown regression cannot pass silently:
+/// the runtime must exit within the product's drain bound, the task must join, and `run()`
+/// must return `Ok`. Tests that own a live Harness therefore wait out the configured drain
+/// instead of detaching the runtime.
+pub async fn stop_worker(
+    worker: tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    shutdown: tokio::sync::watch::Sender<bool>,
+) {
+    shutdown.send(true).expect("signal shutdown");
+    let joined = tokio::time::timeout(SHUTDOWN_BOUND, worker)
+        .await
+        .expect("worker runtime exited within its shutdown bound")
+        .expect("worker runtime task joined");
+    joined.expect("worker runtime returned Ok");
 }

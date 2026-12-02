@@ -89,23 +89,21 @@ export function WorkersView(props: WorkersViewProps) {
     [workers, filter],
   );
 
-  /* Keep the detail canvas on a visible Worker: follow the workspace focus when
-     it names a row in this list, otherwise the first visible row. */
+  /* Keep the detail canvas on the selected Worker while it is still enrolled:
+     a credential rotation disconnects it, so an Online filter no longer lists
+     it, but the one-time new credential must stay on screen. Otherwise follow
+     the workspace focus when it names a visible row, then the first row. */
   useEffect(() => {
-    if (visible.length === 0) {
-      setSelectedId(null);
-      return;
-    }
     setSelectedId((current) => {
-      if (current !== null && visible.some((worker) => worker.workerId === current)) {
+      if (current !== null && workers.some((worker) => worker.workerId === current)) {
         return current;
       }
       if (focusWorkerId !== null && visible.some((worker) => worker.workerId === focusWorkerId)) {
         return focusWorkerId;
       }
-      return visible[0].workerId;
+      return visible[0]?.workerId ?? null;
     });
-  }, [visible, focusWorkerId]);
+  }, [workers, visible, focusWorkerId]);
 
   const counts = useMemo(() => workerCounts(workers), [workers]);
   const filterCounts = useMemo(() => workerFilterCounts(counts), [counts]);
@@ -121,8 +119,8 @@ export function WorkersView(props: WorkersViewProps) {
   const offlineSlots = useMemo(() => workerSlotsFree(offlineWorkers), [offlineWorkers]);
 
   const selected = useMemo(
-    () => visible.find((worker) => worker.workerId === selectedId) ?? null,
-    [visible, selectedId],
+    () => workers.find((worker) => worker.workerId === selectedId) ?? null,
+    [workers, selectedId],
   );
 
   /* Dispatched claims per Worker: occupied Slots and their detail rows. */
@@ -235,7 +233,7 @@ export function WorkersView(props: WorkersViewProps) {
             </>
           ) : null}
         </div>
-      ) : visible.length === 0 ? (
+      ) : visible.length === 0 && selected === null ? (
         <div className="pane-empty workers-empty">
           <span className="pane-empty-title">No matching Workers</span>
           <span>No Worker matches the current status filter.</span>

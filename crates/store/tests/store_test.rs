@@ -121,6 +121,35 @@ fn pair_request_for(enrollment_code: String, worker_id: &str) -> PairWorkerReque
     serde_json::from_value(body).unwrap()
 }
 
+/// Pair a second Worker so a test can exercise two distinct coordination callers.
+async fn enrolled_other(store: &HubStore) -> WorkerId {
+    let issued = store
+        .create_enrollment_code(Some(600), None, T0)
+        .await
+        .unwrap();
+    let request = pair_request_for(issued.enrollment_code, OTHER);
+    store
+        .redeem_pairing_code("hub_1".into(), request, T0)
+        .await
+        .unwrap();
+    other()
+}
+
+/// Promote a Worker to the `owner` tier Task coordination requires.
+async fn promote(store: &HubStore, worker_id: WorkerId) {
+    store
+        .update_worker_attributes(
+            worker_id,
+            myrlet_protocol::WorkerUpdateRequest {
+                permission_tier: Some(PermissionTier::Owner),
+                ..Default::default()
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+}
+
 async fn submit(store: &HubStore, key: &str, definition: TaskDefinition) -> TaskRecord {
     submit_as(store, key, definition, None).await
 }
@@ -287,12 +316,64 @@ async fn a_duplicate_cancellation_report_is_recorded_without_a_second_event() {
         event.is_none(),
         "a duplicate report emits no second state-change event"
     );
+
+    // The Snapshot summary carries the cancellation answer, so an uncertain
+    // cancellation stays visible without a second full Task read.
+    let snapshot = store
+        .list_snapshot(HashSet::new(), 10, T0 + 3)
+        .await
+        .unwrap();
+    let summary = snapshot
+        .tasks
+        .iter()
+        .find(|task| task.id == record.id)
+        .expect("the cancelled Task is in the Snapshot");
+    assert_eq!(
+        summary.cancel_state,
+        Some(myrlet_protocol::CancelState::Confirmed)
+    );
+}
+
+#[tokio::test]
+async fn a_cancellation_report_for_a_non_cancelled_task_is_not_recorded() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(
+        &store,
+        definition("cancel-unrequested"),
+        "cancel-unrequested",
+    )
+    .await;
+    let report = TaskCancelledPayload {
+        task_id: record.id.clone(),
+        state: myrlet_protocol::CancelState::Uncertain,
+        reason: None,
+    };
+
+    let (recorded, event) = store
+        .record_cancellation_report(worker(), report, T0 + 1)
+        .await
+        .unwrap();
+    assert!(
+        !recorded,
+        "an answer the Hub never requested is not recorded"
+    );
+    assert!(event.is_none(), "an ignored answer emits no event");
+    let task = store.get_task(record.id).await.unwrap();
+    assert_eq!(task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        task.cancel_state, None,
+        "the stored cancellation answer is untouched"
+    );
 }
 
 #[tokio::test]
 async fn idempotency_is_scoped_to_the_effective_caller() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
+    promote(&store, worker()).await;
+    let _ = enrolled_other(&store).await;
+    promote(&store, other()).await;
 
     // Same caller, same key, same request replays the original Task.
     let (first, _, replay) = store
@@ -331,6 +412,9 @@ async fn idempotency_is_scoped_to_the_effective_caller() {
 async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
+    promote(&store, worker()).await;
+    let _ = enrolled_other(&store).await;
+    promote(&store, other()).await;
     let task = submit(&store, "take-scope", definition("take-scope")).await;
 
     // Worker A takes ownership under a key; replaying it returns the same result.
@@ -559,6 +643,63 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
         Some(worker()),
         "one Task has exactly one claim"
     );
+}
+
+/// Slot busyness is Worker-local state, not a Hub precondition: the Hub checks only that
+/// `slotId` is in range, so a Worker may commit an independent Task on the same Slot while
+/// the previous Task on that Slot is still `dispatched`. Nothing reserves a Slot before a
+/// claim, and removing the occupancy check must not weaken the per-Task single claim.
+#[tokio::test]
+async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    // Report two Slots so `slot-2` is a valid range check for the later assertion below.
+    store
+        .record_inventory(worker(), inventory(&["shell"], 2), T0)
+        .await
+        .unwrap();
+
+    let first = submit(&store, "first", definition("first on slot-1")).await;
+    let second = submit(&store, "second", definition("second on slot-1")).await;
+
+    let (dispatched_first, first_event) = store
+        .claim_task(worker(), claim(&first.id), T0)
+        .await
+        .unwrap();
+    assert_eq!(dispatched_first.task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        dispatched_first.task.slot_id.as_ref().unwrap().as_str(),
+        SLOT
+    );
+    assert!(first_event.is_some());
+
+    // The first Task is still `dispatched` on `slot-1`; the Hub must not treat the Slot as
+    // occupied, because which Slots are busy is the Worker's local state.
+    let (dispatched_second, second_event) = store
+        .claim_task(worker(), claim(&second.id), T0)
+        .await
+        .expect("Slot occupancy is not a Hub precondition");
+    assert_eq!(dispatched_second.task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        dispatched_second.task.slot_id.as_ref().unwrap().as_str(),
+        SLOT
+    );
+    assert!(second_event.is_some());
+    assert_ne!(dispatched_first.task.id, dispatched_second.task.id);
+
+    // Each Task still has exactly one committed claim: a replay on the same Slot returns the
+    // committed Task without a new claim, and the same Task cannot be recovered through a
+    // different Slot.
+    let (replayed, replayed_event) = store
+        .claim_task(worker(), claim(&first.id), T0)
+        .await
+        .unwrap();
+    assert_eq!(replayed.task.id, first.id);
+    assert!(replayed_event.is_none(), "a replay commits nothing new");
+    let other_slot = store
+        .claim_task(worker(), claim_slot(&first.id, "slot-2"), T0)
+        .await;
+    assert!(matches!(other_slot, Err(StoreError::AlreadyClaimed)));
 }
 
 #[tokio::test]
@@ -1577,6 +1718,9 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
 async fn takeover_is_unconditional_and_emits_owner_changed() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
+    promote(&store, worker()).await;
+    let _ = enrolled_other(&store).await;
+    promote(&store, other()).await;
     let task = submit(&store, "take", definition("take")).await;
     let (record, event, _) = store
         .take_ownership("takeover".into(), task.id.clone(), Some(other()), T0)
@@ -1750,6 +1894,86 @@ async fn activity_pages_are_ordered_and_truncated() {
         .await
         .unwrap();
     assert_eq!(next.items[0].seq, 2);
+}
+
+#[tokio::test]
+async fn activity_rejects_out_of_range_sequence_and_usage_without_partial_writes() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("bounded"), "bounded").await;
+
+    // A valid item precedes an unrepresentable `seq`: the whole transaction rolls back, so no
+    // row and no `task.activity` event survive.
+    let out_of_range_seq = store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            activity(vec![prompt(0, "stored"), prompt(u64::MAX, "wraps")]),
+            T0,
+        )
+        .await;
+    assert!(matches!(out_of_range_seq, Err(StoreError::InvalidInput(_))));
+    let page = store
+        .task_activity(record.id.clone(), None, 100)
+        .await
+        .unwrap();
+    assert!(page.items.is_empty(), "the earlier item rolled back");
+    assert_eq!(
+        store
+            .get_task(record.id.clone())
+            .await
+            .unwrap()
+            .activity_count,
+        0
+    );
+    let events = store.list_events_after(0, 100, 10_000).await.unwrap();
+    assert!(
+        events.iter().all(|event| event.kind != "task.activity"),
+        "a rejected upload emits no event"
+    );
+
+    // The same holds when the item is valid but a usage counter in the run record is not.
+    let run = RunRecord {
+        executor_kind: myrlet_protocol::ExecutorKind::Claude,
+        model: None,
+        session_id: None,
+        started_at_ms: None,
+        ended_at_ms: None,
+        usage: Some(Usage {
+            input_tokens: Some(u64::MAX),
+            output_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            reasoning_tokens: None,
+        }),
+    };
+    let out_of_range_usage = store
+        .record_activity(
+            worker(),
+            record.id.clone(),
+            ActivityUploadRequest {
+                run: Some(run),
+                items: vec![prompt(1, "stored")],
+                harness_summary: None,
+            },
+            T0 + 1,
+        )
+        .await;
+    assert!(matches!(
+        out_of_range_usage,
+        Err(StoreError::InvalidInput(_))
+    ));
+    let page = store
+        .task_activity(record.id.clone(), None, 100)
+        .await
+        .unwrap();
+    assert!(
+        page.items.is_empty(),
+        "the earlier item rolled back with the usage"
+    );
+    assert_eq!(store.get_task(record.id).await.unwrap().activity_count, 0);
+    let events = store.list_events_after(0, 100, 10_000).await.unwrap();
+    assert!(events.iter().all(|event| event.kind != "task.activity"));
 }
 
 #[tokio::test]

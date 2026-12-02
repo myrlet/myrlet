@@ -25,7 +25,6 @@ pub(crate) const PAIRING_CODE_RETENTION_MS: i64 = 24 * 60 * 60 * 1_000;
 pub(crate) const IDEMPOTENCY_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 pub(crate) const SNAPSHOT_MAX_TASKS: usize = 500;
 pub(crate) const HEARTBEAT_INTERVAL_MS: u64 = 5_000;
-pub(crate) const LEASE_TTL_MS: u64 = 15_000;
 
 const ENV_ADMIN_TOKEN: &str = "MYRLET_ADMIN_TOKEN";
 

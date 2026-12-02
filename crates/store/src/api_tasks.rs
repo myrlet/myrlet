@@ -11,7 +11,7 @@ use myrlet_protocol::{
 };
 
 use crate::{
-    activity, bundle, capability, claim, commands, events, reads, scoped, tasks, BundleOutcome,
+    activity, bundle, capability, claim, commands, events, reads, scoped, BundleOutcome,
     CancellationOutcome, HubStore, StoreError, TaskMutation,
 };
 
@@ -382,12 +382,6 @@ impl HubStore {
                     limit,
                 )
             })
-            .await
-    }
-
-    pub async fn are_dependencies_satisfied(&self, task_id: TaskId) -> Result<bool, StoreError> {
-        self.db
-            .call(move |conn| tasks::are_dependencies_satisfied(conn, &task_id))
             .await
     }
 

@@ -4,10 +4,10 @@ use std::collections::HashSet;
 
 use myrlet_protocol::{
     CreateEnrollmentCodeResponse, FinishReceipt, FinishReportRequest, HubEventEnvelope,
-    PairWorkerRequest, PairWorkerResponse, ProgressReceipt, ProgressReportRequest, ResultReceipt,
-    ResultReportRequest, RotateWorkerCredentialResponse, SecurityTrustSettings, SnapshotWorker,
-    TaskCancelledPayload, TaskId, UpdateSecurityTrustRequest, WorkerDetailView, WorkerId,
-    WorkerInventory, WorkerResultView, WorkerUpdateRequest, WorkerUpdateResponse,
+    PairWorkerRequest, ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest,
+    SecurityTrustSettings, SnapshotWorker, TaskCancelledPayload, TaskId,
+    UpdateSecurityTrustRequest, WorkerCredentials, WorkerDetailView, WorkerId, WorkerInventory,
+    WorkerResultView, WorkerUpdateRequest, WorkerUpdateResponse,
 };
 
 use crate::{
@@ -132,7 +132,7 @@ impl HubStore {
         hub_id: String,
         request: PairWorkerRequest,
         now_ms: i64,
-    ) -> Result<(PairWorkerResponse, HubEventEnvelope), StoreError> {
+    ) -> Result<(WorkerCredentials, HubEventEnvelope), StoreError> {
         self.db
             .call(move |conn| enrollment::redeem_pairing_code(conn, &hub_id, &request, now_ms))
             .await
@@ -152,7 +152,7 @@ impl HubStore {
         hub_id: String,
         worker_id: WorkerId,
         now_ms: i64,
-    ) -> Result<(RotateWorkerCredentialResponse, HubEventEnvelope), StoreError> {
+    ) -> Result<(WorkerCredentials, HubEventEnvelope), StoreError> {
         self.db
             .call(move |conn| fleet::rotate_worker_credential(conn, &hub_id, &worker_id, now_ms))
             .await

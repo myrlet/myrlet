@@ -4,6 +4,9 @@
 //! There is no connection epoch and no resync frame: the Hub keeps one in-memory current
 //! connection per Worker and hands it an opaque `connectionId` in `hub.welcome`.
 
+/// Maximum silence before the Worker or Hub retries the WSS connection.
+pub const LEASE_TTL_MS: u64 = 15_000;
+
 use serde::{Deserialize, Serialize};
 
 use crate::id::{SlotId, TaskId, WorkerId};
