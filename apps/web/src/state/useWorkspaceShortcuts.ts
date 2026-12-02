@@ -3,22 +3,20 @@
  *
  * Mounted only while a Hub session exists, so these shortcuts are inert on the
  * Auth gate. Escape priority is explicit — palette, shortcuts sheet, Workers
- * drawer, status menu, status filter, then selection — and a nested surface
- * that already consumed the key wins through `defaultPrevented`. Editable
- * targets and modifier chords never trigger workspace shortcuts.
+ * drawer, status filter, then selection — and a nested surface that already
+ * consumed the key wins through `defaultPrevented`. Editable targets and
+ * modifier chords never trigger workspace shortcuts.
  */
 
 import { useEffect } from "react";
 
-import type { WorkspaceMode } from "../components/TopBar";
+import type { WorkspaceMode } from "../model/workspaceMode";
 
 export interface WorkspaceShortcutOptions {
   readonly mode: WorkspaceMode;
   readonly paletteOpen: boolean;
   readonly shortcutsOpen: boolean;
   readonly workersOpen: boolean;
-  readonly workersDocked: boolean;
-  readonly statusMenuOpen: boolean;
   readonly filterApplied: boolean;
   /** A selected Task or an open Inspector — both retract on Escape. */
   readonly selectionActive: boolean;
@@ -29,7 +27,6 @@ export interface WorkspaceShortcutOptions {
   readonly openShortcuts: () => void;
   readonly closeShortcuts: () => void;
   readonly closeWorkers: () => void;
-  readonly closeStatusMenu: () => void;
   readonly clearFilter: () => void;
   readonly clearWorkspace: () => void;
   readonly toggleInspector: () => void;
@@ -45,8 +42,6 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
     paletteOpen,
     shortcutsOpen,
     workersOpen,
-    workersDocked,
-    statusMenuOpen,
     filterApplied,
     selectionActive,
     hasSelectedTask,
@@ -55,7 +50,6 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
     openShortcuts,
     closeShortcuts,
     closeWorkers,
-    closeStatusMenu,
     clearFilter,
     clearWorkspace,
     toggleInspector,
@@ -96,11 +90,6 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
           closeWorkers();
           return;
         }
-        if (statusMenuOpen) {
-          event.preventDefault();
-          closeStatusMenu();
-          return;
-        }
         // Filter is workspace state, below every overlay but above the
         // Inspector/selection. Escape peels it first and leaves the Inspector.
         if (filterApplied) {
@@ -128,8 +117,7 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
       if (event.metaKey || event.ctrlKey || event.altKey) {
         return;
       }
-      const inWorkers = target instanceof Element && target.closest(".workers-drawer-panel");
-      if (paletteOpen || shortcutsOpen || (workersOpen && (!workersDocked || inWorkers)) || statusMenuOpen) {
+      if (paletteOpen || shortcutsOpen || workersOpen) {
         return;
       }
 
@@ -185,7 +173,6 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
     clearWorkspace,
     closePalette,
     closeShortcuts,
-    closeStatusMenu,
     closeWorkers,
     filterApplied,
     resetZoom,
@@ -198,10 +185,8 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
     paletteOpen,
     selectionActive,
     shortcutsOpen,
-    statusMenuOpen,
     toggleInspector,
     togglePalette,
     workersOpen,
-    workersDocked,
   ]);
 }

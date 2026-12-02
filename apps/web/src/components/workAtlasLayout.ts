@@ -1,24 +1,15 @@
 /**
- * Work Atlas — deterministic spatial layout and edge routing.
+ * Work Atlas — shared canvas geometry and edge routing.
  *
- * Pure functions: the same Task list always produces the same positions.
- * Tree blocks derive from `rootTaskId`; inside a block the tree spine runs left
- * to right by depth, and every subtree owns a contiguous band of leaf slots so
- * parents center on their children without overlap. Edges are limited to the
- * three relationships Hub records: parent, dependencies, and source.
+ * Pure functions: the same positions always produce the same edges and the
+ * same camera frame. Edges are limited to the three relationships Hub records:
+ * parent, dependencies, and source.
  */
 
 import type { SnapshotTaskSummary } from "../api/types";
-import { compareTasks, indexTasks } from "../model/taskIndex";
 
 export const NODE_WIDTH = 264;
 export const NODE_HEIGHT = 140;
-export const COL_GAP = 64;
-export const COL_STEP = NODE_WIDTH + COL_GAP;
-export const ROW_GAP = 26;
-export const ROW_STEP = NODE_HEIGHT + ROW_GAP;
-export const TREE_GAP_X = 96;
-export const TREE_GAP_Y = 76;
 
 export type AtlasEdgeKind = "parent" | "dependency" | "source";
 
@@ -55,159 +46,6 @@ export interface AtlasEdge {
   sourceY: number;
   targetX: number;
   targetY: number;
-}
-
-interface TreeBlockDraft {
-  rootId: string;
-  createdAtMs: number;
-  count: number;
-  width: number;
-  contentHeight: number;
-  /** Block-local node positions (content starts at y = 0). */
-  nodes: AtlasNode[];
-  blockX: number;
-  blockY: number;
-}
-
-const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
-/**
- * Lay out one tree block's local hierarchy. A leaf consumes one vertical slot; a parent
- * centers on the slots its children span. Tasks whose parent is missing become
- * detached sub-roots with a small gap, so no Task is ever dropped.
- */
-function layoutTreeBlock(
-  rootId: string,
-  members: readonly SnapshotTaskSummary[],
-): TreeBlockDraft {
-  const ordered = [...members].sort(compareTasks);
-  const { byId, childrenByParent } = indexTasks(ordered);
-  const root = byId.get(rootId) ?? ordered[0];
-
-  const nodes: AtlasNode[] = [];
-  const placed = new Set<string>();
-  let slotCursor = 0;
-  let maxDepth = 0;
-
-  const place = (task: SnapshotTaskSummary, depth: number): void => {
-    if (placed.has(task.id)) {
-      return;
-    }
-    placed.add(task.id);
-    maxDepth = Math.max(maxDepth, depth);
-    const kids = (childrenByParent.get(task.id) ?? []).filter((kid) => !placed.has(kid.id));
-    const startSlot = slotCursor;
-    if (kids.length === 0) {
-      nodes.push({ task, x: depth * COL_STEP, y: startSlot * ROW_STEP });
-      slotCursor += 1;
-      return;
-    }
-    for (const kid of kids) {
-      place(kid, depth + 1);
-    }
-    const centerSlot = (startSlot + slotCursor - 1) / 2;
-    nodes.push({ task, x: depth * COL_STEP, y: centerSlot * ROW_STEP });
-  };
-
-  place(root, 0);
-  for (const task of ordered) {
-    if (!placed.has(task.id)) {
-      slotCursor += 1;
-      place(task, 0);
-    }
-  }
-
-  return {
-    rootId, createdAtMs: root.createdAtMs, count: nodes.length,
-    width: maxDepth * COL_STEP + NODE_WIDTH,
-    contentHeight: Math.max(NODE_HEIGHT, (slotCursor - 1) * ROW_STEP + NODE_HEIGHT),
-    nodes, blockX: 0, blockY: 0,
-  };
-}
-
-/**
- * Multi-node trees stack in the left band by descending size; standalone
- * Top-level Tasks pack into a compact grid beside them so the canvas reads as a
- * curated atlas rather than one tall column.
- */
-export function buildAtlasLayout(tasks: readonly SnapshotTaskSummary[]): AtlasLayout {
-  const byRoot = new Map<string, SnapshotTaskSummary[]>();
-  for (const task of tasks) {
-    const members = byRoot.get(task.rootTaskId);
-    if (members) members.push(task);
-    else byRoot.set(task.rootTaskId, [task]);
-  }
-
-  const drafts = [...byRoot.entries()]
-    .map(([rootId, members]) => layoutTreeBlock(rootId, members))
-    .filter((draft) => draft.count > 0)
-    .sort(
-      (a, b) =>
-        b.count - a.count ||
-        a.createdAtMs - b.createdAtMs ||
-        compareText(a.rootId, b.rootId),
-    );
-
-  const multi = drafts.filter((draft) => draft.count > 1);
-  const singles = drafts.filter((draft) => draft.count === 1);
-
-  let leftHeight = 0;
-  let leftWidth = 0;
-  for (const draft of multi) {
-    draft.blockX = 0;
-    draft.blockY = leftHeight;
-    leftHeight += draft.contentHeight + TREE_GAP_Y;
-    leftWidth = Math.max(leftWidth, draft.width);
-  }
-  leftHeight = Math.max(0, leftHeight - TREE_GAP_Y);
-
-  const cellWidth = NODE_WIDTH + TREE_GAP_X;
-  const cellHeight = NODE_HEIGHT + TREE_GAP_Y;
-  const rightX = multi.length > 0 ? leftWidth + TREE_GAP_X : 0;
-  let columns = 0;
-  let rightWidth = 0;
-  let rightHeight = 0;
-  if (singles.length > 0) {
-    const rowsThatFit = Math.max(1, Math.floor((leftHeight + TREE_GAP_Y) / cellHeight));
-    columns =
-      multi.length === 0
-        ? Math.max(1, Math.ceil(Math.sqrt(singles.length)))
-        : Math.max(1, Math.ceil(singles.length / rowsThatFit));
-    columns = Math.min(columns, singles.length);
-    singles.forEach((draft, index) => {
-      draft.blockX = rightX + (index % columns) * cellWidth;
-      draft.blockY = Math.floor(index / columns) * cellHeight;
-    });
-    const rows = Math.ceil(singles.length / columns);
-    rightWidth = rightX + (columns - 1) * cellWidth + NODE_WIDTH;
-    rightHeight = (rows - 1) * cellHeight + NODE_HEIGHT;
-  }
-
-  const nodes: AtlasNode[] = [];
-  const anchors: AtlasTreeAnchor[] = [];
-  const positions = new Map<string, AtlasPosition>();
-  for (const draft of drafts) {
-    for (const node of draft.nodes) {
-      const x = draft.blockX + node.x;
-      const y = draft.blockY + node.y;
-      nodes.push({ task: node.task, x, y });
-      positions.set(node.task.id, { x, y });
-    }
-    const rootPosition = positions.get(draft.rootId);
-    anchors.push({
-      rootId: draft.rootId,
-      x: rootPosition?.x ?? draft.blockX,
-      y: rootPosition?.y ?? draft.blockY,
-    });
-  }
-
-  return {
-    nodes,
-    anchors,
-    positions,
-    width: Math.max(leftWidth, rightWidth),
-    height: Math.max(leftHeight, rightHeight),
-  };
 }
 
 const round = (value: number): number => Math.round(value * 100) / 100;
@@ -344,35 +182,6 @@ function routeEdge(source: AtlasPosition, target: AtlasPosition): RoutedEdge {
 }
 
 const EDGE_ORDER: Readonly<Record<AtlasEdgeKind, number>> = { source: 0, dependency: 1, parent: 2 };
-
-/**
- * Relationship count for a Task set, independent of where the Board puts the
- * cards. It is the same three Hub relations the canvas draws (parent, sibling
- * dependency, retry source), counted only when both endpoints are in the set,
- * so List and Board can share one honest number.
- */
-export function countTaskRelations(tasks: readonly SnapshotTaskSummary[]): number {
-  const ids = new Set(tasks.map((task) => task.id));
-  const seen = new Set<string>();
-  const add = (kind: AtlasEdgeKind, sourceId: string, targetId: string): void => {
-    if (sourceId === targetId || !ids.has(sourceId) || !ids.has(targetId)) {
-      return;
-    }
-    seen.add(`${kind}:${sourceId}->${targetId}`);
-  };
-  for (const task of tasks) {
-    if (task.parentTaskId !== null) {
-      add("parent", task.parentTaskId, task.id);
-    }
-    if (task.sourceTaskId !== null) {
-      add("source", task.sourceTaskId, task.id);
-    }
-    for (const dependencyId of new Set(task.dependencies)) {
-      add("dependency", dependencyId, task.id);
-    }
-  }
-  return seen.size;
-}
 
 /** Real relationship edges only: both endpoints visible and the relation recorded. */
 export function computeAtlasEdges(

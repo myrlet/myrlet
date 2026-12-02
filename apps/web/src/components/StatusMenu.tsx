@@ -48,16 +48,19 @@ export function StatusMenu({
     };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
+        // The open menu owns Escape: close only it, before the workspace
+        // shortcut handler can treat the same key as "clear the filter".
         event.preventDefault();
+        event.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
       }
     };
     document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [open]);
 

@@ -9,7 +9,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { TaskStatus } from "../api/types";
 import type { TaskFilterSelection } from "../model/taskFilters";
 import { buildTaskTreeRows } from "../model/taskTree";
 import type { TaskFilter } from "../model/taskTree";
@@ -19,7 +18,6 @@ export function useWorkspaceOutline(
   tasks: readonly TaskTreeSource[],
   scopeKey: string | null,
   selection?: TaskFilterSelection,
-  statusCounts?: Readonly<Record<TaskStatus, number>>,
 ) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
   const expandInitialized = useRef(false);
@@ -77,23 +75,6 @@ export function useWorkspaceOutline(
   const allExpanded =
     parentIds.size > 0 && Array.from(parentIds).every((taskId) => expanded.has(taskId));
 
-  const counts = useMemo<Record<TaskStatus, number>>(() => {
-    if (statusCounts !== undefined) {
-      return { ...statusCounts };
-    }
-    const next: Record<TaskStatus, number> = {
-      held: 0,
-      queued: 0,
-      dispatched: 0,
-      finished: 0,
-      cancelled: 0,
-    };
-    for (const task of tasks) {
-      next[task.status] = (next[task.status] ?? 0) + 1;
-    }
-    return next;
-  }, [statusCounts, tasks]);
-
   const toggleExpand = useCallback((taskId: string) => {
     setExpanded((current) => {
       const next = new Set(current);
@@ -117,7 +98,6 @@ export function useWorkspaceOutline(
   return {
     rows,
     allExpanded,
-    statusCounts: counts,
     toggleExpand,
     toggleExpandAll,
     hasTreeRows: parentIds.size > 0,

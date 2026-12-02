@@ -21,6 +21,7 @@ import type { useHub } from "../state/useHub";
 import { ALL_TASKS } from "../model/taskCategories";
 import { buildTaskContextIndex } from "../model/taskContext";
 import { useTaskCategories } from "../state/useTaskCategories";
+import { useCancelReasons } from "../state/useCancelReasons";
 import { useWorkspaceOutline } from "../state/useWorkspaceOutline";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { CommandPalette } from "./CommandPalette";
@@ -33,7 +34,7 @@ import { ShortcutsModal } from "./ShortcutsModal";
 import { TaskGraphView } from "./TaskGraphView";
 import type { AtlasBoardMeta, TaskGraphControls } from "./TaskGraphView";
 import { TaskTreeTable } from "./TaskTreeTable";
-import type { WorkspaceMode } from "./CanvasIslands";
+import type { WorkspaceMode } from "../model/workspaceMode";
 import { TaskReportPane } from "./TaskReportPane";
 import type { TaskReportView } from "./TaskReportPane";
 import { WorkersDrawer } from "./WorkersDrawer";
@@ -91,13 +92,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [reportView, setReportView] = useState<TaskReportView | null>(null);
-  const [cancelReasonById, setCancelReasonById] = useState<ReadonlyMap<string, string>>(
-    () => new Map(),
-  );
-  const loadedCancelReasonIdsRef = useRef(new Set<string>());
-  /* The Workers surface is an overlay at every width: it must never squeeze
-     the Board or List it is inspecting. */
-  const dockWorkers = false;
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const atlasRef = useRef<TaskGraphControls | null>(null);
@@ -156,7 +150,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     [focusWorkerId, sortedTasks],
   );
   const { rows, allExpanded, hasTreeRows, toggleExpand, toggleExpandAll } =
-    useWorkspaceOutline(focusFilteredTasks, currentCategory, selection, perspectiveCounts);
+    useWorkspaceOutline(focusFilteredTasks, currentCategory, selection);
 
   /* Switching scope clears the status narrowing: the new set is a fresh view,
      not the old category's filter applied to unfamiliar Tasks. */
@@ -212,14 +206,12 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         changeCategory(category);
       }
       if (focusWorkerId !== null) setFocusWorkerId(null);
-      if (dockWorkers) setWorkersOpen(false);
       revealTask(taskId);
       /* The canvas consumes this once and animates the camera to the card. */
       setFlyToTaskId(taskId);
     },
     [
       currentCategory,
-      dockWorkers,
       effectiveCategoryByTaskId,
       focusWorkerId,
       changeCategory,
@@ -506,13 +498,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const closeWorkers = useCallback(() => setWorkersOpen(false), []);
   const toggleWorkers = useCallback(() => setWorkersOpen((current) => !current), []);
   const toggleInspector = useCallback(() => {
-    if (dockWorkers && workersOpen) {
-      closeWorkers();
-      inspector.reveal();
-    } else {
-      inspector.toggle();
-    }
-  }, [closeWorkers, dockWorkers, inspector.reveal, inspector.toggle, workersOpen]);
+    inspector.toggle();
+  }, [inspector.toggle]);
   const resetZoom = useCallback(() => atlasRef.current?.resetZoom(), []);
   const fitBoard = useCallback(() => atlasRef.current?.fit(), []);
   const focusSelected = useCallback(() => atlasRef.current?.focusSelected(), []);
@@ -522,8 +509,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     paletteOpen,
     shortcutsOpen,
     workersOpen,
-    workersDocked: dockWorkers,
-    statusMenuOpen: false,
     filterApplied: statuses.size > 0 || query.trim() !== "",
     selectionActive: hub.selectedTaskId !== null || inspector.open,
     hasSelectedTask: hub.selectedTaskId !== null,
@@ -532,7 +517,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     openShortcuts,
     closeShortcuts,
     closeWorkers,
-    closeStatusMenu: () => undefined,
     clearFilter,
     clearWorkspace: clearSelection,
     toggleInspector,
@@ -572,46 +556,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     () => new Map(workers.map((worker) => [worker.workerId, isWorkerOnline(worker)] as const)),
     [workers],
   );
-  const ambiguousCancelledIds = useMemo(() => {
-    const titleCounts = new Map<string, number>();
-    for (const task of tasks) {
-      titleCounts.set(task.title, (titleCounts.get(task.title) ?? 0) + 1);
-    }
-    return tasks
-      .filter(
-        (task) =>
-          task.status === "cancelled" &&
-          ((titleCounts.get(task.title) ?? 0) > 1 || task.sourceTaskId !== null),
-      )
-      .map((task) => task.id);
-  }, [tasks]);
-  useEffect(() => {
-    const client = hub.clientRef.current;
-    if (client === null) return;
-    const ids = ambiguousCancelledIds.filter(
-      (taskId) => !loadedCancelReasonIdsRef.current.has(taskId),
-    );
-    if (ids.length === 0) return;
-    let current = true;
-    for (const taskId of ids) {
-      void client
-        .getTask(taskId)
-        .then((response) => {
-          loadedCancelReasonIdsRef.current.add(taskId);
-          const reason = response.task?.cancelReason;
-          if (!current || reason == null || reason === "") return;
-          setCancelReasonById((previous) => {
-            const next = new Map(previous);
-            next.set(taskId, reason);
-            return next;
-          });
-        })
-        .catch(() => undefined);
-    }
-    return () => {
-      current = false;
-    };
-  }, [ambiguousCancelledIds, hub.clientRef, hub.connection]);
+  const cancelReasonById = useCancelReasons(tasks, hub.clientRef, hub.connection);
   const taskContextById = useMemo(
     () => buildTaskContextIndex(tasks, cancelReasonById),
     [cancelReasonById, tasks],
@@ -639,7 +584,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   const workersPanel = workersOpen ? (
     <WorkersDrawer
-      docked={dockWorkers}
       canManage={hub.settings !== null}
       returnFocusRef={workersTriggerRef}
       baseUrl={baseUrl}
@@ -683,13 +627,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             connection={hub.connection}
             eventCursor={hub.eventCursor}
             onRefresh={refresh}
-            globalOnly
-            mode={mode}
-            onSelectMode={setMode}
-            categories={categories}
-            currentCategory={currentCategory}
-            allTasksCount={allTasksCount}
-            onSelectCategory={changeCategory}
           />
           <nav className="workspace-primary-nav" aria-label="Primary workspace">
             <button
@@ -716,9 +653,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           </button>
           <span className="header-spacer" />
           <RightIsland
-            workers={workers}
-            workersOpen={workersOpen}
-            onOpenWorkers={toggleWorkers}
             theme={theme}
             onChangeTheme={onChangeTheme}
             onDisconnect={hub.disconnect}
@@ -728,7 +662,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             settingsBusy={settingsBusy}
             settingsError={settingsError}
             onChangeSecurityTrust={changeSecurityTrust}
-            showFleet={false}
           />
         </div>
 
@@ -839,7 +772,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               workers={workers}
               selectedTaskId={hub.selectedTaskId}
               selectedDetail={hub.selectedTask}
-              inspectorOpen={inspector.open && !(dockWorkers && workersOpen)}
+              inspectorOpen={inspector.open}
               activeStatusLabel={activeStatusLabel}
               scopeKey={`${currentCategory ?? "none"}::${perspective}::${boardFilterMode}::${
                 activeStatusLabel ?? "all"
@@ -863,15 +796,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               <TaskTreeTable
               rows={rows}
               workers={workers}
-              categories={categories}
-              currentCategory={currentCategory}
-              totalTaskCount={allTasksCount}
-              onSelectCategory={changeCategory}
               tasksTruncated={tasksTruncated}
               selectedTaskId={hub.selectedTaskId}
               allExpanded={allExpanded}
               hasTreeRows={hasTreeRows}
-              inspectorOpen={inspector.open && !(dockWorkers && workersOpen)}
+              inspectorOpen={inspector.open}
               activeStatusLabel={activeStatusLabel}
               filterActive={filterActive}
               sort={sort}

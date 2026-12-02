@@ -62,13 +62,22 @@ interface UseTaskActivityOptions {
 /** One Activity range plus the cursor needed to fetch the next page. */
 interface LoadedActivity {
   readonly taskId: string;
+  /** The session client that produced the range; a new session never inherits it. */
+  readonly client: HubClient;
   readonly items: ActivityItem[];
   readonly nextAfter: number | null;
   readonly hasMore: boolean;
 }
 
-/** Session-scoped Activity cache; survives Inspector subtree remounts. */
+/**
+ * Session-scoped Activity cache; survives Inspector subtree remounts. Entries
+ * are tagged with their session client so signing in to another Hub can never
+ * show the previous session's timeline for a reused Task ID.
+ */
 const activityCache = new Map<string, LoadedActivity>();
+
+/** Cap the cache so a long session cannot hold every Task ever inspected. */
+const ACTIVITY_CACHE_LIMIT = 64;
 
 type LoadMode = "first" | "more" | "refresh";
 
@@ -108,6 +117,7 @@ async function readLoadedRange(
     const page = await client.getTaskActivity(taskId, null, PAGE_SIZE);
     return {
       taskId,
+      client,
       items: page.items,
       nextAfter: page.nextSeq ?? null,
       hasMore: page.truncated,
@@ -158,7 +168,7 @@ async function readLoadedRange(
   }
 
   const merged = Array.from(items.values()).sort((left, right) => left.seq - right.seq);
-  return { taskId, items: merged, nextAfter, hasMore };
+  return { taskId, client, items: merged, nextAfter, hasMore };
 }
 
 export function useTaskActivity({
@@ -190,9 +200,25 @@ export function useTaskActivity({
     loadedRef.current = next;
     if (next !== null) {
       activityCache.set(next.taskId, next);
+      if (activityCache.size > ACTIVITY_CACHE_LIMIT) {
+        const oldest = activityCache.keys().next().value;
+        if (oldest !== undefined && oldest !== next.taskId) {
+          activityCache.delete(oldest);
+        }
+      }
     }
     setLoaded(next);
   }, []);
+
+  /** A cached range, but only when the live session client produced it. */
+  const cachedFor = useCallback(
+    (id: string | null): LoadedActivity | null => {
+      if (id === null) return null;
+      const entry = activityCache.get(id) ?? null;
+      return entry !== null && entry.client === clientRef.current ? entry : null;
+    },
+    [clientRef],
+  );
 
   const load = useCallback(
     async (mode: LoadMode): Promise<void> => {
@@ -203,7 +229,8 @@ export function useTaskActivity({
         return;
       }
       const previous = loadedRef.current;
-      if (mode === "more" && (previous === null || previous.nextAfter === null)) {
+      const usablePrevious = previous !== null && previous.client === client ? previous : null;
+      if (mode === "more" && (usablePrevious === null || usablePrevious.nextAfter === null)) {
         return;
       }
 
@@ -226,24 +253,26 @@ export function useTaskActivity({
 
       try {
         let next: LoadedActivity;
-        if (mode === "more" && previous !== null) {
+        if (mode === "more" && usablePrevious !== null) {
           const page = await client.getTaskActivity(
             requestTaskId,
-            previous.nextAfter,
+            usablePrevious.nextAfter,
             PAGE_SIZE,
           );
           next = {
             taskId: requestTaskId,
-            items: mergeItems(previous.items, page.items),
+            client,
+            items: mergeItems(usablePrevious.items, page.items),
             nextAfter: page.nextSeq ?? null,
             hasMore: page.truncated,
           };
         } else if (mode === "refresh") {
-          next = await readLoadedRange(client, requestTaskId, previous);
+          next = await readLoadedRange(client, requestTaskId, usablePrevious);
         } else {
           const page = await client.getTaskActivity(requestTaskId, null, PAGE_SIZE);
           next = {
             taskId: requestTaskId,
+            client,
             items: page.items,
             nextAfter: page.nextSeq ?? null,
             hasMore: page.truncated,
@@ -290,11 +319,11 @@ export function useTaskActivity({
     resetForRef.current = taskId;
     tokenRef.current += 1;
     failedModeRef.current = null;
-    commit(taskId === null ? null : activityCache.get(taskId) ?? null);
+    commit(taskId === null ? null : cachedFor(taskId));
     setLoading(false);
     setLoadingMore(false);
     setError(null);
-  }, [commit, taskId]);
+  }, [cachedFor, commit, taskId]);
 
   const loadMore = useCallback(() => load("more"), [load]);
   const retry = useCallback(
@@ -303,11 +332,9 @@ export function useTaskActivity({
   );
 
   const current =
-    loaded !== null && loaded.taskId === taskId
+    loaded !== null && loaded.taskId === taskId && loaded.client === clientRef.current
       ? loaded
-      : taskId === null
-        ? null
-        : activityCache.get(taskId) ?? null;
+      : cachedFor(taskId);
 
   /*
    * The first page has been asked for but has neither arrived nor failed yet.
@@ -357,11 +384,11 @@ export function useActivityAutoRead(
     count: -1,
     revision: 0,
   });
-  const { retry } = state;
+  const { retry, items, loading, loadingMore } = state;
   const { taskId, activityCount, active, hint } = options;
 
   useEffect(() => {
-    if (!active || taskId === null || state.loading || state.loadingMore) {
+    if (!active || taskId === null || loading || loadingMore) {
       return;
     }
     const relevantRevision =
@@ -373,7 +400,7 @@ export function useActivityAutoRead(
     const countChanged = seen.count !== activityCount;
     const revisionChanged =
       relevantRevision !== null && seen.revision !== relevantRevision;
-    if (taskChanged && state.items.length > 0 && !countChanged && !revisionChanged) {
+    if (taskChanged && items.length > 0 && !countChanged && !revisionChanged) {
       seenRef.current = { taskId, count: activityCount, revision: seen.revision };
       return;
     }
@@ -390,10 +417,10 @@ export function useActivityAutoRead(
     active,
     activityCount,
     hint,
+    items.length,
+    loading,
+    loadingMore,
     retry,
-    state,
-    state.loading,
-    state.loadingMore,
     taskId,
   ]);
 }

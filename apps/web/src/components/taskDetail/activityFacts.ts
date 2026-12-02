@@ -76,14 +76,6 @@ function stringValue(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-export function shortenPath(path: string, limit = 72): string {
-  if (path.length <= limit) return path;
-  const slash = path.lastIndexOf("/");
-  const file = slash >= 0 ? path.slice(slash + 1) : path;
-  const prefixLength = Math.max(12, Math.floor((limit - file.length - 3) / 2));
-  return `${path.slice(0, prefixLength)}…${path.slice(-Math.max(file.length, limit - prefixLength - 1))}`;
-}
-
 export function targetSummary(path: string | null): string | null {
   if (path === null) return null;
   const slash = path.lastIndexOf("/");

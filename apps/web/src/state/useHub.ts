@@ -100,7 +100,6 @@ export function useHub() {
 
   const [snapshot, setSnapshot] = useState<GlobalSnapshot | null>(null);
   const [eventCursor, setEventCursor] = useState(0);
-  const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
   const [settings, setSettings] = useState<SecurityTrustSettings | null>(null);
   /** Bumped whenever Worker view data must be dropped with the session. */
   const [viewGeneration, setViewGeneration] = useState(0);
@@ -131,7 +130,6 @@ export function useHub() {
     activityRevisionRef.current = 0;
     setSnapshot(null);
     setEventCursor(0);
-    setLastSyncedAtMs(null);
     setSettings(null);
     setCapabilityRevision(0);
     setActivityHint(null);
@@ -193,7 +191,6 @@ export function useHub() {
     cursorRef.current = next.eventCursor;
     setSnapshot(next);
     setEventCursor(next.eventCursor);
-    setLastSyncedAtMs(Date.now());
   }, []);
 
   /**
@@ -364,10 +361,6 @@ export function useHub() {
     [failSession, handleEvent, noteActivityReconnect, refreshSelected, reloadSnapshot],
   );
 
-  const clearError = useCallback(() => {
-    setError(null);
-  }, []);
-
   const disconnect = useCallback(() => {
     clientRef.current = null;
     streamRef.current?.abort();
@@ -524,7 +517,6 @@ export function useHub() {
     baseUrl,
     session,
     error,
-    clearError,
     connect,
     disconnect,
 
@@ -535,7 +527,6 @@ export function useHub() {
     tasks,
     workers,
     eventCursor,
-    lastSyncedAtMs,
     refresh: refreshAll,
 
     /** Latest Activity invalidation hint; `null` until the first one arrives. */

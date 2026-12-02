@@ -14,7 +14,7 @@ import { TASK_STATUS_META } from "../format";
 import { taskTitle } from "../model/taskTree";
 import type { Theme } from "../state/useAppearance";
 import { useModalFocus } from "../state/useModalFocus";
-import type { WorkspaceMode } from "./TopBar";
+import type { WorkspaceMode } from "../model/workspaceMode";
 
 /* --------------------------------------------------------------------- */
 /* Command Palette                                                        */

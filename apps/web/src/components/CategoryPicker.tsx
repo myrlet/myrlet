@@ -29,13 +29,6 @@ interface CategoryOption {
   readonly taskCount: number;
 }
 
-export interface CategoryScopeSummary {
-  /** Tasks in the current scope (all of them when `All Tasks` is chosen). */
-  readonly taskCount: number;
-  /** Every loaded Task, the denominator for the `All Tasks` row. */
-  readonly totalTaskCount: number;
-}
-
 const MENU_GAP = 6;
 const VIEWPORT_PAD = 8;
 const OPTION_HEIGHT = 32;
