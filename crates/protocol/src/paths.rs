@@ -160,7 +160,8 @@ pub fn verify_private_file(path: &Path) -> Result<(), PathError> {
 }
 
 /// Atomically write `bytes` to a `0600` file in a private parent: `verify_private_file`
-/// vets the destination (symlink/mode) first, then a synced `0600` sibling is renamed in.
+/// vets the destination (symlink/mode) first, then a synced `0600` sibling is renamed in
+/// and the parent directory entry is synced, so the write survives a crash or power loss.
 pub fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PathError> {
     let parent = path.parent().ok_or(PathError::NotDirectory)?;
     ensure_private_dir(parent)?;
@@ -177,6 +178,7 @@ pub fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PathEr
         let _ = fs::remove_file(&temp_path);
         return Err(io_error(path, source));
     }
+    sync_dir_entries(parent)?;
     Ok(())
 }
 
@@ -275,7 +277,8 @@ fn verify_owner_only(path: &Path, metadata: &Metadata) -> Result<(), PathError> 
     Ok(())
 }
 
-/// Create a `0700` dir (never recursive: parents are verified separately).
+/// Create a `0700` dir (never recursive: parents are verified separately) and sync the
+/// parent directory entry so the new directory survives a crash or power loss.
 fn create_private_dir(path: &Path) -> Result<(), PathError> {
     #[cfg(unix)]
     let created = {
@@ -284,7 +287,38 @@ fn create_private_dir(path: &Path) -> Result<(), PathError> {
     };
     #[cfg(not(unix))]
     let created = fs::DirBuilder::new().create(path);
-    created.map_err(|source| io_error(path, source))
+    created.map_err(|source| io_error(path, source))?;
+    // A filesystem root has no parent and can never be created, so this only runs for a
+    // real child; an empty parent (bare relative name) resolves to the current directory.
+    if let Some(parent) = path.parent() {
+        sync_dir_entries(parent)?;
+    }
+    Ok(())
+}
+
+/// Flush a directory's own entries (a new child or a rename) to stable storage.
+///
+/// Syncing a file persists its contents but not its name in the parent directory, so a
+/// `rename` is only durable after the parent is synced too. Linux accepts `fsync` on a
+/// directory descriptor, and Darwin accepts it on local APFS/HFS+ (the contract requires
+/// `MYRLET_HOME` to be on a local filesystem). An unsupported filesystem therefore fails
+/// closed instead of silently reporting a durable write.
+fn sync_dir_entries(dir: &Path) -> Result<(), PathError> {
+    #[cfg(unix)]
+    {
+        let dir = if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        };
+        let handle = fs::File::open(dir).map_err(|source| io_error(dir, source))?;
+        handle.sync_all().map_err(|source| io_error(dir, source))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir; // no portable directory fsync; see the Unix-only V1 contract
+        Ok(())
+    }
 }
 
 /// Create a unique hidden sibling temp file with `0600`: `create_new` never adopts a
@@ -320,4 +354,47 @@ fn create_temp_sibling(path: &Path) -> Result<(PathBuf, fs::File), PathError> {
 fn is_inside_git_repo(path: &Path) -> bool {
     path.ancestors()
         .any(|dir| fs::symlink_metadata(dir.join(".git")).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn sync_dir_entries_handles_local_directories_and_relative_parents() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        sync_dir_entries(dir.path()).expect("an existing local directory syncs");
+        let missing = dir.path().join("missing");
+        assert!(matches!(
+            sync_dir_entries(&missing),
+            Err(PathError::Io { .. })
+        ));
+        // `Path::parent` of a bare relative name is empty; it means the current directory.
+        sync_dir_entries(Path::new("")).expect("an empty directory path means `.`");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn creating_and_atomically_filling_a_task_directory_persists_the_file() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let worker = root.path().join("worker");
+        let tasks = worker.join("tasks");
+        create_private_dir(&worker).expect("worker dir");
+        create_private_dir(&tasks).expect("tasks dir");
+        let task = tasks.join("task_01-sync");
+        let record = task.join("task.json");
+
+        // The leaf Task directory is created by the write path itself, as on a claim.
+        write_private_file_atomic(&record, b"{}").expect("atomic write creates the task dir");
+        assert_eq!(fs::read(&record).expect("read back"), b"{}");
+        assert_eq!(
+            fs::read_dir(&task)
+                .expect("read_dir")
+                .map(|entry| entry.expect("entry").file_name())
+                .collect::<Vec<_>>(),
+            vec![std::ffi::OsString::from("task.json")],
+            "no temp sibling remains after the synced rename"
+        );
+    }
 }
