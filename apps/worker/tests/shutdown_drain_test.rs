@@ -287,7 +287,6 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let probe = runtime.clone();
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -303,7 +302,7 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
         "a restart must not replay an unsolicited cancellation"
     );
     assert_eq!(
-        probe.occupied_slots(),
+        support::occupied_slots(&home),
         vec![myrlet_protocol::SlotId::new("slot-1")],
         "an unprovable-later Slot stays occupied until the Hub asks"
     );

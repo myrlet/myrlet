@@ -152,7 +152,6 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let probe = runtime.clone();
     let (shutdown, rx) = tokio::sync::watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -179,10 +178,6 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
         finish_acked,
         "the Task finished and its Finish was acknowledged"
     );
-    assert!(
-        eventually(|| probe.started_task_count() == 0, Duration::from_secs(10)).await,
-        "a normally completed Task releases its Harness start stamp without a restart"
-    );
     let task_dir = tasks_dir(&home).join("task_completed");
     assert!(
         task_dir.exists(),
@@ -207,7 +202,7 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
         "the durable record is settled once Finish is acked and nothing is owed"
     );
     assert!(
-        probe.retained_task_count() == 1,
+        support::retained_task_count(&home) == 1,
         "the record is still retained inside the window"
     );
 

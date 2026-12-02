@@ -150,12 +150,15 @@ pub fn encode<T: Serialize>(envelope: &WorkerWireEnvelope<T>) -> Result<Message,
     Ok(Message::Text(text))
 }
 
-/// Decode one inbound frame; control frames and pings yield `None`.
+/// Decode one inbound frame; control frames and non-JSON message forms yield `None`.
+///
+/// V1 carries every frame as a JSON document in a **text** message; binary is not a frame
+/// form in the contract. Ignoring binary here matches the Hub, which also ignores non-text
+/// messages instead of treating them as envelopes.
 pub fn decode(message: Message) -> Result<Option<WorkerWireEnvelope<Value>>, WssError> {
     let text = match message {
         Message::Text(text) => text,
-        Message::Binary(bytes) => String::from_utf8(bytes)
-            .map_err(|_| WssError::Frame("binary frame is not UTF-8 JSON".to_owned()))?,
+        Message::Binary(_) => return Ok(None),
         _ => return Ok(None),
     };
     if text.len() > MAX_WS_FRAME_BYTES {
@@ -229,4 +232,58 @@ pub enum WssError {
     Decode(#[source] serde_json::Error),
     #[error("frame could not be encoded")]
     Encode(#[source] serde_json::Error),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myrlet_protocol::WorkerWireKind;
+    use serde_json::json;
+
+    fn envelope_text() -> String {
+        serde_json::to_string(&json!({
+            "v": WORKER_PROTOCOL_VERSION,
+            "kind": "hub.welcome",
+            "messageId": "msg_test",
+            "workerId": "wkr_000000000000",
+            "sentAtMs": 1,
+            "payload": {
+                "hubId": "hub_test",
+                "workerId": "wkr_000000000000",
+                "connectionId": "conn_test",
+                "heartbeatIntervalMs": 5_000,
+                "leaseTtlMs": 20_000,
+            },
+        }))
+        .expect("test envelope json")
+    }
+
+    #[test]
+    fn text_messages_carry_the_v1_envelope() {
+        let decoded = decode(Message::Text(envelope_text()))
+            .expect("a text frame is valid")
+            .expect("a text frame is an envelope");
+        assert_eq!(decoded.kind, WorkerWireKind::HubWelcome);
+    }
+
+    #[test]
+    fn binary_messages_are_not_a_v1_frame_form() {
+        // A binary body is not a contract frame, even when its bytes happen to be valid JSON.
+        assert!(decode(Message::Binary(envelope_text().into_bytes()))
+            .expect("binary is ignored, not rejected")
+            .is_none());
+        assert!(decode(Message::Binary(vec![0xff, 0xfe]))
+            .expect("invalid binary bytes are ignored")
+            .is_none());
+    }
+
+    #[test]
+    fn control_messages_are_not_envelopes() {
+        assert!(decode(Message::Ping(Vec::new().into()))
+            .expect("ping is not an error")
+            .is_none());
+        assert!(decode(Message::Close(None))
+            .expect("close is not an error")
+            .is_none());
+    }
 }

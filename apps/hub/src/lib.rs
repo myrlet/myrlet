@@ -71,16 +71,41 @@ async fn wait_for_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
-        match signal(SignalKind::terminate()) {
-            Ok(mut terminate) => {
-                tokio::select! {
-                    _ = terminate.recv() => {}
-                    _ = tokio::signal::ctrl_c() => {}
-                }
+        let mut terminate = match signal(SignalKind::terminate()) {
+            Ok(terminate) => terminate,
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    "shutdown signal registration failed; the Hub keeps running"
+                );
+                std::future::pending::<()>().await;
                 return;
             }
-            Err(error) => tracing::warn!(%error, "SIGTERM listener unavailable"),
+        };
+        let ctrl_c = tokio::signal::ctrl_c();
+        tokio::pin!(ctrl_c);
+        tokio::select! {
+            _ = terminate.recv() => {}
+            result = &mut ctrl_c => {
+                if let Err(error) = result {
+                    tracing::error!(
+                        %error,
+                        "shutdown signal registration failed; the Hub keeps running"
+                    );
+                    std::future::pending::<()>().await;
+                }
+            }
+        }
+        return;
+    }
+    #[cfg(not(unix))]
+    {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!(
+                %error,
+                "shutdown signal registration failed; the Hub keeps running"
+            );
+            std::future::pending::<()>().await;
         }
     }
-    let _ = tokio::signal::ctrl_c().await;
 }

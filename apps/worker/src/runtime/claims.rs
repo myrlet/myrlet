@@ -151,6 +151,11 @@ impl RuntimeCore {
                 pending = %pending_request.task_id,
                 "committed claim reply does not match the pending Task"
             );
+            // The reply cannot be admitted, but it may have committed the original claim.
+            // Treat the mismatch like any other ambiguous admission failure so the pending
+            // claim is not stranded in `Attempting` and later wakeups are not ignored.
+            self.session.mark_outcome_unknown();
+            self.retry_committed_admission();
             return;
         }
         let Some(slot_id) = task.slot_id.clone() else {

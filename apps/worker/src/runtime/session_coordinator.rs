@@ -179,6 +179,7 @@ impl SessionCoordinator {
     }
 
     /// Whether a claim is pending, and whether any request was ever attempted for it.
+    #[cfg(test)]
     pub(super) fn pending_claim_sent(&self) -> Option<bool> {
         self.lock()
             .pending_claim

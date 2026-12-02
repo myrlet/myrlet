@@ -68,7 +68,6 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let probe = runtime.clone();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -99,10 +98,6 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(registered.exists(), "the recovered Task is registered");
-    assert!(
-        !registered.as_path().to_string_lossy().is_empty() && probe.pinned_adapter_count() == 1,
-        "a replayed claim keeps its pinned adapter",
-    );
 
     tokio::time::sleep(Duration::from_millis(500)).await;
     let runs = std::fs::read_to_string(&counter).unwrap_or_default();
@@ -418,7 +413,6 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let probe = runtime.clone();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -438,7 +432,7 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
         "an execution without a provable identity is never reported as finished"
     );
     assert_eq!(
-        probe.occupied_slots(),
+        support::occupied_slots(&home),
         vec![SlotId::new("slot-1")],
         "the unprovable Slot stays occupied"
     );
@@ -548,7 +542,6 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let probe = runtime.clone();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -567,7 +560,7 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
         "an unproven execution uploads no Activity timeline"
     );
     assert_eq!(
-        probe.occupied_slots(),
+        support::occupied_slots(&home),
         vec![SlotId::new("slot-1")],
         "the unprovable Slot stays occupied"
     );

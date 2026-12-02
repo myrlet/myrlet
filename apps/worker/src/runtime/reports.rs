@@ -12,6 +12,7 @@ use myrlet_protocol::TaskId;
 use myrlet_worker::process_group::Probe;
 use myrlet_worker::LocalTaskRecord;
 use tokio::task::JoinHandle;
+use tokio::time::Interval;
 
 use super::blocking;
 use super::progress::ProgressOutcome;
@@ -41,7 +42,14 @@ impl RuntimeCore {
     }
 
     /// Re-send unacknowledged cancel reports and reconcile every retained Task.
-    pub(super) async fn flush_pending(&self, sink: &mut HubSink) -> Result<(), RuntimeError> {
+    ///
+    /// Each per-Task reconcile is driven through the shared heartbeat helper, so a large
+    /// reconnect backlog or one slow upload no longer lets the Hub lease expire mid-flush.
+    pub(super) async fn flush_pending(
+        &self,
+        sink: &mut HubSink,
+        ticker: &mut Interval,
+    ) -> Result<(), RuntimeError> {
         if self.session.connection_id().is_none() {
             return Ok(());
         }
@@ -52,7 +60,8 @@ impl RuntimeCore {
                         .await?;
                 }
             }
-            self.reconcile(&record.task_id).await;
+            self.heartbeat_while(ticker, sink, self.reconcile(&record.task_id))
+                .await?;
         }
         Ok(())
     }
