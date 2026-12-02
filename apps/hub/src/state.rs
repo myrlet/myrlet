@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use myrlet_protocol::WorkerId;
 use myrlet_store::HubStore;
-use tokio::sync::{broadcast, mpsc, watch, Mutex as AsyncMutex, Semaphore};
+use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Semaphore};
 
 use myrlet_protocol::HubEventEnvelope;
 
@@ -13,8 +13,6 @@ use crate::auth::AdminVerifier;
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS};
 use crate::wakeup::{WakeupRotation, WakeupScanCursor};
 
-/// Capacity of the in-process Hub event broadcast channel.
-const EVENTS_CHANNEL_CAPACITY: usize = 1024;
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
 
@@ -41,7 +39,9 @@ pub struct HubState {
     pub hub_id: String,
     pub store: Arc<HubStore>,
     pub admin: AdminVerifier,
-    pub events_tx: broadcast::Sender<HubEventEnvelope>,
+    /// Coalesced wakeup carrying the newest committed event sequence. Subscribers re-read
+    /// the durable event log; notification order is never a delivery guarantee.
+    pub events_tx: watch::Sender<u64>,
     pub connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
     /// One fence per Worker, created on first use and retained for the process lifetime so
     /// a frame and a concurrent `register_connection` always contend on the same lock.
@@ -59,7 +59,7 @@ pub struct HubState {
 impl HubState {
     /// Build the shared state, including the constant-time Admin verifier.
     pub fn new(config: HubConfig, store: Arc<HubStore>, hub_id: String) -> Self {
-        let (events_tx, _) = broadcast::channel(EVENTS_CHANNEL_CAPACITY);
+        let (events_tx, _) = watch::channel(0u64);
         Self {
             hub_id,
             store,
@@ -75,19 +75,23 @@ impl HubState {
         }
     }
 
-    /// Fan one committed event out to live subscribers; no receivers is not an error.
+    /// Signal live subscribers that the event log advanced to `event.seq`.
+    ///
+    /// The notification carries no order: subscribers re-read committed rows from their own
+    /// cursor, so concurrent handlers publishing out of commit order cannot hide a row.
     pub fn publish_event(&self, event: Option<HubEventEnvelope>) {
         if let Some(event) = event {
-            let _ = self.events_tx.send(event);
+            self.events_tx.send_replace(event.seq);
         }
     }
 
-    /// Fan every event a committed transaction wrote out **after** it committed, in durable
-    /// sequence order. A live subscriber therefore observes exactly the committed event set
-    /// that replay from the same cursor returns.
+    /// Signal live subscribers once for a transaction's committed events.
+    ///
+    /// Only the newest sequence is announced; the durable log is the source of truth, so a
+    /// coalesced or reordered wakeup still reveals every committed row after the cursor.
     pub fn publish_events(&self, events: impl IntoIterator<Item = HubEventEnvelope>) {
-        for event in events {
-            let _ = self.events_tx.send(event);
+        if let Some(seq) = events.into_iter().map(|event| event.seq).max() {
+            self.events_tx.send_replace(seq);
         }
     }
 
