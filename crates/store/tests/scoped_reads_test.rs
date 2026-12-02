@@ -346,6 +346,8 @@ fn assert_uses_index(plan: &[String], index: &str) {
 
 #[tokio::test]
 async fn the_production_authorization_queries_use_their_indexes() {
+    // Deliberate performance guard: these are the exact SQL statements the production reads
+    // execute. A plan that loses either index fails here instead of silently scanning.
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, _credential) = enrolled(&store).await;
     let graph = graph(&store, worker_id.clone()).await;

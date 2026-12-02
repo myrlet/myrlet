@@ -47,7 +47,7 @@ async fn verify_wss_tls() {
     let trusted = issue_cert(dir.path(), "trusted", "DNS:localhost,IP:127.0.0.1");
     let (hub_url, mut observed, _hub) = spawn_hub("127.0.0.1:0", &trusted).await;
 
-    // Case 1: the default Mozilla-roots client must reject the unknown chain.
+    // The default Mozilla-roots client must reject the unknown chain.
     let default_tls = myrlet_worker_daemon::build_tls_config(None).expect("default TLS config");
     match wss::connect(&hub_url, CREDENTIAL, &default_tls).await {
         Err(WssError::Connect { .. }) => {}
@@ -55,7 +55,7 @@ async fn verify_wss_tls() {
         Ok(_) => panic!("the untrusted test certificate must be rejected"),
     }
 
-    // Case 2: the same certificate is trusted once supplied as a CA bundle.
+    // The same certificate is trusted once supplied as a CA bundle.
     let custom_tls = myrlet_worker_daemon::build_tls_config(Some(trusted.cert.as_path()))
         .expect("trust the test certificate");
     let socket = wss::connect(&hub_url, CREDENTIAL, &custom_tls)
@@ -84,7 +84,7 @@ async fn verify_wss_tls() {
         WorkerWireKind::WorkerHello
     );
 
-    // Case 3: a bundle-trusted certificate issued for another name still fails.
+    // A bundle-trusted certificate issued for another name still fails.
     let wrong = issue_cert(dir.path(), "mismatched", "DNS:hub.invalid");
     let wrong_tls = myrlet_worker_daemon::build_tls_config(Some(wrong.cert.as_path()))
         .expect("trust the mismatched certificate");
@@ -95,7 +95,7 @@ async fn verify_wss_tls() {
         Ok(_) => panic!("127.0.0.1 must not match a DNS-only certificate"),
     }
 
-    // Case 4: an unusable CA bundle fails closed before any network activity.
+    // An unusable CA bundle fails closed before any network activity.
     let empty = dir.path().join("empty-ca.pem");
     std::fs::write(&empty, b"").expect("write the empty CA bundle");
     match myrlet_worker_daemon::build_tls_config(Some(empty.as_path())) {

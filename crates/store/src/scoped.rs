@@ -208,7 +208,12 @@ pub fn activity_for_worker(
     activity::read_activity(conn, task_id, after, limit).map(Some)
 }
 
-/// `EXPLAIN QUERY PLAN` for the bounded related-page query, for index assertions.
+/// `EXPLAIN QUERY PLAN` for the bounded related-page query.
+///
+/// This is a deliberate performance guard, not a production API: `scoped_reads_test` plans
+/// the exact SQL the production read executes and asserts the dedicated indexes are used, so
+/// an accidental full scan fails CI. It stays behind the `test-support` feature because only
+/// integration tests need query-plan strings.
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_related_lookup(
     conn: &Connection,
@@ -226,7 +231,10 @@ pub fn explain_related_lookup(
     Ok(plan)
 }
 
-/// `EXPLAIN QUERY PLAN` for the assignment-authorization `EXISTS`, for index assertions.
+/// `EXPLAIN QUERY PLAN` for the assignment-authorization `EXISTS`.
+///
+/// Like [`explain_related_lookup`], this is a test-only performance guard: the integration
+/// test asserts the production statement uses the claim index instead of scanning one Task.
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_assignment_lookup(
     conn: &Connection,

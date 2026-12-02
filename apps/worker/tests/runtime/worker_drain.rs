@@ -59,9 +59,9 @@ async fn a_draining_worker_ignores_wakeups_and_keeps_its_session() {
     run.stop().await;
 }
 
-/// Case 2 + 4: a claim already sent when drain begins is still adopted, and no subsequent
-/// new claim is initiated. The held-claim stub keeps the response outstanding, so drain is
-/// entered while the claim is genuinely in flight.
+/// A claim already sent when drain begins is still adopted, and no subsequent new claim
+/// is initiated. The held-claim stub keeps the response outstanding, so drain is entered
+/// while the claim is genuinely in flight.
 #[tokio::test(flavor = "multi_thread")]
 async fn drain_during_an_in_flight_claim_adopts_it_but_sends_no_new_claim() {
     let _serial = DRAIN_TEST_LOCK.lock().await;
@@ -162,7 +162,7 @@ async fn a_never_attempted_claim_is_dropped_by_drain_without_a_claim_request() {
     run.stop().await;
 }
 
-/// Case 3: an uncertain claim delivery (the Hub committed but the reply was lost) keeps its
+/// An uncertain claim delivery (the Hub committed but the reply was lost) keeps its
 /// retry/recovery behavior even when drain begins after the claim was sent. Drain must not
 /// discard an already-sent delivery whose outcome is unknown.
 #[tokio::test(flavor = "multi_thread")]

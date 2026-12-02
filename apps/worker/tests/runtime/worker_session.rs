@@ -448,7 +448,6 @@ async fn a_welcome_from_the_wrong_hub_disconnects() {
     while hub.next_frame().await["kind"] != "worker.hello" {}
 
     support::stop_worker(worker, shutdown).await;
-    let _ = TaskId::new("task_one");
 }
 
 /// A committed claim is not forgotten when local admission fails. The existing pending claim

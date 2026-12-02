@@ -172,7 +172,9 @@ impl HubStore {
             .await
     }
 
-    /// Query plan of the bounded related-page lookup (index verification in tests).
+    /// Query plan of the bounded related-page lookup.
+    ///
+    /// Test-only performance guard: see `scoped::explain_related_lookup`.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn explain_related_lookup(
         &self,
@@ -184,7 +186,9 @@ impl HubStore {
             .await
     }
 
-    /// Query plan of the assignment-authorization lookup (index verification in tests).
+    /// Query plan of the assignment-authorization lookup.
+    ///
+    /// Test-only performance guard: see `scoped::explain_assignment_lookup`.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn explain_assignment_lookup(
         &self,

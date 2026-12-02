@@ -67,7 +67,18 @@ async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
     }
 
     // WSS rejects the Admin principal before the handshake completes.
-    assert!(hub.connect_with(COLLIDING_TOKEN).await.is_err());
+    let refused = match hub.connect_with(COLLIDING_TOKEN).await {
+        Ok(_) => panic!("the Admin principal must not open a Worker WSS session"),
+        Err(error) => error,
+    };
+    match *refused {
+        tokio_tungstenite::tungstenite::Error::Http(response) => assert_eq!(
+            response.status().as_u16(),
+            401,
+            "the Hub rejects the Admin principal instead of failing to connect"
+        ),
+        other => panic!("expected an HTTP 401 WSS rejection, got {other:?}"),
+    }
 
     // A genuine Worker credential still authenticates as a Worker.
     let (worker_id, credential) = hub.pair_with_admin(COLLIDING_TOKEN).await;

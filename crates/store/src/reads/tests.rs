@@ -9,8 +9,7 @@ use crate::schema;
 /// re-executions of a cached statement, so the count is the number of store queries issued
 /// while the trace was armed. A regression uses this to prove the query count is independent
 /// of the number of Tasks on a page.
-#[cfg(any(test, feature = "test-support"))]
-pub fn count_statements<T>(
+fn count_statements<T>(
     conn: &Connection,
     fetch: impl FnOnce(&Connection) -> Result<T, StoreError>,
 ) -> Result<(T, usize), StoreError> {

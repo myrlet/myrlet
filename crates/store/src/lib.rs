@@ -26,7 +26,7 @@ pub mod progress;
 pub mod reads;
 pub mod reports;
 pub mod result;
-pub mod schema;
+mod schema;
 pub mod scoped;
 pub mod settings;
 pub mod stats;

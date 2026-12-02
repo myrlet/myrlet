@@ -1,6 +1,7 @@
 //! End-to-end store tests over an in-memory Hub database.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use myrlet_protocol::{
     ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest, CancelTaskRequest,
@@ -764,6 +765,87 @@ async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim()
         .claim_task(worker(), claim_slot(&first.id, "slot-2"), T0)
         .await;
     assert!(matches!(other_slot, Err(StoreError::AlreadyClaimed)));
+}
+
+/// The one-permit writer is reached on a multi-thread runtime too: overlapping claims and
+/// reports serialize instead of interleaving. A spawned "race" with one permit demonstrates
+/// serialization, not an ordering guarantee, so this asserts only the promised outcome.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn multi_thread_store_calls_serialize_overlapping_claims_and_progress() {
+    let store = Arc::new(HubStore::open_in_memory().unwrap());
+    let _ = enrolled(&store).await;
+    let second = enrolled_other(&store).await;
+    store
+        .record_inventory(second.clone(), inventory(&["shell"], 1), T0)
+        .await
+        .unwrap();
+    store.approve_worker(second.clone(), T0).await.unwrap();
+    let record = submit(&store, "serialized", definition("serialized")).await;
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let mut claims = Vec::new();
+    for claimant in [worker(), second.clone()] {
+        let store = Arc::clone(&store);
+        let barrier = Arc::clone(&barrier);
+        let request = claim(&record.id);
+        claims.push(tokio::spawn(async move {
+            barrier.wait().await;
+            store.claim_task(claimant, request, T0).await
+        }));
+    }
+    let first = claims.remove(0).await.unwrap();
+    let second_claim = claims.remove(0).await.unwrap();
+    let winners = [first, second_claim]
+        .into_iter()
+        .filter(Result::is_ok)
+        .count();
+    assert_eq!(winners, 1, "exactly one concurrent claim commits");
+    let dispatched = store.get_task(record.id.clone()).await.unwrap();
+    assert_eq!(dispatched.status, TaskStatus::Dispatched);
+    let winner = dispatched
+        .claimed_worker_id
+        .clone()
+        .expect("one Worker owns the committed claim");
+    assert!(
+        winner == worker() || winner == second,
+        "the winner is one of the two racing Workers"
+    );
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let mut reports = Vec::new();
+    for (observed_at_ms, title) in [(10, "older"), (20, "newer")] {
+        let store = Arc::clone(&store);
+        let barrier = Arc::clone(&barrier);
+        let task_id = record.id.clone();
+        let winner = winner.clone();
+        reports.push(tokio::spawn(async move {
+            barrier.wait().await;
+            store
+                .record_progress(winner, task_id, progress(observed_at_ms, title), T0)
+                .await
+        }));
+    }
+    let first = reports.remove(0).await.unwrap();
+    let second_report = reports.remove(0).await.unwrap();
+    assert!(
+        first.is_ok() || second_report.is_ok(),
+        "at least one overlapping report commits"
+    );
+    for result in [first, second_report] {
+        if let Err(error) = result {
+            assert!(
+                matches!(error, StoreError::StaleWrite),
+                "an older overlapping report is fenced by the stored watermark: {error:?}"
+            );
+        }
+    }
+    let detail = store.get_task(record.id).await.unwrap();
+    let progress = detail.progress.expect("the Progress report was stored");
+    assert_eq!(progress.len(), 1);
+    assert_eq!(
+        progress[0].title, "newer",
+        "the later observation wins regardless of execution order"
+    );
 }
 
 #[tokio::test]

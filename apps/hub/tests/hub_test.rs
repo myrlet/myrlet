@@ -1,4 +1,8 @@
 //! End-to-end Hub flows over an in-memory store and a real loopback listener.
+//!
+//! Store tests own state semantics (progress watermarks, Result reconciliation, dependency
+//! promotion, cancellation fencing, and idempotency). The cases here assert the HTTP status,
+//! WSS frame, or camelCase wire shape that each Hub route adds on top of those semantics.
 
 mod common;
 
@@ -605,10 +609,6 @@ async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
         .await;
     assert_eq!(late.1["taskStatus"], "cancelled");
     assert_eq!(late.1["changed"], false);
-    assert_eq!(
-        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["status"],
-        "cancelled"
-    );
 }
 
 #[tokio::test]
@@ -733,10 +733,7 @@ async fn a_delayed_older_result_cannot_overwrite_a_newer_value() {
         )
         .await;
     assert_eq!(older.0, 409, "{}", older.1);
-    assert_eq!(
-        hub.get_admin(&format!("/v1/tasks/{task_id}")).await.1["task"]["resultMarkdown"],
-        "# v2"
-    );
+    assert_eq!(older.1["error"], "StaleWrite");
 }
 
 #[tokio::test]
@@ -832,7 +829,18 @@ async fn rotation_and_revocation_fence_the_live_worker_session() {
     let mut request = hub.connect_url.clone().into_client_request().unwrap();
     let stale = HeaderValue::from_str(&format!("Bearer {credential}")).unwrap();
     request.headers_mut().insert("authorization", stale);
-    assert!(tokio_tungstenite::connect_async(request).await.is_err());
+    let refused = match tokio_tungstenite::connect_async(request).await {
+        Ok(_) => panic!("a rotated credential must not open a WSS session"),
+        Err(error) => error,
+    };
+    match refused {
+        tokio_tungstenite::tungstenite::Error::Http(response) => assert_eq!(
+            response.status().as_u16(),
+            401,
+            "the Hub rejects the stale credential instead of failing to connect"
+        ),
+        other => panic!("expected an HTTP 401 WSS rejection, got {other:?}"),
+    }
 
     let (mut socket, _) = hub.connect(&worker_id, &rotated_credential).await;
     let path = format!("/v1/workers/{worker_id}/revoke");
@@ -853,14 +861,37 @@ async fn snapshot_and_task_list_stay_bounded_and_camel_case() {
         .await;
     assert_eq!(created.0, 201, "{}", created.1);
 
+    // Fill past the Snapshot bound directly through the store so the cap itself is asserted
+    // rather than only the response shape for one Task.
+    let task_definition: myrlet_protocol::TaskDefinition =
+        serde_json::from_str(&definition).unwrap();
+    for index in 0..500 {
+        hub.store()
+            .create_task(
+                format!("cap-{index}"),
+                task_definition.clone(),
+                None,
+                1_764_070_000_000,
+            )
+            .await
+            .unwrap();
+    }
+
     let snapshot = hub.get_admin("/v1/snapshot").await;
     assert_eq!(snapshot.1["schemaVersion"], SNAPSHOT_SCHEMA_VERSION);
+    assert_eq!(
+        snapshot.1["tasks"].as_array().unwrap().len(),
+        500,
+        "the Snapshot is bounded to 500 Tasks"
+    );
+    assert_eq!(snapshot.1["tasksTruncated"], true);
+    assert_eq!(snapshot.1["totalTasks"], 501);
     assert!(snapshot.1["tasks"][0]["blockedBy"].is_array());
     let listed = hub.get_admin("/v1/tasks?limit=1").await;
     assert_eq!(listed.0, 200, "{}", listed.1);
     assert_eq!(listed.1["tasks"].as_array().unwrap().len(), 1);
-    assert_eq!(listed.1["totalTasks"], 1);
-    assert_eq!(listed.1["truncated"], false);
+    assert_eq!(listed.1["totalTasks"], 501);
+    assert_eq!(listed.1["truncated"], true);
 }
 
 #[tokio::test]
@@ -919,16 +950,14 @@ async fn embedded_ui_never_shadows_the_api_and_respects_the_toggle() {
         .send()
         .await
         .unwrap();
-    let status = response.status().as_u16();
-    assert!(status == 200 || status == 404, "unexpected status {status}");
-    if status == 200 {
-        let headers = response.headers();
-        let content_type = headers["content-type"].to_str().unwrap();
-        assert!(content_type.contains("text/html"), "{content_type}");
-        assert_eq!(headers["x-frame-options"], "DENY");
-        assert_eq!(headers["x-content-type-options"], "nosniff");
-        assert!(headers.contains_key("content-security-policy"));
-    }
+    // CI builds `apps/web/dist` before Cargo, so the embedded UI always has the app shell.
+    assert_eq!(response.status().as_u16(), 200);
+    let headers = response.headers();
+    let content_type = headers["content-type"].to_str().unwrap();
+    assert!(content_type.contains("text/html"), "{content_type}");
+    assert_eq!(headers["x-frame-options"], "DENY");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert!(headers.contains_key("content-security-policy"));
 }
 
 #[tokio::test]

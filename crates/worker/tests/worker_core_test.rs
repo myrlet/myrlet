@@ -9,7 +9,7 @@ use myrlet_protocol::ExecutorKind;
 use myrlet_protocol::MAX_PROGRESS_FILE_BYTES;
 use myrlet_protocol::MAX_RESULT_BYTES;
 use myrlet_protocol::{CancelState, TaskDefinition, MAX_PROMPT_BYTES};
-use myrlet_protocol::{ExecutionRef, SlotId, TaskId};
+use myrlet_protocol::{SlotId, TaskId};
 use myrlet_worker::ExecutorAdapter as _;
 use myrlet_worker::{
     build_startup_prompt, read_local_progress, read_result, ActivityCheckpoint, ActivityTailer,
@@ -836,7 +836,6 @@ fn activity_tailer_resumes_from_a_persisted_offset() {
         resumed.poll(&events).items.is_empty(),
         "no re-upload after resume"
     );
-    let _ = ExecutionRef::new("exec_x");
 }
 
 #[test]

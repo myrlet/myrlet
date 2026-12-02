@@ -236,18 +236,26 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
     assert!(related.1["summary"]["progress"].is_null());
     assert!(related.1["summary"]["progressSummary"].is_null());
 
-    // Unrelated Tasks and the global listing stay invisible.
+    // Unrelated Tasks stay concealed with a not-found response.
     for path in [
         format!("/v1/tasks/{unrelated}"),
         format!("/v1/tasks/{stranger}"),
-        "/v1/tasks".to_string(),
-        "/v1/workers".to_string(),
-        "/v1/snapshot".to_string(),
     ] {
         let (status, body) = hub
             .request("GET", &path, Some(&credential), None, None)
             .await;
-        assert!(status == 403 || status == 404, "{path}: {body}");
+        assert_eq!(status, 404, "{path}: {body}");
+        assert_eq!(body["error"], "NotFound", "{path}: {body}");
+    }
+    // Global listings are a tier denial, not a concealment: name the required/current tier.
+    for path in ["/v1/tasks", "/v1/workers", "/v1/snapshot"] {
+        let (status, body) = hub
+            .request("GET", path, Some(&credential), None, None)
+            .await;
+        assert_eq!(status, 403, "{path}: {body}");
+        assert_eq!(body["error"], "Forbidden", "{path}: {body}");
+        assert_eq!(body["requiredTier"], "owner", "{path}: {body}");
+        assert_eq!(body["currentTier"], "worker", "{path}: {body}");
     }
     // The direct parent is a one-hop relative, but only as a summary.
     let parent = hub

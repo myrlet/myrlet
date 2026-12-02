@@ -44,7 +44,10 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     let hub_id = store.hub_id().await?;
     let state = HubState::new(config.clone(), Arc::new(store), hub_id);
     let listener = TcpListener::bind(config.bind_addr).await?;
-    tracing::info!(bind = %config.bind_addr, hub_id = %state.hub_id, "myrlet hub listening");
+    // Report the address the kernel actually assigned, so tests and operators using a
+    // wildcard or port-0 `bindAddr` can discover the listening endpoint from the log.
+    let bound = listener.local_addr()?;
+    tracing::info!(bind = %bound, hub_id = %state.hub_id, "myrlet hub listening");
     let mut wakeup = wakeup::spawn_wakeup_loop(&state);
     let mut maintenance = maintenance::spawn_maintenance(&state);
     let server = std::future::IntoFuture::into_future(

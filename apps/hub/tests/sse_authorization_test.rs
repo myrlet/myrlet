@@ -182,7 +182,7 @@ async fn revoking_a_live_owner_does_not_leak_a_pre_marked_event() {
 
     // Publish, then revoke and publish again without draining. The stream must end with
     // the first event unread; the second must never appear.
-    let before = publish_task(&hub, "before-revoke").await;
+    publish_task(&hub, "before-revoke").await;
     let path = format!("/v1/workers/{worker_id}/revoke");
     assert_eq!(hub.post_admin(&path, None, None).await.0, 204);
     let after = publish_task(&hub, "after-revoke").await;
@@ -194,8 +194,6 @@ async fn revoking_a_live_owner_does_not_leak_a_pre_marked_event() {
             .any(|event| event["payload"]["taskId"] == after),
         "no event created after revocation may be delivered"
     );
-    // The pre-revocation event may or may not have been buffered; it is never claimed lost.
-    let _ = before;
 }
 
 #[tokio::test]

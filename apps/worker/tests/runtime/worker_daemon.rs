@@ -143,7 +143,7 @@ fn credentials_are_private_and_fail_closed() {
 }
 
 #[test]
-fn tls_verification_is_always_on() {
+fn tls_config_rejects_unusable_ca_bundles() {
     assert!(build_tls_config(None).is_ok());
     assert!(build_http_client(None).is_ok());
 
@@ -156,7 +156,10 @@ fn tls_verification_is_always_on() {
     std::fs::write(&invalid, pem).expect("write CA bundle");
     assert!(build_tls_config(Some(&invalid)).is_err());
     assert!(build_http_client(Some(&invalid)).is_err());
+}
 
+#[test]
+fn hub_ws_url_requires_http_or_https() {
     assert_eq!(
         hub_ws_url("http://127.0.0.1:4140").expect("ws url"),
         "ws://127.0.0.1:4140/v1/workers/connect"
