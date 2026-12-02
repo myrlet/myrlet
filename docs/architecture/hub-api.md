@@ -174,7 +174,7 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 - The Worker credential identifies the claimant, and the request must carry the current connection token (`Myrlet-Connection-Id`); a missing or superseded token returns `409 StaleWrite`. See [Worker protocol — Current Connection](worker-protocol.md#current-connection).
 - The Hub also requires Worker approval. In the same transaction it rechecks: Task `queued` with every dependency `finished`, no existing claim for the Task, `slotId` within `slot-1`…`slot-N` (from the latest reported inventory), every `requiredCapabilities` entry present in the Worker's reported capabilities, and any requested `executorKind` configured on the Worker (from the latest reported inventory).
 - If `executorKind` is omitted the Hub resolves the Task's `preferredExecutorKind` when configured, else the Worker's first configured kind; a preference never blocks a claim.
-- The claim is committed by writing the claim fields onto the Task and moving it to `dispatched`. The unique claim index means exactly one racing claim wins; a loser receives `409 InvalidTransition` / `409 AlreadyClaimed`.
+- The claim is committed by writing the claim fields onto the Task and moving it to `dispatched`. The single-writer transaction lets one racing claim win. A losing claimant receives `409 InvalidTransition` / `409 AlreadyClaimed`.
 - Replaying the claim for a Task already claimed by the same Worker and Slot returns the existing Task. A different Worker or Slot cannot recover that claim.
 - Returns `ClaimTaskResponse { task }`.
 

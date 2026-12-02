@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use rusqlite::params;
 
 use myrlet_protocol::{
-    HubEventEnvelope, PermissionTier, SnapshotWorker, WorkerDetailView, WorkerId, WorkerInventory,
+    HubEventEnvelope, SnapshotWorker, WorkerDetailView, WorkerId, WorkerInventory,
     WorkerUpdateRequest, WorkerUpdateResponse,
 };
 
@@ -235,21 +235,4 @@ pub fn worker_detail_view(
         rotated_at_ms: if admin { row.rotated_at_ms } else { None },
         claimable_task_ids,
     })
-}
-
-/// The Owner view of one Worker: every administration-only field is absent.
-pub fn owner_detail_view(
-    conn: &rusqlite::Connection,
-    worker_id: &WorkerId,
-    online_map: &HashSet<WorkerId>,
-) -> Result<WorkerDetailView, StoreError> {
-    worker_detail_view(conn, worker_id, online_map, false, 0)
-}
-
-/// The tier an Admin may display for one Worker, when it exists.
-pub fn stored_permission_tier(
-    conn: &rusqlite::Connection,
-    worker_id: &WorkerId,
-) -> Result<PermissionTier, StoreError> {
-    Ok(load_worker(conn, worker_id)?.permission_tier)
 }
