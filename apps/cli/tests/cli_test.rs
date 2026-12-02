@@ -1491,8 +1491,9 @@ async fn worker_commands_fail_closed_without_any_credential() {
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("MYRLET_HOME"), "{err}");
     // A missing credential file is a runtime failure, never a silent anonymous request.
-    let home = std::env::temp_dir().join(format!("myrlet-cli-empty-{}", std::process::id()));
-    std::fs::create_dir_all(home.join("worker")).unwrap();
+    let home = std::env::temp_dir().join(format!("myrlet-cli-empty-{}", uuid::Uuid::new_v4()));
+    myrlet_protocol::ensure_private_dir(&home).unwrap();
+    myrlet_protocol::ensure_private_dir(&home.join("worker")).unwrap();
     let (code, _, err) =
         run_with_home(&["tasks", "list"], &url, None, home.to_str().unwrap()).await;
     assert_eq!(code, ExitCode::from(1u8));
