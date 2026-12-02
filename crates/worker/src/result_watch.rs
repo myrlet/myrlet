@@ -37,7 +37,6 @@ impl LocalResult {
     }
 }
 
-
 /// Read the current Result file, classifying absence separately from an unsafe read.
 ///
 /// A missing file is the normal "no Result" case. Anything else that prevents a complete

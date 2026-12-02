@@ -13,7 +13,7 @@ use myrlet_protocol::{
 use crate::auth::{self, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{read_bounded_json, reports::worker_write, require_global_reader, run_bounded};
+use crate::http::{read_bounded_json, reports::worker_write, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
 

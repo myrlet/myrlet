@@ -187,35 +187,35 @@ fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {
     if let Some(value) = update.dependencies {
         def.dependencies = value;
     }
-    if let Some(value) = workspace_id {
-        def.workspace_id = value.clone();
+    if let Some(value) = update.workspace_id {
+        def.workspace_id = value;
     }
-    if let Some(value) = tags {
-        def.tags = value.clone();
+    if let Some(value) = update.tags {
+        def.tags = value;
     }
-    if let Some(value) = title {
-        def.title = value.clone();
+    if let Some(value) = update.title {
+        def.title = value;
     }
-    if let Some(value) = prompt {
-        def.prompt = value.clone();
+    if let Some(value) = update.prompt {
+        def.prompt = value;
     }
-    if let Some(value) = input {
-        def.input = value.clone();
+    if let Some(value) = update.input {
+        def.input = value;
     }
-    if let Some(value) = expected_output {
-        def.expected_output = value.clone();
+    if let Some(value) = update.expected_output {
+        def.expected_output = value;
     }
-    if let Some(value) = external_references {
-        def.external_references = value.clone();
+    if let Some(value) = update.external_references {
+        def.external_references = value;
     }
-    if let Some(value) = routing {
-        def.routing = value.clone();
+    if let Some(value) = update.routing {
+        def.routing = value;
     }
-    if let Some(value) = execution {
-        def.execution = value.clone();
+    if let Some(value) = update.execution {
+        def.execution = value;
     }
-    if let Some(value) = metadata {
-        def.metadata = value.clone();
+    if let Some(value) = update.metadata {
+        def.metadata = value;
     }
 }
 

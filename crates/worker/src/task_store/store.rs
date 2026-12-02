@@ -2,10 +2,10 @@
 
 use super::filesystem::{canonical_task_dir, load_record, TASK_RECORD};
 use super::LocalTaskRecord;
-use myrlet_protocol::id::{ExecutionRef, SlotId, TaskId};
-use myrlet_protocol::paths::{
+use myrlet_protocol::{
     ensure_private_dir, verify_private_dir, write_private_file_atomic, PathError,
 };
+use myrlet_protocol::{ExecutionRef, SlotId, TaskId};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{PoisonError, RwLock};

@@ -10,7 +10,7 @@ pub mod support;
 use std::time::Duration;
 
 use myrlet_protocol::TaskId;
-use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::{ensure_private_dir, MyrletHome};
 use myrlet_protocol::{ActivityItem, ActivityKind, RunRecord};
 use myrlet_worker::{ActivityCheckpoint, LocalTaskRecord, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;

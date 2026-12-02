@@ -47,7 +47,7 @@ use std::time::Duration;
 
 use myrlet_protocol::{ensure_private_dir, MyrletHome, PathError};
 use myrlet_protocol::{ExecutorKind, WorkerInventory};
-use myrlet_protocol::{InstanceLock, SlotId, WorkerId};
+use myrlet_protocol::{InstanceLock, WorkerId};
 use myrlet_worker::{ExecutorAdapter, HandlingEnded, StoreError, TaskStore};
 use tokio::sync::{mpsc, watch, Notify};
 

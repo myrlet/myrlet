@@ -53,7 +53,7 @@ impl PiParser {
         }
         if let Some(usage) = event.get("usage").and_then(Value::as_object) {
             absorb_usage(&mut self.usage, usage);
-            facts.usage = self.usage.clone();
+            facts.usage = self.usage;
         }
         let Some(blocks) = event.get("content").and_then(Value::as_array) else {
             return;

@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use myrlet_protocol::ExecutorKind;
 use myrlet_protocol::TaskId;
-use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use myrlet_worker::TaskStore;
 use myrlet_worker_daemon::credentials::save_credentials;
 use myrlet_worker_daemon::runtime::WorkerRuntime;

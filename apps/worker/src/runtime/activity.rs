@@ -16,8 +16,7 @@
 
 use std::path::PathBuf;
 
-use myrlet_protocol::ExecutorKind;
-use myrlet_protocol::{ActivityItem, ActivityKind, ActivityUploadRequest, RunRecord, Usage};
+use myrlet_protocol::{ActivityItem, ActivityKind, ActivityUploadRequest, RunRecord};
 use myrlet_worker::ActivityCheckpoint;
 use myrlet_worker::ActivityTailer;
 use myrlet_worker::LocalTaskRecord;
@@ -336,7 +335,7 @@ mod tests {
         let mut record = LocalTaskRecord::new(
             myrlet_protocol::TaskId::new("task_run"),
             myrlet_protocol::SlotId::new("slot-1"),
-            myrlet_protocol::inventory::ExecutorKind::Claude,
+            myrlet_protocol::ExecutorKind::Claude,
             std::path::PathBuf::from("/tmp/task_run"),
         );
         record.started_at_ms = Some(1_700_000_000_000);

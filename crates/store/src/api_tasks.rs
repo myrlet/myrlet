@@ -2,12 +2,14 @@
 
 use std::collections::HashSet;
 
+#[cfg(any(test, feature = "test-support"))]
+use myrlet_protocol::EligibilityDiagnostics;
 use myrlet_protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, CancelTaskRequest,
-    CapabilityListResponse, ClaimTaskRequest, ClaimTaskResponse, EligibilityDiagnostics,
-    FinishTaskRequest, GlobalSnapshot, HubEventEnvelope, PendingTaskUpdate, StatsResponse,
-    TaskBundleImportRequest, TaskCursor, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse, WorkerId,
+    CapabilityListResponse, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot,
+    HubEventEnvelope, PendingTaskUpdate, StatsResponse, TaskBundleImportRequest, TaskCursor,
+    TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
+    TaskRecord, TaskTreeDirection, TaskTreeResponse, WorkerId,
 };
 
 use crate::{

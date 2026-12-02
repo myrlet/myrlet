@@ -1,11 +1,11 @@
 //! Unit tests for the record shape and the store's write-through concurrency.
 
 use super::*;
-use myrlet_protocol::id::{SlotId, TaskId};
-use myrlet_protocol::inventory::ExecutorKind;
-use myrlet_protocol::paths::ensure_private_dir;
-use myrlet_protocol::progress::ProgressFileDocument;
-use myrlet_protocol::task::CancelState;
+use myrlet_protocol::ensure_private_dir;
+use myrlet_protocol::CancelState;
+use myrlet_protocol::ExecutorKind;
+use myrlet_protocol::ProgressFileDocument;
+use myrlet_protocol::{SlotId, TaskId};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::sync::Arc;

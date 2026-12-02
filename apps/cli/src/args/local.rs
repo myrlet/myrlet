@@ -3,7 +3,7 @@
 //! These commands never reach the Hub: they write one request to the Worker control socket,
 //! so their grammar is kept apart from the Hub setup and administration commands.
 
-use myrlet_protocol::LocalCommand;
+use myrlet_protocol::{LocalCommand, TaskId};
 
 use super::{usage, RawArgs, Scanner};
 use crate::CliError;
@@ -15,7 +15,9 @@ pub(super) fn parse_context(scanner: &mut Scanner) -> Result<LocalCommand, CliEr
             let mut raw = RawArgs::parse(scanner)?;
             let task_id = raw.positional("context show <task-id>")?;
             raw.finish("context show")?;
-            Ok(LocalCommand::ContextShow { task_id })
+            Ok(LocalCommand::ContextShow {
+                task_id: TaskId::new(task_id),
+            })
         }
         Some(other) => Err(usage(format!("unknown context command {other:?}"))),
         None => Err(usage("context requires a command")),
@@ -29,7 +31,9 @@ pub(super) fn parse_progress(scanner: &mut Scanner) -> Result<LocalCommand, CliE
             let mut raw = RawArgs::parse(scanner)?;
             let task_id = raw.positional("progress sync <task-id>")?;
             raw.finish("progress sync")?;
-            Ok(LocalCommand::ProgressSync { task_id })
+            Ok(LocalCommand::ProgressSync {
+                task_id: TaskId::new(task_id),
+            })
         }
         Some(other) => Err(usage(format!("unknown progress command {other:?}"))),
         None => Err(usage("progress requires a command")),
@@ -41,7 +45,9 @@ pub(super) fn parse_done(scanner: &mut Scanner) -> Result<LocalCommand, CliError
     let mut raw = RawArgs::parse(scanner)?;
     let task_id = raw.positional("done <task-id>")?;
     raw.finish("done")?;
-    Ok(LocalCommand::Done { task_id })
+    Ok(LocalCommand::Done {
+        task_id: TaskId::new(task_id),
+    })
 }
 
 /// `result check|sync|status <task-id>`; every operation names its Task.
@@ -53,9 +59,15 @@ pub(super) fn parse_result(scanner: &mut Scanner) -> Result<LocalCommand, CliErr
     let task_id = raw.positional("result <operation> <task-id>")?;
     raw.finish(&format!("result {operation}"))?;
     match operation.as_str() {
-        "check" => Ok(LocalCommand::ResultCheck { task_id }),
-        "sync" => Ok(LocalCommand::ResultSync { task_id }),
-        "status" => Ok(LocalCommand::ResultStatus { task_id }),
+        "check" => Ok(LocalCommand::ResultCheck {
+            task_id: TaskId::new(task_id),
+        }),
+        "sync" => Ok(LocalCommand::ResultSync {
+            task_id: TaskId::new(task_id),
+        }),
+        "status" => Ok(LocalCommand::ResultStatus {
+            task_id: TaskId::new(task_id),
+        }),
         other => Err(usage(format!("unknown result command {other:?}"))),
     }
 }

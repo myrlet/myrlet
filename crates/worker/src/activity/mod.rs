@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-pub use myrlet_protocol::activity::{ActivityStatus, Usage};
+pub use myrlet_protocol::{ActivityStatus, Usage};
 
 use crate::HarnessKind;
 

@@ -130,7 +130,6 @@ async fn wait_for_signal() {
                 }
             }
         }
-        return;
     }
     #[cfg(not(unix))]
     {

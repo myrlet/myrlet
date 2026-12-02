@@ -199,7 +199,7 @@ mod tests {
         LocalTaskRecord::new(
             myrlet_protocol::TaskId::new("task_cancelled"),
             myrlet_protocol::SlotId::new("slot-1"),
-            myrlet_protocol::inventory::ExecutorKind::Process,
+            myrlet_protocol::ExecutorKind::Process,
             std::path::PathBuf::from("/tmp/task_cancelled"),
         )
     }

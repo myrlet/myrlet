@@ -536,15 +536,15 @@ async fn a_reconnect_flush_keeps_heartbeating_during_a_slow_upload() {
 
     // Seed one durable Task whose Result is already owed, so the session prelude must upload
     // it before entering the normal frame loop.
-    myrlet_protocol::paths::ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+    myrlet_protocol::ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
     let task_dir = home.worker_tasks_dir().join("task_slow");
-    myrlet_protocol::paths::ensure_private_dir(&task_dir).expect("task dir");
-    myrlet_protocol::paths::write_private_file_atomic(&task_dir.join("result.md"), b"A")
+    myrlet_protocol::ensure_private_dir(&task_dir).expect("task dir");
+    myrlet_protocol::write_private_file_atomic(&task_dir.join("result.md"), b"A")
         .expect("result file");
     let mut record = myrlet_worker::LocalTaskRecord::new(
         TaskId::new("task_slow"),
         myrlet_protocol::SlotId::new("slot-1"),
-        myrlet_protocol::inventory::ExecutorKind::Process,
+        myrlet_protocol::ExecutorKind::Process,
         task_dir,
     );
     record.result_pending = Some(myrlet_worker::PendingResult::new(1, Some("A".to_owned())));

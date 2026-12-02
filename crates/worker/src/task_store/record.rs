@@ -3,11 +3,11 @@
 use crate::activity::tail::ActivityCheckpoint;
 use crate::progress_watch::ProgressSnapshot;
 use crate::task_store::TaskPaths;
-use myrlet_protocol::id::{ExecutionRef, SlotId, TaskId};
-use myrlet_protocol::inventory::ExecutorKind;
-use myrlet_protocol::progress::{ProgressFileDocument, ProgressReportRequest};
-use myrlet_protocol::task::CancelState;
+use myrlet_protocol::CancelState;
 use myrlet_protocol::ClaimPromptContext;
+use myrlet_protocol::ExecutorKind;
+use myrlet_protocol::{ExecutionRef, SlotId, TaskId};
+use myrlet_protocol::{ProgressFileDocument, ProgressReportRequest};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 

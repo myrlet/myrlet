@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn control_messages_are_not_envelopes() {
-        assert!(decode(Message::Ping(Vec::new().into()))
+        assert!(decode(Message::Ping(Vec::new()))
             .expect("ping is not an error")
             .is_none());
         assert!(decode(Message::Close(None))

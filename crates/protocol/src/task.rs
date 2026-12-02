@@ -442,8 +442,10 @@ mod tests {
     /// Task routing is hard only for Slot availability and required capabilities.
     #[test]
     fn routing_requires_a_free_slot_and_every_capability() {
-        let mut routing = TaskRouting::default();
-        routing.required_capabilities = vec!["shell".into(), "gpu".into()];
+        let routing = TaskRouting {
+            required_capabilities: vec!["shell".into(), "gpu".into()],
+            ..Default::default()
+        };
         let mut inventory = WorkerInventory {
             slots: 1,
             capabilities: vec!["shell".into()],

@@ -111,4 +111,3 @@ pub fn read_local_progress(path: &Path) -> LocalProgress {
         }
     }
 }
-

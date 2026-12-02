@@ -53,7 +53,7 @@ pub(crate) fn open_private_readonly(path: &Path) -> io::Result<File> {
             format!("task directory could not be opened: {error}"),
         )
     })?;
-    myrlet_protocol::paths::verify_private_file(path).map_err(io::Error::other)?;
+    myrlet_protocol::verify_private_file(path).map_err(io::Error::other)?;
     File::open(path)
 }
 

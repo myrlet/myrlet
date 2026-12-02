@@ -1064,7 +1064,7 @@ pub fn task_dir(home: &myrlet_protocol::MyrletHome, task_id: &str) -> std::path:
 
 /// Read the durable per-Task record the Worker wrote to `tasks/<id>/task.json`.
 pub fn stored_record(
-    home: &myrlet_protocol::paths::MyrletHome,
+    home: &myrlet_protocol::MyrletHome,
     task_id: &str,
 ) -> Option<myrlet_worker::LocalTaskRecord> {
     TaskStore::open(home.worker_tasks_dir())
@@ -1073,14 +1073,14 @@ pub fn stored_record(
 }
 
 /// Occupied Slots as recorded in the durable per-Task `task.json` files.
-pub fn occupied_slots(home: &myrlet_protocol::paths::MyrletHome) -> Vec<SlotId> {
+pub fn occupied_slots(home: &myrlet_protocol::MyrletHome) -> Vec<SlotId> {
     TaskStore::open(home.worker_tasks_dir())
         .map(|store| store.occupied_slots())
         .unwrap_or_default()
 }
 
 /// Number of Task records retained in the durable store.
-pub fn retained_task_count(home: &myrlet_protocol::paths::MyrletHome) -> usize {
+pub fn retained_task_count(home: &myrlet_protocol::MyrletHome) -> usize {
     TaskStore::open(home.worker_tasks_dir())
         .map(|store| store.len())
         .unwrap_or_default()

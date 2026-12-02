@@ -187,6 +187,7 @@ impl TaskTreeDirection {
 /// accompanies a full Task read and holds one-hop related Tasks as limited summaries.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
+#[allow(clippy::large_enum_variant)]
 pub enum TaskReadResponse {
     /// The caller may read the Task in full, with its one-hop related Tasks.
     Full {

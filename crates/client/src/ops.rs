@@ -324,7 +324,6 @@ pub(crate) fn invalid_segment() -> ClientError {
     ClientError::InvalidUrl("invalid path segment".to_string())
 }
 
-
 /// Require an absolute `http(s)` Hub URL with no query or fragment; trailing `/` is trimmed.
 fn normalize_base_url(raw: &str) -> Result<String, ClientError> {
     let parsed = url::Url::parse(raw).map_err(|_| ClientError::InvalidUrl(raw.to_string()))?;

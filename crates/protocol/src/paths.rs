@@ -394,6 +394,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         // Root can traverse a `000` directory, so the probe cannot produce `EACCES` there.
+        // SAFETY: `geteuid` takes no arguments and only reads the current process credential.
         if unsafe { libc::geteuid() } == 0 {
             return;
         }
