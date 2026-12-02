@@ -13,8 +13,8 @@ use myrlet_protocol::task::{CancelState, TaskDefinition, MAX_PROMPT_BYTES};
 use myrlet_worker::adapter::ExecutorAdapter as _;
 use myrlet_worker::{
     build_startup_prompt, read_local_progress, read_result, ActivityCheckpoint, ActivityTailer,
-    HarnessCliAdapter, HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter,
-    StartupPromptError, SubmitRequest, TaskStore, MAX_STARTUP_PROMPT_BYTES,
+    HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter, StartupPromptError,
+    SubmitRequest, TaskStore, MAX_STARTUP_PROMPT_BYTES,
 };
 use tokio::sync::mpsc;
 
@@ -74,7 +74,7 @@ fn task_store_registration_is_idempotent_durable_and_write_through() {
 
     store
         .update(&TaskId::new("task_01"), |record| {
-            record.finish_pending = true;
+            record.mark_finish_pending();
             record.executor_kind = ExecutorKind::Claude;
         })
         .unwrap();
@@ -83,7 +83,7 @@ fn task_store_registration_is_idempotent_durable_and_write_through() {
     let reopened = TaskStore::open(tasks_dir(temp.path())).unwrap();
     let loaded = reopened.load_all();
     assert_eq!(loaded.len(), 1);
-    assert!(loaded[0].finish_pending);
+    assert!(loaded[0].finish_pending());
     assert_eq!(loaded[0].executor_kind, ExecutorKind::Claude);
 
     // The record lives at `worker/tasks/<taskId>/task.json`, mode `0600`.
@@ -118,13 +118,13 @@ fn a_failed_disk_write_leaves_the_in_memory_record_unchanged() {
     std::fs::remove_file(&record_path).unwrap();
     std::fs::create_dir(&record_path).unwrap();
     let result = store.update(&TaskId::new("task_01"), |record| {
-        record.finish_pending = true;
+        record.mark_finish_pending();
         record.progress_acked_sha256 = Some("deadbeef".to_owned());
     });
     assert!(result.is_err(), "a failed write is reported, not ignored");
     let unchanged = store.get(&TaskId::new("task_01")).unwrap();
     assert!(
-        !unchanged.finish_pending,
+        !unchanged.finish_pending(),
         "memory never claims state that was not durably written"
     );
     assert_eq!(unchanged.progress_acked_sha256, None);
@@ -170,7 +170,7 @@ fn a_no_op_update_does_not_rewrite_task_json() {
         .update(&TaskId::new("task_01"), |_record| {})
         .unwrap()
         .expect("registered Task");
-    assert!(!unchanged.finish_pending);
+    assert!(!unchanged.finish_pending());
     assert_eq!(std::fs::read(&record_path).unwrap(), before);
     #[cfg(unix)]
     {
@@ -211,12 +211,12 @@ fn a_slot_stays_occupied_until_finish_is_acked_or_the_group_is_gone() {
     store
         .update(&TaskId::new("task_01"), |record| {
             record.group_observed_gone = false;
-            record.finish_pending = true;
+            record.mark_finish_pending();
         })
         .unwrap();
     assert_eq!(store.occupied_slots(), vec![SlotId::new("slot-1")]);
     store
-        .update(&TaskId::new("task_01"), |record| record.finish_acked = true)
+        .update(&TaskId::new("task_01"), |record| record.mark_finish_acked())
         .unwrap();
     assert!(
         store.occupied_slots().is_empty(),
@@ -635,9 +635,7 @@ fn harness_adapters_launch_in_the_single_unrestricted_mode() {
     ] {
         assert_eq!(kind.program(), kind.executor_kind().as_str());
         // Re-derive the command the adapter builds and check its flags.
-        let adapter = HarnessCliAdapter::new(kind, None);
-        assert_eq!(adapter.kind(), kind.executor_kind());
-        let _ = (expected, prompt.as_str());
+        let _ = (expected, prompt.as_str(), kind);
     }
 }
 

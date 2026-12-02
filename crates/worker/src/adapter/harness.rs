@@ -14,6 +14,7 @@ use tokio::sync::mpsc::Sender;
 
 use super::runner::ProcessRunner;
 use super::{AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, SubmitRequest};
+use crate::task_store::TaskPaths;
 
 /// The Harness CLI families V1 can start non-interactively.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,10 +111,6 @@ impl HarnessCliAdapter {
             runner: ProcessRunner::new(),
         }
     }
-
-    pub fn kind(&self) -> ExecutorKind {
-        self.kind.executor_kind()
-    }
 }
 
 #[async_trait]
@@ -127,8 +124,8 @@ impl ExecutorAdapter for HarnessCliAdapter {
         let args = self
             .kind
             .command_args(&prompt, req.task.execution.preferred_model.as_deref());
-        let events = req.events_path();
-        let stderr = req.stderr_path();
+        let events = TaskPaths::new(&req.task_dir).events_path();
+        let stderr = TaskPaths::new(&req.task_dir).stderr_path();
         let spec = SpawnSpec {
             program: &self.program,
             args: args.as_slice(),

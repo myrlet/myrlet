@@ -196,7 +196,7 @@ impl WorkerRuntime {
     /// Registered Task records (observability + tests).
     #[doc(hidden)]
     pub fn retained_task_count(&self) -> usize {
-        self.core.store.load_all().len()
+        self.core.store.len()
     }
 
     /// Put the Worker into drain mode without exiting it (observability + tests).

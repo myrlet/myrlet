@@ -2,6 +2,7 @@
 //! Capability probing, validation, inspection, reconciliation, reattach, resume, and
 //! interactive steering/input are deliberately absent (`harness-integration.md`).
 
+use crate::task_store::TaskPaths;
 use async_trait::async_trait;
 use myrlet_protocol::id::{ExecutionRef, TaskId};
 use myrlet_protocol::inventory::ExecutorKind;
@@ -60,28 +61,6 @@ pub trait ExecutorAdapter: Send + Sync {
     async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState;
 }
 
-impl SubmitRequest {
-    /// Harness-authored Progress file; the Worker never writes it.
-    pub fn progress_path(&self) -> PathBuf {
-        self.task_dir.join("progress.json")
-    }
-
-    /// Harness-authored Markdown Result file; the Worker never writes it.
-    pub fn result_path(&self) -> PathBuf {
-        self.task_dir.join("result.md")
-    }
-
-    /// Captured Harness stdout (structured JSONL).
-    pub fn events_path(&self) -> PathBuf {
-        self.task_dir.join("events.jsonl")
-    }
-
-    /// Captured Harness stderr.
-    pub fn stderr_path(&self) -> PathBuf {
-        self.task_dir.join("stderr.log")
-    }
-}
-
 /// Sent when the Adapter observes end of handling, so the Worker can post `/finish`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandlingEnded {
@@ -128,8 +107,11 @@ pub enum AdapterError {
 pub fn build_startup_prompt(req: &SubmitRequest) -> Result<String, StartupPromptError> {
     let task = &req.task_id;
     let dir = req.task_dir.display();
-    let progress = req.progress_path().display().to_string();
-    let result_path = req.result_path();
+    let progress = TaskPaths::new(&req.task_dir)
+        .progress_path()
+        .display()
+        .to_string();
+    let result_path = TaskPaths::new(&req.task_dir).result_path();
     let result = result_path.display();
     let context = structured_context(req);
     let prompt = format!(

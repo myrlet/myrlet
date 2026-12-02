@@ -34,7 +34,7 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
     let (_directory, home) = temp_home();
     let store = TaskStore::open(tasks_dir(&home)).expect("store");
     let mut task = record(&home, "task_settled");
-    task.finish_acked = true;
+    task.mark_finish_acked();
     store.register_if_absent(task).expect("register");
     assert!(store
         .get(&TaskId::new("task_settled"))
@@ -47,7 +47,7 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
             record.progress_pending = Some(PendingProgress {
                 observed_at_ms: 1,
                 sha256: "00".repeat(32),
-                canonical: Vec::new(),
+                report: Default::default(),
             });
         })
         .expect("update");
@@ -59,7 +59,7 @@ fn settled_requires_acknowledged_finish_and_no_pending_intent() {
     store
         .update(&TaskId::new("task_settled"), |record| {
             record.progress_pending = None;
-            record.finish_acked = false;
+            record.finish = None;
         })
         .expect("update");
     assert!(
@@ -106,7 +106,7 @@ async fn runtime_prunes_only_settled_expired_directories() {
     // Seed one settled Task already past retention, and one still pending.
     let store = TaskStore::open(tasks_dir(&home)).expect("store");
     let mut settled = record(&home, "task_done");
-    settled.finish_acked = true;
+    settled.mark_finish_acked();
     settled.group_observed_gone = true;
     settled.terminal_at_ms = Some(1);
     store.register_if_absent(settled).expect("seed settled");
@@ -170,7 +170,7 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
             myrlet_worker::TaskStore::open(tasks_dir(&home))
                 .ok()
                 .and_then(|store| store.get(&task_id))
-                .is_some_and(|record| record.finish_acked)
+                .is_some_and(|record| record.finish_acked())
         },
         Duration::from_secs(10),
     )
@@ -197,7 +197,7 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
         .expect("store")
         .get(&task_id)
         .expect("completed record");
-    assert!(stored.finish_acked, "the Finish was acknowledged");
+    assert!(stored.finish_acked(), "the Finish was acknowledged");
     assert!(
         stored.terminal_at_ms.is_some(),
         "the terminal stamp was recorded"

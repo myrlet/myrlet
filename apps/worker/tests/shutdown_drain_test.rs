@@ -274,10 +274,10 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
         .get(&myrlet_protocol::TaskId::new("task_one"))
         .expect("retained Task record");
     assert!(
-        record.cancel_report.is_none(),
+        record.cancel.is_none(),
         "shutdown records no cancellation answer"
     );
-    assert!(!record.finish_pending, "no Finish is fabricated");
+    assert!(!record.finish_pending(), "no Finish is fabricated");
     assert!(
         process_alive(leader),
         "the TERM-immune execution remains honestly unresolved"

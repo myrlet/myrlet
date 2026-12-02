@@ -122,9 +122,7 @@ impl RuntimeCore {
         let Some(connection_id) = self.session.connection_id() else {
             return ProgressOutcome::Disconnected;
         };
-        let Some(request) = pending.report() else {
-            return ProgressOutcome::Storage("stored Progress intent is invalid".into());
-        };
+        let request = pending.report();
         let stamp = pending.observed_at_ms;
         let digest = pending.sha256.clone();
         match self
@@ -239,7 +237,7 @@ mod tests {
         record.progress_pending = Some(PendingProgress {
             observed_at_ms: future,
             sha256: "00".repeat(32),
-            canonical: Vec::new(),
+            report: Default::default(),
         });
         assert_eq!(next_progress_stamp(&record), Some(future + 1));
     }

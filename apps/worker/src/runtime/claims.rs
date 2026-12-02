@@ -179,6 +179,7 @@ impl RuntimeCore {
             };
         let mut record = LocalTaskRecord::new(task.id.clone(), slot_id, kind, task_dir.clone());
         record.claim_prompt_context = Some(claim_prompt_context);
+        let events_path = record.events_path();
         // The claim is already committed at the Hub, so registration before submission is
         // what makes a replayed claim reply safe: a known `taskId` is never run twice.
         match blocking::register_record(Arc::clone(&self.store), record).await {
@@ -253,7 +254,7 @@ impl RuntimeCore {
         if let Some(harness) = HarnessKind::for_kind(kind) {
             entry.seed_activity(ActivityTracker::new(
                 ActivityTailer::new(harness, ActivityCheckpoint::fresh()),
-                task_dir.join("events.jsonl"),
+                events_path,
                 startup_prompt,
             ));
         }
@@ -303,7 +304,7 @@ impl RuntimeCore {
     async fn record_start_failure(&self, task_id: &TaskId, message: String) {
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
             record.submit_error = Some(message);
-            record.finish_pending = true;
+            record.mark_finish_pending();
             record.group_observed_gone = true;
         })
         .await

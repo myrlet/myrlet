@@ -1,7 +1,9 @@
 //! Harness stdout parsers: Claude Code, Codex, and Pi JSONL normalize into one activity
 //! timeline plus run facts, and malformed input is skipped rather than fatal.
 
-use myrlet_worker::activity::{Activity, ActivityParser, RunFacts, ToolCall, ToolStatus, Usage};
+use myrlet_worker::activity::{
+    Activity, ActivityParser, ActivityStatus, RunFacts, ToolCall, Usage,
+};
 use myrlet_worker::HarnessKind;
 use serde_json::json;
 
@@ -26,7 +28,7 @@ fn running(key: &str, name: &str, input: serde_json::Value) -> Activity {
         input,
         output: None,
         is_error: None,
-        status: ToolStatus::Running,
+        status: ActivityStatus::Running,
     })
 }
 
@@ -43,7 +45,7 @@ fn completed(
         input,
         output: Some(output.to_owned()),
         is_error,
-        status: ToolStatus::Completed,
+        status: ActivityStatus::Completed,
     })
 }
 
@@ -161,7 +163,7 @@ fn codex_stream_normalizes_into_messages_tool_calls_and_summary() {
             input: change_input,
             output: None,
             is_error: None,
-            status: ToolStatus::Completed,
+            status: ActivityStatus::Completed,
         }),
         running("item_3", "command_execution", cat_command.clone()),
         completed(

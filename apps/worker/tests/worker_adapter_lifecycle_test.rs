@@ -267,7 +267,7 @@ async fn restart_recovery_reports_finish_for_a_gone_group() {
         "task_gone",
         "slot-1",
         &far_past_gone_ref(),
-        /*finish_pending=*/ false,
+        /*finish=*/ false,
     )
     .await;
 
@@ -356,7 +356,9 @@ async fn seed_record(
         dir.clone(),
     );
     record.execution_ref = Some(myrlet_protocol::ExecutionRef::new(execution_ref));
-    record.finish_pending = finish;
+    if finish {
+        record.mark_finish_pending();
+    }
     let store = TaskStore::open(tasks_dir).expect("store");
     store.register_if_absent(record).expect("seed record");
 }
@@ -493,7 +495,7 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
             TaskStore::open(home.worker_tasks_dir())
                 .ok()
                 .and_then(|store| store.get(&TaskId::new("task_bad_submit")))
-                .is_some_and(|record| record.finish_acked)
+                .is_some_and(|record| record.finish_acked())
         },
         Duration::from_secs(5),
     )
@@ -503,7 +505,7 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
         .expect("store")
         .get(&TaskId::new("task_bad_submit"))
         .expect("registered Task");
-    assert!(record.finish_acked, "the Finish was acknowledged");
+    assert!(record.finish_acked(), "the Finish was acknowledged");
     assert!(
         record
             .submit_error

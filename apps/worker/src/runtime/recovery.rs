@@ -37,7 +37,7 @@ impl RuntimeCore {
         let records = self.store.load_all();
         tracing::info!(retained = records.len(), "worker recovery starting");
         for record in records {
-            if record.finish_acked {
+            if record.finish_acked() {
                 continue;
             }
             let entry = self.registry.entry(&record.task_id);
@@ -65,7 +65,7 @@ impl RuntimeCore {
                 // Anything else may be a crash between `submit` and the identity write, so the
                 // process cannot be proven either way: nothing is signalled, no cancellation
                 // answer or Finish is invented, and the Slot stays occupied.
-                if record.submit_error.is_none() && !record.finish_pending {
+                if record.submit_error.is_none() && !record.finish_pending() {
                     tracing::warn!(
                         task = %record.task_id,
                         "registered execution has no provable identity; leaving it uncertain"
@@ -90,10 +90,13 @@ impl RuntimeCore {
 
     /// Handling ended: a recorded cancel is confirmed, else a Finish is pending.
     async fn observed_gone(&self, record: &LocalTaskRecord) {
-        if record.cancel_report.is_some() {
+        if record.cancel.is_some() {
             if let Err(error) =
                 blocking::update_record(Arc::clone(&self.store), record.task_id.clone(), |record| {
-                    record.cancel_report = Some((CancelState::Confirmed, None))
+                    if let Some(cancel) = &mut record.cancel {
+                        cancel.state = CancelState::Confirmed;
+                        cancel.reason = None;
+                    }
                 })
                 .await
             {
@@ -129,7 +132,7 @@ impl RuntimeCore {
     /// Record local end of handling and wake the exit handler.
     pub(super) async fn mark_ended(&self, task_id: &myrlet_protocol::TaskId) {
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
-            record.finish_pending = true
+            record.mark_finish_pending()
         })
         .await
         {

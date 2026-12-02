@@ -40,13 +40,6 @@ pub struct ProgressSnapshot {
     pub canonical: Vec<u8>,
 }
 
-impl LocalProgress {
-    /// Whether the reading is a valid report, i.e. worth a reconciliation attempt.
-    pub fn has_report(&self) -> bool {
-        matches!(self, Self::Report(_))
-    }
-}
-
 impl ProgressSnapshot {
     /// Digest one normalized document, as the Worker stores and compares it.
     pub fn of(document: &ProgressFileDocument) -> Result<Self, ProgressValidationError> {

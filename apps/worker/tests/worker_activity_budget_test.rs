@@ -62,7 +62,7 @@ fn seed_finished_claude_task(
         dir,
     );
     record.startup_prompt = startup_prompt.to_owned();
-    record.finish_pending = true;
+    record.mark_finish_pending();
     record.group_observed_gone = true;
     record.activity = ActivityCheckpoint::fresh();
     TaskStore::open(home.worker_tasks_dir())

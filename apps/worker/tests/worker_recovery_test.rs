@@ -483,7 +483,7 @@ async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
     // Exactly the state `record_start_failure` persists: registration stands, the start
     // failure is only a local observation, and no execution identity exists.
     record.submit_error = Some("spawn failed".to_owned());
-    record.finish_pending = true;
+    record.mark_finish_pending();
     record.group_observed_gone = true;
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")

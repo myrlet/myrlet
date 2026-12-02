@@ -46,9 +46,9 @@ impl RuntimeCore {
             return Ok(());
         }
         for record in self.store.load_all() {
-            if let Some((state, reason)) = record.cancel_report.clone() {
-                if !record.cancel_acked {
-                    self.send_cancelled(sink, &record.task_id, state, reason)
+            if let Some(cancel) = &record.cancel {
+                if !cancel.acked {
+                    self.send_cancelled(sink, &record.task_id, cancel.state, cancel.reason.clone())
                         .await?;
                 }
             }
@@ -73,7 +73,7 @@ impl RuntimeCore {
                     let execution_ref = ended.execution_ref.clone();
                     move |record| {
                         record.execution_ref = Some(execution_ref);
-                        record.finish_pending = true;
+                        record.mark_finish_pending();
                         record.group_observed_gone = true;
                     }
                 })
@@ -100,8 +100,8 @@ impl RuntimeCore {
                     if self.session.connection_id().is_none() {
                         continue;
                     }
-                    for record in self.store.load_all() {
-                        self.reconcile_reports(&record.task_id).await;
+                    for task_id in self.store.task_ids() {
+                        self.reconcile_reports(&task_id).await;
                     }
                 }
                 _ = progress_ticker.tick() => {
@@ -110,20 +110,20 @@ impl RuntimeCore {
                     }
                     // One read per Task per tick inside reconciliation: a durable intent
                     // replays, a changed file sends, and an unchanged one writes nothing.
-                    for record in self.store.load_all() {
-                        match self.reconcile_progress(&record.task_id).await {
+                    for task_id in self.store.task_ids() {
+                        match self.reconcile_progress(&task_id).await {
                             ProgressOutcome::Storage(error) => tracing::warn!(
-                                task = %record.task_id,
+                                task = %task_id,
                                 %error,
                                 "progress was not sent because its intent could not be saved"
                             ),
                             ProgressOutcome::ConfirmedUnsaved(error) => tracing::warn!(
-                                task = %record.task_id,
+                                task = %task_id,
                                 %error,
                                 "confirmed progress ack was not saved; it will replay"
                             ),
                             ProgressOutcome::StampExhausted => tracing::warn!(
-                                task = %record.task_id,
+                                task = %task_id,
                                 "progress was not sent because its stamp cannot advance"
                             ),
                             _ => {}
@@ -141,22 +141,13 @@ impl RuntimeCore {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            for record in self.store.load_all() {
-                let Some(_) = record.execution_ref.as_ref() else {
-                    continue;
-                };
-                if record.group_observed_gone {
+            for task_id in self.store.task_ids() {
+                if self.store.pending_group_probe(&task_id).is_none() {
                     continue;
                 }
-                let entry = self.registry.entry(&record.task_id);
+                let entry = self.registry.entry(&task_id);
                 let _guard = entry.reconcile.lock().await;
-                let Some(record) = self.store.get(&record.task_id) else {
-                    continue;
-                };
-                if record.group_observed_gone {
-                    continue;
-                }
-                let Some(execution_ref) = record.execution_ref.as_ref() else {
+                let Some(execution_ref) = self.store.pending_group_probe(&task_id) else {
                     continue;
                 };
                 if super::recovery::probe(execution_ref.as_str()) != Probe::Gone {
@@ -164,26 +155,26 @@ impl RuntimeCore {
                 }
                 let settled = blocking::update_record(
                     Arc::clone(&self.store),
-                    record.task_id.clone(),
+                    task_id.clone(),
                     |record| {
                         record.group_observed_gone = true;
                         // Handling has ended whether or not anyone asked for it: an operator
                         // killed the group by hand and no exit handler will ever report it.
-                        record.finish_pending = true;
-                        if matches!(record.cancel_report, Some((state, _)) if state != CancelState::Confirmed)
-                        {
-                            let reason = record.cancel_report.as_ref().and_then(|(_, r)| r.clone());
-                            record.cancel_report = Some((CancelState::Confirmed, reason));
+                        record.mark_finish_pending();
+                        if let Some(cancel) = &mut record.cancel {
+                            if cancel.state != CancelState::Confirmed {
+                                cancel.state = CancelState::Confirmed;
+                            }
                         }
                     },
                 )
                 .await
                 .unwrap_or_else(|error| {
-                    tracing::warn!(task = %record.task_id, %error, "observed-gone state was not saved");
+                    tracing::warn!(task = %task_id, %error, "observed-gone state was not saved");
                     None
                 });
                 if settled.is_some() {
-                    self.mark_ended(&record.task_id).await;
+                    self.mark_ended(&task_id).await;
                 }
             }
         }
@@ -211,7 +202,7 @@ impl RuntimeCore {
         // Finish (or Result); the Hub still accepts Progress after `finished`/`cancelled`, and
         // an unacknowledged snapshot keeps replaying from its durable intent on later polls.
         let activity_ready = self.upload_activity(&entry, &record, &connection_id).await;
-        if record.finish_pending && !record.finish_acked && activity_ready {
+        if record.finish_pending() && !record.finish_acked() && activity_ready {
             self.post_finish_if_pending(task_id, &connection_id).await;
         }
         self.sync_result(&record, &connection_id).await;
@@ -244,7 +235,7 @@ impl RuntimeCore {
             return;
         };
         let activity_ready = self.upload_activity(&entry, &record, &connection_id).await;
-        if record.finish_pending && !record.finish_acked && activity_ready {
+        if record.finish_pending() && !record.finish_acked() && activity_ready {
             self.post_finish_if_pending(task_id, &connection_id).await;
         }
         self.sync_result(&record, &connection_id).await;
@@ -262,7 +253,7 @@ impl RuntimeCore {
             && self
                 .store
                 .get(task_id)
-                .is_some_and(|record| record.finish_acked)
+                .is_some_and(|record| record.finish_acked())
         {
             entry.release_started_at();
         }
@@ -273,7 +264,7 @@ impl RuntimeCore {
             Ok(Some(_)) => {
                 if let Err(error) =
                     blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
-                        record.finish_acked = true;
+                        record.mark_finish_acked();
                         if record.terminal_at_ms.is_none() {
                             record.terminal_at_ms = Some(crate::now_ms());
                         }
@@ -307,12 +298,12 @@ impl RuntimeCore {
         let started_at_ms = entry.started_at();
         let upload = entry
             .with_activity(|tracker| {
-                tracker.refresh(record.finish_pending);
+                tracker.refresh(record.finish_pending());
                 if tracker.is_drained() {
                     return None;
                 }
                 let run = tracker.run_record(record, started_at_ms);
-                tracker.take_batch(run, MAX_ACTIVITY_REQUEST_BYTES)
+                tracker.take_batch(Some(run), MAX_ACTIVITY_REQUEST_BYTES)
             })
             .flatten();
         let Some(upload) = upload else {
@@ -346,7 +337,7 @@ impl RuntimeCore {
                     }
                 }
                 entry.with_activity(|tracker| {
-                    tracker.acknowledged(upload.acknowledged, record.finish_pending)
+                    tracker.acknowledged(upload.acknowledged, record.finish_pending())
                 });
                 entry.activity_drained()
             }

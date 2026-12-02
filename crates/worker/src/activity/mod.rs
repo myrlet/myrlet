@@ -5,6 +5,8 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
+pub use myrlet_protocol::activity::{ActivityStatus, Usage};
+
 use crate::HarnessKind;
 
 mod claude;
@@ -17,8 +19,8 @@ pub mod tail;
 pub enum Activity {
     /// Assistant text.
     Message { text: String },
-    /// A tool call, emitted as [`ToolStatus::Running`] at start and again as
-    /// [`ToolStatus::Completed`] when its result arrives.
+    /// A tool call, emitted as [`ActivityStatus::Running`] at start and again as
+    /// [`ActivityStatus::Completed`] when its result arrives.
     ToolCall(ToolCall),
     /// The Harness's own final summary, when it declares one.
     Summary { text: String },
@@ -33,25 +35,7 @@ pub struct ToolCall {
     pub input: Value,
     pub output: Option<String>,
     pub is_error: Option<bool>,
-    pub status: ToolStatus,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolStatus {
-    Running,
-    Completed,
-}
-
-/// Normalized token usage: non-cached input, output, cache read/write, and reasoning.
-/// Any value the Harness does not emit stays `None`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Usage {
-    pub input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub cache_read_tokens: Option<u64>,
-    pub cache_write_tokens: Option<u64>,
-    pub reasoning_tokens: Option<u64>,
+    pub status: ActivityStatus,
 }
 
 /// Run facts read from the Harness output; observational only.
@@ -189,7 +173,7 @@ pub(crate) fn running(key: String, name: String, input: Value) -> Activity {
         input,
         output: None,
         is_error: None,
-        status: ToolStatus::Running,
+        status: ActivityStatus::Running,
     })
 }
 
@@ -206,7 +190,7 @@ pub(crate) fn completed(
         input,
         output,
         is_error,
-        status: ToolStatus::Completed,
+        status: ActivityStatus::Completed,
     })
 }
 

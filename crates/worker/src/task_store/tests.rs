@@ -1,0 +1,195 @@
+//! Unit tests for the record shape and the store's write-through concurrency.
+
+use super::*;
+use myrlet_protocol::id::{SlotId, TaskId};
+use myrlet_protocol::inventory::ExecutorKind;
+use myrlet_protocol::paths::ensure_private_dir;
+use myrlet_protocol::progress::ProgressFileDocument;
+use myrlet_protocol::task::CancelState;
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn store(temp: &tempfile::TempDir) -> (TaskStore, TaskId, PathBuf) {
+    ensure_private_dir(&temp.path().join("worker")).unwrap();
+    let tasks = temp.path().join("worker/tasks");
+    ensure_private_dir(&tasks).unwrap();
+    let task_id = TaskId::new("task_prune_race");
+    let dir = tasks.join(task_id.as_str());
+    ensure_private_dir(&dir).unwrap();
+    let record = LocalTaskRecord::new(
+        task_id.clone(),
+        SlotId::new("slot-1"),
+        ExecutorKind::Process,
+        dir.clone(),
+    );
+    let store = TaskStore::open(tasks).unwrap();
+    store.register_if_absent(record).unwrap();
+    (store, task_id, dir)
+}
+
+fn record(task: &str) -> LocalTaskRecord {
+    LocalTaskRecord::new(
+        TaskId::new(task),
+        SlotId::new("slot-1"),
+        ExecutorKind::Process,
+        PathBuf::from(format!("/tmp/{task}")),
+    )
+}
+
+#[test]
+fn prune_waits_for_an_in_flight_update_to_finish_before_removing() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_id, dir) = store(&temp);
+    let store = Arc::new(store);
+
+    let (update_started_tx, update_started_rx) = mpsc::channel();
+    let (release_update_tx, release_update_rx) = mpsc::channel();
+    let updater = {
+        let store = Arc::clone(&store);
+        let task_id = task_id.clone();
+        std::thread::spawn(move || {
+            store
+                .update(&task_id, move |record| {
+                    update_started_tx.send(()).unwrap();
+                    release_update_rx.recv().unwrap();
+                    record.submit_error = Some("serialized update".to_owned());
+                })
+                .unwrap()
+        })
+    };
+    update_started_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("update acquired the store write lock");
+
+    let (pruned_tx, pruned_rx) = mpsc::channel();
+    let pruner = {
+        let store = Arc::clone(&store);
+        let task_id = task_id.clone();
+        std::thread::spawn(move || {
+            let result = store.prune(&task_id).unwrap();
+            pruned_tx.send(result).unwrap();
+        })
+    };
+
+    assert!(
+        pruned_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+        "prune must wait for the in-flight update rather than remove underneath it"
+    );
+    release_update_tx.send(()).unwrap();
+    updater.join().unwrap().expect("updated record");
+    assert!(pruned_rx.recv_timeout(Duration::from_secs(2)).unwrap());
+    pruner.join().unwrap();
+    assert!(!dir.exists());
+    assert!(store.get(&task_id).is_none());
+}
+
+#[test]
+fn non_option_fields_are_required_while_option_fields_stay_optional() {
+    let value = serde_json::to_value(record("task_shape")).unwrap();
+    for field in ["groupObservedGone", "startupPrompt", "activity"] {
+        let mut missing = value.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(
+            serde_json::from_value::<LocalTaskRecord>(missing).is_err(),
+            "a record omitting non-Option field {field} must fail to load"
+        );
+    }
+    for field in [
+        "executionRef",
+        "finish",
+        "resultAckedSha256",
+        "resultPending",
+        "progressAckedSha256",
+        "progressPending",
+        "lastProgressObservedMs",
+        "lastResultObservedMs",
+        "cancel",
+        "claimPromptContext",
+        "submitError",
+        "terminalAtMs",
+    ] {
+        let mut missing = value.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        let loaded: LocalTaskRecord =
+            serde_json::from_value(missing).expect("an omitted Option field is None");
+        assert_eq!(
+            serde_json::to_value(loaded).unwrap().get(field),
+            Some(&serde_json::Value::Null)
+        );
+    }
+}
+
+#[test]
+fn pending_progress_stores_the_report_instead_of_a_byte_array() {
+    let document = ProgressFileDocument::parse_bounded(
+        br#"{"progress":[{"index":1,"title":"Build","status":"running"}]}"#,
+    )
+    .unwrap();
+    let snapshot = crate::progress_watch::ProgressSnapshot::of(&document).unwrap();
+    let pending = PendingProgress::new(4_000, &snapshot);
+    let value = serde_json::to_value(&pending).unwrap();
+    assert!(value.get("canonical").is_none(), "no byte array is stored");
+    assert_eq!(value["report"]["progress"][0]["title"], "Build");
+    assert_eq!(pending.report().observed_at_ms, 4_000);
+    assert_eq!(pending.report().report, document);
+}
+
+#[test]
+fn finish_and_cancel_states_are_explicit_and_monotonic() {
+    let mut record = record("task_state");
+    assert!(!record.finish_pending());
+    assert!(!record.finish_acked());
+
+    record.mark_finish_pending();
+    assert!(record.finish_pending());
+    assert!(!record.finish_acked());
+    assert_eq!(serde_json::to_value(&record).unwrap()["finish"], "pending");
+
+    record.mark_finish_acked();
+    assert!(!record.finish_pending());
+    assert!(record.finish_acked());
+    // A late end-of-handling observation never downgrades an accepted Finish.
+    record.mark_finish_pending();
+    assert!(record.finish_acked());
+    assert_eq!(serde_json::to_value(&record).unwrap()["finish"], "acked");
+
+    record.cancel = Some(CancelReport {
+        state: CancelState::Uncertain,
+        reason: Some("no proof".to_owned()),
+        acked: false,
+    });
+    assert!(!record.settled(), "an unacked cancel keeps the Task open");
+    record.cancel.as_mut().unwrap().acked = true;
+    assert!(record.settled());
+
+    let value = serde_json::to_value(&record).unwrap();
+    assert_eq!(value["cancel"]["state"], "uncertain");
+    assert_eq!(value["cancel"]["acked"], true);
+    assert!(value.get("cancelReport").is_none());
+    assert!(value.get("cancelAcked").is_none());
+}
+
+#[test]
+fn a_legacy_flat_processing_record_fails_closed() {
+    let mut legacy = serde_json::to_value(record("task_legacy")).unwrap();
+    let object = legacy.as_object_mut().unwrap();
+    object.remove("finish");
+    object.insert("finishPending".to_owned(), serde_json::json!(true));
+    object.insert("finishAcked".to_owned(), serde_json::json!(false));
+    object.insert("cancelAcked".to_owned(), serde_json::json!(false));
+    assert!(
+        serde_json::from_value::<LocalTaskRecord>(legacy).is_err(),
+        "an old flat processing record is rejected instead of guessed at"
+    );
+}
+
+#[test]
+fn task_ids_and_len_do_not_clone_full_records() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_id, _) = store(&temp);
+    assert_eq!(store.len(), 1);
+    assert_eq!(store.task_ids(), vec![task_id]);
+    assert!(!store.is_empty());
+}
