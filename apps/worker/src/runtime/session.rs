@@ -61,16 +61,19 @@ impl RuntimeCore {
             let welcome = await_welcome(&mut source).await?;
             Ok::<_, RuntimeError>((sink, source, welcome))
         };
-        tokio::pin!(handshake);
-        let (mut sink, mut source, welcome) = loop {
-            let closed = tokio::select! {
-                result = &mut handshake => break result?,
-                changed = shutdown.changed() => changed.is_err(),
-            };
-            if closed || *shutdown.borrow() {
-                self.shutting_down
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
+        let (mut sink, mut source, welcome) = tokio::select! {
+            _ = shutdown.wait_for(|requested| *requested) => {
+                self.shutting_down.store(true, std::sync::atomic::Ordering::SeqCst);
                 return Ok(Outcome::Shutdown);
+            }
+            result = tokio::time::timeout(Duration::from_millis(myrlet_protocol::ws::LEASE_TTL_MS), handshake) => {
+                match result {
+                    Ok(result) => result?,
+                    Err(_) => {
+                        tracing::warn!("worker handshake timed out before hub.welcome");
+                        return Ok(Outcome::Lost);
+                    }
+                }
             }
         };
         if welcome.worker_id != self.creds.worker_id {

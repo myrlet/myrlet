@@ -149,7 +149,11 @@ impl StubHub {
 
     /// Next frame the Worker sent.
     pub async fn next_frame(&mut self) -> Value {
-        tokio::time::timeout(Duration::from_secs(5), self.frames.recv())
+        self.next_frame_within(Duration::from_secs(5)).await
+    }
+
+    pub async fn next_frame_within(&mut self, timeout: Duration) -> Value {
+        tokio::time::timeout(timeout, self.frames.recv())
             .await
             .expect("worker sent no frame")
             .expect("frame channel closed")

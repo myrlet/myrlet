@@ -19,10 +19,11 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::auth::require_worker;
-use crate::config::{HEARTBEAT_INTERVAL_MS, LEASE_TTL_MS};
+use crate::config::HEARTBEAT_INTERVAL_MS;
 use crate::error::ApiError;
 use crate::state::{now_ms, HubState, LiveWorker, CONNECTION_QUEUE};
 use crate::wakeup::spawn_wakeup;
+use myrlet_protocol::ws::LEASE_TTL_MS;
 
 mod frames;
 

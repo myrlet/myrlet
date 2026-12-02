@@ -48,7 +48,6 @@ export function makeSnapshot(
     category: "general",
     title: `Task ${id}`,
     status: "queued",
-    ownerWorkerId: null,
     createdAtMs: 1,
     updatedAtMs: 1,
     finishedAtMs: null,

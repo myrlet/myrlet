@@ -69,10 +69,7 @@ fn run(options: &[String]) -> Result<(), String> {
             result = &mut worker => owned(result),
             () = &mut signal => match tokio::time::timeout(timeout, &mut worker).await {
                 Ok(result) => owned(result),
-                Err(_) => {
-                    tracing::warn!("shutdown drain exceeded its bound; exiting");
-                    Ok(())
-                }
+                Err(_) => Err("worker shutdown drain exceeded its deadline".to_owned()),
             },
         }
     })

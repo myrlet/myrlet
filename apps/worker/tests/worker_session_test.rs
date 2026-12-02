@@ -794,3 +794,29 @@ async fn an_uncertain_claim_still_replays_after_drain() {
     shutdown.send(true).expect("signal shutdown");
     let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_that_never_welcomes_the_worker_gets_a_new_handshake() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["true"]));
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        WorkerConfig::load(&home.worker_config()).unwrap(),
+        support::credentials(),
+    )
+    .unwrap();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    assert_eq!(
+        hub.next_frame_within(Duration::from_secs(20)).await["kind"],
+        "worker.hello"
+    );
+    shutdown.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), worker)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
