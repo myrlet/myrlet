@@ -286,3 +286,26 @@ async fn a_revoked_workers_heartbeat_closes_the_session() {
         "a revoked Worker's heartbeat stores no liveness"
     );
 }
+
+/// A confirmed loss of authority closes the session, while a transient Store failure
+/// neither acknowledges an uncommitted observation nor pretends authority was lost.
+#[test]
+fn transient_heartbeat_storage_errors_are_classified_separately() {
+    let worker_id = WorkerId::new(WORKER);
+    assert_eq!(
+        heartbeat_outcome(Err(StoreError::Unauthorized), &worker_id, i64::MAX),
+        Dispatched::Close
+    );
+    assert_eq!(
+        heartbeat_outcome(Err(StoreError::InvalidTransition), &worker_id, i64::MAX),
+        Dispatched::Ignored,
+        "a non-authority failure gets no ACK and does not refresh the lease"
+    );
+    assert!(matches!(
+        heartbeat_outcome(Ok(()), &worker_id, i64::MAX),
+        Dispatched::Reply {
+            kind: WorkerWireKind::HubHeartbeatAck,
+            ..
+        }
+    ));
+}

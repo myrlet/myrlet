@@ -203,9 +203,14 @@ pub fn list_tasks(
 
 /// Whether one Task is claimable right now, and which prerequisites still block it.
 ///
-/// Diagnostics are filled only by [`crate::eligibility::diagnose`]; this base read leaves
-/// them at their defaults.
-pub fn eligibility(conn: &Connection, task_id: &TaskId) -> Result<TaskEligibility, StoreError> {
+/// The caller supplies the diagnostics it already computed: the base read never invents a
+/// placeholder fleet observation. A caller that only needs base claimability passes the
+/// empty/default diagnostics deliberately.
+pub fn eligibility(
+    conn: &Connection,
+    task_id: &TaskId,
+    diagnostics: EligibilityDiagnostics,
+) -> Result<TaskEligibility, StoreError> {
     let row = load_task(conn, task_id)?;
     let blocked_by: Vec<BlockingDependency> = blocked_dependencies(conn, task_id)?;
     let claimable = row.status == TaskStatus::Queued && blocked_by.is_empty();
@@ -213,7 +218,7 @@ pub fn eligibility(conn: &Connection, task_id: &TaskId) -> Result<TaskEligibilit
         task_id: task_id.clone(),
         claimable,
         blocked_by,
-        diagnostics: EligibilityDiagnostics::default(),
+        diagnostics,
     })
 }
 

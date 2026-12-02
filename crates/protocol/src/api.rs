@@ -11,6 +11,12 @@ use crate::id::{TaskId, WorkerId, WorkspaceId};
 use crate::snapshot::{SnapshotTaskSummary, SnapshotWorker};
 use crate::task::{RelatedTaskSummary, TaskExecution, TaskRecord, TaskRouting, TaskStatus};
 
+/// Maximum accepted JSON request body for Hub HTTP writes.
+///
+/// The Worker derives its Activity upload budget from this same bound so the two crates
+/// cannot drift into accepting and producing different maximum request sizes.
+pub const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
+
 /// Stable error body; never leaks internal SQLite causes.
 ///
 /// A permission-tier denial carries the required tier and the caller's current tier so a

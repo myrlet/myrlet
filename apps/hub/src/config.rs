@@ -13,7 +13,7 @@ use serde::Deserialize;
 use crate::error::ConfigError;
 
 const BIND_ADDR: &str = "127.0.0.1:4140";
-pub(crate) const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_BODY_BYTES: usize = myrlet_protocol::MAX_REQUEST_BODY_BYTES;
 pub(crate) const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub(crate) const REQUEST_TIMEOUT_MS: u64 = 30_000;
 pub(crate) const MAX_CONCURRENT_REQUESTS: usize = 128;
@@ -27,9 +27,6 @@ pub(crate) const SNAPSHOT_MAX_TASKS: usize = 500;
 pub(crate) const HEARTBEAT_INTERVAL_MS: u64 = 5_000;
 
 const ENV_ADMIN_TOKEN: &str = "MYRLET_ADMIN_TOKEN";
-
-/// Stored free text; an absent value reads as `None`.
-type Text = String;
 
 #[derive(Clone)]
 pub struct HubConfig {
@@ -56,7 +53,7 @@ impl std::fmt::Debug for HubConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FileConfig {
-    bind_addr: Option<Text>,
+    bind_addr: Option<String>,
     shutdown_timeout_ms: Option<u64>,
     ui_enabled: Option<bool>,
 }
@@ -70,7 +67,7 @@ impl HubConfig {
     /// Resolve against an explicit data root and environment lookup, for tests.
     pub fn load(
         root: Option<&Path>,
-        env: impl Fn(&str) -> Option<Text>,
+        env: impl Fn(&str) -> Option<String>,
     ) -> Result<Self, ConfigError> {
         let home = MyrletHome::resolve(root)?;
         let file = read_file_config(&home)?;

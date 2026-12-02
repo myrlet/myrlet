@@ -76,6 +76,24 @@ impl ApiError {
         Self::new(StatusCode::BAD_REQUEST, "BadRequest", message)
     }
 
+    /// The requested resource does not exist or is concealed from this caller.
+    pub fn not_found() -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            "NotFound",
+            "the requested resource does not exist",
+        )
+    }
+
+    /// The presented connection or report stamp is no longer current.
+    pub fn stale_write() -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            "StaleWrite",
+            "a superseded connection or an older report stamp was rejected",
+        )
+    }
+
     pub fn payload_too_large() -> Self {
         Self::new(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -108,11 +126,7 @@ impl ApiError {
 impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
         let (status, code, message) = match error {
-            StoreError::NotFound => (
-                StatusCode::NOT_FOUND,
-                "NotFound",
-                "the requested resource does not exist",
-            ),
+            StoreError::NotFound => return Self::not_found(),
             StoreError::IdempotencyConflict => (
                 StatusCode::CONFLICT,
                 "IdempotencyConflict",
@@ -128,11 +142,7 @@ impl From<StoreError> for ApiError {
                 "InvalidTransition",
                 "the task cannot make this transition",
             ),
-            StoreError::StaleWrite => (
-                StatusCode::CONFLICT,
-                "StaleWrite",
-                "a superseded connection or an older report stamp was rejected",
-            ),
+            StoreError::StaleWrite => return Self::stale_write(),
             StoreError::CapabilityExists => (
                 StatusCode::CONFLICT,
                 "CapabilityExists",
@@ -173,7 +183,7 @@ impl From<StoreError> for ApiError {
             StoreError::InvalidInput(_) => (
                 StatusCode::BAD_REQUEST,
                 "InvalidInput",
-                "the request is not valid for this Task",
+                "the request is not valid",
             ),
             StoreError::CursorExpired => (
                 StatusCode::GONE,

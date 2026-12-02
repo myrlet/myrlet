@@ -20,6 +20,8 @@ use myrlet_protocol::{
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use myrlet_store::StoreError;
+
 use super::{build_hub_frame, send_message};
 use crate::state::{now_ms, HubState};
 
@@ -115,7 +117,9 @@ pub(super) async fn dispatch(
 ///
 /// A refused liveness write (for example a Worker revoked since it connected) closes the
 /// session instead of answering `hub.heartbeat_ack`, so an untrusted session cannot stay
-/// online on its unchanged in-memory connection.
+/// online on its unchanged in-memory connection. A transient Store failure is different:
+/// nothing was committed, so no ACK is sent and the lease is not refreshed; the session
+/// closes through the ordinary lease expiry if liveness cannot be recorded in time.
 async fn heartbeat(
     state: &HubState,
     worker_id: &WorkerId,
@@ -128,17 +132,30 @@ async fn heartbeat(
             state.store.touch_worker_seen(worker, now).await
         })
         .await;
-    let Some(seen) = recorded else {
+    let Some(recorded) = recorded else {
         return Dispatched::Superseded;
     };
-    if seen.is_err() {
-        return Dispatched::Close;
-    }
-    Dispatched::Reply {
-        kind: WorkerWireKind::HubHeartbeatAck,
-        payload: to_value(HubHeartbeatAckPayload {
-            server_time_ms: now,
-        }),
+    heartbeat_outcome(recorded, worker_id, now)
+}
+
+/// Translate one liveness write result without claiming an uncommitted observation.
+fn heartbeat_outcome(
+    recorded: Result<(), StoreError>,
+    worker_id: &WorkerId,
+    now: i64,
+) -> Dispatched {
+    match recorded {
+        Ok(()) => Dispatched::Reply {
+            kind: WorkerWireKind::HubHeartbeatAck,
+            payload: to_value(HubHeartbeatAckPayload {
+                server_time_ms: now,
+            }),
+        },
+        Err(StoreError::Unauthorized) => Dispatched::Close,
+        Err(error) => {
+            tracing::warn!(%error, %worker_id, "heartbeat liveness write failed; not acknowledging");
+            Dispatched::Ignored
+        }
     }
 }
 

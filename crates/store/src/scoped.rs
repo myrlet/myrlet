@@ -7,6 +7,8 @@
 //! [`RelatedTaskSummary`] so prompts, inputs, metadata, claim, Progress, Result, Summary,
 //! run record, and Activity never leak.
 
+use std::collections::HashSet;
+
 use rusqlite::{params, Connection};
 
 use myrlet_protocol::{
@@ -185,13 +187,15 @@ pub fn eligibility_for_worker(
     conn: &Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,
+    online_map: &HashSet<WorkerId>,
+    now_ms: i64,
 ) -> Result<Option<TaskEligibility>, StoreError> {
     let visible = worker_claimed(conn, worker_id, task_id)?
         || related_to_assignment(conn, worker_id, task_id)?;
     if !visible {
         return Ok(None);
     }
-    reads::eligibility(conn, task_id).map(Some)
+    crate::eligibility::diagnose(conn, task_id, online_map, now_ms).map(Some)
 }
 
 /// Worker-tier `GET /v1/tasks/{id}/activity`: the claiming Worker may page its own Task.

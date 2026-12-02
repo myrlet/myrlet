@@ -25,8 +25,9 @@ pub mod ui;
 pub mod workers;
 pub mod workspaces;
 
-/// Upper bound of an accepted `Idempotency-Key` header value.
+/// Upper bound of an accepted `Idempotency-Key` or `Myrlet-Connection-Id` value.
 const MAX_IDEMPOTENCY_KEY_BYTES: usize = 200;
+const HEADER_TOO_LONG: &str = "a request header value exceeds the maximum length";
 
 /// Build the complete V1 Hub router from the shared state.
 pub fn build_router(state: HubState) -> Router {
@@ -120,32 +121,37 @@ pub(crate) async fn authorize_command(
 }
 
 fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
-    let value = headers
-        .get("idempotency-key")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if value.is_empty() || value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
+    let value = header_text(headers, "idempotency-key");
+    if value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
+        return Err(ApiError::bad_request(HEADER_TOO_LONG));
+    }
+    if value.is_empty() {
         return Err(ApiError::bad_request(
             "a non-empty Idempotency-Key header is required",
         ));
     }
-    Ok(value)
+    Ok(value.to_owned())
 }
 
 /// Read the `Myrlet-Connection-Id` header a Worker HTTP write must carry.
 pub(crate) fn connection_id(headers: &HeaderMap) -> Result<String, ApiError> {
-    let value = headers
-        .get(CONNECTION_ID_HEADER)
+    let value = header_text(headers, CONNECTION_ID_HEADER);
+    if value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
+        return Err(ApiError::bad_request(HEADER_TOO_LONG));
+    }
+    if value.is_empty() {
+        return Err(ApiError::stale_write());
+    }
+    Ok(value.to_owned())
+}
+
+/// Read one trim-oriented text header; absent or non-UTF-8 values read as empty.
+fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers
+        .get(name)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .trim()
-        .to_string();
-    if value.is_empty() {
-        return Err(ApiError::from(myrlet_store::StoreError::StaleWrite));
-    }
-    Ok(value)
 }
 
 /// Run one Worker HTTP write's Store mutation under the per-Worker connection fence.
@@ -168,7 +174,7 @@ where
     state
         .fenced(worker_id, presented_connection_id, mutate)
         .await
-        .unwrap_or_else(|| Err(myrlet_store::StoreError::StaleWrite.into()))
+        .unwrap_or_else(|| Err(ApiError::stale_write()))
 }
 
 /// Buffer and decode one bounded JSON body. Callers authenticate **before** calling this.
@@ -333,5 +339,28 @@ mod tests {
         // Only after the mutation releases the fence does replacement install the new one.
         replacement.await.expect("replacement completes");
         assert!(state.is_current_connection(&worker, "conn_newer"));
+    }
+
+    /// Both Worker write headers share one reader and one length bound; only an absent or
+    /// empty connection token retains its established `409 StaleWrite` meaning.
+    #[test]
+    fn worker_write_headers_share_one_reader_and_length_bound() {
+        let overlong = "x".repeat(MAX_IDEMPOTENCY_KEY_BYTES + 1);
+        let mut headers = HeaderMap::new();
+        headers.insert("idempotency-key", overlong.parse().unwrap());
+        let key = idempotency_key(&headers).unwrap_err();
+        assert_eq!(key.status(), axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(key.code(), "BadRequest");
+
+        let mut headers = HeaderMap::new();
+        headers.insert(CONNECTION_ID_HEADER, overlong.parse().unwrap());
+        let connection = connection_id(&headers).unwrap_err();
+        assert_eq!(connection.status(), key.status());
+        assert_eq!(connection.code(), key.code());
+
+        assert!(is_stale_write(connection_id(&HeaderMap::new())));
+        let mut valid = HeaderMap::new();
+        valid.insert(CONNECTION_ID_HEADER, " conn_current ".parse().unwrap());
+        assert_eq!(connection_id(&valid).unwrap(), "conn_current");
     }
 }

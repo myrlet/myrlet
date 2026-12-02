@@ -4,10 +4,10 @@ use std::collections::HashSet;
 
 use myrlet_protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, CancelTaskRequest,
-    CapabilityListResponse, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot,
-    HubEventEnvelope, StatsResponse, TaskBundleImportRequest, TaskDefinition, TaskEligibility,
-    TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection,
-    TaskTreeResponse, UpdateTaskRequest, WorkerId,
+    CapabilityListResponse, ClaimTaskRequest, ClaimTaskResponse, EligibilityDiagnostics,
+    FinishTaskRequest, GlobalSnapshot, HubEventEnvelope, StatsResponse, TaskBundleImportRequest,
+    TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
+    TaskRecord, TaskTreeDirection, TaskTreeResponse, UpdateTaskRequest, WorkerId,
 };
 
 use crate::{
@@ -200,9 +200,13 @@ impl HubStore {
         &self,
         worker_id: WorkerId,
         task_id: TaskId,
+        online_map: HashSet<WorkerId>,
+        now_ms: i64,
     ) -> Result<Option<TaskEligibility>, StoreError> {
         self.db
-            .call(move |conn| scoped::eligibility_for_worker(conn, &worker_id, &task_id))
+            .call(move |conn| {
+                scoped::eligibility_for_worker(conn, &worker_id, &task_id, &online_map, now_ms)
+            })
             .await
     }
 
@@ -333,7 +337,7 @@ impl HubStore {
     /// Claimability of one Task, used for diagnostic reads.
     pub async fn task_eligibility(&self, task_id: TaskId) -> Result<TaskEligibility, StoreError> {
         self.db
-            .call(move |conn| reads::eligibility(conn, &task_id))
+            .call(move |conn| reads::eligibility(conn, &task_id, EligibilityDiagnostics::default()))
             .await
     }
 

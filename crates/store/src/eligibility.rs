@@ -39,9 +39,8 @@ pub fn diagnose(
     online_map: &HashSet<WorkerId>,
     now_ms: i64,
 ) -> Result<TaskEligibility, StoreError> {
-    let mut eligibility = reads::eligibility(conn, task_id)?;
-    eligibility.diagnostics = diagnostics(conn, task_id, online_map, now_ms)?;
-    Ok(eligibility)
+    let diagnostics = diagnostics(conn, task_id, online_map, now_ms)?;
+    reads::eligibility(conn, task_id, diagnostics)
 }
 
 /// Compute the diagnostic hints for one Task over two separate worker sets.
