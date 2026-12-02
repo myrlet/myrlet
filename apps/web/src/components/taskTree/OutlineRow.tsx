@@ -17,6 +17,7 @@ import { ChevronRight, Copy, GitBranch, RotateCcw } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
 import {
+  CANCEL_STATE_LABELS,
   EXECUTOR_KIND_LABELS,
   formatCount,
   formatProgressCounts,
@@ -231,9 +232,18 @@ export function OutlineRow(props: OutlineRowProps) {
           ) : null}
       </div>
 
-      {/* 2. Honest V1 status badge */}
+      {/* 2. Honest V1 status badge, plus the cancellation answer when one is
+          recorded: `cancelled` alone never proves the process stopped. */}
       <div role="cell" className="list-cell list-cell-status">
         <TaskStatusBadge status={row.status} />
+        {row.status === "cancelled" && row.task.cancelState !== null ? (
+          <span
+            className="list-cancel-state"
+            title={CANCEL_STATE_LABELS[row.task.cancelState]}
+          >
+            {CANCEL_STATE_LABELS[row.task.cancelState]}
+          </span>
+        ) : null}
       </div>
 
       {/* 3. Latest Progress summary only; no dash placeholder when absent. On

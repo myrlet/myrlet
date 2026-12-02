@@ -65,6 +65,7 @@ impl Derived {
             claimed_worker_id: row.claimed_worker_id.clone(),
             slot_id: row.slot_id.clone(),
             executor_kind: row.executor_kind,
+            cancel_state: row.cancel_state,
             progress_summary: self.documents.get(id).map(ProgressFileDocument::summary),
             activity_count: self.activity_counts.get(id).copied().unwrap_or(0),
             subtree: self.subtrees.get(id).cloned().unwrap_or_default(),

@@ -1554,6 +1554,10 @@
   line-height: 1.5;
 }
 
+.overview-cancel-state {
+  font-weight: 600;
+}
+
 .overview-source-grid {
   flex: none;
   display: grid;

@@ -5,8 +5,9 @@
  * board never jumps:
  *
  * 1. micro-meta — exactly one semantic state indicator (a pulsing dot for
- *    `dispatched`, an icon for the other four states), the compact relationship
- *    chips (`⑂` subtree, `dep` dependencies), and the last Hub write;
+ *    `dispatched`, the neutral status shape for the other four states), the
+ *    compact relationship chips (`⑂` subtree, `dep` dependencies), and the last
+ *    Hub write;
  * 2. title — at most two lines, full text in the tooltip;
  * 3. one no-wrap signal row for the state: a segmented Progress bar plus its
  *    reported counts for a dispatched claim, the blocking count while held, the
@@ -16,8 +17,10 @@
  *    hover-revealed open affordance.
  *
  * The card never invents a count, an estimate, a cancel answer, or a Result.
- * `finished` means only "Handling ended": the icon is paired with the full
- * wording in the accessible name, never a success verdict. Terminal cards
+ * `finished` means only "Handling ended": the neutral shape is paired with the
+ * full wording in the accessible name, never a success verdict. A cancelled
+ * Task keeps its reported cancellation answer on the signal line, because the
+ * terminal status alone never proves the Harness process stopped. Terminal cards
  * recede (`data-terminal`) until hover, selection, or focus. In dim mode the
  * card stays in its layout position but renders muted and never takes pointer
  * events.
@@ -26,18 +29,15 @@
 import {
   AlertTriangle,
   ArrowRight,
-  CircleCheck,
-  Clock,
   FileText,
   GitBranch,
-  PauseCircle,
-  XCircle,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { shortId } from "../../model/shortId";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import type {
+  CancelState,
   ProgressSummary,
   SnapshotTaskSummary,
   TaskRecord,
@@ -55,6 +55,7 @@ import {
 import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
 import type { AtlasDensity } from "./atlasViewport";
 import { HarnessGlyph } from "../workers/WorkerInventory";
+import { StatusGlyph } from "../StatusBadge";
 import type { TaskWorkContext } from "../../model/taskContext";
 
 interface AtlasTaskNodeProps {
@@ -147,6 +148,7 @@ function signalFact(
   taskTitles: ReadonlyMap<string, string>,
   contextKind: TaskWorkContext["kind"] | null,
   workerOnline: boolean,
+  cancelState: CancelState | null,
 ): SignalFact {
   switch (task.status) {
     case "held": {
@@ -219,11 +221,16 @@ function signalFact(
       return { text, ariaText: text, tone: "finished", summary: null };
     }
     case "cancelled": {
+      /* Cancelled is terminal, but the cancellation answer alone says whether
+         the Worker could prove the process ended; it stays on the signal line. */
+      const answer =
+        cancelState === null ? "" : ` · ${CANCEL_STATE_LABELS[cancelState]}`;
       const summary = task.progressSummary;
       if (summary === null) {
+        const text = `${TASK_STATUS_META.cancelled.label}${answer}`;
         return {
-          text: TASK_STATUS_META.cancelled.label,
-          ariaText: TASK_STATUS_META.cancelled.label,
+          text,
+          ariaText: text,
           tone: "cancel",
           summary: null,
         };
@@ -231,9 +238,9 @@ function signalFact(
       // The same counts the List shows; without a terminal timing fact the
       // duration is omitted rather than invented.
       const duration = taskDuration(task);
-      const text = `${TASK_STATUS_META.cancelled.label} at step ${formatProgressCounts(summary)}${
-        duration === null ? "" : ` · ${duration}`
-      }`;
+      const text = `${TASK_STATUS_META.cancelled.label} at step ${formatProgressCounts(
+        summary,
+      )}${duration === null ? "" : ` · ${duration}`}${answer}`;
       return { text, ariaText: text, tone: "cancel", summary: null };
     }
   }
@@ -258,17 +265,10 @@ function StatusIndicator({
       </span>
     );
   }
-  const Icon =
-    status === "held"
-      ? PauseCircle
-      : status === "queued"
-        ? Clock
-        : status === "finished"
-          ? CircleCheck
-          : XCircle;
+  const meta = TASK_STATUS_META[status];
   return (
     <span className="atlas-node-indicator" data-status={status} aria-hidden="true">
-      <Icon size={13} strokeWidth={1.75} />
+      <StatusGlyph shape={meta.shape} />
     </span>
   );
 }
@@ -376,6 +376,7 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
     taskTitles,
     taskContext?.kind ?? null,
     online,
+    cancelState,
   );
   const updatedText = formatRelativeTime(task.updatedAtMs);
   const workerName =
@@ -414,9 +415,6 @@ export function AtlasTaskNode(props: AtlasTaskNodeProps) {
   }
   if (signal.ariaText !== meta.label) {
     accessibleParts.push(signal.ariaText);
-  }
-  if (task.status === "cancelled" && cancelState !== null) {
-    accessibleParts.push(CANCEL_STATE_LABELS[cancelState]);
   }
   if (workerTitle !== "") {
     accessibleParts.push(workerTitle);

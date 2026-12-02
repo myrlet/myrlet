@@ -316,6 +316,22 @@ async fn a_duplicate_cancellation_report_is_recorded_without_a_second_event() {
         event.is_none(),
         "a duplicate report emits no second state-change event"
     );
+
+    // The Snapshot summary carries the cancellation answer, so an uncertain
+    // cancellation stays visible without a second full Task read.
+    let snapshot = store
+        .list_snapshot(HashSet::new(), 10, T0 + 3)
+        .await
+        .unwrap();
+    let summary = snapshot
+        .tasks
+        .iter()
+        .find(|task| task.id == record.id)
+        .expect("the cancelled Task is in the Snapshot");
+    assert_eq!(
+        summary.cancel_state,
+        Some(myrlet_protocol::CancelState::Confirmed)
+    );
 }
 
 #[tokio::test]

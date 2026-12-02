@@ -16,7 +16,7 @@ import type { TaskStatus, WorkerApprovalStatus } from "../api/types";
 import type { StatusShape } from "../format";
 import { TASK_STATUS_META } from "../format";
 
-function StatusGlyph({ shape }: { readonly shape: StatusShape }) {
+export function StatusGlyph({ shape }: { readonly shape: StatusShape }) {
   return <span className="status-glyph" data-shape={shape} aria-hidden="true" />;
 }
 

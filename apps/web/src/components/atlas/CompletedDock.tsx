@@ -7,10 +7,11 @@
  */
 
 import { useMemo, useState } from "react";
-import { CheckCircle2, ChevronUp, X, XCircle } from "lucide-react";
+import { ChevronUp, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, TaskStatus } from "../../api/types";
 import { TASK_STATUS_META, formatRelativeTime } from "../../format";
+import { StatusGlyph } from "../StatusBadge";
 
 export interface CompletedDockProps {
   readonly archived: readonly SnapshotTaskSummary[];
@@ -20,7 +21,6 @@ export interface CompletedDockProps {
 
 function DockStatus({ status }: { readonly status: TaskStatus }) {
   const meta = TASK_STATUS_META[status];
-  const Icon = status === "finished" ? CheckCircle2 : XCircle;
   return (
     <span
       className="completed-dock-status"
@@ -29,7 +29,7 @@ function DockStatus({ status }: { readonly status: TaskStatus }) {
       aria-label={`${meta.label} — ${meta.description}`}
       title={`${meta.label} — ${meta.description}`}
     >
-      <Icon size={12} strokeWidth={1.75} aria-hidden="true" />
+      <StatusGlyph shape={meta.shape} />
       <span>{meta.label}</span>
     </span>
   );

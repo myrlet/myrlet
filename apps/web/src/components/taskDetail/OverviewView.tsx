@@ -23,7 +23,7 @@ import type {
   TaskTreeResponse,
   WorkerRecord,
 } from "../../api/types";
-import { TASK_STATUS_META, formatRelativeTime } from "../../format";
+import { CANCEL_STATE_LABELS, TASK_STATUS_META, formatRelativeTime } from "../../format";
 import { shortId } from "../../model/shortId";
 import { descendantCounts, descendantUnfinishedCount } from "../../model/subtree";
 import { displayCancelReason } from "../../model/taskContext";
@@ -282,13 +282,23 @@ function SubtaskSituation({
 }
 
 function CancellationNotice({ task }: { readonly task: TaskRecord }) {
-  if (task.status !== "cancelled" || !task.cancelReason) {
+  if (task.status !== "cancelled") {
+    return null;
+  }
+  const answer =
+    task.cancelState === null ? null : CANCEL_STATE_LABELS[task.cancelState];
+  const reason =
+    task.cancelReason === null || task.cancelReason === ""
+      ? null
+      : displayCancelReason(task.cancelReason);
+  if (answer === null && reason === null) {
     return null;
   }
   return (
-    <section className="overview-cancel-reason" aria-label="Recorded cancellation reason">
-      <span className="workspace-context-kicker">已记录取消原因</span>
-      <p>{displayCancelReason(task.cancelReason)}</p>
+    <section className="overview-cancel-reason" aria-label="Recorded cancellation">
+      <span className="workspace-context-kicker">取消记录</span>
+      {answer === null ? null : <p className="overview-cancel-state">{answer}</p>}
+      {reason === null ? null : <p>{reason}</p>}
     </section>
   );
 }
