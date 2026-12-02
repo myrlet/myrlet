@@ -16,7 +16,6 @@ pub use adapter::{
     build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, SubmitRequest,
     EXIT_CHANNEL_CAPACITY,
 };
-pub use myrlet_protocol::WORKER_PROTOCOL_VERSION;
 pub use progress_watch::{
     hex_digest, read_local_progress, LocalProgress, ProgressReadError, ProgressSnapshot,
 };

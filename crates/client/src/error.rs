@@ -24,8 +24,6 @@ pub enum ClientError {
     Decode(String),
     #[error("SSE stream exceeded the bounded buffer")]
     StreamOverflow,
-    #[error("the request was cancelled")]
-    Cancelled,
 }
 
 impl ClientError {

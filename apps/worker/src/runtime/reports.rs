@@ -8,9 +8,6 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use myrlet_protocol::activity::ActivityUploadRequest;
-use myrlet_worker::activity::tail::ActivityCheckpoint;
-
 use myrlet_protocol::{CancelState, TaskId};
 use myrlet_worker::process_group::Probe;
 use myrlet_worker::LocalTaskRecord;
@@ -308,45 +305,35 @@ impl RuntimeCore {
         connection_id: &str,
     ) -> bool {
         let started_at_ms = entry.started_at();
-        let prepared = entry
+        let upload = entry
             .with_activity(|tracker| {
                 tracker.refresh(record.finish_pending);
                 if tracker.is_drained() {
                     return None;
                 }
                 let run = tracker.run_record(record, started_at_ms);
-                let upload = tracker.take_batch(run, MAX_ACTIVITY_REQUEST_BYTES)?;
-                Some(Prepared {
-                    request: ActivityUploadRequest {
-                        run: upload.run,
-                        items: upload.items,
-                        harness_summary: upload.summary,
-                    },
-                    acknowledged: upload.acknowledged,
-                    checkpoint: upload.drained.then_some(upload.checkpoint),
-                    final_payload: record.finish_pending,
-                })
+                tracker.take_batch(run, MAX_ACTIVITY_REQUEST_BYTES)
             })
             .flatten();
-        let Some(prepared) = prepared else {
+        let Some(upload) = upload else {
             return entry.activity_drained();
         };
-        if prepared.request.items.is_empty()
-            && prepared.request.run.is_none()
-            && prepared.request.harness_summary.is_none()
+        if upload.request.items.is_empty()
+            && upload.request.run.is_none()
+            && upload.request.harness_summary.is_none()
         {
             return entry.activity_drained();
         }
         match self
             .reporter
-            .post_activity(connection_id, &record.task_id, &prepared.request)
+            .post_activity(connection_id, &record.task_id, &upload.request)
             .await
         {
             Ok(_) => {
                 // The checkpoint becomes durable only for the final batch that empties the
                 // queue. An earlier partial batch keeps the last accepted offset; a restart
                 // then re-parses and re-upserts already-uploaded `seq`s idempotently.
-                if let Some(checkpoint) = prepared.checkpoint {
+                if let Some(checkpoint) = upload.checkpoint {
                     if let Err(error) = blocking::update_record(
                         Arc::clone(&self.store),
                         record.task_id.clone(),
@@ -361,8 +348,8 @@ impl RuntimeCore {
                 entry.with_activity(|tracker| {
                     TaskEntry::acknowledge_activity(
                         tracker,
-                        prepared.acknowledged,
-                        prepared.final_payload,
+                        upload.acknowledged,
+                        record.finish_pending,
                     )
                 });
                 entry.activity_drained()
@@ -392,15 +379,6 @@ impl RuntimeCore {
             "report deferred until the next poll or reconnect"
         );
     }
-}
-
-/// One prepared Activity upload: an ordered prefix, the checkpoint to persist only once that
-/// prefix drains the queue, and whether this is the finalized payload.
-struct Prepared {
-    request: ActivityUploadRequest,
-    acknowledged: usize,
-    checkpoint: Option<ActivityCheckpoint>,
-    final_payload: bool,
 }
 
 /// Conservative per-request Activity budget, below the Hub's fixed 2 MiB request-body bound.

@@ -71,11 +71,6 @@ pub struct WorkerRuntime {
     core: Arc<RuntimeCore>,
 }
 
-impl WorkerRuntime {
-    /// Pending-claim retry interval used while a lost acknowledgement is unexplained.
-    pub const CLAIM_RETRY_INTERVAL: Duration = Duration::from_secs(1);
-}
-
 /// The live, reloadable half of the runtime: current config, reported inventory, adapters.
 ///
 /// Claim admission reads this one snapshot, so the Slot selected for a claim and the

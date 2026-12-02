@@ -115,11 +115,6 @@ impl LocalReply {
     }
 }
 
-/// Resolve the Worker control socket inside `MYRLET_HOME`.
-pub fn control_socket_path(worker_dir: &Path) -> PathBuf {
-    worker_dir.join("control.sock")
-}
-
 /// Send one command to the running Worker and read its reply.
 pub fn send(socket: &Path, command: &LocalCommand) -> Result<LocalReply, LocalChannelError> {
     let mut stream = UnixStream::connect(socket).map_err(|source| LocalChannelError::Connect {

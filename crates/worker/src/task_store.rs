@@ -376,15 +376,6 @@ impl TaskStore {
         Ok(index.remove(task_id).is_some())
     }
 
-    /// Whether nothing is still owed to the Hub for this Task: the Finish is acknowledged
-    /// and no Progress intent, reconciliation debt, Result revision, or unacked cancel
-    /// remains. Activity convergence is tracked in memory by the runtime, not here.
-    pub fn settled(&self, task_id: &TaskId) -> bool {
-        self.read()
-            .get(task_id)
-            .is_some_and(LocalTaskRecord::settled)
-    }
-
     /// The private directory for one Task, verified `0700` and created if absent.
     pub fn task_dir(&self, task_id: &TaskId) -> Result<PathBuf, StoreError> {
         if !task_id.is_valid_segment() {
