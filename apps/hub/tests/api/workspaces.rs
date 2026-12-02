@@ -1,19 +1,14 @@
-//! Workspace catalog authorization, CRUD, and Task reference API tests.
+#![allow(unused_imports)]
 
-mod common;
+use std::time::Duration;
 
-use common::{start, Hub};
-use serde_json::json;
+use futures::StreamExt;
+use myrlet_protocol::{WorkerId, SNAPSHOT_SCHEMA_VERSION, WORKER_PROTOCOL_VERSION};
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
 
-async fn create_task(hub: &Hub, key: &str, workspace_id: &str) -> (u16, serde_json::Value) {
-    let body = json!({
-        "title": key,
-        "prompt": "p",
-        "workspaceId": workspace_id,
-    })
-    .to_string();
-    hub.post_admin("/v1/tasks", Some(key), Some(&body)).await
-}
+use crate::common::{self, *};
 
 #[tokio::test]
 async fn the_default_catalog_is_admin_writable_and_owner_readable() {
@@ -190,4 +185,14 @@ async fn tasks_must_reference_an_existing_workspace_and_block_its_deletion() {
     assert_eq!(filtered.0, 200, "{}", filtered.1);
     assert_eq!(filtered.1["totalTasks"], 1);
     assert_eq!(filtered.1["tasks"][0]["workspaceId"], "ops+prod:one");
+}
+
+async fn create_task(hub: &Hub, key: &str, workspace_id: &str) -> (u16, serde_json::Value) {
+    let body = json!({
+        "title": key,
+        "prompt": "p",
+        "workspaceId": workspace_id,
+    })
+    .to_string();
+    hub.post_admin("/v1/tasks", Some(key), Some(&body)).await
 }

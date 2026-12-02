@@ -1,0 +1,13 @@
+//! End-to-end store tests over an in-memory Hub database.
+//!
+//! Each module owns one decision surface; shared fixtures live in [`support`].
+
+mod activity;
+mod authority;
+mod claims;
+mod events;
+mod graph;
+mod reports;
+mod result;
+mod submission;
+mod support;

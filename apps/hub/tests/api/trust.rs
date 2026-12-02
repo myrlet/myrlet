@@ -1,9 +1,144 @@
-//! Worker approval, Admin attributes, the capability list, and the Security & Trust API.
+#![allow(unused_imports)]
 
-mod common;
+use std::time::Duration;
 
-use common::{claim_body, queued_task, read_frame, start, ADMIN};
-use serde_json::json;
+use futures::StreamExt;
+use myrlet_protocol::{WorkerId, SNAPSHOT_SCHEMA_VERSION, WORKER_PROTOCOL_VERSION};
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+use crate::common::{self, *};
+
+#[tokio::test]
+async fn a_new_pairing_defaults_to_the_worker_tier() {
+    let hub = start().await;
+    let (worker_id, _credential) = hub.pair().await;
+    let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
+    assert_eq!(detail.0, 200, "{}", detail.1);
+    assert_eq!(detail.1["worker"]["permissionTier"], "worker");
+    assert!(detail.1.get("permissionTier").is_none());
+}
+
+#[tokio::test]
+async fn only_admin_changes_worker_attributes() {
+    let hub = start().await;
+    let (worker_id, worker_credential) = hub.pair().await;
+    let path = format!("/v1/workers/{worker_id}");
+
+    // Missing credentials are 401; a Worker credential is 403 with the tier it needs.
+    assert_eq!(
+        hub.request(
+            "PATCH",
+            &path,
+            None,
+            None,
+            Some(r#"{"permissionTier":"owner"}"#)
+        )
+        .await
+        .0,
+        401
+    );
+    let denied = hub
+        .request(
+            "PATCH",
+            &path,
+            Some(&worker_credential),
+            None,
+            Some(r#"{"permissionTier":"owner"}"#),
+        )
+        .await;
+    assert_eq!(denied.0, 403, "{}", denied.1);
+    assert_eq!(denied.1["error"], "Forbidden");
+    assert_eq!(denied.1["requiredTier"], "admin");
+    assert_eq!(denied.1["currentTier"], "worker");
+
+    // Admin may assign `worker` or `owner`, a display name, and roles — never `admin`.
+    let body = r#"{"permissionTier":"owner","name":"builder","roles":["gpu"]}"#;
+    let updated = hub.patch_admin(&path, Some(body)).await;
+    assert_eq!(updated.0, 200, "{}", updated.1);
+    assert_eq!(updated.1["permissionTier"], "owner");
+    assert_eq!(updated.1["name"], "builder");
+    assert_eq!(updated.1["roles"][0], "gpu");
+    let rejected = hub
+        .patch_admin(&path, Some(r#"{"permissionTier":"admin"}"#))
+        .await;
+    assert_eq!(rejected.0, 400, "{}", rejected.1);
+    assert_eq!(rejected.1["error"], "BadRequest");
+    let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
+    assert_eq!(detail.1["worker"]["name"], "builder");
+    assert_eq!(detail.1["worker"]["roles"][0], "gpu");
+    assert_eq!(detail.1["worker"]["permissionTier"], "owner");
+}
+
+#[tokio::test]
+async fn credential_rotation_preserves_the_tier_and_repairing_resets_it() {
+    let hub = start().await;
+    let (worker_id, credential) = hub.pair().await;
+    hub.set_tier(&worker_id, "owner").await;
+
+    let rotated = hub
+        .post_admin(&format!("/v1/workers/{worker_id}/rotate"), None, None)
+        .await;
+    assert_eq!(rotated.0, 200, "rotation failed: {rotated:?}");
+    assert_eq!(
+        hub.get_admin(&format!("/v1/workers/{worker_id}")).await.1["worker"]["permissionTier"],
+        "owner"
+    );
+
+    // Revocation then re-pairing starts a fresh trust decision at the `worker` tier.
+    assert_eq!(
+        hub.post_admin(&format!("/v1/workers/{worker_id}/revoke"), None, None)
+            .await
+            .0,
+        204
+    );
+    assert_eq!(
+        hub.request("GET", "/v1/workers", Some(&credential), None, None)
+            .await
+            .0,
+        401,
+        "a revoked credential is no longer valid"
+    );
+    let (repaired, _credential) = hub.pair_as(Some(&worker_id)).await;
+    assert_eq!(repaired, worker_id);
+    assert_eq!(
+        hub.get_admin(&format!("/v1/workers/{worker_id}")).await.1["worker"]["permissionTier"],
+        "worker"
+    );
+}
+
+#[tokio::test]
+async fn worker_eligibility_reports_real_fleet_diagnostics() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "worker-diagnostics")
+        .await;
+
+    let (status, body) = hub
+        .request(
+            "GET",
+            &format!("/v1/tasks/{task_id}/eligibility"),
+            Some(&credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["taskId"], task_id);
+    assert_eq!(body["diagnostics"]["onlineEligibleWorkerCount"], 1);
+    assert!(body["diagnostics"]["missingCapabilities"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(body["diagnostics"]["queuedForMs"], serde_json::Value::Null);
+    assert_eq!(
+        body["diagnostics"]["workerWithPreferredRoleOnline"],
+        serde_json::Value::Null
+    );
+    let _ = worker_id;
+}
 
 #[tokio::test]
 async fn the_policy_defaults_on_and_is_admin_only() {

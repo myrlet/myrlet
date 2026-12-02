@@ -1,0 +1,277 @@
+//! Task submission, mutable edits, bundle import, and list reads.
+
+use crate::support::*;
+
+#[tokio::test]
+async fn submission_authorizes_ready_tasks_and_holds_blocked_ones() {
+    let store = HubStore::open_in_memory().unwrap();
+    let root = submit(&store, "root", definition("root")).await;
+    assert_eq!(root.status, TaskStatus::Queued);
+
+    let first = submit(&store, "a", child("a", &root.id)).await;
+    assert_eq!(first.status, TaskStatus::Queued, "no prerequisites yet");
+
+    let mut blocked_definition = child("b", &root.id);
+    blocked_definition.dependencies = vec![first.id.clone()];
+    let blocked = submit(&store, "b", blocked_definition).await;
+    assert_eq!(blocked.status, TaskStatus::Held);
+    assert_eq!(blocked.blocked_by.len(), 1);
+    assert_eq!(blocked.blocked_by[0].task_id, first.id);
+    assert_eq!(blocked.blocked_by[0].status, TaskStatus::Queued);
+}
+
+#[tokio::test]
+async fn idempotency_is_scoped_to_the_effective_caller() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    promote(&store, worker()).await;
+    let _ = enrolled_other(&store).await;
+    promote(&store, other()).await;
+
+    // Same caller, same key, same request replays the original Task.
+    let (first, _, replay) = store
+        .create_task("shared".into(), definition("one"), Some(worker()), T0)
+        .await
+        .unwrap();
+    assert!(!replay);
+    let (again, _, replay) = store
+        .create_task("shared".into(), definition("one"), Some(worker()), T0)
+        .await
+        .unwrap();
+    assert!(replay);
+    assert_eq!(again.id, first.id);
+
+    // A different Owner reusing the key must NOT receive the first caller's cached success:
+    // its own submission is a distinct, performed operation with a new Task.
+    let (other_task, _, replay) = store
+        .create_task("shared".into(), definition("one"), Some(other()), T0)
+        .await
+        .unwrap();
+    assert!(!replay, "another caller's key reuse is not a replay");
+    assert_ne!(other_task.id, first.id);
+    assert_eq!(other_task.owner_worker_id, Some(other()));
+
+    // The Admin principal is a distinct caller from every Worker too.
+    let (admin_task, _, replay) = store
+        .create_task("shared".into(), definition("one"), None, T0)
+        .await
+        .unwrap();
+    assert!(!replay);
+    assert_ne!(admin_task.id, first.id);
+    assert_eq!(admin_task.owner_worker_id, None);
+}
+
+#[tokio::test]
+async fn an_unclaimed_task_accepts_edits_to_any_mutable_field() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let root = submit(&store, "root", definition("root")).await;
+    let request: PendingTaskUpdate = serde_json::from_value(serde_json::json!({
+        "title": "renamed",
+        "prompt": "a sharper prompt",
+        "tags": ["urgent"],
+        "execution": { "timeoutSeconds": 120 },
+    }))
+    .unwrap();
+    store
+        .update_task("edit".into(), root.id.clone(), request, None, T0)
+        .await
+        .unwrap();
+    let edited = store.get_task(root.id.clone()).await.unwrap();
+    assert_eq!(edited.task.title, "renamed");
+    assert_eq!(edited.task.prompt, "a sharper prompt");
+    assert_eq!(edited.task.tags, vec!["urgent".to_string()]);
+    assert_eq!(edited.task.execution.timeout_seconds, Some(120));
+    assert_eq!(edited.task.parent_task_id, None, "parent stays unchanged");
+}
+
+#[tokio::test]
+async fn an_unlisted_required_capability_is_rejected_on_submission() {
+    let store = HubStore::open_in_memory().unwrap();
+    let demanding: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "needs gpu",
+        "prompt": "p",
+        "routing": { "requiredCapabilities": ["gpu"] },
+    }))
+    .unwrap();
+    let refused = store.create_task("gpu".into(), demanding, None, T0).await;
+    assert!(matches!(refused, Err(StoreError::InvalidInput(_))));
+}
+
+#[tokio::test]
+async fn an_unmet_listed_capability_keeps_the_task_queued() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let demanding: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "needs both",
+        "prompt": "p",
+        "routing": { "requiredCapabilities": ["shell", "gpu"] },
+    }))
+    .unwrap();
+    let request: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
+        serde_json::json!({ "name": "gpu", "description": "test capability" }),
+    )
+    .unwrap();
+    store.add_capability(request, T0).await.unwrap();
+    let record = submit(&store, "cap", demanding).await;
+    let unmet = store.claim_task(worker(), claim(&record.id), T0).await;
+    assert!(matches!(unmet, Err(StoreError::InvalidTransition)));
+    assert_eq!(
+        store.get_task(record.id).await.unwrap().status,
+        TaskStatus::Queued
+    );
+}
+
+#[tokio::test]
+async fn a_retrying_task_must_reference_an_existing_source() {
+    let store = HubStore::open_in_memory().unwrap();
+    let mut dangling = definition("dangling source");
+    dangling.source_task_id = Some(TaskId::new("task_missing"));
+    let refused = store
+        .create_task("dangling".into(), dangling, None, T0)
+        .await;
+    assert!(matches!(refused, Err(StoreError::InvalidInput(_))));
+    assert!(
+        store.get_task(TaskId::new("task_missing")).await.is_err(),
+        "the refused submission persisted nothing"
+    );
+
+    let bad_bundle: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+        "tasks": [{ "title": "retry", "prompt": "p", "sourceTaskId": "task_missing" }]
+    }))
+    .unwrap();
+    let refused_bundle = store
+        .import_bundle("dangling-bundle".into(), bad_bundle, None, T0)
+        .await;
+    assert!(matches!(refused_bundle, Err(StoreError::InvalidInput(_))));
+
+    // A stored source makes the retry a new Task that never touches the source.
+    let source = submit(&store, "source", definition("source")).await;
+    let mut retry = definition("retry");
+    retry.source_task_id = Some(source.id.clone());
+    let created = submit(&store, "retry", retry).await;
+    assert_ne!(created.id, source.id);
+    assert_eq!(created.task.source_task_id, Some(source.id.clone()));
+    assert_eq!(created.status, TaskStatus::Queued);
+    assert_eq!(
+        store.get_task(source.id).await.unwrap().status,
+        TaskStatus::Queued,
+        "a business retry never cancels or replaces its source"
+    );
+}
+
+#[tokio::test]
+async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (response, events, replay) = store
+        .import_bundle("bundle".into(), bundle_request(), None, T0)
+        .await
+        .unwrap();
+    assert!(events.len() >= 3 && !replay);
+    let root = response.client_ref_to_task_id["root"].clone();
+    let first = response.client_ref_to_task_id["a"].clone();
+    let second = response.client_ref_to_task_id["b"].clone();
+    assert_eq!(
+        response.eligible_task_ids,
+        vec![root.clone(), first.clone()],
+        "b waits on a"
+    );
+    let blocked = store.get_task(second.clone()).await.unwrap();
+    assert_eq!((blocked.depth, blocked.status), (2, TaskStatus::Held));
+    assert_eq!(blocked.task.dependencies, vec![first]);
+    let (replayed, events, replay) = store
+        .import_bundle("bundle".into(), bundle_request(), None, T0)
+        .await
+        .unwrap();
+    assert!(replay && events.is_empty());
+    assert_eq!(replayed.client_ref_to_task_id["b"], blocked.id);
+    let bad: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+        "tasks": [{ "title": "orphan", "prompt": "p", "parentTaskId": "task_missing" }]
+    }))
+    .unwrap();
+    let failed = store
+        .import_bundle("bundle-bad".into(), bad, None, T0)
+        .await;
+    assert!(matches!(failed, Err(StoreError::NotFound)));
+    let snapshot = store.list_snapshot(HashSet::new(), 100, T0).await.unwrap();
+    assert_eq!((snapshot.total_tasks, snapshot.tasks.len() as u64), (3, 3));
+}
+
+#[tokio::test]
+async fn submission_is_idempotent_and_conflicting_reuse_is_refused() {
+    let store = HubStore::open_in_memory().unwrap();
+    let first = store
+        .create_task("same-key".into(), definition("one"), None, T0)
+        .await
+        .unwrap()
+        .0;
+    let (replayed, event, replay) = store
+        .create_task("same-key".into(), definition("one"), None, T0)
+        .await
+        .unwrap();
+    assert!(replay && event.is_empty());
+    assert_eq!(replayed.id, first.id);
+    let conflict = store
+        .create_task("same-key".into(), definition("two"), None, T0)
+        .await;
+    assert!(matches!(conflict, Err(StoreError::IdempotencyConflict)));
+}
+
+#[tokio::test]
+async fn reads_expose_blockers_and_claimability() {
+    let store = HubStore::open_in_memory().unwrap();
+    let root = submit(&store, "root", definition("root")).await;
+    let first = submit(&store, "a", child("a", &root.id)).await;
+    let mut blocked_definition = child("b", &root.id);
+    blocked_definition.dependencies = vec![first.id.clone()];
+    let blocked = submit(&store, "b", blocked_definition).await;
+
+    let ready = store.task_eligibility(first.id.clone()).await.unwrap();
+    assert!(ready.claimable);
+    let waiting = store.task_eligibility(blocked.id.clone()).await.unwrap();
+    assert!(!waiting.claimable);
+    assert_eq!(waiting.blocked_by[0].task_id, first.id);
+
+    let page = store.list_tasks(list_limit(100)).await.unwrap();
+    assert_eq!(page.tasks.len(), 3);
+    assert!(page.tasks.iter().any(|task| !task.blocked_by.is_empty()));
+}
+
+#[tokio::test]
+async fn task_list_total_stays_constant_across_pages() {
+    let store = HubStore::open_in_memory().unwrap();
+    let mut created = 0;
+    for index in 0..10 {
+        submit(&store, &format!("page{index}"), definition("p")).await;
+        created += 1;
+    }
+    // `created_at_ms` is identical (the helper uses a fixed T0), so ordering is by id.
+    let mut cursor: Option<String> = None;
+    let mut seen: Vec<String> = Vec::new();
+    let mut totals = Vec::new();
+    loop {
+        let page = store
+            .list_tasks(myrlet_protocol::TaskListQuery {
+                limit: Some(3),
+                cursor: cursor.clone(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        totals.push(page.total_tasks);
+        seen.extend(page.tasks.iter().map(|task| task.id.to_string()));
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(created, 10);
+    // totalTasks is the count of matching Tasks, not the remainder after the cursor.
+    assert!(
+        totals.iter().all(|total| *total == 10),
+        "totalTasks must not shrink across pages: {totals:?}"
+    );
+    assert_eq!(seen.len(), 10, "every Task appears exactly once");
+    let unique: std::collections::HashSet<&String> = seen.iter().collect();
+    assert_eq!(unique.len(), 10, "no Task repeats across pages");
+}

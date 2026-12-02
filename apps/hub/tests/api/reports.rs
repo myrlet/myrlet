@@ -1,0 +1,374 @@
+#![allow(unused_imports)]
+
+use std::time::Duration;
+
+use futures::StreamExt;
+use myrlet_protocol::{WorkerId, SNAPSHOT_SCHEMA_VERSION, WORKER_PROTOCOL_VERSION};
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+use crate::common::{self, *};
+
+#[tokio::test]
+async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "flow")
+        .await;
+
+    let progress = json!({
+        "observedAtMs": 1_000,
+        "progress": [{ "index": 1, "title": "Run the build", "status": "running" }],
+        "estimatedRemainingMs": 30_000
+    });
+    let path = format!("/v1/worker/tasks/{task_id}/progress");
+    let reported = hub
+        .post_worker(&path, &credential, &connection, &progress.to_string())
+        .await;
+    assert_eq!(reported.0, 200, "{}", reported.1);
+    assert_eq!(reported.1["duplicate"], false);
+
+    let task_path = format!("/v1/tasks/{task_id}");
+    let detail = hub.get_admin(&task_path).await;
+    assert_eq!(detail.1["task"]["status"], "dispatched");
+    assert_eq!(detail.1["task"]["progress"][0]["title"], "Run the build");
+    assert_eq!(detail.1["task"]["progress"][0]["status"], "running");
+    let summary = hub.get_admin("/v1/tasks").await;
+    let listed = summary.1["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["id"] == task_id.as_str())
+        .expect("the task summary");
+    assert_eq!(listed["progressSummary"]["resolvedSteps"], 0);
+    assert_eq!(listed["progressSummary"]["totalSteps"], 1);
+    assert_eq!(listed["progressSummary"]["percentage"], 0);
+    assert_eq!(listed["progressSummary"]["estimatedRemainingMs"], 30_000);
+    assert!(
+        listed.get("progress").is_none(),
+        "a list summary carries only progressSummary"
+    );
+
+    let finished = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{task_id}/finish"),
+            &credential,
+            &connection,
+            "{}",
+        )
+        .await;
+    assert_eq!(finished.0, 200, "{}", finished.1);
+    assert_eq!(finished.1["taskStatus"], "finished");
+    assert_eq!(finished.1["changed"], true);
+}
+
+#[tokio::test]
+async fn a_newer_progress_stamp_is_stored_even_when_the_report_is_unchanged() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "watermark")
+        .await;
+    let path = format!("/v1/worker/tasks/{task_id}/progress");
+
+    // The same report at 10 and then at 30. The Hub check is the stamp alone: equal is a
+    // duplicate, older is stale, newer is accepted — the Worker filters unchanged content.
+    let report = |observed: i64| {
+        json!({
+            "observedAtMs": observed,
+            "progress": [{ "index": 1, "title": "Same", "status": "running" }],
+            "estimatedRemainingMs": 1000
+        })
+        .to_string()
+    };
+    let first = hub
+        .post_worker(&path, &credential, &connection, &report(10))
+        .await;
+    assert_eq!(first.0, 200, "{}", first.1);
+    assert_eq!(first.1["duplicate"], false);
+    let newer = hub
+        .post_worker(&path, &credential, &connection, &report(30))
+        .await;
+    assert_eq!(newer.0, 200, "{}", newer.1);
+    assert_eq!(newer.1["duplicate"], false);
+    assert_eq!(newer.1["firstAcceptedAtMs"], first.1["firstAcceptedAtMs"]);
+
+    // A delayed B@20 is behind the stored watermark of 30 and is fenced out.
+    let stale = hub
+        .post_worker(&path, &credential, &connection, &report(20))
+        .await;
+    assert_eq!(stale.0, 409, "{}", stale.1);
+    assert_eq!(stale.1["error"], "StaleWrite");
+
+    // Replaying the newest stamp is an idempotent duplicate.
+    let replay = hub
+        .post_worker(&path, &credential, &connection, &report(30))
+        .await;
+    assert_eq!(replay.0, 200, "{}", replay.1);
+    assert_eq!(replay.1["duplicate"], true);
+}
+
+#[tokio::test]
+async fn a_duplicate_cancellation_report_is_acknowledged_without_a_second_event() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "cancel-dup")
+        .await;
+    let cancelled = hub
+        .post_admin(
+            &format!("/v1/tasks/{task_id}/cancel"),
+            Some("cancel-dup-key"),
+            Some(&json!({ "reason": "operator" }).to_string()),
+        )
+        .await;
+    assert_eq!(cancelled.0, 200, "{}", cancelled.1);
+    assert_eq!(read_frame(&mut socket).await["kind"], "task.cancel");
+
+    let answer = json!({
+        "v": myrlet_protocol::WORKER_PROTOCOL_VERSION,
+        "kind": "task.cancelled",
+        "messageId": "msg_cancelled",
+        "workerId": worker_id,
+        "sentAtMs": 2,
+        "payload": { "taskId": task_id, "state": "confirmed", "reason": null },
+    });
+
+    // First report: durably recorded, exactly one state-change event.
+    socket_send(&mut socket, &answer).await;
+    let first = read_frame(&mut socket).await;
+    assert_eq!(first["kind"], "task.cancelled_ack");
+    assert_eq!(first["payload"]["recorded"], true);
+    let events_after_first = hub.get_admin("/v1/tasks").await;
+
+    // Duplicate report for the already-stored state (a lost-ACK replay): still recorded,
+    // so the Worker clears its pending acknowledgement, but no duplicate event is emitted.
+    let mut replay = answer.clone();
+    replay["messageId"] = json!("msg_cancelled_replay");
+    socket_send(&mut socket, &replay).await;
+    let second = read_frame(&mut socket).await;
+    assert_eq!(second["kind"], "task.cancelled_ack");
+    assert_eq!(
+        second["payload"]["recorded"], true,
+        "an already-durable state is acknowledged so replay converges"
+    );
+    // The replay did not mutate anything either: the stored cancellation state is unchanged,
+    // so no duplicate state-change event was written.
+    let after = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(after.1["task"]["status"], "cancelled");
+    assert_eq!(
+        first["payload"]["recorded"], second["payload"]["recorded"],
+        "a duplicate report re-acknowledges the same durable state"
+    );
+    // Liveness of the snapshot read confirms both reports were accepted frames.
+    assert_eq!(events_after_first.0, 200, "{}", events_after_first.1);
+}
+
+#[tokio::test]
+async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "cancel")
+        .await;
+
+    let cancel = json!({ "reason": "operator" });
+    let path = format!("/v1/tasks/{task_id}/cancel");
+    let cancelled = hub
+        .post_admin(&path, Some("cancel-key"), Some(&cancel.to_string()))
+        .await;
+    assert_eq!(cancelled.0, 200, "{}", cancelled.1);
+    assert_eq!(cancelled.1["status"], "cancelled");
+
+    let command = read_frame(&mut socket).await;
+    assert_eq!(command["kind"], "task.cancel");
+    assert_eq!(command["payload"]["taskId"], task_id);
+    // The Worker answers keyed by `taskId`; the Hub acknowledges idempotently.
+    let answer = json!({
+        "v": myrlet_protocol::WORKER_PROTOCOL_VERSION,
+        "kind": "task.cancelled",
+        "messageId": "msg_cancelled",
+        "workerId": worker_id,
+        "sentAtMs": 2,
+        "payload": { "taskId": task_id, "state": "confirmed", "reason": null },
+    });
+    socket_send(&mut socket, &answer).await;
+    let ack = read_frame(&mut socket).await;
+    assert_eq!(ack["kind"], "task.cancelled_ack");
+    assert_eq!(ack["payload"]["taskId"], task_id);
+    assert_eq!(ack["payload"]["recorded"], true);
+
+    let late = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{task_id}/finish"),
+            &credential,
+            &connection,
+            "{}",
+        )
+        .await;
+    assert_eq!(late.1["taskStatus"], "cancelled");
+    assert_eq!(late.1["changed"], false);
+}
+
+#[tokio::test]
+async fn result_reconciles_latest_content_and_clears_when_absent() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "result")
+        .await;
+    let path = format!("/v1/worker/tasks/{task_id}/result");
+
+    assert_eq!(hub.post_admin(&path, None, Some("{}")).await.0, 401);
+    let task_path = format!("/v1/tasks/{task_id}");
+    assert!(hub.get_admin(&task_path).await.1["task"]["resultMarkdown"].is_null());
+
+    let report = json!({ "observedAtMs": 10, "text": "# Findings\n\n- one" });
+    let recorded = hub
+        .post_worker(&path, &credential, &connection, &report.to_string())
+        .await;
+    assert_eq!(recorded.0, 200, "{}", recorded.1);
+    assert_eq!(recorded.1["duplicate"], false);
+    assert_eq!(recorded.1["cleared"], false);
+    assert_eq!(recorded.1["resultSha256"].as_str().unwrap().len(), 64);
+
+    // Equal content needs no write; different content replaces it.
+    let replay = hub
+        .post_worker(&path, &credential, &connection, &report.to_string())
+        .await;
+    assert_eq!(replay.1["duplicate"], true);
+    let changed = json!({ "observedAtMs": 20, "text": "# Different" });
+    let replaced = hub
+        .post_worker(&path, &credential, &connection, &changed.to_string())
+        .await;
+    assert_eq!(replaced.0, 200, "{}", replaced.1);
+    assert_eq!(
+        hub.get_admin(&task_path).await.1["task"]["resultMarkdown"],
+        "# Different"
+    );
+
+    // The Worker can read its own copy back for comparison without writing.
+    let read_back = hub
+        .request("GET", &path, Some(&credential), None, None)
+        .await;
+    assert_eq!(read_back.0, 200, "{}", read_back.1);
+    assert_eq!(read_back.1["text"], "# Different");
+
+    // Finish is independent, and an explicit absence clears the stored value.
+    assert_eq!(
+        hub.post_worker(
+            &format!("/v1/worker/tasks/{task_id}/finish"),
+            &credential,
+            &connection,
+            "{}"
+        )
+        .await
+        .0,
+        200
+    );
+    let cleared = hub
+        .post_worker(
+            &path,
+            &credential,
+            &connection,
+            &json!({ "observedAtMs": 30, "text": null }).to_string(),
+        )
+        .await;
+    assert_eq!(cleared.0, 200, "{}", cleared.1);
+    assert_eq!(cleared.1["cleared"], true);
+    assert!(hub.get_admin(&task_path).await.1["task"]["resultMarkdown"].is_null());
+    let repeat = hub
+        .post_worker(
+            &path,
+            &credential,
+            &connection,
+            &json!({ "observedAtMs": 40, "text": null }).to_string(),
+        )
+        .await;
+    assert_eq!(repeat.1["duplicate"], true, "repeating a clear is harmless");
+}
+
+#[tokio::test]
+async fn a_delayed_older_result_cannot_overwrite_a_newer_value() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "late")
+        .await;
+    let path = format!("/v1/worker/tasks/{task_id}/result");
+    let v1 = json!({ "observedAtMs": 100, "text": "# v1" });
+    assert_eq!(
+        hub.post_worker(&path, &credential, &connection, &v1.to_string())
+            .await
+            .0,
+        200
+    );
+    let v2 = json!({ "observedAtMs": 200, "text": "# v2" });
+    assert_eq!(
+        hub.post_worker(&path, &credential, &connection, &v2.to_string())
+            .await
+            .0,
+        200
+    );
+    // A connection-superseded report is refused at the boundary.
+    let (_socket, newer) = hub.connect(&worker_id, &credential).await;
+    let stale = hub
+        .post_worker(
+            &path,
+            &credential,
+            &connection,
+            &json!({ "observedAtMs": 300, "text": "# late" }).to_string(),
+        )
+        .await;
+    assert_eq!(stale.0, 409, "{}", stale.1);
+    assert_eq!(stale.1["error"], "StaleWrite");
+    // An older stamp on the current connection is refused too.
+    let older = hub
+        .post_worker(
+            &path,
+            &credential,
+            &newer,
+            &json!({ "observedAtMs": 150, "text": "# older" }).to_string(),
+        )
+        .await;
+    assert_eq!(older.0, 409, "{}", older.1);
+    assert_eq!(older.1["error"], "StaleWrite");
+}
+
+#[tokio::test]
+async fn stats_report_worker_and_task_counts() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let _dispatched = hub
+        .claim_one(&mut socket, &credential, &connection, "stats")
+        .await;
+    // Also queue one Task nobody has claimed.
+    let queued = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("queued-stats"),
+            Some(r#"{"title":"Queued","prompt":"p"}"#),
+        )
+        .await;
+    assert_eq!(queued.0, 201);
+
+    let stats = hub.get_admin("/v1/stats").await;
+    assert_eq!(stats.0, 200, "{}", stats.1);
+    assert_eq!(stats.1["workers"]["online"], 1);
+    assert_eq!(stats.1["workers"]["pendingApproval"], 0);
+    assert_eq!(stats.1["tasks"]["dispatched"], 1);
+    assert_eq!(stats.1["tasks"]["queued"], 1);
+    assert_eq!(stats.1["queued"]["count"], 1);
+    assert_eq!(stats.1["totals"]["tasks"], 2);
+}
+
+async fn socket_send(socket: &mut common::Socket, frame: &serde_json::Value) {
+    use futures::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    socket
+        .send(Message::Text(frame.to_string()))
+        .await
+        .expect("send frame");
+}

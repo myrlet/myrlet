@@ -1,76 +1,34 @@
-//! Real SSE lifecycle: an established global stream must stop exposing events as soon as
-//! the Worker credential behind it loses global-read authorization, must do so before it
-//! emits an event it is no longer allowed to see, and must also revalidate on its own when
-//! a trust signal is missed. A stream that ends is proven by a normal EOF; a transport
-//! error or a timeout is a failed expectation, never a pass.
-
-mod common;
+#![allow(unused_imports)]
 
 use std::time::Duration;
 
-use common::{collect_until_end, open_events, start, SseOutcome, SseStream};
+use futures::StreamExt;
+use myrlet_protocol::{WorkerId, SNAPSHOT_SCHEMA_VERSION, WORKER_PROTOCOL_VERSION};
 use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
 
-/// How long a demoted/revoked stream may keep delivering before it must end.
-const REVOCATION_BOUND: Duration = Duration::from_secs(5);
-/// How long to wait for a committed event that the stream must still deliver.
-const DELIVERY_BOUND: Duration = Duration::from_secs(5);
+use crate::common::{self, *};
 
-/// Submit one Task as Admin, producing a global `task.created`/`task.queued` pair.
-async fn publish_task(hub: &common::Hub, key: &str) -> String {
-    let definition = json!({ "title": key, "prompt": "p" }).to_string();
+#[tokio::test]
+async fn event_stream_backfills_and_streams_live() {
+    let hub = start().await;
+    let definition = json!({ "title": "t", "prompt": "p" }).to_string();
     let created = hub
-        .post_admin("/v1/tasks", Some(key), Some(&definition))
+        .post_admin("/v1/tasks", Some("sse-1"), Some(&definition))
         .await;
     assert_eq!(created.0, 201, "{}", created.1);
-    created.1["task"]["id"].as_str().unwrap().to_owned()
-}
 
-/// Read frames until one names `task_id`, failing on end or timeout.
-async fn wait_for_task(stream: &mut SseStream, task_id: &str, timeout: Duration) -> Value {
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match stream.next(remaining).await {
-            Ok(Some(event)) if event["payload"]["taskId"] == task_id => return event,
-            Ok(Some(_)) => continue,
-            Ok(None) => panic!("stream ended before an event for {task_id}"),
-            Err(outcome) => panic!("{outcome:?} before an event for {task_id}"),
-        }
-    }
-}
+    let mut stream = common::open_events(&hub, ADMIN, None).await;
+    let backfilled = stream.next(Duration::from_secs(5)).await.unwrap();
+    let backfilled = backfilled.expect("a backfilled frame");
+    assert_eq!(backfilled["kind"], "task.created");
 
-/// An owner-tier Worker with a live global stream proven by one delivered event.
-///
-/// The stream resumes at the newest committed event so a later authorization change cannot
-/// make it replay history; only events created after this point can be guarded.
-async fn owner_stream(hub: &common::Hub) -> (String, String, SseStream) {
-    let (worker_id, credential) = hub.pair().await;
-    hub.set_tier(&worker_id, "owner").await;
-    let cursor = hub.store().latest_seq().await.unwrap();
-    let mut stream = open_events(hub, &credential, Some(cursor)).await;
-    let task_id = publish_task(hub, "stream-open").await;
-    wait_for_task(&mut stream, &task_id, DELIVERY_BOUND).await;
-    (worker_id, credential, stream)
-}
-
-/// Assert the stream terminates with EOF and never delivers a Task event created after it
-/// started draining, then confirm no further frame is delivered.
-async fn assert_revoked_before(stream: &mut SseStream, revoke_marker: &str) {
-    let frames = collect_until_end(stream, REVOCATION_BOUND).await;
-    let leaked: Vec<&Value> = frames
-        .iter()
-        .filter(|event| event["payload"]["taskId"] == *revoke_marker)
-        .collect();
-    assert!(
-        leaked.is_empty(),
-        "a revoked stream must not deliver an event created after authorization loss: {leaked:?}"
-    );
-    // A terminated stream never resumes, and it is still a normal EOF, not a new error.
-    match stream.next(Duration::from_millis(200)).await {
-        Err(SseOutcome::Ended) => {}
-        other => panic!("a terminated stream stays ended, not {other:?}"),
-    }
+    let live = hub.post_admin("/v1/tasks", Some("sse-2"), Some(&definition));
+    assert_eq!(live.await.0, 201);
+    let live = stream.next(Duration::from_secs(5)).await.unwrap();
+    let live = live.expect("a live frame");
+    assert!(live["seq"].as_u64().unwrap() > backfilled["seq"].as_u64().unwrap());
 }
 
 #[tokio::test]
@@ -235,6 +193,69 @@ async fn the_reader_preserves_frames_across_chunks_and_never_drops_buffered_data
         }
     }
     assert_eq!(seqs, vec![1, 2, 3]);
+}
+
+/// How long a demoted/revoked stream may keep delivering before it must end.
+const REVOCATION_BOUND: Duration = Duration::from_secs(5);
+
+/// How long to wait for a committed event that the stream must still deliver.
+const DELIVERY_BOUND: Duration = Duration::from_secs(5);
+
+/// Submit one Task as Admin, producing a global `task.created`/`task.queued` pair.
+async fn publish_task(hub: &common::Hub, key: &str) -> String {
+    let definition = json!({ "title": key, "prompt": "p" }).to_string();
+    let created = hub
+        .post_admin("/v1/tasks", Some(key), Some(&definition))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    created.1["task"]["id"].as_str().unwrap().to_owned()
+}
+
+/// Read frames until one names `task_id`, failing on end or timeout.
+async fn wait_for_task(stream: &mut SseStream, task_id: &str, timeout: Duration) -> Value {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match stream.next(remaining).await {
+            Ok(Some(event)) if event["payload"]["taskId"] == task_id => return event,
+            Ok(Some(_)) => continue,
+            Ok(None) => panic!("stream ended before an event for {task_id}"),
+            Err(outcome) => panic!("{outcome:?} before an event for {task_id}"),
+        }
+    }
+}
+
+/// An owner-tier Worker with a live global stream proven by one delivered event.
+///
+/// The stream resumes at the newest committed event so a later authorization change cannot
+/// make it replay history; only events created after this point can be guarded.
+async fn owner_stream(hub: &common::Hub) -> (String, String, SseStream) {
+    let (worker_id, credential) = hub.pair().await;
+    hub.set_tier(&worker_id, "owner").await;
+    let cursor = hub.store().latest_seq().await.unwrap();
+    let mut stream = open_events(hub, &credential, Some(cursor)).await;
+    let task_id = publish_task(hub, "stream-open").await;
+    wait_for_task(&mut stream, &task_id, DELIVERY_BOUND).await;
+    (worker_id, credential, stream)
+}
+
+/// Assert the stream terminates with EOF and never delivers a Task event created after it
+/// started draining, then confirm no further frame is delivered.
+async fn assert_revoked_before(stream: &mut SseStream, revoke_marker: &str) {
+    let frames = collect_until_end(stream, REVOCATION_BOUND).await;
+    let leaked: Vec<&Value> = frames
+        .iter()
+        .filter(|event| event["payload"]["taskId"] == *revoke_marker)
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "a revoked stream must not deliver an event created after authorization loss: {leaked:?}"
+    );
+    // A terminated stream never resumes, and it is still a normal EOF, not a new error.
+    match stream.next(Duration::from_millis(200)).await {
+        Err(SseOutcome::Ended) => {}
+        other => panic!("a terminated stream stays ended, not {other:?}"),
+    }
 }
 
 async fn write_chunk(socket: &mut tokio::net::TcpStream, body: &[u8]) {
