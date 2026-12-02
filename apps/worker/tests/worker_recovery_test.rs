@@ -119,8 +119,7 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
     let runs = std::fs::read_to_string(&counter).unwrap_or_default();
     assert_eq!(runs.lines().count(), 1, "no duplicate execution: {runs:?}");
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A Progress write rejected with `409 StaleWrite` makes the Worker reconnect and retry with
@@ -136,7 +135,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
         .join("task_stale")
         .join("progress.json");
     let script = format!(
-        "mkdir -p {}; umask 077; printf '{{\"progress\":[{{\"index\":1,\"title\":\"first\",\"status\":\"running\"}}]}}' > {}; sleep 30",
+        "mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"first\",\"status\":\"running\"}}]}}' > {}; sleep 30",
         progress.parent().unwrap().display(),
         progress.display()
     );
@@ -192,8 +191,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
         "the Progress retried under the fresh token: {progress_report:?}"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -247,15 +245,7 @@ async fn an_ambiguous_timed_out_result_write_retries_with_a_new_stamp() {
         "the ambiguous write is retried with the current content: {retry:?}"
     );
 
-    shutdown.send(true).unwrap();
-    let mut worker = worker;
-    if tokio::time::timeout(Duration::from_secs(1), &mut worker)
-        .await
-        .is_err()
-    {
-        worker.abort();
-        let _ = worker.await;
-    }
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A restart must not reuse Activity sequence numbers, lose an in-flight tool pairing, or
@@ -374,8 +364,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             break;
         }
     }
-    shutdown.send(true).expect("shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 
     // The start of `t1` was accepted at seq 2 before the restart, so its completion must
     // update that same row (`Running` → `Completed`) rather than take a new sequence.
@@ -458,8 +447,7 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
         "the unprovable Slot stays occupied"
     );
 
-    shutdown.send(true).expect("shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// Observe whether the Worker posted Finish and/or Activity within `bound`.
@@ -534,8 +522,7 @@ async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
         "no Harness received the prompt, so no Activity is uploaded"
     );
 
-    shutdown.send(true).expect("shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A record that crashed between registration and the durable `executionRef` cannot prove
@@ -589,6 +576,5 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
         "the unprovable Slot stays occupied"
     );
 
-    shutdown.send(true).expect("shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }

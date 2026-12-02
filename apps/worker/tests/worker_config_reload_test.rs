@@ -83,8 +83,7 @@ async fn a_scheduling_change_reconnects_with_the_new_inventory() {
     };
     assert_eq!(hello["payload"]["inventory"]["slots"], 2);
 
-    shutdown.send(true).unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -166,8 +165,7 @@ async fn a_local_only_change_keeps_the_live_connection() {
         "the live connection still claims after a local-only change: {claim:?}"
     );
 
-    shutdown.send(true).unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -193,8 +191,7 @@ async fn an_invalid_worker_yaml_edit_keeps_the_last_valid_configuration() {
         "the previous valid configuration still claims: {claim:?}"
     );
 
-    shutdown.send(true).unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -247,8 +244,7 @@ async fn a_committed_task_keeps_its_adapter_across_a_config_reload() {
         "the pinned adapter cancelled the running process: {cancelled}"
     );
 
-    shutdown.send(true).unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -296,8 +292,7 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
         "a delayed claim must not be re-dispatched through the reloaded adapter"
     );
 
-    shutdown.send(true).unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// The claim was selected while `process` was the default Executor. The Hub commits it as
@@ -369,6 +364,5 @@ async fn a_claim_selected_before_a_default_reorder_admits_the_snapshotted_adapte
         .expect("registered Task");
     assert_eq!(record.executor_kind, ExecutorKind::Codex);
 
-    shutdown.send(true).unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
