@@ -91,8 +91,8 @@ impl<T: Transport> Client<T> {
         if let Some(parent) = &query.parent_task_id {
             pairs.push(("parentTaskId", parent.as_str().to_owned()));
         }
-        if let Some(category) = &query.category {
-            pairs.push(("category", category.clone()));
+        if let Some(workspace_id) = &query.workspace_id {
+            pairs.push(("workspaceId", workspace_id.as_str().to_owned()));
         }
         if let Some(worker) = &query.claimed_worker_id {
             pairs.push(("claimedWorkerId", worker.as_str().to_owned()));

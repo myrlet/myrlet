@@ -6,7 +6,7 @@ Executable: `myrlet`.
 
 | Command | Credential | Purpose |
 | --- | --- | --- |
-| `myrlet [--json] tasks list [--limit <n>] [--status <s>] [--parent-task-id <id>] [--category <c>] [--claimed-worker-id <wkr_…>] [--owner-worker-id <wkr_…>] [--cursor <c>]` | Owner or Admin | Global Task summaries, newest-first; filters combine with `AND`, `--cursor` continues from a prior page's `nextCursor` |
+| `myrlet [--json] tasks list [--limit <n>] [--status <s>] [--parent-task-id <id>] [--workspace <id>] [--claimed-worker-id <wkr_…>] [--owner-worker-id <wkr_…>] [--cursor <c>]` | Owner or Admin | Global Task summaries, newest-first; filters combine with `AND`, `--cursor` continues from a prior page's `nextCursor` |
 | `myrlet [--json] tasks show <id>` | Worker, Owner, or Admin | One Task: full for the Worker's claimed Task, Owner/Admin, or a one-hop summary for a directly related Task |
 | `myrlet [--json] tasks tree <id>` | Worker, Owner, or Admin | Bounded ancestors/descendants for Owner/Admin; Worker access anchors to its claimed Task and returns one-hop related summaries |
 | `myrlet [--json] tasks eligibility <id>` | Worker, Owner, or Admin | Whether a Task is claimable right now and which unfinished prerequisites block it; Owner/Admin for any Task, a Worker for its claimed or directly related Task |
@@ -14,11 +14,11 @@ Executable: `myrlet`.
 | `myrlet [--json] workers list` | Owner or Admin | Enrolled Workers, tier, approval, and scheduling inventory |
 | `myrlet [--json] workers show <id>` | Owner or Admin | One Worker, tier, approval, scheduling inventory (with derived `unknownCapabilities`), and claimable Task IDs |
 | `myrlet [--json] events watch [--cursor <seq>] [--limit <n>]` | Owner or Admin | NDJSON snapshots and SSE invalidation hints |
-| `myrlet [--json] tasks submit --idempotency-key <key> --title <t> --prompt <p>` | Owner or Admin | Submit inline; add `--parent-task-id`, `--depends-on`, `--capability` (names from the Hub capability list), `--input`/`--expected-output` (JSON values), `--ref` (repeatable), `--preferred-executor-kind` |
+| `myrlet [--json] tasks submit --idempotency-key <key> --title <t> --prompt <p>` | Owner or Admin | Submit inline; add `--parent-task-id`, `--workspace` (default `general`), `--depends-on`, `--capability` (names from the Hub capability list), `--input`/`--expected-output` (JSON values), `--ref` (repeatable), `--preferred-executor-kind` |
 | `myrlet [--json] tasks submit --file <def.json> --idempotency-key <key>` | Owner or Admin | Submit from a full `TaskDefinition` |
 | `myrlet [--json] tasks retry <id> [--idempotency-key <key>]` | Owner or Admin | Business retry: read `<id>`'s definition and submit a **new** Task with the same definition and `sourceTaskId` = `<id>`; never cancels or replaces the source |
 | `myrlet [--json] tasks import --file <bundle> --idempotency-key <key>` | Owner or Admin | Atomically submit up to 100 Tasks from a Bundle |
-| `myrlet [--json] tasks update <id> [--title <t>] [--prompt <p>] [--depends-on <id>…] [--capability <name>…] [--clear-capabilities] [--preferred-worker-id <wkr_…>] [--clear-preferred-worker] [--preferred-role <r>] [--clear-preferred-role] [--preferred-executor-kind claude\|codex\|pi\|process] [--clear-preferred-executor-kind] [--file <update.json>] [--idempotency-key <key>]` | Owner or Admin | Edit an unclaimed Task. Every omitted field stays unchanged; `--capability` replaces `requiredCapabilities` and `--clear-capabilities` empties it; the `--preferred-*` flags set a soft preference and their `--clear-preferred-*` counterparts clear it (`null`). A value flag and its `--clear-…` flag conflict, and at least one option is required. `--file` takes a JSON object of fields to change and may supply the base routing. Never editable: `parentTaskId`, `sourceTaskId`, `clientRef` |
+| `myrlet [--json] tasks update <id> [--title <t>] [--prompt <p>] [--workspace <id>] [--depends-on <id>…] [--capability <name>…] [--clear-capabilities] [--preferred-worker-id <wkr_…>] [--clear-preferred-worker] [--preferred-role <r>] [--clear-preferred-role] [--preferred-executor-kind claude\|codex\|pi\|process] [--clear-preferred-executor-kind] [--file <update.json>] [--idempotency-key <key>]` | Owner or Admin | Edit an unclaimed Task. Every omitted field stays unchanged; `--workspace` must reference an existing Workspace; `--capability` replaces `requiredCapabilities` and `--clear-capabilities` empties it; the `--preferred-*` flags set a soft preference and their `--clear-preferred-*` counterparts clear it (`null`). A value flag and its `--clear-…` flag conflict, and at least one option is required. `--file` takes a JSON object of fields to change and may supply the base routing. Never editable: `parentTaskId`, `sourceTaskId`, `clientRef` |
 | `myrlet [--json] tasks cancel <id> [--reason <t>] [--idempotency-key <key>]` | Owner or Admin | Cancel a non-terminal Task |
 | `myrlet [--json] tasks finish <id> [--idempotency-key <key>]` | Owner or Admin | Finish a coordination-only Task that was never claimed |
 | `myrlet [--json] tasks take <id> [--idempotency-key <key>]` | Owner or Admin | Take ownership of a Task; emits `task.owner_changed` |
@@ -35,6 +35,11 @@ Executable: `myrlet`.
 | `myrlet [--json] stats` | Owner or Admin | Read-only Hub operations overview: online/offline/pending Workers, Task counts per status, and the queued backlog |
 | `myrlet [--json] capabilities add <name> --description <text>` | Admin | Add a capability name to the list |
 | `myrlet [--json] capabilities remove <name>` | Admin | Remove a capability name; fails while a non-terminal Task still requires it |
+| `myrlet [--json] workspaces list` | Owner or Admin | The logical Workspace catalog, id-ordered |
+| `myrlet [--json] workspaces show <id>` | Owner or Admin | One Workspace, including its prompt |
+| `myrlet [--json] workspaces add <id> --name <name> [--prompt <text>]` | Admin | Create a Workspace; a duplicate id is a conflict |
+| `myrlet [--json] workspaces update <id> [--name <name>] [--prompt <text> \| --clear-prompt]` | Admin | Update a Workspace; `--clear-prompt` removes its prompt |
+| `myrlet [--json] workspaces remove <id>` | Admin | Delete an unreferenced Workspace; `general` and referenced Workspaces are protected |
 | `myrlet [--json] policy show` | Owner or Admin | Read the Worker approval policy |
 | `myrlet [--json] policy set [--auto-approve <bool>]` | Admin | Enable/disable automatic Worker approval |
 
@@ -44,7 +49,7 @@ Executable: `myrlet`.
 
 The CLI presents the credential the command needs and never selects or infers a tier; the Hub decides.
 
-- Admin commands (`workers enroll/rotate/revoke/approve/update`, `capabilities add/remove`, `policy set`) require `MYRLET_ADMIN_TOKEN`. They never fall back to a Worker credential.
+- Admin commands (`workers enroll/rotate/revoke/approve/update`, `capabilities add/remove`, `workspaces add/update/remove`, `policy set`) require `MYRLET_ADMIN_TOKEN`. They never fall back to a Worker credential.
 - Worker and Owner commands use the Hub-issued Worker credential at `$MYRLET_HOME/worker/credentials.json` when no Admin token is set. A `worker`-tier credential is limited to its claimed Task and one-hop related summaries; an `owner`-tier credential adds global reads and Task coordination under the Task ownership rules.
 - With `MYRLET_ADMIN_TOKEN` set, every command uses the Admin credential. The Admin principal cannot impersonate Worker execution operations.
 - A valid credential with an insufficient tier receives `403 Forbidden` with `requiredTier` and `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. An invalid or missing credential receives `401`. A Task outside a Worker's visibility boundary reads as `404`.

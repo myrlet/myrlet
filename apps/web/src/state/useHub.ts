@@ -26,6 +26,7 @@ import type {
   WorkerRecord,
 } from "../api/types";
 import { useCapabilities } from "./useCapabilities";
+import { useWorkspaces } from "./useWorkspaces";
 import { activityTaskId } from "./activityEvents";
 import type { ActivityHint } from "./useTaskActivity";
 import { useTaskDetail } from "./useTaskDetail";
@@ -107,6 +108,8 @@ export function useHub() {
   const [viewGeneration, setViewGeneration] = useState(0);
   /** Bumped when a `capability.changed` hint asks for a fresh list read. */
   const [capabilityRevision, setCapabilityRevision] = useState(0);
+  /** Bumped when a `workspace.changed` hint asks for a fresh catalog read. */
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
   /** Latest `task.activity` hint; the Activity tab reacts without a Snapshot read. */
   const [activityHint, setActivityHint] = useState<ActivityHint | null>(null);
 
@@ -148,6 +151,7 @@ export function useHub() {
     setSettings(null);
     setSettingsError(null);
     setCapabilityRevision(0);
+    setWorkspaceRevision(0);
     setActivityHint(null);
     // Worker commands watch this to drop a stale enrollment code and its owner.
     setViewGeneration((generation) => generation + 1);
@@ -364,6 +368,9 @@ export function useHub() {
       if (envelope.kind === "capability.changed") {
         setCapabilityRevision((revision) => revision + 1);
       }
+      if (envelope.kind === "workspace.changed") {
+        setWorkspaceRevision((revision) => revision + 1);
+      }
       noteActivityHint(envelope);
 
       // The frame is an invalidation hint: cursor tracking and the debounced
@@ -572,6 +579,14 @@ export function useHub() {
     revision: capabilityRevision,
   });
 
+  const workspaceState = useWorkspaces({
+    clientRef,
+    viewGeneration,
+    failSession,
+    revision: workspaceRevision,
+    connected: connection === "connected",
+  });
+
   /** Merge a Security & Trust patch; the Hub echoes the stored pair. */
   const updateSecurityTrust = useCallback(
     (request: UpdateSecurityTrustRequest) =>
@@ -644,6 +659,8 @@ export function useHub() {
     updateWorker,
     fetchWorkerDetail,
     capabilities,
+    workspaces: workspaceState.workspaces,
+    workspacesError: workspaceState.error,
     settings,
     settingsError,
     updateSecurityTrust,

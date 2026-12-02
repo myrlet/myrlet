@@ -23,6 +23,12 @@ pub enum StoreError {
     CapabilityExists,
     #[error("a live task still requires this capability")]
     CapabilityInUse,
+    #[error("a workspace with this id already exists")]
+    WorkspaceExists,
+    #[error("a task still references this workspace")]
+    WorkspaceInUse,
+    #[error("the general workspace cannot be deleted")]
+    WorkspaceProtected,
     #[error("invalid input: {0}")]
     InvalidInput(String),
     #[error("event cursor is older than the retained window")]

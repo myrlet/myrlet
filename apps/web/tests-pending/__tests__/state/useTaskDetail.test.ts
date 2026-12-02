@@ -42,7 +42,7 @@ function taskRecord(id: string, rootTaskId = id): TaskRecord {
       parentTaskId: null,
       sourceTaskId: null,
       dependencies: [],
-      category: "general",
+      workspaceId: "general",
       tags: [],
       title: id,
       prompt: `Work on ${id}.`,

@@ -23,10 +23,14 @@ pub struct ClaimTaskRequest {
 }
 
 /// `POST /v1/workers/claim` response: the one committed claim, written onto the Task.
+///
+/// `workspacePrompt` is captured by the first committed claim and returned unchanged
+/// on replay; it is never part of a Task read or the Snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaimTaskResponse {
     pub task: TaskRecord,
+    pub workspace_prompt: Option<String>,
 }
 
 /// Whether a Task may be claimed right now, and why not.
@@ -114,7 +118,7 @@ pub enum ResultComparison {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::id::WorkerId;
+    use crate::id::{WorkerId, WorkspaceId};
     use crate::task::{TaskDefinition, TaskStatus};
     use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
@@ -133,7 +137,7 @@ mod tests {
                 parent_task_id: None,
                 source_task_id: None,
                 dependencies: Vec::new(),
-                category: "general".into(),
+                workspace_id: WorkspaceId::new("general"),
                 tags: Vec::new(),
                 title: "t".into(),
                 prompt: "p".into(),
@@ -194,8 +198,13 @@ mod tests {
 
     #[test]
     fn claim_response_nests_only_the_task() {
-        let value = serde_json::to_value(ClaimTaskResponse { task: record() }).unwrap();
+        let value = serde_json::to_value(ClaimTaskResponse {
+            task: record(),
+            workspace_prompt: Some("workspace context".into()),
+        })
+        .unwrap();
         assert_eq!(value["task"]["status"], "queued");
+        assert_eq!(value["workspacePrompt"], "workspace context");
         assert!(value.get("delivery").is_none());
         assert!(value["task"].get("version").is_none());
         assert!(value["task"].get("currentDelivery").is_none());

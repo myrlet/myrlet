@@ -64,7 +64,7 @@ describe("task filters", () => {
     expect(ids(filterTasks(TASKS, guarded))).toEqual(["held-1"]);
   });
 
-  it("matches the query against title, id, category, and Worker", () => {
+  it("matches the query against title, id, workspace, and Worker", () => {
     expect(ids(filterTasks(TASKS, { ...ALL, query: "running" }))).toEqual(["running"]);
     expect(ids(filterTasks(TASKS, { ...ALL, query: "wkr_a" }))).toEqual(["running"]);
     expect(ids(filterTasks(TASKS, { ...ALL, query: "QUEUED" }))).toEqual(["queued-1"]);

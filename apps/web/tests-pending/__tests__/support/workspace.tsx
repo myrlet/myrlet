@@ -22,6 +22,13 @@ function defaultWorkspaceHandler(url: string): Response | Promise<Response> {
   if (path.startsWith("/v1/snapshot")) {
     return jsonResponse(buildSnapshot());
   }
+  if (path.startsWith("/v1/workspaces")) {
+    return jsonResponse({
+      workspaces: [
+        { id: "general", name: "General", prompt: null, createdAtMs: 1, updatedAtMs: 1 },
+      ],
+    });
+  }
   if (path.startsWith("/v1/settings/security-trust")) {
     return jsonResponse(trustSettings());
   }

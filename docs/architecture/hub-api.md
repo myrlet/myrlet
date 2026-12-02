@@ -21,6 +21,8 @@ Every failure returns `{ "error": "<StableCode>", "message": "<fixed safe messag
 
 `401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. `404 NotFound` may conceal a Task outside a Worker's visibility boundary.
 
+Workspace catalog failures use `409 WorkspaceExists`, `409 WorkspaceProtected`, and `409 WorkspaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `workspaceId` is `400 InvalidInput`.
+
 ## Authorization on the Wire
 
 The Hub authenticates either the Admin principal or a Worker principal. A Worker principal has a server-controlled `permissionTier` of `worker` or `owner`; both tiers use the same Worker credential and `workerId`.
@@ -71,7 +73,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 
 `GET /v1/tasks` accepts optional filters and keyset pagination and keeps its bounded newest-first default:
 
-- Filters: `status` (one of the five Task states), `parentTaskId`, `category`, `claimedWorkerId`, `ownerWorkerId`. Filters combine with `AND`; an absent filter is not applied. `category` is an exact ASCII-token match.
+- Filters: `status` (one of the five Task states), `parentTaskId`, `workspaceId`, `claimedWorkerId`, `ownerWorkerId`. Filters combine with `AND`; an absent filter is not applied. `workspaceId` is an exact match against the Task's referenced [Workspace](workspaces.md).
 - Pagination: `limit` (`1..=2000`, default `500`) and `cursor`. The cursor is the opaque `nextCursor` a previous response returned. The page is ordered by `(createdAtMs DESC, id DESC)`; the cursor encodes the last returned `(createdAtMs, id)`, so a page continues strictly after it without offset drift as new Tasks arrive.
 - Every page reports `totalTasks` (the total matching the filters, not the page), `truncated` (whether more matches remain), `nextCursor` (`null` on the last page), and `eventCursor`. A Task summary shape is unchanged from the Snapshot summary.
 - An unknown `status` value or a malformed `cursor` is `400 BadRequest`; filtering never bypasses authorization (the route stays Owner/Admin).
@@ -111,7 +113,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | Method & Path | Authorization and purpose |
 | --- | --- |
 | `GET /v1/snapshot` | Owner/Admin. Primary global read view: cluster/Worker inventory, bounded Task summaries, current claims & Progress summaries, and current `eventCursor`. Includes Worker-reported Agent runtime observations only where such telemetry is available. |
-| `GET /v1/tasks` | Owner/Admin. Bounded global Task summaries, newest-first by default, with optional `status`, `parentTaskId`, `category`, `claimedWorkerId`, and `ownerWorkerId` filters and keyset pagination by `(?cursor=, ?limit=)`; returns `totalTasks`, `truncated`, `nextCursor`, and `eventCursor`. See [Task list filters and pagination](#task-list-filters-and-pagination). |
+| `GET /v1/tasks` | Owner/Admin. Bounded global Task summaries, newest-first by default, with optional `status`, `parentTaskId`, `workspaceId`, `claimedWorkerId`, and `ownerWorkerId` filters and keyset pagination by `(?cursor=, ?limit=)`; returns `totalTasks`, `truncated`, `nextCursor`, and `eventCursor`. See [Task list filters and pagination](#task-list-filters-and-pagination). |
 | `GET /v1/tasks/{id}` | Owner/Admin may read any Task in full. Worker may read its claimed Task in full, or a directly related Task as a limited summary. |
 | `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its claimed Task and returns only one-hop related-Task summaries. |
 | `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. Returns read-only claimability diagnostics: `claimable`, `blockedBy`, and the `diagnostics` hints below. |
@@ -121,6 +123,8 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | `GET /v1/workers/{id}` | Owner/Admin. Owner receives Worker status, scheduling inventory (with derived `unknownCapabilities`), Hub-stored `name` and `roles`, and reported Agent runtime observations; Admin receives the full administrative view. |
 | `GET /v1/settings/security-trust` | Admin only. Read the Hub-wide trust policy `requireWorkerApproval`. Its semantics are owned by [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval). |
 | `GET /v1/capabilities` | Any authenticated tier. Returns `[{ name, description }]`. See [Authorization — Capability list](authorization.md#capability-list). |
+| `GET /v1/workspaces` | Owner/Admin. The whole Workspace catalog, id-ordered. See [Workspaces](workspaces.md). |
+| `GET /v1/workspaces/{id}` | Owner/Admin. One Workspace, including its prompt. |
 | `GET /v1/stats` | Owner/Admin. Lightweight read-only Hub operations overview: online/offline Worker counts, Task counts per status, and queued-wait counts. See [Hub operations statistics](#hub-operations-statistics). |
 
 ### Task Coordination (Owner-tier Worker credential or Admin, subject to Task ownership)
@@ -148,6 +152,9 @@ This tier exposes the Task coordination operations already defined by the V1 Tas
 | `POST /v1/workers/{id}/approve` | Approve a pending Worker. Repeating approval for an approved Worker succeeds. A revoked Worker requires a new Pair. |
 | `POST /v1/capabilities` | Add a capability `{ name, description }`; a duplicate name returns `409`. Admin-only. See [Authorization — Capability list](authorization.md#capability-list). |
 | `DELETE /v1/capabilities/{name}` | Remove a capability; returns `409` while any non-terminal Task's `requiredCapabilities` contains it. Admin-only. See [Authorization — Capability list](authorization.md#capability-list). |
+| `POST /v1/workspaces` | Create a Workspace `{ id, name, prompt? }`; duplicate id returns `409 WorkspaceExists`. Admin-only. See [Workspaces](workspaces.md). |
+| `PATCH /v1/workspaces/{id}` | Update any present `name` and/or `prompt`; `null` clears the prompt. Admin-only. |
+| `DELETE /v1/workspaces/{id}` | Delete an unreferenced Workspace. `general` returns `409 WorkspaceProtected`; any referenced Workspace returns `409 WorkspaceInUse`. Admin-only. |
 
 ### Worker Control & Reporting (Worker credential: `worker` or `owner` tier)
 
@@ -176,7 +183,7 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 - If `executorKind` is omitted the Hub resolves the Task's `preferredExecutorKind` when configured, else the Worker's first configured kind; a preference never blocks a claim.
 - The claim is committed by writing the claim fields onto the Task and moving it to `dispatched`. The single-writer transaction lets one racing claim win. A losing claimant receives `409 InvalidTransition` / `409 AlreadyClaimed`.
 - Replaying the claim for a Task already claimed by the same Worker and Slot returns the existing Task. A different Worker or Slot cannot recover that claim.
-- Returns `ClaimTaskResponse { task }`.
+- Returns `ClaimTaskResponse { task, workspacePrompt }`. The **first committed claim** captures the applicable [Workspace](workspaces.md) prompt (or `null`) on the Task row in the claim transaction. A replayed claim returns that captured value even if the catalog prompt has since changed or been cleared, so the execution context of a claimed Task never changes mid-handoff. It is delivered only here, to the claiming Worker; the captured value never appears on Task reads, Task lists, the Snapshot, Worker inventory, or SSE payloads.
 
 ## Worker Progress, Result, Finish, and Activity Reporting (HTTP)
 
@@ -260,7 +267,7 @@ The Activity model, field sources, token normalization, and the not-collected li
 
 - `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAt`, `eventCursor`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Configuration](configuration.md#fixed-constants));
 - connected/disconnected Workers with approval status, permission tier, Hub-stored `name` and `roles`, scheduling inventory (`slots`, `capabilities`, `executorKinds`, and the derived `unknownCapabilities` list), and observation timestamps. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
-- Task summaries (status, hierarchy, `dependencies`, `blockedBy`, claim summary, `progressSummary`, and `activityCount`). Summaries never carry Activity item bodies or the Summary (`harnessSummary`) text.
+- Task summaries (status, hierarchy, `workspaceId`, `dependencies`, `blockedBy`, claim summary, `progressSummary`, and `activityCount`). Summaries never carry Activity item bodies, the Summary (`harnessSummary`) text, or any Workspace prompt.
 
 Snapshot is purely observational and never reserves capacity.
 
@@ -289,7 +296,7 @@ Snapshot is purely observational and never reserves capacity.
 
 Hub writes one row per committed event to a single append-only `hub_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind, payload_json, created_at_ms)` table inside each state-transition transaction, then immediately publishes **every** event that transaction committed — zero, one, or several, in durable sequence order — to an in-process `broadcast` channel after commit. A transaction that rolls back publishes nothing. There is no separate multi-table polling Outbox worker.
 
-- Kinds include Task lifecycle transitions, `task.result`, `task.activity`, `task.owner_changed`, `capability.changed { name, removed }`, and Worker trust changes including `worker.inventory_reported` and `worker.updated` (Admin change to `permissionTier`, display `name`, or `roles`).
+- Kinds include Task lifecycle transitions, `task.result`, `task.activity`, `task.owner_changed`, `capability.changed { name, removed }`, `workspace.changed { id, removed }`, and Worker trust changes including `worker.inventory_reported` and `worker.updated` (Admin change to `permissionTier`, display `name`, or `roles`).
 - `task.owner_changed` payload: `{ taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }`. It is written on every takeover. The fixed retention window and the single stored owner make this a bounded record, not a permanent audit trail.
 - SSE frames are **invalidation hints**, not authoritative state. Clients refresh Snapshot or Task detail when needed.
 - Clients reconnect with `Last-Event-ID` (or `?cursor=<seq>`). Hub backfills from `hub_events` up to the fixed retention window of 10,000 events (see [Configuration](configuration.md#fixed-constants)); if the cursor falls behind retention, Hub fails closed with `410 CursorExpired` so the client reloads `GET /v1/snapshot`.

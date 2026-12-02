@@ -41,7 +41,7 @@ describe("Work Atlas Board", () => {
       target: { value: "no-such-task-xyz" },
     });
     expect(
-      await screen.findByText("No Tasks match the current filter in this category"),
+      await screen.findByText("No Tasks match the current filter in this workspace"),
     ).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox", { name: /search tasks/i }), {
       target: { value: "" },
@@ -49,7 +49,7 @@ describe("Work Atlas Board", () => {
     expect(screen.getByRole("button", { name: /expand minimap/i })).toBeInTheDocument();
   });
 
-  it("docks Board controls with the category picker in a real header row", async () => {
+  it("docks Board controls with the workspace picker in a real header row", async () => {
     await connectWorkspace();
     await openBoard();
 
@@ -59,7 +59,7 @@ describe("Work Atlas Board", () => {
     expect(dock.closest(".atlas-board")).not.toBeNull();
     // Filters moved into the unified bar; the Board toolbar keeps view actions.
     const bar = screen.getByRole("toolbar", { name: /filters and view controls/i });
-    expect(within(bar).getByRole("button", { name: /category:/i })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: /workspaceId:/i })).toBeInTheDocument();
     // The legend states the three real line styles, only when a line exists.
     if (within(dock).queryByRole("list", { name: /relationship line styles/i })) {
       const legend = within(dock).getByRole("list", { name: /relationship line styles/i });

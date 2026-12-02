@@ -11,7 +11,10 @@ mod setup;
 mod tasks;
 mod workers;
 
-pub use self::setup::{capability_added, capability_list, capability_removed, policy, stats};
+pub use self::setup::{
+    capability_added, capability_list, capability_removed, policy, stats, workspace_list,
+    workspace_record, workspace_removed,
+};
 pub use self::workers::{
     approved, enrollment, revoked, rotate, worker_detail, worker_list, worker_updated,
 };

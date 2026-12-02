@@ -5,7 +5,7 @@
 //! Task version (`task-model.md`).
 
 use crate::activity::RunRecord;
-use crate::id::{SlotId, TaskId, WorkerId};
+use crate::id::{is_workspace_id, SlotId, TaskId, WorkerId, WorkspaceId};
 use crate::inventory::ExecutorKind;
 use crate::progress::ProgressStep;
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,6 @@ use thiserror::Error;
 
 pub const MAX_TITLE_CHARS: usize = 256;
 pub const MAX_PROMPT_BYTES: usize = 64 * 1024;
-pub const MAX_CATEGORY_CHARS: usize = 64;
 pub const MAX_TAGS: usize = 64;
 pub const MAX_TAG_CHARS: usize = 64;
 pub const MAX_DEPENDENCIES: usize = 64;
@@ -95,8 +94,8 @@ pub struct TaskDefinition {
     pub source_task_id: Option<TaskId>,
     #[serde(default)]
     pub dependencies: Vec<TaskId>,
-    #[serde(default = "default_category")]
-    pub category: String,
+    #[serde(default = "default_workspace_id")]
+    pub workspace_id: WorkspaceId,
     #[serde(default)]
     pub tags: Vec<String>,
     pub title: String,
@@ -128,14 +127,8 @@ impl TaskDefinition {
         if self.prompt.len() > MAX_PROMPT_BYTES {
             return Err(TaskValidationError::PromptTooLong);
         }
-        if self.category.is_empty() {
-            return Err(TaskValidationError::EmptyCategory);
-        }
-        if self.category.len() > MAX_CATEGORY_CHARS {
-            return Err(TaskValidationError::CategoryTooLong);
-        }
-        if !self.category.bytes().all(is_category_byte) {
-            return Err(TaskValidationError::InvalidCategory);
+        if !is_workspace_id(self.workspace_id.as_str()) {
+            return Err(TaskValidationError::InvalidWorkspace);
         }
         if self.tags.len() > MAX_TAGS {
             return Err(TaskValidationError::TooManyTags);
@@ -174,12 +167,8 @@ impl TaskDefinition {
     }
 }
 
-fn is_category_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'+' | b'-')
-}
-
-fn default_category() -> String {
-    "general".to_string()
+fn default_workspace_id() -> WorkspaceId {
+    WorkspaceId::new("general")
 }
 
 /// Rejection reasons for an invalid [`TaskDefinition`].
@@ -193,12 +182,8 @@ pub enum TaskValidationError {
     EmptyPrompt,
     #[error("prompt exceeds the maximum size")]
     PromptTooLong,
-    #[error("category must not be empty")]
-    EmptyCategory,
-    #[error("category exceeds the maximum length")]
-    CategoryTooLong,
-    #[error("category contains unsupported characters")]
-    InvalidCategory,
+    #[error("workspaceId must match the ASCII token format")]
+    InvalidWorkspace,
     #[error("too many tags")]
     TooManyTags,
     #[error("tag exceeds the maximum length")]
@@ -349,7 +334,7 @@ mod tests {
     #[test]
     fn definitions_default_validate_and_reject_bad_values() {
         let task = definition();
-        assert_eq!(task.category, "general");
+        assert_eq!(task.workspace_id.as_str(), "general");
         assert!(task.validate().is_ok());
         let unknown =
             serde_json::from_str::<TaskDefinition>(r#"{"title":"t","prompt":"p","priority":7}"#);
@@ -358,8 +343,8 @@ mod tests {
         task.title = "  ".into();
         assert_eq!(task.validate(), Err(TaskValidationError::EmptyTitle));
         let mut task = definition();
-        task.category = "not valid".into();
-        assert_eq!(task.validate(), Err(TaskValidationError::InvalidCategory));
+        task.workspace_id = WorkspaceId::new("not valid");
+        assert_eq!(task.validate(), Err(TaskValidationError::InvalidWorkspace));
         let mut task = definition();
         task.dependencies = vec![TaskId::new("task_a"), TaskId::new("task_a")];
         let duplicate = task.validate();

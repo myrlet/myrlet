@@ -14,6 +14,7 @@
 export type TaskId = string;
 export type WorkerId = string;
 export type SlotId = string;
+export type WorkspaceId = string;
 
 /* --------------------------------------------------------------------- */
 /* Task                                                                   */
@@ -62,7 +63,7 @@ export interface TaskDefinition {
   parentTaskId: TaskId | null;
   sourceTaskId: TaskId | null;
   dependencies: TaskId[];
-  category: string;
+  workspaceId: WorkspaceId;
   tags: string[];
   title: string;
   prompt: string;
@@ -76,7 +77,7 @@ export interface TaskDefinition {
 
 /**
  * Task definition accepted by `POST /v1/tasks` and Task Bundle import.
- * Fields serde would default (`category` -> `"general"`) or treat as absent
+ * Fields serde would default (`workspaceId` -> `"general"`) or treat as absent
  * (`Option`/`Vec`/maps) may be omitted; `title` and `prompt` are required.
  */
 export interface TaskDefinitionInput {
@@ -84,7 +85,7 @@ export interface TaskDefinitionInput {
   parentTaskId?: TaskId | null;
   sourceTaskId?: TaskId | null;
   dependencies?: TaskId[];
-  category?: string;
+  workspaceId?: WorkspaceId;
   tags?: string[];
   title: string;
   prompt: string;
@@ -237,7 +238,7 @@ export interface SnapshotTaskSummary {
   dependencies: TaskId[];
   /** Dependencies that are not `finished`, so `held` has a visible reason. */
   blockedBy: BlockingDependency[];
-  category: string;
+  workspaceId: WorkspaceId;
   title: string;
   status: TaskStatus;
   createdAtMs: number;
@@ -365,6 +366,43 @@ export interface WorkerUpdateResponse {
   roles: string[];
 }
 
+/** One persistent logical Workspace grouping Tasks and carrying reusable context. */
+export interface Workspace {
+  /** Stable ASCII-token identifier; immutable. */
+  id: WorkspaceId;
+  /** Operator-facing display name; not unique. */
+  name: string;
+  /** Optional reusable execution context; never rendered as a Task field. */
+  prompt: string | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+/** `GET /v1/workspaces` response: the whole catalog, id-ordered by the Hub. */
+export interface WorkspaceListResponse {
+  workspaces: Workspace[];
+}
+
+/** `POST /v1/workspaces` request (Admin only). */
+export interface CreateWorkspaceRequest {
+  id: WorkspaceId;
+  name: string;
+  prompt?: string | null;
+}
+
+/** `PATCH /v1/workspaces/{id}` request; omitted fields keep stored values. */
+export interface UpdateWorkspaceRequest {
+  name?: string;
+  /** Explicit `null` clears the prompt. */
+  prompt?: string | null;
+}
+
+/** `DELETE /v1/workspaces/{id}` response. */
+export interface DeleteWorkspaceResponse {
+  id: WorkspaceId;
+  removed: boolean;
+}
+
 /** One Admin-managed capability name that names an environment constraint. */
 export interface Capability {
   name: string;
@@ -437,6 +475,7 @@ export type HubEventKind =
   | "task.activity"
   | "task.owner_changed"
   | "capability.changed"
+  | "workspace.changed"
   | "worker.paired"
   | "worker.rotated"
   | "worker.revoked"

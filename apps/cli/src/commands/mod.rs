@@ -16,6 +16,7 @@ mod setup;
 mod tasks;
 mod watch;
 mod workers;
+mod workspaces;
 
 use local::{local_only, run_local};
 
@@ -67,6 +68,13 @@ pub async fn execute<W: Write>(
         | Command::CapabilitiesRemove { .. }
         | Command::Stats
         | Command::EventsWatch { .. }) => setup::execute(&client, command, json, stdout).await,
+        command @ (Command::WorkspacesList
+        | Command::WorkspacesShow { .. }
+        | Command::WorkspacesAdd { .. }
+        | Command::WorkspacesUpdate { .. }
+        | Command::WorkspacesRemove { .. }) => {
+            workspaces::execute(&client, command, json, stdout).await
+        }
         Command::ProgressSync { .. }
         | Command::Done { .. }
         | Command::ResultCheck { .. }
@@ -130,6 +138,9 @@ impl Command {
                 | Command::WorkersUpdate { .. }
                 | Command::CapabilitiesAdd { .. }
                 | Command::CapabilitiesRemove { .. }
+                | Command::WorkspacesAdd { .. }
+                | Command::WorkspacesUpdate { .. }
+                | Command::WorkspacesRemove { .. }
                 // Security & Trust policy writes are Admin system configuration.
                 | Command::PolicySet { .. }
         )
@@ -158,6 +169,11 @@ impl Command {
             Command::WorkersApprove { .. } => "workers approve",
             Command::WorkersUpdate { .. } => "workers update",
             Command::CapabilitiesList => "capabilities list",
+            Command::WorkspacesList => "workspaces list",
+            Command::WorkspacesShow { .. } => "workspaces show",
+            Command::WorkspacesAdd { .. } => "workspaces add",
+            Command::WorkspacesUpdate { .. } => "workspaces update",
+            Command::WorkspacesRemove { .. } => "workspaces remove",
             Command::Stats => "stats",
             Command::CapabilitiesAdd { .. } => "capabilities add",
             Command::CapabilitiesRemove { .. } => "capabilities remove",

@@ -3,7 +3,7 @@
  * Subtasks, resolved against the bounded tree read.
  *
  * Each subsection renders only when it has rows; every row opens its Task
- * through `onSelectTask`, including Tasks outside the loaded category that the
+ * through `onSelectTask`, including Tasks outside the loaded workspace that the
  * related read resolved. Nothing here invents a relationship.
  */
 

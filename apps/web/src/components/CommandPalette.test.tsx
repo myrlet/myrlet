@@ -2,7 +2,7 @@
  * UI-01: the ⌘K palette searches every loaded Task, not only the first 30.
  *
  * The Task list is bounded only after matching, so a Task past the first page
- * of the Snapshot is still reachable by title, id, or category.
+ * of the Snapshot is still reachable by title, id, or Workspace.
  */
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";

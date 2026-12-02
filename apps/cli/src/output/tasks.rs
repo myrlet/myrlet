@@ -54,6 +54,7 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord, as_json: bool) ->
     }
     writeln!(out, "Task: {}", record.id)?;
     writeln!(out, "Title: {}", sanitize_terminal(&record.task.title))?;
+    writeln!(out, "Workspace: {}", record.task.workspace_id)?;
     writeln!(out, "Status: {}", label(&record.status))?;
     writeln!(out, "Owner: {}", optional(record.owner_worker_id.as_ref()))?;
     writeln!(out, "Root: {}", record.root_task_id)?;
@@ -192,7 +193,7 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse, as_json: bool) 
     if as_json {
         return to_json(out, page);
     }
-    writeln!(out, "ID | STATUS | CLAIM | ACTIVITY | TITLE")?;
+    writeln!(out, "ID | STATUS | CLAIM | ACTIVITY | WORKSPACE | TITLE")?;
     for task in &page.tasks {
         let claim = task
             .claimed_worker_id
@@ -211,11 +212,12 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse, as_json: bool) 
             });
         writeln!(
             out,
-            "{:<36} {:<10} {:<20} {:>8}  {:<24}{}{}",
+            "{:<36} {:<10} {:<20} {:>8} {:<16}  {:<24}{}{}",
             task.id,
             label(&task.status),
             claim,
             task.activity_count,
+            task.workspace_id,
             truncate(&sanitize_terminal(&task.title), 24),
             progress,
             blocked

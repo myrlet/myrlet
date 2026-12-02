@@ -7,7 +7,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{TaskId, WorkerId};
+use crate::id::{TaskId, WorkerId, WorkspaceId};
 use crate::snapshot::{SnapshotTaskSummary, SnapshotWorker};
 use crate::task::{RelatedTaskSummary, TaskExecution, TaskRecord, TaskRouting, TaskStatus};
 
@@ -101,7 +101,7 @@ pub struct PendingTaskUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies: Option<Vec<TaskId>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub category: Option<String>,
+    pub workspace_id: Option<WorkspaceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -220,7 +220,7 @@ pub struct TaskTreeResponse {
 pub struct TaskListQuery {
     pub status: Option<TaskStatus>,
     pub parent_task_id: Option<TaskId>,
-    pub category: Option<String>,
+    pub workspace_id: Option<WorkspaceId>,
     pub claimed_worker_id: Option<WorkerId>,
     pub owner_worker_id: Option<WorkerId>,
     pub limit: Option<usize>,

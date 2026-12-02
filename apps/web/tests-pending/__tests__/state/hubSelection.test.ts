@@ -37,7 +37,7 @@ function taskRead(id: string): TaskReadResponse {
         parentTaskId: null,
         sourceTaskId: null,
         dependencies: [],
-        category: "general",
+        workspaceId: "general",
         tags: [],
         title: id,
         prompt: "",

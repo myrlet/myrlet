@@ -1,6 +1,6 @@
-# Platform: Workspace, Binaries, and Clients
+# Platform: Crates, Binaries, and Clients
 
-## Workspace Layout and Crate Boundaries
+## Cargo Workspace Layout and Crate Boundaries
 
 Myrlet uses single-word directory names under `crates/` and `apps/`, shipping three binaries over four shared crates with strict one-way dependencies (zero duplicated domain vs. wire structs):
 

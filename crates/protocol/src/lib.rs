@@ -16,6 +16,7 @@ pub mod snapshot;
 pub mod task;
 pub mod trust;
 pub mod worker_api;
+pub mod workspace;
 pub mod ws;
 
 /// Protocol version identifier for the Myrlet Worker WSS channel.
@@ -40,4 +41,5 @@ pub use snapshot::*;
 pub use task::*;
 pub use trust::*;
 pub use worker_api::*;
+pub use workspace::*;
 pub use ws::*;

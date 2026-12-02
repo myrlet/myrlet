@@ -12,7 +12,7 @@ import { indexTasks, taskParentId } from "./taskIndex";
 import type { TaskTreeSource } from "./taskIndex";
 
 export interface TaskFilter {
-  /** Free-text match against id, title, category, and the claimed worker id. */
+  /** Free-text match against id, title, Workspace id, and the claimed worker id. */
   readonly query?: string;
   /** One exact status (legacy single-select). */
   readonly status?: TaskStatus | "all" | null;
@@ -117,7 +117,7 @@ export function buildTaskTreeRows(
         const haystack = [
           task.id,
           taskTitle(task),
-          isTaskRecord(task) ? task.task.category : task.category,
+          isTaskRecord(task) ? task.task.workspaceId : task.workspaceId,
           task.claimedWorkerId ?? "",
         ];
         if (!haystack.some((value) => value.toLowerCase().includes(query))) {

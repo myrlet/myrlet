@@ -4,11 +4,11 @@
 //! moves it to `dispatched`. There is no separate Delivery identity: a Task is claimed at
 //! most once, and the Slot range, capabilities, and Executor kind are hard constraints.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use myrlet_protocol::{
     ClaimTaskRequest, ClaimTaskResponse, ExecutorKind, HubEventEnvelope, SlotId, TaskDefinition,
-    TaskRouting, TaskStatus, WorkerId, WorkerInventory,
+    TaskId, TaskRouting, TaskStatus, WorkerId, WorkerInventory,
 };
 
 use crate::error::StoreError;
@@ -80,7 +80,14 @@ pub fn claim_task(
             && row.slot_id.as_ref() == Some(&request.slot_id);
         if replay {
             let task = crate::tasks::build_record(&tx, &row)?;
-            return Ok((ClaimTaskResponse { task }, None));
+            let prompt = claimed_workspace_prompt(&tx, &request.task_id)?;
+            return Ok((
+                ClaimTaskResponse {
+                    task,
+                    workspace_prompt: prompt,
+                },
+                None,
+            ));
         }
         return Err(StoreError::AlreadyClaimed);
     }
@@ -102,15 +109,18 @@ pub fn claim_task(
     {
         return Err(StoreError::InvalidTransition);
     }
+    let prompt = crate::workspace::workspace_prompt(&tx, &definition.workspace_id)?;
     tx.execute(
         "UPDATE tasks SET status = ?1, claimed_worker_id = ?2, slot_id = ?3, \
-         executor_kind = ?4, claimed_at_ms = ?5, updated_at_ms = ?5 WHERE id = ?6",
+         executor_kind = ?4, claimed_at_ms = ?5, claimed_workspace_prompt = ?6, \
+         updated_at_ms = ?5 WHERE id = ?7",
         params![
             status_str(TaskStatus::Dispatched),
             worker_id.as_str(),
             request.slot_id.as_str(),
             executor_kind.as_str(),
             now_ms,
+            prompt.as_deref(),
             request.task_id.as_str()
         ],
     )?;
@@ -128,5 +138,27 @@ pub fn claim_task(
     )?;
     let task = crate::tasks::build_record(&tx, &load_task(&tx, &request.task_id)?)?;
     tx.commit()?;
-    Ok((ClaimTaskResponse { task }, Some(event)))
+    Ok((
+        ClaimTaskResponse {
+            task,
+            workspace_prompt: prompt,
+        },
+        Some(event),
+    ))
+}
+
+/// The Workspace prompt captured by the first committed claim, returned on replay.
+///
+/// It is a private claim artifact: Task reads, lists, and the Snapshot never select it.
+fn claimed_workspace_prompt(
+    conn: &Connection,
+    task_id: &TaskId,
+) -> Result<Option<String>, StoreError> {
+    conn.query_row(
+        "SELECT claimed_workspace_prompt FROM tasks WHERE id = ?1",
+        params![task_id.as_str()],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or(StoreError::NotFound)
 }

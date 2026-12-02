@@ -1,7 +1,7 @@
 /**
  * One visible outline row: hierarchy + title + relationship pills, the honest
  * status badge, the latest Progress summary, the claiming Worker line, the
- * scope's category and last-write age, and the desktop-only Copy ID action.
+ * scope's workspace and last-write age, and the desktop-only Copy ID action.
  *
  * Presentation only: the row reads a projected `TreeRow` and the live Worker
  * map, and reports selection, expansion, and copy through callbacks. Fact
@@ -43,17 +43,17 @@ export interface OutlineRowProps {
   readonly onCopyId: (taskId: string) => void;
   /** Phone layout: the row has no copy action at all. */
   readonly compact: boolean;
-  /** All Tasks scope: render the Task's category. */
-  readonly showCategory?: boolean;
+  /** All Tasks scope: render the Task's workspace. */
+  readonly showWorkspace?: boolean;
   /** Drop the UPDATED cell when the Inspector narrows the List. */
   readonly showUpdated?: boolean;
   readonly taskContext?: TaskWorkContext | null;
   readonly containsSelection?: boolean;
 }
 
-/** Category regardless of whether the source is a summary or full record. */
-function rowCategory(row: TreeRow): string {
-  return "task" in row.task ? row.task.task.category : row.task.category;
+/** Workspace regardless of whether the source is a summary or full record. */
+function rowWorkspace(row: TreeRow): string {
+  return "task" in row.task ? row.task.task.workspaceId : row.task.workspaceId;
 }
 
 function rowSubtree(row: TreeRow) {
@@ -69,7 +69,7 @@ export function OutlineRow(props: OutlineRowProps) {
     onToggleExpand,
     onCopyId,
     compact,
-    showCategory = false,
+    showWorkspace = false,
     showUpdated = true,
     taskContext = null,
     containsSelection = false,
@@ -315,12 +315,12 @@ export function OutlineRow(props: OutlineRowProps) {
         ) : null}
       </div>
 
-      {/* 5. Category, only in the All Tasks scope: the one fact that changes
+      {/* 5. Workspace, only in the All Tasks scope: the one fact that changes
           between roots there. Empty never renders a placeholder. */}
-      {showCategory ? (
-        <div role="cell" className="list-cell list-cell-category">
-          <span className="list-category-text truncate" title={rowCategory(row)}>
-            {rowCategory(row)}
+      {showWorkspace ? (
+        <div role="cell" className="list-cell list-cell-workspace">
+          <span className="list-workspace-text truncate" title={rowWorkspace(row)}>
+            {rowWorkspace(row)}
           </span>
         </div>
       ) : null}

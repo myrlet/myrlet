@@ -129,7 +129,11 @@ impl RuntimeCore {
 
     /// Durably register the committed Task, then submit exactly once.
     async fn admit_claim(&self, response: ClaimTaskResponse) {
-        let task = response.task;
+        let ClaimTaskResponse {
+            task,
+            workspace_prompt,
+        } = response;
+        let worker_prompt = self.state().config.prompt.clone();
         let Some((pending_request, adapters)) = self.session.pending_admission() else {
             tracing::warn!(task = %task.id, "committed claim has no pending admission");
             return;
@@ -214,6 +218,8 @@ impl RuntimeCore {
             task: task.task,
             task_dir: task_dir.clone(),
             executor_kind: kind,
+            workspace_prompt,
+            worker_prompt,
             startup_prompt: String::new(),
         };
         // Build the prompt once, so Activity `seq 0` is byte-identical to what the Harness

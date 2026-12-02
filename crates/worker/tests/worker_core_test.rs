@@ -50,6 +50,8 @@ fn submit_request_with(task_dir: &Path, task_id: &str) -> SubmitRequest {
         task,
         task_dir: task_dir.to_path_buf(),
         executor_kind: ExecutorKind::Process,
+        workspace_prompt: None,
+        worker_prompt: None,
         startup_prompt: String::new(),
     }
 }
@@ -508,6 +510,42 @@ fn startup_prompt_names_the_task_directory_and_the_done_command() {
 }
 
 #[test]
+fn startup_prompt_composes_workspace_then_worker_then_the_verbatim_task_prompt() {
+    let dir = Path::new("/tmp/task");
+    let mut req = submit_request(dir);
+    req.workspace_prompt = Some("Workspace context line.".into());
+    req.worker_prompt = Some("Worker context line.".into());
+    let prompt = build_startup_prompt(&req);
+
+    let workspace = prompt
+        .find("\nWorkspace prompt:\nWorkspace context line.\n")
+        .expect("workspace prompt section");
+    let worker = prompt
+        .find("\nWorker prompt:\nWorker context line.\n")
+        .expect("worker prompt section");
+    let task = prompt
+        .find("\nTask prompt:\nRun the test suite.")
+        .expect("verbatim Task prompt section");
+    assert!(
+        workspace < worker && worker < task,
+        "sections keep the documented order"
+    );
+    assert!(
+        prompt.ends_with("Task prompt:\nRun the test suite."),
+        "the original Task prompt stays verbatim and last"
+    );
+}
+
+#[test]
+fn startup_prompt_omits_absent_optional_sections() {
+    let dir = Path::new("/tmp/task");
+    let prompt = build_startup_prompt(&submit_request(dir));
+    assert!(!prompt.contains("Workspace prompt:"));
+    assert!(!prompt.contains("Worker prompt:"));
+    assert!(prompt.contains("\nTask prompt:\nRun the test suite."));
+}
+
+#[test]
 fn harness_adapters_launch_in_the_single_unrestricted_mode() {
     // The documented launch commands, exactly, followed by the prompt.
     let dir = Path::new("/tmp/task");
@@ -766,6 +804,6 @@ fn startup_prompt_points_at_structured_context_only_when_present() {
             .rsplit_once("myrlet --json tasks show task_01")
             .unwrap()
             .1,
-        "\n\nRun the test suite."
+        "\n\nTask prompt:\nRun the test suite."
     );
 }

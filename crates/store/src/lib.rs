@@ -33,6 +33,8 @@ pub mod stats;
 pub mod task_row;
 pub mod tasks;
 pub mod workers;
+pub mod workspace;
+pub mod workspace_api;
 
 pub use api_tasks::RetentionSweep;
 pub use enrollment::AuthenticatedWorker;

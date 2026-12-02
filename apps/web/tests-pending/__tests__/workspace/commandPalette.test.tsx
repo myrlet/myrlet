@@ -33,7 +33,7 @@ describe("Command Palette", () => {
       within(palette).getByRole("option", { name: /toggle inspector/i }),
     ).toBeInTheDocument();
     expect(
-      within(palette).getByRole("option", { name: /fit board to current category/i }),
+      within(palette).getByRole("option", { name: /fit board to current workspace/i }),
     ).toBeInTheDocument();
     expect(within(palette).getByRole("option", { name: /arrange board layout/i })).toBeInTheDocument();
     expect(within(palette).getByRole("option", { name: /^system/i })).toBeInTheDocument();
@@ -58,7 +58,7 @@ describe("Command Palette", () => {
 
     const palette = within(await screen.findByRole("dialog", { name: /command palette/i }));
     expect(
-      palette.queryByRole("option", { name: /fit board to current category/i }),
+      palette.queryByRole("option", { name: /fit board to current workspace/i }),
     ).toBeNull();
     expect(palette.queryByRole("option", { name: /arrange board layout/i })).toBeNull();
   });

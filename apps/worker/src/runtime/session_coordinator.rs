@@ -288,6 +288,7 @@ mod tests {
                 hub: "http://127.0.0.1:1".to_owned(),
                 hub_ca_file: None,
                 shutdown_timeout_ms: None,
+                prompt: None,
                 slots: 1,
                 capabilities: Vec::new(),
                 executors: order

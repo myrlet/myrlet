@@ -143,6 +143,21 @@ impl From<StoreError> for ApiError {
                 "CapabilityInUse",
                 "a non-terminal task still requires this capability",
             ),
+            StoreError::WorkspaceExists => (
+                StatusCode::CONFLICT,
+                "WorkspaceExists",
+                "a workspace with this id already exists",
+            ),
+            StoreError::WorkspaceInUse => (
+                StatusCode::CONFLICT,
+                "WorkspaceInUse",
+                "a task still references this workspace",
+            ),
+            StoreError::WorkspaceProtected => (
+                StatusCode::CONFLICT,
+                "WorkspaceProtected",
+                "the general workspace cannot be deleted",
+            ),
             StoreError::OwnerTierRequired => {
                 return Self::forbidden(
                     "the owner or admin tier is required for coordination",

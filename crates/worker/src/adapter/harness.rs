@@ -145,3 +145,25 @@ impl ExecutorAdapter for HarnessCliAdapter {
         self.runner.cancel(execution_ref).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_harness_passes_the_same_assembled_prompt_as_its_final_argument() {
+        for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
+            let args = kind.command_args("assembled prompt", Some("model-x"));
+            assert_eq!(
+                args.last().map(String::as_str),
+                Some("assembled prompt"),
+                "{kind:?} passes the shared builder output unchanged"
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg == "model-x"),
+                kind != HarnessKind::Pi,
+                "{kind:?} uses only its documented model flag"
+            );
+        }
+    }
+}

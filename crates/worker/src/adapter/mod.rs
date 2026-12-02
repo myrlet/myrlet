@@ -34,6 +34,10 @@ pub struct SubmitRequest {
     /// `worker/tasks/<taskId>/`; the Harness writes `progress.json` and `result.md` here.
     pub task_dir: PathBuf,
     pub executor_kind: ExecutorKind,
+    /// Applicable Workspace prompt delivered with the claim, when it has one.
+    pub workspace_prompt: Option<String>,
+    /// Optional Worker-level prompt from local `worker.yaml`.
+    pub worker_prompt: Option<String>,
     /// The exact startup prompt; the adapter passes it and Activity `seq 0` is identical.
     pub startup_prompt: String,
 }
@@ -113,13 +117,14 @@ pub enum AdapterError {
     UncontrollableProcess(String),
 }
 
-/// The exact startup prompt: Task identification, the Task directory, the Progress
-/// instructions from [`harness-integration.md`], the optional Result path, the concrete
-/// `myrlet done` command, and the Task prompt. Everything else the Harness fetches itself
-/// through the `myrlet` CLI.
+/// The exact startup prompt: Task identification, the Task directory, the operational
+/// reporting instructions from [`harness-integration.md`], the optional Workspace prompt,
+/// the optional Worker prompt, and the original Task prompt verbatim.
 ///
-/// The block is self-contained and byte-stable so Activity `seq 0` records exactly what
-/// the Harness received.
+/// Composition order is fixed: operational instructions (including the structured-context
+/// pointer), Workspace prompt, Worker prompt, then `Task prompt:` followed by the Task's
+/// own prompt byte for byte. The block is self-contained and byte-stable so Activity
+/// `seq 0` records exactly what the Harness received.
 pub fn build_startup_prompt(req: &SubmitRequest) -> String {
     let task = &req.task_id;
     let dir = req.task_dir.display();
@@ -127,6 +132,8 @@ pub fn build_startup_prompt(req: &SubmitRequest) -> String {
     let result_path = req.result_path();
     let result = result_path.display();
     let context = structured_context(req);
+    let workspace = prompt_section("Workspace prompt", req.workspace_prompt.as_deref());
+    let worker = prompt_section("Worker prompt", req.worker_prompt.as_deref());
     format!(
         "Myrlet Task ID: {task}\n\
 Task directory: {dir}\n\
@@ -157,11 +164,19 @@ file at or below 64 KiB and the compact report at or below 16 KiB.\n\
 \n\
 Optionally write the final Markdown result (private mode 0600, up to 64 KiB) to {result}\n\
 Before exiting, run: myrlet done {task}\n\
-{context}\
-\n\
+{context}{workspace}{worker}\n\
+Task prompt:\n\
 {prompt}",
         prompt = req.task.prompt,
     )
+}
+
+/// One optional prompt section, kept separate from the original Task prompt.
+fn prompt_section(title: &str, prompt: Option<&str>) -> String {
+    match prompt {
+        Some(prompt) => format!("\n{title}:\n{prompt}\n"),
+        None => String::new(),
+    }
 }
 
 /// The structured-context block appended before the Task prompt.

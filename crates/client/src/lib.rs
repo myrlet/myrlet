@@ -14,6 +14,7 @@ pub mod stream;
 pub mod transport;
 mod wire;
 pub mod workers;
+pub mod workspaces;
 
 pub use error::ClientError;
 pub use ops::{decode_direct, Client};

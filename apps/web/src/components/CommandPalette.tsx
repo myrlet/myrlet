@@ -48,15 +48,16 @@ const THEME_OPTIONS: readonly {
 
 const GROUP_ORDER: readonly CommandGroup[] = ["Tasks", "Views", "Appearance", "Actions"];
 
-function taskKeywords(task: SnapshotTaskSummary, category: string): string {
-  return `${task.id} ${taskTitle(task)} ${category}`.toLowerCase();
+function taskKeywords(task: SnapshotTaskSummary, workspaceName: string): string {
+  return `${task.id} ${taskTitle(task)} ${workspaceName}`.toLowerCase();
 }
 
 export interface CommandPaletteProps {
   readonly open: boolean;
   readonly mode: WorkspaceMode;
   readonly tasks: readonly SnapshotTaskSummary[];
-  readonly effectiveCategoryByTaskId?: ReadonlyMap<string, string>;
+  /** Display names for Workspace ids; an unknown id renders as the id itself. */
+  readonly workspaceNameById?: ReadonlyMap<string, string>;
   readonly selectedTask: TaskRecord | null;
   readonly theme: Theme;
   readonly onClose: () => void;
@@ -74,7 +75,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     open,
     mode,
     tasks,
-    effectiveCategoryByTaskId,
+    workspaceNameById,
     selectedTask,
     theme,
     onClose,
@@ -107,7 +108,7 @@ export function CommandPalette(props: CommandPaletteProps) {
   const trimmedQuery = query.trim().toLowerCase();
 
   const commands = useMemo<Command[]>(() => {
-    /* A Task command also switches to that Task's category, so selecting a Task
+    /* A Task command also switches to that Task's Workspace, so selecting a Task
        from outside the current scope lands on a visible Board/List instead of
        an Inspector for a Task the workspace hides. Matching happens over every
        loaded Task; only the rendered Command list is bounded to 30. */
@@ -115,17 +116,18 @@ export function CommandPalette(props: CommandPaletteProps) {
       trimmedQuery === ""
         ? tasks
         : tasks.filter((task) => {
-            const category = effectiveCategoryByTaskId?.get(task.id) ?? task.category;
-            return taskKeywords(task, category).includes(trimmedQuery);
+            const workspaceName =
+              workspaceNameById?.get(task.workspaceId) ?? task.workspaceId;
+            return taskKeywords(task, workspaceName).includes(trimmedQuery);
           });
     const taskCommands: Command[] = matchedTasks.slice(0, 30).map((task) => {
-      const category = effectiveCategoryByTaskId?.get(task.id) ?? task.category;
+      const workspaceName = workspaceNameById?.get(task.workspaceId) ?? task.workspaceId;
       return {
         id: `task:${task.id}`,
         group: "Tasks",
         label: taskTitle(task),
-        hint: `${TASK_STATUS_META[task.status].label} · ${category} · ${task.id}`,
-        keywords: taskKeywords(task, category),
+        hint: `${TASK_STATUS_META[task.status].label} · ${workspaceName} · ${task.id}`,
+        keywords: taskKeywords(task, workspaceName),
         run: () => onSelectTask(task.id),
       };
     });
@@ -163,7 +165,7 @@ export function CommandPalette(props: CommandPaletteProps) {
         {
           id: "action:fit-board",
           group: "Actions",
-          label: "Fit Board to current category",
+          label: "Fit Board to current Workspace",
           hint: "F",
           keywords: "fit board zoom frame atlas",
           run: onFitBoard,
@@ -192,7 +194,7 @@ export function CommandPalette(props: CommandPaletteProps) {
   }, [
     tasks,
     trimmedQuery,
-    effectiveCategoryByTaskId,
+    workspaceNameById,
     mode,
     theme,
     selectedTask,

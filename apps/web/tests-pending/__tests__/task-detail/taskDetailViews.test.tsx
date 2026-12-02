@@ -109,7 +109,7 @@ function record(id: string, options: RecordOptions = {}): TaskRecord {
       parentTaskId: options.parentTaskId ?? null,
       sourceTaskId: null,
       dependencies: [],
-      category: "general",
+      workspaceId: "general",
       tags: [],
       title: options.title ?? id,
       prompt: `Work on ${id}.`,
@@ -310,7 +310,7 @@ describe("OverviewView metadata grid", () => {
     expect(within(grid).getByText("— (unclaimed)")).toBeInTheDocument();
     expect(within(grid).getByText("— (no owner)")).toBeInTheDocument();
     expect(grid).toHaveTextContent("Worker");
-    expect(grid).toHaveTextContent("Category");
+    expect(grid).toHaveTextContent("Workspace");
     expect(grid).toHaveTextContent("Owner");
     expect(grid).toHaveTextContent("Updated");
   });
@@ -370,15 +370,15 @@ describe("OverviewView relations", () => {
     expect(within(relations).getByText("Dependency work")).toBeInTheDocument();
   });
 
-  it("lists a cross-category related Task resolved by the bounded read", () => {
+  it("lists a cross-workspace related Task resolved by the bounded read", () => {
     const leaf = record("leaf");
-    leaf.task.dependencies = ["other-category"];
+    leaf.task.dependencies = ["other-workspace"];
     const read: TaskTreeResponse = {
       rootTaskId: "root",
       tasks: [leaf],
       related: [
         {
-          id: "other-category",
+          id: "other-workspace",
           parentTaskId: null,
           depth: 1,
           dependencies: [],
@@ -396,9 +396,9 @@ describe("OverviewView relations", () => {
     const relations = screen.getByLabelText("Relations");
     expect(within(relations).getByText("A Task from elsewhere")).toBeInTheDocument();
     fireEvent.click(
-      within(relations).getByRole("button", { name: "Open upstream dependencies Task other-category" }),
+      within(relations).getByRole("button", { name: "Open upstream dependencies Task other-workspace" }),
     );
-    expect(onSelectTask).toHaveBeenCalledWith("other-category");
+    expect(onSelectTask).toHaveBeenCalledWith("other-workspace");
   });
 });
 

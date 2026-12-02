@@ -11,7 +11,7 @@ import { X } from "lucide-react";
 
 const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = [
   { keys: "⌘K", label: "Open or close the Command Palette" },
-  { keys: "F", label: "Fit the Board to the current category" },
+  { keys: "F", label: "Fit the Board to the current workspace" },
   { keys: "Shift+F", label: "Center the selected Task on the Board" },
   { keys: "I", label: "Show or hide the Inspector" },
   { keys: "↑ / ↓", label: "Move the Task selection through the List" },

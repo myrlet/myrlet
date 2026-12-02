@@ -50,7 +50,7 @@ function task(overrides: Partial<SnapshotTaskSummary> & { id: string }): Snapsho
     sourceTaskId: null,
     dependencies: [],
     blockedBy: [],
-    category: "general",
+    workspaceId: "general",
     title: overrides.id,
     status: "dispatched",
     ownerWorkerId: null,

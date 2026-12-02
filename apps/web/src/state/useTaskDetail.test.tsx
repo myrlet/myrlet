@@ -31,7 +31,7 @@ function makeTask(title: string, id = "task-1"): TaskRecord {
       parentTaskId: null,
       sourceTaskId: null,
       dependencies: [],
-      category: "general",
+      workspaceId: "general",
       tags: [],
       title,
       prompt: "",

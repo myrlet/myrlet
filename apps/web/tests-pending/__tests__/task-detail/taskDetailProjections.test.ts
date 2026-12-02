@@ -46,7 +46,7 @@ function record(
       parentTaskId,
       sourceTaskId: null,
       dependencies: [],
-      category: "general",
+      workspaceId: "general",
       tags: [],
       title: id,
       prompt: `Work on ${id}.`,

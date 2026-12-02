@@ -4,7 +4,7 @@
  * 1. the Harness Progress as a horizontal mini stepper (`OverviewStepper`),
  * 2. the blocking callout when the Task is held or has unfinished blockers,
  * 3. the Harness Summary (`OverviewSections`, only without a Result),
- * 4. a 2×2 Worker / Category / Owner / Updated grid,
+ * 4. a 2×2 Worker / Workspace / Owner / Updated grid,
  * 5. inline relations (`OverviewRelations`),
  * 6. the Prompt (`OverviewSections`, clamped to two lines).
  *
@@ -481,9 +481,9 @@ export function OverviewView({
         <MetaCell label="Task ID" icon={<Hash size={12} strokeWidth={1.75} aria-hidden="true" />}>
           <IdValue id={shortId(task.id)} empty="—" />
         </MetaCell>
-        <MetaCell label="Category" icon={<Tag size={12} strokeWidth={1.75} aria-hidden="true" />}>
-          <span className={definition.category === "" ? "cell-empty" : undefined}>
-            {definition.category === "" ? "—" : definition.category}
+        <MetaCell label="Workspace" icon={<Tag size={12} strokeWidth={1.75} aria-hidden="true" />}>
+          <span className={definition.workspaceId === "" ? "cell-empty" : undefined}>
+            {definition.workspaceId === "" ? "—" : definition.workspaceId}
           </span>
         </MetaCell>
         <MetaCell label="Owner" icon={<Crown size={12} strokeWidth={1.75} aria-hidden="true" />}>
