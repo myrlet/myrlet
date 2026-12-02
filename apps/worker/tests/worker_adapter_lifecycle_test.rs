@@ -119,8 +119,7 @@ async fn a_finished_task_releases_its_pinned_adapter_and_slot() {
         "an acknowledged Finish frees the Slot",
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -183,8 +182,7 @@ async fn a_committed_claim_runs_the_executor_kind_the_hub_resolved() {
         .expect("registered Task");
     assert_eq!(record.executor_kind, ExecutorKind::Claude);
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -217,8 +215,7 @@ async fn a_refused_claim_drops_its_pending_adapter() {
     );
     assert!(!registered.exists(), "a refused claim registers no Task");
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -276,8 +273,7 @@ async fn a_cancellation_ack_releases_the_pinned_adapter_on_its_own() {
         "an acknowledged cancellation releases the pinned adapter",
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A record written by a previous Worker whose process group is gone is recovered as
@@ -326,8 +322,7 @@ async fn restart_recovery_reports_finish_for_a_gone_group() {
         "the recovered Slot frees after the Finish is acknowledged",
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// An unprovable `executionRef` is never signalled and never fabricates a terminal report.
@@ -361,8 +356,7 @@ async fn restart_recovery_leaves_an_unprovable_group_occupied() {
         "an unprovable Slot stays occupied",
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// Write a `task.json` under the Task directory as a previous Worker would have left it.
@@ -465,8 +459,7 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
         "the Slot is freed once the group is observed gone"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// A post-registration `submit()` failure does not strand the Task: the Worker records the
@@ -546,8 +539,7 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
         "a failed submission records no execution to re-adopt"
     );
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }
 
 /// The Hub commits `codex`, but the claim-time snapshot advertised only `claude`. Admission
@@ -627,6 +619,5 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
     );
     assert!(record.execution_ref.is_none());
 
-    shutdown.send(true).expect("signal shutdown");
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    support::stop_worker(worker, shutdown).await;
 }

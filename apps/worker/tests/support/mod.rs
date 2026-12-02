@@ -960,3 +960,25 @@ pub fn claude_yaml(hub_url: &str, slots: u16, program: &str) -> String {
 pub fn task_dir(home: &myrlet_protocol::paths::MyrletHome, task_id: &str) -> std::path::PathBuf {
     home.worker_tasks_dir().join(task_id)
 }
+
+/// Allow more than the Worker's default 30 s `shutdownTimeoutMs` drain bound so a test fails
+/// on a drain that never returns rather than on ordinary process-group cleanup.
+const SHUTDOWN_BOUND: Duration = Duration::from_secs(35);
+
+/// Wait for the Worker runtime task to exit cleanly after `shutdown` is signalled.
+///
+/// Each failure mode is asserted separately so a shutdown regression cannot pass silently:
+/// the runtime must exit within the product's drain bound, the task must join, and `run()`
+/// must return `Ok`. Tests that own a live Harness therefore wait out the configured drain
+/// instead of detaching the runtime.
+pub async fn stop_worker(
+    worker: tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    shutdown: tokio::sync::watch::Sender<bool>,
+) {
+    shutdown.send(true).expect("signal shutdown");
+    let joined = tokio::time::timeout(SHUTDOWN_BOUND, worker)
+        .await
+        .expect("worker runtime exited within its shutdown bound")
+        .expect("worker runtime task joined");
+    joined.expect("worker runtime returned Ok");
+}
