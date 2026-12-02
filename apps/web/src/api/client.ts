@@ -6,7 +6,8 @@
  * `/v1/events`. We therefore stream `response.body` manually and parse SSE
  * frames ourselves.
  *
- * The client is created per session and holds the bearer token in memory only.
+ * The client is created per session and holds the bearer token in memory; the
+ * reload-recovery `sessionStorage` entry is owned by `state/authTokenCache`.
  */
 
 import type {

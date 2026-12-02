@@ -106,7 +106,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 - Enabled by default (`uiEnabled: true`); set `uiEnabled: false` in `hub/hub.yaml` to disable it, after which UI paths return the JSON `404 NotFound` error body.
 - `/v1/*` NEVER falls back to HTML: an unknown `/v1/*` path always returns the JSON `404 NotFound` error body, whether or not the UI is enabled.
 - Every UI response carries strict security headers: `Content-Security-Policy` (self-only scripts and connections, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `X-Frame-Options: DENY`.
-- The Admin bearer token stays in browser memory only — never written to `localStorage`/`sessionStorage`, cookies, or URLs.
+- The Admin bearer token is never written to `localStorage`, cookies, or URLs. Its reload-recovery `sessionStorage` entry follows the browser-credential rule in [authorization.md](authorization.md): one origin-bound entry with a two-hour expiry, cleared on disconnect or HTTP `401`.
 
 ### Reads (Owner/Admin global; Worker-scoped Task detail)
 

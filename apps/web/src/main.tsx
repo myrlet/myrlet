@@ -1,8 +1,9 @@
 /**
  * Browser entry point: mounts the Myrlet workspace into `#root`.
  *
- * The Admin bearer token is never persisted here or anywhere else — tokens
- * live only in the `useHub` React state for the lifetime of the tab.
+ * The Admin bearer token is only ever persisted as the two-hour, origin-bound
+ * `sessionStorage` session owned by `state/authTokenCache`; no other storage
+ * key or URL carries it.
  */
 
 import { StrictMode } from "react";

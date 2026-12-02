@@ -85,6 +85,8 @@ function workspace(id: string, name: string): Workspace {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  // A restored session from an earlier test must never pre-connect this one.
+  window.sessionStorage.clear();
   control.snapshot.mockReset();
   control.settings.mockReset();
   control.workspaces.mockReset();

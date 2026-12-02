@@ -28,7 +28,7 @@ Rules:
   - **Periodic fallback.** A 60-second safety tick revalidates the same original credential, covering changes that publish no trust signal (for example an out-of-band store write). The tick runs for the whole stream lifecycle: during backfill replay as well as live streaming, so a long replay cannot delay it.
   - A Worker stream ends when the credential is revoked or rotated, its identity changes, or its tier is no longer `owner`; the Admin principal is permanent for the life of its token and never queries the store. The same checks apply to replayed and live events.
   - This is not atomic revocation. Frames already written to the transport before the change are delivered data and cannot be recalled, and an event can be delivered up to one tick interval after a change that has not yet been observed; the guarantee covers events not yet emitted.
-- Browser Clients keep the Admin token in memory only (never in `localStorage`, URLs, or packaged Web assets) and default to same-origin Hub hosting with a restrictive CSP.
+- Browser Clients keep the Admin token in memory and, so a page reload does not require re-entering it, in a single `sessionStorage` entry bound to the Hub origin that accepted it, with an absolute two-hour expiry. An expired entry, an entry cached for another Hub origin, an explicit disconnect, or an HTTP `401` clears it; the token is never written to `localStorage`, cookies, URLs, or packaged Web assets. Browser Clients default to same-origin Hub hosting with a restrictive CSP.
 
 ## Permission Tiers
 

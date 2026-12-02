@@ -7,8 +7,9 @@
  *   `TaskGraphView` (`localStorage["myrlet.atlas.positions"]`).
  * - This hook owns the authenticated session, Snapshot, SSE loop, and Worker
  *   commands, and composes session cleanup for the hooks above.
- * - The Admin bearer token lives exclusively in memory (React ref/state) and is
- *   never written to storage, URLs, or logs.
+ * - The Admin bearer token lives in memory (React ref/state) plus one
+ *   two-hour `sessionStorage` entry owned by `authTokenCache`, so a page reload
+ *   can restore it. It is never written to `localStorage`, URLs, or logs.
  * - SSE frames are invalidation hints. On each hint we debounce a lightweight
  *   Snapshot refresh (plus a silent selected Task refresh) rather than trusting
  *   the frame payload as state.
@@ -25,6 +26,7 @@ import type {
   UpdateSecurityTrustRequest,
   WorkerRecord,
 } from "../api/types";
+import { clearAuthToken, loadAuthToken, saveAuthToken } from "./authTokenCache";
 import { useCapabilities } from "./useCapabilities";
 import { useWorkspaces } from "./useWorkspaces";
 import { activityTaskId } from "./activityEvents";
@@ -173,6 +175,8 @@ export function useHub() {
         window.clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = null;
       }
+      // A rejected token must not survive in storage to be retried on reload.
+      clearAuthToken();
       clearViewData();
       setSession(null);
       setConnection("disconnected");
@@ -476,6 +480,7 @@ export function useHub() {
       window.clearTimeout(refreshTimerRef.current);
       refreshTimerRef.current = null;
     }
+    clearAuthToken();
     resetViewState();
     setSession(null);
     setConnection("disconnected");
@@ -516,6 +521,12 @@ export function useHub() {
         if (clientRef.current !== client) {
           return false;
         }
+        // Only a token the Hub has accepted becomes the two-hour session entry.
+        // A restore keeps the original deadline; a fresh acceptance starts one.
+        const cached = loadAuthToken();
+        if (cached === null || cached.baseUrl !== client.baseUrl || cached.token !== token) {
+          saveAuthToken(client.baseUrl, token);
+        }
         setSession({ baseUrl: client.baseUrl });
         setConnection("connected");
         startEventLoop(client);
@@ -525,6 +536,9 @@ export function useHub() {
           return false;
         }
         clientRef.current = null;
+        if (connectError instanceof HubApiError && connectError.status === 401) {
+          clearAuthToken();
+        }
         resetViewState();
         setSession(null);
         setConnection("disconnected");
@@ -534,6 +548,20 @@ export function useHub() {
     },
     [applySnapshot, loadSettings, resetViewState, startEventLoop],
   );
+
+  /**
+   * Restore the cached Admin session after a page reload. The entry carries the
+   * only Hub origin its token may be sent to, so a restore reconnects to that
+   * origin instead of this page's default. `loadAuthToken` already discarded
+   * an expired entry. Runs once per mount: a reload is the only restore point.
+   */
+  useEffect(() => {
+    const cached = loadAuthToken();
+    if (cached === null) {
+      return;
+    }
+    void connect(cached.baseUrl, cached.token);
+  }, []);
 
   /**
    * Run one authenticated command, then refresh Snapshot and the selected Task.
