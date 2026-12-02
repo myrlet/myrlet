@@ -17,7 +17,6 @@ mod tasks;
 mod watch;
 mod workers;
 
-pub use local::control_socket;
 use local::{local_only, run_local};
 
 type NativeClient = Client<NativeTransport>;
@@ -27,7 +26,6 @@ pub struct Env<'a> {
     pub hub_url: &'a str,
     pub admin_token: Option<&'a str>,
     pub home: Option<&'a str>,
-    pub worker_socket: Option<&'a str>,
 }
 
 /// Execute one command, writing structured output to `stdout`.
@@ -109,11 +107,14 @@ fn worker_credential(env: &Env<'_>) -> Result<String, CliError> {
                 .to_string(),
         )
     })?;
-    let path = std::path::Path::new(home)
-        .join("worker")
-        .join("credentials.json");
-    load_worker_credentials(&path)
+    let home = resolve_home(home)?;
+    load_worker_credentials(&home.worker_credentials())
         .map(|credentials| credentials.credential)
+        .map_err(|error| CliError::Runtime(error.to_string()))
+}
+
+fn resolve_home(home: &str) -> Result<myrlet_protocol::MyrletHome, CliError> {
+    myrlet_protocol::MyrletHome::resolve(Some(std::path::Path::new(home)))
         .map_err(|error| CliError::Runtime(error.to_string()))
 }
 

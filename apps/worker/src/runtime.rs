@@ -1,8 +1,8 @@
 //! Worker daemon runtime: outbound WSS session, per-Task local store, HTTP reporting.
 //!
 //! Invariants: a claimed Task is registered durably **before** the Harness starts, a
-//! replayed claim reply never runs twice, a post-registration submit failure stays
-//! unreported, no terminal verdict is ever fabricated, and no Harness-owned file is ever
+//! replayed claim reply never runs twice, a post-registration submit failure is reported
+//! through Finish, no terminal verdict is ever fabricated, and no Harness-owned file is ever
 //! written here.
 //!
 //! State ownership:

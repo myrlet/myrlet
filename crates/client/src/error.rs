@@ -66,12 +66,15 @@ fn status_code(status: u16) -> &'static str {
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "NotFound",
+        408 => "RequestTimeout",
         409 => "Conflict",
         410 => "CursorExpired",
         413 => "PayloadTooLarge",
         429 => "TooManyRequests",
         500 => "InternalError",
+        502 => "BadGateway",
         503 => "Unavailable",
+        504 => "GatewayTimeout",
         _ => "HttpError",
     }
 }

@@ -127,16 +127,10 @@ async fn dispatch<W: Write, F: Fn(&str) -> Option<String>>(
         .unwrap_or_else(|| args::DEFAULT_HUB_URL.to_string());
     let admin_token = env("MYRLET_ADMIN_TOKEN").filter(|token| !token.is_empty());
     let home = env("MYRLET_HOME").filter(|home| !home.trim().is_empty());
-    let worker_socket = home.as_deref().map(|home| {
-        commands::control_socket(home)
-            .to_string_lossy()
-            .into_owned()
-    });
     let environment = commands::Env {
         hub_url: &hub_url,
         admin_token: admin_token.as_deref(),
         home: home.as_deref(),
-        worker_socket: worker_socket.as_deref(),
     };
     commands::execute(&environment, parsed.command, parsed.json, stdout).await
 }
