@@ -383,16 +383,11 @@ fn parse_json_value(
 
 /// Parse a `--status` filter into one of the five Task states.
 fn parse_status(raw: &str) -> Result<TaskStatus, CliError> {
-    match raw {
-        "held" => Ok(TaskStatus::Held),
-        "queued" => Ok(TaskStatus::Queued),
-        "dispatched" => Ok(TaskStatus::Dispatched),
-        "finished" => Ok(TaskStatus::Finished),
-        "cancelled" => Ok(TaskStatus::Cancelled),
-        _ => Err(usage(format!(
+    TaskStatus::parse(raw).ok_or_else(|| {
+        usage(format!(
             "--status must be held, queued, dispatched, finished, or cancelled, got {raw:?}"
-        ))),
-    }
+        ))
+    })
 }
 
 fn parse_cancel(scanner: &mut Scanner) -> Result<Command, CliError> {

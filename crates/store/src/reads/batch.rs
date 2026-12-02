@@ -18,7 +18,7 @@ use myrlet_protocol::{
 
 use crate::error::StoreError;
 use crate::reads::PARAM_CHUNK;
-use crate::task_row::{map_task, parse_status, to_task_row, TaskRow, TASK_COLUMNS};
+use crate::task_row::{map_task, to_task_row, TaskRow, TASK_COLUMNS};
 
 /// Every derived field one bounded page or tree needs, fetched in batch.
 #[derive(Default)]
@@ -233,7 +233,8 @@ fn load_blocked_dependencies(
         })?;
         for row in rows {
             let (task_id, dependency, status) = row?;
-            let status = parse_status(&status)?;
+            let status = TaskStatus::parse(&status)
+                .ok_or_else(|| StoreError::invalid(format!("unknown task status {status}")))?;
             if status != TaskStatus::Finished {
                 map.entry(TaskId::new(task_id))
                     .or_default()

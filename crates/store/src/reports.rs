@@ -9,7 +9,6 @@ use myrlet_protocol::{HubEventEnvelope, TaskCancelledPayload, TaskStatus, Worker
 use crate::error::StoreError;
 use crate::events::insert_event;
 use crate::task_row::load_task;
-use crate::tasks::cancel_state_str;
 
 pub const EVENT_CANCEL_REPORTED: &str = "task.cancel_reported";
 
@@ -32,8 +31,12 @@ pub fn record_cancellation_report(
     let tx = conn.transaction()?;
     // A revoked credential cannot answer even a cancellation it once owned.
     crate::access::require_active_worker(&tx, worker_id)?;
-    let Ok(task) = load_task(&tx, &payload.task_id) else {
-        return Ok((false, None));
+    let task = match load_task(&tx, &payload.task_id) {
+        Ok(task) => task,
+        // A missing Task is simply not recorded, but a corrupt or failing read must
+        // surface instead of being reported as "never requested".
+        Err(StoreError::NotFound) => return Ok((false, None)),
+        Err(error) => return Err(error),
     };
     if task.claimed_worker_id.as_ref() != Some(worker_id) {
         return Err(StoreError::Unauthorized);
@@ -51,18 +54,14 @@ pub fn record_cancellation_report(
     tx.execute(
         "UPDATE tasks SET cancel_state = ?1, cancel_reason = COALESCE(?2, cancel_reason) \
          WHERE id = ?3",
-        params![
-            cancel_state_str(payload.state),
-            payload.reason,
-            task.id.as_str()
-        ],
+        params![payload.state.as_str(), payload.reason, task.id.as_str()],
     )?;
     let event = insert_event(
         &tx,
         EVENT_CANCEL_REPORTED,
         &serde_json::json!({
             "taskId": task.id.as_str(),
-            "state": cancel_state_str(payload.state),
+            "state": payload.state.as_str(),
             "reason": payload.reason,
         }),
         now_ms,
@@ -100,4 +99,64 @@ pub fn unacknowledged_cancels(
         }
     }
     Ok(cancels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema;
+    use myrlet_protocol::CancelState;
+
+    fn connection_with_worker() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        schema::initialize(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier, \
+             roles_json, created_at_ms) VALUES (?1, 'deadbeef', 0, 'approved', 'worker', '[]', 1)",
+            params![worker_id().as_str()],
+        )
+        .unwrap();
+        conn
+    }
+
+    fn worker_id() -> WorkerId {
+        WorkerId::new("wkr_000000000000")
+    }
+
+    fn insert_task(conn: &Connection, task_id: &myrlet_protocol::TaskId, status: &str) {
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, workspace_id, title, definition_json, \
+             status, created_at_ms, updated_at_ms) VALUES (?1, ?1, 1, 'general', 't', '{}', ?2, 1, 1)",
+            params![task_id.as_str(), status],
+        )
+        .unwrap();
+    }
+
+    fn report(task_id: myrlet_protocol::TaskId) -> TaskCancelledPayload {
+        TaskCancelledPayload {
+            task_id,
+            state: CancelState::Confirmed,
+            reason: None,
+        }
+    }
+
+    #[test]
+    fn a_missing_task_is_not_recorded() {
+        let mut conn = connection_with_worker();
+        let payload = report(myrlet_protocol::TaskId::new("task_missing"));
+        assert_eq!(
+            record_cancellation_report(&mut conn, &worker_id(), &payload, 1).unwrap(),
+            (false, None)
+        );
+    }
+
+    #[test]
+    fn a_corrupt_task_row_surfaces_instead_of_reading_as_absent() {
+        let mut conn = connection_with_worker();
+        let task_id = myrlet_protocol::TaskId::new("task_corrupt");
+        insert_task(&conn, &task_id, "not-a-status");
+        let error = record_cancellation_report(&mut conn, &worker_id(), &report(task_id), 1)
+            .expect_err("a corrupt stored status must propagate");
+        assert!(matches!(error, StoreError::InvalidInput(_)), "{error}");
+    }
 }

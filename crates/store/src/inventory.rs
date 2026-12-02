@@ -10,7 +10,7 @@ use rusqlite::params;
 
 use myrlet_protocol::{
     HubEventEnvelope, SnapshotWorker, WorkerDetailView, WorkerId, WorkerInventory,
-    WorkerUpdateRequest, WorkerUpdateResponse,
+    WorkerUpdateRequest, WorkerUpdateResponse, WorkerUpdatedPayload,
 };
 
 use crate::error::StoreError;
@@ -126,10 +126,10 @@ pub fn update_worker_attributes(
         Some(insert_event(
             &tx,
             EVENT_WORKER_UPDATED,
-            &serde_json::json!({
-                "workerId": worker_id.as_str(),
-                "changedFields": changed_fields,
-            }),
+            &serde_json::to_value(WorkerUpdatedPayload {
+                worker_id: worker_id.clone(),
+                changed_fields,
+            })?,
             now_ms,
         )?)
     };

@@ -158,10 +158,7 @@ pub fn redeem_pairing_code(
         EVENT_WORKER_PAIRED,
         &serde_json::json!({
             "workerId": worker_id.as_str(),
-            "approval": match approval {
-                WorkerApprovalStatus::Pending => "pending",
-                _ => "approved",
-            },
+            "approval": approval_str(approval),
         }),
         now_ms,
     )?;

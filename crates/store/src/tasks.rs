@@ -3,8 +3,8 @@
 use rusqlite::{params, Connection, Transaction};
 
 use myrlet_protocol::{
-    BlockingDependency, CancelState, TaskDefinition, TaskId, TaskRecord, TaskStatus,
-    TaskValidationError, WorkerId,
+    BlockingDependency, TaskDefinition, TaskId, TaskRecord, TaskStatus, TaskValidationError,
+    WorkerId,
 };
 
 use crate::error::StoreError;
@@ -19,54 +19,27 @@ pub const EVENT_TASK_FINISHED: &str = "task.finished";
 pub const EVENT_TASK_CANCELLED: &str = "task.cancelled";
 pub const EVENT_TASK_OWNER_CHANGED: &str = "task.owner_changed";
 
-/// Canonical wire token for a Task status.
-pub fn status_str(status: TaskStatus) -> &'static str {
-    match status {
-        TaskStatus::Held => "held",
-        TaskStatus::Queued => "queued",
-        TaskStatus::Dispatched => "dispatched",
-        TaskStatus::Finished => "finished",
-        TaskStatus::Cancelled => "cancelled",
-    }
-}
-
-/// Canonical wire token for a Harness cancellation answer.
-pub fn cancel_state_str(state: CancelState) -> &'static str {
-    match state {
-        CancelState::Confirmed => "confirmed",
-        CancelState::Failed => "failed",
-        CancelState::Uncertain => "uncertain",
-        CancelState::Unsupported => "unsupported",
-    }
-}
-
 pub fn generate_task_id() -> TaskId {
     TaskId::new(format!("task_{}", uuid::Uuid::new_v4().simple()))
 }
 
-/// Where a new Task sits in the tree, and the status submission gives it.
+/// Where a new Task sits in the tree.
 pub struct NewTask<'a> {
     pub id: &'a TaskId,
     pub root_task_id: &'a TaskId,
     pub depth: u8,
     pub owner_worker_id: Option<&'a WorkerId>,
-    pub status: TaskStatus,
 }
 
-/// Insert one Task with the given submission status, owner, and sibling dependencies.
+/// Insert one Task as `held` with the given owner and sibling dependencies.
 pub fn insert_task(
     tx: &Transaction<'_>,
     new: &NewTask<'_>,
     def: &TaskDefinition,
     now_ms: i64,
 ) -> Result<(), StoreError> {
-    let (id, root_task_id, depth, owner_worker_id, status) = (
-        new.id,
-        new.root_task_id,
-        new.depth,
-        new.owner_worker_id,
-        new.status,
-    );
+    let (id, root_task_id, depth, owner_worker_id) =
+        (new.id, new.root_task_id, new.depth, new.owner_worker_id);
     tx.execute(
         "INSERT INTO tasks (id, parent_task_id, root_task_id, depth, source_task_id, workspace_id, \
          title, definition_json, status, owner_worker_id, created_at_ms, updated_at_ms, \
@@ -80,7 +53,7 @@ pub fn insert_task(
             def.workspace_id.as_str(),
             def.title,
             serde_json::to_string(def)?,
-            status_str(status),
+            TaskStatus::Held.as_str(),
             owner_worker_id.map(WorkerId::as_str),
             now_ms
         ],
@@ -107,7 +80,7 @@ fn write_task_state(
     };
     tx.execute(
         "UPDATE tasks SET status = ?1, updated_at_ms = ?2, finished_at_ms = ?3 WHERE id = ?4",
-        params![status_str(next), now_ms, finished_at_ms, row.id.as_str()],
+        params![next.as_str(), now_ms, finished_at_ms, row.id.as_str()],
     )?;
     Ok(())
 }
@@ -125,57 +98,9 @@ pub fn transition_task(
     write_task_state(tx, row, next, now_ms)
 }
 
-/// Apply a contract-implied state outside the generic transition table: closing a
-/// coordination-only Task an authorized principal finishes directly.
-pub fn force_task_state(
-    tx: &Transaction<'_>,
-    row: &TaskRow,
-    next: TaskStatus,
-    now_ms: i64,
-) -> Result<(), StoreError> {
-    write_task_state(tx, row, next, now_ms)
-}
-
-/// Build the authoritative Task record: definition, claim, blocking dependencies, the
-/// stored Result, the run record, and subtree counts.
+/// Build the authoritative Task record from the single assembly path in `reads`.
 pub fn build_record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
-    Ok(TaskRecord {
-        id: row.id.clone(),
-        root_task_id: row.root_task_id.clone(),
-        depth: row.depth,
-        status: row.status,
-        owner_worker_id: row.owner_worker_id.clone(),
-        created_at_ms: row.created_at_ms,
-        updated_at_ms: row.updated_at_ms,
-        finished_at_ms: row.finished_at_ms,
-        task: row.definition()?,
-        blocked_by: blocked_dependencies(conn, &row.id)?,
-        claimed_worker_id: row.claimed_worker_id.clone(),
-        slot_id: row.slot_id.clone(),
-        executor_kind: row.executor_kind,
-        claimed_at_ms: row.claimed_at_ms,
-        cancel_state: row.cancel_state,
-        cancel_reason: row.cancel_reason.clone(),
-        result_markdown: row.result_markdown.clone(),
-        result_sha256: row.result_sha256.clone(),
-        result_recorded_at_ms: row.result_recorded_at_ms,
-        harness_summary: row.harness_summary.clone(),
-        progress: crate::progress::progress_steps(conn, &row.id)?,
-        activity_count: crate::activity::activity_count(conn, &row.id)?,
-        run: row.run.run_record(),
-        subtree: reads::subtree_counts(conn, &row.id)?,
-    })
-}
-
-fn parse_status(raw: &str) -> Result<TaskStatus, StoreError> {
-    match raw {
-        "held" => Ok(TaskStatus::Held),
-        "queued" => Ok(TaskStatus::Queued),
-        "dispatched" => Ok(TaskStatus::Dispatched),
-        "finished" => Ok(TaskStatus::Finished),
-        "cancelled" => Ok(TaskStatus::Cancelled),
-        other => Err(StoreError::invalid(format!("unknown task status {other}"))),
-    }
+    reads::record(conn, row)
 }
 
 /// Declared dependencies whose status is not `finished`, with that status.
@@ -193,7 +118,8 @@ pub fn blocked_dependencies(
     let mut blocking = Vec::new();
     for row in rows {
         let (id, status) = row?;
-        let status = parse_status(&status)?;
+        let status = TaskStatus::parse(&status)
+            .ok_or_else(|| StoreError::invalid(format!("unknown task status {status}")))?;
         if status != TaskStatus::Finished {
             blocking.push(BlockingDependency {
                 task_id: TaskId::new(id),
@@ -222,7 +148,11 @@ pub fn recompute_readiness(
         return Ok(row.clone());
     }
     let satisfied = are_dependencies_satisfied(tx, &row.id)?;
-    let target = TaskDefinition::submitted_status(&row.definition()?, satisfied);
+    let target = if satisfied {
+        TaskStatus::Queued
+    } else {
+        TaskStatus::Held
+    };
     if target == row.status {
         return Ok(row.clone());
     }
@@ -258,8 +188,7 @@ pub fn validate_source_task(conn: &Connection, def: &TaskDefinition) -> Result<(
 ///
 /// Authority inherits down the tree; a claim grants none. Only an unrevoked, `owner`-tier
 /// Worker is an effective owner, so a revoked or demoted Worker keeps the stored
-/// `ownerWorkerId` but never matches here. `None` is the Admin principal, which may perform
-/// every coordination action.
+/// `ownerWorkerId` but never matches here. The Admin principal is handled by the caller.
 pub fn effective_owner(
     conn: &Connection,
     task_id: &TaskId,

@@ -19,7 +19,9 @@ use myrlet_protocol::{
 use crate::error::StoreError;
 use crate::events::latest_seq;
 use crate::inventory;
-use crate::task_row::{count_filtered_tasks, list_filtered_task_rows, list_task_rows, load_task};
+use crate::task_row::{
+    count_filtered_tasks, list_filtered_task_rows, list_task_rows, load_task, TaskRow,
+};
 use crate::tasks::blocked_dependencies;
 
 /// Largest number of Task IDs bound into one SQL statement.
@@ -35,6 +37,11 @@ const CLAIM_SCAN_BATCH: usize = 256;
 /// Derived per-status counts for the subtree rooted at `task_id` (inclusive).
 pub fn subtree_counts(conn: &Connection, task_id: &TaskId) -> Result<SubtreeCounts, StoreError> {
     batch::subtree(conn, task_id)
+}
+
+/// One Task record assembled from the same batched derived data as every other read.
+pub(crate) fn record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
+    batch::record(conn, row)
 }
 
 pub(crate) fn dependency_ids(
@@ -54,7 +61,7 @@ pub(crate) fn dependency_ids(
 }
 
 /// One authoritative Task record with its claim, blocking dependencies, latest Result,
-/// and subtree counts. Tree, Snapshot, and list reads never attach the Result text.
+/// and subtree counts. Snapshot and list reads never attach the Result text.
 pub fn get_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRecord, StoreError> {
     batch::record(conn, &load_task(conn, task_id)?)
 }

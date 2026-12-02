@@ -14,7 +14,7 @@ use myrlet_protocol::{
 use crate::error::StoreError;
 use crate::events::insert_event;
 use crate::task_row::load_task;
-use crate::tasks::{are_dependencies_satisfied, status_str, EVENT_TASK_DISPATCHED};
+use crate::tasks::{are_dependencies_satisfied, EVENT_TASK_DISPATCHED};
 use crate::workers::load_worker;
 
 /// Whether a Worker with this inventory supports the Task's hard routing constraints.
@@ -115,7 +115,7 @@ pub fn claim_task(
          executor_kind = ?4, claimed_at_ms = ?5, claimed_workspace_prompt = ?6, \
          updated_at_ms = ?5 WHERE id = ?7",
         params![
-            status_str(TaskStatus::Dispatched),
+            TaskStatus::Dispatched.as_str(),
             worker_id.as_str(),
             request.slot_id.as_str(),
             executor_kind.as_str(),
@@ -132,7 +132,7 @@ pub fn claim_task(
             "workerId": worker_id.as_str(),
             "slotId": request.slot_id.as_str(),
             "executorKind": executor_kind.as_str(),
-            "status": status_str(TaskStatus::Dispatched),
+            "status": TaskStatus::Dispatched.as_str(),
         }),
         now_ms,
     )?;

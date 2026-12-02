@@ -11,10 +11,6 @@ use myrlet_protocol::{
 };
 
 use crate::error::StoreError;
-use crate::tasks::status_str;
-
-/// Stored free text; an absent column reads as `None`.
-pub type Text = String;
 
 pub(crate) const TASK_COLUMNS: &str =
     "id, parent_task_id, root_task_id, depth, source_task_id, workspace_id, \
@@ -24,27 +20,6 @@ pub(crate) const TASK_COLUMNS: &str =
      run_session_id, run_started_at_ms, run_ended_at_ms, usage_input_tokens, usage_output_tokens, \
      usage_cache_read_tokens, usage_cache_write_tokens, usage_reasoning_tokens, created_at_ms, \
      updated_at_ms, finished_at_ms";
-
-pub(crate) fn parse_status(raw: &str) -> Result<TaskStatus, StoreError> {
-    match raw {
-        "held" => Ok(TaskStatus::Held),
-        "queued" => Ok(TaskStatus::Queued),
-        "dispatched" => Ok(TaskStatus::Dispatched),
-        "finished" => Ok(TaskStatus::Finished),
-        "cancelled" => Ok(TaskStatus::Cancelled),
-        other => Err(StoreError::invalid(format!("unknown task status {other}"))),
-    }
-}
-
-fn parse_cancel_state(raw: &str) -> Result<CancelState, StoreError> {
-    match raw {
-        "confirmed" => Ok(CancelState::Confirmed),
-        "failed" => Ok(CancelState::Failed),
-        "uncertain" => Ok(CancelState::Uncertain),
-        "unsupported" => Ok(CancelState::Unsupported),
-        other => Err(StoreError::invalid(format!("unknown cancel state {other}"))),
-    }
-}
 
 fn parse_executor_kind(raw: &str) -> Result<ExecutorKind, StoreError> {
     ExecutorKind::parse(raw)
@@ -59,8 +34,8 @@ fn usage_count(raw: Option<i64>) -> Option<u64> {
 #[derive(Debug, Clone, Default)]
 pub struct RunRow {
     pub executor_kind: Option<ExecutorKind>,
-    pub model: Option<Text>,
-    pub session_id: Option<Text>,
+    pub model: Option<String>,
+    pub session_id: Option<String>,
     pub started_at_ms: Option<i64>,
     pub ended_at_ms: Option<i64>,
     pub usage_input_tokens: Option<u64>,
@@ -119,13 +94,13 @@ pub struct TaskRow {
     pub executor_kind: Option<ExecutorKind>,
     pub claimed_at_ms: Option<i64>,
     pub cancel_state: Option<CancelState>,
-    pub cancel_reason: Option<Text>,
-    pub result_markdown: Option<Text>,
-    pub result_sha256: Option<Text>,
+    pub cancel_reason: Option<String>,
+    pub result_markdown: Option<String>,
+    pub result_sha256: Option<String>,
     /// The Worker stamp ordering Result writes; never exposed on the wire.
     pub result_observed_at_ms: Option<i64>,
     pub result_recorded_at_ms: Option<i64>,
-    pub harness_summary: Option<Text>,
+    pub harness_summary: Option<String>,
     pub run: RunRow,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
@@ -140,29 +115,29 @@ impl TaskRow {
 
 type RawTask = (
     String,
-    Option<Text>,
+    Option<String>,
     String,
     i64,
-    Option<Text>,
+    Option<String>,
     String,
     String,
     String,
     String,
-    Option<Text>,
-    Option<Text>,
-    Option<Text>,
-    Option<Text>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
     Option<i64>,
-    Option<Text>,
-    Option<Text>,
-    Option<Text>,
-    Option<Text>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
     Option<i64>,
     Option<i64>,
-    Option<Text>,
-    Option<Text>,
-    Option<Text>,
-    Option<Text>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
     Option<i64>,
     Option<i64>,
     Option<i64>,
@@ -225,13 +200,21 @@ pub(crate) fn to_task_row(raw: RawTask) -> Result<TaskRow, StoreError> {
         workspace_id: WorkspaceId::new(raw.5),
         title: raw.6,
         definition_json: raw.7,
-        status: parse_status(&raw.8)?,
+        status: TaskStatus::parse(&raw.8)
+            .ok_or_else(|| StoreError::invalid(format!("unknown task status {}", raw.8)))?,
         owner_worker_id: raw.9.map(WorkerId::new),
         claimed_worker_id: raw.10.map(WorkerId::new),
         slot_id: raw.11.map(SlotId::new),
         executor_kind: raw.12.as_deref().map(parse_executor_kind).transpose()?,
         claimed_at_ms: raw.13,
-        cancel_state: raw.14.as_deref().map(parse_cancel_state).transpose()?,
+        cancel_state: raw
+            .14
+            .as_deref()
+            .map(|raw| {
+                CancelState::parse(raw)
+                    .ok_or_else(|| StoreError::invalid(format!("unknown cancel state {raw}")))
+            })
+            .transpose()?,
         cancel_reason: raw.15,
         result_markdown: raw.16,
         result_sha256: raw.17,
@@ -294,7 +277,7 @@ impl TaskFilter {
         if let Some(status) = query.status {
             predicates.push((
                 "t.status = ?",
-                rusqlite::types::Value::Text(status_str(status).to_owned()),
+                rusqlite::types::Value::Text(status.as_str().to_owned()),
             ));
         }
         if let Some(parent) = &query.parent_task_id {

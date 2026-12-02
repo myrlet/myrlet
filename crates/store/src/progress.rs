@@ -17,7 +17,7 @@ use myrlet_protocol::{
 use crate::error::StoreError;
 use crate::events::insert_event;
 use crate::task_row::{load_task, TaskRow};
-use crate::tasks::{self, status_str, EVENT_TASK_FINISHED};
+use crate::tasks::{self, EVENT_TASK_FINISHED};
 
 const EVENT_PROGRESS: &str = "task.progress";
 
@@ -244,7 +244,7 @@ pub fn record_finish(
         EVENT_TASK_FINISHED,
         &serde_json::json!({
             "taskId": task.id.as_str(),
-            "status": status_str(TaskStatus::Finished),
+            "status": TaskStatus::Finished.as_str(),
         }),
         now_ms,
     )?];

@@ -3,11 +3,11 @@
 use rusqlite::{params, Connection, Transaction};
 
 use myrlet_protocol::{
-    SubmitTaskResponse, TaskDefinition, TaskId, TaskRecord, TaskStatus, UpdateTaskRequest,
-    WorkerId, MAX_TREE_DEPTH,
+    PendingTaskUpdate, SubmitTaskResponse, TaskDefinition, TaskId, TaskRecord, TaskStatus,
+    UpdateTaskRequest, WorkerId, MAX_TREE_DEPTH,
 };
 
-use super::queue_event;
+use super::{created_event, queue_event};
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::events::insert_event;
@@ -15,8 +15,7 @@ use crate::idempotency::{check_idempotency, digest_request, record_idempotency, 
 use crate::task_row::load_task;
 use crate::tasks::{
     build_record, generate_task_id, insert_task, recompute_readiness, require_authority,
-    status_str, validate_definition, validate_source_task, NewTask, EVENT_TASK_CREATED,
-    EVENT_TASK_UPDATED,
+    validate_definition, validate_source_task, NewTask, EVENT_TASK_UPDATED,
 };
 use crate::TaskMutation;
 
@@ -81,25 +80,13 @@ pub fn create_task(
             root_task_id: &root_task_id,
             depth,
             owner_worker_id,
-            status: TaskStatus::Held,
         },
         def,
         now_ms,
     )?;
     // Submission itself authorizes execution: the new rows decide `held` vs `queued`.
     let row = recompute_readiness(&tx, &load_task(&tx, &id)?, now_ms)?;
-    let mut events = vec![insert_event(
-        &tx,
-        EVENT_TASK_CREATED,
-        &serde_json::json!({
-            "taskId": id.as_str(),
-            "parentTaskId": def.parent_task_id.as_ref().map(TaskId::as_str),
-            "rootTaskId": root_task_id.as_str(),
-            "ownerWorkerId": owner_worker_id.map(WorkerId::as_str),
-            "status": status_str(row.status),
-        }),
-        now_ms,
-    )?];
+    let mut events = vec![created_event(&tx, &row, now_ms)?];
     if row.status == TaskStatus::Queued {
         events.push(queue_event(&tx, &id, now_ms)?);
     }
@@ -175,7 +162,7 @@ pub fn update_task(
         EVENT_TASK_UPDATED,
         &serde_json::json!({
             "taskId": task_id.as_str(),
-            "status": status_str(row.status),
+            "status": row.status.as_str(),
         }),
         now_ms,
     )?];
@@ -196,39 +183,51 @@ pub fn update_task(
 }
 
 fn apply_pending_update(def: &mut TaskDefinition, request: &UpdateTaskRequest) {
-    let update = request.update.clone();
-    if let Some(value) = update.dependencies {
-        def.dependencies = value;
+    let PendingTaskUpdate {
+        dependencies,
+        workspace_id,
+        tags,
+        title,
+        prompt,
+        input,
+        expected_output,
+        external_references,
+        routing,
+        execution,
+        metadata,
+    } = &request.update;
+    if let Some(value) = dependencies {
+        def.dependencies = value.clone();
     }
-    if let Some(value) = update.workspace_id {
-        def.workspace_id = value;
+    if let Some(value) = workspace_id {
+        def.workspace_id = value.clone();
     }
-    if let Some(value) = update.tags {
-        def.tags = value;
+    if let Some(value) = tags {
+        def.tags = value.clone();
     }
-    if let Some(value) = update.title {
-        def.title = value;
+    if let Some(value) = title {
+        def.title = value.clone();
     }
-    if let Some(value) = update.prompt {
-        def.prompt = value;
+    if let Some(value) = prompt {
+        def.prompt = value.clone();
     }
-    if let Some(value) = update.input {
-        def.input = value;
+    if let Some(value) = input {
+        def.input = value.clone();
     }
-    if let Some(value) = update.expected_output {
-        def.expected_output = value;
+    if let Some(value) = expected_output {
+        def.expected_output = value.clone();
     }
-    if let Some(value) = update.external_references {
-        def.external_references = value;
+    if let Some(value) = external_references {
+        def.external_references = value.clone();
     }
-    if let Some(value) = update.routing {
-        def.routing = value;
+    if let Some(value) = routing {
+        def.routing = value.clone();
     }
-    if let Some(value) = update.execution {
-        def.execution = value;
+    if let Some(value) = execution {
+        def.execution = value.clone();
     }
-    if let Some(value) = update.metadata {
-        def.metadata = value;
+    if let Some(value) = metadata {
+        def.metadata = value.clone();
     }
 }
 

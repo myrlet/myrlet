@@ -19,12 +19,13 @@ fn seed(conn: &Connection, prefix: usize, count: usize, now_ms: i64) {
                 root_task_id: &id,
                 depth: 1,
                 owner_worker_id: None,
-                status: TaskStatus::Queued,
             },
             &definition,
             now_ms,
         )
         .unwrap();
+        let row = crate::task_row::load_task(&tx, &id).unwrap();
+        crate::tasks::transition_task(&tx, &row, TaskStatus::Queued, now_ms).unwrap();
     }
     tx.commit().unwrap();
 }

@@ -85,7 +85,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 - `onlineEligibleWorkerCount`: online, approved, unrevoked Workers with a free Slot capacity and every `requiredCapabilities` entry reported — i.e. a single Worker that could run the Task.
 - `missingCapabilities`: `requiredCapabilities` names that no **online** Worker (approved, unrevoked — not only fully eligible ones) reports. Capability coverage is judged across all online Workers, so two Workers that each cover one required capability report no missing name even when no single Worker covers both.
 - `workerWithPreferredRoleOnline` / `workerWithPreferredExecutorKindOnline`: whether any online Worker matches the Task's soft `preferredRole` / `preferredExecutorKind` (`null` when the Task sets no such preference).
-- `queuedForMs`: how long the Task has been `queued`; `null` unless it is `queued`.
+- `queuedForMs`: elapsed time since the Task was created (`now - createdAtMs`); `null` unless it is `queued`. The Hub stores no separate queue-entry timestamp, so any time the Task spent `held` before it became `queued` is included.
 - A pending approval gate can leave `onlineEligibleWorkerCount` at `0` while Workers are online; the field therefore reflects approval and capability fit, not raw connectivity.
 
 ## V1 Endpoint Surface
@@ -287,7 +287,7 @@ Snapshot is purely observational and never reserves capacity.
 
 - `workers.online` counts live connections; `workers.offline` is enrolled minus online; `workers.pendingApproval` counts approved-pending Workers regardless of connectivity.
 - `tasks` counts Tasks per stored status; `totals.tasks` is their sum.
-- `queued` summarises the `queued` backlog: `count`, `oldestQueuedForMs` (age of the oldest `queued` Task, `null` when none), and `dependencyReady` (queued Tasks whose declared dependencies are all `finished`). `dependencyReady` is only the dependency condition: it deliberately ignores Worker connectivity, approval, Slots, and capability fit, so it is never a claimability verdict. The backlog is computed from stored state; it is an observation, not a scheduling promise.
+- `queued` summarises the `queued` backlog: `count`, `oldestQueuedForMs` (time since the oldest `queued` Task was created, `null` when none; time spent `held` before queuing is included because no queue-entry timestamp is stored), and `dependencyReady` (queued Tasks whose declared dependencies are all `finished`). `dependencyReady` is only the dependency condition: it deliberately ignores Worker connectivity, approval, Slots, and capability fit, so it is never a claimability verdict. The backlog is computed from stored state; it is an observation, not a scheduling promise.
 
 ## Worker Detail
 `GET /v1/workers/{id}` is the Hub's authoritative administrative view of one Worker. Alongside the Snapshot fields it returns the Worker's reported inventory (`slots`, `capabilities`, `executorKinds`) with its derived `unknownCapabilities`, its Hub-stored `name` and `roles`, and its claimable Task IDs. Owner and Admin views are differentiated: Owner sees operational status and scheduling-relevant inventory, while Admin additionally sees administration-only fields.
