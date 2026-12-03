@@ -27,14 +27,16 @@ pub enum PathError {
     RelativePath,
     #[error("path must not contain parent-directory (`..`) components")]
     ParentTraversal,
+    #[error("managed path {path:?} is not a single safe path segment")]
+    InvalidSegment { path: PathBuf },
     #[error("path must not be inside a Git repository")]
     InsideGitRepo,
-    #[error("managed path must not be a symlink")]
-    Symlink,
-    #[error("managed path must be a directory")]
-    NotDirectory,
-    #[error("managed path must be a regular file")]
-    NotRegularFile,
+    #[error("managed path {path:?} must not be a symlink")]
+    Symlink { path: PathBuf },
+    #[error("managed path {path:?} must be a directory")]
+    NotDirectory { path: PathBuf },
+    #[error("managed path {path:?} must be a regular file")]
+    NotRegularFile { path: PathBuf },
     #[error("managed path {path:?} is accessible by group or others (mode {mode:o})")]
     PermissiveMode { path: PathBuf, mode: u32 },
     #[error("managed path {path:?} is not owned by the current effective user")]
@@ -78,8 +80,12 @@ impl MyrletHome {
         // enforced on managed children, never on the operator-supplied root, which may be
         // shared or sticky and is never chmod-ed.
         match fs::symlink_metadata(&root) {
-            Ok(metadata) if metadata.file_type().is_symlink() => return Err(PathError::Symlink),
-            Ok(metadata) if !metadata.is_dir() => return Err(PathError::NotDirectory),
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(PathError::Symlink { path: root })
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(PathError::NotDirectory { path: root })
+            }
             Ok(_) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(source) => return Err(io_error(&root, source)),
@@ -120,10 +126,11 @@ impl MyrletHome {
 
     /// `worker/tasks/<task_id>/` (`0700`); the Task ID must be one safe path segment.
     pub fn worker_task_dir(&self, task_id: &TaskId) -> Result<PathBuf, PathError> {
+        let path = self.worker_tasks_dir().join(task_id.as_str());
         if !task_id.is_valid_segment() {
-            return Err(PathError::ParentTraversal);
+            return Err(PathError::InvalidSegment { path });
         }
-        Ok(self.worker_tasks_dir().join(task_id.as_str()))
+        Ok(path)
     }
 }
 
@@ -164,7 +171,9 @@ pub fn verify_private_file(path: &Path) -> Result<(), PathError> {
 /// vets the destination (symlink/mode) first, then a synced `0600` sibling is renamed in
 /// and the parent directory entry is synced, so the write survives a crash or power loss.
 pub fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PathError> {
-    let parent = path.parent().ok_or(PathError::NotDirectory)?;
+    let parent = path.parent().ok_or_else(|| PathError::NotDirectory {
+        path: path.to_path_buf(),
+    })?;
     ensure_private_dir(parent)?;
     verify_private_file(path)?; // existing destinations must already be symlink-free & private
 
@@ -185,7 +194,9 @@ pub fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PathEr
 
 /// Read credentials only from a private parent and a verified file descriptor.
 pub fn open_private_read(path: &Path) -> Result<fs::File, PathError> {
-    let parent = path.parent().ok_or(PathError::NotDirectory)?;
+    let parent = path.parent().ok_or_else(|| PathError::NotDirectory {
+        path: path.to_path_buf(),
+    })?;
     verify_private_dir(parent)?;
     verify_private_file(path)?;
     let mut options = fs::OpenOptions::new();
@@ -206,7 +217,9 @@ pub fn open_private_read(path: &Path) -> Result<fs::File, PathError> {
 pub fn verify_private_file_handle(path: &Path, file: &fs::File) -> Result<(), PathError> {
     let metadata = file.metadata().map_err(|source| io_error(path, source))?;
     if !metadata.is_file() {
-        return Err(PathError::NotRegularFile);
+        return Err(PathError::NotRegularFile {
+            path: path.to_path_buf(),
+        });
     }
     #[cfg(unix)]
     {
@@ -247,13 +260,19 @@ fn is_missing(path: &Path) -> bool {
 fn verify_entry(path: &Path, want_dir: bool) -> Result<(), PathError> {
     let metadata = fs::symlink_metadata(path).map_err(|source| io_error(path, source))?;
     if metadata.file_type().is_symlink() {
-        return Err(PathError::Symlink);
+        return Err(PathError::Symlink {
+            path: path.to_path_buf(),
+        });
     }
     if metadata.is_dir() != want_dir || (!want_dir && !metadata.is_file()) {
         return Err(if want_dir {
-            PathError::NotDirectory
+            PathError::NotDirectory {
+                path: path.to_path_buf(),
+            }
         } else {
-            PathError::NotRegularFile
+            PathError::NotRegularFile {
+                path: path.to_path_buf(),
+            }
         });
     }
     verify_owner_only(path, &metadata)
@@ -305,8 +324,12 @@ fn sync_dir_entries(dir: &Path) -> Result<(), PathError> {
 /// Create a unique hidden sibling temp file with `0600`: `create_new` never adopts a
 /// pre-existing file's wider mode, and the sibling keeps the `rename` atomic.
 fn create_temp_sibling(path: &Path) -> Result<(PathBuf, fs::File), PathError> {
-    let parent = path.parent().ok_or(PathError::NotDirectory)?;
-    let name = path.file_name().ok_or(PathError::NotRegularFile)?;
+    let parent = path.parent().ok_or_else(|| PathError::NotDirectory {
+        path: path.to_path_buf(),
+    })?;
+    let name = path.file_name().ok_or_else(|| PathError::NotRegularFile {
+        path: path.to_path_buf(),
+    })?;
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     for attempt in 0..5 {

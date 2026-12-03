@@ -61,7 +61,9 @@ fn lock_file_is_private_and_never_adopts_a_symlink() {
     symlink(&target, &path).expect("symlink lock path");
     assert!(matches!(
         InstanceLock::acquire(&path),
-        Err(LockError::Path(myrlet_protocol::PathError::Symlink))
+        Err(LockError::Path(myrlet_protocol::PathError::Symlink {
+            path: rejected
+        })) if rejected == path
     ));
 }
 
