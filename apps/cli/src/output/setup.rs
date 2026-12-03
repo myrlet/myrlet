@@ -74,13 +74,12 @@ pub fn capability_added<W: Write>(
 
 /// Print the Workspace catalog.
 pub fn workspace_list<W: Write>(out: &mut W, list: &WorkspaceListResponse) -> io::Result<()> {
-    writeln!(out, "ID | LENGTH | UPDATED-AT-MS | NAME")?;
+    writeln!(out, "ID | UPDATED-AT-MS | NAME")?;
     for workspace in &list.workspaces {
         writeln!(
             out,
-            "{:<24} {:>6} {:>14}  {}",
+            "{:<24} {:>14}  {}",
             workspace.id,
-            workspace.prompt.as_ref().map_or(0, String::len),
             workspace.updated_at_ms,
             super::sanitize_terminal(&workspace.name)
         )?;
@@ -92,15 +91,6 @@ pub fn workspace_list<W: Write>(out: &mut W, list: &WorkspaceListResponse) -> io
 pub fn workspace_record<W: Write>(out: &mut W, workspace: &Workspace) -> io::Result<()> {
     writeln!(out, "Workspace: {}", workspace.id)?;
     writeln!(out, "Name: {}", super::sanitize_terminal(&workspace.name))?;
-    match &workspace.prompt {
-        Some(prompt) => {
-            writeln!(out, "Prompt:")?;
-            for line in prompt.lines() {
-                writeln!(out, "  {}", super::sanitize_terminal(line))?;
-            }
-        }
-        None => writeln!(out, "Prompt: none")?,
-    }
     writeln!(out, "CreatedAtMs: {}", workspace.created_at_ms)?;
     writeln!(out, "UpdatedAtMs: {}", workspace.updated_at_ms)
 }

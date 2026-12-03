@@ -4,13 +4,14 @@
 //! moves it to `dispatched`. There is no separate Delivery identity: a Task is claimed at
 //! most once, and the Slot range, capabilities, and Executor kind are hard constraints.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 
 use myrlet_protocol::{
     ClaimTaskRequest, ClaimTaskResponse, ExecutorKind, HubEventEnvelope, SlotId, TaskDefinition,
-    TaskId, TaskRouting, TaskStatus, WorkerId, WorkerInventory,
+    TaskRouting, TaskStatus, WorkerId, WorkerInventory,
 };
 
+use crate::context::{load_claimed_context, resolve_context_snapshot};
 use crate::error::StoreError;
 use crate::events::insert_event;
 use crate::task_row::load_task;
@@ -56,7 +57,8 @@ fn slot_in_range(slot_id: &SlotId, inventory: &WorkerInventory) -> bool {
 ///
 /// A competing claim for the same Task loses the transaction (`AlreadyClaimed`), so
 /// exactly one winner commits. The winning Worker replaying its claim after losing the
-/// acknowledgement receives the already committed Task again instead of a second claim.
+/// acknowledgement receives the already committed Task and immutable context again instead
+/// of a second claim.
 pub fn claim_task(
     conn: &mut Connection,
     worker_id: &WorkerId,
@@ -71,20 +73,14 @@ pub fn claim_task(
     let row = load_task(&tx, &request.task_id)?;
     if let Some(claimed_worker_id) = &row.claimed_worker_id {
         // A lost claim acknowledgement is recovered by replaying the same claim: the
-        // owning Worker gets its committed Task back rather than a second claim.
+        // owning Worker gets its committed Task and byte-identical context back.
         let replay = row.status == TaskStatus::Dispatched
             && claimed_worker_id == worker_id
             && row.slot_id.as_ref() == Some(&request.slot_id);
         if replay {
             let task = crate::tasks::build_record(&tx, &row)?;
-            let prompt = claimed_workspace_prompt(&tx, &request.task_id)?;
-            return Ok((
-                ClaimTaskResponse {
-                    task,
-                    workspace_prompt: prompt,
-                },
-                None,
-            ));
+            let context = load_claimed_context(&tx, &request.task_id)?;
+            return Ok((ClaimTaskResponse { task, context }, None));
         }
         return Err(StoreError::AlreadyClaimed);
     }
@@ -106,10 +102,13 @@ pub fn claim_task(
     {
         return Err(StoreError::InvalidTransition);
     }
-    let prompt = crate::workspace::workspace_prompt(&tx, &definition.workspace_id)?;
+    // Resolve and size-check the complete snapshot before writing any claim field. A
+    // too-large snapshot leaves the Task queued and unclaimed.
+    let context = resolve_context_snapshot(&tx, &definition.workspace_id, worker_id)?;
+    let context_json = serde_json::to_string(&context)?;
     tx.execute(
         "UPDATE tasks SET status = ?1, claimed_worker_id = ?2, slot_id = ?3, \
-         executor_kind = ?4, claimed_at_ms = ?5, claimed_workspace_prompt = ?6, \
+         executor_kind = ?4, claimed_at_ms = ?5, claimed_context_json = ?6, \
          updated_at_ms = ?5 WHERE id = ?7",
         params![
             TaskStatus::Dispatched.as_str(),
@@ -117,7 +116,7 @@ pub fn claim_task(
             request.slot_id.as_str(),
             executor_kind.as_str(),
             now_ms,
-            prompt.as_deref(),
+            context_json,
             request.task_id.as_str()
         ],
     )?;
@@ -135,27 +134,5 @@ pub fn claim_task(
     )?;
     let task = crate::tasks::build_record(&tx, &load_task(&tx, &request.task_id)?)?;
     tx.commit()?;
-    Ok((
-        ClaimTaskResponse {
-            task,
-            workspace_prompt: prompt,
-        },
-        Some(event),
-    ))
-}
-
-/// The Workspace prompt captured by the first committed claim, returned on replay.
-///
-/// It is a private claim artifact: Task reads, lists, and the Snapshot never select it.
-fn claimed_workspace_prompt(
-    conn: &Connection,
-    task_id: &TaskId,
-) -> Result<Option<String>, StoreError> {
-    conn.query_row(
-        "SELECT claimed_workspace_prompt FROM tasks WHERE id = ?1",
-        params![task_id.as_str()],
-        |row| row.get(0),
-    )
-    .optional()?
-    .ok_or(StoreError::NotFound)
+    Ok((ClaimTaskResponse { task, context }, Some(event)))
 }

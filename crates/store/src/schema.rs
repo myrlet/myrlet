@@ -35,13 +35,40 @@ const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS workspaces (
     id            TEXT PRIMARY KEY NOT NULL,
     name          TEXT NOT NULL,
-    prompt        TEXT,
     created_at_ms INTEGER NOT NULL,
     updated_at_ms INTEGER NOT NULL
 );
 
-INSERT OR IGNORE INTO workspaces (id, name, prompt, created_at_ms, updated_at_ms)
-VALUES ('general', 'General', NULL, 0, 0);
+INSERT OR IGNORE INTO workspaces (id, name, created_at_ms, updated_at_ms)
+VALUES ('general', 'General', 0, 0);
+
+CREATE TABLE IF NOT EXISTS prompts (
+    name          TEXT PRIMARY KEY NOT NULL,
+    text          TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS skills (
+    name          TEXT PRIMARY KEY NOT NULL,
+    description   TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS skill_files (
+    skill_name TEXT NOT NULL REFERENCES skills(name) ON DELETE CASCADE,
+    path       TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    PRIMARY KEY (skill_name, path)
+);
+
+CREATE TABLE IF NOT EXISTS context_bindings (
+    scope         TEXT PRIMARY KEY NOT NULL,
+    prompts_json  TEXT NOT NULL,
+    skills_json   TEXT NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS tasks (
     id                     TEXT PRIMARY KEY NOT NULL,
@@ -58,7 +85,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     slot_id                TEXT,
     executor_kind          TEXT,
     claimed_at_ms          INTEGER,
-    claimed_workspace_prompt TEXT,
+    claimed_context_json   TEXT,
     cancel_state           TEXT,
     cancel_reason          TEXT,
     result_markdown        TEXT,

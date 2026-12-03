@@ -2,6 +2,7 @@
 //!
 //! Each module owns one command surface; shared harness pieces live in [`support`].
 
+mod context;
 mod credentials;
 mod local;
 mod support;

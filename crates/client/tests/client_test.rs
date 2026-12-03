@@ -386,7 +386,6 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
                     Json(json!({
                         "id": "build+ops:prod",
                         "name": "Build ops",
-                        "prompt": null,
                         "createdAtMs": 1,
                         "updatedAtMs": 2
                     }))

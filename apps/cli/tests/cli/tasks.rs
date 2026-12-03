@@ -339,16 +339,7 @@ async fn workspaces_manage_the_catalog_and_tasks_filter_by_workspace() {
     assert_eq!(recorded.path, "/v1/workspaces");
 
     let (raw, _) = ok(
-        &[
-            "--json",
-            "workspaces",
-            "add",
-            "ops",
-            "--name",
-            "Operations",
-            "--prompt",
-            "run the runbook",
-        ],
+        &["--json", "workspaces", "add", "ops", "--name", "Operations"],
         &url,
     )
     .await;
@@ -359,17 +350,23 @@ async fn workspaces_manage_the_catalog_and_tasks_filter_by_workspace() {
     assert_eq!(recorded.path, "/v1/workspaces");
     assert_eq!(recorded.body["id"], "ops");
     assert_eq!(recorded.body["name"], "Operations");
-    assert_eq!(recorded.body["prompt"], "run the runbook");
 
     let (_raw, _) = ok(
-        &["--json", "workspaces", "update", "ops", "--clear-prompt"],
+        &[
+            "--json",
+            "workspaces",
+            "update",
+            "ops",
+            "--name",
+            "Build Ops",
+        ],
         &url,
     )
     .await;
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "PATCH");
     assert_eq!(recorded.path, "/v1/workspaces/ops");
-    assert_eq!(recorded.body["prompt"], Value::Null);
+    assert_eq!(recorded.body["name"], "Build Ops");
 
     let (raw, _) = ok(&["--json", "workspaces", "remove", "ops"], &url).await;
     let value: Value = serde_json::from_str(&raw).unwrap();

@@ -9,7 +9,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
-use myrlet_protocol::{result_sha256, LocalCommand, LocalReply, ResultComparison, TaskId};
+use myrlet_protocol::{
+    page_text, result_sha256, ContextPage, LocalCommand, LocalReply, ResultComparison, TaskId,
+};
 use myrlet_worker::{read_result, LocalResult, LocalTaskRecord};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -104,15 +106,60 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
         );
     };
     match command {
-        LocalCommand::ContextShow { .. } => match record.claim_prompt_context.clone() {
-            Some(context) => LocalReply {
-                context: Some(context),
-                ..LocalReply::accepted(&command, "claim-captured prompt context")
+        LocalCommand::ContextShow { .. } => match record.claim_context_snapshot.as_ref() {
+            Some(snapshot) => LocalReply {
+                context: Some(snapshot.index()),
+                ..LocalReply::accepted(&command, "claim-captured context index")
             },
-            None => LocalReply::rejected(
-                &command,
-                "this Task has no claim-captured Workspace and Worker prompt context",
-            ),
+            None => {
+                LocalReply::rejected(&command, "this Task has no claim-captured context snapshot")
+            }
+        },
+        LocalCommand::ContextPromptsRead {
+            ref name,
+            ref cursor,
+            ..
+        } => match record.claim_context_snapshot.as_ref() {
+            Some(snapshot) => match snapshot.prompts_text(name.as_deref()) {
+                Some(text) => page_reply(
+                    &command,
+                    &task_id,
+                    "prompts",
+                    name.clone(),
+                    None,
+                    &text,
+                    cursor.as_deref(),
+                ),
+                None => LocalReply::rejected(&command, "no effective prompt has that name"),
+            },
+            None => {
+                LocalReply::rejected(&command, "this Task has no claim-captured context snapshot")
+            }
+        },
+        LocalCommand::ContextSkillsRead {
+            ref name,
+            ref path,
+            ref cursor,
+            ..
+        } => match record.claim_context_snapshot.as_ref() {
+            Some(snapshot) => match snapshot.skill_text(name, path.as_deref()) {
+                Some(text) => page_reply(
+                    &command,
+                    &task_id,
+                    "skill",
+                    Some(name.clone()),
+                    Some(path.clone().unwrap_or_else(|| "SKILL.md".to_string())),
+                    &text,
+                    cursor.as_deref(),
+                ),
+                None => LocalReply::rejected(
+                    &command,
+                    "the selected skill or relative file is not in this Task's snapshot",
+                ),
+            },
+            None => {
+                LocalReply::rejected(&command, "this Task has no claim-captured context snapshot")
+            }
         },
         LocalCommand::ProgressSync { .. } => progress_sync(core, &command, &task_id).await,
         LocalCommand::Done { .. } => {
@@ -175,6 +222,37 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             }
         }
         LocalCommand::ResultStatus { .. } => status(core, &command, &record).await,
+    }
+}
+
+fn page_reply(
+    command: &LocalCommand,
+    task_id: &TaskId,
+    kind: &str,
+    name: Option<String>,
+    path: Option<String>,
+    text: &str,
+    cursor: Option<&str>,
+) -> LocalReply {
+    match page_text(text, cursor) {
+        Ok((text, done, next_cursor)) => LocalReply {
+            page: Some(ContextPage {
+                task_id: task_id.clone(),
+                kind: kind.to_string(),
+                name,
+                path,
+                text,
+                done,
+                next_cursor,
+            }),
+            outcome: if done {
+                "complete context read".to_string()
+            } else {
+                "partial context read; continue with --cursor".to_string()
+            },
+            ..LocalReply::accepted(command, "")
+        },
+        Err(error) => LocalReply::rejected(command, error),
     }
 }
 

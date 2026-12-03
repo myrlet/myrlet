@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
@@ -145,19 +145,94 @@ pub(crate) fn router(hub: Hub) -> Router {
         .route("/v1/snapshot", get(|| async { Json(snapshot_value()) }))
         .route("/v1/stats", get(|| async { Json(stats_value()) }))
         .route(
+            "/v1/prompts",
+            get(|| async {
+                Json(json!({ "prompts": [{
+                    "name": "review", "text": "Review safely.",
+                    "createdAtMs": 1, "updatedAtMs": 2
+                }] }))
+            }),
+        )
+        .route(
+            "/v1/prompts/:name",
+            get(|axum::extract::Path(name): axum::extract::Path<String>| async move {
+                Json(json!({
+                    "name": name, "text": "Review safely.",
+                    "createdAtMs": 1, "updatedAtMs": 2
+                }))
+            })
+            .put(
+                |axum::extract::Path(name): axum::extract::Path<String>,
+                 Json(body): Json<Value>| async move {
+                    Json(json!({
+                        "name": name, "text": body["text"],
+                        "createdAtMs": 1, "updatedAtMs": 2
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/skills",
+            get(|| async {
+                Json(json!({ "skills": [{
+                    "name": "review", "description": "Review safely.",
+                    "files": [{"path":"SKILL.md","size":12}],
+                    "createdAtMs": 1, "updatedAtMs": 2
+                }] }))
+            }),
+        )
+        .route(
+            "/v1/skills/:name",
+            get(|axum::extract::Path(name): axum::extract::Path<String>| async move {
+                Json(json!({
+                    "name": name, "description": "Review safely.",
+                    "files": [{"path":"SKILL.md","text":"# Review\n"}],
+                    "createdAtMs": 1, "updatedAtMs": 2
+                }))
+            })
+            .put(
+                |axum::extract::Path(name): axum::extract::Path<String>,
+                 Json(body): Json<Value>| async move {
+                    Json(json!({
+                        "name": name, "description": "Review safely.",
+                        "files": body["files"],
+                        "createdAtMs": 1, "updatedAtMs": 2
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/bindings/:scope",
+            get(|axum::extract::Path(scope): axum::extract::Path<String>| async move {
+                Json(json!({
+                    "scope": scope, "prompts": ["review"], "skills": ["review"]
+                }))
+            })
+            .put(
+                |axum::extract::Path(scope): axum::extract::Path<String>,
+                 Json(body): Json<Value>| async move {
+                    Json(json!({
+                        "scope": scope,
+                        "prompts": body["prompts"],
+                        "skills": body["skills"]
+                    }))
+                },
+            ),
+        )
+        .route(
             "/v1/workspaces",
             get(|| async {
-                Json(json!({ "workspaces": [workspace_value("general", "General", Value::Null)] }))
+                Json(json!({ "workspaces": [workspace_value("general", "General")] }))
             })
-            .post(|| async { Json(workspace_value("ops", "Operations", json!("context"))) }),
+            .post(|| async { Json(workspace_value("ops", "Operations")) }),
         )
         .route(
             "/v1/workspaces/:id",
             get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
-                Json(workspace_value(&id, "Operations", Value::Null))
+                Json(workspace_value(&id, "Operations"))
             })
             .patch(|axum::extract::Path(id): axum::extract::Path<String>| async move {
-                Json(workspace_value(&id, "Operations", Value::Null))
+                Json(workspace_value(&id, "Operations"))
             })
             .delete(|axum::extract::Path(id): axum::extract::Path<String>| async move {
                 Json(json!({ "id": id, "removed": true }))

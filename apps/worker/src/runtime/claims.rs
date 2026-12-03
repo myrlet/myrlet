@@ -14,9 +14,7 @@ use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use myrlet_protocol::{
-    ClaimPromptContext, ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId, TaskId,
-};
+use myrlet_protocol::{ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId, TaskId};
 use myrlet_worker::ActivityCheckpoint;
 use myrlet_worker::ActivityTailer;
 use myrlet_worker::{build_startup_prompt, HarnessKind, LocalTaskRecord, SubmitRequest};
@@ -131,16 +129,7 @@ impl RuntimeCore {
 
     /// Durably register the committed Task, then submit exactly once.
     async fn admit_claim(&self, response: ClaimTaskResponse) {
-        let ClaimTaskResponse {
-            task,
-            workspace_prompt,
-        } = response;
-        let worker_prompt = self.state().config.prompt.clone();
-        let claim_prompt_context = ClaimPromptContext {
-            workspace_id: task.task.workspace_id.clone(),
-            workspace_prompt,
-            worker_prompt,
-        };
+        let ClaimTaskResponse { task, context } = response;
         let Some((pending_request, adapters)) = self.session.pending_admission() else {
             tracing::warn!(task = %task.id, "committed claim has no pending admission");
             return;
@@ -183,7 +172,7 @@ impl RuntimeCore {
                 }
             };
         let mut record = LocalTaskRecord::new(task.id.clone(), slot_id, kind, task_dir.clone());
-        record.claim_prompt_context = Some(claim_prompt_context);
+        record.claim_context_snapshot = Some(context);
         let events_path = record.events_path();
         // The claim is already committed at the Hub, so registration before submission is
         // what makes a replayed claim reply safe: a known `taskId` is never run twice.

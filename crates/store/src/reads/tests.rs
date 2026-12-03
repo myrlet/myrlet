@@ -207,7 +207,7 @@ fn claimable_scan_propagates_a_corrupt_definition() {
 }
 
 /// Task rows are keyed by column name, so a different physical column order (here `SELECT *`,
-/// which also carries the unused `claimed_workspace_prompt` column) cannot shift values.
+/// which also carries the unused `claimed_context_json` column) cannot shift values.
 #[test]
 fn task_rows_are_read_by_column_name_not_position() {
     let conn = Connection::open_in_memory().unwrap();

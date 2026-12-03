@@ -48,7 +48,7 @@ An `owner` principal includes all Worker permissions and may:
 - Read all Tasks, Task relationships, blockers, claims, executions, Progress, Results, Summaries, Activity, and run records.
 - Use Task coordination operations subject to **Task ownership**: create a Root Task; manage a Task it effectively owns or whose ancestor it effectively owns (edit, cancel, coordination-finish, create children); take ownership via `POST /v1/tasks/{id}/owner`.
 - Read all Worker operational status and scheduling-relevant inventory, including connectivity, health/availability, Slots, capabilities, Executor kinds, and the Worker's `name` and `roles`.
-- Read the [Workspace](workspaces.md) catalog, including Workspace prompts, but not Worker-level prompts.
+- Read the [Workspace](workspaces.md) catalog and the current [prompt/skill catalogs and bindings](context.md).
 - Read internal Agent runtime state when it is reported by the Worker.
 
 Owner is observational and coordinative with respect to Workers. It cannot enroll, approve, revoke, rotate, or otherwise administer a Worker; change Worker capabilities, name/roles, or inventory; issue or revoke credentials; change permission tiers; or modify Hub/system/security configuration.
@@ -132,7 +132,11 @@ A settings write takes effect for subsequent decisions and leaves existing decis
 
 ## Workspace Catalog
 
-Logical Workspaces are Hub-managed Task grouping data, not Worker inventory or Harness state. Reads require the Owner/Admin global-read tier; every write requires the Admin principal. A `worker`-tier principal never lists the catalog. It receives the applicable Workspace prompt only in the committed claim response for a Task it claims, and the Harness later reads that claim-captured value through the Worker-local `myrlet context show <task-id>` command. The model, routes, delete protection, and prompt visibility are owned by [Workspaces](workspaces.md).
+Logical Workspaces are Hub-managed Task grouping data, not Worker inventory or Harness state. Reads require the Owner/Admin global-read tier; every write requires the Admin principal. A `worker`-tier principal never lists the catalog. The model, routes, and delete protection are owned by [Workspaces](workspaces.md).
+
+## Prompt and Skill Context
+
+Prompt/skill catalogs and bindings are Hub data. Catalog and binding reads require the Owner/Admin global-read tier; every write requires Admin. A `worker`-tier principal never lists them. The claiming Worker receives only the complete snapshot captured by its own committed claim, and the Harness reads that snapshot through local commands. Catalog content, administration, and the claim snapshot are owned by [Prompt and Skill Context](context.md).
 
 ## Capability List
 Capabilities are Admin-managed Hub data that name environment constraints a Worker provides and a Task may require. The Hub keeps one table `capabilities(name, description, created_at_ms)`.

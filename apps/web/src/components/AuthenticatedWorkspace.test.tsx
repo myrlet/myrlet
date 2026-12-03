@@ -53,7 +53,7 @@ function Harness({
     snapshot: null,
     tasks,
     workers: [WORKER] as readonly WorkerRecord[],
-    workspaces: [{ id: "general", name: "General", prompt: null, createdAtMs: 1, updatedAtMs: 1 }],
+    workspaces: [{ id: "general", name: "General", createdAtMs: 1, updatedAtMs: 1 }],
     selectedTaskId,
     selectedTask: null,
     selectedTree: null,

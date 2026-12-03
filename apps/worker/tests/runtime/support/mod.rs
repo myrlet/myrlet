@@ -440,10 +440,45 @@ pub async fn start_with_held_codex_claim() -> StubHub {
     .await
 }
 
+fn empty_context() -> myrlet_protocol::ClaimContextSnapshot {
+    myrlet_protocol::ClaimContextSnapshot {
+        workspace_id: myrlet_protocol::WorkspaceId::new("general"),
+        prompts: Vec::new(),
+        skills: Vec::new(),
+    }
+}
+
+fn scoped_context(claim: ScopedClaim) -> myrlet_protocol::ClaimContextSnapshot {
+    myrlet_protocol::ClaimContextSnapshot {
+        workspace_id: claim.workspace_id.into(),
+        prompts: vec![myrlet_protocol::ContextPrompt {
+            name: "workspace".to_string(),
+            source: format!("workspace:{}", claim.workspace_id),
+            text: claim.workspace_prompt.to_string(),
+        }],
+        skills: vec![myrlet_protocol::ContextSkill {
+            name: "review".to_string(),
+            sources: vec![format!("workspace:{}", claim.workspace_id)],
+            description: "Review safely.".to_string(),
+            files: vec![
+                myrlet_protocol::ContextSkillFile {
+                    path: "SKILL.md".to_string(),
+                    text: "---\nname: review\ndescription: Review safely.\n---\n".to_string(),
+                },
+                myrlet_protocol::ContextSkillFile {
+                    path: "references/checklist.md".to_string(),
+                    text: claim.skill_body.to_string(),
+                },
+            ],
+        }],
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct ScopedClaim {
     pub workspace_id: &'static str,
     pub workspace_prompt: &'static str,
+    pub skill_body: &'static str,
     pub task_prompt: &'static str,
 }
 
@@ -906,9 +941,10 @@ async fn claim(
             Json(
                 serde_json::to_value(ClaimTaskResponse {
                     task: mismatched,
-                    workspace_prompt: state
+                    context: state
                         .scoped_claim
-                        .map(|claim| claim.workspace_prompt.into()),
+                        .map(scoped_context)
+                        .unwrap_or_else(empty_context),
                 })
                 .expect("claim response json"),
             ),
@@ -919,9 +955,10 @@ async fn claim(
         if committed.id == body.task_id && committed.slot_id.as_ref() == Some(&body.slot_id) {
             let response = ClaimTaskResponse {
                 task: committed,
-                workspace_prompt: state
+                context: state
                     .scoped_claim
-                    .map(|claim| claim.workspace_prompt.into()),
+                    .map(scoped_context)
+                    .unwrap_or_else(empty_context),
             };
             return (
                 StatusCode::OK,
@@ -957,9 +994,10 @@ async fn claim(
         Json(
             serde_json::to_value(ClaimTaskResponse {
                 task,
-                workspace_prompt: state
+                context: state
                     .scoped_claim
-                    .map(|claim| claim.workspace_prompt.into()),
+                    .map(scoped_context)
+                    .unwrap_or_else(empty_context),
             })
             .expect("claim response json"),
         ),

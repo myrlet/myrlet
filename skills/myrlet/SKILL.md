@@ -109,7 +109,9 @@ Cancelling a prerequisite does **not** change its dependents: they stay `held` u
 Every execution-local command names its real Task ID (from the startup prompt) and uses only `MYRLET_HOME`; it needs no Hub token. A Task ID from an old execution never affects a newer one on the same Slot (see [Worker protocol — Worker local state, control socket, and shutdown](../../docs/architecture/worker-protocol.md#worker-local-state-control-socket-and-shutdown)).
 
 ```bash
-myrlet --json context show '<task-id>' # claim-captured Workspace and Worker prompts
+myrlet --json context show '<task-id>' # bounded claim-captured prompt/skill index
+myrlet --json context prompts read '<task-id>' # effective prompt texts in order
+myrlet --json context skills read '<task-id>' '<name>' [path] # one skill file
 myrlet progress sync '<task-id>'     # after each complete progress.json write
 myrlet done '<task-id>'              # last command before exit; requests sync and finish
 myrlet result check '<task-id>'      # advisory Markdown feedback; warnings never block

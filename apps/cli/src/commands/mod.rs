@@ -11,6 +11,7 @@ use myrlet_protocol::load_worker_credentials;
 use crate::args::Command;
 use crate::CliError;
 
+mod context;
 mod local;
 mod setup;
 mod tasks;

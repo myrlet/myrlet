@@ -14,7 +14,7 @@ use myrlet_protocol::{
     is_capability_name, ExecutorKind, InventoryValidationError, WorkerInventory,
     MAX_EXECUTOR_KINDS, MAX_WORKER_CAPABILITIES,
 };
-use myrlet_protocol::{SlotId, MAX_SLOTS, MAX_WORKER_PROMPT_BYTES};
+use myrlet_protocol::{SlotId, MAX_SLOTS};
 use myrlet_worker::{ExecutorAdapter, HarnessCliAdapter, HarnessKind, ProcessAdapter};
 use serde::Deserialize;
 use url::Url;
@@ -31,9 +31,6 @@ pub struct WorkerConfig {
     pub hub_ca_file: Option<PathBuf>,
     /// Drain bound on `SIGTERM` / `SIGINT`.
     pub shutdown_timeout_ms: Option<u64>,
-    /// Optional Worker-level prompt captured by every Task claim and read on demand through
-    /// the local `context show` command. It is never reported in `worker.hello` inventory.
-    pub prompt: Option<String>,
     /// Slot count; the derived Slot IDs are `slot-1` … `slot-N`.
     #[serde(default)]
     pub slots: u16,
@@ -92,17 +89,6 @@ impl WorkerConfig {
             return Err(ConfigError::TooManySlots {
                 reported: self.slots,
             });
-        }
-        if let Some(prompt) = &self.prompt {
-            if prompt.trim().is_empty() {
-                return Err(ConfigError::EmptyPrompt);
-            }
-            if prompt.contains('\0') {
-                return Err(ConfigError::PromptContainsNul);
-            }
-            if prompt.len() > MAX_WORKER_PROMPT_BYTES {
-                return Err(ConfigError::PromptTooLong);
-            }
         }
         if self.executors.len() > MAX_EXECUTOR_KINDS {
             return Err(ConfigError::TooManyExecutors {
@@ -229,12 +215,6 @@ pub enum ConfigError {
     InvalidHubUrl { message: String },
     #[error("worker.yaml reports {reported} slots, maximum is {MAX_SLOTS}")]
     TooManySlots { reported: u16 },
-    #[error("prompt must not be empty; remove the key to disable the Worker prompt")]
-    EmptyPrompt,
-    #[error("prompt must not contain NUL")]
-    PromptContainsNul,
-    #[error("prompt exceeds the maximum size")]
-    PromptTooLong,
     #[error("worker.yaml configures {reported} executors, maximum is {MAX_EXECUTOR_KINDS}")]
     TooManyExecutors { reported: usize },
     #[error("worker.yaml configures the executor kind {kind:?} more than once")]
@@ -258,14 +238,11 @@ pub enum ConfigError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::MAX_WORKER_PROMPT_BYTES;
-
-    fn config(prompt: Option<&str>) -> WorkerConfig {
+    fn config() -> WorkerConfig {
         WorkerConfig {
             hub: "http://127.0.0.1:4140".into(),
             hub_ca_file: None,
             shutdown_timeout_ms: None,
-            prompt: prompt.map(str::to_owned),
             slots: 1,
             capabilities: Vec::new(),
             executors: vec![ExecutorConfig {
@@ -277,21 +254,8 @@ mod tests {
     }
 
     #[test]
-    fn worker_prompt_is_validated_but_never_reported_as_inventory() {
-        assert!(config(Some("Worker context.")).validate().is_ok());
-        assert!(matches!(
-            config(Some("   ")).validate(),
-            Err(ConfigError::EmptyPrompt)
-        ));
-        assert!(matches!(
-            config(Some("before\0after")).validate(),
-            Err(ConfigError::PromptContainsNul)
-        ));
-        assert!(matches!(
-            config(Some(&"p".repeat(MAX_WORKER_PROMPT_BYTES + 1))).validate(),
-            Err(ConfigError::PromptTooLong)
-        ));
-        let inventory = config(Some("Worker context.")).inventory();
+    fn worker_inventory_never_reports_machine_local_settings() {
+        let inventory = config().inventory();
         let wire = serde_json::to_value(inventory).unwrap();
         assert!(wire.get("prompt").is_none());
         assert_eq!(

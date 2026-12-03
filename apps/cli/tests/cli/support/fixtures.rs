@@ -16,11 +16,10 @@ pub(crate) fn claim() -> Value {
     })
 }
 
-pub(crate) fn workspace_value(id: &str, name: &str, prompt: Value) -> Value {
+pub(crate) fn workspace_value(id: &str, name: &str) -> Value {
     json!({
         "id": id,
         "name": name,
-        "prompt": prompt,
         "createdAtMs": 1,
         "updatedAtMs": 2,
     })

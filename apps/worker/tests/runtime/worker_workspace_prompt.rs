@@ -21,7 +21,7 @@ use support::Report;
 const TASK_ID: &str = "task_prompt_96";
 const WORKSPACE_ID: &str = "workspace_96";
 const WORKSPACE_PROMPT: &str = "WORKSPACE-CONTEXT-96: follow the shared workspace rules.";
-const WORKER_PROMPT: &str = "WORKER-CONTEXT-96: use the homelab toolchain when running this Task.";
+const CHECKLIST_96: &str = "CHECKLIST-96: open this previously unread file offline.";
 const TASK_PROMPT: &str =
     "\n  ORIGINAL-TASK-PROMPT-96: preserve this text byte for byte.\n\n\tKeep the trailing whitespace:   \n";
 
@@ -46,6 +46,7 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
         support::ScopedClaim {
             workspace_id: WORKSPACE_ID,
             workspace_prompt: WORKSPACE_PROMPT,
+            skill_body: CHECKLIST_96,
             task_prompt: TASK_PROMPT,
         },
     )
@@ -57,9 +58,8 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
     std::fs::create_dir(&capture).expect("capture dir");
     let program = stand_in(dir.path(), &capture);
     let yaml = format!(
-        "hub: {}\nprompt: {}\nslots: 1\nexecutors:\n  - kind: {}\n    path: {}\n",
+        "hub: {}\nslots: 1\nexecutors:\n  - kind: {}\n    path: {}\n",
         hub.url,
-        serde_json::to_string(WORKER_PROMPT).expect("prompt json"),
         kind.as_str(),
         serde_json::to_string(&program.display().to_string()).expect("path json"),
     );
@@ -80,8 +80,8 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
     );
     let reported = hello.to_string();
     assert!(
-        !reported.contains(WORKER_PROMPT) && !reported.contains(WORKSPACE_PROMPT),
-        "neither the local Worker prompt nor the Workspace prompt may enter inventory"
+        !reported.contains(WORKSPACE_PROMPT),
+        "the Workspace prompt must not enter inventory"
     );
 
     hub.send_frame(support::welcome_frame_with(
@@ -110,8 +110,16 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
     assert!(context.local_receipt);
     let context = context.context.expect("claim-captured prompt context");
     assert_eq!(context.workspace_id.as_str(), WORKSPACE_ID);
-    assert_eq!(context.workspace_prompt.as_deref(), Some(WORKSPACE_PROMPT));
-    assert_eq!(context.worker_prompt.as_deref(), Some(WORKER_PROMPT));
+    assert_eq!(context.prompts.len(), 1);
+    assert_eq!(context.prompts[0].name, "workspace");
+    assert_eq!(
+        context.prompts[0].source,
+        format!("workspace:{WORKSPACE_ID}")
+    );
+    assert_eq!(
+        context.prompts[0].byte_length,
+        WORKSPACE_PROMPT.len() as u64
+    );
 
     // Finish follows the final Activity flush, so this captures seq 0.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
@@ -182,7 +190,6 @@ fn assert_startup_prompt(prompt: &str) {
         "operational instructions, context read command, then the Task prompt:\n{prompt}"
     );
     assert!(!prompt.contains(WORKSPACE_PROMPT));
-    assert!(!prompt.contains(WORKER_PROMPT));
     assert!(
         prompt.ends_with(TASK_PROMPT),
         "the original Task prompt must be preserved verbatim, including whitespace:\n{prompt:?}"

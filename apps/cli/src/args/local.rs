@@ -8,7 +8,7 @@ use myrlet_protocol::{LocalCommand, TaskId};
 use super::{usage, RawArgs, Scanner};
 use crate::CliError;
 
-/// `context show <task-id>`; returns the claim-captured Workspace and Worker prompts.
+/// `context show`, `context prompts read`, or `context skills read`.
 pub(super) fn parse_context(scanner: &mut Scanner) -> Result<LocalCommand, CliError> {
     match scanner.take_token().as_deref() {
         Some("show") => {
@@ -19,8 +19,40 @@ pub(super) fn parse_context(scanner: &mut Scanner) -> Result<LocalCommand, CliEr
                 task_id: TaskId::new(task_id),
             })
         }
+        Some("prompts") => {
+            if scanner.take_token().as_deref() != Some("read") {
+                return Err(usage("context prompts requires read"));
+            }
+            let mut raw = RawArgs::parse(scanner)?;
+            let task_id = raw.positional("context prompts read <task-id> [name]")?;
+            let name = raw.optional_positional();
+            let cursor = raw.single("--cursor")?;
+            raw.finish("context prompts read")?;
+            Ok(LocalCommand::ContextPromptsRead {
+                task_id: TaskId::new(task_id),
+                name,
+                cursor,
+            })
+        }
+        Some("skills") => {
+            if scanner.take_token().as_deref() != Some("read") {
+                return Err(usage("context skills requires read"));
+            }
+            let mut raw = RawArgs::parse(scanner)?;
+            let task_id = raw.positional("context skills read <task-id> <name> [path]")?;
+            let name = raw.positional("context skills read <task-id> <name> [path]")?;
+            let path = raw.optional_positional();
+            let cursor = raw.single("--cursor")?;
+            raw.finish("context skills read")?;
+            Ok(LocalCommand::ContextSkillsRead {
+                task_id: TaskId::new(task_id),
+                name,
+                path,
+                cursor,
+            })
+        }
         Some(other) => Err(usage(format!("unknown context command {other:?}"))),
-        None => Err(usage("context requires a command")),
+        None => Err(usage("context requires show, prompts read, or skills read")),
     }
 }
 

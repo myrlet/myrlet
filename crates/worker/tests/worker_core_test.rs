@@ -590,8 +590,16 @@ fn startup_prompt_directs_the_harness_to_read_claim_captured_prompts() {
         .find("\nTask prompt:\nRun the test suite.")
         .expect("verbatim Task prompt section");
     assert!(context < task, "read instructions precede the Task prompt");
-    assert!(!prompt.contains("Workspace prompt:"));
-    assert!(!prompt.contains("Worker prompt:"));
+    for command in [
+        "myrlet --json context prompts read task_01",
+        "myrlet --json context skills read task_01 <name> [path]",
+    ] {
+        assert!(
+            prompt.contains(command),
+            "missing context command {command}"
+        );
+    }
+    assert!(!prompt.contains("Prompt body:"));
     assert!(
         prompt.ends_with("Task prompt:\nRun the test suite."),
         "the original Task prompt stays verbatim and last"

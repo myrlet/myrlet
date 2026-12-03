@@ -16,6 +16,7 @@ use crate::error::ApiError;
 use crate::state::HubState;
 
 pub mod capabilities;
+pub mod context;
 pub mod events;
 pub mod reports;
 pub mod settings;
@@ -57,6 +58,20 @@ pub fn build_router(state: HubState) -> Router {
         .route(
             "/v1/capabilities/:name",
             delete(capabilities::remove_capability),
+        )
+        .route("/v1/prompts", get(context::list_prompts))
+        .route(
+            "/v1/prompts/:name",
+            get(context::get_prompt).put(context::put_prompt),
+        )
+        .route("/v1/skills", get(context::list_skills))
+        .route(
+            "/v1/skills/:name",
+            get(context::get_skill).put(context::put_skill),
+        )
+        .route(
+            "/v1/bindings/:scope",
+            get(context::get_bindings).put(context::set_bindings),
         )
         .route(
             "/v1/workspaces",

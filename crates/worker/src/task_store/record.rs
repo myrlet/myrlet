@@ -4,7 +4,7 @@ use crate::activity::tail::ActivityCheckpoint;
 use crate::progress_watch::ProgressSnapshot;
 use crate::task_store::TaskPaths;
 use myrlet_protocol::CancelState;
-use myrlet_protocol::ClaimPromptContext;
+use myrlet_protocol::ClaimContextSnapshot;
 use myrlet_protocol::ExecutorKind;
 use myrlet_protocol::{ExecutionRef, SlotId, TaskId};
 use myrlet_protocol::{ProgressFileDocument, ProgressReportRequest};
@@ -142,9 +142,9 @@ pub struct LocalTaskRecord {
     /// The exact startup prompt passed to the Harness, so Activity `seq 0` survives a
     /// restart and remains byte-identical.
     pub startup_prompt: String,
-    /// Workspace and Worker prompt values captured by the first committed claim. The
-    /// execution-local CLI reads this snapshot; it never follows later catalog or YAML edits.
-    pub claim_prompt_context: Option<ClaimPromptContext>,
+    /// Complete prompts and skill files captured by the first committed claim. The
+    /// execution-local CLI reads this snapshot; it never follows later catalog edits.
+    pub claim_context_snapshot: Option<ClaimContextSnapshot>,
     /// Why the local Adapter could not start the Harness, kept for diagnosis. The Task is
     /// still converged through the ordinary Finish report; this is an observation, never a
     /// success/failure verdict.
@@ -184,7 +184,7 @@ impl LocalTaskRecord {
             cancel: None,
             activity: ActivityCheckpoint::fresh(),
             startup_prompt: String::new(),
-            claim_prompt_context: None,
+            claim_context_snapshot: None,
             submit_error: None,
             terminal_at_ms: None,
             started_at_ms: None,
