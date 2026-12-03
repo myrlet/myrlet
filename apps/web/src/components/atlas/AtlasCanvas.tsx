@@ -7,14 +7,13 @@
  * by the concern it belongs to.
  */
 
-import { useMemo } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 
 import { AtlasCardLayer } from "./AtlasCardLayer";
 import { AtlasEdgeLayer } from "./AtlasEdges";
 import type { AtlasDensity } from "./atlasViewport";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
-import type { TaskRecord, WorkerRecord } from "../../api/types";
+import type { WorkerRecord } from "../../api/types";
 import type { TaskWorkContext } from "../../model/taskContext";
 
 /** What the camera currently shows. */
@@ -38,7 +37,6 @@ interface AtlasModelView {
 /** Hover, selection, and the highlighted relationship path. */
 interface AtlasFocusView {
   readonly selectedTaskId: string | null;
-  readonly selectedDetail: TaskRecord | null;
   readonly hoveredTaskId: string | null;
   readonly subgraph: AtlasSubgraph | null;
   readonly onHover: (taskId: string | null) => void;
@@ -77,13 +75,6 @@ export function AtlasCanvas({
 }: AtlasCanvasProps) {
   const { view, panning } = frame;
   const { layout, positions, edges, workerById, taskContextById, density, filteredOutIds } = model;
-  const taskTitles = useMemo(
-    () =>
-      new Map(
-        layout.nodes.map((node) => [node.task.id, node.task.title || node.task.id] as const),
-      ),
-    [layout.nodes],
-  );
   return (
     <section
       ref={stageRef} className="atlas-stage" aria-label="Task graph canvas" data-panning={panning}
@@ -107,13 +98,11 @@ export function AtlasCanvas({
             nodes={layout.nodes}
             positions={positions}
             selectedTaskId={focus.selectedTaskId}
-            selectedDetail={focus.selectedDetail}
             hoveredTaskId={focus.hoveredTaskId}
             draggingTaskId={interaction.draggingTaskId}
             dimmedIds={focus.subgraph?.nodeIds ?? null}
             filteredOutIds={filteredOutIds}
             workerByWorkerId={workerById}
-            taskTitles={taskTitles}
             taskContextById={taskContextById}
             density={density}
             onHover={focus.onHover}

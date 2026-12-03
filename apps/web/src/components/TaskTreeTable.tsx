@@ -162,7 +162,8 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
         <div className="list-inline-controls">
           <div className="list-inline-scope">
             <span className="list-inline-counts tabular">
-              {matchedCount} 条匹配 · {collapsedTaskCount} 条已折叠
+              {matchedCount} {hasActiveFilter ? "条匹配" : "个任务"}
+              {collapsedTaskCount > 0 && ` · ${collapsedTaskCount} 条已折叠`}
             </span>
           </div>
           <div className="list-inline-actions">
@@ -229,6 +230,7 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
             <div
               role="table"
               className="list-outline"
+              data-tree={hasTreeRows}
               data-show-workspace={showWorkspaceColumn}
               data-show-updated={showUpdatedColumn}
               aria-label="Tasks in this workspace with hierarchy, status, latest progress, and assigned Worker"

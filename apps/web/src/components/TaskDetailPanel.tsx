@@ -524,6 +524,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
                 tree={tree}
                 onCopyText={onCopyText}
                 onOpenReport={openReport}
+                onOpenActivity={() => setTab("activity")}
                 onSelectTask={onSelectTask}
                 taskLabels={taskLabels}
                 workerOnline={workerOnline}

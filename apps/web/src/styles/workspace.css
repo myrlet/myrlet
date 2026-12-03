@@ -357,23 +357,6 @@
   background: var(--bg-surface);
 }
 
-.palette-scope-return {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-  min-height: 34px;
-  padding: 4px 14px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-selected);
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-
-.palette-scope-return .button {
-  margin-left: auto;
-}
-
 .list-scope-header > div {
   display: flex;
   flex-direction: column;
@@ -510,11 +493,6 @@
 
   .workspace-nav-secondary .island-center:has(.island-tokens) {
     min-height: 0;
-  }
-
-  .workspace-nav-secondary .island-center .filter-search {
-    flex: 1 1 180px;
-    max-width: none;
   }
 
   .workspace-filter-scope {

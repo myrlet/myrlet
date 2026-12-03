@@ -158,13 +158,8 @@
     left: 7px;
   }
 
-  .list-progress-line {
-    flex-wrap: wrap;
-    gap: 4px 8px;
-  }
-
-  .list-progress-text {
-    flex: 1 1 100%;
+  .list-cell-progress {
+    padding-block: 0;
   }
 
   /* The legend is the first thing to go: Fit, Arrange, and Inspector are

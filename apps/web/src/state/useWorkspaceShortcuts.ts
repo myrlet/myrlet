@@ -2,10 +2,10 @@
  * Keyboard handling for the authenticated Work Atlas workspace.
  *
  * Mounted only while a Hub session exists, so these shortcuts are inert on the
- * Auth gate. Escape priority is explicit — palette, shortcuts sheet, Workers
- * drawer, status filter, then selection — and a nested surface that already
- * consumed the key wins through `defaultPrevented`. Editable targets and
- * modifier chords never trigger workspace shortcuts.
+ * Auth gate. Escape priority is explicit — shortcuts sheet, Workers drawer,
+ * status filter, then selection — and a nested surface that already consumed
+ * the key wins through `defaultPrevented`. Editable targets and modifier chords
+ * never trigger workspace shortcuts.
  */
 
 import { useEffect } from "react";
@@ -14,7 +14,6 @@ import type { WorkspaceMode } from "../model/workspaceMode";
 
 export interface WorkspaceShortcutOptions {
   readonly mode: WorkspaceMode;
-  readonly paletteOpen: boolean;
   readonly shortcutsOpen: boolean;
   readonly workersOpen: boolean;
   readonly filterApplied: boolean;
@@ -22,8 +21,6 @@ export interface WorkspaceShortcutOptions {
   readonly selectionActive: boolean;
   /** A selected Task specifically; `Shift+F` only centers a real selection. */
   readonly hasSelectedTask: boolean;
-  readonly togglePalette: () => void;
-  readonly closePalette: () => void;
   readonly openShortcuts: () => void;
   readonly closeShortcuts: () => void;
   readonly closeWorkers: () => void;
@@ -39,14 +36,11 @@ export interface WorkspaceShortcutOptions {
 export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
   const {
     mode,
-    paletteOpen,
     shortcutsOpen,
     workersOpen,
     filterApplied,
     selectionActive,
     hasSelectedTask,
-    togglePalette,
-    closePalette,
     openShortcuts,
     closeShortcuts,
     closeWorkers,
@@ -61,21 +55,10 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if ((event.metaKey || event.ctrlKey) && (event.key === "k" || event.key === "K")) {
-        event.preventDefault();
-        togglePalette();
-        return;
-      }
-
       if (event.key === "Escape") {
         // A nested surface (e.g. the Settings popover) already consumed this
         // Escape; do not also close the drawer or clear the selection.
         if (event.defaultPrevented) {
-          return;
-        }
-        if (paletteOpen) {
-          event.preventDefault();
-          closePalette();
           return;
         }
         if (shortcutsOpen) {
@@ -117,7 +100,7 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
       if (event.metaKey || event.ctrlKey || event.altKey) {
         return;
       }
-      if (paletteOpen || shortcutsOpen || workersOpen) {
+      if (shortcutsOpen || workersOpen) {
         return;
       }
 
@@ -171,7 +154,6 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
   }, [
     clearFilter,
     clearWorkspace,
-    closePalette,
     closeShortcuts,
     closeWorkers,
     filterApplied,
@@ -182,11 +164,9 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
     mode,
     moveSelection,
     openShortcuts,
-    paletteOpen,
     selectionActive,
     shortcutsOpen,
     toggleInspector,
-    togglePalette,
     workersOpen,
   ]);
 }

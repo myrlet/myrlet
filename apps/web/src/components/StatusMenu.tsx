@@ -10,6 +10,7 @@ import { Check, ChevronDown, SlidersHorizontal } from "lucide-react";
 
 import type { TaskStatus } from "../api/types";
 import { TASK_STATUSES, TASK_STATUS_META, formatCount } from "../format";
+import { TaskStatusIcon } from "./StatusBadge";
 
 const MENU_GAP = 6;
 const VIEWPORT_PAD = 8;
@@ -122,7 +123,9 @@ export function StatusMenu({
                     <span className="filter-status-check" aria-hidden="true">
                       {checked ? <Check size={12} /> : null}
                     </span>
-                    <span className="state-dot" data-state={status} aria-hidden="true" />
+                    <span className="filter-status-icon" data-tone={status} aria-hidden="true">
+                      <TaskStatusIcon status={status} />
+                    </span>
                     <span className="filter-status-label">{TASK_STATUS_META[status].label}</span>
                     <span className="tabular muted">{formatCount(counts[status])}</span>
                   </button>

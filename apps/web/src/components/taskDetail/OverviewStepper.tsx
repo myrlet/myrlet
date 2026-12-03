@@ -43,7 +43,7 @@ export function MiniStepper({
       : `${formatCount(progressSummary.resolvedSteps)}/${formatCount(progressSummary.totalSteps)}` +
         (progressSummary.percentage === null ? "" : ` · ${progressSummary.percentage}%`);
   const estimate =
-    progressSummary === null
+    progressSummary === null || task.status === "finished" || task.status === "cancelled"
       ? null
       : formatStaleEstimate(
           progressSummary.estimatedRemainingMs,

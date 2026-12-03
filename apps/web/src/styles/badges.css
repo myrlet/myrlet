@@ -29,76 +29,47 @@
   max-width: 100%;
 }
 
-.status-badge[data-compact="true"] {
-  width: 20px;
-  height: 20px;
+/* Task status icon: a quiet, borderless 16px mark. Colour is a secondary cue;
+   the icon shape and the Chinese accessible name carry the state. */
+.status-badge[data-variant="icon"][data-tone] {
+  width: 16px;
+  height: 16px;
   padding: 0;
-  border-radius: var(--radius-xs);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  line-height: 0;
+}
+
+.status-badge[data-variant="icon"] .status-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+/* Task status label: the same icon plus the short visible Chinese label for the
+   Inspector and the status filter menu. No pill or frame. */
+.status-badge[data-variant="labeled"][data-tone] {
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-weight: 600;
+}
+
+.status-badge[data-variant="labeled"][data-compact="true"] {
+  gap: 4px;
+  font-size: 10.5px;
+}
+
+.status-badge .status-icon {
+  flex: none;
 }
 
 .status-badge .status-label {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* Task status shape, drawn in CSS so no host font decides whether the marker
-   renders (a missing glyph would show as a tofu box). Purely decorative: the
-   label beside it, or `aria-label` in compact mode, carries the meaning. */
-.status-glyph {
-  flex: none;
-  position: relative;
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  font-size: 0;
-  line-height: 1;
-  color: inherit;
-}
-
-.status-glyph[data-shape="circle"] {
-  border: 1.4px solid currentColor;
-  border-radius: 50%;
-}
-
-.status-glyph[data-shape="queue"] {
-  height: 7px;
-  background: repeating-linear-gradient(
-    to bottom,
-    currentColor 0 1.4px,
-    transparent 1.4px 3.6px
-  );
-}
-
-.status-glyph[data-shape="arrow"] {
-  width: 0;
-  height: 0;
-  border-block: 4px solid transparent;
-  border-left: 6px solid currentColor;
-}
-
-.status-glyph[data-shape="square"] {
-  width: 7px;
-  height: 7px;
-  background: currentColor;
-}
-
-.status-glyph[data-shape="cross"]::before,
-.status-glyph[data-shape="cross"]::after {
-  content: "";
-  position: absolute;
-  inset: 50% 0 auto 0;
-  height: 1.5px;
-  margin-top: -0.75px;
-  border-radius: 1px;
-  background: currentColor;
-}
-
-.status-glyph[data-shape="cross"]::before {
-  transform: rotate(45deg);
-}
-
-.status-glyph[data-shape="cross"]::after {
-  transform: rotate(-45deg);
 }
 
 .status-badge[data-tone="held"] {
@@ -174,8 +145,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.connection-dot,
-.state-dot {
+.connection-dot {
   flex: none;
   width: 6px;
   height: 6px;
@@ -185,13 +155,6 @@
 
 .connection-dot[data-state="online"] { color: var(--status-online-fg); }
 .connection-dot[data-state="offline"] { color: var(--status-offline-fg); }
-
-.state-dot[data-state="held"] { background: var(--status-held-fg); }
-.state-dot[data-state="queued"] { background: var(--status-queued-fg); }
-.state-dot[data-state="dispatched"] { background: var(--status-dispatched-fg); }
-.state-dot[data-state="finished"] { background: var(--status-finished-fg); }
-.state-dot[data-state="cancelled"] { background: var(--status-cancelled-fg); }
-.state-dot[data-state="unavailable"] { background: var(--status-offline-fg); }
 
 .connection-pill[data-state="connected"],
 .reachability-pill[data-state="reachable"],

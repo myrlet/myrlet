@@ -1,20 +1,21 @@
 /**
- * Workspace filter state: the perspective (Active / All), the multi-select
- * status set, the inline query, and the List sort key.
+ * Workspace filter state: the perspective (All / Active), the multi-select
+ * status set, and the List sort key.
  *
  * Pure functions only. The Hub stays the single source of Task facts; this
  * module decides which of those facts a view shows, never what they mean.
  *
  * Two honest perspectives:
- * - `active` is the operational default. It is the three states where work is
- *   still moving or waiting (`held`, `queued`, `dispatched`), so a fresh visit
- *   is not buried under terminal history.
- * - `all` is every loaded Task.
+ * - `all` is the default: every loaded Task, including terminal history.
+ * - `active` narrows to the three states where work is still moving or waiting
+ *   (`held`, `queued`, `dispatched`).
  * The status set narrows within the perspective; an empty set means "no status
  * narrowing", never "nothing".
  */
 
 import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
+import { compareTasks, taskProgressSummary } from "./taskIndex";
+import type { TaskTreeSource } from "./taskIndex";
 
 /** States where a Task is still moving or waiting. Terminal states stay out. */
 export const ACTIVE_STATUSES: readonly TaskStatus[] = ["held", "queued", "dispatched"];
@@ -43,8 +44,6 @@ export interface TaskFilterSelection {
   readonly perspective: TaskPerspective;
   /** Narrowing within the perspective; empty means all states. */
   readonly statuses: ReadonlySet<TaskStatus>;
-  /** Case-insensitive substring over title, id, Workspace id, and Worker id. */
-  readonly query: string;
 }
 
 export const EMPTY_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>();
@@ -85,13 +84,7 @@ export function matchesTaskFilters(
   if (selection.statuses.size > 0 && !selection.statuses.has(task.status)) {
     return false;
   }
-  const query = selection.query.trim().toLowerCase();
-  if (query === "") {
-    return true;
-  }
-  return [task.id, task.title, task.workspaceId, task.claimedWorkerId ?? ""].some((value) =>
-    value.toLowerCase().includes(query),
-  );
+  return true;
 }
 
 /** Every Task the selection admits, in input order. */
@@ -102,8 +95,8 @@ export function filterTasks(
   return tasks.filter((task) => matchesTaskFilters(task, selection));
 }
 
-const progressKey = (task: SnapshotTaskSummary): number => {
-  const summary = task.progressSummary;
+const progressKey = (task: TaskTreeSource): number => {
+  const summary = taskProgressSummary(task);
   if (summary === null || summary.totalSteps === 0) {
     return -1;
   }
@@ -119,11 +112,13 @@ export function sortTasks(
   tasks: readonly SnapshotTaskSummary[],
   sort: TaskSort | null,
 ): SnapshotTaskSummary[] {
-  if (sort === null) {
-    return [...tasks];
-  }
+  return sort === null ? [...tasks] : [...tasks].sort(taskComparator(sort));
+}
+
+export function taskComparator(sort: TaskSort | null) {
+  if (sort === null) return compareTasks;
   const direction = sort.direction === "asc" ? 1 : -1;
-  const compare = (a: SnapshotTaskSummary, b: SnapshotTaskSummary): number => {
+  return (a: TaskTreeSource, b: TaskTreeSource): number => {
     let primary = 0;
     switch (sort.key) {
       case "status":
@@ -144,7 +139,6 @@ export function sortTasks(
     }
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   };
-  return [...tasks].sort(compare);
 }
 
 /** Clicking the active column flips direction; a new column starts descending. */

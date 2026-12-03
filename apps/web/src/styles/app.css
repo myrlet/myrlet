@@ -6,7 +6,7 @@
 /* Read-only console for Hub operators:                                  */
 /*   AuthGate · single 52px App Bar · Full-bleed Spatial Board (default) */
 /*   · 5-level List outline · Collapsible Right Inspector · Workers &    */
-/*   Pairing Drawer · ⌘K Command Palette · 26px Status Bar               */
+/*   Pairing Drawer · 26px Status Bar                                     */
 /*                                                                       */
 /* Every colour comes from semantic tokens in tokens.css so both themes  */
 /* (light, dark) stay crisp and legible.                                 */
@@ -38,7 +38,6 @@
 @import "./workers.css";
 @import "./workers-drawer.css";
 @import "./worker-card.css";
-@import "./command-palette.css";
 @import "./modals.css";
 @import "./result-reader.css";
 @import "./toasts.css";
