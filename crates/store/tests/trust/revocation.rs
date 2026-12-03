@@ -89,12 +89,7 @@ async fn a_revoked_owner_can_no_longer_create_tasks() {
 
     // Baseline: an owner-tier Worker creates root and child Tasks before revocation.
     let (root, _, _) = store
-        .create_task(
-            "root".into(),
-            definition("shell"),
-            Some(caller.clone()),
-            T0,
-        )
+        .create_task("root".into(), definition("shell"), Some(caller.clone()), T0)
         .await
         .unwrap();
     store
@@ -107,12 +102,7 @@ async fn a_revoked_owner_can_no_longer_create_tasks() {
     // Both a child write and a new root are refused inside the write transaction, even
     // though the request authenticated before the revoke committed.
     let denied_child = store
-        .create_task(
-            "child-2".into(),
-            child(&root.id),
-            Some(caller.clone()),
-            T0,
-        )
+        .create_task("child-2".into(), child(&root.id), Some(caller.clone()), T0)
         .await;
     assert!(
         matches!(denied_child, Err(StoreError::Unauthorized)),
@@ -139,12 +129,7 @@ async fn a_demoted_owner_can_no_longer_coordinate_tasks() {
     let (worker_id, credential) = owner_worker(&store).await;
     let caller = myrlet_store::access::CoordinationCredential::new(worker_id.clone(), &credential);
     let (root, _, _) = store
-        .create_task(
-            "root".into(),
-            definition("shell"),
-            Some(caller.clone()),
-            T0,
-        )
+        .create_task("root".into(), definition("shell"), Some(caller.clone()), T0)
         .await
         .unwrap();
 
@@ -258,8 +243,7 @@ async fn queued_coordination_with_rotated_credential_cannot_write_or_replay() {
         assert!(matches!(denied, Err(StoreError::Unauthorized)));
     }
     assert_eq!(store.latest_seq().await.unwrap(), seq);
-    let current =
-        myrlet_store::access::CoordinationCredential::new(worker_id, &rotated.credential);
+    let current = myrlet_store::access::CoordinationCredential::new(worker_id, &rotated.credential);
     let replay = store
         .create_task("before".into(), definition("shell"), Some(current), T0)
         .await

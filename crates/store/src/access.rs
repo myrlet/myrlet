@@ -92,9 +92,9 @@ pub(crate) fn authenticated_coordinator<'a>(
             |row| row.get(0),
         )
         .optional()?;
-    if !stored.is_some_and(|digest| {
-        bool::from(digest.as_bytes().ct_eq(credential.digest.as_bytes()))
-    }) {
+    if !stored
+        .is_some_and(|digest| bool::from(digest.as_bytes().ct_eq(credential.digest.as_bytes())))
+    {
         return Err(StoreError::Unauthorized);
     }
     require_coordinator(conn, Some(&credential.worker_id))?;

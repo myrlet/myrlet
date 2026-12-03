@@ -13,13 +13,23 @@ async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
 
     // Worker A takes ownership under a key; replaying it returns the same result.
     let (taken, _, replay) = store
-        .take_ownership("take-key".into(), task.id.clone(), Some(CoordinationCredential::new(worker(), &token)), T0)
+        .take_ownership(
+            "take-key".into(),
+            task.id.clone(),
+            Some(CoordinationCredential::new(worker(), &token)),
+            T0,
+        )
         .await
         .unwrap();
     assert!(!replay);
     assert_eq!(taken.owner_worker_id, Some(worker()));
     let (replayed, _, replay) = store
-        .take_ownership("take-key".into(), task.id.clone(), Some(CoordinationCredential::new(worker(), &token)), T0)
+        .take_ownership(
+            "take-key".into(),
+            task.id.clone(),
+            Some(CoordinationCredential::new(worker(), &token)),
+            T0,
+        )
         .await
         .unwrap();
     assert!(replay);
@@ -28,7 +38,12 @@ async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
     // Worker B reusing the same key actually performs its own (unconditional) takeover
     // instead of being handed Worker A's cached response.
     let (b_takeover, events, replay) = store
-        .take_ownership("take-key".into(), task.id.clone(), Some(CoordinationCredential::new(other(), &other_token)), T0 + 1)
+        .take_ownership(
+            "take-key".into(),
+            task.id.clone(),
+            Some(CoordinationCredential::new(other(), &other_token)),
+            T0 + 1,
+        )
         .await
         .unwrap();
     assert!(!replay, "a different caller performs its own takeover");
@@ -127,7 +142,13 @@ async fn a_worker_submission_is_owned_and_an_admin_submission_is_not() {
         )
         .await
         .unwrap();
-    let owned = submit_as(&store, "owned", definition("owned"), Some(CoordinationCredential::new(worker(), &token))).await;
+    let owned = submit_as(
+        &store,
+        "owned",
+        definition("owned"),
+        Some(CoordinationCredential::new(worker(), &token)),
+    )
+    .await;
     assert_eq!(owned.owner_worker_id, Some(worker()));
     let admin_task = submit(&store, "admin", definition("admin")).await;
     assert!(admin_task.owner_worker_id.is_none());
@@ -148,9 +169,21 @@ async fn ownership_authority_inherits_down_the_tree() {
         )
         .await
         .unwrap();
-    let root = submit_as(&store, "root", definition("root"), Some(CoordinationCredential::new(worker(), &token))).await;
+    let root = submit_as(
+        &store,
+        "root",
+        definition("root"),
+        Some(CoordinationCredential::new(worker(), &token)),
+    )
+    .await;
     // A child created by the owner under its own root inherits authority.
-    let child_record = submit_as(&store, "child", child("child", &root.id), Some(CoordinationCredential::new(worker(), &token))).await;
+    let child_record = submit_as(
+        &store,
+        "child",
+        child("child", &root.id),
+        Some(CoordinationCredential::new(worker(), &token)),
+    )
+    .await;
 
     // The owner may edit and cancel the child it owns through its ancestor.
     store
@@ -224,7 +257,12 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
             .await
             .map(|_| ()),
         store
-            .create_task("child".into(), child("child", &task.id), Some(CoordinationCredential::new(worker(), &token)), T0)
+            .create_task(
+                "child".into(),
+                child("child", &task.id),
+                Some(CoordinationCredential::new(worker(), &token)),
+                T0,
+            )
             .await
             .map(|_| ()),
     ] {
@@ -246,7 +284,12 @@ async fn takeover_is_unconditional_and_emits_owner_changed() {
     promote(&store, other()).await;
     let task = submit(&store, "take", definition("take")).await;
     let (record, event, _) = store
-        .take_ownership("takeover".into(), task.id.clone(), Some(CoordinationCredential::new(other(), &other_token)), T0)
+        .take_ownership(
+            "takeover".into(),
+            task.id.clone(),
+            Some(CoordinationCredential::new(other(), &other_token)),
+            T0,
+        )
         .await
         .unwrap();
     assert_eq!(record.owner_worker_id, Some(other()));
@@ -260,7 +303,12 @@ async fn takeover_is_unconditional_and_emits_owner_changed() {
 
     // A second takeover records the previous owner.
     let (_record, event, _) = store
-        .take_ownership("takeover-2".into(), task.id.clone(), Some(CoordinationCredential::new(worker(), &token)), T0 + 1)
+        .take_ownership(
+            "takeover-2".into(),
+            task.id.clone(),
+            Some(CoordinationCredential::new(worker(), &token)),
+            T0 + 1,
+        )
         .await
         .unwrap();
     let payload: TaskOwnerChangedPayload =

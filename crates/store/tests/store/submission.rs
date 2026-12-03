@@ -30,12 +30,22 @@ async fn idempotency_is_scoped_to_the_effective_caller() {
 
     // Same caller, same key, same request replays the original Task.
     let (first, _, replay) = store
-        .create_task("shared".into(), definition("one"), Some(CoordinationCredential::new(worker(), &token)), T0)
+        .create_task(
+            "shared".into(),
+            definition("one"),
+            Some(CoordinationCredential::new(worker(), &token)),
+            T0,
+        )
         .await
         .unwrap();
     assert!(!replay);
     let (again, _, replay) = store
-        .create_task("shared".into(), definition("one"), Some(CoordinationCredential::new(worker(), &token)), T0)
+        .create_task(
+            "shared".into(),
+            definition("one"),
+            Some(CoordinationCredential::new(worker(), &token)),
+            T0,
+        )
         .await
         .unwrap();
     assert!(replay);
@@ -44,7 +54,12 @@ async fn idempotency_is_scoped_to_the_effective_caller() {
     // A different Owner reusing the key must NOT receive the first caller's cached success:
     // its own submission is a distinct, performed operation with a new Task.
     let (other_task, _, replay) = store
-        .create_task("shared".into(), definition("one"), Some(CoordinationCredential::new(other(), &other_token)), T0)
+        .create_task(
+            "shared".into(),
+            definition("one"),
+            Some(CoordinationCredential::new(other(), &other_token)),
+            T0,
+        )
         .await
         .unwrap();
     assert!(!replay, "another caller's key reuse is not a replay");

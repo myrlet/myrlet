@@ -92,7 +92,10 @@ pub(crate) async fn enrolled(store: &HubStore) -> (WorkerId, String) {
     enrolled_capabilities(store, &["shell"]).await
 }
 
-pub(crate) async fn enrolled_capabilities(store: &HubStore, capabilities: &[&str]) -> (WorkerId, String) {
+pub(crate) async fn enrolled_capabilities(
+    store: &HubStore,
+    capabilities: &[&str],
+) -> (WorkerId, String) {
     for name in capabilities {
         let request: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
             serde_json::json!({ "name": name, "description": "test capability" }),
