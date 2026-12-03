@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { TaskFilterSelection } from "../model/taskFilters";
+import type { TaskFilterSelection, TaskSort } from "../model/taskFilters";
 import { buildTaskTreeRows } from "../model/taskTree";
 import type { TaskFilter } from "../model/taskTree";
 import type { TaskTreeSource } from "../model/taskIndex";
@@ -18,6 +18,7 @@ export function useWorkspaceOutline(
   tasks: readonly TaskTreeSource[],
   scopeKey: string | null,
   selection?: TaskFilterSelection,
+  sort: TaskSort | null = null,
 ) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
   const expandInitialized = useRef(false);
@@ -60,16 +61,13 @@ export function useWorkspaceOutline(
   }, [parentIds, scopeKey, tasks]);
 
   const filter = useMemo<TaskFilter>(
-    () =>
-      selection === undefined
-        ? {}
-        : { statuses: selection.statuses, query: selection.query },
+    () => (selection === undefined ? {} : { statuses: selection.statuses }),
     [selection],
   );
 
   const rows = useMemo(
-    () => buildTaskTreeRows(tasks, expanded, filter),
-    [tasks, expanded, filter],
+    () => buildTaskTreeRows(tasks, expanded, filter, sort),
+    [tasks, expanded, filter, sort],
   );
 
   const allExpanded =

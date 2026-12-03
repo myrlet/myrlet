@@ -94,10 +94,10 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
       </header>
 
       <div className="inspector-body" style={{ flex: "1 1 auto", minHeight: 0, overflow: "auto" }}>
-        <section className="inspector-section" aria-label="Queued and dispatched Tasks">
-          <h3 className="inspector-section-title">Queued &amp; Dispatched</h3>
+        <section className="inspector-section" aria-label="待认领与已认领的任务">
+          <h3 className="inspector-section-title">待认领与已认领</h3>
           {attentionTasks.length === 0 ? (
-            <p className="detail-empty">No queued or dispatched tasks.</p>
+            <p className="detail-empty">没有待认领或已认领的任务。</p>
           ) : (
             <ul className="attention-list">
               {attentionTasks.map((task) => (

@@ -6,8 +6,8 @@
  * its source facts instead of an empty subtask slot.
  */
 
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeTaskRecord, makeTree } from "../../test/fixtures";
 import { OverviewView } from "./OverviewView";
@@ -54,5 +54,58 @@ describe("OverviewView subtask counts", () => {
     renderOverview(leaf);
 
     expect(screen.getByLabelText("Current facts by source")).toBeTruthy();
+  });
+});
+
+describe("OverviewView lead fact", () => {
+  it("leads with the actual Result excerpt and opens the full report", () => {
+    const task = makeTaskRecord("task-finished", {
+      status: "finished",
+      finishedAtMs: 1_700_000_100_000,
+      resultMarkdown: "# Summary\n\nImplemented the requested change.",
+      resultSha256: "abc",
+      resultRecordedAtMs: 1_700_000_050_000,
+      activityCount: 2,
+    });
+    const onOpenReport = vi.fn();
+    const onOpenActivity = vi.fn();
+    render(
+      <OverviewView
+        task={task}
+        progressSummary={null}
+        tree={makeTree(task.rootTaskId, [task])}
+        onCopyText={NOOP}
+        onOpenReport={onOpenReport}
+        onOpenActivity={onOpenActivity}
+      />,
+    );
+
+    const lead = screen.getByLabelText("Task lead fact");
+    expect(lead.textContent).toContain("HARNESS RESULT");
+    expect(lead.textContent).toContain("Implemented the requested change.");
+    expect(lead.textContent).toContain("记录于");
+    expect(screen.getAllByText("Implemented the requested change.")).toHaveLength(1);
+
+    fireEvent.click(within(lead).getByRole("button", { name: /阅读完整结果/ }));
+    expect(onOpenReport).toHaveBeenCalledWith(
+      task.resultMarkdown,
+      task.resultRecordedAtMs,
+    );
+
+    fireEvent.click(within(lead).getByRole("button", { name: /Activity/ }));
+    expect(onOpenActivity).toHaveBeenCalledTimes(1);
+  });
+
+  it("states a missing Result honestly instead of inferring an outcome", () => {
+    const task = makeTaskRecord("task-finished-empty", {
+      status: "finished",
+      finishedAtMs: 1_700_000_100_000,
+    });
+    renderOverview(task);
+
+    const lead = screen.getByLabelText("Task lead fact");
+    expect(lead.textContent).toContain("已结束");
+    expect(lead.textContent).toContain("未记录 Result");
+    expect(lead.textContent ?? "").not.toMatch(/success|failed|completed/i);
   });
 });

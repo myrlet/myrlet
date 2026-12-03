@@ -8,12 +8,11 @@
  */
 
 import type { ExecutorKind, TaskRecord, TaskStatus } from "../api/types";
+import { taskComparator, type TaskSort } from "./taskFilters";
 import { indexTasks, taskParentId } from "./taskIndex";
 import type { TaskTreeSource } from "./taskIndex";
 
 export interface TaskFilter {
-  /** Free-text match against id, title, Workspace id, and the claimed worker id. */
-  readonly query?: string;
   /** One exact status (legacy single-select). */
   readonly status?: TaskStatus | "all" | null;
   /** A multi-select status set; empty or absent means no status narrowing. */
@@ -81,10 +80,10 @@ export function buildTaskTreeRows(
   tasks: readonly TaskTreeSource[],
   expanded: ReadonlySet<string>,
   filter: TaskFilter = {},
+  sort: TaskSort | null = null,
 ): TreeRow[] {
-  const { byId, roots, childrenByParent } = indexTasks(tasks);
+  const { byId, roots, childrenByParent } = indexTasks(tasks, taskComparator(sort));
 
-  const query = (filter.query ?? "").trim().toLowerCase();
   const statusFilter = activeStatus(filter);
   const statusSet = filter.statuses !== undefined && filter.statuses.size > 0
     ? filter.statuses
@@ -92,7 +91,6 @@ export function buildTaskTreeRows(
   const workerFilter = activeString(filter.workerId);
   const executorFilter = activeString(filter.executorKind);
   const filterActive =
-    query !== "" ||
     statusFilter !== null ||
     statusSet !== null ||
     workerFilter !== null ||
@@ -112,17 +110,6 @@ export function buildTaskTreeRows(
       }
       if (executorFilter !== null && task.executorKind !== executorFilter) {
         continue;
-      }
-      if (query !== "") {
-        const haystack = [
-          task.id,
-          taskTitle(task),
-          isTaskRecord(task) ? task.task.workspaceId : task.workspaceId,
-          task.claimedWorkerId ?? "",
-        ];
-        if (!haystack.some((value) => value.toLowerCase().includes(query))) {
-          continue;
-        }
       }
       matches.add(task.id);
     }

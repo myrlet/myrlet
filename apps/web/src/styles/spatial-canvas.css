@@ -113,12 +113,6 @@
 
 /* Inside an island the filter controls drop their own chip chrome: the island
    already draws the glass surface, so nested pills read as one control. */
-.island-center .filter-search {
-  flex: 1 1 200px;
-  max-width: 300px;
-  height: 30px;
-}
-
 .island-center .filter-chip {
   height: 30px;
 }
@@ -760,18 +754,11 @@
 }
 
 .completed-dock-status {
+  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  color: var(--text-secondary);
-  font-size: 10.5px;
-  font-weight: 550;
+  justify-content: center;
   white-space: nowrap;
-}
-
-.completed-dock-status .status-glyph {
-  flex: none;
-  color: var(--text-muted);
 }
 
 /* --------------------------------------------------------------------- */

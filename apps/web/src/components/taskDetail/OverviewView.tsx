@@ -1,16 +1,6 @@
 /**
- * Overview: where the Task currently stands, in the order an operator reads it.
- *
- * 1. the Harness Progress as a horizontal mini stepper (`OverviewStepper`),
- * 2. the blocking callout when the Task is held or has unfinished blockers,
- * 3. the Harness Summary (`OverviewSections`, only without a Result),
- * 4. a 2×2 Worker / Workspace / Owner / Updated grid,
- * 5. inline relations (`OverviewRelations`),
- * 6. the Prompt (`OverviewSections`, clamped to two lines).
- *
- * A latest Result still leads a finished Task and appears in the supporting
- * area otherwise. Nothing here predicts remaining time or infers a step time
- * the Harness did not report.
+ * The Inspector leads with the selected task’s report, plan, or coordination
+ * details. The plan and execution environment expand independently.
  */
 
 import { AlertTriangle, Clock3, Crown, Hash, LoaderCircle, Tag } from "lucide-react";
@@ -27,11 +17,13 @@ import { CANCEL_STATE_LABELS, TASK_STATUS_META, formatRelativeTime } from "../..
 import { shortId } from "../../model/shortId";
 import { descendantCounts, descendantUnfinishedCount } from "../../model/subtree";
 import { displayCancelReason } from "../../model/taskContext";
+import { buildTaskLeadFact } from "../../model/taskLeadFact";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import { ResultPreview } from "../ResultPreview";
 import { TaskStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { IdValue, MetaCell, TimestampValue } from "./fields";
+import { LeadFact } from "./LeadFact";
 import { MiniStepper } from "./OverviewStepper";
 import { HarnessSummary, PromptSection } from "./OverviewSections";
 import { Relations } from "./OverviewRelations";
@@ -45,6 +37,8 @@ export interface OverviewViewProps {
   readonly onCopyText: (label: string, text: string) => void;
   /** Opens a report in the workspace's main reading column. */
   readonly onOpenReport: (markdown: string, recordedAtMs: number | null) => void;
+  /** Switches to the existing Activity tab when there is evidence to read. */
+  readonly onOpenActivity?: () => void;
   /** Opens a related Task; used by blockers and relations. */
   readonly onSelectTask?: (taskId: string) => void;
   /** Display titles keyed by Task id from the loaded Snapshot. */
@@ -66,14 +60,6 @@ const BLOCKING_STATUS_ORDER: Readonly<Record<TaskStatus, number>> = {
   held: 2,
   finished: 3,
   cancelled: 4,
-};
-
-const SOURCE_STATUS_LABELS: Readonly<Record<TaskStatus, string>> = {
-  held: "已暂停等待",
-  queued: "等待认领",
-  dispatched: "已派发",
-  finished: "处理结束",
-  cancelled: "已取消",
 };
 
 function sortedBlocking(blockedBy: readonly BlockingDependency[]): BlockingDependency[] {
@@ -109,7 +95,7 @@ function BlockedCallout({
       <section className="overview-blocked" aria-label="Blocking dependencies">
         <div className="overview-blocked-head">
           <AlertTriangle size={13} strokeWidth={1.75} aria-hidden="true" />
-          <span>No blocking dependency is recorded for this Held Task.</span>
+          <span>此任务没有记录未完成的前置依赖。</span>
         </div>
       </section>
     );
@@ -170,39 +156,8 @@ function BlockedCallout({
   );
 }
 
-function QueuedSituation({ task }: { readonly task: TaskRecord }) {
-  if (task.status !== "queued") {
-    return null;
-  }
-  const required = task.task.routing.requiredCapabilities ?? [];
-  return (
-    <section className="overview-situation" aria-label="Queued Task situation">
-      <div>
-        <strong>等待符合条件的 Worker 认领</strong>
-        <span>Hub 已完成提交，目前没有可见的认领记录。</span>
-      </div>
-      {required.length === 0 ? (
-        <span className="muted">没有记录必需能力</span>
-      ) : (
-        <div className="overview-capability-row">
-          <span>要求能力</span>
-          {required.map((capability) => (
-            <span key={capability} className="capability-chip">
-              {capability}
-            </span>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
 function childExecutionLabel(child: TaskRecord): string {
-  if (child.status !== "dispatched") {
-    return TASK_STATUS_META[child.status].label;
-  }
-  const running = child.progress?.some((step) => step.status === "running") ?? false;
-  return running ? "执行中" : "已派发";
+  return TASK_STATUS_META[child.status].label;
 }
 
 function SubtaskSituation({
@@ -228,8 +183,8 @@ function SubtaskSituation({
   );
   const unfinishedCount = descendantUnfinishedCount(task.subtree, task.status);
   const rows = [
-    ["处理结束", descendants.finished],
-    ["已派发", descendants.dispatched],
+    ["已结束", descendants.finished],
+    ["已认领", descendants.dispatched],
     ["等待", descendants.queued + descendants.held],
     ["已取消", descendants.cancelled],
   ] as const;
@@ -303,36 +258,23 @@ function CancellationNotice({ task }: { readonly task: TaskRecord }) {
   );
 }
 
-function SourceSummary({
+function ExecutionEnvironment({
   task,
   worker,
-  progressSummary,
-  onOpenReport,
   onOpenWorker,
 }: {
   readonly task: TaskRecord;
   readonly worker: WorkerRecord | null;
-  readonly progressSummary: ProgressSummary | null;
-  readonly onOpenReport: (markdown: string, recordedAtMs: number | null) => void;
   readonly onOpenWorker?: (workerId: string) => void;
 }) {
-  const activeStep =
-    task.progress?.find((step) => step.status === "running") ??
-    task.progress?.find((step) => step.status === "blocked") ??
-    null;
   const executorKind = task.executorKind ?? task.run?.executorKind ?? null;
   return (
     <section className="overview-source-grid" aria-label="Current facts by source">
-      <div data-source="hub">
-        <span className="workspace-context-kicker">HUB</span>
-        <strong>{SOURCE_STATUS_LABELS[task.status]}</strong>
-        <span>{task.cancelReason ?? "任务协调状态"}</span>
-      </div>
       <div data-source="worker">
         <span className="workspace-context-kicker">WORKER</span>
         <strong>
           {worker === null ? (
-            "未认领"
+            (task.claimedWorkerId ? shortId(task.claimedWorkerId) : "未认领")
           ) : (
             <button
               type="button"
@@ -365,22 +307,7 @@ function SourceSummary({
             </>
           )}
         </strong>
-        <span>
-          {progressSummary === null
-            ? "暂无进度"
-            : `最近报告 ${progressSummary.resolvedSteps}/${progressSummary.totalSteps} 步`}
-          {activeStep === null ? "" : ` · ${activeStep.title}`}
-        </span>
-        {task.harnessSummary === null ? null : (
-          <button
-            type="button"
-            className="overview-source-link"
-            data-report-trigger="true"
-            onClick={() => onOpenReport(task.harnessSummary ?? "", null)}
-          >
-            阅读摘要
-          </button>
-        )}
+        {task.slotId && <span>{task.slotId}</span>}
       </div>
     </section>
   );
@@ -396,6 +323,7 @@ export function OverviewView({
   tree,
   onCopyText,
   onOpenReport,
+  onOpenActivity,
   onSelectTask,
   taskLabels,
   workerOnline,
@@ -405,16 +333,15 @@ export function OverviewView({
   onExploreRelations,
 }: OverviewViewProps) {
   const definition = task.task;
+  const leadFact = buildTaskLeadFact(task, progressSummary);
   const hasResult = task.resultMarkdown !== null;
-  const resultLeads = task.status === "finished" && hasResult;
-  const showsEmptyResult = task.status === "finished" && !hasResult;
-  const showSummary = !hasResult && task.harnessSummary !== null;
+  const showSummary = !hasResult && task.harnessSummary !== null && leadFact.kind !== "summary";
   const claimedWorker =
     task.claimedWorkerId === null
       ? null
       : workerRecords.find((worker) => worker.workerId === task.claimedWorkerId) ?? null;
 
-  const resultPreview = hasResult ? (
+  const resultPreview = hasResult && leadFact.kind !== "result" ? (
     <ResultPreview
       markdown={task.resultMarkdown ?? ""}
       recordedAtMs={task.resultRecordedAtMs}
@@ -422,17 +349,6 @@ export function OverviewView({
       onOpenReader={() => onOpenReport(task.resultMarkdown ?? "", task.resultRecordedAtMs)}
     />
   ) : null;
-  const hasBlocking = task.status === "held" || task.blockedBy.length > 0;
-  const hasUnfinishedChildren = descendantUnfinishedCount(task.subtree, task.status) > 0;
-  const sourceSummary = (
-    <SourceSummary
-      task={task}
-      worker={claimedWorker}
-      progressSummary={progressSummary}
-      onOpenReport={onOpenReport}
-      onOpenWorker={onOpenWorker}
-    />
-  );
   const blockedCallout = (
     <BlockedCallout
       task={task}
@@ -453,56 +369,35 @@ export function OverviewView({
 
   return (
     <>
-      <CancellationNotice task={task} />
+      {task.status === "cancelled" && (task.cancelState || task.cancelReason) ? (
+        <CancellationNotice task={task} />
+      ) : (
+        <LeadFact
+          task={task}
+          fact={leadFact}
+          onOpenReport={onOpenReport}
+          onOpenActivity={onOpenActivity}
+        />
+      )}
 
-      {hasBlocking ? blockedCallout : hasUnfinishedChildren ? subtaskSituation : sourceSummary}
+      {blockedCallout}
+      {subtaskSituation}
+      {resultPreview}
 
-      {hasBlocking || hasUnfinishedChildren ? sourceSummary : null}
-
-      {resultLeads ? resultPreview : null}
-
-      <QueuedSituation task={task} />
-
-      {hasBlocking ? null : blockedCallout}
-
-      {hasUnfinishedChildren ? null : subtaskSituation}
-
-      <MiniStepper
-        task={task}
-        progressSummary={progressSummary}
-        workerOnline={
-          task.claimedWorkerId === null
-            ? false
-            : workerOnline?.get(task.claimedWorkerId) ?? false
-        }
-      />
-
-      <div className="meta-grid-2x2">
-        <MetaCell label="Task ID" icon={<Hash size={12} strokeWidth={1.75} aria-hidden="true" />}>
-          <IdValue id={shortId(task.id)} empty="—" />
-        </MetaCell>
-        <MetaCell label="Workspace" icon={<Tag size={12} strokeWidth={1.75} aria-hidden="true" />}>
-          <span className={definition.workspaceId === "" ? "cell-empty" : undefined}>
-            {definition.workspaceId === "" ? "—" : definition.workspaceId}
-          </span>
-        </MetaCell>
-        <MetaCell label="Owner" icon={<Crown size={12} strokeWidth={1.75} aria-hidden="true" />}>
-          <IdValue id={task.ownerWorkerId} empty="— (no owner)" />
-        </MetaCell>
-        <MetaCell label="Updated" icon={<Clock3 size={12} strokeWidth={1.75} aria-hidden="true" />}>
-          <span className="detail-updated-row">
-            <TimestampValue ms={task.updatedAtMs} />
-            {refreshing ? (
-              <LoaderCircle
-                className="detail-refresh-spinner"
-                size={12}
-                strokeWidth={1.75}
-                aria-label="Refreshing Task"
-              />
-            ) : null}
-          </span>
-        </MetaCell>
-      </div>
+      {task.progress !== null && (
+        <details key={`plan:${task.id}`} className="overview-environment">
+          <summary>上报的执行计划{progressSummary && ` · ${progressSummary.resolvedSteps}/${progressSummary.totalSteps} 步`}</summary>
+          <MiniStepper
+            task={task}
+            progressSummary={progressSummary}
+            workerOnline={
+              task.claimedWorkerId === null
+                ? false
+                : workerOnline?.get(task.claimedWorkerId) ?? false
+            }
+          />
+        </details>
+      )}
 
       {showSummary ? (
         <HarnessSummary
@@ -513,15 +408,6 @@ export function OverviewView({
         />
       ) : null}
 
-      {resultLeads ? null : resultPreview}
-
-      {showsEmptyResult ? (
-        <section className="detail-section" aria-label="Task result">
-          <h3 className="detail-section-title">Result</h3>
-          <p className="detail-empty">No Result was written for this Task.</p>
-        </section>
-      ) : null}
-
       <Relations
         task={task}
         tree={tree}
@@ -529,6 +415,41 @@ export function OverviewView({
         excludeTaskIds={new Set(task.blockedBy.map((dependency) => dependency.taskId))}
         onSelectTask={onSelectTask}
       />
+
+      <details key={`environment:${task.id}`} className="overview-environment">
+        <summary>执行环境与标识{claimedWorker && ` · ${workerLabel(claimedWorker)}`}</summary>
+        <ExecutionEnvironment
+          task={task}
+          worker={claimedWorker}
+          onOpenWorker={onOpenWorker}
+        />
+        <div className="meta-grid-2x2">
+          <MetaCell label="Task ID" icon={<Hash size={12} strokeWidth={1.75} aria-hidden="true" />}>
+            <IdValue id={shortId(task.id)} empty="—" />
+          </MetaCell>
+          <MetaCell label="Workspace" icon={<Tag size={12} strokeWidth={1.75} aria-hidden="true" />}>
+            <span className={definition.workspaceId === "" ? "cell-empty" : undefined}>
+              {definition.workspaceId === "" ? "—" : definition.workspaceId}
+            </span>
+          </MetaCell>
+          <MetaCell label="Owner" icon={<Crown size={12} strokeWidth={1.75} aria-hidden="true" />}>
+            <IdValue id={task.ownerWorkerId} empty="— (no owner)" />
+          </MetaCell>
+          <MetaCell label="Updated" icon={<Clock3 size={12} strokeWidth={1.75} aria-hidden="true" />}>
+            <span className="detail-updated-row">
+              <TimestampValue ms={task.updatedAtMs} />
+              {refreshing ? (
+                <LoaderCircle
+                  className="detail-refresh-spinner"
+                  size={12}
+                  strokeWidth={1.75}
+                  aria-label="Refreshing Task"
+                />
+              ) : null}
+            </span>
+          </MetaCell>
+        </div>
+      </details>
 
       <PromptSection key={`prompt:${task.id}`} prompt={definition.prompt} onCopyText={onCopyText} />
     </>

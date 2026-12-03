@@ -1,8 +1,8 @@
 /**
  * The three floating islands over the full-bleed canvas.
  *
- * Left: brand and the live-connection pill. Center: the Active/All perspective,
- * the inline query, and the active filter tokens. Right: the settings menu
+ * Left: brand and the live-connection pill. Center: the All/Active perspective,
+ * the status filter, and the active filter tokens. Right: the settings menu
  * (appearance, Security & Trust, capabilities, shortcuts, disconnect).
  *
  * Every value is a Hub fact; nothing here infers health, progress, or a verdict.
@@ -15,7 +15,6 @@ import {
   Monitor,
   Moon,
   Power,
-  Search,
   Settings,
   SlidersHorizontal,
   Sun,
@@ -92,8 +91,6 @@ export interface CenterIslandProps {
   readonly perspective: TaskPerspective;
   readonly activeCount: number;
   readonly onSelectPerspective: (perspective: TaskPerspective) => void;
-  readonly query: string;
-  readonly onChangeQuery: (query: string) => void;
   readonly statuses: ReadonlySet<TaskStatus>;
   readonly statusCounts: Readonly<Record<TaskStatus, number>>;
   readonly onToggleStatus: (status: TaskStatus) => void;
@@ -102,7 +99,6 @@ export interface CenterIslandProps {
   readonly onClearWorker: () => void;
   readonly isolated: boolean;
   readonly onClearIsolation: () => void;
-  readonly onOpenPalette: () => void;
 }
 
 export function CenterIsland(props: CenterIslandProps) {
@@ -110,8 +106,6 @@ export function CenterIsland(props: CenterIslandProps) {
     perspective,
     activeCount,
     onSelectPerspective,
-    query,
-    onChangeQuery,
     statuses,
     statusCounts,
     onToggleStatus,
@@ -120,24 +114,11 @@ export function CenterIsland(props: CenterIslandProps) {
     onClearWorker,
     isolated,
     onClearIsolation,
-    onOpenPalette,
   } = props;
-  const searchRef = useRef<HTMLInputElement | null>(null);
 
   return (
     <div className="island island-center" role="region" aria-label="Filters">
       <div className="perspective-switch" role="group" aria-label="Task perspective">
-        <button
-          type="button"
-          className="perspective-btn"
-          data-active={perspective === "active"}
-          aria-pressed={perspective === "active"}
-          onClick={() => onSelectPerspective("active")}
-          title="Held, Queued, and Dispatched Tasks"
-        >
-          <span>Active</span>
-          <span className="tabular">{formatCount(activeCount)}</span>
-        </button>
         <button
           type="button"
           className="perspective-btn"
@@ -148,47 +129,18 @@ export function CenterIsland(props: CenterIslandProps) {
         >
           <span>All</span>
         </button>
+        <button
+          type="button"
+          className="perspective-btn"
+          data-active={perspective === "active"}
+          aria-pressed={perspective === "active"}
+          onClick={() => onSelectPerspective("active")}
+          title="等依赖、待认领和已认领的任务"
+        >
+          <span>Active</span>
+          <span className="tabular">{formatCount(activeCount)}</span>
+        </button>
       </div>
-
-      <label className="filter-search">
-        <Search size={13} strokeWidth={1.75} aria-hidden="true" />
-        <input
-          ref={searchRef}
-          type="text"
-          className="filter-search-input"
-          placeholder="Search or jump…"
-          aria-label="Search tasks"
-          value={query}
-          onChange={(event) => onChangeQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && query !== "") {
-              event.preventDefault();
-              event.stopPropagation();
-              onChangeQuery("");
-            }
-          }}
-        />
-        {query === "" ? (
-          <button
-            type="button"
-            className="filter-search-kbd"
-            aria-label="Open the Command Palette"
-            title="Open the Command Palette (⌘K)"
-            onClick={onOpenPalette}
-          >
-            ⌘K
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="filter-search-clear"
-            aria-label="Clear search"
-            onClick={() => onChangeQuery("")}
-          >
-            <X size={11} strokeWidth={1.75} aria-hidden="true" />
-          </button>
-        )}
-      </label>
 
       <StatusMenu
         statuses={statuses}

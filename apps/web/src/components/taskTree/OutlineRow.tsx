@@ -1,11 +1,11 @@
 /**
  * One visible outline row: hierarchy + title + relationship pills, the honest
- * status badge, the latest Progress summary, the claiming Worker line, the
+ * status icon, the latest Progress summary, the claiming Worker line, the
  * scope's workspace and last-write age, and the desktop-only Copy ID action.
  *
  * Presentation only: the row reads a projected `TreeRow` and the live Worker
  * map, and reports selection, expansion, and copy through callbacks. Fact
- * honesty: five Hub states only (`Handling ended`, never a verdict), worker
+ * honesty: five Hub states only (`已结束`, never a verdict), worker
  * online/offline indicators read strictly from live Worker records, and empty
  * progress/worker cells render nothing rather than an em-dash placeholder.
  * The Worker cell is a dot plus its name; the executor kind and slot stay in
@@ -19,6 +19,7 @@ import type { WorkerRecord } from "../../api/types";
 import {
   CANCEL_STATE_LABELS,
   EXECUTOR_KIND_LABELS,
+  TASK_STATUS_META,
   formatCount,
   formatProgressCounts,
   formatRelativeTime,
@@ -94,8 +95,11 @@ export function OutlineRow(props: OutlineRowProps) {
       : null;
   const executorKindLabel =
     row.task.executorKind !== null ? EXECUTOR_KIND_LABELS[row.task.executorKind] : null;
+  const terminal = TASK_STATUS_META[row.status].terminal;
+  /* A terminal Task keeps only the counts its Harness last reported; its
+     estimate is not a live fact and must not be rendered as one. */
   const estimate =
-    progress === null
+    progress === null || terminal
       ? null
       : formatStaleEstimate(progress.estimatedRemainingMs, row.task.updatedAtMs, online);
 
@@ -133,6 +137,7 @@ export function OutlineRow(props: OutlineRowProps) {
       role="row"
       className="list-row"
       data-task-id={row.id}
+      data-status={row.status}
       data-depth={row.depth}
       style={{ "--list-depth": row.depth } as CSSProperties}
       data-root={row.depth === 0}
@@ -232,10 +237,11 @@ export function OutlineRow(props: OutlineRowProps) {
           ) : null}
       </div>
 
-      {/* 2. Honest V1 status badge, plus the cancellation answer when one is
-          recorded: `cancelled` alone never proves the process stopped. */}
+      {/* 2. Honest V1 status icon (Chinese name in its accessible label and
+          title), plus the cancellation answer when one is recorded: `cancelled`
+          alone never proves the process stopped. */}
       <div role="cell" className="list-cell list-cell-status">
-        <TaskStatusBadge status={row.status} />
+        <TaskStatusBadge status={row.status} variant="icon" />
         {row.status === "cancelled" && row.task.cancelState !== null ? (
           <span
             className="list-cancel-state"
@@ -248,44 +254,61 @@ export function OutlineRow(props: OutlineRowProps) {
 
       {/* 3. Latest Progress summary only; no dash placeholder when absent. On
           phones a row drops this line unless the Harness actually reported
-          Progress. An accepted empty plan stays visible as `0/0` with no
-          percentage, and an unreported estimate stays a dash. */}
+          Progress. An active Task keeps its counts and meter on one line, with
+          the Harness's own estimate — if any — on a second line. A terminal
+          Task keeps only the final recorded counts as static text: no meter,
+          percentage, or estimate, because nothing is still moving. */}
       <div
         role="cell"
         className="list-cell list-cell-progress"
         data-empty={progress === null}
         data-progress={progress ? "reported" : claimedWorkerId ? "none" : "unassigned"}
       >
-        {progress ? (
+        {progress === null ? (
+          claimedWorkerId ? (
+            <span className="list-progress-muted" title="No Progress reported for this claim">
+              No progress
+            </span>
+          ) : null
+        ) : terminal ? (
           <span className="list-progress-line">
-            <span className="list-progress-text tabular">
-              {formatProgressCounts(progress)}
-              {progress.percentage === null ? null : (
-                <span className="list-progress-percent"> · {progress.percentage}%</span>
-              )}
-            </span>
-            <ProgressMeter
-              summary={progress}
-              label="Latest Progress"
-              className="list-progress-meter"
-            />
             <span
-              className="list-progress-age mono"
-              data-stale={estimate?.stale ? "true" : undefined}
-              title={
-                estimate?.stale
-                  ? "Harness estimate is stale; the text includes its last report time"
-                  : "Harness estimate of remaining Task time"
-              }
+              className="list-progress-text tabular"
+              title={`Final recorded Progress: ${formatProgressCounts(progress)} steps`}
             >
-              {estimate?.text ?? "—"}
+              {formatProgressCounts(progress)}
             </span>
           </span>
-        ) : claimedWorkerId ? (
-          <span className="list-progress-muted" title="No Progress reported for this claim">
-            No progress
-          </span>
-        ) : null}
+        ) : (
+          <>
+            <span className="list-progress-line">
+              <span
+                className="list-progress-text tabular"
+                title={`Latest Progress: ${formatProgressCounts(progress)} steps`}
+              >
+                {formatProgressCounts(progress)}
+              </span>
+              <ProgressMeter
+                summary={progress}
+                label="Latest Progress"
+                className="list-progress-meter"
+              />
+            </span>
+            {estimate === null ? null : (
+              <span
+                className="list-progress-age mono"
+                data-stale={estimate.stale ? "true" : undefined}
+                title={
+                  estimate.stale
+                    ? "Harness estimate is stale; the text includes its last report time"
+                    : "Harness estimate of remaining Task time"
+                }
+              >
+                {estimate.text}
+              </span>
+            )}
+          </>
+        )}
       </div>
 
       {/* 4. Worker dot + name only; executor kind and slot stay in the title. */}

@@ -23,7 +23,7 @@ export function compareTasks(a: TaskTreeSource, b: TaskTreeSource): number {
 }
 
 /** Index the available records. Each consumer decides how to traverse or lay them out. */
-export function indexTasks<T extends TaskTreeSource>(tasks: readonly T[]) {
+export function indexTasks<T extends TaskTreeSource>(tasks: readonly T[], compare: (a: T, b: T) => number = compareTasks) {
   const byId = new Map(tasks.map((task) => [task.id, task]));
   const roots: T[] = [];
   const childrenByParent = new Map<string, T[]>();
@@ -37,7 +37,7 @@ export function indexTasks<T extends TaskTreeSource>(tasks: readonly T[]) {
     if (children) children.push(task);
     else childrenByParent.set(parent, [task]);
   }
-  roots.sort(compareTasks);
-  for (const children of childrenByParent.values()) children.sort(compareTasks);
+  roots.sort(compare);
+  for (const children of childrenByParent.values()) children.sort(compare);
   return { byId, childrenByParent, roots };
 }

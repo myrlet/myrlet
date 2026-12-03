@@ -1,12 +1,11 @@
 /**
- * Focus containment for the two modal surfaces (⌘K palette and the Workers
- * drawer).
+ * Focus containment for the modal surfaces (the Workers drawer and the
+ * Capabilities panel).
  *
  * Opening remembers the element that had focus, moves focus to the panel (or a
  * nominated initial control), keeps Tab inside the panel, and on close returns
  * focus to the remembered opener when it is still mounted. When that opener came
- * from a surface that has since closed (the palette option that opened the
- * Workers drawer, for example), the owner's `fallbackRef` takes the focus
+ * from a surface that has since closed, the owner's `fallbackRef` takes the focus
  * instead of dropping it on `body` or a detached node.
  */
 
@@ -63,11 +62,7 @@ export function useModalFocus<T extends HTMLElement = HTMLElement>({
     if (!open) {
       return;
     }
-    // The control focused at open time is the real opener (App Bar pill,
-    // Inspector Manage). When that opener is already gone by close time — the
-    // palette option that opened the drawer unmounted with the palette — the
-    // owner's fallback takes over so focus never lands on `body` or a detached
-    // node.
+    // A dismissed opener may no longer be mounted when focus returns.
     const panel = panelRef.current;
     openerRef.current = restorable(document.activeElement, panel);
     const initial = initialFocusRef?.current ?? panel;

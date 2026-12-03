@@ -10,8 +10,8 @@ import { useMemo, useState } from "react";
 import { ChevronUp, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, TaskStatus } from "../../api/types";
-import { TASK_STATUS_META, formatRelativeTime } from "../../format";
-import { StatusGlyph } from "../StatusBadge";
+import { formatRelativeTime } from "../../format";
+import { TaskStatusBadge } from "../StatusBadge";
 
 export interface CompletedDockProps {
   readonly archived: readonly SnapshotTaskSummary[];
@@ -20,17 +20,9 @@ export interface CompletedDockProps {
 }
 
 function DockStatus({ status }: { readonly status: TaskStatus }) {
-  const meta = TASK_STATUS_META[status];
   return (
-    <span
-      className="completed-dock-status"
-      data-status={status}
-      role="img"
-      aria-label={`${meta.label} — ${meta.description}`}
-      title={`${meta.label} — ${meta.description}`}
-    >
-      <StatusGlyph shape={meta.shape} />
-      <span>{meta.label}</span>
+    <span className="completed-dock-status">
+      <TaskStatusBadge status={status} variant="icon" />
     </span>
   );
 }

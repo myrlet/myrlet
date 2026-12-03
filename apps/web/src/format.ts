@@ -3,8 +3,9 @@
  *
  * Every view renders Task status, cancellation, time, and counts through these
  * helpers so wording and provenance stay truthful and identical everywhere.
- * Notably `finished` reads "Handling ended" — never "Completed", "Succeeded",
- * or a green checkmark. Pure Task Tree projection lives in `model/taskTree.ts`.
+ * Notably `finished` reads "已结束" — never "已完成", "成功", or a green
+ * checkmark. The wire enum stays English; only the visible label is Chinese.
+ * Pure Task Tree projection lives in `model/taskTree.ts`.
  */
 
 import type {
@@ -19,18 +20,11 @@ import type {
 /* Task status                                                            */
 /* --------------------------------------------------------------------- */
 
-/** Shape paired with every status colour so meaning survives without colour. */
-export type StatusShape = "circle" | "queue" | "arrow" | "square" | "cross";
-
 export interface TaskStatusMeta {
-  /** Human label. `finished` is always "Handling ended". */
+  /** Concise visible label. `finished` is always "已结束". */
   readonly label: string;
   /** CSS tone suffix (`data-tone`), also the status token family name. */
   readonly tone: TaskStatus;
-  /** Shape marker rendered next to the label. */
-  readonly shape: StatusShape;
-  /** Plain-text glyph fallback for the shape. */
-  readonly glyph: string;
   /** Honest one-line meaning of the state. */
   readonly description: string;
   /** `finished` and `cancelled` never change again. */
@@ -39,43 +33,33 @@ export interface TaskStatusMeta {
 
 export const TASK_STATUS_META: Readonly<Record<TaskStatus, TaskStatusMeta>> = {
   held: {
-    label: "Held",
+    label: "等依赖",
     tone: "held",
-    shape: "circle",
-    glyph: "○",
-    description: "Submitted, but a prerequisite has not finished yet.",
+    description: "已提交，但前置任务尚未结束。",
     terminal: false,
   },
   queued: {
-    label: "Queued",
+    label: "待认领",
     tone: "queued",
-    shape: "queue",
-    glyph: "≡",
-    description: "Authorized and waiting for an eligible Worker to claim it.",
+    description: "已获授权，等待符合条件的 Worker 认领。",
     terminal: false,
   },
   dispatched: {
-    label: "Dispatched",
+    label: "已认领",
     tone: "dispatched",
-    shape: "arrow",
-    glyph: "▸",
-    description: "A Worker claimed this Task; handling may or may not have started.",
+    description: "Worker 已认领此任务；处理可能尚未开始。",
     terminal: false,
   },
   finished: {
-    label: "Handling ended",
+    label: "已结束",
     tone: "finished",
-    shape: "square",
-    glyph: "■",
-    description: "The assigned Worker reported that its handling ended. Not a success verdict.",
+    description: "Worker 报告处理已结束，不代表成功或失败。",
     terminal: true,
   },
   cancelled: {
-    label: "Cancelled",
+    label: "已取消",
     tone: "cancelled",
-    shape: "cross",
-    glyph: "✕",
-    description: "Explicitly cancelled. Terminal.",
+    description: "已明确取消，终态。",
     terminal: true,
   },
 };

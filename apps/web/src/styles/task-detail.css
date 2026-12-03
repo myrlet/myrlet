@@ -165,9 +165,9 @@
 }
 
 .detail-id-chip[data-copied="true"] {
-  border-color: var(--status-finished-border);
-  background: var(--status-finished-bg);
-  color: var(--status-finished-fg);
+  border-color: var(--status-online-border);
+  background: var(--status-online-bg);
+  color: var(--status-online-fg);
 }
 
 .detail-id-chip-text {
@@ -276,9 +276,9 @@
 }
 
 .detail-cli-chip[data-kind="retry"]:hover {
-  border-color: var(--status-finished-border);
-  background: var(--status-finished-bg);
-  color: var(--status-finished-fg);
+  border-color: var(--status-online-border);
+  background: var(--status-online-bg);
+  color: var(--status-online-fg);
 }
 
 .detail-action-kicker {
@@ -1410,7 +1410,7 @@
 
 .overview-stepper-node[data-status="done"]::before,
 .overview-stepper-node[data-status="skipped"]::before {
-  background: var(--status-finished-border);
+  background: var(--status-online-border);
 }
 
 .overview-stepper-dot {
@@ -1429,9 +1429,9 @@
 
 .overview-stepper-node[data-status="done"] .overview-stepper-dot,
 .overview-stepper-node[data-status="skipped"] .overview-stepper-dot {
-  border-color: var(--status-finished-border);
-  background: var(--status-finished-bg);
-  color: var(--status-finished-fg);
+  border-color: var(--status-online-border);
+  background: var(--status-online-bg);
+  color: var(--status-online-fg);
 }
 
 .overview-stepper-node[data-status="running"] .overview-stepper-dot {
@@ -1556,6 +1556,117 @@
 
 .overview-cancel-state {
   font-weight: 600;
+}
+
+/* The first fact an operator reads. A source label, the status or reported step,
+   the bounded fact, and only the source's own timestamp. The left rule and the
+   stronger type lift it above the supporting source grid without introducing a
+   new palette: every value still comes from the semantic tokens. */
+.overview-lead {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 13px;
+  border: 1px solid var(--border-default);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}
+
+.overview-lead[data-source="result"] {
+  border-left-color: var(--accent);
+}
+
+.overview-lead[data-source="harness"] {
+  border-left-color: var(--status-dispatched-fg);
+}
+
+.overview-lead-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.overview-lead-source {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+}
+
+.overview-lead[data-source="result"] .overview-lead-source {
+  color: var(--accent);
+}
+
+.overview-lead[data-source="harness"] .overview-lead-source {
+  color: var(--status-dispatched-fg);
+}
+
+.overview-lead-time {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.overview-lead-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.overview-lead-headline {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.overview-lead-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.overview-lead-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.overview-lead-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.overview-lead-action:hover {
+  color: var(--accent-hover);
+}
+
+.overview-lead-action-secondary {
+  color: var(--text-secondary);
+}
+
+.overview-lead-action-secondary:hover {
+  color: var(--text-primary);
 }
 
 .overview-source-grid {
@@ -2076,4 +2187,11 @@
 .meta-label svg {
   flex: none;
   color: var(--text-muted);
+}
+
+.overview-environment > summary {
+  cursor: pointer;
+  padding: 6px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
 }

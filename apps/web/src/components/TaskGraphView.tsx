@@ -1,9 +1,8 @@
 /**
  * Work Atlas — the spatial canvas.
  *
- * The canvas is organised into three semantic zones (tree groups, standalone
- * active Tasks, and a Completed Dock for terminal history) instead of one grid
- * of every Task. Composition only: the deterministic layout lives in
+ * The canvas places related trees and standalone tasks of every status in
+ * the same world. The deterministic layout lives in
  * `spatialLayout`, the camera in `atlas/useAtlasViewport`, persisted offsets in
  * `atlas/useAtlasOffsets`, and pointer gestures in `atlas/useAtlasPointer`.
  * Everything shown is factual — five Task states and Harness-reported Progress
@@ -13,7 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 
-import type { SnapshotTaskSummary, TaskRecord, WorkerRecord } from "../api/types";
+import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { DEFAULT_ATLAS_STORAGE_KEY } from "./atlas/atlasOffsets";
 import { AtlasCanvas } from "./atlas/AtlasCanvas";
 import { AtlasEmptyBoard } from "./atlas/AtlasChrome";
@@ -24,9 +23,11 @@ import {
   ZOOM_FACTOR,
   centerOnWorldPoint,
   densityFor,
+  standaloneColumnsFor,
   visibleWorldRect,
 } from "./atlas/atlasViewport";
 import { useAtlasFocus } from "./atlas/useAtlasFocus";
+import { revealTaskInView } from "./atlas/atlasViewport";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
 import { useAtlasPointer } from "./atlas/useAtlasPointer";
 import { useAtlasViewport } from "./atlas/useAtlasViewport";
@@ -45,7 +46,7 @@ export interface TaskGraphControls {
   restore: () => void;
   /** Frame one Task and its directly connected nodes in the Inspector-free area. */
   focusRelations: (taskId: string) => void;
-  /** Smoothly center one Task's card (used by ⌘K, slots, and relations). */
+  /** Smoothly center one Task's card (used by slots and relations). */
   flyToTask: (taskId: string) => void;
   /** Toggle the panned-lineage isolation for the selected Task. */
   isolateSelected: () => void;
@@ -76,17 +77,18 @@ export interface TaskGraphViewProps {
   readonly filterActive: boolean;
   readonly workers: readonly WorkerRecord[];
   readonly selectedTaskId: string | null;
-  readonly selectedDetail?: TaskRecord | null;
   readonly inspectorOpen: boolean;
   readonly activeStatusLabel: string | null;
   /** Everything that should re-frame the camera: scope, mode, and narrowing. */
   readonly scopeKey: string;
-  /** A Task the workspace wants the camera to fly to (⌘K, slots, relations). */
+  /** A Task the workspace wants the camera to fly to (slots or relations). */
   readonly flyToTaskId?: string | null;
   /** Called once the requested flight has been consumed. */
   readonly onFlightHandled?: () => void;
   readonly onToggleInspector: () => void;
   readonly onClearFilter: () => void;
+  /** All is the complete Task set; Active is an explicit temporary scope. */
+  readonly onShowAll?: () => void;
   readonly onFit: () => void;
   readonly onArrange: () => void;
   readonly onRestore: () => void;
@@ -108,7 +110,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     filterActive,
     workers,
     selectedTaskId,
-    selectedDetail = null,
     inspectorOpen,
     activeStatusLabel,
     scopeKey,
@@ -116,6 +117,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     onFlightHandled,
     onToggleInspector,
     onClearFilter,
+    onShowAll,
     onFit,
     onArrange,
     onRestore,
@@ -145,6 +147,12 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   );
   const [isolated, setIsolated] = useState(false);
 
+  /* The standalone grid's columns, measured once from the settled stage.
+     `null` until measured, so the first render uses the single-column default
+     and the measurement only ever widens it. It is frozen after that: a window
+     resize must not reshuffle a board the operator is already reading. */
+  const [standaloneColumns, setStandaloneColumns] = useState<number | null>(null);
+
   /* A zero-result filter must be zero everywhere. Supplemental relationship
      context is only useful once there is at least one matching Task. */
   const zeroMatch = filterActive && tasks.length === 0;
@@ -155,6 +163,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     workers,
     offsets,
     collapsedGroups,
+    standaloneColumns ?? 1,
   );
 
   const matchingIds = useMemo(() => new Set(tasks.map((task) => task.id)), [tasks]);
@@ -193,6 +202,28 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     scopeKey,
   });
 
+  /* Read by the selection effect without re-subscribing on every camera tick. */
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const panToView = useCallback(
+    (next: typeof view) => setView(() => next),
+    [setView],
+  );
+
+  /* Measure the settled stage once and freeze the standalone column count. The
+     measurement lands after the stage gets its content height, so the displayed
+     first frame and this recomputed layout are framed by the same camera code.
+     A board the operator is reading is never reshaped by a later resize. */
+  useEffect(() => {
+    if (standaloneColumns !== null) return;
+    if (layoutTasks.length === 0) return;
+    const element = stageRef.current;
+    if (!element) return;
+    const width = element.clientWidth;
+    if (width <= 0) return;
+    setStandaloneColumns(standaloneColumnsFor(layoutTasks.length, width));
+  }, [layoutTasks.length, standaloneColumns]);
+
   const pointer = useAtlasPointer({
     stageRef,
     view,
@@ -211,9 +242,24 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   const zoomIn = useCallback(() => zoomTo((scale) => scale * ZOOM_FACTOR), [zoomTo]);
   const zoomOut = useCallback(() => zoomTo((scale) => scale / ZOOM_FACTOR), [zoomTo]);
 
+  /* A grouped Task is undiscoverable while its frame is collapsed, so graph
+     focus expands the group first and then frames on the next layout pass. */
+  const [pendingRelationFocus, setPendingRelationFocus] = useState<string | null>(null);
+
   const focusRelations = useCallback(
     (taskId: string) => {
-      relationFocusTaskRef.current = taskId;
+      const home = spatial.groups.find((group) =>
+        group.tasks.some((task) => task.id === taskId),
+      );
+      if (home?.collapsed) {
+        setCollapsedGroups((current) => {
+          const next = new Set(current);
+          next.delete(home.rootId);
+          return next;
+        });
+        setPendingRelationFocus(taskId);
+        return;
+      }
       const element = stageRef.current;
       if (!element) return;
       const stageWidth = element.clientWidth;
@@ -249,71 +295,53 @@ export function TaskGraphView(props: TaskGraphViewProps) {
         panY: 40 + (availableHeight - height * scale) / 2 - minY * scale,
       });
     },
-    [edges, inspectorOpen, positions, setView, stageRef],
+    [edges, inspectorOpen, positions, setView, spatial.groups, stageRef],
   );
 
-  const relationFocusTaskRef = useRef<string | null>(null);
-  const focusRelationsRef = useRef(focusRelations);
-  const inspectorWasOpenRef = useRef(false);
-
+  /* Expand first, frame once the collapsed group's cards exist again. */
   useEffect(() => {
-    focusRelationsRef.current = focusRelations;
-  }, [focusRelations]);
-
-  /* Framing is a request, not a mode: any camera gesture or selection change
-     retires it, so a later stage resize cannot pull the view back. */
-  useEffect(() => {
-    const element = stageRef.current;
-    if (!element) return;
-    const retire = (): void => {
-      relationFocusTaskRef.current = null;
-    };
-    element.addEventListener("pointerdown", retire, true);
-    element.addEventListener("wheel", retire, { capture: true, passive: true });
-    return () => {
-      element.removeEventListener("pointerdown", retire, true);
-      element.removeEventListener("wheel", retire, true);
-    };
-  }, [stageRef]);
-
-  useEffect(() => {
-    relationFocusTaskRef.current = null;
-  }, [selectedTaskId]);
-
-  useEffect(() => {
-    if (inspectorOpen && !inspectorWasOpenRef.current && selectedTaskId !== null) {
-      const frame = window.requestAnimationFrame(() =>
-        focusRelationsRef.current(selectedTaskId),
-      );
-      inspectorWasOpenRef.current = inspectorOpen;
-      return () => window.cancelAnimationFrame(frame);
-    }
-    inspectorWasOpenRef.current = inspectorOpen;
-    return;
-  }, [inspectorOpen, selectedTaskId]);
-
-  useEffect(() => {
-    if (!inspectorOpen || relationFocusTaskRef.current === null) return;
-    const taskId = relationFocusTaskRef.current;
-    const frame = window.requestAnimationFrame(() => focusRelationsRef.current(taskId));
+    if (pendingRelationFocus === null) return;
+    const home = spatial.groups.find((group) => group.collapsed === false &&
+      group.tasks.some((task) => task.id === pendingRelationFocus));
+    if (home === undefined) return;
+    setPendingRelationFocus(null);
+    const frame = window.requestAnimationFrame(() => focusRelations(pendingRelationFocus));
     return () => window.cancelAnimationFrame(frame);
-  }, [inspectorOpen, viewport.height, viewport.width]);
+  }, [focusRelations, pendingRelationFocus, spatial.groups]);
 
+  /* Selecting a Task opens the Inspector without moving the camera: the board
+     stays the map it was. "关联节点" / `Shift+F` stay the explicit focus moves.
+     Reveal once per (selection, open) transition — never again just because a
+     drag or a live update recomputed positions. */
+  const lastRevealKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!inspectorOpen) return;
-    let timer = 0;
-    const onResize = (): void => {
-      const taskId = relationFocusTaskRef.current;
-      if (taskId === null) return;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => focusRelationsRef.current(taskId), 80);
-    };
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("resize", onResize);
-    };
-  }, [inspectorOpen]);
+    if (!inspectorOpen || selectedTaskId === null) {
+      lastRevealKeyRef.current = null;
+      return;
+    }
+    const key = `${selectedTaskId}:${inspectorOpen}`;
+    if (lastRevealKeyRef.current === key) return;
+    const element = stageRef.current;
+    const position = positions.get(selectedTaskId);
+    if (!element || position === undefined) return;
+    lastRevealKeyRef.current = key;
+    const viewportWidth = element.clientWidth;
+    const viewportHeight = element.clientHeight;
+    if (viewportWidth <= 0 || viewportHeight <= 0) return;
+    const reserved = viewportWidth >= 1100 ? 482 : 0;
+    const revealed = revealTaskInView(
+      { ...viewRef.current },
+      position,
+      { width: viewportWidth, height: viewportHeight },
+      reserved,
+    );
+    /* Only pan, and only when something actually changes. The hook reads the
+       unchanged zoom and updates the pan; a card already clear of the panel
+       costs nothing. */
+    if (revealed.panX !== viewRef.current.panX) {
+      panToView(revealed);
+    }
+  }, [inspectorOpen, selectedTaskId, positions]);
 
   const flyToTask = useCallback(
     (taskId: string) => {
@@ -455,7 +483,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
         }}
         focus={{
           selectedTaskId,
-          selectedDetail,
           hoveredTaskId,
           subgraph: activeSubgraph,
           onHover: setHoveredTaskId,
@@ -473,6 +500,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
               activeStatusLabel={activeStatusLabel}
               filterActive={filterActive}
               onClearFilter={onClearFilter}
+              onShowAll={onShowAll}
             />
           ) : null
         }

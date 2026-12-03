@@ -4,8 +4,9 @@
  * `cancelled` is terminal but never proves the Harness process stopped, so the
  * cancellation answer (confirmed / failed / uncertain / unsupported) must stay
  * visible on the summary surfaces rather than behind a collapsed reveal. The
- * Task status badges also stay neutral: no green check for `finished` and no
- * red cross for `cancelled`.
+ * Task status markers use the shared icon set: `finished` is a neutral
+ * endpoint mark, never a green success check, and `cancelled` is a diagonal
+ * cross rather than a verdict-shaped check.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -109,9 +110,7 @@ function renderCard(task: SnapshotTaskSummary): HTMLElement {
       dimmed={false}
       density="regular"
       worker={undefined}
-      taskTitles={new Map()}
       taskContext={null}
-      taskDetail={null}
       onHover={() => undefined}
       onSelect={() => undefined}
     />,
@@ -183,26 +182,38 @@ describe("cancellation answer stays visible", () => {
   });
 });
 
-describe("terminal Task markers stay neutral", () => {
-  it("uses the neutral square for finished instead of a success icon", () => {
+describe("terminal Task markers use the neutral icon set", () => {
+  it("renders finished as a neutral endpoint mark instead of a success check", () => {
     const node = renderCard(
       summary({ id: "f1", title: "Ended", status: "finished", cancelState: null }),
     );
-    const indicator = node.querySelector(".atlas-node-indicator");
-    expect(indicator?.querySelector("svg")).toBeNull();
-    expect(indicator?.querySelector('.status-glyph[data-shape="square"]')).not.toBeNull();
+    const badge = node.querySelector(".atlas-node-meta-row .status-badge");
+    const icon = node.querySelector('svg.status-icon[data-status="finished"]');
+
+    expect(badge?.getAttribute("data-variant")).toBe("icon");
+    expect(badge?.getAttribute("data-tone")).toBe("finished");
+    expect(badge?.getAttribute("aria-label")).toBe("已结束");
+    expect(badge?.textContent).toBe("");
+    expect(icon).not.toBeNull();
+    expect(icon?.querySelector("rect")).not.toBeNull();
   });
 
-  it("uses the neutral cross for cancelled instead of a failure icon", () => {
+  it("renders cancelled as a diagonal cross without a verdict-shaped check", () => {
     const node = renderCard(
       summary({ id: "c1", title: "Cancelled", status: "cancelled", cancelState: "confirmed" }),
     );
-    const indicator = node.querySelector(".atlas-node-indicator");
-    expect(indicator?.querySelector("svg")).toBeNull();
-    expect(indicator?.querySelector('.status-glyph[data-shape="cross"]')).not.toBeNull();
+    const badge = node.querySelector(".atlas-node-meta-row .status-badge");
+
+    expect(badge?.getAttribute("data-variant")).toBe("icon");
+    expect(badge?.getAttribute("data-tone")).toBe("cancelled");
+    expect(badge?.getAttribute("aria-label")).toBe("已取消");
+    expect(badge?.textContent).toBe("");
+    expect(
+      node.querySelector('svg.status-icon[data-status="cancelled"]'),
+    ).not.toBeNull();
   });
 
-  it("keeps the Completed Dock markers neutral for both terminal states", () => {
+  it("keeps the Completed Dock markers icon-only for both terminal states", () => {
     const { container } = render(
       <CompletedDock
         archived={[
@@ -215,12 +226,21 @@ describe("terminal Task markers stay neutral", () => {
     );
     fireEvent.click(container.querySelector(".completed-dock-pill") as HTMLElement);
     const statuses = Array.from(
-      container.querySelectorAll(".completed-dock-status"),
+      container.querySelectorAll(".completed-dock-status .status-badge"),
     ) as HTMLElement[];
-    expect(statuses).toHaveLength(2);
+
+    expect(statuses.map((status) => status.getAttribute("aria-label"))).toEqual([
+      "已结束",
+      "已取消",
+    ]);
+    expect(statuses.map((status) => status.getAttribute("data-tone"))).toEqual([
+      "finished",
+      "cancelled",
+    ]);
     for (const status of statuses) {
-      expect(status.querySelector("svg")).toBeNull();
-      expect(status.querySelector(".status-glyph")).not.toBeNull();
+      expect(status.getAttribute("data-variant")).toBe("icon");
+      expect(status.textContent).toBe("");
+      expect(status.querySelector("svg.status-icon")).not.toBeNull();
     }
   });
 });
