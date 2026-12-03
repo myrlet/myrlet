@@ -100,7 +100,7 @@ async fn a_newer_progress_stamp_is_stored_even_when_the_report_is_unchanged() {
         .post_worker(&path, &credential, &connection, &report(20))
         .await;
     assert_eq!(stale.0, 409, "{}", stale.1);
-    assert_eq!(stale.1["error"], "StaleWrite");
+    assert_eq!(stale.1["error"], "StaleObservation");
 
     // Replaying the newest stamp is an idempotent duplicate.
     let replay = hub
@@ -334,7 +334,7 @@ async fn a_delayed_older_result_cannot_overwrite_a_newer_value() {
         )
         .await;
     assert_eq!(older.0, 409, "{}", older.1);
-    assert_eq!(older.1["error"], "StaleWrite");
+    assert_eq!(older.1["error"], "StaleObservation");
 }
 
 #[tokio::test]

@@ -85,12 +85,12 @@ impl ApiError {
         )
     }
 
-    /// The presented connection or report stamp is no longer current.
+    /// The presented connection token is no longer current.
     pub fn stale_write() -> Self {
         Self::new(
             StatusCode::CONFLICT,
             "StaleWrite",
-            "a superseded connection or an older report stamp was rejected",
+            "a missing or superseded connection token was rejected",
         )
     }
 
@@ -142,7 +142,11 @@ impl From<StoreError> for ApiError {
                 "InvalidTransition",
                 "the task cannot make this transition",
             ),
-            StoreError::StaleWrite => return Self::stale_write(),
+            StoreError::StaleWrite => (
+                StatusCode::CONFLICT,
+                "StaleObservation",
+                "an older report observation stamp was rejected",
+            ),
             StoreError::CapabilityExists => (
                 StatusCode::CONFLICT,
                 "CapabilityExists",
