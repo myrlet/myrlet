@@ -129,18 +129,24 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
     ));
     hub.send_frame(support::wakeup_frame("task_stale"));
 
-    // The claim is rejected stale, which forces a reconnect under the fresh token.
+    // Observe the stale attempt before rotating anything. The stub's current token is already
+    // conn_fresh, so this request must be rejected regardless of scheduling.
+    let stale_claim = hub.next_report().await;
+    assert!(
+        matches!(
+            &stale_claim,
+            Report::Claim { task_id, connection_id, .. }
+                if task_id == "task_stale"
+                    && connection_id.as_deref() == Some("conn_superseded")
+        ),
+        "the first claim uses the superseded token: {stale_claim:?}"
+    );
+
+    // The stale response forces a reconnect under the fresh token.
     reconnect_with_new_token(&mut hub, "conn_fresh").await;
 
     // On the fresh connection the claim and its Progress write both succeed with the token.
-    // The stale attempt is still observed by the stub, so skip it and wait for the retry.
-    let claim = loop {
-        let report = hub.next_report().await;
-        if matches!(&report, Report::Claim { connection_id, .. } if connection_id.as_deref() == Some("conn_fresh"))
-        {
-            break report;
-        }
-    };
+    let claim = hub.next_report().await;
     assert!(
         matches!(&claim, Report::Claim { task_id, .. } if task_id == "task_stale"),
         "the replayed claim carries the fresh token: {claim:?}"
