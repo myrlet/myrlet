@@ -187,7 +187,11 @@ fn one_poll_reads_at_most_the_fixed_chunk_and_resumes_from_the_last_newline() {
     std::fs::write(&events, &body).unwrap();
 
     let mut offset = 0;
-    let first = read_new_lines(&events, &mut offset).unwrap().unwrap();
+    let mut oversized_scan = None;
+    let first = read_new_lines(&events, &mut offset, &mut oversized_scan)
+        .unwrap()
+        .text
+        .unwrap();
     assert!(
         offset <= POLL_READ_LIMIT,
         "one poll is bounded by the chunk"
@@ -196,7 +200,10 @@ fn one_poll_reads_at_most_the_fixed_chunk_and_resumes_from_the_last_newline() {
     assert!(first.ends_with('\n'), "the read stops at a complete line");
 
     let before = offset;
-    let second = read_new_lines(&events, &mut offset).unwrap().unwrap();
+    let second = read_new_lines(&events, &mut offset, &mut oversized_scan)
+        .unwrap()
+        .text
+        .unwrap();
     assert!(
         offset > before,
         "the next poll resumes after the first chunk"
@@ -211,11 +218,53 @@ fn a_read_error_is_returned_instead_of_looking_like_no_new_data() {
     std::fs::create_dir(&events).unwrap();
 
     let mut offset = 0;
-    let error = read_new_lines(&events, &mut offset)
+    let error = read_new_lines(&events, &mut offset, &mut None)
         .expect_err("an unreadable events path is reported, not swallowed");
     assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
     assert_eq!(
         offset, 0,
         "a failed read does not advance the candidate offset"
     );
+}
+
+#[test]
+fn oversized_partial_line_keeps_its_checkpoint_until_the_newline_arrives() {
+    use std::io::Write;
+
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    std::fs::write(&events, "x".repeat(POLL_READ_LIMIT as usize + 1)).unwrap();
+    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    for _ in 0..2 {
+        let batch = tailer.poll(&events);
+        assert!(batch.items.is_empty());
+        assert_eq!(
+            batch.offset, 0,
+            "partial oversized lines are not checkpointed"
+        );
+    }
+
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&events)
+        .unwrap();
+    writeln!(file).unwrap();
+    write!(file, "{}", line("later")).unwrap();
+
+    let omitted = tailer.poll(&events);
+    assert_eq!(omitted.items.len(), 1);
+    assert!(omitted.items[0]
+        .text
+        .as_deref()
+        .unwrap()
+        .contains("exceeds the 4 MiB event read limit"));
+    let checkpoint = tailer.checkpoint();
+    assert_eq!(checkpoint.offset, POLL_READ_LIMIT + 2);
+
+    let mut resumed = ActivityTailer::new(HarnessKind::Claude, checkpoint);
+    resumed.absorb_accepted(&events);
+    let next = resumed.poll(&events);
+    assert_eq!(next.items.len(), 1);
+    assert_eq!(next.items[0].seq, 2);
+    assert_eq!(next.items[0].text.as_deref(), Some("later"));
 }
