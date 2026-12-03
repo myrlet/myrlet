@@ -1,7 +1,7 @@
 //! Non-invasive Harness CLI Adapter for Claude Code, Codex, and Pi: the only thing the
 //! Worker supplies is the Harness' own documented non-interactive invocation in the one
 //! unrestricted launch mode (`harness-integration.md#launch-and-isolation`). No hooks,
-//! plugins, MCP servers, env overrides, Session/Workspace management, or output parsing.
+//! plugins, MCP servers, provider environment overrides, Session/Workspace management, or output parsing.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -133,6 +133,8 @@ impl ExecutorAdapter for HarnessCliAdapter {
             stdout_path: &events,
             stderr_path: &stderr,
             timeout: req.task.execution.timeout_seconds.map(Duration::from_secs),
+            hub_url: req.hub_url.as_deref(),
+            hub_ca_file: req.hub_ca_file.as_deref(),
         };
         self.runner
             .spawn(self.kind.program(), &req.task_id, spec, on_exit)

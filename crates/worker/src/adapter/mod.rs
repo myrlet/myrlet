@@ -42,6 +42,9 @@ pub struct SubmitRequest {
     pub executor_kind: ExecutorKind,
     /// The exact startup prompt; the adapter passes it and Activity `seq 0` is identical.
     pub startup_prompt: String,
+    /// The live Worker connection settings for Myrlet CLI calls in the Harness.
+    pub hub_url: Option<String>,
+    pub hub_ca_file: Option<PathBuf>,
 }
 
 /// The generic Harness Adapter surface: submit one Task, cancel one execution.
@@ -82,6 +85,8 @@ pub struct SpawnSpec<'a> {
     pub stderr_path: &'a Path,
     /// Only ever the Task's `execution.timeoutSeconds`.
     pub timeout: Option<Duration>,
+    pub hub_url: Option<&'a str>,
+    pub hub_ca_file: Option<&'a Path>,
 }
 
 /// Local submission failure observed before any execution handle exists.

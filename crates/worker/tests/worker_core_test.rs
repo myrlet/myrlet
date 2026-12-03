@@ -44,6 +44,8 @@ fn submit_request_with(task_dir: &Path, task_id: &str) -> SubmitRequest {
         task_dir: task_dir.to_path_buf(),
         executor_kind: ExecutorKind::Process,
         startup_prompt: String::new(),
+        hub_url: None,
+        hub_ca_file: None,
     }
 }
 

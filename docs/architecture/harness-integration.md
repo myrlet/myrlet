@@ -13,6 +13,8 @@ Adapters are thin, non-invasive bridges over existing Harness interfaces (prefer
 
 ## Startup Prompt
 
+The Worker passes its live Hub URL and optional absolute CA bundle path to each launched Harness through `MYRLET_HUB_URL` and `MYRLET_HUB_CA_FILE` for Myrlet CLI calls. It does not change provider trust settings or inject credentials. See [configuration](configuration.md#environment-variables).
+
 Every adapter passes the same reporting instructions along with the Task ID, original prompt, absolute Task directory, optional Result path, and concrete `myrlet done <task-id>` command. The Worker expands `<progress-path>` to the absolute `$MYRLET_HOME/worker/tasks/<task-id>/progress.json` and substitutes the registered Task ID in the command.
 
 All adapters share one startup-prompt builder. Its sections are composed in this fixed order:

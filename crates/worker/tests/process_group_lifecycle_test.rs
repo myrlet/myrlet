@@ -33,6 +33,8 @@ fn spec<'a>(
         stdout_path: events,
         stderr_path: stderr,
         timeout: None,
+        hub_url: None,
+        hub_ca_file: None,
     }
 }
 

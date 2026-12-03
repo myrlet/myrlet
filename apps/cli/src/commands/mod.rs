@@ -23,6 +23,7 @@ use local::run_local;
 /// Environment access shared by every command.
 pub struct Env<'a> {
     pub hub_url: &'a str,
+    pub hub_ca_file: Option<&'a str>,
     pub admin_token: Option<&'a str>,
     pub home: Option<&'a str>,
 }
@@ -71,7 +72,8 @@ fn authorize(env: &Env<'_>, requires_admin: bool, label: &str) -> Result<Client,
     } else {
         worker_credential(env)?
     };
-    Client::new(env.hub_url, bearer).map_err(|error| CliError::Runtime(error.to_string()))
+    Client::new_with_ca(env.hub_url, bearer, env.hub_ca_file.map(std::path::Path::new))
+        .map_err(|error| CliError::Runtime(error.to_string()))
 }
 
 /// Read the Worker's own Hub-issued credential from `MYRLET_HOME`, failing closed.
