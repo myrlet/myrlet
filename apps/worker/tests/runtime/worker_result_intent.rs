@@ -367,3 +367,36 @@ async fn result_sync_names_an_exhausted_observation_stamp() {
 
     support::stop_worker(worker, shutdown).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settled_task_retries_an_incomplete_result_on_the_fallback_poll() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let task_id = "task_settled_result";
+    seed_task(&home, task_id, None, None, None);
+    TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .update(&TaskId::new(task_id), |record| {
+            record.mark_finish_acked();
+            record.group_observed_gone = true;
+        })
+        .expect("settled record");
+    let result_path = task_dir(&home, task_id).join("result.md");
+    std::fs::create_dir(&result_path).expect("temporarily unreadable Result");
+
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    // Allow initial reconnect reconciliation to see the unreadable file. There is no
+    // durable intent to retry yet, so the periodic fallback must revisit the settled Task.
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    std::fs::remove_dir(&result_path).expect("remove unreadable Result");
+    write_result_file(&home, task_id, "recovered");
+
+    let report = tokio::time::timeout(Duration::from_secs(10), next_result(&mut hub))
+        .await
+        .expect("fallback Result report");
+    assert!(matches!(
+        report,
+        Report::Result { text: Some(text), .. } if text == "recovered"
+    ));
+    support::stop_worker(worker, shutdown).await;
+}

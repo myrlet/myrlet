@@ -108,7 +108,8 @@ impl RuntimeCore {
                     if self.session.connection_id().is_none() {
                         continue;
                     }
-                    for task_id in self.store.unsettled_task_ids() {
+                    // Finish ACK settles delivery, not future local file observations.
+                    for task_id in self.store.task_ids() {
                         self.reconcile_reports(&task_id).await;
                     }
                 }
@@ -118,7 +119,7 @@ impl RuntimeCore {
                     }
                     // One read per Task per tick inside reconciliation: a durable intent
                     // replays, a changed file sends, and an unchanged one writes nothing.
-                    for task_id in self.store.unsettled_task_ids() {
+                    for task_id in self.store.task_ids() {
                         let outcome = self.reconcile_progress(&task_id).await;
                         outcome.log(&task_id);
                     }
