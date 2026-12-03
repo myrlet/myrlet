@@ -53,7 +53,7 @@ The Hub holds `hub/hub.lock` for its process lifetime; a second Hub on the same 
 ```bash
 export MYRLET_HUB_URL='https://hub.example.invalid'
 code="$(myrlet --json workers enroll | jq -er '.enrollmentCode')"
-worker pair --hub-url "$MYRLET_HUB_URL" --code "$code"
+printf '%s\n' "$code" | worker pair --hub-url "$MYRLET_HUB_URL"
 ```
 
 Configure `/var/lib/myrlet/worker/worker.yaml` (YAML only; the shape is owned by [Configuration — worker.yaml](../architecture/configuration.md#workeryaml)), validate with `check-config`, and run:

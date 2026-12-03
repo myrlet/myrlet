@@ -70,34 +70,30 @@ fn cancellation(task_id: &TaskId) -> TaskCancelledPayload {
 }
 
 /// Pair a Worker and promote it to `owner`, the tier Task coordination requires.
-async fn owner_worker(store: &HubStore) -> myrlet_protocol::WorkerId {
+async fn owner_worker(store: &HubStore) -> (myrlet_protocol::WorkerId, String) {
     set_policy(store, false).await;
-    let (worker_id, _credential) = pair(store).await;
+    let (worker_id, credential) = pair(store).await;
     store
         .update_worker_attributes(worker_id.clone(), tier(PermissionTier::Owner), T0)
         .await
         .unwrap();
-    worker_id
+    (worker_id, credential)
 }
 
 #[tokio::test]
 async fn a_revoked_owner_can_no_longer_create_tasks() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
-    let worker_id = owner_worker(&store).await;
+    let (worker_id, credential) = owner_worker(&store).await;
+    let caller = myrlet_store::access::CoordinationCredential::new(worker_id.clone(), &credential);
 
     // Baseline: an owner-tier Worker creates root and child Tasks before revocation.
     let (root, _, _) = store
-        .create_task(
-            "root".into(),
-            definition("shell"),
-            Some(worker_id.clone()),
-            T0,
-        )
+        .create_task("root".into(), definition("shell"), Some(caller.clone()), T0)
         .await
         .unwrap();
     store
-        .create_task("child".into(), child(&root.id), Some(worker_id.clone()), T0)
+        .create_task("child".into(), child(&root.id), Some(caller.clone()), T0)
         .await
         .unwrap();
 
@@ -106,12 +102,7 @@ async fn a_revoked_owner_can_no_longer_create_tasks() {
     // Both a child write and a new root are refused inside the write transaction, even
     // though the request authenticated before the revoke committed.
     let denied_child = store
-        .create_task(
-            "child-2".into(),
-            child(&root.id),
-            Some(worker_id.clone()),
-            T0,
-        )
+        .create_task("child-2".into(), child(&root.id), Some(caller.clone()), T0)
         .await;
     assert!(
         matches!(denied_child, Err(StoreError::Unauthorized)),
@@ -121,7 +112,7 @@ async fn a_revoked_owner_can_no_longer_create_tasks() {
         .create_task(
             "root-2".into(),
             definition("shell"),
-            Some(worker_id.clone()),
+            Some(caller.clone()),
             T0,
         )
         .await;
@@ -135,14 +126,10 @@ async fn a_revoked_owner_can_no_longer_create_tasks() {
 async fn a_demoted_owner_can_no_longer_coordinate_tasks() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
-    let worker_id = owner_worker(&store).await;
+    let (worker_id, credential) = owner_worker(&store).await;
+    let caller = myrlet_store::access::CoordinationCredential::new(worker_id.clone(), &credential);
     let (root, _, _) = store
-        .create_task(
-            "root".into(),
-            definition("shell"),
-            Some(worker_id.clone()),
-            T0,
-        )
+        .create_task("root".into(), definition("shell"), Some(caller.clone()), T0)
         .await
         .unwrap();
 
@@ -153,7 +140,7 @@ async fn a_demoted_owner_can_no_longer_coordinate_tasks() {
         .unwrap();
 
     let denied = store
-        .create_task("child".into(), child(&root.id), Some(worker_id.clone()), T0)
+        .create_task("child".into(), child(&root.id), Some(caller.clone()), T0)
         .await;
     assert!(
         matches!(denied, Err(StoreError::OwnerTierRequired)),
@@ -231,4 +218,37 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
     let stored = store.get_task(task.id).await.unwrap();
     assert_eq!(stored.status, myrlet_protocol::TaskStatus::Dispatched);
     assert_eq!(stored.cancel_state, None);
+}
+
+#[tokio::test]
+async fn queued_coordination_with_rotated_credential_cannot_write_or_replay() {
+    let store = HubStore::open_in_memory().unwrap();
+    list_capability(&store, "shell").await;
+    let (worker_id, credential) = owner_worker(&store).await;
+    let old = myrlet_store::access::CoordinationCredential::new(worker_id.clone(), &credential);
+    let task = store
+        .create_task("before".into(), definition("shell"), Some(old.clone()), T0)
+        .await
+        .unwrap()
+        .0;
+    let (rotated, _) = store
+        .rotate_worker_credential("hub_1".into(), worker_id.clone(), T0 + 1)
+        .await
+        .unwrap();
+    let seq = store.latest_seq().await.unwrap();
+    for key in ["before", "after"] {
+        let denied = store
+            .create_task(key.into(), definition("shell"), Some(old.clone()), T0)
+            .await;
+        assert!(matches!(denied, Err(StoreError::Unauthorized)));
+    }
+    assert_eq!(store.latest_seq().await.unwrap(), seq);
+    let current = myrlet_store::access::CoordinationCredential::new(worker_id, &rotated.credential);
+    let replay = store
+        .create_task("before".into(), definition("shell"), Some(current), T0)
+        .await
+        .unwrap();
+    assert!(replay.2);
+    assert_eq!(replay.0.id, task.id);
+    assert_eq!(store.latest_seq().await.unwrap(), seq);
 }

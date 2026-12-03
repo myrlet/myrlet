@@ -13,7 +13,7 @@ pub enum StoreError {
     InvalidTransition,
     #[error("the task already has a committed claim")]
     AlreadyClaimed,
-    #[error("a superseded connection or an older report stamp was rejected")]
+    #[error("an older report observation stamp was rejected")]
     StaleWrite,
     #[error("the worker lacks owner-tier coordination authority")]
     OwnerTierRequired,

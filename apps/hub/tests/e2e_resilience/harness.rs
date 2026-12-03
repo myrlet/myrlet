@@ -1,6 +1,7 @@
 //! Shared cross-process harness: real binaries, spawned daemons, a loopback Hub, and a
 //! `myrlet` CLI bound to one disposable home.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -353,11 +354,21 @@ pub(crate) fn register_capability(cli: &Cli<'_>, name: &str) {
 /// Enroll a fresh Worker and pair the real binary with its one-shot code.
 pub(crate) fn enroll_and_pair(cli: &Cli<'_>, worker: &Path, home: &Path, hub_url: &str) {
     let enrolled = cli.run(&["--json", "workers", "enroll"]);
-    let code = enrolled["enrollmentCode"].as_str();
-    run_worker(
-        worker,
-        home,
-        &["pair", "--hub-url", hub_url, "--code", code.expect("code")],
+    let code = enrolled["enrollmentCode"].as_str().expect("code");
+    let mut child = Command::new(worker)
+        .args(["pair", "--hub-url", hub_url])
+        .env("MYRLET_HOME", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run worker pair");
+    writeln!(child.stdin.take().expect("pair stdin"), "{code}").expect("write pairing code");
+    let output = child.wait_with_output().expect("wait for worker pair");
+    assert!(
+        output.status.success(),
+        "worker pair failed: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

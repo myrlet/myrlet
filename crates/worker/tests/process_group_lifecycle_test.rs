@@ -33,6 +33,8 @@ fn spec<'a>(
         stdout_path: events,
         stderr_path: stderr,
         timeout: None,
+        hub_url: None,
+        hub_ca_file: None,
     }
 }
 
@@ -90,10 +92,14 @@ async fn a_surviving_same_group_child_keeps_handling_open_after_the_leader_exits
     assert_eq!(ended.execution_ref, execution_ref);
 }
 
-/// Harness children start with an owner-only umask, so files they create are private by
-/// default instead of inheriting the Worker operator's umask.
+/// Harness children inherit the same umask as ordinary children of the Worker.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_spawned_child_gets_an_owner_only_umask() {
+async fn a_spawned_child_inherits_the_operator_umask() {
+    let ordinary = std::process::Command::new("/bin/sh")
+        .args(["-c", "umask"])
+        .output()
+        .expect("read inherited umask");
+    assert!(ordinary.status.success());
     let directory = tempfile::tempdir().expect("temp dir");
     let events = directory.path().join("events.jsonl");
     let stderr = directory.path().join("stderr.log");
@@ -120,8 +126,8 @@ async fn a_spawned_child_gets_an_owner_only_umask() {
         .expect("end of handling is reported")
         .expect("end-of-handling channel stays open");
     let printed = std::fs::read_to_string(&events).expect("read captured stdout");
-    let mask = u32::from_str_radix(printed.trim(), 8).expect("octal umask");
-    assert_eq!(mask & 0o077, 0o077, "child umask is owner-only");
+    let expected = String::from_utf8(ordinary.stdout).expect("ordinary umask");
+    assert_eq!(printed.trim(), expected.trim(), "child umask is inherited");
 }
 
 /// The ordinary path is unchanged: with no descendant, the leader exit is the group ending.

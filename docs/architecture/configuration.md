@@ -46,7 +46,8 @@ Hub and Worker configuration lives only in YAML; environment variables never ove
 | --- | --- | --- |
 | `MYRLET_HOME` | Hub, Worker, CLI | Absolute data root on a local filesystem, outside any Git checkout. |
 | `MYRLET_ADMIN_TOKEN` | Hub, CLI | Admin principal bearer token. |
-| `MYRLET_HUB_URL` | CLI | Hub base URL; the CLI has no YAML (default `http://127.0.0.1:4140`). |
+| `MYRLET_HUB_URL` | CLI | Hub base URL; the CLI has no YAML (default `http://127.0.0.1:4140`). Set from the Worker's live `hub` for launched Harnesses. |
+| `MYRLET_HUB_CA_FILE` | CLI | Optional additional PEM trust roots; set from the Worker's live `hubCaFile` for launched Harnesses, unset when none is configured. TLS verification remains enabled. |
 
 ## Fixed Constants
 
@@ -62,6 +63,13 @@ These bounds are fixed and are not configurable.
 | Startup prompt argv | 112 KiB UTF-8 | Maximum assembled prompt passed as one Harness argument; leaves headroom below Linux `MAX_ARG_STRLEN`. |
 | Capability name | `[a-z0-9][a-z0-9-]*`, ≤ 32 chars | Capability name format. |
 | Capabilities per Worker | 16 | Maximum capabilities a Worker may report. |
+| Task title | 256 chars | Maximum title length. |
+| Task prompt | 64 KiB UTF-8 | Maximum Task prompt size. |
+| Task tags | 64 tags, 64 chars each | Maximum tags and tag length. |
+| Task dependencies | 64 | Maximum sibling dependencies. |
+| Task external references | 32 | Maximum external references. |
+| Task required capabilities | 32 | Maximum required capabilities. |
+| Worker roles | 16 roles, 64 chars each | Maximum roles and role length. |
 | Bundle size | 100 Tasks | Maximum Tasks in one atomic import. |
 | Related-summary page | 200 summaries | One-hop related-Task page, ordered by `(createdAtMs, id)`. |
 | WSS frame size | 512 KiB | Maximum size of one WSS frame. |

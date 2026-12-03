@@ -49,6 +49,10 @@ async fn task_tree_supports_the_documented_query_parameters() {
         .get_admin(&format!("/v1/tasks/{root_id}/tree?direction=sideways"))
         .await;
     assert_eq!(bad.0, 400, "{}", bad.1);
+    let bad = hub
+        .get_admin(&format!("/v1/tasks/{root_id}/tree?maxDept=1"))
+        .await;
+    assert_eq!(bad.0, 400, "{}", bad.1);
 }
 
 #[tokio::test]
@@ -151,6 +155,14 @@ async fn task_list_filters_paginates_and_validates_input() {
     // An unknown status and a malformed cursor are bad requests, not empty pages.
     assert_eq!(hub.get_admin("/v1/tasks?status=bogus").await.0, 400);
     assert_eq!(hub.get_admin("/v1/tasks?cursor=nope").await.0, 400);
+    assert_eq!(hub.get_admin("/v1/tasks?statu=queued").await.0, 400);
+    let future = hub.store().latest_seq().await.unwrap() + 1;
+    assert_eq!(
+        hub.get_admin(&format!("/v1/events?cursor={future}"))
+            .await
+            .0,
+        400
+    );
 }
 
 /// Percent-encode a cursor for use in a query string.

@@ -168,6 +168,10 @@ async fn event_backfill_and_cursor_expiry() {
     let latest = store.latest_seq().await.unwrap();
     // Each ready Task emits `task.created` plus `task.queued`.
     assert_eq!(latest, 8);
+    assert!(matches!(
+        store.list_events_after(latest + 1, 100, 10_000).await,
+        Err(StoreError::InvalidInput(_))
+    ));
     let backfill = store.list_events_after(0, 100, 10_000).await.unwrap();
     assert!(backfill.len() >= 4);
     assert!(store

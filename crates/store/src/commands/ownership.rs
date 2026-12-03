@@ -4,6 +4,7 @@ use rusqlite::{params, Connection};
 
 use myrlet_protocol::{TaskId, TaskOwnerChangedPayload, TaskRecord, WorkerId};
 
+use crate::access::{authenticated_coordinator, CoordinationCredential};
 use crate::error::StoreError;
 use crate::events::insert_event;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
@@ -19,11 +20,12 @@ pub fn take_ownership(
     conn: &mut Connection,
     idempotency_key: &str,
     task_id: &TaskId,
-    caller: Option<&WorkerId>,
+    credential: Option<&CoordinationCredential>,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
     let digest = digest_request(&serde_json::json!({ "taskId": task_id.as_str() }))?;
     let tx = conn.transaction()?;
+    let caller = authenticated_coordinator(&tx, credential)?;
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_TAKEOVER, caller, idempotency_key),

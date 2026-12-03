@@ -889,10 +889,13 @@ dependencies = [
  "myrlet-client",
  "myrlet-protocol",
  "myrlet-worker",
+ "rustls",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "uuid",
 ]
 

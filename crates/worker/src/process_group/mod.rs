@@ -60,29 +60,24 @@ impl Termination {
     }
 }
 
-/// Start each child in a fresh process group with an owner-only default umask, so files the
-/// Harness creates are private by default instead of inheriting the operator's umask.
+/// Start each child in a fresh process group without changing the operator's umask.
 pub fn configure_process_group(command: &mut Command) {
     // SAFETY: `pre_exec` runs this closure in the forked child between `fork` and
-    // `exec`. The closure only calls the async-signal-safe `setpgid` and `umask`
-    // syscalls, allocates nothing, and touches no shared state, so it cannot deadlock or
-    // corrupt the child. The umask change is per-child, never process-global.
+    // `exec`. The closure only calls the async-signal-safe `setpgid` syscall,
+    // allocates nothing, and touches no shared state, so it cannot deadlock or
+    // corrupt the child.
     unsafe {
         command.pre_exec(isolate_child);
     }
 }
 
-/// `setpgid(0, 0)` then `umask(0o077)` in the forked child: lead a new process group and
-/// give Harness-authored files owner-only defaults.
+/// `setpgid(0, 0)` in the forked child: lead a new process group.
 #[cfg(unix)]
 fn isolate_child() -> std::io::Result<()> {
     // SAFETY: `setpgid` takes two integers and has no memory-safety preconditions.
     if unsafe { libc::setpgid(0, 0) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    // SAFETY: `umask` takes one integer and has no memory-safety preconditions. It affects
-    // only this forked child, which is about to `exec` the Harness.
-    unsafe { libc::umask(0o077) };
     Ok(())
 }
 

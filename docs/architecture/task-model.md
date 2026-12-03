@@ -83,7 +83,7 @@ Task mutations (submit, edit, cancel, coordination-only finish) accept an `Idemp
 
 ## Task Bundle Import
 
-- **Task Bundle Import**: A single atomic endpoint `POST /v1/task-bundles/import` submits up to 100 Tasks in one SQLite transaction, resolving bundle-local `clientRef` parent and sibling dependency references. Each Task is authorized with the same readiness rules: those whose prerequisites are all `finished` after the transaction become `queued` (and appear in `eligibleTaskIds`); the rest stay `held`. It never picks a Worker and never claims a Task. Every `workspaceId` must reference an existing [Workspace](workspaces.md).
+- **Task Bundle Import**: A single atomic endpoint `POST /v1/task-bundles/import` submits up to 100 Tasks in one SQLite transaction, resolving bundle-local `clientRef` parent and sibling dependency references. The `task_` prefix is reserved for Hub-generated Task IDs; a bundle-local `clientRef` beginning with that prefix is rejected before persistence. Each Task is authorized with the same readiness rules: those whose prerequisites are all `finished` after the transaction become `queued` (and appear in `eligibleTaskIds`); the rest stay `held`. It never picks a Worker and never claims a Task. Every `workspaceId` must reference an existing [Workspace](workspaces.md).
 
 ## Business Retry
 

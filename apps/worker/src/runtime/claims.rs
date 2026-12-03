@@ -227,12 +227,18 @@ impl RuntimeCore {
         // cancellation path even when the configuration changes.
         let entry = self.registry.entry(&task.id);
         entry.pin_adapter(Arc::clone(&adapter));
+        let (hub_url, hub_ca_file) = {
+            let state = self.state();
+            (state.config.hub.clone(), state.config.hub_ca_file.clone())
+        };
         let request = SubmitRequest {
             task_id: task.id.clone(),
             task: task.task,
             task_dir: task_dir.clone(),
             executor_kind: kind,
             startup_prompt: String::new(),
+            hub_url: Some(hub_url),
+            hub_ca_file,
         };
         // Build the prompt once, so Activity `seq 0` is byte-identical to what the Harness
         // receives.

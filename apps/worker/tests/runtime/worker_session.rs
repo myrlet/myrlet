@@ -23,7 +23,7 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     let progress = task_dir.join("progress.json");
     let result = task_dir.join("result.md");
     let script = format!(
-        "mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"step one\",\"status\":\"running\"}}]}}' > {}; \
+        "umask 077; mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"step one\",\"status\":\"running\"}}]}}' > {}; \
          printf '{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"working\"}}]}},\"parent_tool_use_id\":null}}\\n' >> {}; \
          printf '# Result\\n\\nFindings.' > {}; sleep 1.5",
         task_dir.display(),
@@ -427,9 +427,9 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     support::stop_worker(worker, shutdown).await;
 }
 
-/// A `hub.welcome` naming a different Hub must make the Worker disconnect.
+/// A `hub.welcome` naming a different Hub is fatal, not a reconnectable loss.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_welcome_from_the_wrong_hub_disconnects() {
+async fn a_welcome_from_the_wrong_hub_stops_the_worker() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
@@ -437,17 +437,20 @@ async fn a_welcome_from_the_wrong_hub_disconnects() {
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, shutdown_rx) = watch::channel(false);
+    let (_shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     hub.send_frame(support::wrong_hub_welcome());
-    // The Worker closes the session and reconnects rather than trusting the wrong Hub.
-    hub.expect_authorized().await;
-    while hub.next_frame().await["kind"] != "worker.hello" {}
-
-    support::stop_worker(worker, shutdown).await;
+    let result = tokio::time::timeout(Duration::from_secs(5), worker)
+        .await
+        .expect("identity mismatch must stop the Worker")
+        .expect("worker task");
+    assert!(matches!(
+        result,
+        Err(myrlet_worker_daemon::RuntimeError::HubMismatch { .. })
+    ));
 }
 
 /// A committed claim is not forgotten when local admission fails. The existing pending claim

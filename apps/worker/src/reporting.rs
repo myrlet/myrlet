@@ -224,7 +224,11 @@ impl HubReporter {
 
     fn classify(&self, id: &str, status: u16, body: &[u8]) -> ReportError {
         match status {
-            409 => ReportError::StaleWrite(id.to_owned()),
+            409 if serde_json::from_slice::<ErrorResponse>(body)
+                .is_ok_and(|error| error.error == "StaleWrite") =>
+            {
+                ReportError::StaleWrite(id.to_owned())
+            }
             401 | 403 => ReportError::Unauthorized,
             _ => ReportError::Response {
                 status,
@@ -288,7 +292,7 @@ impl ReportError {
 
 #[cfg(test)]
 mod tests {
-    use super::ReportError;
+    use super::{HubReporter, ReportError};
 
     #[test]
     fn local_preconditions_are_named_without_claiming_a_save_failure() {
@@ -327,6 +331,29 @@ mod tests {
                     "only an actual save failure may claim one: {message}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn only_a_superseded_connection_requests_reconnection() {
+        let reporter = HubReporter::new("http://localhost", "token", reqwest::Client::new());
+        assert!(matches!(
+            reporter.classify(
+                "task_1",
+                409,
+                br#"{"error":"StaleWrite","message":"superseded"}"#,
+            ),
+            ReportError::StaleWrite(_)
+        ));
+        for body in [
+            br#"{"error":"StaleObservation","message":"older stamp"}"#.as_slice(),
+            br#"{"error":"InvalidTransition","message":"conflict"}"#.as_slice(),
+            b"invalid response".as_slice(),
+        ] {
+            assert!(matches!(
+                reporter.classify("task_1", 409, body),
+                ReportError::Response { status: 409, .. }
+            ));
         }
     }
 

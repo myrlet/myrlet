@@ -8,5 +8,6 @@ mod support;
 mod tasks;
 mod tasks_read;
 mod tasks_update;
+mod tls;
 mod usage;
 mod workers;

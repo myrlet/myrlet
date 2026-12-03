@@ -27,6 +27,7 @@ const MIXED_STEPS: &str = r#"[{"index":1,"title":"Build","status":"done","detail
 /// The controlled simulated Harness: reads the real startup prompt, publishes one complete
 /// report per stage, runs the documented `myrlet progress sync`, then waits for the test.
 const HARNESS: &str = r#"#!/bin/sh
+umask 077
 dir="SIGNAL_DIR"
 task=""
 progress=""

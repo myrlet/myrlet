@@ -1,6 +1,7 @@
 //! Recheck Worker revocation, coordination tier, and Task claimant inside Store writes.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
+use subtle::ConstantTimeEq;
 
 use myrlet_protocol::WorkerId;
 
@@ -56,4 +57,46 @@ pub fn require_claimant(
         return Err(StoreError::Unauthorized);
     }
     Ok(())
+}
+
+/// Proof of the credential actually presented by one authenticated coordination caller.
+/// The digest is private and is never written to logs or returned on the wire.
+#[derive(Clone)]
+pub struct CoordinationCredential {
+    worker_id: WorkerId,
+    digest: String,
+}
+
+impl CoordinationCredential {
+    pub fn new(worker_id: WorkerId, bearer: &str) -> Self {
+        Self {
+            worker_id,
+            digest: myrlet_protocol::sha256_hex(bearer.as_bytes()),
+        }
+    }
+}
+
+/// Recheck the original bearer and current authority inside the command transaction,
+/// before even looking up an idempotent reply. Admin has no Worker credential.
+pub(crate) fn authenticated_coordinator<'a>(
+    conn: &Connection,
+    credential: Option<&'a CoordinationCredential>,
+) -> Result<Option<&'a WorkerId>, StoreError> {
+    let Some(credential) = credential else {
+        return Ok(None);
+    };
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT token_sha256 FROM workers WHERE worker_id = ?1 AND revoked = 0",
+            [credential.worker_id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if !stored
+        .is_some_and(|digest| bool::from(digest.as_bytes().ct_eq(credential.digest.as_bytes())))
+    {
+        return Err(StoreError::Unauthorized);
+    }
+    require_coordinator(conn, Some(&credential.worker_id))?;
+    Ok(Some(&credential.worker_id))
 }

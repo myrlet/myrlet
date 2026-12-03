@@ -52,6 +52,8 @@ impl ExecutorAdapter for ProcessAdapter {
             stdout_path: &events,
             stderr_path: &stderr,
             timeout: req.task.execution.timeout_seconds.map(Duration::from_secs),
+            hub_url: req.hub_url.as_deref(),
+            hub_ca_file: req.hub_ca_file.as_deref(),
         };
         self.runner.spawn("process", &req.task_id, spec, on_exit)
     }

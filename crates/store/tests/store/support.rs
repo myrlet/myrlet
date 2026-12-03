@@ -14,6 +14,7 @@ pub(crate) use myrlet_protocol::{
     TaskCancelledPayload, TaskDefinition, TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus,
     TaskTreeDirection, Usage, WorkerId, WorkerInventory,
 };
+pub(crate) use myrlet_store::access::CoordinationCredential;
 pub(crate) use myrlet_store::{HubStore, StoreError};
 
 /// A no-filter list query bounded to `limit` summaries.
@@ -87,11 +88,14 @@ pub(crate) fn inventory(capabilities: &[&str], slots: u16) -> WorkerInventory {
 }
 
 /// Pair a Worker, report an inventory, and approve it so ordinary claim tests can proceed.
-pub(crate) async fn enrolled(store: &HubStore) -> WorkerId {
+pub(crate) async fn enrolled(store: &HubStore) -> (WorkerId, String) {
     enrolled_capabilities(store, &["shell"]).await
 }
 
-pub(crate) async fn enrolled_capabilities(store: &HubStore, capabilities: &[&str]) -> WorkerId {
+pub(crate) async fn enrolled_capabilities(
+    store: &HubStore,
+    capabilities: &[&str],
+) -> (WorkerId, String) {
     for name in capabilities {
         let request: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
             serde_json::json!({ "name": name, "description": "test capability" }),
@@ -102,13 +106,13 @@ pub(crate) async fn enrolled_capabilities(store: &HubStore, capabilities: &[&str
             Err(error) => panic!("register capability {name}: {error}"),
         }
     }
-    pair(store).await;
+    let paired = pair(store).await;
     store
         .record_inventory(worker(), inventory(capabilities, 1), T0)
         .await
         .unwrap();
     store.approve_worker(worker(), T0).await.unwrap();
-    worker()
+    paired
 }
 
 pub(crate) async fn pair(store: &HubStore) -> (WorkerId, String) {
@@ -130,17 +134,17 @@ pub(crate) fn pair_request_for(enrollment_code: String, worker_id: &str) -> Pair
 }
 
 /// Pair a second Worker so a test can exercise two distinct coordination callers.
-pub(crate) async fn enrolled_other(store: &HubStore) -> WorkerId {
+pub(crate) async fn enrolled_other(store: &HubStore) -> (WorkerId, String) {
     let issued = store
         .create_enrollment_code(Some(600), None, T0)
         .await
         .unwrap();
     let request = pair_request_for(issued.enrollment_code, OTHER);
-    store
+    let (paired, _) = store
         .redeem_pairing_code("hub_1".into(), request, T0)
         .await
         .unwrap();
-    other()
+    (paired.worker_id, paired.credential)
 }
 
 /// Promote a Worker to the `owner` tier Task coordination requires.
@@ -166,7 +170,7 @@ pub(crate) async fn submit_as(
     store: &HubStore,
     key: &str,
     definition: TaskDefinition,
-    owner: Option<WorkerId>,
+    owner: Option<CoordinationCredential>,
 ) -> TaskRecord {
     let (record, _, _) = store
         .create_task(key.into(), definition, owner, T0)

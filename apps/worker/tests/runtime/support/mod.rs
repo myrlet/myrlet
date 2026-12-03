@@ -603,7 +603,9 @@ async fn launch(options: Options) -> StubHub {
 
 fn initial_connection(options: &Options) -> String {
     if options.stale_first_connection {
-        "conn_superseded".to_owned()
+        // The first welcome intentionally advertises conn_superseded; the Hub must already
+        // accept only conn_fresh so the stale-write scenario cannot depend on a race.
+        "conn_fresh".to_owned()
     } else {
         CONNECTION_ID.to_owned()
     }

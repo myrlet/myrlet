@@ -440,12 +440,15 @@ async fn global_reads_are_unchanged_by_the_worker_boundary() {
 #[tokio::test]
 async fn an_owner_submitted_task_is_owned_by_it_and_authorizes_its_worker() {
     let store = HubStore::open_in_memory().unwrap();
-    let (worker_id, _credential) = owner(&store).await;
+    let (worker_id, credential) = owner(&store).await;
     let (record, _, _) = store
         .create_task(
             "owned".into(),
             definition("Owned", None, &[]),
-            Some(worker_id.clone()),
+            Some(myrlet_store::access::CoordinationCredential::new(
+                worker_id.clone(),
+                &credential,
+            )),
             T0,
         )
         .await

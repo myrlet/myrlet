@@ -13,6 +13,8 @@ Adapters are thin, non-invasive bridges over existing Harness interfaces (prefer
 
 ## Startup Prompt
 
+The Worker passes its live Hub URL and optional absolute CA bundle path to each launched Harness through `MYRLET_HUB_URL` and `MYRLET_HUB_CA_FILE` for Myrlet CLI calls. It does not change provider trust settings or inject credentials. See [configuration](configuration.md#environment-variables).
+
 Every adapter passes the same reporting instructions along with the Task ID, original prompt, absolute Task directory, optional Result path, and concrete `myrlet done <task-id>` command. The Worker expands `<progress-path>` to the absolute `$MYRLET_HOME/worker/tasks/<task-id>/progress.json` and substitutes the registered Task ID in the command.
 
 All adapters share one startup-prompt builder. Its sections are composed in this fixed order:
@@ -51,6 +53,9 @@ Supply your own estimate of remaining time for the whole Task, in nonnegative
 integer milliseconds. Revise estimatedRemainingMs when your estimate changes;
 omit it or use null when unknown. Zero is valid. A local sync receipt alone
 does not confirm Hub storage. Send Progress only through the local Worker.
+Create Progress and Result files with private mode 0600. For atomic replacement,
+create the temporary file with mode 0600 before writing and renaming it.
+Do not change the umask of unrelated workspace operations.
 ```
 
 The prompt also gives the [fixed raw file and normalized report limits](configuration.md#fixed-constants). Extra Task context is available through the CLI.
@@ -69,10 +74,10 @@ Only the field names that are actually present are listed, in the fixed order `i
 
 ## Progress and Result Files
 
-The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. See [Storage — Data Root](storage.md#data-root-myrlet_home).
+The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness inherits the operator's umask; Myrlet does not change it. The Harness writes its own `progress.json` and `result.md` with mode `0600`, including private temporary files before atomic replacement; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. See [Storage — Data Root](storage.md#data-root-myrlet_home).
 
 - **Progress file ownership**: The Harness may write `progress.json` as a [step snapshot](#progress-steps). The [startup prompt](#startup-prompt) gives the path, format and sync command. The Worker reads and validates the file before reporting it.
-- **Result file ownership**: Worker **never** creates, writes, or edits `result.md`. The Harness optionally writes one UTF-8 Markdown result (max 64 KiB per [Configuration](configuration.md#fixed-constants)); Worker polls it, classifies the reading, and reconciles the Hub copy by content hash. A missing file is `Absent`; a whitespace-only file is `Empty`; either clears the Hub copy. A symlinked, group/world-accessible, oversized, non-UTF-8, or partially written file is `Unreadable` and **never** clears it. Result sync is independent of Progress and Finish, and never invokes the Harness again.
+- **Result file ownership**: Worker **never** creates, writes, or edits `result.md`. The Harness optionally writes one UTF-8 Markdown result (max 64 KiB per [Configuration](configuration.md#fixed-constants)); Worker polls it, classifies the reading, and reconciles the Hub copy by content hash. A missing file is `Absent`; a whitespace-only file is `Empty`; either clears the Hub copy. A symlinked, group/world-accessible, oversized, non-UTF-8, or partially written file is `Unreadable` and **never** clears it. Result sync is independent of Progress and Finish, and never invokes the Harness again. Finish reports observed end of handling without waiting for Result delivery; missing, unreadable, or temporarily unacknowledged Results do not block Finish. A final reconciliation attempt and subsequent fallback polling/restart replay continue independently.
 - **`done` and end of handling**: The Harness may call `myrlet done <task-id>` as its last command; the signal is optional, repeatable, and idempotent. It tells the local Worker that handling finished and requests Result reconciliation, but never terminates the Harness. Worker-observed end of the Harness process group remains the authority for Finish; if `done` is omitted, end of the process group still triggers the final sync and Finish.
 
 ### Progress steps

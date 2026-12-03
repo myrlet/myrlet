@@ -42,6 +42,9 @@ pub struct SubmitRequest {
     pub executor_kind: ExecutorKind,
     /// The exact startup prompt; the adapter passes it and Activity `seq 0` is identical.
     pub startup_prompt: String,
+    /// The live Worker connection settings for Myrlet CLI calls in the Harness.
+    pub hub_url: Option<String>,
+    pub hub_ca_file: Option<PathBuf>,
 }
 
 /// The generic Harness Adapter surface: submit one Task, cancel one execution.
@@ -82,6 +85,8 @@ pub struct SpawnSpec<'a> {
     pub stderr_path: &'a Path,
     /// Only ever the Task's `execution.timeoutSeconds`.
     pub timeout: Option<Duration>,
+    pub hub_url: Option<&'a str>,
+    pub hub_ca_file: Option<&'a Path>,
 }
 
 /// Local submission failure observed before any execution handle exists.
@@ -140,6 +145,9 @@ Supply your own estimate of remaining time for the whole Task, in nonnegative\n\
 integer milliseconds. Revise estimatedRemainingMs when your estimate changes;\n\
 omit it or use null when unknown. Zero is valid. A local sync receipt alone\n\
 does not confirm Hub storage. Send Progress only through the local Worker.\n\
+Create Progress and Result files with private mode 0600. For atomic replacement,\n\
+create the temporary file with mode 0600 before writing and renaming it.\n\
+Do not change the umask of unrelated workspace operations.\n\
 \n\
 The Progress file is limited to 64 KiB and the compact report to 16 KiB.\n\
 \n\

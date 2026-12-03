@@ -84,6 +84,17 @@ impl ProcessRunner {
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(stderr))
             .kill_on_drop(false);
+        if let Some(hub_url) = spec.hub_url {
+            command.env("MYRLET_HUB_URL", hub_url);
+            command.env_remove("MYRLET_HUB_CA_FILE");
+            if let Some(path) = spec.hub_ca_file {
+                let path = std::path::absolute(path).map_err(|source| AdapterError::Spawn {
+                    executor: executor.to_owned(),
+                    source,
+                })?;
+                command.env("MYRLET_HUB_CA_FILE", path);
+            }
+        }
         configure_process_group(&mut command);
 
         let mut child = command.spawn().map_err(|source| AdapterError::Spawn {

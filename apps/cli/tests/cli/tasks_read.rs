@@ -323,6 +323,8 @@ async fn the_prompt_structured_context_command_reads_the_stored_input() {
         task_dir: PathBuf::from("/tmp/myrlet-structured-context"),
         executor_kind: ExecutorKind::Process,
         startup_prompt: String::new(),
+        hub_url: None,
+        hub_ca_file: None,
     };
     let prompt = build_startup_prompt(&request).expect("startup prompt");
     let command = prompt

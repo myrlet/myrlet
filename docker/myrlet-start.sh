@@ -171,7 +171,7 @@ if [ ! -f "$worker_credentials" ]; then
     die "could not extract an enrollmentCode from the Hub response: ${enroll_json}"
   fi
   # `worker pair` writes the Hub-assigned identity to credentials.json.
-  if ! pair_out="$("$WORKER_BIN" pair --hub-url "$local_hub_url" --code "$code" 2>&1)"; then
+  if ! pair_out="$(printf '%s\n' "$code" | "$WORKER_BIN" pair --hub-url "$local_hub_url" 2>&1)"; then
     die "pairing the local worker failed: ${pair_out}"
   fi
   log "$pair_out"

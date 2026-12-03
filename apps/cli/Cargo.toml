@@ -21,7 +21,10 @@ uuid.workspace = true
 axum.workspace = true
 futures.workspace = true
 myrlet-worker.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
 tempfile.workspace = true
+tokio-rustls.workspace = true
 
 [lints]
 workspace = true

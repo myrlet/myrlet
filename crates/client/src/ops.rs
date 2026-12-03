@@ -38,10 +38,19 @@ impl Client {
         base_url: impl Into<String>,
         bearer: impl Into<String>,
     ) -> Result<Self, ClientError> {
+        Self::new_with_ca(base_url, bearer, None)
+    }
+
+    /// Build a verifying client with an optional additional PEM CA bundle.
+    pub fn new_with_ca(
+        base_url: impl Into<String>,
+        bearer: impl Into<String>,
+        ca_file: Option<&std::path::Path>,
+    ) -> Result<Self, ClientError> {
         Ok(Self {
             base_url: normalize_base_url(&base_url.into())?,
             bearer: bearer.into(),
-            http: transport::client()?,
+            http: transport::client(ca_file)?,
         })
     }
 

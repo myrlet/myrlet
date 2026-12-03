@@ -9,7 +9,7 @@ use myrlet_worker_daemon::credentials::{self, WorkerCredentials};
 use myrlet_worker_daemon::{wait_for_shutdown_signal, WorkerConfig, WorkerRuntime};
 use tokio::sync::watch;
 
-const USAGE: &str = "usage: worker [run|check-config|pair|credential-import] [options]";
+const USAGE: &str = "usage: worker [run|check-config|pair|credential-import] [options]\npair: read enrollment code from stdin";
 
 /// A missed drain deadline must still be reported as uncertainty, not truncated silently, so
 /// the outer guard leaves a short margin past the runtime's own bound. The runtime already
@@ -89,7 +89,12 @@ fn check_config() -> Result<(), String> {
 }
 
 fn pair(options: &[String]) -> Result<(), String> {
-    let code = option(options, "--code").ok_or("pair requires --code")?;
+    if options
+        .iter()
+        .any(|arg| arg == "--code" || arg.starts_with("--code="))
+    {
+        return Err("pair reads the enrollment code from stdin, not --code".into());
+    }
     let home = owned(MyrletHome::resolve(None))?;
     // Fail closed while a Worker owns this MYRLET_HOME; never write its credential.
     let _lock = owned(InstanceLock::acquire(&home.worker_lock()))?;
@@ -111,10 +116,18 @@ fn pair(options: &[String]) -> Result<(), String> {
     };
     let worker_id = option(options, "--worker-id").map(WorkerId::new);
     let ca_file = config.and_then(|config| config.hub_ca_file);
+    let mut code = String::new();
+    std::io::stdin()
+        .read_line(&mut code)
+        .map_err(|error| format!("could not read pairing code: {error}"))?;
+    let code = code.trim();
+    if code.is_empty() {
+        return Err("pair requires an enrollment code on stdin".into());
+    }
     let issued = new_runtime()?.block_on(credentials::pair_with_hub(
         &hub_url,
         ca_file.as_deref(),
-        &code,
+        code,
         worker_id,
         &home.worker_credentials(),
     ));

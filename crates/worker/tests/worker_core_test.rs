@@ -44,6 +44,8 @@ fn submit_request_with(task_dir: &Path, task_id: &str) -> SubmitRequest {
         task_dir: task_dir.to_path_buf(),
         executor_kind: ExecutorKind::Process,
         startup_prompt: String::new(),
+        hub_url: None,
+        hub_ca_file: None,
     }
 }
 
@@ -310,7 +312,20 @@ fn progress_watch_refuses_symlinks_and_wide_modes() {
         "a group/world-readable file is refused, not cleared"
     );
 
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let replacement = dir.join("replacement.json");
+    myrlet_protocol::write_private_file_atomic(&replacement, br#"{"progress":[]}"#).unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    assert!(matches!(
+        read_local_progress(&path),
+        LocalProgress::Report(_)
+    ));
+    std::fs::write(&replacement, br#"{"progress":[]}"#).unwrap();
+    std::fs::set_permissions(&replacement, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    assert!(matches!(
+        read_local_progress(&path),
+        LocalProgress::Invalid(_)
+    ));
     let target = temp.path().join("elsewhere.json");
     std::fs::write(&target, br#"{"progress":[]}"#).unwrap();
     std::fs::remove_file(&path).unwrap();
@@ -846,5 +861,33 @@ fn startup_prompt_points_at_structured_context_only_when_present() {
     assert!(
         prompt.ends_with("\nTask prompt:\nRun the test suite."),
         "{prompt}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn launched_harness_inherits_live_hub_connection_settings() {
+    let temp = tempfile::tempdir().unwrap();
+    let ca = temp.path().join("hub-ca.pem");
+    let adapter = ProcessAdapter::new(
+        Some(PathBuf::from("/bin/sh")),
+        vec![
+            "-c".to_owned(),
+            r#"printf '%s\n%s\n' "$MYRLET_HUB_URL" "$MYRLET_HUB_CA_FILE""#.to_owned(),
+        ],
+    );
+    let mut request = submit_request(temp.path());
+    request.hub_url = Some("https://hub.example.invalid:4140".to_owned());
+    request.hub_ca_file = Some(ca.clone());
+    let (on_exit, mut exited) = mpsc::channel(myrlet_worker::EXIT_CHANNEL_CAPACITY);
+    adapter.submit(request, on_exit).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), exited.recv())
+        .await
+        .unwrap()
+        .expect("end of handling");
+    let output = std::fs::read_to_string(temp.path().join("events.jsonl")).unwrap();
+    assert_eq!(
+        output,
+        format!("https://hub.example.invalid:4140\n{}\n", ca.display())
     );
 }

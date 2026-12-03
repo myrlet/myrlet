@@ -102,6 +102,7 @@ Execution-local (no Hub credential; uses the local Worker control socket):
   result status <task-id>                Compare local and Hub Result content
 
 env: MYRLET_HUB_URL (default http://127.0.0.1:4140), MYRLET_ADMIN_TOKEN (Admin),
+     MYRLET_HUB_CA_FILE (optional additional PEM CA bundle),
      MYRLET_HOME (Worker credential and execution-local commands)
 ";
 
@@ -137,10 +138,12 @@ async fn dispatch<W: Write, F: Fn(&str) -> Option<String>>(
     let hub_url = env("MYRLET_HUB_URL")
         .filter(|url| !url.trim().is_empty())
         .unwrap_or_else(|| args::DEFAULT_HUB_URL.to_string());
+    let hub_ca_file = env("MYRLET_HUB_CA_FILE").filter(|path| !path.trim().is_empty());
     let admin_token = env("MYRLET_ADMIN_TOKEN").filter(|token| !token.is_empty());
     let home = env("MYRLET_HOME").filter(|home| !home.trim().is_empty());
     let environment = commands::Env {
         hub_url: &hub_url,
+        hub_ca_file: hub_ca_file.as_deref(),
         admin_token: admin_token.as_deref(),
         home: home.as_deref(),
     };

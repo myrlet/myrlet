@@ -46,6 +46,11 @@ impl TaskBundleImportRequest {
             if client_ref.is_empty() {
                 return Err(BundleValidationError::EmptyClientRef(index));
             }
+            if client_ref.starts_with("task_") {
+                return Err(BundleValidationError::ReservedClientRef(
+                    client_ref.to_owned(),
+                ));
+            }
             if refs.insert(client_ref, index).is_some() {
                 return Err(BundleValidationError::DuplicateClientRef(
                     client_ref.to_owned(),
@@ -137,6 +142,8 @@ pub enum BundleValidationError {
     InvalidTask(usize, #[source] TaskValidationError),
     #[error("task at index {0} has an empty clientRef")]
     EmptyClientRef(usize),
+    #[error("clientRef {0} uses the reserved task_ prefix")]
+    ReservedClientRef(String),
     #[error("duplicate clientRef {0}")]
     DuplicateClientRef(String),
     #[error("task at index {0} cannot be its own parent")]
@@ -185,6 +192,21 @@ mod tests {
         let chain = (0..refs.len()).map(|i| (refs[i], i.checked_sub(1).map(|p| refs[p])));
         let depth = check(chain.collect());
         assert_eq!(depth, Err(E::DepthExceeded(5)));
+    }
+
+    #[test]
+    fn reserves_the_hub_task_id_prefix() {
+        for client_ref in [
+            "task_",
+            "task_existing",
+            "task_0123456789abcdef0123456789abcdef",
+        ] {
+            assert_eq!(
+                check(vec![(client_ref, None)]),
+                Err(E::ReservedClientRef(client_ref.into()))
+            );
+        }
+        assert_eq!(check(vec![("backend", None)]), Ok(()));
     }
 
     #[test]

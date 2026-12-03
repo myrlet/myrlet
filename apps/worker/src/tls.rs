@@ -8,7 +8,7 @@ use std::time::Duration;
 use rustls::RootCertStore;
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::CertificateDer;
-use url::Url;
+use url::{Host, Url};
 
 /// Bound every Hub HTTP call and local control request so a stalled peer cannot wedge the
 /// Worker forever.
@@ -25,6 +25,28 @@ pub enum TlsError {
     CaBundle { path: PathBuf, message: String },
     #[error("HTTP client setup failed: {message}")]
     Http { message: String },
+}
+
+/// Warn before sending credentials over a non-loopback plaintext connection.
+pub(crate) fn warn_plaintext_hub(hub_url: &str) {
+    if non_loopback_plaintext(hub_url) {
+        tracing::warn!("Hub uses plaintext HTTP outside loopback; credentials are unencrypted");
+    }
+}
+
+fn non_loopback_plaintext(hub_url: &str) -> bool {
+    let Ok(url) = Url::parse(hub_url) else {
+        return false;
+    };
+    if url.scheme() != "http" {
+        return false;
+    }
+    match url.host() {
+        Some(Host::Ipv4(ip)) => !ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => !ip.is_loopback(),
+        Some(Host::Domain(host)) => !host.eq_ignore_ascii_case("localhost"),
+        None => false,
+    }
 }
 
 /// Build the rustls client configuration: Mozilla roots plus `ca_file` when given.
@@ -118,5 +140,25 @@ fn ca_error(path: &Path, error: impl std::fmt::Display) -> TlsError {
     TlsError::CaBundle {
         path: path.to_path_buf(),
         message: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plaintext_warning_distinguishes_loopback_and_tls() {
+        for url in [
+            "http://127.0.0.1:4140",
+            "http://[::1]:4140",
+            "http://localhost",
+            "https://hub.example.com",
+        ] {
+            assert!(!non_loopback_plaintext(url), "{url}");
+        }
+        for url in ["http://hub.example.com", "http://192.168.1.1", "http://hub"] {
+            assert!(non_loopback_plaintext(url), "{url}");
+        }
     }
 }

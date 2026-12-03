@@ -4,8 +4,19 @@ use crate::error::ClientError;
 use crate::stream::{self, EventStream};
 
 /// Build a verifying `reqwest` client.
-pub(crate) fn client() -> Result<reqwest::Client, ClientError> {
-    reqwest::Client::builder().build().map_err(transport_error)
+pub(crate) fn client(ca_file: Option<&std::path::Path>) -> Result<reqwest::Client, ClientError> {
+    let mut builder = reqwest::Client::builder();
+    if let Some(path) = ca_file {
+        let pem = std::fs::read(path).map_err(|error| ClientError::Transport(error.to_string()))?;
+        let certificates = reqwest::Certificate::from_pem_bundle(&pem).map_err(transport_error)?;
+        if certificates.is_empty() {
+            return Err(ClientError::Transport("Hub CA bundle is empty".to_owned()));
+        }
+        for certificate in certificates {
+            builder = builder.add_root_certificate(certificate);
+        }
+    }
+    builder.build().map_err(transport_error)
 }
 
 /// Send one request; `bearer` and `idempotency_key` are omitted when `None`.

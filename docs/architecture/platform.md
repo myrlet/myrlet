@@ -42,7 +42,7 @@ V1 (`0.1.0`) ships **three pure-Rust binaries** (`hub`, `worker`, `myrlet`), the
 
 ### Tiered CLI authorization
 
-- Worker and Owner operations authenticate with the Hub-issued Worker credential stored under `MYRLET_HOME/worker/credentials.json`. The Hub determines whether that Worker has `worker` or `owner` permission.
+- Ordinary read and coordination commands prefer a nonempty `MYRLET_ADMIN_TOKEN` when explicitly present; otherwise they authenticate with the Hub-issued Worker credential stored under `MYRLET_HOME/worker/credentials.json`. The Hub determines whether that Worker has `worker` or `owner` permission. Execution-local commands continue to use the local control socket.
 - Admin operations authenticate with `MYRLET_ADMIN_TOKEN`. The Admin token is a separate principal and cannot be used for Worker claims or Worker-originated Progress/Result/Finish/Activity reports.
 - Worker-tier CLI reads are restricted to the Worker's claimed Task and one-hop related-Task summaries. Owner-tier CLI can read global Tasks, Workers, and reported Agent runtime status, and perform the Task coordination operations defined by the Task Model subject to ownership.
 - Insufficient permission returns an explicit authorization error from Hub; CLI commands do not bypass server-side checks.
@@ -51,7 +51,7 @@ The tier model itself is owned by [Authorization — Principals and permission t
 
 ### Worker trust operations
 
-`myrlet workers show <worker-id>` is available to Owner and Admin for Worker status and scheduling observation. Owner sees operational status, scheduling-relevant inventory, the Worker `name` and `roles`, and any derived `unknownCapabilities`; Admin also sees administration-only fields. The following operations require Admin: `workers enroll`, `workers rotate`, `workers revoke`, `workers approve`, and `workers update <id> [--permission-tier worker|owner] [--name <name>] [--role <role>]`. `workers update` sets any present Worker attribute fields — permission tier, display `name`, and `roles` — through `PATCH /v1/workers/{id}`; it changes server-stored values and does not create a new credential or Agent identity. Each command supports `--json`.
+`myrlet workers show <worker-id>` is available to Owner and Admin for Worker status and scheduling observation. Owner sees operational status, scheduling-relevant inventory, the Worker `name`, `roles`, and `permissionTier`, and any derived `unknownCapabilities`; Admin also sees administration-only fields. The following operations require Admin: `workers enroll`, `workers rotate`, `workers revoke`, `workers approve`, and `workers update <id> [--permission-tier worker|owner] [--name <name>] [--role <role>]`. `workers update` sets any present Worker attribute fields — permission tier, display `name`, and `roles` — through `PATCH /v1/workers/{id}`; it changes server-stored values and does not create a new credential or Agent identity. Each command supports `--json`.
 
 The Workers page identifies and filters pending Workers and offers Approve and Revoke. The Web Settings **Security & Trust** group edits the `requireWorkerApproval` policy. The Workers page and Security & Trust settings are Admin-only; the Web UI cannot be used with Worker-tier or Owner-tier credentials. The CLI mirrors the policy as `myrlet policy show` and `myrlet policy set [--auto-approve <bool>]`; an omitted flag leaves the policy unchanged. The approval semantics live in [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval).
 
