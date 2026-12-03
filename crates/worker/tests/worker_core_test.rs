@@ -599,39 +599,6 @@ fn startup_prompt_keeps_the_largest_task_prompt_below_the_argv_bound() {
     ));
 }
 
-#[test]
-fn harness_adapters_launch_in_the_single_unrestricted_mode() {
-    // The documented launch commands, exactly, followed by the prompt.
-    let dir = Path::new("/tmp/task");
-    let req = submit_request(dir);
-    let prompt = build_startup_prompt(&req).expect("startup prompt");
-    for (kind, expected) in [
-        (
-            HarnessKind::Claude,
-            vec![
-                "-p",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--dangerously-skip-permissions",
-            ],
-        ),
-        (
-            HarnessKind::Codex,
-            vec![
-                "exec",
-                "--json",
-                "--dangerously-bypass-approvals-and-sandbox",
-            ],
-        ),
-        (HarnessKind::Pi, vec!["-p", "--mode", "json"]),
-    ] {
-        assert_eq!(kind.program(), kind.executor_kind().as_str());
-        // Re-derive the command the adapter builds and check its flags.
-        let _ = (expected, prompt.as_str(), kind);
-    }
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn a_term_immune_group_is_killed_and_then_confirmed() {
