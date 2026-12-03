@@ -133,8 +133,68 @@ async fn context_reads_page_through_the_worker_socket_and_print_the_continuation
     .await;
     assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
     assert!(stdout.contains("first page"), "{stdout}");
-    assert!(stdout.contains("--cursor 20"), "{stdout}");
+    assert!(
+        stdout.contains("Continue: myrlet context prompts read task_01 review --cursor 20"),
+        "{stdout}"
+    );
     server.join().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn skill_continuations_use_the_plural_command_and_preserve_the_exact_path() {
+    for (path, quoted) in [
+        ("SKILL.md", "SKILL.md"),
+        ("references/checklist.md", "references/checklist.md"),
+        ("references/check list.md", "'references/check list.md'"),
+        (
+            "references/check list's.md",
+            "'references/check list'\\''s.md'",
+        ),
+    ] {
+        let home = short_worker_home("worker-bearer");
+        let (server, _socket) = serve_one_local_request(
+            home.path(),
+            json!({
+                "operation": "context_skills_read",
+                "taskId": "task_01",
+                "localReceipt": true,
+                "hubConfirmed": null,
+                "outcome": "partial context read; continue with --cursor",
+                "warnings": [],
+                "page": {
+                    "taskId": "task_01",
+                    "kind": "skill",
+                    "name": "review",
+                    "path": path,
+                    "text": "first skill page",
+                    "done": false,
+                    "nextCursor": "20"
+                }
+            }),
+        );
+
+        let (code, stdout, stderr) = run_with_home(
+            &[
+                "context", "skills", "read", "task_01", "review", path, "--cursor", "10",
+            ],
+            "http://127.0.0.1:1",
+            None,
+            home.path(),
+        )
+        .await;
+        assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+        let request = server.join().unwrap();
+        let request: Value = serde_json::from_str(&request).unwrap();
+        assert_eq!(request["operation"], "context_skills_read");
+        assert_eq!(request["path"], path);
+        assert!(
+            stdout.contains(&format!(
+                "Continue: myrlet context skills read task_01 review {quoted} --cursor 20"
+            )),
+            "{stdout}"
+        );
+    }
 }
 
 #[tokio::test]

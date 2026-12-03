@@ -4,7 +4,7 @@
 
 use std::io::{self, Write};
 
-use myrlet_protocol::{GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressSummary};
+use myrlet_protocol::{ContextPage, GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressSummary};
 use serde::Serialize;
 
 mod context;
@@ -152,24 +152,56 @@ pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply) -> io::Result<()> 
                 .unwrap_or_default(),
             page.done
         )?;
-        if let Some(cursor) = &page.next_cursor {
-            writeln!(
-                out,
-                "Continue: myrlet context {} read {} {}--cursor {}",
-                page.kind,
-                page.task_id,
-                page.name
-                    .as_deref()
-                    .map(|name| format!("{name} "))
-                    .unwrap_or_default(),
-                cursor
-            )?;
+        if let Some(command) = continuation_command(page) {
+            writeln!(out, "Continue: {command}")?;
         }
     }
     for warning in &reply.warnings {
         writeln!(out, "Warning: {warning}")?;
     }
     Ok(())
+}
+
+/// Build the concrete, shell-safe continuation command for one partial page.
+fn continuation_command(page: &ContextPage) -> Option<String> {
+    let cursor = page.next_cursor.as_deref()?;
+    let command = match page.kind.as_str() {
+        "prompts" => "prompts",
+        "skill" | "skills" => "skills",
+        other => other,
+    };
+    let mut parts = vec![
+        "myrlet".to_string(),
+        "context".to_string(),
+        command.to_string(),
+        "read".to_string(),
+        shell_quote(page.task_id.as_str()),
+    ];
+    if let Some(name) = &page.name {
+        parts.push(shell_quote(name));
+    }
+    if let Some(path) = &page.path {
+        parts.push(shell_quote(path));
+    }
+    parts.push("--cursor".to_string());
+    parts.push(shell_quote(cursor));
+    Some(parts.join(" "))
+}
+
+/// Quote one argument for a POSIX shell only when it is not a plain safe token.
+fn shell_quote(raw: &str) -> String {
+    if !raw.is_empty()
+        && raw.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'.' | b'_' | b'-' | b'/' | b':' | b'+' | b',' | b'@' | b'='
+                )
+        })
+    {
+        return raw.to_string();
+    }
+    format!("'{}'", raw.replace('\'', "'\\''"))
 }
 
 /// Print one NDJSON Snapshot line for `events watch`.

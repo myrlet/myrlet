@@ -12,13 +12,13 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::context::{ContextIndex, ContextPage};
+use crate::context::{ClaimContextSnapshot, ContextIndex, ContextPage, MAX_CONTEXT_PAGE_BYTES};
 use crate::id::TaskId;
 
 /// Bound on one control request, matching the Hub's fixed request timeout.
 const LOCAL_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// Bound on one control reply line: both claim prompts at their maximum encoded size.
-const MAX_LOCAL_REPLY_BYTES: u64 = 256 * 1024;
+/// Bound on one serialized control reply line.
+pub const MAX_LOCAL_REPLY_BYTES: usize = 256 * 1024;
 
 /// One execution-local request the CLI hands to the running Worker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +155,131 @@ impl LocalReply {
     }
 }
 
+/// Serialize one control reply, rejecting the complete line when it exceeds the bound.
+pub fn encode_reply(reply: &LocalReply) -> Result<Vec<u8>, LocalChannelError> {
+    let bytes = serde_json::to_vec(reply).map_err(LocalChannelError::Encode)?;
+    if bytes.len() > MAX_LOCAL_REPLY_BYTES {
+        return Err(LocalChannelError::ReplyTooLarge {
+            size: bytes.len(),
+            limit: MAX_LOCAL_REPLY_BYTES,
+        });
+    }
+    Ok(bytes)
+}
+
+fn reply_fits(reply: &LocalReply) -> bool {
+    serde_json::to_vec(reply).is_ok_and(|bytes| bytes.len() <= MAX_LOCAL_REPLY_BYTES)
+}
+
+/// Build the metadata-only context index within the complete serialized reply bound.
+///
+/// The fixed entry cap is necessary but not sufficient: descriptions and JSON escaping
+/// can make a valid index exceed the local reply limit. Any reduction is reported through
+/// `truncated`, so the caller never mistakes a clipped index for the full catalog.
+pub fn context_index_reply(
+    command: &LocalCommand,
+    snapshot: &ClaimContextSnapshot,
+) -> Result<LocalReply, String> {
+    let index = snapshot.index();
+    let original_truncated = index.truncated;
+    let prompt_total = index.prompts.len();
+    let skill_total = index.skills.len();
+    let mut prompt_len = prompt_total;
+    let mut skill_len = skill_total;
+    loop {
+        let candidate = ContextIndex {
+            workspace_id: index.workspace_id.clone(),
+            prompts: index.prompts[..prompt_len].to_vec(),
+            skills: index.skills[..skill_len].to_vec(),
+            truncated: original_truncated || prompt_len < prompt_total || skill_len < skill_total,
+        };
+        let reply = LocalReply {
+            context: Some(candidate),
+            ..LocalReply::accepted(command, "claim-captured context index")
+        };
+        if reply_fits(&reply) {
+            return Ok(reply);
+        }
+        if prompt_len >= skill_len && prompt_len > 0 {
+            prompt_len /= 2;
+        } else if skill_len > 0 {
+            skill_len /= 2;
+        } else {
+            return Err("the context index exceeds the local reply limit".to_string());
+        }
+    }
+}
+
+/// Build one content page whose complete serialized reply stays within the local bound.
+///
+/// The page size is reduced from the raw text cap when JSON escaping or envelope fields
+/// would exceed the reply limit. The cursor remains the exact byte offset of the next
+/// page, so concatenating pages reconstructs the original text without truncation.
+pub fn context_page_reply(
+    command: &LocalCommand,
+    kind: &str,
+    name: Option<String>,
+    path: Option<String>,
+    text: &str,
+    cursor: Option<&str>,
+) -> Result<LocalReply, String> {
+    let start = match cursor {
+        Some(raw) => raw
+            .parse::<usize>()
+            .map_err(|_| "cursor is not a valid page offset".to_string())?,
+        None => 0,
+    };
+    if start > text.len() || !text.is_char_boundary(start) {
+        return Err("cursor is not a valid page boundary".to_string());
+    }
+    let minimum_end = if start < text.len() {
+        start
+            + text[start..]
+                .chars()
+                .next()
+                .expect("a valid cursor has a following character")
+                .len_utf8()
+    } else {
+        start
+    };
+    let mut end = (start + MAX_CONTEXT_PAGE_BYTES).min(text.len());
+    while end > start && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    loop {
+        let done = end >= text.len();
+        let next_cursor = (!done).then(|| end.to_string());
+        let reply = LocalReply {
+            page: Some(ContextPage {
+                task_id: command.task_id().clone(),
+                kind: kind.to_string(),
+                name: name.clone(),
+                path: path.clone(),
+                text: text[start..end].to_string(),
+                done,
+                next_cursor,
+            }),
+            outcome: if done {
+                "complete context read".to_string()
+            } else {
+                "partial context read; continue with --cursor".to_string()
+            },
+            ..LocalReply::accepted(command, "")
+        };
+        if reply_fits(&reply) {
+            return Ok(reply);
+        }
+        if end <= minimum_end {
+            return Err("the context page exceeds the local reply limit".to_string());
+        }
+        let mut next_end = start + (end - start) / 2;
+        while next_end > start && !text.is_char_boundary(next_end) {
+            next_end -= 1;
+        }
+        end = next_end.max(minimum_end);
+    }
+}
+
 /// Effective status of the Worker-local result compare performed by `result status`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultComparison {
@@ -200,7 +325,7 @@ fn send_with(
     socket: &Path,
     command: &LocalCommand,
     timeout: Duration,
-    max_reply_bytes: u64,
+    max_reply_bytes: usize,
 ) -> Result<LocalReply, LocalChannelError> {
     let mut stream = UnixStream::connect(socket).map_err(|source| LocalChannelError::Connect {
         path: socket.to_path_buf(),
@@ -220,7 +345,7 @@ fn send_with(
             path: socket.to_path_buf(),
             source,
         })?;
-    let mut reader = BufReader::new(stream).take(max_reply_bytes);
+    let mut reader = BufReader::new(stream).take(max_reply_bytes as u64);
     let mut reply = String::new();
     reader
         .read_line(&mut reply)
@@ -255,6 +380,8 @@ pub enum LocalChannelError {
     Encode(#[source] serde_json::Error),
     #[error("control reply was not a valid local reply")]
     Decode(#[source] serde_json::Error),
+    #[error("control reply is {size} bytes, exceeding the {limit}-byte limit")]
+    ReplyTooLarge { size: usize, limit: usize },
 }
 
 #[cfg(test)]
@@ -316,6 +443,100 @@ mod tests {
         let value = serde_json::to_value(&context).unwrap();
         assert_eq!(value["context"]["workspaceId"], "ops");
         assert_eq!(value["context"]["prompts"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn context_pages_account_for_json_escaping_and_reconstruct_exactly() {
+        let text = "\u{1}".repeat(MAX_CONTEXT_PAGE_BYTES);
+        let command = LocalCommand::ContextPromptsRead {
+            task_id: TaskId::new("task_1"),
+            name: None,
+            cursor: None,
+        };
+        let mut cursor = None;
+        let mut pages = Vec::new();
+        let mut first = true;
+        loop {
+            let reply =
+                context_page_reply(&command, "prompts", None, None, &text, cursor.as_deref())
+                    .expect("a bounded page");
+            let bytes = encode_reply(&reply).expect("the complete reply fits");
+            assert!(bytes.len() <= MAX_LOCAL_REPLY_BYTES);
+            let decoded: LocalReply =
+                serde_json::from_slice(&bytes).expect("the reply remains decodable");
+            let page = decoded.page.expect("a page reply");
+            assert!(!page.text.is_empty());
+            if first {
+                assert!(
+                    page.text.len() < MAX_CONTEXT_PAGE_BYTES,
+                    "JSON escaping must reduce the raw page size"
+                );
+                first = false;
+            }
+            pages.push(page.text.clone());
+            if page.done {
+                assert!(page.next_cursor.is_none());
+                break;
+            }
+            cursor = page.next_cursor;
+        }
+        assert_eq!(pages.concat(), text);
+    }
+
+    #[test]
+    fn serialized_index_stays_bounded_and_reports_clipping() {
+        use crate::context::{ContextPrompt, ContextSkill, MAX_CONTEXT_INDEX_ENTRIES};
+
+        let snapshot = ClaimContextSnapshot {
+            workspace_id: crate::WorkspaceId::new("ops"),
+            prompts: (0..MAX_CONTEXT_INDEX_ENTRIES)
+                .map(|index| ContextPrompt {
+                    name: format!("prompt-{index}"),
+                    source: "workspace:ops".into(),
+                    text: "p".repeat(64),
+                })
+                .collect(),
+            skills: (0..MAX_CONTEXT_INDEX_ENTRIES)
+                .map(|index| ContextSkill {
+                    name: format!("skill-{index}"),
+                    sources: vec!["hub".into(), "workspace:ops".into()],
+                    description: "d".repeat(1024),
+                    files: Vec::new(),
+                })
+                .collect(),
+        };
+        assert!(!snapshot.index().truncated);
+        let command = LocalCommand::ContextShow {
+            task_id: TaskId::new("task_1"),
+        };
+        let reply = context_index_reply(&command, &snapshot).expect("a bounded index");
+        let bytes = encode_reply(&reply).expect("the complete index reply fits");
+        assert!(bytes.len() <= MAX_LOCAL_REPLY_BYTES);
+        let decoded: LocalReply =
+            serde_json::from_slice(&bytes).expect("the index remains decodable");
+        let index = decoded.context.expect("an index reply");
+        assert!(index.truncated, "size clipping must be visible");
+        assert!(
+            index.prompts.len() < MAX_CONTEXT_INDEX_ENTRIES
+                || index.skills.len() < MAX_CONTEXT_INDEX_ENTRIES
+        );
+        assert_eq!(index.prompts[0].name, "prompt-0");
+    }
+
+    #[test]
+    fn encode_reply_rejects_an_oversized_complete_reply() {
+        let command = LocalCommand::Done {
+            task_id: TaskId::new("task_1"),
+        };
+        let reply = LocalReply {
+            outcome: "x".repeat(MAX_LOCAL_REPLY_BYTES),
+            ..LocalReply::accepted(&command, "")
+        };
+        assert!(matches!(
+            encode_reply(&reply),
+            Err(LocalChannelError::ReplyTooLarge { size, limit })
+                if size > limit && limit == MAX_LOCAL_REPLY_BYTES
+        ));
     }
 
     #[cfg(unix)]

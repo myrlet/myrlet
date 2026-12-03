@@ -52,7 +52,7 @@ Reads require an Owner or Admin global reader; every write requires Admin.
 | Read a scope binding | `myrlet bindings show workspace:release-1` | `GET /v1/bindings/workspace:release-1` |
 | Replace both binding lists | `myrlet bindings set workspace:release-1 --prompt review --skill review` | `PUT /v1/bindings/workspace:release-1` with `{ "prompts": ["review"], "skills": ["review"] }` |
 
-The skill write replaces the whole directory atomically and must include `SKILL.md`. Binding writes reject an unknown scope, an unknown prompt or skill, and duplicate names inside one list. The Workspace and Worker scope references must already exist.
+The skill write replaces the whole directory atomically and must include `SKILL.md`. Binding writes reject an unknown scope, an unknown prompt or skill, and duplicate names inside one list. The Workspace and Worker scope references must already exist. Prompt lists return only metadata (`name`, UTF-8 `byteLength`, timestamps); reading a named prompt returns its full text.
 
 ## Local reads and paging
 
@@ -64,7 +64,7 @@ The Harness uses only the [execution-local CLI](platform.md#execution-local-cli-
 | `myrlet context prompts read <task-id> [name]` | Effective prompt texts in order, or one named prompt. |
 | `myrlet context skills read <task-id> <name> [path]` | The selected skill's `SKILL.md` by default, or one relative file from the same snapshot. |
 
-Index and content reads fit the local reply budget. Content reads are explicitly paged: a partial page returns `nextCursor` and `done: false`; the final page returns `nextCursor: null` and `done: true`. Text pages end on UTF-8 boundaries, and the CLI prints the concrete continuation command with `--cursor`. Reading a script returns its contents; executing it remains a separate Harness action under the Harness's existing permissions.
+Index and content reads fit the complete serialized local reply budget, including envelope fields and JSON escaping. The index reports `truncated` when either the fixed entry bound or the reply-size budget clips it; it is never silently presented as complete. Content reads are explicitly paged: a partial page returns `nextCursor` and `done: false`; the final page returns `nextCursor: null` and `done: true`. Page text ends on UTF-8 boundaries and is further reduced when JSON escaping would exceed the reply limit, so concatenating pages reconstructs the original text exactly. The CLI prints the concrete, shell-safe continuation command with `--cursor`, using the plural `context skills read` form and preserving the exact relative skill path. Reading a script returns its contents; executing it remains a separate Harness action under the Harness's existing permissions.
 
 ## Adoption, non-goals, and security
 

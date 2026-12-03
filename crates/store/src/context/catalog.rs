@@ -6,16 +6,25 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use myrlet_protocol::{
     derive_skill_description, validate_prompt, validate_skill, ContextValidationError, Prompt,
-    PromptListResponse, PutPromptRequest, PutSkillRequest, Skill, SkillFile, SkillFileSummary,
-    SkillListResponse, SkillSummary,
+    PromptListResponse, PromptSummary, PutPromptRequest, PutSkillRequest, Skill, SkillFile,
+    SkillFileSummary, SkillListResponse, SkillSummary,
 };
 
 use crate::error::StoreError;
 
 pub fn list_prompts(conn: &Connection) -> Result<PromptListResponse, StoreError> {
-    let mut stmt =
-        conn.prepare("SELECT name, text, created_at_ms, updated_at_ms FROM prompts ORDER BY name")?;
-    let rows = stmt.query_map([], prompt_row)?;
+    let mut stmt = conn.prepare(
+        "SELECT name, length(CAST(text AS BLOB)), created_at_ms, updated_at_ms FROM prompts \
+         ORDER BY name",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(PromptSummary {
+            name: row.get(0)?,
+            byte_length: row.get::<_, i64>(1)?.try_into().unwrap_or(0),
+            created_at_ms: row.get(2)?,
+            updated_at_ms: row.get(3)?,
+        })
+    })?;
     let mut prompts = Vec::new();
     for row in rows {
         prompts.push(row?);

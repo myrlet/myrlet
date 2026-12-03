@@ -54,12 +54,12 @@ async fn admin_manages_separate_catalogs_and_bindings_and_claims_the_snapshot() 
     // Same name in two independent namespaces; both are readable.
     assert_eq!(hub.get_admin("/v1/prompts/review").await.0, 200);
     assert_eq!(hub.get_admin("/v1/skills/review").await.0, 200);
+    let prompt_list = hub.get_admin("/v1/prompts").await.1;
+    assert_eq!(prompt_list["prompts"].as_array().unwrap().len(), 1);
+    assert!(prompt_list["prompts"][0].get("text").is_none());
     assert_eq!(
-        hub.get_admin("/v1/prompts").await.1["prompts"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
+        prompt_list["prompts"][0]["byteLength"],
+        "Review the change before acting.".len()
     );
     assert_eq!(
         hub.get_admin("/v1/skills").await.1["skills"]

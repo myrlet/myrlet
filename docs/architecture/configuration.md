@@ -59,8 +59,9 @@ These bounds are fixed and are not configurable.
 | Prompt/skill name | ASCII token, ≤ 64 chars | Hub catalog name: ASCII alphanumerics and `.`, `_`, `:`, `+`, `-`; `.` and `..` are rejected. |
 | Prompt text | 1 MiB UTF-8 | Current catalog prompt bound; the complete claim snapshot bound below is authoritative. |
 | Claim context snapshot | 1 MiB serialized JSON | Complete resolved prompts, sources, skill metadata, paths, and file contents measured before the first claim commits. |
-| Local context page | 64 KiB UTF-8 | Maximum text bytes returned by one `context prompts read` or `context skills read` page, ending on a UTF-8 boundary. |
-| Local context index | 512 prompts / 512 skills | Fixed per-list entry bound; the index reports `truncated` when clipped. |
+| Local context page | 64 KiB UTF-8 | Maximum raw text bytes returned by one `context prompts read` or `context skills read` page, ending on a UTF-8 boundary; reduced further when needed to keep the serialized reply within the local reply bound. |
+| Local context index | 512 prompts / 512 skills | Fixed per-list entry bound; reduced further to fit the local reply bound, and reports `truncated` when either bound clips it. |
+| Local reply | 256 KiB serialized JSON | Maximum complete `LocalReply` line, including operation envelope, JSON escaping, the context index, or one context page. |
 | Startup prompt argv | 112 KiB UTF-8 | Maximum assembled prompt passed as one Harness argument; leaves headroom below Linux `MAX_ARG_STRLEN`. |
 | Capability name | `[a-z0-9][a-z0-9-]*`, ≤ 32 chars | Capability name format. |
 | Capabilities per Worker | 16 | Maximum capabilities a Worker may report. |

@@ -10,6 +10,8 @@ async fn catalog_and_binding_commands_send_the_canonical_routes() {
     let (raw, _) = ok(&["--json", "prompts", "list"], &url).await;
     let value: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(value["prompts"][0]["name"], "review");
+    assert_eq!(value["prompts"][0]["byteLength"], 14);
+    assert!(value["prompts"][0].get("text").is_none());
     assert_eq!(hub.all().pop().unwrap().path, "/v1/prompts");
 
     let (raw, _) = ok(&["--json", "prompts", "read", "review"], &url).await;
