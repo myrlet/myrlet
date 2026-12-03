@@ -1,5 +1,5 @@
-//! Hub HTTP DTOs for Worker-facing surfaces: claims, eligibility, the Worker detail
-//! view, and the `result status` comparison (`hub-api.md`).
+//! Hub HTTP DTOs for Worker-facing surfaces: claims, eligibility, and the Worker detail
+//! view (`hub-api.md`).
 
 use serde::{Deserialize, Serialize};
 
@@ -93,24 +93,6 @@ pub struct WorkerDetailView {
     pub claimable_task_ids: Vec<TaskId>,
 }
 
-/// Effective status of the Worker-local result compare performed by `result status`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ResultComparison {
-    /// Local and Hub bytes are identical.
-    Equal,
-    /// Both sides have content, and it differs.
-    Different,
-    /// The Worker has content and the Hub has none.
-    MissingRemotely,
-    /// The Hub has content and the Worker has none.
-    MissingLocally,
-    /// Neither side has any content.
-    Absent,
-    /// The Hub could not be reached; nothing was compared.
-    Unknown,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn eligibility_and_result_comparison_use_wire_names() {
+    fn eligibility_uses_wire_names() {
         let eligibility = TaskEligibility {
             task_id: TaskId::new("task_1"),
             claimable: false,
@@ -212,10 +194,6 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&eligibility).unwrap()["taskId"],
             "task_1"
-        );
-        assert_eq!(
-            serde_json::to_value(ResultComparison::MissingRemotely).unwrap(),
-            "missing_remotely"
         );
     }
 
