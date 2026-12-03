@@ -89,7 +89,10 @@ fn check_config() -> Result<(), String> {
 }
 
 fn pair(options: &[String]) -> Result<(), String> {
-    if options.iter().any(|arg| arg == "--code" || arg.starts_with("--code=")) {
+    if options
+        .iter()
+        .any(|arg| arg == "--code" || arg.starts_with("--code="))
+    {
         return Err("pair reads the enrollment code from stdin, not --code".into());
     }
     let home = owned(MyrletHome::resolve(None))?;
