@@ -10,7 +10,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use myrlet_protocol::{
-    page_text, result_sha256, ContextPage, LocalCommand, LocalReply, ResultComparison, TaskId,
+    context_index_reply, context_page_reply, encode_reply, result_sha256, LocalCommand, LocalReply,
+    ResultComparison, TaskId,
 };
 use myrlet_worker::{read_result, LocalResult, LocalTaskRecord};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -80,9 +81,19 @@ async fn handle_request(core: Arc<RuntimeCore>, stream: UnixStream) {
             return;
         }
     };
-    // Encoding a `LocalReply` is infallible in practice; a panic here would be a programming
-    // error rather than a silent missing reply.
-    let bytes = serde_json::to_vec(&reply).expect("a LocalReply always encodes as JSON");
+    // A builder already keeps context replies under the bound; this final check covers
+    // every other operation and turns a programming error into an explicit rejection
+    // rather than an oversized line the CLI cannot decode.
+    let bytes = match encode_reply(&reply) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::error!(%error, "control reply exceeded the local bound");
+            let fallback = LocalReply::rejected_unknown(format!(
+                "control reply could not be encoded: {error}"
+            ));
+            serde_json::to_vec(&fallback).expect("a rejected reply always encodes as JSON")
+        }
+    };
     if let Err(error) = write_half.write_all(&bytes).await {
         tracing::debug!(%error, "control reply could not be written");
         return;
@@ -107,10 +118,8 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
     };
     match command {
         LocalCommand::ContextShow { .. } => match record.claim_context_snapshot.as_ref() {
-            Some(snapshot) => LocalReply {
-                context: Some(snapshot.index()),
-                ..LocalReply::accepted(&command, "claim-captured context index")
-            },
+            Some(snapshot) => context_index_reply(&command, snapshot)
+                .unwrap_or_else(|error| LocalReply::rejected(&command, error)),
             None => {
                 LocalReply::rejected(&command, "this Task has no claim-captured context snapshot")
             }
@@ -121,15 +130,15 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             ..
         } => match record.claim_context_snapshot.as_ref() {
             Some(snapshot) => match snapshot.prompts_text(name.as_deref()) {
-                Some(text) => page_reply(
+                Some(text) => context_page_reply(
                     &command,
-                    &task_id,
                     "prompts",
                     name.clone(),
                     None,
                     &text,
                     cursor.as_deref(),
-                ),
+                )
+                .unwrap_or_else(|error| LocalReply::rejected(&command, error)),
                 None => LocalReply::rejected(&command, "no effective prompt has that name"),
             },
             None => {
@@ -143,15 +152,15 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             ..
         } => match record.claim_context_snapshot.as_ref() {
             Some(snapshot) => match snapshot.skill_text(name, path.as_deref()) {
-                Some(text) => page_reply(
+                Some(text) => context_page_reply(
                     &command,
-                    &task_id,
                     "skill",
                     Some(name.clone()),
                     Some(path.clone().unwrap_or_else(|| "SKILL.md".to_string())),
                     &text,
                     cursor.as_deref(),
-                ),
+                )
+                .unwrap_or_else(|error| LocalReply::rejected(&command, error)),
                 None => LocalReply::rejected(
                     &command,
                     "the selected skill or relative file is not in this Task's snapshot",
@@ -222,37 +231,6 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             }
         }
         LocalCommand::ResultStatus { .. } => status(core, &command, &record).await,
-    }
-}
-
-fn page_reply(
-    command: &LocalCommand,
-    task_id: &TaskId,
-    kind: &str,
-    name: Option<String>,
-    path: Option<String>,
-    text: &str,
-    cursor: Option<&str>,
-) -> LocalReply {
-    match page_text(text, cursor) {
-        Ok((text, done, next_cursor)) => LocalReply {
-            page: Some(ContextPage {
-                task_id: task_id.clone(),
-                kind: kind.to_string(),
-                name,
-                path,
-                text,
-                done,
-                next_cursor,
-            }),
-            outcome: if done {
-                "complete context read".to_string()
-            } else {
-                "partial context read; continue with --cursor".to_string()
-            },
-            ..LocalReply::accepted(command, "")
-        },
-        Err(error) => LocalReply::rejected(command, error),
     }
 }
 

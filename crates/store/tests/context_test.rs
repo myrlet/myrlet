@@ -293,3 +293,20 @@ async fn bindings_reject_unknown_resources_and_duplicate_names() {
         .unwrap_err();
     assert!(matches!(duplicate, StoreError::InvalidInput(_)));
 }
+
+#[tokio::test]
+async fn prompt_lists_are_metadata_only_while_named_reads_keep_the_body() {
+    let store = HubStore::open_in_memory().unwrap();
+    let body = "Review safely. ✓";
+    put_prompt(&store, "review", body).await;
+
+    let list = store.list_prompts().await.unwrap();
+    assert_eq!(list.prompts.len(), 1);
+    assert_eq!(list.prompts[0].name, "review");
+    assert_eq!(list.prompts[0].byte_length, body.len() as u64);
+    let serialized = serde_json::to_value(&list).unwrap();
+    assert!(serialized["prompts"][0].get("text").is_none());
+
+    let prompt = store.get_prompt("review".into()).await.unwrap();
+    assert_eq!(prompt.text, body);
+}

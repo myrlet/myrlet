@@ -14,7 +14,7 @@ pub fn prompt_list<W: Write>(out: &mut W, list: &PromptListResponse) -> io::Resu
             out,
             "{:<24} {:>6} {:>14}",
             super::sanitize_terminal(&prompt.name),
-            prompt.text.len(),
+            prompt.byte_length,
             prompt.updated_at_ms
         )?;
     }

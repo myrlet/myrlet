@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use futures::StreamExt;
 use myrlet_client::{Client, ClientError};
@@ -332,6 +332,100 @@ async fn path_segments_that_could_escape_the_route_are_rejected_client_side() {
             "capability name {raw:?}"
         );
     }
+}
+
+async fn record_context_request(
+    State(seen): State<SeenPaths>,
+    uri: axum::http::Uri,
+) -> Json<Value> {
+    seen.0
+        .lock()
+        .unwrap()
+        .push(("CONTEXT".to_string(), uri.to_string(), None));
+    Json(json!({}))
+}
+
+/// All six context operations validate their path segment with the shared context rules
+/// before building a URL, so query/fragment characters and malformed scopes never send a
+/// request that could target a different resource.
+#[tokio::test]
+async fn context_names_and_binding_scopes_are_validated_before_any_request() {
+    let seen = SeenPaths::default();
+    let app = Router::new()
+        .route("/v1/prompts/:name", any(record_context_request))
+        .route("/v1/skills/:name", any(record_context_request))
+        .route("/v1/bindings/:scope", any(record_context_request))
+        .with_state(seen.clone());
+    let client = Client::new(spawn(app).await, "admin-token").unwrap();
+    let invalid = || Err(ClientError::InvalidUrl("invalid path segment".to_string()));
+
+    for name in ["review?x", "review#fragment", "a/b", "..", "%2e%2e"] {
+        assert_eq!(
+            client.get_prompt(name).await.map(|_| ()),
+            invalid(),
+            "prompt read {name:?}"
+        );
+        assert_eq!(
+            client
+                .put_prompt(
+                    name,
+                    &myrlet_protocol::PutPromptRequest { text: "ok".into() }
+                )
+                .await
+                .map(|_| ()),
+            invalid(),
+            "prompt write {name:?}"
+        );
+        assert_eq!(
+            client.get_skill(name).await.map(|_| ()),
+            invalid(),
+            "skill read {name:?}"
+        );
+        assert_eq!(
+            client
+                .put_skill(
+                    name,
+                    &myrlet_protocol::PutSkillRequest {
+                        files: vec![myrlet_protocol::SkillFile {
+                            path: "SKILL.md".into(),
+                            text: "ok".into(),
+                        }],
+                        description: None,
+                    }
+                )
+                .await
+                .map(|_| ()),
+            invalid(),
+            "skill write {name:?}"
+        );
+    }
+
+    for scope in [
+        "hub?x=1",
+        "hub#fragment",
+        "workspace:..",
+        "workspace:",
+        "worker:not-a-worker",
+    ] {
+        assert_eq!(
+            client.get_bindings(scope).await.map(|_| ()),
+            invalid(),
+            "binding read {scope:?}"
+        );
+        assert_eq!(
+            client
+                .set_bindings(scope, &myrlet_protocol::SetBindingsRequest::default())
+                .await
+                .map(|_| ()),
+            invalid(),
+            "binding write {scope:?}"
+        );
+    }
+
+    assert!(
+        seen.0.lock().unwrap().is_empty(),
+        "validation must reject before any request is sent"
+    );
 }
 
 /// Valid IDs and capability names still reach the Hub unchanged, including Workspace IDs

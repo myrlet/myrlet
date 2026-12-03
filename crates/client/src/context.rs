@@ -1,13 +1,26 @@
 //! Prompt/skill catalog and scope binding operations over the native client.
 
 use myrlet_protocol::{
-    Binding, Prompt, PromptListResponse, PutPromptRequest, PutSkillRequest, SetBindingsRequest,
-    Skill, SkillListResponse,
+    is_context_name, parse_binding_scope, Binding, Prompt, PromptListResponse, PutPromptRequest,
+    PutSkillRequest, SetBindingsRequest, Skill, SkillListResponse,
 };
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, invalid_segment, Client};
 use crate::wire::encode_json;
+
+fn validate_context_name(name: &str) -> Result<(), ClientError> {
+    if !is_context_name(name) {
+        return Err(invalid_segment());
+    }
+    Ok(())
+}
+
+fn validate_binding_scope(scope: &str) -> Result<(), ClientError> {
+    parse_binding_scope(scope)
+        .map(|_| ())
+        .map_err(|_| invalid_segment())
+}
 
 impl Client {
     pub async fn list_prompts(&self) -> Result<PromptListResponse, ClientError> {
@@ -15,9 +28,7 @@ impl Client {
     }
 
     pub async fn get_prompt(&self, name: &str) -> Result<Prompt, ClientError> {
-        if name.is_empty() || name.contains('/') {
-            return Err(invalid_segment());
-        }
+        validate_context_name(name)?;
         decode_direct(&self.get(&format!("/v1/prompts/{name}")).await?)
     }
 
@@ -26,9 +37,7 @@ impl Client {
         name: &str,
         request: &PutPromptRequest,
     ) -> Result<Prompt, ClientError> {
-        if name.is_empty() || name.contains('/') {
-            return Err(invalid_segment());
-        }
+        validate_context_name(name)?;
         let path = format!("/v1/prompts/{name}");
         decode_direct(
             &self
@@ -42,9 +51,7 @@ impl Client {
     }
 
     pub async fn get_skill(&self, name: &str) -> Result<Skill, ClientError> {
-        if name.is_empty() || name.contains('/') {
-            return Err(invalid_segment());
-        }
+        validate_context_name(name)?;
         decode_direct(&self.get(&format!("/v1/skills/{name}")).await?)
     }
 
@@ -53,9 +60,7 @@ impl Client {
         name: &str,
         request: &PutSkillRequest,
     ) -> Result<Skill, ClientError> {
-        if name.is_empty() || name.contains('/') {
-            return Err(invalid_segment());
-        }
+        validate_context_name(name)?;
         let path = format!("/v1/skills/{name}");
         decode_direct(
             &self
@@ -65,9 +70,7 @@ impl Client {
     }
 
     pub async fn get_bindings(&self, scope: &str) -> Result<Binding, ClientError> {
-        if scope.is_empty() || scope.contains('/') {
-            return Err(invalid_segment());
-        }
+        validate_binding_scope(scope)?;
         decode_direct(&self.get(&format!("/v1/bindings/{scope}")).await?)
     }
 
@@ -76,9 +79,7 @@ impl Client {
         scope: &str,
         request: &SetBindingsRequest,
     ) -> Result<Binding, ClientError> {
-        if scope.is_empty() || scope.contains('/') {
-            return Err(invalid_segment());
-        }
+        validate_binding_scope(scope)?;
         let path = format!("/v1/bindings/{scope}");
         decode_direct(
             &self

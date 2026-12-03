@@ -148,7 +148,7 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/prompts",
             get(|| async {
                 Json(json!({ "prompts": [{
-                    "name": "review", "text": "Review safely.",
+                    "name": "review", "byteLength": 14,
                     "createdAtMs": 1, "updatedAtMs": 2
                 }] }))
             }),
