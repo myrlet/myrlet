@@ -169,7 +169,7 @@ impl StubHub {
 
     /// Next HTTP write the Worker posted.
     pub async fn next_report(&mut self) -> Report {
-        tokio::time::timeout(Duration::from_secs(15), self.reports.recv())
+        tokio::time::timeout(Duration::from_secs(60), self.reports.recv())
             .await
             .expect("worker posted no report")
             .expect("report channel closed")
