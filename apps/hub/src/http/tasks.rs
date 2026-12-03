@@ -107,7 +107,11 @@ pub async fn list_tasks(
                 })?;
                 request.cursor = Some(value.clone());
             }
-            _ => {}
+            _ => {
+                return Err(ApiError::bad_request(format!(
+                    "unknown query parameter: {name}"
+                )));
+            }
         }
     }
     Ok(Json(state.store.list_tasks(request).await?).into_response())
@@ -223,7 +227,11 @@ pub async fn get_task_tree(
                 max_depth = u8::try_from(depth).unwrap_or(MAX_TREE_DEPTH);
             }
             "limit" => limit = bounded(value, "limit")?.clamp(1, MAX_TREE_LIMIT),
-            _ => {}
+            _ => {
+                return Err(ApiError::bad_request(format!(
+                    "unknown query parameter: {name}"
+                )));
+            }
         }
     }
     let task_id = TaskId::new(task_id);

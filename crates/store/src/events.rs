@@ -51,7 +51,7 @@ pub fn prune_events(conn: &Connection, retention_window: usize) -> Result<usize,
     Ok(removed)
 }
 
-/// Backfill events after `after_seq`, failing closed when the cursor predates retention.
+/// Backfill events after `after_seq`, rejecting cursors outside the retained log.
 ///
 /// The newest `retention_window` events are retained; an older cursor cannot be replayed
 /// and the caller must reload the Snapshot instead.
@@ -62,6 +62,9 @@ pub fn list_events_after(
     retention_window: usize,
 ) -> Result<Vec<HubEventEnvelope>, StoreError> {
     let latest = latest_seq(conn)?;
+    if after_seq > latest {
+        return Err(StoreError::invalid("cursor is ahead of the event log"));
+    }
     if after_seq < latest.saturating_sub(retention_window as u64) {
         return Err(StoreError::CursorExpired);
     }
