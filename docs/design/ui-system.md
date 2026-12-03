@@ -8,7 +8,7 @@ Myrlet is operational infrastructure, not a chatbot or decorative SaaS dashboard
 
 - **Calm & precise**: restrained solid surfaces, clear labels, aligned identifiers, explicit state.
 - **Truthful**: never invent percentages, step counts, running verdicts, or success/failure from `finished`, `cancelled`, or offline Workers.
-- **Read-only by contract**: the Web UI observes the Hub. Creating, importing, cancelling, finishing, adding subtasks, and copy/retry are CLI operations and appear nowhere in this UI.
+- **Task operations are observational**: the workspace does not create/import/cancel/finish Tasks, add subtasks, or retry Executions. It may expose copy-to-CLI shortcuts, but copying a command never executes it. Worker enrollment and administration remain separate, explicit controls in the Workers surface and must use the Hub's authorization contract.
 - **Accessible without color**: give every Task status a distinct 16px icon with an accessible Chinese name, and show the visible Chinese label in the Inspector and status filters; keep full keyboard reachability, visible focus rings, and reduced-motion support.
 - **Avoid**: nested decorative cards, gradients/glows, ambient animation, hover-only critical actions, native `<select>` elements, or ad-hoc colors/spacing outside shared tokens.
 
@@ -27,7 +27,72 @@ Explain `held` with the blocking dependency IDs and statuses, and `queued` with 
 - **Storage**: only the non-sensitive appearance preference (`myrlet.theme`), Board layout offsets (`myrlet.atlas.positions`), and the origin-bound Admin session (`myrlet.authToken`: one token, two-hour expiry, cleared on disconnect or `401`) are persisted; **never** store bearer tokens in `localStorage`, URLs, or packaged assets.
 - **Controls**: no native `<select>` anywhere. Segmented controls (`.mode-switch`, `.theme-segment`), pills, and buttons carry every choice.
 
-## 3. V1 Workspace Information Architecture
+## 3. Shared Visual and Interaction Rules
+
+These rules make Quiet Precision actionable across the Canvas, List, Inspector, and Workers surfaces. They complement the V1 layout below; they do not change product semantics or introduce new UI capabilities.
+
+### Information hierarchy and density
+
+- Design for operational scanning, not marketing presentation. A surface should make its primary object, current observed state, and most useful next piece of context easy to identify.
+- Keep the overview concise: identity, state, and one or two decision-relevant signals belong in the primary surface. Put secondary metadata, full Activity, raw JSON, and long Results in the appropriate Inspector or reader view.
+- Do not repeat the same fact in the Canvas, List, Inspector, and status bar without a clear difference in aggregation or interaction. Each surface should add a distinct level of detail.
+- Use aligned columns for repeated records. Use the system monospace face only for IDs, code, shortcuts, and aligned numeric values; use the system sans face for labels and explanatory text.
+- Prefer readable rows, section headings, and subtle dividers for operational data. Use a card when it represents a meaningful object or independently grouped surface, not as a wrapper around every field. Avoid nested decorative cards.
+- Preserve the compact sizes defined in Tokens and Shared Controls. Density must come from hierarchy and alignment, not unreadably small text or undersized hit targets.
+
+### Surfaces, color, and shape
+
+- Use semantic CSS custom properties from `apps/web/src/styles/tokens.css`. Do not add raw colors, one-off spacing, arbitrary radii, or local theme overrides when an existing token expresses the same role.
+- Use the accent for interactive emphasis such as primary actions, focus, and selection. Do not use the accent as a substitute for Task, Worker, or connection-state semantics.
+- Every meaningful status must remain understandable without color: pair its semantic color with the shared icon and visible label. Unknown, stale, offline, and zero are different facts.
+- Establish hierarchy primarily through surface tone, borders, typography, and spacing. Reserve shadows for overlays or an explicitly selected/elevated object; do not use shadow as the default separator between every content block.
+- Use the shared radius scale consistently. Pills are for compact statuses, filters, and segmented choices; they are not a default shape for large content containers.
+
+### Component state contract
+
+Design and review every interactive or data-bearing component across the states that can actually occur. Do not treat the default screenshot as a complete design.
+
+| State | Required presentation |
+| --- | --- |
+| Default | Show the current value and its semantic label with the normal surface hierarchy. |
+| Hover | Provide transient pointer feedback only; do not make essential information or critical actions hover-only. |
+| Focus | Keep a visible focus indicator and a usable keyboard path. |
+| Selected | Distinguish persistent selection from transient hover; keep the selected object's identity readable. |
+| Disabled | Make the unavailable action visibly unavailable; where useful, explain the unmet requirement rather than relying on opacity alone. |
+| Loading | Indicate which region is loading. Preserve usable last-known data when it is still valid to display, and do not imply completion. |
+| Empty | Distinguish an actually empty collection from a filter with no matches. Explain the scope where that helps the user understand the result. |
+| Error | Show the failed operation or unavailable data source clearly. Offer retry only when retry is a valid and safe operation. |
+| Stale / disconnected | Preserve the last observation when appropriate, label it stale, and show connection state separately. A disconnected Hub does not prove a Worker or Execution has stopped. |
+| Unknown / missing | Do not render unknown as zero, healthy, offline, or a negative result. Preserve the distinction between absent data and a measured zero. |
+| Partial / truncated | State what was loaded and what is missing when the source provides totals or truncation metadata. Never present a partial Snapshot as complete. |
+
+### Interaction and accessibility
+
+- Every meaningful pointer interaction must have a keyboard-accessible equivalent. Keep focus order aligned with visual reading order and preserve visible focus rings.
+- Hover is transient feedback; selection is explicit state. Do not use hover styling to imply that an object is selected or that an operation has been committed.
+- Do not hide critical actions behind hover. A hover-revealed convenience action must also appear on keyboard focus and remain available through an accessible path on touch layouts.
+- Give icon-only controls an accessible name. Pair status icons with visible text wherever the surrounding layout permits; tooltips are supplementary, not the only label.
+- Overlays must define Escape behavior, focus entry, and focus restoration to the actual triggering control. Keep the existing Inspector and Workers overlay interaction contracts.
+- Task observation and Worker administration are separate interaction domains. Do not add Task-mutating controls to the observational Task workspace; keep explicitly authorized Worker administration in its dedicated surface.
+
+### Motion
+
+- Use the shared motion tokens for ordinary state and control transitions. Keep motion short and purposeful; do not add ambient animation or decorative looping effects.
+- Motion may explain a real state change, a live relationship, or user-triggered navigation. It must not imply progress or execution activity that the Hub has not reported.
+- Respect `prefers-reduced-motion`; reduce or remove non-essential movement without removing the underlying state change or information.
+
+### Responsive behavior
+
+- Adapt information hierarchy rather than simply scaling the desktop layout down. Preserve Task identity, status, and the primary navigation path before secondary metadata.
+- Collapse labels or secondary columns only when the same action and information remain accessible through an explicit accessible name, Inspector, or supported compact control.
+- Use the existing surface-width and stage-width behavior documented below. Add a new breakpoint only when a real layout transition requires it, and document the behavior it controls.
+- Verify narrow layouts for overflow, clipped controls, inaccessible hover actions, focus traps, and content that silently disappears.
+
+### Use of external design references
+
+External products are references for interaction and information-design patterns, not visual templates. Borrow useful approaches to task scanning, developer-oriented data presentation, dense detail panels, and operational status communication. Do not copy another product's brand colors, logo, proprietary typography, signature shapes, or page composition. Myrlet's tokens, architecture, and product semantics remain authoritative.
+
+## 4. V1 Workspace Information Architecture
 
 V1 is a single, full-bleed **spatial canvas** workspace with floating glass islands, plus a dense `List` as the alternate view, a floating Inspector, and a modal Workers surface. The canvas fills the viewport edge to edge; there are no bar rows.
 
@@ -51,14 +116,14 @@ Legacy V1 notes (still true of the List, Inspector content, and Workers overlay)
 
 **Excluded from V1 UI**: Task creation/import/cancel/finish/subtask/retry entry points, graph canvas mutation/workflow editors, Saved Views managers, a raw SSE event browser (the former Events tab), static login topology diagrams, and production-bundled demo fixtures or component galleries (keep fixtures/galleries test-only).
 
-## 4. Frontend ownership
+## 5. Frontend ownership
 
 - `App` composes the authentication gate and authenticated workspace. Its hooks own the Hub session and notifications across workspace mounts. `useHub` owns Snapshot, SSE, and enrollment. `useTaskDetail` owns selection and its reads.
 - The authenticated workspace owns Board/List mode, status filtering, tree expansion and Inspector behavior. The Task Detail panel owns its active tab and Result Reader interactions. Worker search belongs to Workers, with confirmation state local to each Worker card.
 - The Atlas owns its viewport, pointer gestures, and saved positions. List, Task Detail and Atlas share Task ordering and parent indexing. Each view projects those relationships for its own presentation.
 - `styles/app.css` imports feature styles in cascade order. `styles/tokens.css` defines the shared tokens. Tests under `src/__tests__/` follow feature ownership, with workspace flows covering the integration.
 
-## 5. Verification
+## 6. Verification
 
 Before shipping a UI change:
 1. Run the frontend typecheck, unit tests, and production build (`apps/web`), plus the Rust workspace checks (`hub` embeds `apps/web/dist`).
