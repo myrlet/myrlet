@@ -35,7 +35,7 @@ Catalog writes are Admin-only Hub routes; claimed-task reads stay Worker-local w
 | Bind ordered names | `myrlet bindings set worker:wkr_… --order review-followup` / `PUT /v1/bindings/{scope}` |
 | Read pinned context or a file | `myrlet context show <task-id>`, `myrlet context read <task-id> <skill> <path>` / none, Worker socket |
 
-`context show` returns ordered entries with provenance plus pinned skill metadata (name, revision, `SKILL.md` description, file list) and no skill bytes; `context read` returns one pinned file on demand.
+`context show` returns ordered entries with provenance plus pinned skill metadata (name, revision, `SKILL.md` description, file list) and no skill bytes; `context read` returns one pinned file on demand. On a cache miss the Worker may fetch only a file from a skill revision pinned to a Task it claimed. A failed fetch reports the requested revision and path and never falls back to the latest revision.
 
 ## Available, read, executed
 
@@ -43,7 +43,7 @@ Catalog writes are Admin-only Hub routes; claimed-task reads stay Worker-local w
 - **Requested/read** — the Harness asked for a file through `context read`; the Worker keeps a local receipt; the Hub records no read fact.
 - **Executed** — at most what the Harness's own stdout shows in [Activity](../architecture/harness-integration.md#activity-capture). Myrlet never asserts a skill was followed and adds no monitoring subsystem.
 
-Reads follow [path-safety rules](../architecture/security.md): relative paths only, no traversal, no symlinks, no executable contents, no credential distribution. Myrlet never runs a skill script, edits global Harness configuration (`CLAUDE.md`, `AGENTS.md`, shared skill directories, hooks, plugins), or grants a new permission.
+The Worker serves regular files under the pinned skill directory and rejects absolute paths, traversal and symlinks under the existing [path-safety rules](../architecture/security.md). A script can be read like any other file. Reading it never starts a process. Any later execution belongs to the Harness and uses its existing permissions. Catalog content must exclude credentials. Publishing a skill leaves global Harness configuration under operator control.
 
 ## Adopting today's prompts
 
@@ -51,7 +51,7 @@ Pre-release, adoption is explicit and one-way. `workspace.prompt` and the `worke
 
 ## Example: a review follow-up
 
-An operator publishes `review-followup` and the `pr-review-followup` skill, whose `SKILL.md` points at `references/checklist.md`, binds both at Hub defaults, and adds a Workspace binding placing `review-followup` last for `release-1`. A Task is submitted with only its goal: "Address the review comment on PR #412 and reply on the thread." At claim the Worker pins both Hub entries plus the Workspace entry; `context show` lists three attributable entries and one skill at revision 3.
+An operator publishes `review-followup` and the `pr-review-followup` skill, whose `SKILL.md` points at `references/checklist.md`, binds both at Hub defaults, and adds a Workspace binding placing `review-followup` last for `release-1`. A Task is submitted with only its goal: "Address the review comment on PR #412 and reply on the thread." At claim the Hub resolves two entries in order: the Hub-bound skill at revision 3 and the Workspace-bound prompt. The Worker shows both entries and their sources in `context show`.
 
 While it runs, the operator fixes a typo in `references/checklist.md` and republishes the skill as revision 4. The Task still reads revision 3, a retried Task claims revision 4, and replaying the first claim after a restart returns revision 3.
 
