@@ -7,10 +7,12 @@ use std::io::{self, Write};
 use myrlet_protocol::{GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressSummary};
 use serde::Serialize;
 
+mod context;
 mod setup;
 mod tasks;
 mod workers;
 
+pub use self::context::{binding_record, prompt_list, prompt_record, skill_list, skill_record};
 pub use self::setup::{
     capability_added, capability_list, capability_removed, policy, stats, workspace_list,
     workspace_record, workspace_removed,
@@ -110,24 +112,59 @@ pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply) -> io::Result<()> 
     }
     if let Some(context) = &reply.context {
         writeln!(out, "Workspace: {}", context.workspace_id)?;
+        writeln!(out, "Prompts: {}", context.prompts.len())?;
+        for prompt in &context.prompts {
+            writeln!(
+                out,
+                "  {} [{}] {} bytes",
+                sanitize_terminal(&prompt.name),
+                sanitize_terminal(&prompt.source),
+                prompt.byte_length
+            )?;
+        }
+        writeln!(out, "Skills: {}", context.skills.len())?;
+        for skill in &context.skills {
+            writeln!(
+                out,
+                "  {} [{}] {}",
+                sanitize_terminal(&skill.name),
+                list(&skill.sources),
+                sanitize_terminal(&skill.description)
+            )?;
+        }
+        if context.truncated {
+            writeln!(out, "Index truncated at the fixed entry bound")?;
+        }
+    }
+    if let Some(page) = &reply.page {
+        write!(out, "{}", sanitize_terminal(&page.text))?;
+        if !page.text.ends_with('\n') {
+            writeln!(out)?;
+        }
         writeln!(
             out,
-            "WorkspacePrompt:\n{}",
-            context
-                .workspace_prompt
+            "Page: {} {}{} (done: {})",
+            page.kind,
+            page.name.as_deref().unwrap_or("all"),
+            page.path
                 .as_deref()
-                .map(sanitize_terminal)
-                .unwrap_or_else(|| "(none)".to_string())
+                .map(|path| format!(" {path}"))
+                .unwrap_or_default(),
+            page.done
         )?;
-        writeln!(
-            out,
-            "WorkerPrompt:\n{}",
-            context
-                .worker_prompt
-                .as_deref()
-                .map(sanitize_terminal)
-                .unwrap_or_else(|| "(none)".to_string())
-        )?;
+        if let Some(cursor) = &page.next_cursor {
+            writeln!(
+                out,
+                "Continue: myrlet context {} read {} {}--cursor {}",
+                page.kind,
+                page.task_id,
+                page.name
+                    .as_deref()
+                    .map(|name| format!("{name} "))
+                    .unwrap_or_default(),
+                cursor
+            )?;
+        }
     }
     for warning in &reply.warnings {
         writeln!(out, "Warning: {warning}")?;

@@ -51,7 +51,7 @@ pub async fn create_workspace(
     .await
 }
 
-/// `PATCH /v1/workspaces/{id}`: update the display name and/or prompt (Admin only).
+/// `PATCH /v1/workspaces/{id}`: update the display name (Admin only).
 pub async fn update_workspace(
     State(state): State<HubState>,
     headers: HeaderMap,

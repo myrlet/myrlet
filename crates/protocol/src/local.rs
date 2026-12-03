@@ -12,22 +12,13 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{TaskId, WorkspaceId};
+use crate::context::{ContextIndex, ContextPage};
+use crate::id::TaskId;
 
 /// Bound on one control request, matching the Hub's fixed request timeout.
 const LOCAL_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Bound on one control reply line: both claim prompts at their maximum encoded size.
 const MAX_LOCAL_REPLY_BYTES: u64 = 256 * 1024;
-
-/// Prompt context captured by the first committed claim and kept in the Worker's local
-/// Task record. It is returned only through the execution-local control channel.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ClaimPromptContext {
-    pub workspace_id: WorkspaceId,
-    pub workspace_prompt: Option<String>,
-    pub worker_prompt: Option<String>,
-}
 
 /// One execution-local request the CLI hands to the running Worker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,8 +28,21 @@ pub struct ClaimPromptContext {
     rename_all_fields = "camelCase"
 )]
 pub enum LocalCommand {
-    /// Return the prompt context captured by this Task's first committed claim.
+    /// Return the bounded context index captured by this Task's first committed claim.
     ContextShow { task_id: TaskId },
+    /// Read effective prompt texts in order, or one named prompt, as one bounded page.
+    ContextPromptsRead {
+        task_id: TaskId,
+        name: Option<String>,
+        cursor: Option<String>,
+    },
+    /// Read one skill file (default SKILL.md) as one bounded page.
+    ContextSkillsRead {
+        task_id: TaskId,
+        name: String,
+        path: Option<String>,
+        cursor: Option<String>,
+    },
     /// The Harness globally rewrote its Progress file: request one reconciliation.
     ProgressSync { task_id: TaskId },
     /// The Harness finished its own work: request Result reconciliation, never termination.
@@ -56,6 +60,8 @@ impl LocalCommand {
     pub fn task_id(&self) -> &TaskId {
         match self {
             Self::ContextShow { task_id }
+            | Self::ContextPromptsRead { task_id, .. }
+            | Self::ContextSkillsRead { task_id, .. }
             | Self::ProgressSync { task_id }
             | Self::Done { task_id }
             | Self::ResultCheck { task_id }
@@ -68,6 +74,8 @@ impl LocalCommand {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::ContextShow { .. } => "context_show",
+            Self::ContextPromptsRead { .. } => "context_prompts_read",
+            Self::ContextSkillsRead { .. } => "context_skills_read",
             Self::ProgressSync { .. } => "progress_sync",
             Self::Done { .. } => "done",
             Self::ResultCheck { .. } => "result_check",
@@ -99,9 +107,12 @@ pub struct LocalReply {
     /// SHA-256 of the local content, when present.
     #[serde(default)]
     pub local_sha256: Option<String>,
-    /// Claim-captured prompt context, present only for `context show`.
+    /// Bounded claim-captured context index, present only for context show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context: Option<ClaimPromptContext>,
+    pub context: Option<ContextIndex>,
+    /// One paged content read, present only for context prompts/skills read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<ContextPage>,
 }
 
 impl LocalReply {
@@ -116,6 +127,7 @@ impl LocalReply {
             hub_sha256: None,
             local_sha256: None,
             context: None,
+            page: None,
         }
     }
 
@@ -138,6 +150,7 @@ impl LocalReply {
             hub_sha256: None,
             local_sha256: None,
             context: None,
+            page: None,
         }
     }
 }
@@ -292,17 +305,17 @@ mod tests {
         assert!(rejected.task_id.is_empty());
 
         let context = LocalReply {
-            context: Some(ClaimPromptContext {
-                workspace_id: WorkspaceId::new("ops"),
-                workspace_prompt: Some("workspace".into()),
-                worker_prompt: Some("worker".into()),
+            context: Some(ContextIndex {
+                workspace_id: crate::WorkspaceId::new("ops"),
+                prompts: Vec::new(),
+                skills: Vec::new(),
+                truncated: false,
             }),
             ..LocalReply::accepted(&command, "context")
         };
         let value = serde_json::to_value(&context).unwrap();
         assert_eq!(value["context"]["workspaceId"], "ops");
-        assert_eq!(value["context"]["workspacePrompt"], "workspace");
-        assert_eq!(value["context"]["workerPrompt"], "worker");
+        assert_eq!(value["context"]["prompts"], serde_json::json!([]));
     }
 
     #[cfg(unix)]

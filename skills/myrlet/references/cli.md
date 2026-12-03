@@ -36,11 +36,21 @@ Executable: `myrlet`.
 | `myrlet [--json] capabilities add <name> --description <text>` | Admin | Add a capability name to the list |
 | `myrlet [--json] capabilities remove <name>` | Admin | Remove a capability name; fails while a non-terminal Task still requires it |
 | `myrlet [--json] workspaces list` | Owner or Admin | The logical Workspace catalog, id-ordered |
-| `myrlet [--json] workspaces show <id>` | Owner or Admin | One Workspace, including its prompt |
-| `myrlet [--json] workspaces add <id> --name <name> [--prompt <text>]` | Admin | Create a Workspace; a duplicate id is a conflict |
-| `myrlet [--json] workspaces update <id> [--name <name>] [--prompt <text> \| --clear-prompt]` | Admin | Update a Workspace; `--clear-prompt` removes its prompt |
+| `myrlet [--json] workspaces show <id>` | Owner or Admin | One Workspace |
+| `myrlet [--json] workspaces add <id> --name <name>` | Admin | Create a Workspace; a duplicate id is a conflict |
+| `myrlet [--json] workspaces update <id> --name <name>` | Admin | Rename a Workspace |
 | `myrlet [--json] workspaces remove <id>` | Admin | Delete an unreferenced Workspace; `general` and referenced Workspaces are protected |
-| `myrlet [--json] context show <task-id>` | None; local Worker socket | Claim-captured Workspace and Worker prompt context for one registered Task |
+| `myrlet [--json] prompts list` | Owner or Admin | The current Hub-managed prompt catalog |
+| `myrlet [--json] prompts read <name>` | Owner or Admin | One current prompt and its text |
+| `myrlet [--json] prompts put <name> --file <path>` | Admin | Publish or replace one prompt |
+| `myrlet [--json] skills list` | Owner or Admin | The current Hub-managed skill catalog with file metadata |
+| `myrlet [--json] skills read <name>` | Owner or Admin | One current skill directory and every file |
+| `myrlet [--json] skills put <name> <directory>` | Admin | Publish or replace one skill directory; symlinks and non-UTF-8 files are rejected |
+| `myrlet [--json] bindings show <scope>` | Owner or Admin | One scope's ordered prompts and skill set |
+| `myrlet [--json] bindings set <scope> [--prompt <name>]... [--skill <name>]...` | Admin | Replace both binding lists at `hub`, `workspace:<id>`, or `worker:<id>` |
+| `myrlet [--json] context show <task-id>` | None; local Worker socket | Bounded claim-captured prompt/skill index for one registered Task |
+| `myrlet [--json] context prompts read <task-id> [name] [--cursor <c>]` | None; local Worker socket | Effective claim-captured prompt texts in order, or one named prompt, as a bounded page |
+| `myrlet [--json] context skills read <task-id> <name> [path] [--cursor <c>]` | None; local Worker socket | The selected skill's `SKILL.md` or one relative file, as a bounded page |
 | `myrlet [--json] policy show` | Owner or Admin | Read the Worker approval policy |
 | `myrlet [--json] policy set [--auto-approve <bool>]` | Admin | Enable/disable automatic Worker approval |
 
@@ -63,7 +73,7 @@ Executable: `myrlet`.
 
 The CLI presents the credential the command needs and never selects or infers a tier; the Hub decides.
 
-- Admin commands (`workers enroll/rotate/revoke/approve/update`, `capabilities add/remove`, `workspaces add/update/remove`, `policy set`) require `MYRLET_ADMIN_TOKEN`. They never fall back to a Worker credential.
+- Admin commands (`workers enroll/rotate/revoke/approve/update`, `capabilities add/remove`, `workspaces add/update/remove`, `prompts put`, `skills put`, `bindings set`, `policy set`) require `MYRLET_ADMIN_TOKEN`. They never fall back to a Worker credential.
 - Worker and Owner commands use the Hub-issued Worker credential at `$MYRLET_HOME/worker/credentials.json` when no Admin token is set. A `worker`-tier credential is limited to its claimed Task and one-hop related summaries; an `owner`-tier credential adds global reads and Task coordination under the Task ownership rules.
 - With `MYRLET_ADMIN_TOKEN` set, every command uses the Admin credential. The Admin principal cannot impersonate Worker execution operations.
 - A valid credential with an insufficient tier receives `403 Forbidden` with `requiredTier` and `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. An invalid or missing credential receives `401`. A Task outside a Worker's visibility boundary reads as `404`.
@@ -84,7 +94,7 @@ Task `requiredCapabilities` and a Worker's `worker.yaml` `capabilities` must nam
 
 ## Execution-local Commands
 
-`context show`, `progress sync`, `done`, `result check`, `result sync`, and `result status` take **no Hub credential**. They write one JSON request to `$MYRLET_HOME/worker/control.sock` and print a `LocalReply` that separates `localReceipt` from `hubConfirmed`. A Task ID this Worker never registered is rejected locally. `context show <task-id>` returns the Workspace and Worker prompts captured by that Task's first committed claim; it never rereads the mutable Hub catalog or current `worker.yaml`. The control-socket rule is owned by [Worker protocol — Worker local state, control socket, and shutdown](../../../docs/architecture/worker-protocol.md#worker-local-state-control-socket-and-shutdown).
+`context show`, `context prompts read`, `context skills read`, `progress sync`, `done`, `result check`, `result sync`, and `result status` take **no Hub credential**. They write one JSON request to `$MYRLET_HOME/worker/control.sock` and print a `LocalReply` that separates `localReceipt` from `hubConfirmed`. A Task ID this Worker never registered is rejected locally. The context commands read the complete prompts and skill files captured by that Task's first committed claim; they never reread the mutable Hub catalog and keep working while the Hub is unreachable. A partial page returns `nextCursor` and `done: false`; the final page returns `nextCursor: null` and `done: true`. The control-socket rule is owned by [Worker protocol — Worker local state, control socket, and shutdown](../../../docs/architecture/worker-protocol.md#worker-local-state-control-socket-and-shutdown).
 
 `progress sync <task-id>` asks the Worker to reread its recorded `progress.json`, validate and normalize the whole report, and send it only if it changed. It never requests Finish. A local receipt alone does not confirm Hub storage: `hubConfirmed` is true only for the current normalized value with a known Hub acknowledgement, and a valid report awaiting delivery is pending and unconfirmed. On invalid input the `outcome` names the validation failure and the Worker makes no Hub write; if the socket is unavailable there is no local receipt at all. See [Worker protocol — Progress sync](../../../docs/architecture/worker-protocol.md#progress-sync).
 

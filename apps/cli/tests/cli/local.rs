@@ -7,6 +7,8 @@ async fn execution_local_commands_require_a_worker_socket() {
     let url = "http://127.0.0.1:1";
     for args in [
         vec!["context", "show", "task_01"],
+        vec!["context", "prompts", "read", "task_01"],
+        vec!["context", "skills", "read", "task_01", "review"],
         vec!["progress", "sync", "task_01"],
         vec!["result", "check", "task_01"],
         vec!["result", "sync", "task_01"],
@@ -47,8 +49,9 @@ async fn context_show_reads_the_claim_snapshot_from_the_worker_socket() {
                     "warnings": [],
                     "context": {
                         "workspaceId": "ops",
-                        "workspacePrompt": "workspace snapshot",
-                        "workerPrompt": "worker snapshot"
+                        "prompts": [{"name":"review","source":"worker:wkr_000000000000","byteLength":18}],
+                        "skills": [{"name":"review","sources":["hub"],"description":"Review safely."}],
+                        "truncated": false
                     }
                 })
                 .to_string()
@@ -68,8 +71,69 @@ async fn context_show_reads_the_claim_snapshot_from_the_worker_socket() {
     assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
     let reply: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(reply["context"]["workspaceId"], "ops");
-    assert_eq!(reply["context"]["workspacePrompt"], "workspace snapshot");
-    assert_eq!(reply["context"]["workerPrompt"], "worker snapshot");
+    assert_eq!(reply["context"]["prompts"][0]["name"], "review");
+    assert_eq!(reply["context"]["prompts"][0]["byteLength"], 18);
+    assert_eq!(reply["context"]["skills"][0]["sources"][0], "hub");
+    server.join().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn context_reads_page_through_the_worker_socket_and_print_the_continuation() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    let home = short_worker_home("worker-bearer");
+    let socket = home.path().join("worker/control.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = String::new();
+        BufReader::new(stream.try_clone().unwrap())
+            .read_line(&mut request)
+            .unwrap();
+        let request: Value = serde_json::from_str(request.trim()).unwrap();
+        assert_eq!(request["operation"], "context_prompts_read");
+        assert_eq!(request["taskId"], "task_01");
+        assert_eq!(request["name"], "review");
+        assert_eq!(request["cursor"], "10");
+        stream
+            .write_all(
+                json!({
+                    "operation": "context_prompts_read",
+                    "taskId": "task_01",
+                    "localReceipt": true,
+                    "hubConfirmed": null,
+                    "outcome": "partial context read; continue with --cursor",
+                    "warnings": [],
+                    "page": {
+                        "taskId": "task_01",
+                        "kind": "prompts",
+                        "name": "review",
+                        "text": "first page",
+                        "done": false,
+                        "nextCursor": "20"
+                    }
+                })
+                .to_string()
+                .as_bytes(),
+            )
+            .unwrap();
+        stream.write_all(b"\n").unwrap();
+    });
+
+    let (code, stdout, stderr) = run_with_home(
+        &[
+            "context", "prompts", "read", "task_01", "review", "--cursor", "10",
+        ],
+        "http://127.0.0.1:1",
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    assert!(stdout.contains("first page"), "{stdout}");
+    assert!(stdout.contains("--cursor 20"), "{stdout}");
     server.join().unwrap();
 }
 

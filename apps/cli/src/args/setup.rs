@@ -3,7 +3,10 @@
 
 use myrlet_protocol::is_workspace_id;
 
-use super::{usage, RawArgs, Scanner, SetupCommand, WorkspacesCommand};
+use super::{
+    usage, BindingsCommand, PromptsCommand, RawArgs, Scanner, SetupCommand, SkillsCommand,
+    WorkspacesCommand,
+};
 use crate::CliError;
 
 pub(super) fn parse_workspaces(scanner: &mut Scanner) -> Result<WorkspacesCommand, CliError> {
@@ -22,30 +25,18 @@ pub(super) fn parse_workspaces(scanner: &mut Scanner) -> Result<WorkspacesComman
             let mut raw = RawArgs::parse(scanner)?;
             let id = validate_id(raw.positional("workspaces add <id>")?)?;
             let name = raw.required("--name")?;
-            let prompt = raw.single("--prompt")?;
             raw.finish("workspaces add")?;
-            Ok(WorkspacesCommand::Add { id, name, prompt })
+            Ok(WorkspacesCommand::Add { id, name })
         }
         Some("update") => {
             let mut raw = RawArgs::parse(scanner)?;
             let id = validate_id(raw.positional("workspaces update <id>")?)?;
             let name = raw.single("--name")?;
-            let clear_prompt = raw.flag("--clear-prompt");
-            let prompt = match (raw.single("--prompt")?, clear_prompt) {
-                (Some(_), true) => {
-                    return Err(usage("--prompt and --clear-prompt cannot be combined"))
-                }
-                (Some(prompt), false) => Some(Some(prompt)),
-                (None, true) => Some(None),
-                (None, false) => None,
-            };
             raw.finish("workspaces update")?;
-            if name.is_none() && prompt.is_none() {
-                return Err(usage(
-                    "workspaces update requires --name, --prompt, or --clear-prompt",
-                ));
+            if name.is_none() {
+                return Err(usage("workspaces update requires --name"));
             }
-            Ok(WorkspacesCommand::Update { id, name, prompt })
+            Ok(WorkspacesCommand::Update { id, name })
         }
         Some("remove") => {
             let mut raw = RawArgs::parse(scanner)?;
@@ -134,5 +125,78 @@ pub(super) fn parse_events(scanner: &mut Scanner) -> Result<SetupCommand, CliErr
         }
         Some(other) => Err(CliError::Usage(format!("unknown events command {other:?}"))),
         None => Err(CliError::Usage("events requires a command".to_string())),
+    }
+}
+
+pub(super) fn parse_prompts(scanner: &mut Scanner) -> Result<PromptsCommand, CliError> {
+    match scanner.take_token().as_deref() {
+        Some("list") => {
+            RawArgs::parse(scanner)?.finish("prompts list")?;
+            Ok(PromptsCommand::List)
+        }
+        Some("read") => {
+            let mut raw = RawArgs::parse(scanner)?;
+            let name = raw.positional("prompts read <name>")?;
+            raw.finish("prompts read")?;
+            Ok(PromptsCommand::Read { name })
+        }
+        Some("put") => {
+            let mut raw = RawArgs::parse(scanner)?;
+            let name = raw.positional("prompts put <name> --file <path>")?;
+            let file = raw.required("--file")?;
+            raw.finish("prompts put")?;
+            Ok(PromptsCommand::Put { name, file })
+        }
+        Some(other) => Err(usage(format!("unknown prompts command {other:?}"))),
+        None => Err(usage("prompts requires list, read, or put")),
+    }
+}
+
+pub(super) fn parse_skills(scanner: &mut Scanner) -> Result<SkillsCommand, CliError> {
+    match scanner.take_token().as_deref() {
+        Some("list") => {
+            RawArgs::parse(scanner)?.finish("skills list")?;
+            Ok(SkillsCommand::List)
+        }
+        Some("read") => {
+            let mut raw = RawArgs::parse(scanner)?;
+            let name = raw.positional("skills read <name>")?;
+            raw.finish("skills read")?;
+            Ok(SkillsCommand::Read { name })
+        }
+        Some("put") => {
+            let mut raw = RawArgs::parse(scanner)?;
+            let name = raw.positional("skills put <name> <directory>")?;
+            let directory = raw.positional("skills put <name> <directory>")?;
+            raw.finish("skills put")?;
+            Ok(SkillsCommand::Put { name, directory })
+        }
+        Some(other) => Err(usage(format!("unknown skills command {other:?}"))),
+        None => Err(usage("skills requires list, read, or put")),
+    }
+}
+
+pub(super) fn parse_bindings(scanner: &mut Scanner) -> Result<BindingsCommand, CliError> {
+    match scanner.take_token().as_deref() {
+        Some("show") => {
+            let mut raw = RawArgs::parse(scanner)?;
+            let scope = raw.positional("bindings show <scope>")?;
+            raw.finish("bindings show")?;
+            Ok(BindingsCommand::Show { scope })
+        }
+        Some("set") => {
+            let mut raw = RawArgs::parse(scanner)?;
+            let scope = raw.positional("bindings set <scope>")?;
+            let prompts = raw.list("--prompt");
+            let skills = raw.list("--skill");
+            raw.finish("bindings set")?;
+            Ok(BindingsCommand::Set {
+                scope,
+                prompts,
+                skills,
+            })
+        }
+        Some(other) => Err(usage(format!("unknown bindings command {other:?}"))),
+        None => Err(usage("bindings requires show or set")),
     }
 }

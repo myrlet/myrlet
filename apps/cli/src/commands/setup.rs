@@ -6,7 +6,7 @@ use std::io::Write;
 use myrlet_client::Client;
 
 use super::watch::watch;
-use super::workspaces;
+use super::{context, workspaces};
 use super::{render, runtime};
 use crate::args::SetupCommand;
 use crate::output;
@@ -24,6 +24,9 @@ pub(super) async fn execute<W: Write>(
         SetupCommand::Workspaces(command) => {
             workspaces::execute(client, command, json, stdout).await
         }
+        SetupCommand::Prompts(command) => context::prompts(client, command, json, stdout).await,
+        SetupCommand::Skills(command) => context::skills(client, command, json, stdout).await,
+        SetupCommand::Bindings(command) => context::bindings(client, command, json, stdout).await,
         SetupCommand::PolicyShow => {
             let settings = client.security_trust().await.map_err(runtime)?;
             render(stdout, &settings, json, |out| {

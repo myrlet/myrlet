@@ -29,6 +29,8 @@ pub enum StoreError {
     WorkspaceInUse,
     #[error("the general workspace cannot be deleted")]
     WorkspaceProtected,
+    #[error("the context snapshot is {size} bytes, exceeding the {limit} byte limit")]
+    ContextSnapshotTooLarge { size: usize, limit: usize },
     #[error("invalid input: {0}")]
     InvalidInput(String),
     #[error("event cursor is older than the retained window")]

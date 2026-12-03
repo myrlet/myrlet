@@ -15,6 +15,8 @@ pub mod bundle;
 pub mod capability;
 pub mod claim;
 pub mod commands;
+pub mod context;
+pub mod context_api;
 pub mod eligibility;
 pub mod enrollment;
 pub mod error;

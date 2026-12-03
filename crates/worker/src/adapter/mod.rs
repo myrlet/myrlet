@@ -101,14 +101,14 @@ pub enum AdapterError {
 }
 
 /// The exact startup prompt: Task identification, the Task directory, the operational
-/// reporting instructions from [`harness-integration.md`], a command to read the
-/// claim-captured Workspace and Worker prompts locally, and the original Task prompt
+/// reporting instructions from [`harness-integration.md`], the commands that read the
+/// claim-captured context index and effective prompts locally, and the original Task prompt
 /// verbatim.
 ///
-/// Workspace and Worker prompts are deliberately not inlined. The Harness reads their
-/// claim-captured values through `myrlet --json context show <task-id>`. The resulting
-/// string is byte-stable and checked against the argv-safe bound so Activity `seq 0`
-/// records exactly what the Harness received.
+/// Prompt and skill bodies are deliberately not inlined. The Harness reads the bounded
+/// index and effective texts through the local `context` commands. The resulting string is
+/// byte-stable and checked against the argv-safe bound so Activity `seq 0` records exactly
+/// what the Harness received.
 pub fn build_startup_prompt(req: &SubmitRequest) -> Result<String, StartupPromptError> {
     let task = &req.task_id;
     let dir = req.task_dir.display();
@@ -154,10 +154,13 @@ The Progress file is limited to 64 KiB and the compact report to 16 KiB.\n\
 Optionally write the final Markdown result (private mode 0600, up to 64 KiB) to {result}\n\
 Before exiting, run: myrlet done {task}\n\
 {context}\n\
-Before starting work, read the Workspace and Worker context captured by this Task's claim:\n  \
+Before starting work, read the bounded context index captured by this Task's claim:\n  \
 myrlet --json context show {task}\n\
-Follow the returned `workspacePrompt` and `workerPrompt` when present. They are not\n\
-repeated in this startup prompt.\n\
+Read the effective prompts in order before acting:\n  \
+myrlet --json context prompts read {task}\n\
+Skills are optional. Read a selected skill's SKILL.md, or a relative file inside it, with:\n  \
+myrlet --json context skills read {task} <name> [path]\n\
+Context and skill bodies are not repeated in this startup prompt.\n\
 \n\
 Task prompt:\n\
 {prompt}",

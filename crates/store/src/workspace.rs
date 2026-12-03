@@ -1,5 +1,4 @@
-//! The Workspace catalog: authenticated logical Task grouping with prompts
-//! (`workspaces.md`).
+//! The Workspace catalog: authenticated logical Task grouping (`workspaces.md`).
 //!
 //! `general` always exists and cannot be deleted. A Workspace still referenced by
 //! any Task, terminal or not, cannot be deleted. Every change emits one
@@ -21,16 +20,14 @@ pub const GENERAL_WORKSPACE_ID: &str = "general";
 
 /// The whole catalog, id-ordered.
 pub fn list_workspaces(conn: &Connection) -> Result<WorkspaceListResponse, StoreError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, name, prompt, created_at_ms, updated_at_ms FROM workspaces ORDER BY id ASC",
-    )?;
+    let mut stmt = conn
+        .prepare("SELECT id, name, created_at_ms, updated_at_ms FROM workspaces ORDER BY id ASC")?;
     let rows = stmt.query_map([], |row| {
         Ok(Workspace {
             id: WorkspaceId::new(row.get::<_, String>(0)?),
             name: row.get(1)?,
-            prompt: row.get(2)?,
-            created_at_ms: row.get(3)?,
-            updated_at_ms: row.get(4)?,
+            created_at_ms: row.get(2)?,
+            updated_at_ms: row.get(3)?,
         })
     })?;
     let mut workspaces = Vec::new();
@@ -65,14 +62,13 @@ pub fn create_workspace(
         return Err(StoreError::WorkspaceExists);
     }
     tx.execute(
-        "INSERT INTO workspaces (id, name, prompt, created_at_ms, updated_at_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?4)",
-        params![request.id.as_str(), request.name, request.prompt, now_ms],
+        "INSERT INTO workspaces (id, name, created_at_ms, updated_at_ms) \
+         VALUES (?1, ?2, ?3, ?3)",
+        params![request.id.as_str(), request.name, now_ms],
     )?;
     let workspace = Workspace {
         id: request.id.clone(),
         name: request.name.clone(),
-        prompt: request.prompt.clone(),
         created_at_ms: now_ms,
         updated_at_ms: now_ms,
     };
@@ -81,7 +77,7 @@ pub fn create_workspace(
     Ok((workspace, event))
 }
 
-/// Update the display name and/or prompt; an absent field keeps its stored value.
+/// Update the display name; an absent field keeps its stored value.
 pub fn update_workspace(
     conn: &mut Connection,
     id: &WorkspaceId,
@@ -94,18 +90,13 @@ pub fn update_workspace(
     let tx = conn.transaction()?;
     let current = load_workspace(&tx, id)?.ok_or(StoreError::NotFound)?;
     let name = request.name.clone().unwrap_or_else(|| current.name.clone());
-    let prompt = match &request.prompt {
-        Some(value) => value.clone(),
-        None => current.prompt.clone(),
-    };
     tx.execute(
-        "UPDATE workspaces SET name = ?1, prompt = ?2, updated_at_ms = ?3 WHERE id = ?4",
-        params![name, prompt, now_ms, id.as_str()],
+        "UPDATE workspaces SET name = ?1, updated_at_ms = ?2 WHERE id = ?3",
+        params![name, now_ms, id.as_str()],
     )?;
     let workspace = Workspace {
         id: id.clone(),
         name,
-        prompt,
         created_at_ms: current.created_at_ms,
         updated_at_ms: now_ms,
     };
@@ -131,6 +122,7 @@ pub fn remove_workspace(
     if removed == 0 {
         return Err(StoreError::NotFound);
     }
+    crate::context::remove_workspace_binding(&tx, id)?;
     let event = changed_event(&tx, id, true, now_ms)?;
     tx.commit()?;
     Ok((
@@ -160,30 +152,17 @@ pub fn require_workspace(conn: &Connection, def: &TaskDefinition) -> Result<(), 
     Ok(())
 }
 
-/// The applicable prompt delivered only to the claiming Worker.
-pub fn workspace_prompt(conn: &Connection, id: &WorkspaceId) -> Result<Option<String>, StoreError> {
-    let prompt: Option<Option<String>> = conn
-        .query_row(
-            "SELECT prompt FROM workspaces WHERE id = ?1",
-            params![id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    prompt.ok_or(StoreError::NotFound)
-}
-
 fn load_workspace(conn: &Connection, id: &WorkspaceId) -> Result<Option<Workspace>, StoreError> {
     Ok(conn
         .query_row(
-            "SELECT id, name, prompt, created_at_ms, updated_at_ms FROM workspaces WHERE id = ?1",
+            "SELECT id, name, created_at_ms, updated_at_ms FROM workspaces WHERE id = ?1",
             params![id.as_str()],
             |row| {
                 Ok(Workspace {
                     id: WorkspaceId::new(row.get::<_, String>(0)?),
                     name: row.get(1)?,
-                    prompt: row.get(2)?,
-                    created_at_ms: row.get(3)?,
-                    updated_at_ms: row.get(4)?,
+                    created_at_ms: row.get(2)?,
+                    updated_at_ms: row.get(3)?,
                 })
             },
         )

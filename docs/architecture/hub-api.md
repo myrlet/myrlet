@@ -21,7 +21,7 @@ Every failure returns `{ "error": "<StableCode>", "message": "<fixed safe messag
 
 `401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. `404 NotFound` may conceal a Task outside a Worker's visibility boundary.
 
-Workspace catalog failures use `409 WorkspaceExists`, `409 WorkspaceProtected`, and `409 WorkspaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `workspaceId` is `400 InvalidInput`.
+Workspace catalog failures use `409 WorkspaceExists`, `409 WorkspaceProtected`, and `409 WorkspaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `workspaceId` is `400 InvalidInput`. A claim whose resolved context snapshot exceeds the fixed budget returns `409 ContextSnapshotTooLarge` and names the measured size and limit in its message.
 
 ## Authorization on the Wire
 
@@ -124,7 +124,12 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | `GET /v1/settings/security-trust` | Admin only. Read the Hub-wide trust policy `requireWorkerApproval`. Its semantics are owned by [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval). |
 | `GET /v1/capabilities` | Any authenticated tier. Returns `[{ name, description }]`. See [Authorization — Capability list](authorization.md#capability-list). |
 | `GET /v1/workspaces` | Owner/Admin. The whole Workspace catalog, id-ordered. See [Workspaces](workspaces.md). |
-| `GET /v1/workspaces/{id}` | Owner/Admin. One Workspace, including its prompt. |
+| `GET /v1/workspaces/{id}` | Owner/Admin. One Workspace. |
+| `GET /v1/prompts` | Owner/Admin. Current prompt catalog. See [Prompt and Skill Context](context.md). |
+| `GET /v1/prompts/{name}` | Owner/Admin. One current prompt. |
+| `GET /v1/skills` | Owner/Admin. Current skill catalog with file metadata. |
+| `GET /v1/skills/{name}` | Owner/Admin. One current skill directory with every file. |
+| `GET /v1/bindings/{scope}` | Owner/Admin. One canonical binding scope (`hub`, `workspace:<id>`, or `worker:<id>`). |
 | `GET /v1/stats` | Owner/Admin. Lightweight read-only Hub operations overview: online/offline Worker counts, Task counts per status, and queued-wait counts. See [Hub operations statistics](#hub-operations-statistics). |
 
 ### Task Coordination (Owner-tier Worker credential or Admin, subject to Task ownership)
@@ -152,9 +157,12 @@ This tier exposes the Task coordination operations already defined by the V1 Tas
 | `POST /v1/workers/{id}/approve` | Approve a pending Worker. Repeating approval for an approved Worker succeeds. A revoked Worker requires a new Pair. |
 | `POST /v1/capabilities` | Add a capability `{ name, description }`; a duplicate name returns `409`. Admin-only. See [Authorization — Capability list](authorization.md#capability-list). |
 | `DELETE /v1/capabilities/{name}` | Remove a capability; returns `409` while any non-terminal Task's `requiredCapabilities` contains it. Admin-only. See [Authorization — Capability list](authorization.md#capability-list). |
-| `POST /v1/workspaces` | Create a Workspace `{ id, name, prompt? }`; duplicate id returns `409 WorkspaceExists`. Admin-only. See [Workspaces](workspaces.md). |
-| `PATCH /v1/workspaces/{id}` | Update any present `name` and/or `prompt`; `null` clears the prompt. Admin-only. |
+| `POST /v1/workspaces` | Create a Workspace `{ id, name }`; duplicate id returns `409 WorkspaceExists`. Admin-only. See [Workspaces](workspaces.md). |
+| `PATCH /v1/workspaces/{id}` | Update a present `name`. Admin-only. |
 | `DELETE /v1/workspaces/{id}` | Delete an unreferenced Workspace. `general` returns `409 WorkspaceProtected`; any referenced Workspace returns `409 WorkspaceInUse`. Admin-only. |
+| `PUT /v1/prompts/{name}` | Publish or replace `{ text }`. Admin-only. See [Prompt and Skill Context](context.md). |
+| `PUT /v1/skills/{name}` | Atomically replace a skill with `{ files: [{ path, text }] }`; must include `SKILL.md`. Admin-only. |
+| `PUT /v1/bindings/{scope}` | Replace both lists with `{ prompts, skills }` at `hub`, `workspace:<id>`, or `worker:<id>`. Admin-only. |
 
 ### Worker Control & Reporting (Worker credential: `worker` or `owner` tier)
 
@@ -183,7 +191,7 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 - If `executorKind` is omitted the Hub resolves the Task's `preferredExecutorKind` when configured, else the Worker's first configured kind; a preference never blocks a claim.
 - The claim is committed by writing the claim fields onto the Task and moving it to `dispatched`. The single-writer transaction lets one racing claim win. A losing claimant receives `409 InvalidTransition` / `409 AlreadyClaimed`.
 - Replaying the claim for a Task still `dispatched` and claimed by the same Worker and Slot returns the existing Task. Terminal Tasks return `409 AlreadyClaimed`. A different Worker or Slot cannot recover that claim.
-- Returns `ClaimTaskResponse { task, workspacePrompt }`. The **first committed claim** captures the applicable [Workspace](workspaces.md) prompt (or `null`) on the Task row in the claim transaction. A replayed claim returns that captured value even if the catalog prompt has since changed or been cleared, so the execution context of a claimed Task never changes mid-handoff. It is delivered only here, to the claiming Worker; the captured value never appears on Task reads, Task lists, the Snapshot, Worker inventory, or SSE payloads.
+- Returns `ClaimTaskResponse { task, context }`. The **first committed claim** resolves the Hub, Workspace, and claiming Worker bindings and captures the complete ordered prompt texts and bound skill files on the Task row in the claim transaction. A repeated prompt name appears once at its most specific scope; repeated skills list every source. The fixed 1 MiB serialized budget is checked before the claim commits. A replayed claim returns the stored snapshot byte for byte even if catalog content has since changed. It is delivered only here, to the claiming Worker; the captured snapshot never appears on Task reads, Task lists, the Snapshot, Worker inventory, or SSE payloads. See [Prompt and Skill Context](context.md).
 
 ## Worker Progress, Result, Finish, and Activity Reporting (HTTP)
 
@@ -267,7 +275,7 @@ The Activity model, field sources, token normalization, and the not-collected li
 
 - `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAt`, `eventCursor`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Configuration](configuration.md#fixed-constants));
 - connected/disconnected Workers with approval status, permission tier, Hub-stored `name` and `roles`, scheduling inventory (`slots`, `capabilities`, `executorKinds`, and the derived `unknownCapabilities` list), and observation timestamps. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
-- Task summaries (status, hierarchy, `workspaceId`, `dependencies`, `blockedBy`, claim summary, `progressSummary`, and `activityCount`). Summaries never carry Activity item bodies, the Summary (`harnessSummary`) text, or any Workspace prompt.
+- Task summaries (status, hierarchy, `workspaceId`, `dependencies`, `blockedBy`, claim summary, `progressSummary`, and `activityCount`). Summaries never carry Activity item bodies, the Summary (`harnessSummary`) text, or any claim-captured context.
 
 Snapshot is purely observational and never reserves capacity.
 

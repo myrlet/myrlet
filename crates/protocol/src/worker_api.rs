@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::context::ClaimContextSnapshot;
 use crate::id::{SlotId, TaskId};
 use crate::inventory::ExecutorKind;
 use crate::snapshot::SnapshotWorker;
@@ -23,13 +24,13 @@ pub struct ClaimTaskRequest {
 
 /// `POST /v1/workers/claim` response: the one committed claim, written onto the Task.
 ///
-/// `workspacePrompt` is captured by the first committed claim and returned unchanged
-/// on replay; it is never part of a Task read or the Snapshot.
+/// `context` is the complete prompt/skill snapshot captured by the first committed claim
+/// and returned unchanged on replay; it is never part of a Task read or the Snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaimTaskResponse {
     pub task: TaskRecord,
-    pub workspace_prompt: Option<String>,
+    pub context: ClaimContextSnapshot,
 }
 
 /// Whether a Task may be claimed right now, and why not.
@@ -176,11 +177,15 @@ mod tests {
     fn claim_response_nests_only_the_task() {
         let value = serde_json::to_value(ClaimTaskResponse {
             task: record(),
-            workspace_prompt: Some("workspace context".into()),
+            context: ClaimContextSnapshot {
+                workspace_id: WorkspaceId::new("general"),
+                prompts: Vec::new(),
+                skills: Vec::new(),
+            },
         })
         .unwrap();
         assert_eq!(value["task"]["status"], "queued");
-        assert_eq!(value["workspacePrompt"], "workspace context");
+        assert_eq!(value["context"]["workspaceId"], "general");
     }
 
     #[test]

@@ -13,7 +13,6 @@ Hub configuration is YAML at `$MYRLET_HOME/hub/hub.yaml` and accepts only `bindA
 - `hub` — the Hub base URL the Worker connects to.
 - `hubCaFile` — optional extra CA bundle for mandatory `wss://` TLS verification.
 - `shutdownTimeoutMs` — optional drain bound on `SIGTERM` / `SIGINT` (default 30 s).
-- `prompt` — optional Worker-level prompt for every Task this Worker handles, at most 64 KiB of UTF-8, nonblank, and never containing NUL. The first committed claim captures it in the Worker's local Task record; the Harness reads it on demand through `myrlet context show <task-id>`. It applies to every configured Executor kind, stays local, is never reported as Worker inventory, and is not a Hub-managed Workspace setting.
 - `slots` — Slot count, `0..=256` (default `0`, so a Worker with no Slots never claims). The Worker derives the Slot IDs `slot-1` … `slot-N`; `slotId` stays on the wire and on the Task.
 - `capabilities` — a list of Worker-level capability names, chosen from the Hub's [Capability list](authorization.md#capability-list); at most 16 per Worker. Myrlet never installs or probes them.
 - `executors` — ordered adapters, each a `kind` (`claude`, `codex`, `pi`, or `process`) plus an optional local `path` (default: resolve the kind's binary from `PATH`). Only `process` takes `args`. The first Executor is the default; each kind appears at most once. There is no Executor `id` and no Executor timeout: the only execution timeout is the Task's `execution.timeoutSeconds`. At least one Executor is required when `slots > 0`.
@@ -26,7 +25,6 @@ Example:
 hub: https://myrlet.example.com
 hubCaFile: /etc/myrlet/ca.pem
 shutdownTimeoutMs: 30000
-prompt: Follow the homelab conventions and report Progress as you go.
 slots: 4
 capabilities: [docker, homelab-net]
 executors:
@@ -58,8 +56,11 @@ These bounds are fixed and are not configurable.
 | Task Tree depth | 5 levels including the Root (`depth` 1..=5) | Maximum hierarchy depth. |
 | Workspace id | ASCII token, ≤ 64 chars | Stable identifier: ASCII alphanumerics and `.`, `_`, `:`, `+`, `-`; `.` and `..` are rejected; default `general`. |
 | Workspace name | 128 chars | Nonblank display name. |
-| Workspace prompt | 64 KiB UTF-8 | Optional reusable context captured by the claiming Worker and read through local `context show`; must not contain NUL. |
-| Worker prompt | 64 KiB UTF-8 | Optional local `worker.yaml` prompt captured by the claim; never Worker inventory; must not contain NUL. |
+| Prompt/skill name | ASCII token, ≤ 64 chars | Hub catalog name: ASCII alphanumerics and `.`, `_`, `:`, `+`, `-`; `.` and `..` are rejected. |
+| Prompt text | 1 MiB UTF-8 | Current catalog prompt bound; the complete claim snapshot bound below is authoritative. |
+| Claim context snapshot | 1 MiB serialized JSON | Complete resolved prompts, sources, skill metadata, paths, and file contents measured before the first claim commits. |
+| Local context page | 64 KiB UTF-8 | Maximum text bytes returned by one `context prompts read` or `context skills read` page, ending on a UTF-8 boundary. |
+| Local context index | 512 prompts / 512 skills | Fixed per-list entry bound; the index reports `truncated` when clipped. |
 | Startup prompt argv | 112 KiB UTF-8 | Maximum assembled prompt passed as one Harness argument; leaves headroom below Linux `MAX_ARG_STRLEN`. |
 | Capability name | `[a-z0-9][a-z0-9-]*`, ≤ 32 chars | Capability name format. |
 | Capabilities per Worker | 16 | Maximum capabilities a Worker may report. |

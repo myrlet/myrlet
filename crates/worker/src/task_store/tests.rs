@@ -106,7 +106,7 @@ fn non_option_fields_are_required_while_option_fields_stay_optional() {
         "lastProgressObservedMs",
         "lastResultObservedMs",
         "cancel",
-        "claimPromptContext",
+        "claimContextSnapshot",
         "submitError",
         "terminalAtMs",
     ] {

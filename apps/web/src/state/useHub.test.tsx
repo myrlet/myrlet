@@ -77,7 +77,6 @@ function workspace(id: string, name: string): Workspace {
   return {
     id,
     name,
-    prompt: null,
     createdAtMs: 1,
     updatedAtMs: 1,
   };

@@ -184,6 +184,15 @@ impl From<StoreError> for ApiError {
                 "NotTaskOwner",
                 "the worker is not the owner of this task or one of its ancestors",
             ),
+            StoreError::ContextSnapshotTooLarge { size, limit } => {
+                return Self::new(
+                    StatusCode::CONFLICT,
+                    "ContextSnapshotTooLarge",
+                    format!(
+                        "the resolved context snapshot is {size} bytes, exceeding the {limit} byte limit"
+                    ),
+                );
+            }
             StoreError::InvalidInput(_) => (
                 StatusCode::BAD_REQUEST,
                 "InvalidInput",

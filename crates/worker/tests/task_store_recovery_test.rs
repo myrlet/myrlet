@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 
 use myrlet_protocol::ExecutorKind;
 use myrlet_protocol::{ensure_private_dir, write_private_file_atomic};
-use myrlet_protocol::{ClaimPromptContext, WorkspaceId};
+use myrlet_protocol::{
+    page_text, ClaimContextSnapshot, ContextPrompt, ContextSkill, ContextSkillFile, WorkspaceId,
+    MAX_CONTEXT_PAGE_BYTES,
+};
 use myrlet_protocol::{SlotId, TaskId};
 use myrlet_worker::{LocalTaskRecord, StoreError, TaskStore};
 
@@ -38,14 +41,18 @@ fn write_record(dir: &Path, record: &LocalTaskRecord) {
 }
 
 #[test]
-fn claim_prompt_context_survives_a_worker_restart() {
+fn claim_context_snapshot_survives_a_worker_restart() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
     let mut task = record(&tasks, "task_prompt_context");
-    task.claim_prompt_context = Some(ClaimPromptContext {
+    task.claim_context_snapshot = Some(ClaimContextSnapshot {
         workspace_id: WorkspaceId::new("ops"),
-        workspace_prompt: Some("workspace snapshot".into()),
-        worker_prompt: Some("worker snapshot".into()),
+        prompts: vec![ContextPrompt {
+            name: "ops".into(),
+            source: "workspace:ops".into(),
+            text: "workspace snapshot".into(),
+        }],
+        skills: Vec::new(),
     });
     write_record(&task.task_dir, &task);
 
@@ -53,7 +60,62 @@ fn claim_prompt_context_survives_a_worker_restart() {
     let loaded = store
         .get(&TaskId::new("task_prompt_context"))
         .expect("Task remains registered");
-    assert_eq!(loaded.claim_prompt_context, task.claim_prompt_context);
+    assert_eq!(loaded.claim_context_snapshot, task.claim_context_snapshot);
+}
+
+#[test]
+fn captured_context_pages_and_unopened_skill_files_survive_a_restart() {
+    let temp = tempfile::tempdir().unwrap();
+    let tasks = support::tasks_dir(temp.path());
+    let mut task = record(&tasks, "task_context");
+    let long_prompt = format!("{}{}", "a".repeat(MAX_CONTEXT_PAGE_BYTES + 20), "é");
+    task.claim_context_snapshot = Some(ClaimContextSnapshot {
+        workspace_id: WorkspaceId::new("ops"),
+        prompts: vec![ContextPrompt {
+            name: "review".into(),
+            source: "hub".into(),
+            text: long_prompt.clone(),
+        }],
+        skills: vec![ContextSkill {
+            name: "review".into(),
+            sources: vec!["hub".into(), "workspace:ops".into()],
+            description: "Review safely.".into(),
+            files: vec![ContextSkillFile {
+                path: "references/checklist.md".into(),
+                text: "previously unopened checklist".into(),
+            }],
+        }],
+    });
+    write_record(&task.task_dir, &task);
+
+    // A new store instance is the restart boundary: no Hub is involved in these reads.
+    let store = TaskStore::open(tasks).expect("restart loads the Task record");
+    let snapshot = store
+        .get(&TaskId::new("task_context"))
+        .and_then(|record| record.claim_context_snapshot)
+        .expect("snapshot survives restart");
+    let text = snapshot.prompts_text(None).expect("effective prompt text");
+    let mut pages = Vec::new();
+    let mut cursor = None;
+    loop {
+        let (page, done, next) = page_text(&text, cursor.as_deref()).unwrap();
+        pages.push(page);
+        if done {
+            assert_eq!(next, None);
+            break;
+        }
+        cursor = next;
+    }
+    assert!(pages.len() > 1, "the long prompt is paged");
+    let complete = pages.concat();
+    assert!(complete.contains(&long_prompt));
+    assert!(complete.trim_end().ends_with('é'));
+    assert_eq!(
+        snapshot
+            .skill_text("review", Some("references/checklist.md"))
+            .as_deref(),
+        Some("previously unopened checklist")
+    );
 }
 
 #[test]

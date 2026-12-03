@@ -43,7 +43,7 @@ Hub reads (Owner or Admin; Worker only for its own Task and direct related Tasks
   workers show <id>                        One Worker with inventory, unknownCapabilities, and claimable Tasks
   capabilities list                        The Hub's Admin-managed capability list
   workspaces list                          The Workspace catalog (Owner or Admin)
-  workspaces show <id>                     One Workspace, including its prompt
+  workspaces show <id>                     One Workspace
   stats                                    Hub operations overview: Workers, Task counts, queue backlog
   events watch [--cursor <seq>] [--limit <n>]
 
@@ -85,16 +85,28 @@ Admin (Worker and system administration):
                                            Set any present Worker attribute
   capabilities add <name> --description <text>
   capabilities remove <name>               Remove a capability name
-  workspaces add <id> --name <name> [--prompt <text>]
-                                           Create a Workspace (Admin)
-  workspaces update <id> [--name <name>] [--prompt <text> | --clear-prompt]
-                                           Update a Workspace (Admin)
+  workspaces add <id> --name <name>         Create a Workspace (Admin)
+  workspaces update <id> --name <name>      Rename a Workspace (Admin)
   workspaces remove <id>                   Delete an unreferenced Workspace (Admin)
+  prompts list                             The Hub-managed prompt catalog
+  prompts read <name>                      One current prompt
+  prompts put <name> --file <path>         Publish/replace one prompt (Admin)
+  skills list                              The Hub-managed skill catalog
+  skills read <name>                       One current skill directory with every file
+  skills put <name> <directory>            Publish/replace one skill directory (Admin)
+  bindings show <scope>                    Read one scope binding (Owner/Admin)
+  bindings set <scope> [--prompt <name>]... [--skill <name>]...
+                                           Replace both binding lists (Admin);
+                                           scope is hub, workspace:<id>, or worker:<id>
   policy show                              Read the Worker approval policy
   policy set [--auto-approve <bool>]       Enable/disable automatic Worker approval
 
 Execution-local (no Hub credential; uses the local Worker control socket):
-  context show <task-id>                 Read claim-captured Workspace and Worker prompts
+  context show <task-id>                 Read the bounded claim-captured context index
+  context prompts read <task-id> [name] [--cursor <c>]
+                                         Read effective prompt texts in order, or one prompt
+  context skills read <task-id> <name> [path] [--cursor <c>]
+                                         Read SKILL.md or one relative skill file
   progress sync <task-id>                The Harness rewrote its Progress file; request reconciliation
   done <task-id>                         Harness finished its work
   result check <task-id>                 Advisory Markdown feedback

@@ -12,7 +12,7 @@ import { makeSnapshot } from "../test/fixtures";
 import { useTaskWorkspaces } from "./useTaskWorkspaces";
 
 function workspace(id: string): Workspace {
-  return { id, name: id, prompt: null, createdAtMs: 1, updatedAtMs: 1 };
+  return { id, name: id, createdAtMs: 1, updatedAtMs: 1 };
 }
 
 describe("useTaskWorkspaces", () => {

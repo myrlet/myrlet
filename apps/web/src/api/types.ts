@@ -364,14 +364,12 @@ export interface WorkerUpdateResponse {
   roles: string[];
 }
 
-/** One persistent logical Workspace grouping Tasks and carrying reusable context. */
+/** One persistent logical Workspace grouping Tasks. */
 export interface Workspace {
   /** Stable ASCII-token identifier; immutable. */
   id: WorkspaceId;
   /** Operator-facing display name; not unique. */
   name: string;
-  /** Optional reusable execution context; never rendered as a Task field. */
-  prompt: string | null;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -385,7 +383,6 @@ export interface WorkspaceListResponse {
 export interface CreateWorkspaceRequest {
   id: WorkspaceId;
   name: string;
-  prompt?: string | null;
 }
 
 /** `PATCH /v1/workspaces/{id}` request; omitted fields keep stored values. */

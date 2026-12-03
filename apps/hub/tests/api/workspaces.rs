@@ -52,12 +52,11 @@ async fn admin_crud_validates_and_protects_entries() {
         .post_admin(
             "/v1/workspaces",
             None,
-            Some(r#"{"id":"ops","name":"Operations","prompt":"run the runbook"}"#),
+            Some(r#"{"id":"ops","name":"Operations"}"#),
         )
         .await;
     assert_eq!(created.0, 201, "{}", created.1);
     assert_eq!(created.1["id"], "ops");
-    assert_eq!(created.1["prompt"], "run the runbook");
 
     let duplicate = hub
         .post_admin(
@@ -104,12 +103,11 @@ async fn admin_crud_validates_and_protects_entries() {
             "/v1/workspaces/ops",
             Some(common::ADMIN),
             None,
-            Some(r#"{"name":"Build Ops","prompt":null}"#),
+            Some(r#"{"name":"Build Ops"}"#),
         )
         .await;
     assert_eq!(patched.0, 200, "{}", patched.1);
     assert_eq!(patched.1["name"], "Build Ops");
-    assert_eq!(patched.1["prompt"], serde_json::Value::Null);
 
     let protected = hub
         .request(

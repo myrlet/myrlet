@@ -28,7 +28,6 @@ const BOOLEAN_FLAGS: &[&str] = &[
     "--clear-preferred-worker",
     "--clear-preferred-role",
     "--clear-preferred-executor-kind",
-    "--clear-prompt",
 ];
 
 /// Parsed command line: the global `--json` flag plus the selected command.
@@ -194,6 +193,9 @@ impl WorkersCommand {
 /// Hub setup, Workspace, capability, and event commands.
 pub enum SetupCommand {
     Workspaces(WorkspacesCommand),
+    Prompts(PromptsCommand),
+    Skills(SkillsCommand),
+    Bindings(BindingsCommand),
     /// Read the Hub operations overview.
     Stats,
     /// Read the Hub-wide Worker approval policy.
@@ -220,6 +222,9 @@ impl SetupCommand {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::Workspaces(command) => command.label(),
+            Self::Prompts(command) => command.label(),
+            Self::Skills(command) => command.label(),
+            Self::Bindings(command) => command.label(),
             Self::Stats => "stats",
             Self::PolicyShow => "policy show",
             Self::PolicySet { .. } => "policy set",
@@ -233,6 +238,9 @@ impl SetupCommand {
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
             Self::Workspaces(command) => command.requires_admin(),
+            Self::Prompts(command) => command.requires_admin(),
+            Self::Skills(command) => command.requires_admin(),
+            Self::Bindings(command) => command.requires_admin(),
             Self::PolicySet { .. }
             | Self::CapabilitiesAdd { .. }
             | Self::CapabilitiesRemove { .. } => true,
@@ -246,22 +254,10 @@ impl SetupCommand {
 /// Workspace catalog commands; writes are Admin system configuration.
 pub enum WorkspacesCommand {
     List,
-    Show {
-        id: String,
-    },
-    Add {
-        id: String,
-        name: String,
-        prompt: Option<String>,
-    },
-    Update {
-        id: String,
-        name: Option<String>,
-        prompt: Option<Option<String>>,
-    },
-    Remove {
-        id: String,
-    },
+    Show { id: String },
+    Add { id: String, name: String },
+    Update { id: String, name: Option<String> },
+    Remove { id: String },
 }
 
 impl WorkspacesCommand {
@@ -280,6 +276,73 @@ impl WorkspacesCommand {
             self,
             Self::Add { .. } | Self::Update { .. } | Self::Remove { .. }
         )
+    }
+}
+
+/// Prompt catalog commands.
+pub enum PromptsCommand {
+    List,
+    Read { name: String },
+    Put { name: String, file: String },
+}
+
+impl PromptsCommand {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::List => "prompts list",
+            Self::Read { .. } => "prompts read",
+            Self::Put { .. } => "prompts put",
+        }
+    }
+
+    pub(crate) fn requires_admin(&self) -> bool {
+        matches!(self, Self::Put { .. })
+    }
+}
+
+/// Skill catalog commands.
+pub enum SkillsCommand {
+    List,
+    Read { name: String },
+    Put { name: String, directory: String },
+}
+
+impl SkillsCommand {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::List => "skills list",
+            Self::Read { .. } => "skills read",
+            Self::Put { .. } => "skills put",
+        }
+    }
+
+    pub(crate) fn requires_admin(&self) -> bool {
+        matches!(self, Self::Put { .. })
+    }
+}
+
+/// Binding management commands.
+pub enum BindingsCommand {
+    Show {
+        scope: String,
+    },
+    Set {
+        scope: String,
+        prompts: Vec<String>,
+        skills: Vec<String>,
+    },
+}
+
+impl BindingsCommand {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::Show { .. } => "bindings show",
+            Self::Set { .. } => "bindings set",
+        }
+    }
+
+    pub(crate) fn requires_admin(&self) -> bool {
+        matches!(self, Self::Set { .. })
     }
 }
 
@@ -394,6 +457,14 @@ impl RawArgs {
         Ok(self.positionals.remove(0))
     }
 
+    fn optional_positional(&mut self) -> Option<String> {
+        if self.positionals.is_empty() {
+            None
+        } else {
+            Some(self.positionals.remove(0))
+        }
+    }
+
     fn single(&mut self, flag: &str) -> Result<Option<String>, CliError> {
         match self.values.remove(flag) {
             None => Ok(None),
@@ -474,6 +545,15 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
         Some("workers") => parse_group(scanner, workers::parse, Command::Workers),
         Some("workspaces") => parse_group(scanner, setup::parse_workspaces, |command| {
             Command::Setup(SetupCommand::Workspaces(command))
+        }),
+        Some("prompts") => parse_group(scanner, setup::parse_prompts, |command| {
+            Command::Setup(SetupCommand::Prompts(command))
+        }),
+        Some("skills") => parse_group(scanner, setup::parse_skills, |command| {
+            Command::Setup(SetupCommand::Skills(command))
+        }),
+        Some("bindings") => parse_group(scanner, setup::parse_bindings, |command| {
+            Command::Setup(SetupCommand::Bindings(command))
         }),
         Some("capabilities") => parse_group(scanner, setup::parse_capabilities, |command| {
             Command::Setup(command)

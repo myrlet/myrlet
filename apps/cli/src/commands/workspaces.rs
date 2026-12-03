@@ -34,19 +34,18 @@ pub(super) async fn execute<W: Write>(
                 output::workspace_record(out, &workspace)
             })
         }
-        WorkspacesCommand::Add { id, name, prompt } => {
+        WorkspacesCommand::Add { id, name } => {
             let request = CreateWorkspaceRequest {
                 id: WorkspaceId::new(id),
                 name,
-                prompt,
             };
             let workspace = client.create_workspace(&request).await.map_err(runtime)?;
             render(stdout, &workspace, json, |out| {
                 output::workspace_record(out, &workspace)
             })
         }
-        WorkspacesCommand::Update { id, name, prompt } => {
-            let request = UpdateWorkspaceRequest { name, prompt };
+        WorkspacesCommand::Update { id, name } => {
+            let request = UpdateWorkspaceRequest { name };
             let workspace = client
                 .update_workspace(&WorkspaceId::new(id), &request)
                 .await
