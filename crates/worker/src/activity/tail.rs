@@ -351,7 +351,7 @@ fn tool_input(value: &serde_json::Value) -> Option<String> {
 /// single reconciliation tick into an unbounded read.
 const POLL_READ_LIMIT: u64 = 4 * 1024 * 1024;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct ReadChunk {
     text: Option<String>,
     more: bool,
