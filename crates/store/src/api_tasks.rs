@@ -2,12 +2,14 @@
 
 use std::collections::HashSet;
 
+#[cfg(any(test, feature = "test-support"))]
+use myrlet_protocol::EligibilityDiagnostics;
 use myrlet_protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, CancelTaskRequest,
     CapabilityListResponse, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot,
-    HubEventEnvelope, StatsResponse, TaskBundleImportRequest, TaskDefinition, TaskEligibility,
-    TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection,
-    TaskTreeResponse, UpdateTaskRequest, WorkerId,
+    HubEventEnvelope, PendingTaskUpdate, StatsResponse, TaskBundleImportRequest, TaskCursor,
+    TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
+    TaskRecord, TaskTreeDirection, TaskTreeResponse, WorkerId,
 };
 
 use crate::{
@@ -84,7 +86,7 @@ impl HubStore {
         &self,
         idempotency_key: String,
         task_id: TaskId,
-        request: UpdateTaskRequest,
+        request: PendingTaskUpdate,
         caller: Option<WorkerId>,
         now_ms: i64,
     ) -> Result<TaskMutation, StoreError> {
@@ -170,7 +172,9 @@ impl HubStore {
             .await
     }
 
-    /// Query plan of the bounded related-page lookup (index verification in tests).
+    /// Query plan of the bounded related-page lookup.
+    ///
+    /// Test-only performance guard: see `scoped::explain_related_lookup`.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn explain_related_lookup(
         &self,
@@ -182,7 +186,9 @@ impl HubStore {
             .await
     }
 
-    /// Query plan of the assignment-authorization lookup (index verification in tests).
+    /// Query plan of the assignment-authorization lookup.
+    ///
+    /// Test-only performance guard: see `scoped::explain_assignment_lookup`.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn explain_assignment_lookup(
         &self,
@@ -200,9 +206,13 @@ impl HubStore {
         &self,
         worker_id: WorkerId,
         task_id: TaskId,
+        online_map: HashSet<WorkerId>,
+        now_ms: i64,
     ) -> Result<Option<TaskEligibility>, StoreError> {
         self.db
-            .call(move |conn| scoped::eligibility_for_worker(conn, &worker_id, &task_id))
+            .call(move |conn| {
+                scoped::eligibility_for_worker(conn, &worker_id, &task_id, &online_map, now_ms)
+            })
             .await
     }
 
@@ -331,9 +341,10 @@ impl HubStore {
     }
 
     /// Claimability of one Task, used for diagnostic reads.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn task_eligibility(&self, task_id: TaskId) -> Result<TaskEligibility, StoreError> {
         self.db
-            .call(move |conn| reads::eligibility(conn, &task_id))
+            .call(move |conn| reads::eligibility(conn, &task_id, EligibilityDiagnostics::default()))
             .await
     }
 
@@ -350,6 +361,7 @@ impl HubStore {
     }
 
     /// Oldest claimable Task IDs for one Worker's latest inventory.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn claimable_for_worker(
         &self,
         worker_id: WorkerId,
@@ -369,19 +381,11 @@ impl HubStore {
 
     pub async fn list_queued_tasks(
         &self,
-        after: Option<(i64, String)>,
+        after: Option<TaskCursor>,
         limit: usize,
     ) -> Result<reads::QueuedPage, StoreError> {
         self.db
-            .call(move |conn| {
-                reads::list_queued_tasks(
-                    conn,
-                    after
-                        .as_ref()
-                        .map(|(created_at_ms, id)| (*created_at_ms, id.as_str())),
-                    limit,
-                )
-            })
+            .call(move |conn| reads::list_queued_tasks(conn, after.as_ref(), limit))
             .await
     }
 

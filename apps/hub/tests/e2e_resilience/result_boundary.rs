@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::fixtures::{clear_trust_gates, create_task, show, status};
+use crate::fixtures::{clear_trust_gates, create_task, show, show_status};
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_worker,
     shutdown, spawn_daemon, start_hub, write_script,
@@ -63,11 +63,8 @@ async fn an_unreadable_result_file_never_clears_the_hub_copy() {
 
     enroll_and_pair(&client, &worker_bin, &home, &hub_url);
     let yaml = boundary_yaml(&hub_url, &script);
-    myrlet_protocol::paths::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        yaml.as_bytes(),
-    )
-    .expect("write worker.yaml");
+    myrlet_protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
+        .expect("write worker.yaml");
     run_worker(&worker_bin, &home, &["check-config"]);
     let cli_path = cli_bin.to_str().expect("cli path").to_owned();
     let mut worker_guard = spawn_daemon(
@@ -80,7 +77,7 @@ async fn an_unreadable_result_file_never_clears_the_hub_copy() {
 
     let task = create_task(&client, "result-boundary", "Unreadable result", "shell");
     poll("the task to finish", Duration::from_secs(40), || {
-        (status(&show(&client, &task)) == "finished").then_some(())
+        (show_status(&show(&client, &task)) == "finished").then_some(())
     });
 
     // Result sync is independent of Finish, so watch a bounded window: the Hub copy must

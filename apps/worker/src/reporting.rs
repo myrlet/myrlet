@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use myrlet_protocol::activity::{ActivityUploadReceipt, ActivityUploadRequest};
+use myrlet_protocol::{ActivityUploadReceipt, ActivityUploadRequest};
 use myrlet_protocol::{
     ClaimTaskRequest, ClaimTaskResponse, ErrorResponse, FinishReceipt, FinishReportRequest,
     ProgressReceipt, ProgressReportRequest, ProgressValidationError, ResultReceipt,

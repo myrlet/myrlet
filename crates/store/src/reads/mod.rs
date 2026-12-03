@@ -5,22 +5,24 @@
 //! as the page grows, apart from parameter chunking.
 
 mod batch;
+mod list;
 
 use std::collections::HashSet;
 
 use rusqlite::{params, Connection};
 
 use myrlet_protocol::{
-    BlockingDependency, EligibilityDiagnostics, GlobalSnapshot, SubtreeCounts, TaskCursor,
-    TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskRecord, TaskStatus,
-    TaskTreeDirection, TaskTreeResponse, WorkerId, SNAPSHOT_SCHEMA_VERSION,
+    BlockingDependency, EligibilityDiagnostics, GlobalSnapshot, TaskCursor, TaskEligibility,
+    TaskId, TaskListQuery, TaskListResponse, TaskRecord, TaskStatus, TaskTreeDirection,
+    TaskTreeResponse, WorkerId, SNAPSHOT_SCHEMA_VERSION,
 };
 
 use crate::error::StoreError;
 use crate::events::latest_seq;
 use crate::inventory;
-use crate::task_row::{count_filtered_tasks, list_filtered_task_rows, list_task_rows, load_task};
+use crate::task_row::{list_task_rows, load_task, TaskRow};
 use crate::tasks::blocked_dependencies;
+use list::{count_filtered_tasks, list_filtered_task_rows};
 
 /// Largest number of Task IDs bound into one SQL statement.
 ///
@@ -32,9 +34,9 @@ pub const PARAM_CHUNK: usize = 500;
 /// Smallest bound `claimable_for_worker` inspects per keyset batch.
 const CLAIM_SCAN_BATCH: usize = 256;
 
-/// Derived per-status counts for the subtree rooted at `task_id` (inclusive).
-pub fn subtree_counts(conn: &Connection, task_id: &TaskId) -> Result<SubtreeCounts, StoreError> {
-    batch::subtree(conn, task_id)
+/// One Task record assembled from the same batched derived data as every other read.
+pub(crate) fn record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
+    batch::record(conn, row)
 }
 
 pub(crate) fn dependency_ids(
@@ -54,7 +56,7 @@ pub(crate) fn dependency_ids(
 }
 
 /// One authoritative Task record with its claim, blocking dependencies, latest Result,
-/// and subtree counts. Tree, Snapshot, and list reads never attach the Result text.
+/// and subtree counts. Snapshot and list reads never attach the Result text.
 pub fn get_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRecord, StoreError> {
     batch::record(conn, &load_task(conn, task_id)?)
 }
@@ -203,9 +205,14 @@ pub fn list_tasks(
 
 /// Whether one Task is claimable right now, and which prerequisites still block it.
 ///
-/// Diagnostics are filled only by [`crate::eligibility::diagnose`]; this base read leaves
-/// them at their defaults.
-pub fn eligibility(conn: &Connection, task_id: &TaskId) -> Result<TaskEligibility, StoreError> {
+/// The caller supplies the diagnostics it already computed: the base read never invents a
+/// placeholder fleet observation. A caller that only needs base claimability passes the
+/// empty/default diagnostics deliberately.
+pub fn eligibility(
+    conn: &Connection,
+    task_id: &TaskId,
+    diagnostics: EligibilityDiagnostics,
+) -> Result<TaskEligibility, StoreError> {
     let row = load_task(conn, task_id)?;
     let blocked_by: Vec<BlockingDependency> = blocked_dependencies(conn, task_id)?;
     let claimable = row.status == TaskStatus::Queued && blocked_by.is_empty();
@@ -213,9 +220,16 @@ pub fn eligibility(conn: &Connection, task_id: &TaskId) -> Result<TaskEligibilit
         task_id: task_id.clone(),
         claimable,
         blocked_by,
-        diagnostics: EligibilityDiagnostics::default(),
+        diagnostics,
     })
 }
+
+/// The oldest `queued` Tasks in `(created_at_ms, id)` order, starting strictly after a
+/// cursor. Both the claimable scan and the wakeup scan page over exactly this order.
+const QUEUED_KEYSET_SQL: &str =
+    "SELECT id, created_at_ms, definition_json FROM tasks WHERE status = 'queued' \
+     AND (?1 IS NULL OR created_at_ms > ?1 OR (created_at_ms = ?1 AND id > ?2)) \
+     ORDER BY created_at_ms ASC, id ASC LIMIT ?3";
 
 /// Oldest `queued` Tasks this Worker's latest inventory could run, bounded by `limit`.
 ///
@@ -236,19 +250,15 @@ pub fn claimable_for_worker(
         return Ok(Vec::new());
     }
     let batch = i64::try_from(CLAIM_SCAN_BATCH.max(limit)).unwrap_or(i64::MAX);
-    let mut stmt = conn.prepare(
-        "SELECT id, created_at_ms, definition_json FROM tasks WHERE status = 'queued' \
-         AND (?1 IS NULL OR created_at_ms > ?1 OR (created_at_ms = ?1 AND id > ?2)) \
-         ORDER BY created_at_ms ASC, id ASC LIMIT ?3",
-    )?;
+    let mut stmt = conn.prepare(QUEUED_KEYSET_SQL)?;
     let mut claimable = Vec::new();
-    let mut cursor: Option<(i64, String)> = None;
+    let mut cursor: Option<TaskCursor> = None;
     loop {
         let rows = stmt
             .query_map(
                 params![
-                    cursor.as_ref().map(|(created_at_ms, _)| *created_at_ms),
-                    cursor.as_ref().map(|(_, id)| id.as_str()),
+                    cursor.as_ref().map(|cursor| cursor.created_at_ms),
+                    cursor.as_ref().map(|cursor| cursor.id.as_str()),
                     batch
                 ],
                 |row| {
@@ -264,85 +274,23 @@ pub fn claimable_for_worker(
         for (id, created_at_ms, definition_json) in rows {
             let definition: myrlet_protocol::TaskDefinition =
                 serde_json::from_str(&definition_json)?;
-            if crate::claim::supports(&definition.routing, inventory) {
-                claimable.push(TaskId::new(id.clone()));
+            let task_id = TaskId::new(id);
+            if definition.routing.is_supported_by(inventory) {
+                claimable.push(task_id.clone());
                 if claimable.len() >= limit {
                     return Ok(claimable);
                 }
             }
-            cursor = Some((created_at_ms, id));
+            cursor = Some(TaskCursor {
+                created_at_ms,
+                id: task_id,
+            });
         }
         if exhausted {
             break;
         }
     }
     Ok(claimable)
-}
-
-/// Run `fetch` and report how many SQL statements began executing during it.
-///
-/// Every statement that starts running fires one `SQLITE_TRACE_STMT` event, including
-/// re-executions of a cached statement, so the count is the number of store queries issued
-/// while the trace was armed. A regression uses this to prove the query count is independent
-/// of the number of Tasks on a page.
-#[cfg(any(test, feature = "test-support"))]
-pub fn count_statements<T>(
-    conn: &Connection,
-    fetch: impl FnOnce(&Connection) -> Result<T, StoreError>,
-) -> Result<(T, usize), StoreError> {
-    use std::ffi::{c_int, c_uint, c_void};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use rusqlite::ffi;
-
-    extern "C" fn tally(
-        _event: c_uint,
-        ctx: *mut c_void,
-        _stmt: *mut c_void,
-        _x: *mut c_void,
-    ) -> c_int {
-        // SAFETY: `ctx` is the `AtomicUsize` pointer armed below; SQLite dereferences it only
-        // on this connection and the counter outlives every traced statement.
-        let counter = unsafe { &*(ctx as *const AtomicUsize) };
-        counter.fetch_add(1, Ordering::Relaxed);
-        c_int::from(0)
-    }
-
-    /// Unregisters the trace callback on drop.
-    ///
-    /// The guard is declared **after** the counter, so a normal return and a panic unwind
-    /// both drop it before the counter's storage is freed. That ordering is the whole safety
-    /// invariant: the callback closes over a raw pointer to the counter, and SQLite may only
-    /// ever hold it for as long as that counter is alive.
-    struct TraceGuard {
-        handle: *mut ffi::sqlite3,
-    }
-
-    impl Drop for TraceGuard {
-        fn drop(&mut self) {
-            // SAFETY: `handle` is the live connection this guard was armed on and is still
-            // open (the caller holds `conn`). Clearing the trace with `0`/`None` cannot call
-            // the callback, so it is safe during unwinding too.
-            unsafe { ffi::sqlite3_trace_v2(self.handle, 0, None, std::ptr::null_mut()) };
-        }
-    }
-
-    let counter = Box::new(AtomicUsize::new(0));
-    let ctx = (&*counter as *const AtomicUsize)
-        .cast_mut()
-        .cast::<c_void>();
-    // SAFETY: `conn.handle()` is a live connection for the call's duration; the trace
-    // callback has the signature `sqlite3_trace_v2` expects, and `ctx` stays alive because
-    // the guard below drops (unregisters) before `counter`.
-    let handle = unsafe { conn.handle() };
-    // SAFETY: registering a trace hook on the live handle with a matching lifetime.
-    let armed = unsafe { ffi::sqlite3_trace_v2(handle, ffi::SQLITE_TRACE_STMT, Some(tally), ctx) };
-    if armed != ffi::SQLITE_OK {
-        return Err(StoreError::invalid("could not arm the statement trace"));
-    }
-    let _guard = TraceGuard { handle };
-    let result = fetch(conn);
-    Ok((result?, counter.load(Ordering::Relaxed)))
 }
 
 /// Oldest `queued` Tasks with their immutable definition, for wakeup scheduling.
@@ -354,20 +302,16 @@ pub fn count_statements<T>(
 /// `None` once the queue is exhausted, which tells the caller to wrap to the beginning.
 pub fn list_queued_tasks(
     conn: &Connection,
-    after: Option<(i64, &str)>,
+    after: Option<&TaskCursor>,
     limit: usize,
 ) -> Result<QueuedPage, StoreError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, created_at_ms, definition_json FROM tasks WHERE status = 'queued' \
-         AND (?1 IS NULL OR created_at_ms > ?1 OR (created_at_ms = ?1 AND id > ?2)) \
-         ORDER BY created_at_ms ASC, id ASC LIMIT ?3",
-    )?;
+    let mut stmt = conn.prepare(QUEUED_KEYSET_SQL)?;
     // Fetch one extra row to learn whether a further page exists without a second query.
     let fetch = limit.saturating_add(1);
     let rows = stmt.query_map(
         params![
-            after.map(|(created_at_ms, _)| created_at_ms),
-            after.map(|(_, id)| id),
+            after.map(|cursor| cursor.created_at_ms),
+            after.map(|cursor| cursor.id.as_str()),
             i64::try_from(fetch).unwrap_or(i64::MAX)
         ],
         |row| {
@@ -378,13 +322,14 @@ pub fn list_queued_tasks(
             ))
         },
     )?;
-    let mut page: Vec<(i64, String, TaskId, myrlet_protocol::TaskDefinition)> = Vec::new();
+    let mut page: Vec<(TaskCursor, myrlet_protocol::TaskDefinition)> = Vec::new();
     for row in rows {
         let (id, created_at_ms, definition_json) = row?;
         page.push((
-            created_at_ms,
-            id.clone(),
-            TaskId::new(id),
+            TaskCursor {
+                created_at_ms,
+                id: TaskId::new(id),
+            },
             serde_json::from_str::<myrlet_protocol::TaskDefinition>(&definition_json)?,
         ));
     }
@@ -393,11 +338,11 @@ pub fn list_queued_tasks(
     let next = page
         .last()
         .filter(|_| more)
-        .map(|(created_at_ms, id, _, _)| (*created_at_ms, id.clone()));
+        .map(|(cursor, _)| cursor.clone());
     Ok(QueuedPage {
         tasks: page
             .into_iter()
-            .map(|(_, _, id, definition)| (id, definition))
+            .map(|(cursor, definition)| (cursor.id, definition))
             .collect(),
         next,
     })
@@ -407,8 +352,8 @@ pub fn list_queued_tasks(
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueuedPage {
     pub tasks: Vec<(TaskId, myrlet_protocol::TaskDefinition)>,
-    /// The `(created_at_ms, id)` cursor for the next page; `None` when the queue is exhausted.
-    pub next: Option<(i64, String)>,
+    /// The cursor for the next page; `None` when the queue is exhausted.
+    pub next: Option<TaskCursor>,
 }
 
 #[cfg(test)]

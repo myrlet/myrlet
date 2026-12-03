@@ -1,7 +1,7 @@
 //! Hub HTTP DTOs for Task coordination and fleet reads (`camelCase` on the wire).
 //!
-//! Task mutations carry no `expectedTaskVersion`: safety comes from the single SQLite
-//! writer checking preconditions inside each transaction, plus the unique claim.
+//! Task mutations are serialized by the single SQLite writer, which checks preconditions
+//! inside each transaction, plus the unique claim.
 
 use std::fmt;
 
@@ -10,6 +10,12 @@ use serde::{Deserialize, Serialize};
 use crate::id::{TaskId, WorkerId, WorkspaceId};
 use crate::snapshot::{SnapshotTaskSummary, SnapshotWorker};
 use crate::task::{RelatedTaskSummary, TaskExecution, TaskRecord, TaskRouting, TaskStatus};
+
+/// Maximum accepted JSON request body for Hub HTTP writes.
+///
+/// The Worker derives its Activity upload budget from this same bound so the two crates
+/// cannot drift into accepting and producing different maximum request sizes.
+pub const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 /// Stable error body; never leaks internal SQLite causes.
 ///
@@ -139,17 +145,6 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-/// `POST /v1/tasks/{id}` request: edits to an unclaimed Task.
-///
-/// `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable, so no field here may
-/// change them. There is no version fence.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UpdateTaskRequest {
-    #[serde(flatten)]
-    pub update: PendingTaskUpdate,
-}
-
 /// `POST /v1/tasks/{id}/cancel` request.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -175,23 +170,36 @@ pub enum TaskTreeDirection {
     Descendants,
 }
 
+impl TaskTreeDirection {
+    /// Canonical wire token.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ancestors => "ancestors",
+            Self::Descendants => "descendants",
+        }
+    }
+}
+
 /// `GET /v1/tasks/{id}` response: the Task within the caller's visibility.
 ///
 /// Owner, Admin, and the claiming Worker receive the full `task`; a Worker reading a
-/// directly related Task receives only `summary` (with empty `related`). The `related`
-/// list accompanies a full Task read and holds one-hop related Tasks as limited summaries.
+/// directly related Task receives only its limited `summary`. The `related` list
+/// accompanies a full Task read and holds one-hop related Tasks as limited summaries.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskReadResponse {
-    /// The full Task record, present when the caller may read it in full.
-    pub task: Option<TaskRecord>,
-    /// Present instead of `task` when the caller may read only a related Task.
-    pub summary: Option<RelatedTaskSummary>,
-    #[serde(default)]
-    pub related: Vec<RelatedTaskSummary>,
-    /// `true` when more related Tasks exist than the bounded response carries.
-    #[serde(default)]
-    pub related_truncated: bool,
+#[serde(untagged, rename_all_fields = "camelCase")]
+#[allow(clippy::large_enum_variant)]
+pub enum TaskReadResponse {
+    /// The caller may read the Task in full, with its one-hop related Tasks.
+    Full {
+        task: TaskRecord,
+        #[serde(default)]
+        related: Vec<RelatedTaskSummary>,
+        /// `true` when more related Tasks exist than the bounded response carries.
+        #[serde(default)]
+        related_truncated: bool,
+    },
+    /// The caller may read only a directly related Task's limited summary.
+    Related { summary: RelatedTaskSummary },
 }
 
 /// `GET /v1/tasks/{id}/tree` response: a Task plus its bounded Task records.
@@ -376,7 +384,7 @@ mod tests {
 
     #[test]
     fn pending_edits_cover_every_mutable_field_but_never_the_immutable_three() {
-        let request: UpdateTaskRequest = serde_json::from_value(serde_json::json!({
+        let request: PendingTaskUpdate = serde_json::from_value(serde_json::json!({
             "title": "renamed",
             "prompt": "new prompt",
             "tags": ["x"],
@@ -384,48 +392,83 @@ mod tests {
             "execution": { "timeoutSeconds": 30 },
         }))
         .unwrap();
-        assert_eq!(request.update.title.as_deref(), Some("renamed"));
-        assert_eq!(request.update.prompt.as_deref(), Some("new prompt"));
+        assert_eq!(request.title.as_deref(), Some("renamed"));
+        assert_eq!(request.prompt.as_deref(), Some("new prompt"));
         // An explicit `null` clears the field; an absent field stays untouched.
-        assert_eq!(request.update.input, Some(None));
-        assert_eq!(request.update.expected_output, None);
+        assert_eq!(request.input, Some(None));
+        assert_eq!(request.expected_output, None);
         for immutable in ["parentTaskId", "sourceTaskId", "clientRef"] {
             let body = serde_json::json!({ immutable: "task_x", "title": "t" });
             assert!(
-                serde_json::from_value::<UpdateTaskRequest>(body).is_err(),
+                serde_json::from_value::<PendingTaskUpdate>(body).is_err(),
                 "{immutable} must never be editable"
             );
         }
     }
 
     #[test]
-    fn update_request_flattens_pending_fields_without_a_version() {
-        let request: UpdateTaskRequest =
+    fn update_request_accepts_pending_fields_and_rejects_unknown_ones() {
+        let request: PendingTaskUpdate =
             serde_json::from_str(r#"{"dependencies":["task_a"]}"#).unwrap();
-        assert_eq!(
-            request.update.dependencies,
-            Some(vec![TaskId::new("task_a")])
-        );
-        assert!(request.update.routing.is_none());
-        assert!(serde_json::from_str::<UpdateTaskRequest>(
-            r#"{"expectedTaskVersion":3,"dependencies":["task_a"]}"#
+        assert_eq!(request.dependencies, Some(vec![TaskId::new("task_a")]));
+        assert!(request.routing.is_none());
+        assert!(serde_json::from_str::<PendingTaskUpdate>(
+            r#"{"unknownField":3,"dependencies":["task_a"]}"#
         )
         .is_err());
-        assert!(serde_json::from_str::<UpdateTaskRequest>(r#"{"clientRef":"no"}"#).is_err());
+        assert!(serde_json::from_str::<PendingTaskUpdate>(r#"{"clientRef":"no"}"#).is_err());
     }
 
     #[test]
-    fn cancel_and_finish_and_owner_requests_carry_no_version() {
+    fn task_tree_direction_uses_canonical_wire_tokens() {
+        assert_eq!(TaskTreeDirection::Ancestors.as_str(), "ancestors");
+        assert_eq!(TaskTreeDirection::Descendants.as_str(), "descendants");
+        assert_eq!(
+            serde_json::to_string(&TaskTreeDirection::Ancestors).unwrap(),
+            "\"ancestors\""
+        );
+    }
+
+    #[test]
+    fn cancel_and_finish_and_owner_requests_reject_unknown_fields() {
         let cancel: CancelTaskRequest = serde_json::from_str(r#"{"reason":"stop"}"#).unwrap();
         assert_eq!(cancel.reason.as_deref(), Some("stop"));
-        assert!(serde_json::from_str::<CancelTaskRequest>(
-            r#"{"expectedTaskVersion":3,"reason":"stop"}"#
-        )
-        .is_err());
-        assert!(serde_json::from_str::<FinishTaskRequest>(r#"{"expectedTaskVersion":3}"#).is_err());
+        assert!(
+            serde_json::from_str::<CancelTaskRequest>(r#"{"unknownField":3,"reason":"stop"}"#)
+                .is_err()
+        );
+        assert!(serde_json::from_str::<FinishTaskRequest>(r#"{"unknownField":3}"#).is_err());
         assert_eq!(
             serde_json::from_str::<TakeOwnershipRequest>("{}").unwrap(),
             TakeOwnershipRequest {}
         );
+    }
+
+    #[test]
+    fn task_read_response_has_one_wire_shape_per_visibility() {
+        let summary = RelatedTaskSummary {
+            id: TaskId::new("task_2"),
+            parent_task_id: None,
+            depth: 1,
+            dependencies: Vec::new(),
+            blocked_by: Vec::new(),
+            title: "Related".into(),
+            status: TaskStatus::Queued,
+        };
+        let value = serde_json::to_value(TaskReadResponse::Related {
+            summary: summary.clone(),
+        })
+        .unwrap();
+        assert_eq!(value["summary"]["id"], "task_2");
+        assert!(value.get("task").is_none());
+        assert!(value.get("related").is_none());
+        assert_eq!(
+            match serde_json::from_value::<TaskReadResponse>(value).unwrap() {
+                TaskReadResponse::Related { summary } => summary,
+                TaskReadResponse::Full { .. } => panic!("expected a related summary"),
+            },
+            summary
+        );
+        assert!(serde_json::from_value::<TaskReadResponse>(serde_json::json!({})).is_err());
     }
 }

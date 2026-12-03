@@ -9,11 +9,11 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use myrlet_protocol::inventory::{
+use myrlet_protocol::open_private_read;
+use myrlet_protocol::{
     is_capability_name, ExecutorKind, InventoryValidationError, WorkerInventory,
     MAX_EXECUTOR_KINDS, MAX_WORKER_CAPABILITIES,
 };
-use myrlet_protocol::paths::open_private_read;
 use myrlet_protocol::{SlotId, MAX_SLOTS, MAX_WORKER_PROMPT_BYTES};
 use myrlet_worker::{ExecutorAdapter, HarnessCliAdapter, HarnessKind, ProcessAdapter};
 use serde::Deserialize;
@@ -252,7 +252,7 @@ pub enum ConfigError {
     #[error(transparent)]
     Inventory(#[from] InventoryValidationError),
     #[error(transparent)]
-    Path(#[from] myrlet_protocol::paths::PathError),
+    Path(#[from] myrlet_protocol::PathError),
 }
 
 #[cfg(test)]

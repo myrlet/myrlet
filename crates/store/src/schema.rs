@@ -157,7 +157,6 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
     caller        TEXT NOT NULL,
     key           TEXT NOT NULL,
     request_sha256 TEXT NOT NULL,
-    status_code   INTEGER NOT NULL,
     response_json TEXT NOT NULL,
     created_at_ms INTEGER NOT NULL,
     PRIMARY KEY (op, caller, key)

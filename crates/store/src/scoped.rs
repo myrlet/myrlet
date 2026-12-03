@@ -7,6 +7,8 @@
 //! [`RelatedTaskSummary`] so prompts, inputs, metadata, claim, Progress, Result, Summary,
 //! run record, and Activity never leak.
 
+use std::collections::HashSet;
+
 use rusqlite::{params, Connection};
 
 use myrlet_protocol::{
@@ -141,9 +143,8 @@ pub fn task_read_for_worker(
 ) -> Result<Option<TaskReadResponse>, StoreError> {
     if worker_claimed(conn, worker_id, task_id)? {
         let (related, related_truncated) = related_summaries(conn, task_id)?;
-        return Ok(Some(TaskReadResponse {
-            task: Some(reads::get_task(conn, task_id)?),
-            summary: None,
+        return Ok(Some(TaskReadResponse::Full {
+            task: reads::get_task(conn, task_id)?,
             related,
             related_truncated,
         }));
@@ -151,11 +152,8 @@ pub fn task_read_for_worker(
     if !related_to_assignment(conn, worker_id, task_id)? {
         return Ok(None);
     }
-    Ok(Some(TaskReadResponse {
-        task: None,
-        summary: Some(related_summary(conn, task_id)?),
-        related: Vec::new(),
-        related_truncated: false,
+    Ok(Some(TaskReadResponse::Related {
+        summary: related_summary(conn, task_id)?,
     }))
 }
 
@@ -185,13 +183,15 @@ pub fn eligibility_for_worker(
     conn: &Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,
+    online_map: &HashSet<WorkerId>,
+    now_ms: i64,
 ) -> Result<Option<TaskEligibility>, StoreError> {
     let visible = worker_claimed(conn, worker_id, task_id)?
         || related_to_assignment(conn, worker_id, task_id)?;
     if !visible {
         return Ok(None);
     }
-    reads::eligibility(conn, task_id).map(Some)
+    crate::eligibility::diagnose(conn, task_id, online_map, now_ms).map(Some)
 }
 
 /// Worker-tier `GET /v1/tasks/{id}/activity`: the claiming Worker may page its own Task.
@@ -208,7 +208,12 @@ pub fn activity_for_worker(
     activity::read_activity(conn, task_id, after, limit).map(Some)
 }
 
-/// `EXPLAIN QUERY PLAN` for the bounded related-page query, for index assertions.
+/// `EXPLAIN QUERY PLAN` for the bounded related-page query.
+///
+/// This is a deliberate performance guard, not a production API: `scoped_reads_test` plans
+/// the exact SQL the production read executes and asserts the dedicated indexes are used, so
+/// an accidental full scan fails CI. It stays behind the `test-support` feature because only
+/// integration tests need query-plan strings.
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_related_lookup(
     conn: &Connection,
@@ -226,7 +231,10 @@ pub fn explain_related_lookup(
     Ok(plan)
 }
 
-/// `EXPLAIN QUERY PLAN` for the assignment-authorization `EXISTS`, for index assertions.
+/// `EXPLAIN QUERY PLAN` for the assignment-authorization `EXISTS`.
+///
+/// Like [`explain_related_lookup`], this is a test-only performance guard: the integration
+/// test asserts the production statement uses the claim index instead of scanning one Task.
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_assignment_lookup(
     conn: &Connection,

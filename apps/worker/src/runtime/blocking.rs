@@ -82,7 +82,7 @@ pub(super) async fn prune_record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::inventory::ExecutorKind;
+    use myrlet_protocol::ExecutorKind;
     use myrlet_protocol::{SlotId, TaskId};
     use tokio::sync::oneshot;
 
@@ -93,14 +93,16 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn store_work_runs_off_the_async_runtime_thread() {
         let directory = tempfile::tempdir().expect("temp dir");
-        let tasks = directory.path().join("tasks");
-        myrlet_protocol::paths::ensure_private_dir(&tasks).expect("tasks dir");
+        let worker = directory.path().join("worker");
+        myrlet_protocol::ensure_private_dir(&worker).expect("worker dir");
+        let tasks = worker.join("tasks");
+        myrlet_protocol::ensure_private_dir(&tasks).expect("tasks dir");
         let store = Arc::new(TaskStore::open(tasks.clone()).expect("store"));
         let task_id = TaskId::new("task_offload");
-        // The record's `taskDir` must be the canonical `tasks/<taskId>` directory; the store
-        // now rejects a path outside that root.
+        // The record's `taskDir` must be the canonical `worker/tasks/<taskId>` directory; the store
+        // rejects a path outside that root.
         let dir = tasks.join(task_id.as_str());
-        myrlet_protocol::paths::ensure_private_dir(&dir).expect("task dir");
+        myrlet_protocol::ensure_private_dir(&dir).expect("task dir");
         store
             .register_if_absent(myrlet_worker::LocalTaskRecord::new(
                 task_id.clone(),
@@ -120,7 +122,7 @@ mod tests {
                 // Blocks until the async side, which can only run on the runtime thread,
                 // releases it.
                 let _ = release_rx.blocking_recv();
-                record.finish_pending = true;
+                record.mark_finish_pending();
             },
         ));
         tokio::select! {
@@ -133,7 +135,7 @@ mod tests {
         assert!(
             store
                 .get(&task_id)
-                .is_some_and(|record| record.finish_pending),
+                .is_some_and(|record| record.finish_pending()),
             "the offloaded mutation was persisted"
         );
     }

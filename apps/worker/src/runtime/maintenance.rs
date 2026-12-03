@@ -74,7 +74,7 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return false;
         };
-        if !settled(&record) || !entry.has_no_pending_work() {
+        if !record.settled() || !entry.has_no_pending_work() {
             return false;
         }
         let removed = self.prune_store_record(task_id).await;
@@ -97,7 +97,7 @@ impl RuntimeCore {
 
     /// Whether a Task has nothing left to report or reconcile, so its directory is idle.
     async fn fully_settled(&self, record: &LocalTaskRecord) -> bool {
-        if !settled(record) {
+        if !record.settled() {
             return false;
         }
         match self.registry.get(&record.task_id) {
@@ -107,10 +107,4 @@ impl RuntimeCore {
             None => true,
         }
     }
-}
-
-/// The durable half of settlement: Finish acknowledged and no Progress intent, reconciliation
-/// debt, Result revision, or unacked cancel outstanding.
-fn settled(record: &LocalTaskRecord) -> bool {
-    record.settled()
 }

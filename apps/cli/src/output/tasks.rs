@@ -7,32 +7,34 @@ use myrlet_protocol::{
     TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeResponse,
 };
 
-use super::{label, list, optional, progress_summary, sanitize_terminal, to_json, truncate};
+use super::{label, list, optional, progress_summary, sanitize_terminal, truncate};
 
 /// Print one Task read within the credential's visibility.
-pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse, as_json: bool) -> io::Result<()> {
-    if as_json {
-        return to_json(out, read);
-    }
-    match (&read.task, &read.summary) {
-        (Some(record), _) => task_record(out, record, false)?,
-        (None, Some(summary)) => related_summary(out, summary)?,
-        (None, None) => writeln!(out, "Task: (not visible)")?,
-    }
-    if !read.related.is_empty() {
-        writeln!(out, "RelatedTasks:")?;
-        for related in &read.related {
-            writeln!(
-                out,
-                "  {}  {}  {}",
-                related.id,
-                label(&related.status),
-                truncate(&sanitize_terminal(&related.title), 40)
-            )?;
+pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse) -> io::Result<()> {
+    match read {
+        TaskReadResponse::Full {
+            task,
+            related,
+            related_truncated,
+        } => {
+            task_record(out, task)?;
+            if !related.is_empty() {
+                writeln!(out, "RelatedTasks:")?;
+                for related in related {
+                    writeln!(
+                        out,
+                        "  {}  {}  {}",
+                        related.id,
+                        related.status.as_str(),
+                        truncate(&sanitize_terminal(&related.title), 40)
+                    )?;
+                }
+                if *related_truncated {
+                    writeln!(out, "  (more related Tasks exist than shown)")?;
+                }
+            }
         }
-        if read.related_truncated {
-            writeln!(out, "  (more related Tasks exist than shown)")?;
-        }
+        TaskReadResponse::Related { summary } => related_summary(out, summary)?,
     }
     Ok(())
 }
@@ -40,7 +42,7 @@ pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse, as_json: bool) 
 fn related_summary<W: Write>(out: &mut W, summary: &RelatedTaskSummary) -> io::Result<()> {
     writeln!(out, "Task: {}", summary.id)?;
     writeln!(out, "Title: {}", sanitize_terminal(&summary.title))?;
-    writeln!(out, "Status: {}", label(&summary.status))?;
+    writeln!(out, "Status: {}", summary.status.as_str())?;
     writeln!(out, "Parent: {}", optional(summary.parent_task_id.as_ref()))?;
     writeln!(out, "Depth: {}", summary.depth)?;
     writeln!(out, "Dependencies: {}", list(&summary.dependencies))?;
@@ -48,14 +50,11 @@ fn related_summary<W: Write>(out: &mut W, summary: &RelatedTaskSummary) -> io::R
 }
 
 /// Print one authoritative Task record, including its claim, run record, and activity count.
-pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord, as_json: bool) -> io::Result<()> {
-    if as_json {
-        return to_json(out, record);
-    }
+pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
     writeln!(out, "Task: {}", record.id)?;
     writeln!(out, "Title: {}", sanitize_terminal(&record.task.title))?;
     writeln!(out, "Workspace: {}", record.task.workspace_id)?;
-    writeln!(out, "Status: {}", label(&record.status))?;
+    writeln!(out, "Status: {}", record.status.as_str())?;
     writeln!(out, "Owner: {}", optional(record.owner_worker_id.as_ref()))?;
     writeln!(out, "Root: {}", record.root_task_id)?;
     writeln!(
@@ -70,7 +69,7 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord, as_json: bool) ->
     } else {
         writeln!(out, "BlockedBy:")?;
         for blocker in &record.blocked_by {
-            writeln!(out, "  {} ({})", blocker.task_id, label(&blocker.status))?;
+            writeln!(out, "  {} ({})", blocker.task_id, blocker.status.as_str())?;
         }
     }
     write_claim(out, record)?;
@@ -189,10 +188,7 @@ fn write_claim<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
 }
 
 /// Print the bounded Task summary page.
-pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse, as_json: bool) -> io::Result<()> {
-    if as_json {
-        return to_json(out, page);
-    }
+pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<()> {
     writeln!(out, "ID | STATUS | CLAIM | ACTIVITY | WORKSPACE | TITLE")?;
     for task in &page.tasks {
         let claim = task
@@ -214,7 +210,7 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse, as_json: bool) 
             out,
             "{:<36} {:<10} {:<20} {:>8} {:<16}  {:<24}{}{}",
             task.id,
-            label(&task.status),
+            task.status.as_str(),
             claim,
             task.activity_count,
             task.workspace_id,
@@ -231,10 +227,7 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse, as_json: bool) 
 }
 
 /// Print a bounded Task tree.
-pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse, as_json: bool) -> io::Result<()> {
-    if as_json {
-        return to_json(out, tree);
-    }
+pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse) -> io::Result<()> {
     writeln!(out, "Root: {}", tree.root_task_id)?;
     for task in &tree.tasks {
         let indent = "  ".repeat(task.depth.saturating_sub(1) as usize);
@@ -242,7 +235,7 @@ pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse, as_json: bool) 
             out,
             "{indent}{}  {}  {}",
             task.id,
-            label(&task.status),
+            task.status.as_str(),
             sanitize_terminal(&task.task.title)
         )?;
     }
@@ -251,7 +244,7 @@ pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse, as_json: bool) 
             out,
             "  related {}  {}  {}",
             related.id,
-            label(&related.status),
+            related.status.as_str(),
             truncate(&sanitize_terminal(&related.title), 40)
         )?;
     }
@@ -262,14 +255,7 @@ pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse, as_json: bool) 
 }
 
 /// Print one Task's claimability diagnostics (`tasks eligibility`).
-pub fn task_eligibility<W: Write>(
-    out: &mut W,
-    eligibility: &TaskEligibility,
-    as_json: bool,
-) -> io::Result<()> {
-    if as_json {
-        return to_json(out, eligibility);
-    }
+pub fn task_eligibility<W: Write>(out: &mut W, eligibility: &TaskEligibility) -> io::Result<()> {
     writeln!(out, "Task: {}", eligibility.task_id)?;
     writeln!(out, "Claimable: {}", eligibility.claimable)?;
     if eligibility.blocked_by.is_empty() {
@@ -277,21 +263,14 @@ pub fn task_eligibility<W: Write>(
     } else {
         writeln!(out, "BlockedBy:")?;
         for blocker in &eligibility.blocked_by {
-            writeln!(out, "  {} ({})", blocker.task_id, label(&blocker.status))?;
+            writeln!(out, "  {} ({})", blocker.task_id, blocker.status.as_str())?;
         }
     }
     Ok(())
 }
 
 /// Print a Bundle import response.
-pub fn bundle_import<W: Write>(
-    out: &mut W,
-    response: &TaskBundleImportResponse,
-    as_json: bool,
-) -> io::Result<()> {
-    if as_json {
-        return to_json(out, response);
-    }
+pub fn bundle_import<W: Write>(out: &mut W, response: &TaskBundleImportResponse) -> io::Result<()> {
     writeln!(out, "Imported {} task(s)", response.tasks.len())?;
     writeln!(out, "Eligible now: {}", list(&response.eligible_task_ids))?;
     for (client_ref, id) in &response.client_ref_to_task_id {
@@ -299,8 +278,7 @@ pub fn bundle_import<W: Write>(
             .tasks
             .iter()
             .find(|task| &task.id == id)
-            .map(|task| label(&task.status))
-            .unwrap_or_default();
+            .map_or("unknown", |task| task.status.as_str());
         writeln!(
             out,
             "  {} -> {id} ({status})",
@@ -311,10 +289,7 @@ pub fn bundle_import<W: Write>(
 }
 
 /// Print one page of a Task's Activity timeline, ordered by `seq`.
-pub fn task_activity<W: Write>(out: &mut W, page: &ActivityPage, as_json: bool) -> io::Result<()> {
-    if as_json {
-        return to_json(out, page);
-    }
+pub fn task_activity<W: Write>(out: &mut W, page: &ActivityPage) -> io::Result<()> {
     writeln!(out, "Task: {}", page.task_id)?;
     for item in &page.items {
         activity_item(out, item)?;

@@ -7,12 +7,16 @@
 
 use std::path::Path;
 
-use crate::harness::{field, worker_json, Cli};
+use crate::harness::{worker_json, Cli};
 
+/// The status of a Task record returned by `tasks submit` or `tasks cancel`.
 pub(crate) fn status(value: &serde_json::Value) -> &str {
-    field(value, "status")
-        .and_then(|status| status.as_str())
-        .unwrap_or("")
+    value["status"].as_str().unwrap_or("")
+}
+
+/// The status inside a `tasks show` response, which wraps the record under `task`.
+pub(crate) fn show_status(value: &serde_json::Value) -> &str {
+    value["task"]["status"].as_str().unwrap_or("")
 }
 
 /// Submit one authorized Task requiring the registered `gpu` capability and return its id.
@@ -26,7 +30,7 @@ pub(crate) fn show(cli: &Cli<'_>, id: &str) -> serde_json::Value {
 
 /// The Task record once it has finished, else `None`.
 pub(crate) fn finished(cli: &Cli<'_>, id: &str) -> Option<()> {
-    (status(&show(cli, id)) == "finished").then_some(())
+    (show_status(&show(cli, id)) == "finished").then_some(())
 }
 
 /// The Task record once it has finished with the expected Result stored.
@@ -36,7 +40,7 @@ pub(crate) fn finished(cli: &Cli<'_>, id: &str) -> Option<()> {
 /// race that write; wait for both facts before asserting on the Result.
 pub(crate) fn finished_with_result(cli: &Cli<'_>, id: &str, expected: &str) -> Option<()> {
     let shown = show(cli, id);
-    let complete = status(&shown) == "finished"
+    let complete = show_status(&shown) == "finished"
         && crate::harness::record(&shown).and_then(|task| task.get("resultMarkdown"))
             == Some(&serde_json::Value::String(expected.to_owned()));
     complete.then_some(())
@@ -54,7 +58,7 @@ pub(crate) fn finished_with_progress(
     expected_title: &str,
 ) -> Option<serde_json::Value> {
     let shown = show(cli, id);
-    if status(&shown) != "finished" {
+    if show_status(&shown) != "finished" {
         return None;
     }
     let summary = summary_of(cli, id)?;
@@ -154,10 +158,7 @@ pub(crate) fn submit_task_preferring(
 fn created_id(cli: &Cli<'_>, key: &str, args: &[&str]) -> String {
     let created = cli.run(args);
     assert_eq!(status(&created), "queued", "submit {key}: {created}");
-    field(&created, "id")
-        .and_then(|id| id.as_str())
-        .expect("id")
-        .to_owned()
+    created["id"].as_str().expect("id").to_owned()
 }
 
 pub(crate) fn clear_trust_gates(cli: &Cli<'_>) {

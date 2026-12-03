@@ -7,16 +7,17 @@
 //! `message` and `toolCall` items. A `toolCall` is upserted by `seq` (`running` at start,
 //! replaced at end), and any call still unpaired when handling ends becomes `unknown`.
 //!
-//! The tailer keeps parser state and never re-uploads: the offset only advances once the Hub
-//! accepts a batch, so a failed upload is retried from the same place.
+//! The tailer keeps parser state and never re-uploads. Reading advances the in-memory offset as
+//! soon as complete lines are seen; that offset is only a candidate checkpoint. Persist it only
+//! after all read entries have been accepted, so a failed upload is retried from the same place.
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use myrlet_protocol::activity::{ActivityItem, ActivityKind, ActivityStatus};
+use myrlet_protocol::{ActivityItem, ActivityKind, ActivityStatus};
 
-use super::{Activity, ActivityParser, RunFacts, ToolStatus};
+use super::{Activity, ActivityParser, RunFacts};
 use crate::HarnessKind;
 
 /// One poll's worth of newly observed Activity plus the state to persist after upload.
@@ -110,7 +111,8 @@ impl ActivityTailer {
         }
     }
 
-    /// The durable checkpoint of everything the Hub has accepted so far.
+    /// Candidate checkpoint covering everything read so far; persist only after all read entries
+    /// have been accepted.
     pub fn checkpoint(&self) -> ActivityCheckpoint {
         ActivityCheckpoint {
             offset: self.offset,
@@ -178,22 +180,24 @@ impl ActivityTailer {
         self.parser.facts()
     }
 
-    /// The byte offset of complete lines handed to the parser so far. Persist it only once
-    /// an upload is accepted, so unacknowledged lines are re-parsed after a restart.
-    pub fn offset(&self) -> u64 {
-        self.offset
-    }
-
     /// Read every complete new line past the offset. The trailing partial line (no newline
     /// yet) is left for the next poll. Returns only items, Summary, and the *candidate*
     /// offset/next-seq; the caller persists the offset when uploading them.
     pub fn poll(&mut self, events_path: &Path) -> ActivityBatch {
         let mut batch = ActivityBatch::default();
-        if let Some(text) = read_new_lines(events_path, &mut self.offset) {
-            for line in text.lines() {
-                let activities = self.parser.push_line(line);
-                self.absorb(activities, &mut batch);
+        match read_new_lines(events_path, &mut self.offset) {
+            Ok(Some(text)) => {
+                for line in text.lines() {
+                    let activities = self.parser.push_line(line);
+                    self.absorb(activities, &mut batch);
+                }
             }
+            Ok(None) => {}
+            Err(error) => tracing::warn!(
+                path = %events_path.display(),
+                %error,
+                "events.jsonl read failed; no new Activity was observed this poll"
+            ),
         }
         self.fill_state(batch)
     }
@@ -244,15 +248,12 @@ impl ActivityTailer {
                 }
                 Activity::ToolCall(call) => {
                     let input = tool_input(&call.input);
-                    let status = match call.status {
-                        ToolStatus::Running => ActivityStatus::Running,
-                        ToolStatus::Completed => ActivityStatus::Completed,
-                    };
+                    let status = call.status;
                     let seq = match self.pending.remove(&call.key) {
                         Some((seq, _, _)) => seq,
                         None => {
                             let seq = self.take_seq();
-                            if call.status == ToolStatus::Running {
+                            if call.status == ActivityStatus::Running {
                                 self.pending
                                     .insert(call.key, (seq, call.name.clone(), input.clone()));
                             }
@@ -311,17 +312,28 @@ fn tool_input(value: &serde_json::Value) -> Option<String> {
     (!value.is_null()).then(|| value.to_string())
 }
 
-/// Read from `offset` to EOF, advancing `offset` past the last complete line. A trailing
-/// partial line is left for the next poll. `None` when the file is absent or unchanged.
-fn read_new_lines(path: &Path, offset: &mut u64) -> Option<String> {
-    let mut file = std::fs::File::open(path).ok()?;
-    file.seek(SeekFrom::Start(*offset)).ok()?;
+/// Maximum bytes one poll may read, so a large or continuously growing file never turns a
+/// single reconciliation tick into an unbounded read.
+const POLL_READ_LIMIT: u64 = 4 * 1024 * 1024;
+
+/// Read at most [`POLL_READ_LIMIT`] bytes from `offset`, advancing `offset` past the last
+/// complete line in that window. A trailing partial line is left for the next poll. A missing
+/// file is `Ok(None)`; every other I/O failure is returned so the caller can record it.
+fn read_new_lines(path: &Path, offset: &mut u64) -> std::io::Result<Option<String>> {
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    file.seek(SeekFrom::Start(*offset))?;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    let newline = bytes.iter().rposition(|byte| *byte == b'\n')?;
+    file.take(POLL_READ_LIMIT).read_to_end(&mut bytes)?;
+    let Some(newline) = bytes.iter().rposition(|byte| *byte == b'\n') else {
+        return Ok(None);
+    };
     let complete = &bytes[..=newline];
     *offset += complete.len() as u64;
-    Some(String::from_utf8_lossy(complete).into_owned())
+    Ok(Some(String::from_utf8_lossy(complete).into_owned()))
 }
 
 #[cfg(test)]

@@ -1,26 +1,26 @@
 //! Parser for `workers` administration subcommands.
 
-use super::{parse_permission_tier, usage, Command, RawArgs, Scanner};
+use super::{parse_permission_tier, usage, RawArgs, Scanner, WorkersCommand};
 use crate::CliError;
 
-pub(super) fn parse(scanner: &mut Scanner) -> Result<Command, CliError> {
+pub(super) fn parse(scanner: &mut Scanner) -> Result<WorkersCommand, CliError> {
     match scanner.take_token().as_deref() {
         Some("list") => {
             RawArgs::parse(scanner)?.finish("workers list")?;
-            Ok(Command::WorkersList)
+            Ok(WorkersCommand::List)
         }
         Some("show") => {
             let mut raw = RawArgs::parse(scanner)?;
             let id = raw.positional("workers show <id>")?;
             raw.finish("workers show")?;
-            Ok(Command::WorkersShow { id })
+            Ok(WorkersCommand::Show { id })
         }
         Some("enroll") => {
             let mut raw = RawArgs::parse(scanner)?;
             let ttl_seconds = raw.number::<u64>("--ttl-seconds")?;
-            let suggested_worker_id = raw.single("--suggested-worker-id");
+            let suggested_worker_id = raw.single("--suggested-worker-id")?;
             raw.finish("workers enroll")?;
-            Ok(Command::WorkersEnroll {
+            Ok(WorkersCommand::Enroll {
                 ttl_seconds,
                 suggested_worker_id,
             })
@@ -29,19 +29,19 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<Command, CliError> {
             let mut raw = RawArgs::parse(scanner)?;
             let id = raw.positional("workers rotate <id>")?;
             raw.finish("workers rotate")?;
-            Ok(Command::WorkersRotate { id })
+            Ok(WorkersCommand::Rotate { id })
         }
         Some("revoke") => {
             let mut raw = RawArgs::parse(scanner)?;
             let id = raw.positional("workers revoke <id>")?;
             raw.finish("workers revoke")?;
-            Ok(Command::WorkersRevoke { id })
+            Ok(WorkersCommand::Revoke { id })
         }
         Some("approve") => {
             let mut raw = RawArgs::parse(scanner)?;
             let id = raw.positional("workers approve <id>")?;
             raw.finish("workers approve")?;
-            Ok(Command::WorkersApprove { id })
+            Ok(WorkersCommand::Approve { id })
         }
         Some("update") => parse_update(scanner),
         Some(other) => Err(CliError::Usage(format!(
@@ -54,14 +54,14 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<Command, CliError> {
 /// `workers update <id> [--permission-tier worker|owner] [--name <n>] [--role <r>]...`.
 ///
 /// Any present attribute is written; an omitted one keeps its stored value.
-fn parse_update(scanner: &mut Scanner) -> Result<Command, CliError> {
+fn parse_update(scanner: &mut Scanner) -> Result<WorkersCommand, CliError> {
     let mut raw = RawArgs::parse(scanner)?;
     let id = raw.positional("workers update <id>")?;
     let permission_tier = raw
-        .single("--permission-tier")
+        .single("--permission-tier")?
         .map(|tier| parse_permission_tier(&tier))
         .transpose()?;
-    let name = raw.single("--name");
+    let name = raw.single("--name")?;
     let roles = raw.present("--role").then(|| raw.list("--role"));
     raw.finish("workers update")?;
     if permission_tier.is_none() && name.is_none() && roles.is_none() {
@@ -69,7 +69,7 @@ fn parse_update(scanner: &mut Scanner) -> Result<Command, CliError> {
             "workers update requires --permission-tier, --name, and/or --role",
         ));
     }
-    Ok(Command::WorkersUpdate {
+    Ok(WorkersCommand::Update {
         id,
         permission_tier,
         name,

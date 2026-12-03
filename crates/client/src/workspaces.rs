@@ -1,4 +1,4 @@
-//! Workspace catalog operations over any [`Transport`].
+//! Workspace catalog operations directly over the native client.
 
 use myrlet_protocol::{
     CreateWorkspaceRequest, DeleteWorkspaceResponse, UpdateWorkspaceRequest, Workspace,
@@ -7,10 +7,9 @@ use myrlet_protocol::{
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, invalid_segment, Client};
-use crate::transport::Transport;
 use crate::wire::encode_json;
 
-impl<T: Transport> Client<T> {
+impl Client {
     /// The whole Workspace catalog (`GET /v1/workspaces`).
     pub async fn list_workspaces(&self) -> Result<WorkspaceListResponse, ClientError> {
         decode_direct(&self.get("/v1/workspaces").await?)
@@ -31,7 +30,7 @@ impl<T: Transport> Client<T> {
     ) -> Result<Workspace, ClientError> {
         decode_direct(
             &self
-                .post("/v1/workspaces", None, encode_json(request)?)
+                .post("/v1/workspaces", None, encode_json(request))
                 .await?,
         )
     }
@@ -48,7 +47,7 @@ impl<T: Transport> Client<T> {
         let path = format!("/v1/workspaces/{id}");
         decode_direct(
             &self
-                .exchange("PATCH", &path, true, None, Some(encode_json(request)?))
+                .exchange("PATCH", &path, true, None, Some(encode_json(request)))
                 .await?,
         )
     }

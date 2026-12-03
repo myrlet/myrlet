@@ -3,11 +3,11 @@
 use rusqlite::{params, Connection, Transaction};
 
 use myrlet_protocol::{
-    SubmitTaskResponse, TaskDefinition, TaskId, TaskRecord, TaskStatus, UpdateTaskRequest,
+    PendingTaskUpdate, SubmitTaskResponse, TaskDefinition, TaskId, TaskRecord, TaskStatus,
     WorkerId, MAX_TREE_DEPTH,
 };
 
-use super::queue_event;
+use super::{created_event, queue_event};
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::events::insert_event;
@@ -15,8 +15,7 @@ use crate::idempotency::{check_idempotency, digest_request, record_idempotency, 
 use crate::task_row::load_task;
 use crate::tasks::{
     build_record, generate_task_id, insert_task, recompute_readiness, require_authority,
-    status_str, validate_definition, validate_source_task, NewTask, EVENT_TASK_CREATED,
-    EVENT_TASK_UPDATED,
+    validate_definition, validate_source_task, NewTask, EVENT_TASK_UPDATED,
 };
 use crate::TaskMutation;
 
@@ -55,7 +54,9 @@ pub fn create_task(
             require_authority(&tx, parent_id, owner_worker_id)?;
             let parent = load_task(&tx, parent_id)?;
             if parent.depth >= MAX_TREE_DEPTH {
-                return Err(StoreError::invalid("task tree cannot exceed 5 levels"));
+                return Err(StoreError::invalid(format!(
+                    "task tree cannot exceed {MAX_TREE_DEPTH} levels"
+                )));
             }
             (parent.root_task_id, parent.depth + 1)
         }
@@ -81,25 +82,13 @@ pub fn create_task(
             root_task_id: &root_task_id,
             depth,
             owner_worker_id,
-            status: TaskStatus::Held,
         },
         def,
         now_ms,
     )?;
     // Submission itself authorizes execution: the new rows decide `held` vs `queued`.
     let row = recompute_readiness(&tx, &load_task(&tx, &id)?, now_ms)?;
-    let mut events = vec![insert_event(
-        &tx,
-        EVENT_TASK_CREATED,
-        &serde_json::json!({
-            "taskId": id.as_str(),
-            "parentTaskId": def.parent_task_id.as_ref().map(TaskId::as_str),
-            "rootTaskId": root_task_id.as_str(),
-            "ownerWorkerId": owner_worker_id.map(WorkerId::as_str),
-            "status": status_str(row.status),
-        }),
-        now_ms,
-    )?];
+    let mut events = vec![created_event(&tx, &row, now_ms)?];
     if row.status == TaskStatus::Queued {
         events.push(queue_event(&tx, &id, now_ms)?);
     }
@@ -112,7 +101,6 @@ pub fn create_task(
         &tx,
         IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
         &digest,
-        201,
         &serde_json::to_string(&response)?,
         now_ms,
     )?;
@@ -128,7 +116,7 @@ pub fn update_task(
     conn: &mut Connection,
     idempotency_key: &str,
     task_id: &TaskId,
-    request: &UpdateTaskRequest,
+    request: &PendingTaskUpdate,
     caller: Option<&WorkerId>,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
@@ -175,7 +163,7 @@ pub fn update_task(
         EVENT_TASK_UPDATED,
         &serde_json::json!({
             "taskId": task_id.as_str(),
-            "status": status_str(row.status),
+            "status": row.status.as_str(),
         }),
         now_ms,
     )?];
@@ -187,7 +175,6 @@ pub fn update_task(
         &tx,
         IdempotencyScope::new(OP_UPDATE, caller, idempotency_key),
         &digest,
-        200,
         &serde_json::to_string(&record)?,
         now_ms,
     )?;
@@ -195,8 +182,8 @@ pub fn update_task(
     Ok((record, events, false))
 }
 
-fn apply_pending_update(def: &mut TaskDefinition, request: &UpdateTaskRequest) {
-    let update = request.update.clone();
+fn apply_pending_update(def: &mut TaskDefinition, update: &PendingTaskUpdate) {
+    let update = update.clone();
     if let Some(value) = update.dependencies {
         def.dependencies = value;
     }

@@ -17,12 +17,17 @@
 //! `worker.yaml` is watched locally. A scheduling-relevant change reconnects so the next
 //! `worker.hello` carries the new inventory; a local-only change (`shutdownTimeoutMs`,
 //! Executor `path` / `args`) applies without reconnecting.
+//!
+//! `RuntimeCore` methods live beside their concern under `runtime/`: session, claims,
+//! reports, progress, results, recovery, maintenance, cancel, shutdown, local, config_watch,
+//! and the shared pending-intent/stamp rules in `intent`.
 
 mod activity;
 mod blocking;
 mod cancel;
 mod claims;
 mod config_watch;
+mod intent;
 mod local;
 mod maintenance;
 mod progress;
@@ -35,13 +40,14 @@ mod session_coordinator;
 mod shutdown;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
-use myrlet_protocol::inventory::{ExecutorKind, WorkerInventory};
-use myrlet_protocol::paths::{ensure_private_dir, MyrletHome, PathError};
-use myrlet_protocol::{InstanceLock, SlotId, WorkerId};
+use myrlet_protocol::{ensure_private_dir, MyrletHome, PathError};
+use myrlet_protocol::{ExecutorKind, WorkerInventory};
+use myrlet_protocol::{InstanceLock, WorkerId};
 use myrlet_worker::{ExecutorAdapter, HandlingEnded, StoreError, TaskStore};
 use tokio::sync::{mpsc, watch, Notify};
 
@@ -158,7 +164,10 @@ impl WorkerRuntime {
             async move { core.run_maintenance().await }
         });
         let socket_path = self.core.home.worker_control_socket();
-        let control = tokio::spawn({
+        // The control socket is part of the Worker's fail-closed surface: a bind or chmod
+        // failure must stop the Worker rather than leave it running without its private
+        // local channel. The join is also observed while the session loop runs.
+        let mut control = tokio::spawn({
             let core = Arc::clone(&self.core);
             async move { local::serve(core, &socket_path).await }
         });
@@ -171,7 +180,13 @@ impl WorkerRuntime {
             async move { core.watch_drain_signal().await }
         });
         Arc::clone(&self.core).recover().await;
-        let result = self.core.connect_loop(&mut shutdown).await;
+        let result = tokio::select! {
+            result = self.core.connect_loop(&mut shutdown) => result,
+            served = &mut control => match served {
+                Ok(result) => result,
+                Err(error) => Err(RuntimeError::ControlTask(error.to_string())),
+            },
+        };
         if result.is_ok() {
             self.core.drain().await;
         }
@@ -189,70 +204,45 @@ impl WorkerRuntime {
     pub fn shutdown_timeout_ms(&self) -> u64 {
         self.core.shutdown_timeout_ms()
     }
-
-    /// Registered Task records (observability + tests).
-    #[doc(hidden)]
-    pub fn retained_task_count(&self) -> usize {
-        self.core.store.load_all().len()
-    }
-
-    /// Put the Worker into drain mode without exiting it (observability + tests).
-    #[doc(hidden)]
-    pub fn begin_drain(&self) {
-        self.core.begin_drain();
-    }
-
-    /// Whether the Worker is currently draining (observability + tests).
-    #[doc(hidden)]
-    pub fn is_draining(&self) -> bool {
-        self.core.is_draining()
-    }
-
-    /// Whether a claim is currently pending, and whether any request was ever attempted for
-    /// it (observability + tests, for the drain/claim race).
-    #[doc(hidden)]
-    pub fn pending_claim_sent(&self) -> Option<bool> {
-        self.core.session.pending_claim_sent()
-    }
-
-    /// Occupied Slots (observability + tests).
-    #[doc(hidden)]
-    pub fn occupied_slots(&self) -> Vec<SlotId> {
-        self.core.store.occupied_slots()
-    }
-
-    /// Number of adapters still pinned to committed Tasks (observability + tests).
-    #[doc(hidden)]
-    pub fn pinned_adapter_count(&self) -> usize {
-        self.core.registry.pinned_adapter_count()
-    }
-
-    /// Tasks whose Harness start stamp is still held (observability + tests).
-    #[doc(hidden)]
-    pub fn started_task_count(&self) -> usize {
-        self.core.registry.started_count()
-    }
 }
 
 /// Resolve when the process receives `SIGTERM` or `SIGINT`.
+///
+/// A signal registration failure must never turn into an immediate clean shutdown: that would
+/// make the Worker exit without draining and without an error. Log the failure and stay
+/// pending so the process keeps running until an operator intervenes.
 pub async fn wait_for_shutdown_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
-        let (Ok(mut terminate), Ok(mut interrupt)) = (
+        match (
             signal(SignalKind::terminate()),
             signal(SignalKind::interrupt()),
-        ) else {
-            return;
-        };
-        tokio::select! {
-            _ = terminate.recv() => {}
-            _ = interrupt.recv() => {}
+        ) {
+            (Ok(mut terminate), Ok(mut interrupt)) => {
+                tokio::select! {
+                    _ = terminate.recv() => {}
+                    _ = interrupt.recv() => {}
+                }
+            }
+            (Err(error), _) | (_, Err(error)) => {
+                tracing::error!(
+                    %error,
+                    "shutdown signal registration failed; the Worker keeps running"
+                );
+                std::future::pending::<()>().await;
+            }
         }
     }
     #[cfg(not(unix))]
     {
-        let _ = tokio::signal::ctrl_c().await;
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!(
+                %error,
+                "shutdown signal registration failed; the Worker keeps running"
+            );
+            std::future::pending::<()>().await;
+        }
     }
 }
 
@@ -274,21 +264,6 @@ impl RuntimeCore {
         self.state().config.shutdown_timeout_ms()
     }
 
-    /// The current connection token, or `None` while no session is established.
-    pub(super) fn connection_id(&self) -> Option<String> {
-        self.session.connection_id()
-    }
-
-    /// Record the token `hub.welcome` provided.
-    pub(super) fn set_connection(&self, connection_id: String) {
-        self.session.set_connection(connection_id);
-    }
-
-    /// Drop the session token. Reports then wait for the next `hub.welcome`.
-    pub(super) fn clear_connection(&self) {
-        self.session.clear_connection();
-    }
-
     /// Enter drain mode: stop taking new work, keep serving existing work.
     ///
     /// The flag is set under the same coordinator lock that decides whether a claim is sent.
@@ -301,31 +276,19 @@ impl RuntimeCore {
         }
     }
 
-    /// Whether the Worker is draining new work.
-    pub(super) fn is_draining(&self) -> bool {
-        self.session.is_draining()
-    }
-
     /// Put the Worker into drain mode when the process receives `SIGUSR1`.
     ///
     /// Drain is a lighter step than shutdown: the Worker stays connected and finishes its
     /// in-flight Tasks, but takes no new ones. `SIGTERM` / `SIGINT` still ends the process.
     pub(super) async fn watch_drain_signal(self: Arc<Self>) {
-        #[cfg(unix)]
-        {
-            use tokio::signal::unix::{signal, SignalKind};
-            match signal(SignalKind::user_defined1()) {
-                Ok(mut drain) => {
-                    while drain.recv().await.is_some() {
-                        self.begin_drain();
-                    }
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::user_defined1()) {
+            Ok(mut drain) => {
+                while drain.recv().await.is_some() {
+                    self.begin_drain();
                 }
-                Err(error) => tracing::warn!(%error, "SIGUSR1 listener unavailable"),
             }
-        }
-        #[cfg(not(unix))]
-        {
-            std::future::pending::<()>().await;
+            Err(error) => tracing::warn!(%error, "SIGUSR1 listener unavailable"),
         }
     }
 
@@ -349,7 +312,7 @@ impl RuntimeCore {
                 Ok(session::Outcome::Lost) => backoff = INITIAL_BACKOFF,
                 Err(error) => tracing::warn!(%error, "worker session ended with an error"),
             }
-            self.clear_connection();
+            self.session.clear_connection();
             let closed = tokio::select! {
                 () = tokio::time::sleep(backoff) => {
                     backoff = (backoff * 2).min(MAX_BACKOFF);
@@ -394,4 +357,12 @@ pub enum RuntimeError {
     NoConnectionId,
     #[error("the Hub closed the connection before hub.welcome")]
     NoWelcome,
+    #[error("worker control socket {path:?} is unusable: {source}")]
+    ControlSocket {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("worker control socket task failed: {0}")]
+    ControlTask(String),
 }

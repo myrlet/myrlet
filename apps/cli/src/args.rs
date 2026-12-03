@@ -24,7 +24,6 @@ pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 
 /// Flags that take no value. Routing "clear" flags belong to `tasks update`.
 const BOOLEAN_FLAGS: &[&str] = &[
-    "--json",
     "--clear-capabilities",
     "--clear-preferred-worker",
     "--clear-preferred-role",
@@ -43,7 +42,15 @@ pub struct ParsedCli {
 /// Grouped by destination: Hub reads, Owner writes, and execution-local Worker commands.
 pub enum Command {
     Help,
-    TasksList {
+    Tasks(TasksCommand),
+    Workers(WorkersCommand),
+    Setup(SetupCommand),
+    Local(myrlet_protocol::LocalCommand),
+}
+
+/// Hub Task reads and Owner coordination writes.
+pub enum TasksCommand {
+    List {
         limit: Option<usize>,
         status: Option<TaskStatus>,
         parent_task_id: Option<TaskId>,
@@ -52,37 +59,37 @@ pub enum Command {
         owner_worker_id: Option<WorkerId>,
         cursor: Option<String>,
     },
-    TasksShow {
+    Show {
         id: String,
     },
-    TasksTree {
+    Tree {
         id: String,
         direction: TaskTreeDirection,
         max_depth: Option<u8>,
         limit: Option<usize>,
     },
-    TasksActivity {
+    Activity {
         id: String,
         after: Option<u64>,
         limit: Option<usize>,
     },
-    TasksEligibility {
+    Eligibility {
         id: String,
     },
-    TasksSubmit {
+    Submit {
         file: Option<String>,
         idempotency_key: Option<String>,
         definition: Option<Box<TaskDefinition>>,
     },
-    TasksRetry {
+    Retry {
         id: String,
         idempotency_key: Option<String>,
     },
-    TasksImport {
+    Import {
         file: String,
         idempotency_key: Option<String>,
     },
-    TasksUpdate {
+    Update {
         id: String,
         idempotency_key: Option<String>,
         dependencies: Option<Vec<String>>,
@@ -92,68 +99,108 @@ pub enum Command {
         routing: TaskRoutingUpdate,
         file: Option<String>,
     },
-    TasksCancel {
+    Cancel {
         id: String,
         idempotency_key: Option<String>,
         reason: Option<String>,
     },
-    TasksFinish {
+    Finish {
         id: String,
         idempotency_key: Option<String>,
     },
-    TasksTake {
+    Take {
         id: String,
         idempotency_key: Option<String>,
     },
-    WorkersList,
-    WorkersShow {
+}
+
+impl TasksCommand {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::List { .. } => "tasks list",
+            Self::Show { .. } => "tasks show",
+            Self::Tree { .. } => "tasks tree",
+            Self::Activity { .. } => "tasks activity",
+            Self::Eligibility { .. } => "tasks eligibility",
+            Self::Submit { .. } => "tasks submit",
+            Self::Retry { .. } => "tasks retry",
+            Self::Import { .. } => "tasks import",
+            Self::Update { .. } => "tasks update",
+            Self::Cancel { .. } => "tasks cancel",
+            Self::Finish { .. } => "tasks finish",
+            Self::Take { .. } => "tasks take",
+        }
+    }
+
+    pub(crate) fn requires_admin(&self) -> bool {
+        false
+    }
+}
+
+/// Worker enrollment and fleet administration.
+pub enum WorkersCommand {
+    List,
+    Show {
         id: String,
     },
     /// Operator bootstrap: issue a one-time pairing code.
-    WorkersEnroll {
+    Enroll {
         ttl_seconds: Option<u64>,
         suggested_worker_id: Option<String>,
     },
+    Rotate {
+        id: String,
+    },
+    Revoke {
+        id: String,
+    },
+    Approve {
+        id: String,
+    },
+    /// Set any present Worker attribute: permission tier, display name, or roles.
+    Update {
+        id: String,
+        permission_tier: Option<PermissionTier>,
+        name: Option<String>,
+        roles: Option<Vec<String>>,
+    },
+}
+
+impl WorkersCommand {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::List => "workers list",
+            Self::Show { .. } => "workers show",
+            Self::Enroll { .. } => "workers enroll",
+            Self::Rotate { .. } => "workers rotate",
+            Self::Revoke { .. } => "workers revoke",
+            Self::Approve { .. } => "workers approve",
+            Self::Update { .. } => "workers update",
+        }
+    }
+
+    pub(crate) fn requires_admin(&self) -> bool {
+        matches!(
+            self,
+            Self::Enroll { .. }
+                | Self::Rotate { .. }
+                | Self::Revoke { .. }
+                | Self::Approve { .. }
+                | Self::Update { .. }
+        )
+    }
+}
+
+/// Hub setup, Workspace, capability, and event commands.
+pub enum SetupCommand {
+    Workspaces(WorkspacesCommand),
     /// Read the Hub operations overview.
     Stats,
     /// Read the Hub-wide Worker approval policy.
     PolicyShow,
     /// Enable or disable automatic Worker approval.
     PolicySet {
-        auto_approve: Option<bool>,
-    },
-    WorkersRotate {
-        id: String,
-    },
-    WorkersRevoke {
-        id: String,
-    },
-    WorkersApprove {
-        id: String,
-    },
-    /// Set any present Worker attribute: permission tier, display name, or roles.
-    WorkersUpdate {
-        id: String,
-        permission_tier: Option<PermissionTier>,
-        name: Option<String>,
-        roles: Option<Vec<String>>,
-    },
-    WorkspacesList,
-    WorkspacesShow {
-        id: String,
-    },
-    WorkspacesAdd {
-        id: String,
-        name: String,
-        prompt: Option<String>,
-    },
-    WorkspacesUpdate {
-        id: String,
-        name: Option<String>,
-        prompt: Option<Option<String>>,
-    },
-    WorkspacesRemove {
-        id: String,
+        auto_approve: bool,
     },
     CapabilitiesList,
     CapabilitiesAdd {
@@ -167,26 +214,73 @@ pub enum Command {
         cursor: Option<u64>,
         limit: Option<usize>,
     },
-    /// Read the Workspace and Worker prompts captured by this Task's claim.
-    ContextShow {
-        task_id: String,
+}
+
+impl SetupCommand {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::Workspaces(command) => command.label(),
+            Self::Stats => "stats",
+            Self::PolicyShow => "policy show",
+            Self::PolicySet { .. } => "policy set",
+            Self::CapabilitiesList => "capabilities list",
+            Self::CapabilitiesAdd { .. } => "capabilities add",
+            Self::CapabilitiesRemove { .. } => "capabilities remove",
+            Self::EventsWatch { .. } => "events watch",
+        }
+    }
+
+    pub(crate) fn requires_admin(&self) -> bool {
+        match self {
+            Self::Workspaces(command) => command.requires_admin(),
+            Self::PolicySet { .. }
+            | Self::CapabilitiesAdd { .. }
+            | Self::CapabilitiesRemove { .. } => true,
+            Self::Stats | Self::PolicyShow | Self::CapabilitiesList | Self::EventsWatch { .. } => {
+                false
+            }
+        }
+    }
+}
+
+/// Workspace catalog commands; writes are Admin system configuration.
+pub enum WorkspacesCommand {
+    List,
+    Show {
+        id: String,
     },
-    /// The Harness rewrote its Progress file: request one reconciliation.
-    ProgressSync {
-        task_id: String,
+    Add {
+        id: String,
+        name: String,
+        prompt: Option<String>,
     },
-    Done {
-        task_id: String,
+    Update {
+        id: String,
+        name: Option<String>,
+        prompt: Option<Option<String>>,
     },
-    ResultCheck {
-        task_id: String,
+    Remove {
+        id: String,
     },
-    ResultSync {
-        task_id: String,
-    },
-    ResultStatus {
-        task_id: String,
-    },
+}
+
+impl WorkspacesCommand {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::List => "workspaces list",
+            Self::Show { .. } => "workspaces show",
+            Self::Add { .. } => "workspaces add",
+            Self::Update { .. } => "workspaces update",
+            Self::Remove { .. } => "workspaces remove",
+        }
+    }
+
+    pub(crate) fn requires_admin(&self) -> bool {
+        matches!(
+            self,
+            Self::Add { .. } | Self::Update { .. } | Self::Remove { .. }
+        )
+    }
 }
 
 fn usage(message: impl Into<String>) -> CliError {
@@ -195,42 +289,62 @@ fn usage(message: impl Into<String>) -> CliError {
 
 /// Parse the arguments after the executable name.
 pub fn parse_args(args: &[String]) -> Result<ParsedCli, CliError> {
-    let mut json = false;
-    let mut tokens = Vec::with_capacity(args.len());
-    for arg in args {
-        match arg.as_str() {
-            "--json" => json = true,
-            "--help" | "-h" => {
-                return Ok(ParsedCli {
-                    json,
-                    command: Command::Help,
-                })
-            }
-            _ => tokens.push(arg.clone()),
-        }
-    }
-    let mut scanner = Scanner {
-        tokens,
-        position: 0,
+    let mut scanner = Scanner::new(args);
+    let command = match parse_command(&mut scanner) {
+        Ok(command) => command,
+        // A `--help` in a command's flag position wins over that command's own
+        // diagnostics, so `tasks show --help` still prints the reference.
+        Err(_) if scanner.help => Command::Help,
+        Err(error) => return Err(error),
     };
     Ok(ParsedCli {
-        json,
-        command: parse_command(&mut scanner)?,
+        json: scanner.json,
+        command: if scanner.help { Command::Help } else { command },
     })
 }
 
 struct Scanner {
     tokens: Vec<String>,
     position: usize,
+    /// The global `--json` output flag, set wherever a flag name is expected.
+    json: bool,
+    /// The global `--help`/`-h` flag, set wherever a flag name is expected.
+    help: bool,
 }
 
 impl Scanner {
+    fn new(args: &[String]) -> Self {
+        Self {
+            tokens: args.to_vec(),
+            position: 0,
+            json: false,
+            help: false,
+        }
+    }
+
     fn take_token(&mut self) -> Option<String> {
         let token = self.tokens.get(self.position).cloned();
         if token.is_some() {
             self.position += 1;
         }
         token
+    }
+
+    /// Consume the global flags where the grammar expects a flag or command name.
+    ///
+    /// Values are always taken by `take_token`, so a token that merely looks global --
+    /// the `--help` value of `--reason`, for example -- is never consumed here. Reports
+    /// whether help was requested.
+    fn leading_globals(&mut self) -> bool {
+        while let Some(token) = self.tokens.get(self.position) {
+            match token.as_str() {
+                "--json" => self.json = true,
+                "--help" | "-h" => self.help = true,
+                _ => break,
+            }
+            self.position += 1;
+        }
+        self.help
     }
 
     fn value(&mut self, flag: &str) -> Result<String, CliError> {
@@ -250,16 +364,24 @@ impl RawArgs {
     fn parse(scanner: &mut Scanner) -> Result<Self, CliError> {
         let mut raw = Self::default();
         while let Some(token) = scanner.take_token() {
-            if let Some(name) = token.strip_prefix("--") {
-                let flag = format!("--{name}");
-                if BOOLEAN_FLAGS.contains(&flag.as_str()) {
-                    raw.bools.insert(flag);
-                } else {
-                    let value = scanner.value(&flag)?;
-                    raw.values.entry(flag).or_default().push(value);
+            match token.as_str() {
+                // Global flags are recognized here because this loop only sees tokens in
+                // flag or positional position; a flag's value never reaches it.
+                "--json" => scanner.json = true,
+                "--help" | "-h" => scanner.help = true,
+                _ => {
+                    if let Some(name) = token.strip_prefix("--") {
+                        let flag = format!("--{name}");
+                        if BOOLEAN_FLAGS.contains(&flag.as_str()) {
+                            raw.bools.insert(flag);
+                        } else {
+                            let value = scanner.value(&flag)?;
+                            raw.values.entry(flag).or_default().push(value);
+                        }
+                    } else {
+                        raw.positionals.push(token);
+                    }
                 }
-            } else {
-                raw.positionals.push(token);
             }
         }
         Ok(raw)
@@ -272,12 +394,16 @@ impl RawArgs {
         Ok(self.positionals.remove(0))
     }
 
-    fn single(&mut self, flag: &str) -> Option<String> {
-        self.values.remove(flag).and_then(|mut values| values.pop())
+    fn single(&mut self, flag: &str) -> Result<Option<String>, CliError> {
+        match self.values.remove(flag) {
+            None => Ok(None),
+            Some(mut values) if values.len() == 1 => Ok(values.pop()),
+            Some(_) => Err(CliError::Usage(format!("{flag} may only be given once"))),
+        }
     }
 
     fn required(&mut self, flag: &str) -> Result<String, CliError> {
-        self.single(flag)
+        self.single(flag)?
             .ok_or_else(|| CliError::Usage(format!("missing required {flag}")))
     }
 
@@ -295,7 +421,7 @@ impl RawArgs {
     }
 
     fn boolean(&mut self, flag: &str) -> Result<Option<bool>, CliError> {
-        match self.single(flag) {
+        match self.single(flag)? {
             None => Ok(None),
             Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
                 "true" | "1" | "yes" | "on" => Ok(Some(true)),
@@ -308,7 +434,7 @@ impl RawArgs {
     }
 
     fn number<T: std::str::FromStr>(&mut self, flag: &str) -> Result<Option<T>, CliError> {
-        match self.single(flag) {
+        match self.single(flag)? {
             None => Ok(None),
             Some(raw) => raw
                 .parse()
@@ -338,21 +464,48 @@ impl RawArgs {
 }
 
 fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
+    // Global flags are only recognized where a flag name is expected, never in a
+    // position occupied by a value.
+    if scanner.leading_globals() {
+        return Ok(Command::Help);
+    }
     match scanner.take_token().as_deref() {
-        Some("tasks") => tasks::parse(scanner),
-        Some("workers") => workers::parse(scanner),
-        Some("workspaces") => setup::parse_workspaces(scanner),
-        Some("capabilities") => setup::parse_capabilities(scanner),
-        Some("stats") => setup::parse_stats(scanner),
-        Some("policy") => setup::parse_policy(scanner),
-        Some("events") => setup::parse_events(scanner),
-        Some("context") => local::parse_context(scanner),
-        Some("result") => local::parse_result(scanner),
-        Some("progress") => local::parse_progress(scanner),
-        Some("done") => local::parse_done(scanner),
+        Some("tasks") => parse_group(scanner, tasks::parse, Command::Tasks),
+        Some("workers") => parse_group(scanner, workers::parse, Command::Workers),
+        Some("workspaces") => parse_group(scanner, setup::parse_workspaces, |command| {
+            Command::Setup(SetupCommand::Workspaces(command))
+        }),
+        Some("capabilities") => parse_group(scanner, setup::parse_capabilities, |command| {
+            Command::Setup(command)
+        }),
+        Some("stats") => parse_group(scanner, setup::parse_stats, |command| {
+            Command::Setup(command)
+        }),
+        Some("policy") => parse_group(scanner, setup::parse_policy, |command| {
+            Command::Setup(command)
+        }),
+        Some("events") => parse_group(scanner, setup::parse_events, |command| {
+            Command::Setup(command)
+        }),
+        Some("context") => parse_group(scanner, local::parse_context, Command::Local),
+        Some("result") => parse_group(scanner, local::parse_result, Command::Local),
+        Some("progress") => parse_group(scanner, local::parse_progress, Command::Local),
+        Some("done") => parse_group(scanner, local::parse_done, Command::Local),
         Some(other) => Err(CliError::Usage(format!("unknown command {other:?}"))),
         None => Err(CliError::Usage("missing command".to_string())),
     }
+}
+
+/// Dispatch one command group after consuming global flags in front of its subcommand.
+fn parse_group<T>(
+    scanner: &mut Scanner,
+    parse: fn(&mut Scanner) -> Result<T, CliError>,
+    wrap: fn(T) -> Command,
+) -> Result<Command, CliError> {
+    if scanner.leading_globals() {
+        return Ok(Command::Help);
+    }
+    parse(scanner).map(wrap)
 }
 
 /// Parse an Executor kind for `--preferred-executor-kind`.

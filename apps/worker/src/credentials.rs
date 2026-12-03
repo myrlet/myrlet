@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use myrlet_protocol::paths::{write_private_file_atomic, PathError};
 use myrlet_protocol::{load_worker_credentials, CredentialsError as LoadError};
+use myrlet_protocol::{write_private_file_atomic, PathError};
 use myrlet_protocol::{ErrorResponse, PairWorkerRequest, WorkerId};
 
 pub use myrlet_protocol::WorkerCredentials;

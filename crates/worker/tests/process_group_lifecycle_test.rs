@@ -6,20 +6,22 @@
 
 use std::time::Duration;
 
-use myrlet_protocol::id::{ExecutionRef, TaskId};
-use myrlet_worker::process_group::ProcessIdentity;
+use myrlet_protocol::{ExecutionRef, TaskId};
+use myrlet_worker::ProcessIdentity;
 use myrlet_worker::{HandlingEnded, ProcessRunner, SpawnSpec};
 use tokio::sync::mpsc;
 
+mod support;
+
 /// Spawn a leader that immediately exits after starting a descendant, so the descendant
 /// survives in the leader's original process group.
-fn surviving_child_script() -> &'static str {
+fn surviving_child_script() -> &'static std::path::Path {
     // `&` puts the sleep in the same process group; the shell then exits.
-    "/bin/sh"
+    std::path::Path::new("/bin/sh")
 }
 
 fn spec<'a>(
-    program: &'a str,
+    program: &'a std::path::Path,
     args: &'a [String],
     events: &'a std::path::Path,
     stderr: &'a std::path::Path,
@@ -38,12 +40,6 @@ fn pgid_of(execution_ref: &ExecutionRef) -> i32 {
     ProcessIdentity::parse(execution_ref.as_str())
         .expect("the spawned execution has a provable identity")
         .pgid
-}
-
-fn kill_group(pgid: i32) {
-    // SAFETY: a negative pid targets the process group this execution leads; `kill` takes
-    // two integers and has no memory-safety preconditions.
-    unsafe { libc::kill(-pgid, libc::SIGKILL) };
 }
 
 /// The leader exits while a same-group descendant stays alive: no end of handling is
@@ -80,12 +76,12 @@ async fn a_surviving_same_group_child_keeps_handling_open_after_the_leader_exits
         "no end of handling may be reported while a same-group descendant is alive"
     );
     assert!(
-        myrlet_worker::process_group::group_alive(Some(pgid as u32)),
+        myrlet_worker::group_alive(Some(pgid as u32)),
         "the original process group is still alive"
     );
 
     // Confirming the original group gone is what releases handling.
-    kill_group(pgid);
+    support::kill_group(pgid);
     let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
         .await
         .expect("end of handling is reported once the group is gone")
@@ -109,7 +105,12 @@ async fn a_spawned_child_gets_an_owner_only_umask() {
         .spawn(
             "process",
             &TaskId::new("task_umask"),
-            spec("/bin/sh", &args, events.as_path(), stderr.as_path()),
+            spec(
+                std::path::Path::new("/bin/sh"),
+                &args,
+                events.as_path(),
+                stderr.as_path(),
+            ),
             tx,
         )
         .expect("spawn the leader");
@@ -137,7 +138,12 @@ async fn a_leader_exit_with_no_descendants_reports_handling_ended() {
         .spawn(
             "process",
             &TaskId::new("task_plain_exit"),
-            spec("/bin/sh", &args, events.as_path(), stderr.as_path()),
+            spec(
+                std::path::Path::new("/bin/sh"),
+                &args,
+                events.as_path(),
+                stderr.as_path(),
+            ),
             tx,
         )
         .expect("spawn the leader");

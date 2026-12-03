@@ -2,8 +2,8 @@
 
 use std::fs;
 
-use myrlet_protocol::lock::LockError;
-use myrlet_protocol::paths::ensure_private_dir;
+use myrlet_protocol::ensure_private_dir;
+use myrlet_protocol::LockError;
 use myrlet_protocol::{InstanceLock, MyrletHome};
 
 #[cfg(unix)]
@@ -61,7 +61,9 @@ fn lock_file_is_private_and_never_adopts_a_symlink() {
     symlink(&target, &path).expect("symlink lock path");
     assert!(matches!(
         InstanceLock::acquire(&path),
-        Err(LockError::Path(myrlet_protocol::PathError::Symlink))
+        Err(LockError::Path(myrlet_protocol::PathError::Symlink {
+            path: rejected
+        })) if rejected == path
     ));
 }
 

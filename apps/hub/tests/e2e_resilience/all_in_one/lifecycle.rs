@@ -1,0 +1,274 @@
+//! Startup and recovery scenarios: first Task completion, recovery of a paired but
+//! unapproved Worker, a separately enrolled Worker staying pending, and restart convergence.
+
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use myrlet_protocol::ensure_private_dir;
+
+use super::entrypoint::{enroll_extra_worker, submit_shell_task, wait_worker_approved, Fixture};
+use crate::harness::{
+    binaries, cli, enroll_and_pair, free_port, shutdown, start_hub_on_port, ChildGuard,
+};
+
+#[tokio::test]
+async fn a_fresh_install_reaches_a_completed_first_task() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let fixture = Fixture::new();
+    let home = fixture.home();
+    let bind = format!("127.0.0.1:{}", free_port());
+
+    let mut entry = fixture.start(&hub_bin, &worker_bin, &cli_bin, &home, &bind, "fresh.log");
+    let local_id = wait_worker_approved(&entry, &cli_bin, &home, "the local worker approved");
+
+    // A Task requiring a registered capability can run on the default `process` Executor.
+    let registered = entry
+        .cli(
+            &cli_bin,
+            &home,
+            &[
+                "--json",
+                "capabilities",
+                "add",
+                "shell",
+                "--description",
+                "local shell",
+            ],
+        )
+        .expect("the Hub issued the Admin capability list");
+    assert_eq!(registered["capability"]["name"], "shell", "{registered}");
+    let task = entry
+        .poll(
+            &cli_bin,
+            &home,
+            "the first task's submission",
+            Duration::from_secs(10),
+            |_| submit_shell_task(&entry, &cli_bin, &home, "first-task"),
+        )
+        .to_owned();
+    entry.poll(
+        &cli_bin,
+        &home,
+        "the first task to finish",
+        Duration::from_secs(30),
+        |run| {
+            let shown = run(&["--json", "tasks", "show", &task])?;
+            (shown["task"]["status"].as_str()? == "finished").then_some(())
+        },
+    );
+    let shown = entry
+        .cli(&cli_bin, &home, &["--json", "tasks", "show", &task])
+        .expect("task show");
+    assert_eq!(
+        shown["task"]["claimedWorkerId"].as_str(),
+        Some(local_id.as_str()),
+        "claimed by the local worker: {shown}"
+    );
+
+    entry.stop();
+}
+
+/// Recover the local Worker from a genuine "paired, but never approved or applied" state.
+///
+/// The fixture uses the product's own Hub, CLI, and Worker pairing, then stops the Hub;
+/// the entrypoint must recover that exact identity from the persistent data directory.
+/// Every precondition is asserted before the entrypoint runs, which replaces the old race
+/// where a kill could land after the Worker had already converged.
+#[tokio::test]
+async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let fixture = Fixture::new();
+    let home = fixture.home();
+    let port = free_port();
+    let bind = format!("127.0.0.1:{port}");
+
+    // Pair a local Worker into the directory the entrypoint will use, then stop the Hub so
+    // the entrypoint binds the same port and opens the same database.
+    let worker_id = {
+        let mut hub = start_hub_on_port(&hub_bin, &home, port).await;
+        let hub_url = format!("http://127.0.0.1:{port}");
+        let admin = cli(&cli_bin, &home, &hub_url);
+        enroll_and_pair(&admin, &worker_bin, &home, &hub_url);
+
+        let credentials = home.join("worker/credentials.json");
+        let document = std::fs::read_to_string(&credentials).expect("pairing wrote credentials");
+        let parsed: serde_json::Value = serde_json::from_str(&document).expect("credentials");
+        let worker_id = parsed["workerId"]
+            .as_str()
+            .expect("the credential names a worker")
+            .to_owned();
+
+        // The interrupted-state preconditions, stated explicitly while the Hub is up.
+        let list = admin.run(&["--json", "workers", "list"]);
+        assert_eq!(
+            list["workers"].as_array().map(Vec::len),
+            Some(1),
+            "exactly one Worker is enrolled before the entrypoint runs"
+        );
+        let detail = admin.run(&["--json", "workers", "show", &worker_id]);
+        assert_eq!(detail["worker"]["approval"], "pending", "{detail}");
+        assert!(
+            detail["worker"]["inventory"].is_null(),
+            "the Worker never connected, so nothing was reported: {detail}"
+        );
+        let policies = admin.run(&["--json", "policy", "show"]);
+        assert_eq!(policies["requireWorkerApproval"], true);
+        assert!(
+            !home.join("worker/worker.yaml").exists(),
+            "the entrypoint still owns writing the default worker configuration"
+        );
+
+        shutdown(&mut hub.0, "the fixture hub");
+        worker_id
+    };
+
+    let mut entry = fixture.start(
+        &hub_bin,
+        &worker_bin,
+        &cli_bin,
+        &home,
+        &bind,
+        "recovered.log",
+    );
+    let recovered_id =
+        wait_worker_approved(&entry, &cli_bin, &home, "recovery of the paired worker");
+    assert_eq!(
+        recovered_id, worker_id,
+        "the entrypoint recovers the credential-bound identity"
+    );
+    let list = entry
+        .cli(&cli_bin, &home, &["--json", "workers", "list"])
+        .expect("workers list");
+    assert_eq!(
+        list["workers"].as_array().map(Vec::len),
+        Some(1),
+        "the entrypoint enrolls no additional Worker"
+    );
+    let detail = entry
+        .cli(&cli_bin, &home, &["--json", "workers", "show", &worker_id])
+        .expect("workers show");
+    assert_eq!(detail["worker"]["approval"], "approved", "{detail}");
+    assert!(
+        !detail["worker"]["inventory"].is_null(),
+        "the recovered Worker reports its inventory: {detail}"
+    );
+    let policies = entry
+        .cli(&cli_bin, &home, &["--json", "policy", "show"])
+        .expect("policy show");
+    assert_eq!(policies["requireWorkerApproval"], true);
+
+    entry.stop();
+}
+
+#[tokio::test]
+async fn a_separately_enrolled_worker_connects_but_stays_pending() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let fixture = Fixture::new();
+    let home = fixture.home();
+    let bind = format!("127.0.0.1:{}", free_port());
+
+    let mut entry = fixture.start(&hub_bin, &worker_bin, &cli_bin, &home, &bind, "other.log");
+    let local_id = wait_worker_approved(&entry, &cli_bin, &home, "the local worker approved");
+
+    // Pair a second Worker into its own home and actually run its daemon.
+    let other_home = fixture.path("other-home");
+    ensure_private_dir(&other_home).expect("create other home");
+    let other_id = enroll_extra_worker(&entry, &cli_bin, &worker_bin, &other_home);
+    assert_ne!(other_id, local_id);
+    let worker_yaml = format!(
+        "hub: '{}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - {{kind: process, path: /bin/sh, args: ['-c', 'true']}}\n",
+        entry.hub_url
+    );
+    myrlet_protocol::write_private_file_atomic(
+        &other_home.join("worker/worker.yaml"),
+        worker_yaml.as_bytes(),
+    )
+    .expect("write other yaml");
+    let _other_daemon = ChildGuard(
+        Command::new(&worker_bin)
+            .env("MYRLET_HOME", &other_home)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn the other worker daemon"),
+    );
+
+    // The other Worker connects and reports inventory, yet stays pending and unapplied.
+    let (other, _) = entry.poll(
+        &cli_bin,
+        &home,
+        "the other worker online and reporting",
+        Duration::from_secs(30),
+        |run| {
+            let list = run(&["--json", "workers", "list"])?;
+            let worker = list["workers"]
+                .as_array()?
+                .iter()
+                .find(|w| w["workerId"].as_str() == Some(other_id.as_str()))?
+                .clone();
+            worker["online"].as_bool()?.then_some((worker, ()))
+        },
+    );
+    assert_eq!(other["approval"], "pending", "other: {other}");
+    let other_detail = entry
+        .cli(&cli_bin, &home, &["--json", "workers", "show", &other_id])
+        .expect("other show");
+    assert!(
+        !other_detail["worker"]["inventory"].is_null(),
+        "the other worker reported inventory: {other_detail}"
+    );
+
+    entry.stop();
+}
+
+#[tokio::test]
+async fn the_entrypoint_converges_its_local_worker_on_fresh_boot_and_restart() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let fixture = Fixture::new();
+    let home = fixture.home();
+    let bind = format!("127.0.0.1:{}", free_port());
+
+    // --- Fresh install -------------------------------------------------------
+    let mut entry = fixture.start(&hub_bin, &worker_bin, &cli_bin, &home, &bind, "main.log");
+    let local_id = wait_worker_approved(&entry, &cli_bin, &home, "the local worker approved");
+    let detail = entry
+        .cli(&cli_bin, &home, &["--json", "workers", "show", &local_id])
+        .expect("workers show");
+    assert!(
+        !detail["worker"]["inventory"].is_null(),
+        "the local worker reports its inventory: {detail}"
+    );
+    let policies = entry
+        .cli(&cli_bin, &home, &["--json", "policy", "show"])
+        .expect("policy show");
+    assert_eq!(policies["requireWorkerApproval"], true);
+    let creds = std::fs::read_to_string(home.join("worker/credentials.json"))
+        .expect("credentials written by the entrypoint");
+    assert!(
+        creds.contains(&local_id),
+        "credentials name the local worker"
+    );
+
+    entry.stop();
+
+    // --- Restart on the same persistent data directory -----------------------
+    // The identity is recovered from the credential file, not re-paired: the restart
+    // converges the very Worker whose credentials already exist, and enrolls no second one.
+    let mut restarted = fixture.start(&hub_bin, &worker_bin, &cli_bin, &home, &bind, "resumed.log");
+    let restarted_id = wait_worker_approved(&restarted, &cli_bin, &home, "restart convergence");
+    assert_eq!(restarted_id, local_id, "restart reuses the paired identity");
+    let list = restarted
+        .cli(&cli_bin, &home, &["--json", "workers", "list"])
+        .expect("workers list");
+    assert_eq!(
+        list["workers"].as_array().map(Vec::len),
+        Some(1),
+        "the restart does not enrol another Worker"
+    );
+    let policies = restarted
+        .cli(&cli_bin, &home, &["--json", "policy", "show"])
+        .expect("policy show");
+    assert_eq!(policies["requireWorkerApproval"], true);
+
+    restarted.stop();
+}

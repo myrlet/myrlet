@@ -7,10 +7,12 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use myrlet_protocol::id::ExecutionRef;
-use myrlet_protocol::task::CancelState;
-use myrlet_worker::process_group::{probe_identity, Probe, ProcessIdentity};
+use myrlet_protocol::CancelState;
+use myrlet_protocol::ExecutionRef;
 use myrlet_worker::ProcessRunner;
+use myrlet_worker::{probe_identity, Probe, ProcessIdentity};
+
+mod support;
 
 /// Spawn a script in its own process group outside any runner, the way an execution
 /// started by a Worker that has since restarted looks from the outside.
@@ -29,26 +31,11 @@ fn identity_of(child: &Child) -> ProcessIdentity {
     ProcessIdentity::capture(child.id()).expect("capture process identity")
 }
 
-/// Whether a process with `pid` currently exists.
-fn process_alive(pid: i32) -> bool {
-    // SAFETY: `kill(pid, 0)` only probes for the process; it accesses no memory.
-    let result = unsafe { libc::kill(pid, 0) };
-    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-/// Kill the whole group and reap the leader, so no test leaves a process behind.
-fn kill_group_and_reap(child: &mut Child) {
-    // SAFETY: a negative pid targets the process group this child leads (`process_group(0)`);
-    // `kill` takes two integers and has no memory-safety preconditions.
-    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
-    let _ = child.wait();
-}
-
 /// Poll until the leader is gone even if a stray descendant kept the group alive briefly.
 fn assert_leader_gone(pid: i32) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
-        if !process_alive(pid) {
+        if !support::process_alive(pid) {
             return;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -91,14 +78,14 @@ fn probe_reports_alive_for_the_running_group_leader() {
     let identity = identity_of(&child);
 
     assert_eq!(probe_identity(&identity), Probe::Alive);
-    kill_group_and_reap(&mut child);
+    support::kill_group_and_reap(&mut child);
 }
 
 #[test]
 fn probe_reports_gone_for_an_exited_process() {
     let mut child = spawn_grouped("exec sleep 30");
     let identity = identity_of(&child);
-    kill_group_and_reap(&mut child);
+    support::kill_group_and_reap(&mut child);
 
     assert_eq!(probe_identity(&identity), Probe::Gone);
 }
@@ -114,7 +101,7 @@ fn probe_reports_gone_when_the_boot_id_differs() {
         Probe::Gone,
         "a reboot proves every recorded process ended"
     );
-    kill_group_and_reap(&mut child);
+    support::kill_group_and_reap(&mut child);
 }
 
 #[test]
@@ -124,7 +111,7 @@ fn probe_reports_unprovable_for_a_mismatched_start_time() {
     identity.leader_start = "0".to_owned();
 
     assert_eq!(probe_identity(&identity), Probe::Unprovable);
-    kill_group_and_reap(&mut child);
+    support::kill_group_and_reap(&mut child);
 }
 
 /// The restart path: a fresh runner has no in-memory handle, but the recorded identity is
@@ -152,7 +139,7 @@ async fn fresh_runner_cancels_a_foreign_but_proven_group() {
 async fn cancel_of_a_gone_execution_is_confirmed() {
     let mut child = spawn_grouped("exec sleep 30");
     let identity = identity_of(&child);
-    kill_group_and_reap(&mut child);
+    support::kill_group_and_reap(&mut child);
     let execution_ref = ExecutionRef::new(identity.encode());
 
     let runner = ProcessRunner::new();
@@ -172,15 +159,15 @@ async fn cancel_of_an_unprovable_execution_never_signals() {
     let runner = ProcessRunner::new();
     assert_eq!(runner.cancel(&execution_ref).await, CancelState::Uncertain);
     assert!(
-        process_alive(pid),
+        support::process_alive(pid),
         "an unprovable identity must never reach the process group"
     );
-    kill_group_and_reap(&mut child);
+    support::kill_group_and_reap(&mut child);
 }
 
 /// A reference this runner cannot decode is not an execution it may touch.
 #[tokio::test]
-async fn cancel_of_an_opaque_legacy_reference_is_uncertain() {
+async fn cancel_of_an_opaque_reference_is_uncertain() {
     let runner = ProcessRunner::new();
     let execution_ref = ExecutionRef::new("exec_0123456789abcdef");
     assert_eq!(runner.cancel(&execution_ref).await, CancelState::Uncertain);

@@ -1,0 +1,125 @@
+#![allow(unused_imports)]
+
+use std::time::Duration;
+
+use futures::StreamExt;
+use myrlet_protocol::{WorkerId, SNAPSHOT_SCHEMA_VERSION, WORKER_PROTOCOL_VERSION};
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+use crate::common::{self, *};
+
+#[tokio::test]
+async fn a_superseded_connection_cannot_claim() {
+    let hub = start().await;
+    let (worker_id, credential, _socket, connection) = hub.enrolled().await;
+    let definition = json!({ "title": "Connection", "prompt": "p" }).to_string();
+    let created = hub
+        .post_admin("/v1/tasks", Some("connection"), Some(&definition))
+        .await;
+    let task_id = created.1["task"]["id"].as_str().unwrap().to_string();
+    let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
+
+    // Reconnect: the first connection is superseded and its token is rejected.
+    let (_socket, newer) = hub.connect(&worker_id, &credential).await;
+    let stale = hub
+        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .await;
+    assert_eq!(stale.0, 409, "{}", stale.1);
+    assert_eq!(stale.1["error"], "StaleWrite");
+    // A missing token is rejected the same way.
+    let missing = hub
+        .request(
+            "POST",
+            "/v1/workers/claim",
+            Some(&credential),
+            None,
+            Some(&claim),
+        )
+        .await;
+    assert_eq!(missing.0, 409, "{}", missing.1);
+    assert_eq!(missing.1["error"], "StaleWrite");
+    let claimed = hub
+        .post_worker("/v1/workers/claim", &credential, &newer, &claim)
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+}
+
+#[tokio::test]
+async fn rotation_and_revocation_fence_the_live_worker_session() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, _connection) = hub.enrolled().await;
+
+    let path = format!("/v1/workers/{worker_id}/rotate");
+    let rotated = hub.post_admin(&path, None, None).await;
+    assert_eq!(rotated.0, 200, "{}", rotated.1);
+    let rotated_credential = rotated.1["credential"].as_str().unwrap().to_string();
+    assert_ne!(rotated_credential, credential);
+    assert!(is_closed(&mut socket).await);
+
+    let mut request = hub.connect_url.clone().into_client_request().unwrap();
+    let stale = HeaderValue::from_str(&format!("Bearer {credential}")).unwrap();
+    request.headers_mut().insert("authorization", stale);
+    let refused = match tokio_tungstenite::connect_async(request).await {
+        Ok(_) => panic!("a rotated credential must not open a WSS session"),
+        Err(error) => error,
+    };
+    match refused {
+        tokio_tungstenite::tungstenite::Error::Http(response) => assert_eq!(
+            response.status().as_u16(),
+            401,
+            "the Hub rejects the stale credential instead of failing to connect"
+        ),
+        other => panic!("expected an HTTP 401 WSS rejection, got {other:?}"),
+    }
+
+    let (mut socket, _) = hub.connect(&worker_id, &rotated_credential).await;
+    let path = format!("/v1/workers/{worker_id}/revoke");
+    assert_eq!(hub.post_admin(&path, None, None).await.0, 204);
+    assert!(is_closed(&mut socket).await);
+
+    let listed = hub.get_admin("/v1/workers").await;
+    assert_eq!(listed.1["workers"][0]["revoked"], true);
+    assert_eq!(listed.1["workers"][0]["online"], false);
+}
+
+#[tokio::test]
+async fn same_worker_recovers_claim_after_reconnect() {
+    let hub = start().await;
+    let (worker, cred, mut socket, connection) = hub.enrolled().await;
+    let task = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("lost"),
+            Some(r#"{"title":"test","prompt":"test"}"#),
+        )
+        .await;
+    let id = task.1["task"]["id"].as_str().unwrap().to_string();
+    assert_eq!(read_frame(&mut socket).await["kind"], "hub.wakeup");
+    let claim = json!({ "taskId": id, "slotId": "slot-1" }).to_string();
+    // The test transport discards the first response; the simulated Worker never learns it.
+    assert_eq!(
+        hub.post_worker("/v1/workers/claim", &cred, &connection, &claim)
+            .await
+            .0,
+        200
+    );
+    let committed = hub.get_admin(&format!("/v1/tasks/{id}")).await.1["task"].clone();
+    assert_eq!(committed["status"], "dispatched");
+    let (_socket, newer) = hub.connect(&worker, &cred).await;
+    let (code, replay) = hub
+        .post_worker("/v1/workers/claim", &cred, &newer, &claim)
+        .await;
+    assert_eq!(code, 200, "replay returned {replay}");
+    assert_eq!(replay["task"]["id"], committed["id"]);
+    // A replay is matched on Task and Slot only, so it still returns the committed claim
+    // rather than committing a second one with another Executor kind.
+    let other_kind =
+        json!({ "taskId": id, "slotId": "slot-1", "executorKind": "codex" }).to_string();
+    let replayed = hub
+        .post_worker("/v1/workers/claim", &cred, &newer, &other_kind)
+        .await;
+    assert_eq!(replayed.0, 200, "{}", replayed.1);
+    assert_eq!(replayed.1["task"]["executorKind"], "claude");
+}

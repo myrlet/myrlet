@@ -25,7 +25,39 @@ pub(crate) fn binaries() -> (PathBuf, PathBuf, PathBuf) {
         worker.exists() && cli.exists(),
         "build the workspace binaries first"
     );
+
+    // Cargo does not guarantee the link order of these bins, and `cargo test -p myrlet-hub`
+    // may relink only `hub` while leaving an already-current Worker/CLI alone. Allow that
+    // same-build skew, but reject binaries left over from an earlier session. A stale
+    // Worker/CLI silently invalidates every cross-process scenario.
+    const SAME_BUILD_SKEW: Duration = Duration::from_secs(600);
+    let hub_built = built_at(&hub);
+    for binary in [&worker, &cli] {
+        let built = built_at(binary);
+        assert!(
+            built + SAME_BUILD_SKEW >= hub_built,
+            "{} is older than hub ({} < {}); build the workspace first with \
+             `cargo build --workspace --bins`",
+            binary.display(),
+            format_timestamp(built),
+            format_timestamp(hub_built),
+        );
+    }
     (hub, worker, cli)
+}
+
+/// The modification time of a built binary, used to detect a stale workspace build.
+fn built_at(path: &Path) -> std::time::SystemTime {
+    std::fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .unwrap_or_else(|error| panic!("read mtime of {}: {error}", path.display()))
+}
+
+/// Format a timestamp for the stale-binary diagnostic.
+fn format_timestamp(time: std::time::SystemTime) -> String {
+    time.duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| format!("{}.{:03}s", elapsed.as_secs(), elapsed.subsec_millis()))
+        .unwrap_or_else(|_| "before the Unix epoch".to_owned())
 }
 
 /// A loopback port no live probe has handed out in this test process yet.
@@ -49,17 +81,6 @@ pub(crate) fn free_port() -> u16 {
             return port;
         }
     }
-}
-
-/// Read `key` from a CLI document, falling back to the Task record nested under `task`.
-///
-/// A `tasks show` response is `{ task, summary, related }`; the Task record itself also
-/// nests its immutable definition under `task`.
-pub(crate) fn field<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-    value
-        .get(key)
-        .or_else(|| value.get("task")?.get(key))
-        .or_else(|| value.get("task")?.get("task")?.get(key))
 }
 
 /// The full Task record returned by `tasks show` (or the bare record when nested).
@@ -127,23 +148,31 @@ pub(crate) fn poll<T>(what: &str, limit: Duration, mut probe: impl FnMut() -> Op
     panic!("timed out waiting for {what}");
 }
 
-/// Send `SIGTERM` to a daemon and require a clean exit within 5s.
-pub(crate) fn shutdown(child: &mut Child, name: &str) {
-    let pid = child.id().to_string();
-    let killed = Command::new("/bin/kill")
-        .args(["-TERM", &pid])
-        .status()
-        .expect("kill");
-    assert!(killed.success(), "kill -TERM {pid} failed");
-    let deadline = Instant::now() + Duration::from_secs(5);
+/// Send `SIGTERM` to a daemon without waiting for it to exit.
+pub(crate) fn terminate(child: &Child) {
+    let pid = child.id();
+    // SAFETY: kill takes a process ID and a signal; it does not dereference pointers.
+    let killed = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    assert_eq!(killed, 0, "send SIGTERM to {pid}");
+}
+
+/// Wait for a daemon to exit cleanly within `limit`.
+pub(crate) fn wait_clean_exit(child: &mut Child, name: &str, limit: Duration) {
+    let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
         if let Some(exit) = child.try_wait().expect("try_wait") {
             assert!(exit.success(), "{name} exited uncleanly: {exit}");
             return;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(50));
     }
-    panic!("{name} did not exit within 5s");
+    panic!("{name} did not exit within {limit:?}");
+}
+
+/// Send `SIGTERM` to a daemon and require a clean exit within 5s.
+pub(crate) fn shutdown(child: &mut Child, name: &str) {
+    terminate(child);
+    wait_clean_exit(child, name, Duration::from_secs(5));
 }
 
 /// Spawn a long-running daemon with detached output, guarded against leaks.
@@ -154,6 +183,25 @@ pub(crate) fn spawn_daemon(bin: &Path, envs: &[(&str, &str)]) -> ChildGuard {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     ChildGuard(command.spawn().expect("spawn daemon"))
+}
+
+/// Poll `/v1/health` until it answers `200 OK`.
+pub(crate) async fn wait_healthy(url: &str) {
+    let health = format!("{url}/v1/health");
+    let client = reqwest::Client::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if client
+            .get(&health)
+            .send()
+            .await
+            .is_ok_and(|response| response.status().is_success())
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the hub never became healthy at {health}");
 }
 
 /// Start a real hub on an ephemeral port and wait until it is healthy.
@@ -240,6 +288,11 @@ async fn try_start_hub_on_port(
 
 /// Write the Hub's private `hub/hub.yaml`, the only source of its bind address.
 pub(crate) fn write_hub_yaml(home: &Path, port: u16) {
+    write_hub_yaml_with(home, port, "");
+}
+
+/// Write `hub/hub.yaml` with extra top-level settings such as a shorter shutdown bound.
+pub(crate) fn write_hub_yaml_with(home: &Path, port: u16, extra: &str) {
     let hub_dir = home.join("hub");
     std::fs::create_dir_all(&hub_dir).expect("create hub dir");
     #[cfg(unix)]
@@ -249,7 +302,7 @@ pub(crate) fn write_hub_yaml(home: &Path, port: u16) {
             .expect("private hub dir");
     }
     let path = hub_dir.join("hub.yaml");
-    std::fs::write(&path, format!("bindAddr: 127.0.0.1:{port}\n")).expect("write hub.yaml");
+    std::fs::write(&path, format!("bindAddr: 127.0.0.1:{port}\n{extra}")).expect("write hub.yaml");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -300,7 +353,7 @@ pub(crate) fn register_capability(cli: &Cli<'_>, name: &str) {
 /// Enroll a fresh Worker and pair the real binary with its one-shot code.
 pub(crate) fn enroll_and_pair(cli: &Cli<'_>, worker: &Path, home: &Path, hub_url: &str) {
     let enrolled = cli.run(&["--json", "workers", "enroll"]);
-    let code = field(&enrolled, "enrollmentCode").and_then(|code| code.as_str());
+    let code = enrolled["enrollmentCode"].as_str();
     run_worker(
         worker,
         home,

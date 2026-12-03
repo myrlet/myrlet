@@ -106,7 +106,8 @@ fn asset_response(
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_asset;
+    use super::{asset_response, resolve_asset, CONTENT_SECURITY_POLICY};
+    use axum::http::{header, Method, StatusCode};
 
     const ASSETS: &[(&str, &str, &[u8])] = &[
         ("/index.html", "text/html; charset=utf-8", b"<html></html>"),
@@ -144,5 +145,19 @@ mod tests {
     #[test]
     fn missing_root_static_file_is_not_html() {
         assert_eq!(resolved("/robots.txt"), None);
+    }
+
+    #[test]
+    fn spa_fallback_serves_the_shell_with_strict_security_headers() {
+        let (_, content_type, bytes) =
+            resolve_asset(ASSETS, "/tasks/task_1").expect("SPA navigation falls back to the shell");
+        let response = asset_response(Method::GET, "/tasks/task_1", content_type, bytes);
+        assert_eq!(response.status(), StatusCode::OK);
+        let headers = response.headers();
+        assert_eq!(headers[header::CONTENT_TYPE], content_type);
+        assert_eq!(headers["content-security-policy"], CONTENT_SECURITY_POLICY);
+        assert_eq!(headers["x-frame-options"], "DENY");
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert_eq!(headers["referrer-policy"], "no-referrer");
     }
 }

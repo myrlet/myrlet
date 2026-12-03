@@ -16,9 +16,6 @@ pub(crate) const ENROLLMENT_CODE_BYTES: usize = 16;
 pub(crate) const DEFAULT_TTL_SECS: u64 = 900;
 pub(crate) const MAX_TTL_SECS: u64 = 86_400;
 
-/// Stored free text; an absent column reads as `None`.
-type Text = String;
-
 pub const EVENT_WORKER_PAIRED: &str = "worker.paired";
 pub const EVENT_WORKER_ROTATED: &str = "worker.rotated";
 pub const EVENT_WORKER_REVOKED: &str = "worker.revoked";
@@ -35,10 +32,10 @@ pub struct WorkerRow {
     /// Server-controlled tier of this Worker principal; never supplied by a client.
     pub permission_tier: PermissionTier,
     /// Admin-set optional display name; never part of `worker.yaml`.
-    pub name: Option<Text>,
+    pub name: Option<String>,
     /// Admin-set roles; only the soft `preferredRole` match reads them.
     pub roles: Vec<String>,
-    pub inventory_json: Option<Text>,
+    pub inventory_json: Option<String>,
     pub last_seen_at_ms: Option<i64>,
     pub created_at_ms: i64,
     pub rotated_at_ms: Option<i64>,
@@ -73,9 +70,9 @@ type RawWorker = (
     i64,
     String,
     String,
-    Option<Text>,
+    Option<String>,
     String,
-    Option<Text>,
+    Option<String>,
     Option<i64>,
     i64,
     Option<i64>,
@@ -103,7 +100,7 @@ fn parse_approval(raw: &str) -> Result<WorkerApprovalStatus, StoreError> {
     match raw {
         "pending" => Ok(WorkerApprovalStatus::Pending),
         "approved" => Ok(WorkerApprovalStatus::Approved),
-        other => Err(StoreError::invalid(format!(
+        other => Err(StoreError::corrupt(format!(
             "unknown stored worker approval {other}"
         ))),
     }
@@ -115,7 +112,7 @@ fn parse_approval(raw: &str) -> Result<WorkerApprovalStatus, StoreError> {
 /// rather than a silent fallback to `worker` or `owner`.
 pub(crate) fn parse_permission_tier(raw: &str) -> Result<PermissionTier, StoreError> {
     PermissionTier::parse(raw).ok_or_else(|| {
-        StoreError::invalid(format!(
+        StoreError::corrupt(format!(
             "stored worker permission tier {raw:?} is not worker or owner"
         ))
     })

@@ -1,5 +1,5 @@
 //! Unix process-group ownership: every spawned Harness runs in its own group so one
-//! cancel signals the whole tree, plus a portable child-level fallback elsewhere.
+//! cancel signals the whole tree.
 //!
 //! Signalling is scoped to the original execution. While the leader is unreaped its PID
 //! (and therefore its process-group ID) stays allocated, so `kill(-pgid, ..)` cannot reach
@@ -63,19 +63,12 @@ impl Termination {
 /// Start each child in a fresh process group with an owner-only default umask, so files the
 /// Harness creates are private by default instead of inheriting the operator's umask.
 pub fn configure_process_group(command: &mut Command) {
-    #[cfg(unix)]
-    {
-        // SAFETY: `pre_exec` runs this closure in the forked child between `fork` and
-        // `exec`. The closure only calls the async-signal-safe `setpgid` and `umask`
-        // syscalls, allocates nothing, and touches no shared state, so it cannot deadlock or
-        // corrupt the child. The umask change is per-child, never process-global.
-        unsafe {
-            command.pre_exec(isolate_child);
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = command;
+    // SAFETY: `pre_exec` runs this closure in the forked child between `fork` and
+    // `exec`. The closure only calls the async-signal-safe `setpgid` and `umask`
+    // syscalls, allocates nothing, and touches no shared state, so it cannot deadlock or
+    // corrupt the child. The umask change is per-child, never process-global.
+    unsafe {
+        command.pre_exec(isolate_child);
     }
 }
 
@@ -98,61 +91,46 @@ fn isolate_child() -> std::io::Result<()> {
 /// Unix: `SIGTERM` the whole group, wait for the leader to exit, then `SIGKILL` the whole
 /// group so a same-group descendant that ignored `SIGTERM` cannot survive. Confirmation
 /// requires the leader to be reaped **and** the group to be empty.
-///
-/// Other platforms: best-effort `kill()` of the child and wait for it.
 pub async fn terminate_process_group(
     child: &mut Child,
     pgid: Option<u32>,
     grace: Duration,
 ) -> Termination {
-    #[cfg(unix)]
-    {
-        // Captured while this child was unreaped in `spawn`, so this is the group ID of
-        // exactly this execution. Without a known PGID we must not signal a group.
-        let Some(pid) = pgid
-            .and_then(|id| i32::try_from(id).ok())
-            .filter(|id| *id > 0)
-        else {
-            let leader_exited = reap_leader(child, grace).await;
-            return Termination {
-                leader_exited,
-                group_clear: false,
-            };
+    // Captured while this child was unreaped in `spawn`, so this is the group ID of
+    // exactly this execution. Without a known PGID we must not signal a group.
+    let Some(pid) = pgid
+        .and_then(|id| i32::try_from(id).ok())
+        .filter(|id| *id > 0)
+    else {
+        let leader_exited = reap_leader(child, grace).await;
+        return Termination {
+            leader_exited,
+            group_clear: false,
         };
-        signal_group(pid, libc::SIGTERM);
-        let mut exited = await_leader_exit(pid, grace).await;
-        if !exited {
-            // Still unreaped, so the PGID is pinned to this execution.
-            signal_group(pid, libc::SIGKILL);
-            exited = await_leader_exit(pid, KILL_GRACE).await;
-        }
-        if !exited {
-            // The leader survived both signals (for example an uninterruptible task).
-            // It is never reaped here, so it stays honestly unresolved; no wait is spawned.
-            return Termination {
-                leader_exited: false,
-                group_clear: false,
-            };
-        }
-        // The leader is a zombie and still pins the PGID; this kills descendants that
-        // ignored `SIGTERM` without any risk of reaching a different process group.
+    };
+    signal_group(pid, libc::SIGTERM);
+    let mut exited = await_leader_exit(pid, grace).await;
+    if !exited {
+        // Still unreaped, so the PGID is pinned to this execution.
         signal_group(pid, libc::SIGKILL);
-        let leader_exited = reap_leader(child, REAP_GRACE).await;
-        let group_clear = leader_exited && await_group_gone(pid, GROUP_SETTLE).await;
-        Termination {
-            leader_exited,
-            group_clear,
-        }
+        exited = await_leader_exit(pid, KILL_GRACE).await;
     }
-    #[cfg(not(unix))]
-    {
-        let _ = pgid;
-        let _ = child.start_kill();
-        let leader_exited = wait_confirmed(child.wait(), grace).await;
-        Termination {
-            leader_exited,
-            group_clear: leader_exited,
-        }
+    if !exited {
+        // The leader survived both signals (for example an uninterruptible task).
+        // It is never reaped here, so it stays honestly unresolved; no wait is spawned.
+        return Termination {
+            leader_exited: false,
+            group_clear: false,
+        };
+    }
+    // The leader is a zombie and still pins the PGID; this kills descendants that
+    // ignored `SIGTERM` without any risk of reaching a different process group.
+    signal_group(pid, libc::SIGKILL);
+    let leader_exited = reap_leader(child, REAP_GRACE).await;
+    let group_clear = leader_exited && await_group_gone(pid, GROUP_SETTLE).await;
+    Termination {
+        leader_exited,
+        group_clear,
     }
 }
 
@@ -187,9 +165,11 @@ fn leader_exited(pid: i32) -> bool {
 /// Terminate a process group this process did not spawn: `SIGTERM`, a bounded wait, then
 /// `SIGKILL`, and report whether the group disappeared within [`TERMINATION_BOUND`].
 ///
-/// The caller must have proven identity with [`probe_identity`] first. Termination is
-/// observed through the platform process table, so no signal is ever sent to a group that
-/// might have been replaced by an unrelated process.
+/// The caller must have proven identity with [`probe_identity`] first. There is still a PID
+/// window between that probe and the signal: without `pidfd`, the leader can exit and the
+/// group ID be reused before `kill` runs. This is therefore best-effort against PID reuse;
+/// confirmation observes that the group disappeared, not that every signal reached the
+/// original process.
 #[cfg(unix)]
 pub async fn terminate_foreign_group(identity: &ProcessIdentity) -> bool {
     signal_group(identity.pgid, libc::SIGTERM);
@@ -245,17 +225,8 @@ async fn reap_leader(child: &mut Child, budget: Duration) -> bool {
 /// longer, while a false "gone" cannot happen while any original descendant still holds the
 /// group ID. This probe never signals.
 pub fn group_alive(pgid: Option<u32>) -> bool {
-    #[cfg(unix)]
-    {
-        pgid.and_then(|id| i32::try_from(id).ok())
-            .is_some_and(|id| id > 0 && group_exists(id))
-    }
-    #[cfg(not(unix))]
-    {
-        // No portable process-group identity exists outside Unix.
-        let _ = pgid;
-        false
-    }
+    pgid.and_then(|id| i32::try_from(id).ok())
+        .is_some_and(|id| id > 0 && group_exists(id))
 }
 
 /// Whether any process still belongs to the process group led by `pgid`.

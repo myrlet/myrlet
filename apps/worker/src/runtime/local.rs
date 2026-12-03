@@ -11,27 +11,38 @@ use std::sync::Arc;
 
 use myrlet_protocol::{result_sha256, LocalCommand, LocalReply, ResultComparison, TaskId};
 use myrlet_worker::{read_result, LocalResult, LocalTaskRecord};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use super::progress::ProgressOutcome;
-use super::RuntimeCore;
+use super::{RuntimeCore, RuntimeError};
 use crate::reporting::ReportError;
 
+/// One control request is a single small JSON line naming a Task ID. Bound the line so a
+/// local client cannot make the Worker buffer an unbounded request.
+const MAX_CONTROL_REQUEST_BYTES: usize = 8 * 1024;
+
 /// Bind the private control socket and serve requests until the process exits.
-pub(super) async fn serve(core: Arc<RuntimeCore>, socket_path: &Path) {
+///
+/// A bind or permission failure is returned to the runtime, which stops the Worker instead
+/// of serving a control socket whose owner-only protection was never established.
+pub(super) async fn serve(core: Arc<RuntimeCore>, socket_path: &Path) -> Result<(), RuntimeError> {
     let _ = std::fs::remove_file(socket_path);
-    let listener = match UnixListener::bind(socket_path) {
-        Ok(listener) => listener,
-        Err(error) => {
-            tracing::warn!(%error, path = %socket_path.display(), "control socket could not be bound");
-            return;
-        }
-    };
-    if let Err(error) =
+    let listener =
+        UnixListener::bind(socket_path).map_err(|source| RuntimeError::ControlSocket {
+            path: socket_path.to_path_buf(),
+            source,
+        })?;
+    if let Err(source) =
         std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))
     {
-        tracing::warn!(%error, "control socket permissions could not be restricted");
+        // Remove the socket before failing: an owner-only socket is required, so the Worker
+        // must never continue serving one that still has the default mode.
+        let _ = std::fs::remove_file(socket_path);
+        return Err(RuntimeError::ControlSocket {
+            path: socket_path.to_path_buf(),
+            source,
+        });
     }
     loop {
         match listener.accept().await {
@@ -44,10 +55,17 @@ pub(super) async fn serve(core: Arc<RuntimeCore>, socket_path: &Path) {
     }
 }
 
-/// Serve one CLI request and write one JSON reply line.
+/// Serve one CLI request under the shared request bound and write one JSON reply line.
 async fn handle(core: Arc<RuntimeCore>, stream: UnixStream) {
+    match tokio::time::timeout(crate::tls::HTTP_TIMEOUT, handle_request(core, stream)).await {
+        Ok(()) => {}
+        Err(_) => tracing::debug!("control request exceeded the request timeout"),
+    }
+}
+
+async fn handle_request(core: Arc<RuntimeCore>, stream: UnixStream) {
     let (read_half, mut write_half) = stream.into_split();
-    let mut reader = BufReader::new(read_half);
+    let mut reader = BufReader::new(read_half).take(MAX_CONTROL_REQUEST_BYTES as u64);
     let mut line = String::new();
     let reply = match reader.read_line(&mut line).await {
         Ok(0) => return,
@@ -60,16 +78,25 @@ async fn handle(core: Arc<RuntimeCore>, stream: UnixStream) {
             return;
         }
     };
-    if let Ok(bytes) = serde_json::to_vec(&reply) {
-        let _ = write_half.write_all(&bytes).await;
-        let _ = write_half.write_all(b"\n").await;
-        let _ = write_half.flush().await;
+    // Encoding a `LocalReply` is infallible in practice; a panic here would be a programming
+    // error rather than a silent missing reply.
+    let bytes = serde_json::to_vec(&reply).expect("a LocalReply always encodes as JSON");
+    if let Err(error) = write_half.write_all(&bytes).await {
+        tracing::debug!(%error, "control reply could not be written");
+        return;
+    }
+    if let Err(error) = write_half.write_all(b"\n").await {
+        tracing::debug!(%error, "control reply terminator could not be written");
+        return;
+    }
+    if let Err(error) = write_half.flush().await {
+        tracing::debug!(%error, "control reply could not be flushed");
     }
 }
 
 /// Resolve one command against the local store and local files.
 async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
-    let task_id = TaskId::new(command.task_id());
+    let task_id = command.task_id().clone();
     let Some(record) = core.store.get(&task_id) else {
         return LocalReply::rejected(
             &command,
@@ -89,7 +116,7 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
         },
         LocalCommand::ProgressSync { .. } => progress_sync(core, &command, &task_id).await,
         LocalCommand::Done { .. } => {
-            if core.connection_id().is_none() {
+            if core.session.connection_id().is_none() {
                 return LocalReply::rejected(&command, "no live Hub connection; sync will resume");
             }
             // `done` requests reconciliation; it never authorizes Finish, which remains
@@ -125,7 +152,7 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             }
         }
         LocalCommand::ResultSync { .. } => {
-            if core.connection_id().is_none() {
+            if core.session.connection_id().is_none() {
                 return LocalReply::rejected(&command, "no live Hub connection; retry later");
             }
             match core.sync_result_now(&task_id).await {
@@ -242,7 +269,7 @@ async fn status(
     };
     LocalReply {
         hub_confirmed: None,
-        outcome: label(comparison).to_string(),
+        outcome: comparison.as_str().to_string(),
         hub_sha256: hub_sha,
         local_sha256: local_sha,
         ..LocalReply::accepted(command, "")
@@ -256,17 +283,6 @@ fn compare(local: Option<&str>, hub: Option<&str>) -> ResultComparison {
         (Some(_), None) => ResultComparison::MissingRemotely,
         (None, Some(_)) => ResultComparison::MissingLocally,
         (None, None) => ResultComparison::Absent,
-    }
-}
-
-fn label(comparison: ResultComparison) -> &'static str {
-    match comparison {
-        ResultComparison::Equal => "equal",
-        ResultComparison::Different => "different",
-        ResultComparison::MissingRemotely => "missing_remotely",
-        ResultComparison::MissingLocally => "missing_locally",
-        ResultComparison::Absent => "absent",
-        ResultComparison::Unknown => "unknown",
     }
 }
 

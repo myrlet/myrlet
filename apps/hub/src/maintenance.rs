@@ -8,6 +8,8 @@
 
 use std::time::Duration;
 
+use tokio::task::JoinHandle;
+
 use crate::config::{EVENT_RETENTION_WINDOW, IDEMPOTENCY_RETENTION_MS, PAIRING_CODE_RETENTION_MS};
 use crate::state::{now_ms, HubState};
 
@@ -15,7 +17,7 @@ use crate::state::{now_ms, HubState};
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
 /// Start the periodic retention sweep; it stops once the Hub begins shutting down.
-pub fn spawn_maintenance(state: &HubState) {
+pub fn spawn_maintenance(state: &HubState) -> JoinHandle<()> {
     let state = state.clone();
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(MAINTENANCE_INTERVAL);
@@ -38,5 +40,5 @@ pub fn spawn_maintenance(state: &HubState) {
                 tracing::warn!(%error, "retention sweep failed");
             }
         }
-    });
+    })
 }

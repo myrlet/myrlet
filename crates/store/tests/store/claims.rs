@@ -1,0 +1,389 @@
+//! Claims, slots, capability gating, and eligibility diagnostics.
+
+use crate::support::*;
+
+#[tokio::test]
+async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = submit(&store, "c", definition("one winner")).await;
+    let (first, event) = store
+        .claim_task(worker(), claim(&record.id), T0)
+        .await
+        .unwrap();
+    assert_eq!(first.task.status, TaskStatus::Dispatched);
+    assert_eq!(first.task.claimed_worker_id, Some(worker()));
+    assert_eq!(first.task.slot_id.as_ref().unwrap().as_str(), SLOT);
+    assert_eq!(
+        first.task.executor_kind,
+        Some(myrlet_protocol::ExecutorKind::Claude)
+    );
+    assert_eq!(first.task.claimed_at_ms, Some(T0));
+    assert_eq!(event.unwrap().kind, "task.dispatched");
+
+    // The winning Worker replaying its own claim recovers the same Task: a lost
+    // acknowledgement never produces a replacement event or a second claim.
+    let (recovered, replayed_event) = store
+        .claim_task(worker(), claim(&record.id), T0)
+        .await
+        .unwrap();
+    assert!(replayed_event.is_none(), "a replay commits nothing new");
+    assert_eq!(recovered.task.id, first.task.id);
+
+    // A different Worker still loses the race.
+    let issued = store
+        .create_enrollment_code(Some(600), Some(other()), T0)
+        .await
+        .unwrap();
+    store
+        .redeem_pairing_code(
+            "hub_1".into(),
+            pair_request_for(issued.enrollment_code, OTHER),
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .record_inventory(other(), inventory(&["shell"], 1), T0)
+        .await
+        .unwrap();
+    store.approve_worker(other(), T0).await.unwrap();
+    let second = store.claim_task(other(), claim(&record.id), T0).await;
+    assert!(matches!(second, Err(StoreError::AlreadyClaimed)));
+    let detail = store.get_task(record.id).await.unwrap();
+    assert_eq!(detail.status, TaskStatus::Dispatched);
+    assert_eq!(
+        detail.claimed_worker_id,
+        Some(worker()),
+        "one Task has exactly one claim"
+    );
+}
+
+/// Slot busyness is Worker-local state, not a Hub precondition: the Hub checks only that
+/// `slotId` is in range, so a Worker may commit an independent Task on the same Slot while
+/// the previous Task on that Slot is still `dispatched`. Nothing reserves a Slot before a
+/// claim, and removing the occupancy check must not weaken the per-Task single claim.
+#[tokio::test]
+async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    // Report two Slots so `slot-2` is a valid range check for the later assertion below.
+    store
+        .record_inventory(worker(), inventory(&["shell"], 2), T0)
+        .await
+        .unwrap();
+
+    let first = submit(&store, "first", definition("first on slot-1")).await;
+    let second = submit(&store, "second", definition("second on slot-1")).await;
+
+    let (dispatched_first, first_event) = store
+        .claim_task(worker(), claim(&first.id), T0)
+        .await
+        .unwrap();
+    assert_eq!(dispatched_first.task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        dispatched_first.task.slot_id.as_ref().unwrap().as_str(),
+        SLOT
+    );
+    assert!(first_event.is_some());
+
+    // The first Task is still `dispatched` on `slot-1`; the Hub must not treat the Slot as
+    // occupied, because which Slots are busy is the Worker's local state.
+    let (dispatched_second, second_event) = store
+        .claim_task(worker(), claim(&second.id), T0)
+        .await
+        .expect("Slot occupancy is not a Hub precondition");
+    assert_eq!(dispatched_second.task.status, TaskStatus::Dispatched);
+    assert_eq!(
+        dispatched_second.task.slot_id.as_ref().unwrap().as_str(),
+        SLOT
+    );
+    assert!(second_event.is_some());
+    assert_ne!(dispatched_first.task.id, dispatched_second.task.id);
+
+    // Each Task still has exactly one committed claim: a replay on the same Slot returns the
+    // committed Task without a new claim, and the same Task cannot be recovered through a
+    // different Slot.
+    let (replayed, replayed_event) = store
+        .claim_task(worker(), claim(&first.id), T0)
+        .await
+        .unwrap();
+    assert_eq!(replayed.task.id, first.id);
+    assert!(replayed_event.is_none(), "a replay commits nothing new");
+    let other_slot = store
+        .claim_task(worker(), claim_slot(&first.id, "slot-2"), T0)
+        .await;
+    assert!(matches!(other_slot, Err(StoreError::AlreadyClaimed)));
+}
+
+/// The one-permit writer is reached on a multi-thread runtime too: overlapping claims and
+/// reports serialize instead of interleaving. A spawned "race" with one permit demonstrates
+/// serialization, not an ordering guarantee, so this asserts only the promised outcome.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn multi_thread_store_calls_serialize_overlapping_claims_and_progress() {
+    let store = Arc::new(HubStore::open_in_memory().unwrap());
+    let _ = enrolled(&store).await;
+    let second = enrolled_other(&store).await;
+    store
+        .record_inventory(second.clone(), inventory(&["shell"], 1), T0)
+        .await
+        .unwrap();
+    store.approve_worker(second.clone(), T0).await.unwrap();
+    let record = submit(&store, "serialized", definition("serialized")).await;
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let mut claims = Vec::new();
+    for claimant in [worker(), second.clone()] {
+        let store = Arc::clone(&store);
+        let barrier = Arc::clone(&barrier);
+        let request = claim(&record.id);
+        claims.push(tokio::spawn(async move {
+            barrier.wait().await;
+            store.claim_task(claimant, request, T0).await
+        }));
+    }
+    let first = claims.remove(0).await.unwrap();
+    let second_claim = claims.remove(0).await.unwrap();
+    let winners = [first, second_claim]
+        .into_iter()
+        .filter(Result::is_ok)
+        .count();
+    assert_eq!(winners, 1, "exactly one concurrent claim commits");
+    let dispatched = store.get_task(record.id.clone()).await.unwrap();
+    assert_eq!(dispatched.status, TaskStatus::Dispatched);
+    let winner = dispatched
+        .claimed_worker_id
+        .clone()
+        .expect("one Worker owns the committed claim");
+    assert!(
+        winner == worker() || winner == second,
+        "the winner is one of the two racing Workers"
+    );
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let mut reports = Vec::new();
+    for (observed_at_ms, title) in [(10, "older"), (20, "newer")] {
+        let store = Arc::clone(&store);
+        let barrier = Arc::clone(&barrier);
+        let task_id = record.id.clone();
+        let winner = winner.clone();
+        reports.push(tokio::spawn(async move {
+            barrier.wait().await;
+            store
+                .record_progress(winner, task_id, progress(observed_at_ms, title), T0)
+                .await
+        }));
+    }
+    let first = reports.remove(0).await.unwrap();
+    let second_report = reports.remove(0).await.unwrap();
+    assert!(
+        first.is_ok() || second_report.is_ok(),
+        "at least one overlapping report commits"
+    );
+    for result in [first, second_report] {
+        if let Err(error) = result {
+            assert!(
+                matches!(error, StoreError::StaleWrite),
+                "an older overlapping report is fenced by the stored watermark: {error:?}"
+            );
+        }
+    }
+    let detail = store.get_task(record.id).await.unwrap();
+    let progress = detail.progress.expect("the Progress report was stored");
+    assert_eq!(progress.len(), 1);
+    assert_eq!(
+        progress[0].title, "newer",
+        "the later observation wins regardless of execution order"
+    );
+}
+
+#[tokio::test]
+async fn claim_requires_slot_range_and_a_configured_executor_kind() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+
+    // Only `slot-1` exists on a one-Slot Worker; out-of-range or malformed IDs conflict.
+    let record = submit(&store, "slot", definition("slot conflicts")).await;
+    for bad in ["slot-2", "slot-a", "slot-0"] {
+        let refused = store
+            .claim_task(worker(), claim_slot(&record.id, bad), T0)
+            .await;
+        assert!(
+            matches!(refused, Err(StoreError::InvalidTransition)),
+            "{bad} must not be claimable"
+        );
+    }
+
+    // An Executor kind the Worker does not report is likewise a conflict.
+    let absent = ClaimTaskRequest {
+        task_id: record.id.clone(),
+        slot_id: SLOT.into(),
+        executor_kind: Some(myrlet_protocol::ExecutorKind::Codex),
+    };
+    let refused = store.claim_task(worker(), absent, T0).await;
+    assert!(matches!(refused, Err(StoreError::InvalidTransition)));
+    assert_eq!(
+        store.get_task(record.id).await.unwrap().status,
+        TaskStatus::Queued,
+        "an ineligible claim leaves the Task queued"
+    );
+}
+
+#[tokio::test]
+async fn held_tasks_and_cancelled_tasks_cannot_be_claimed() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let root = submit(&store, "root", definition("root")).await;
+    let prerequisite = submit(&store, "a", child("a", &root.id)).await;
+    let mut blocked_definition = child("b", &root.id);
+    blocked_definition.dependencies = vec![prerequisite.id.clone()];
+    let blocked = submit(&store, "b", blocked_definition).await;
+    let held = store.claim_task(worker(), claim(&blocked.id), T0).await;
+    assert!(matches!(held, Err(StoreError::InvalidTransition)));
+
+    store
+        .cancel_task(
+            "c".into(),
+            prerequisite.id.clone(),
+            cancel_request(),
+            None,
+            T0,
+        )
+        .await
+        .unwrap();
+    let cancelled = store
+        .claim_task(worker(), claim(&prerequisite.id), T0)
+        .await;
+    assert!(matches!(cancelled, Err(StoreError::InvalidTransition)));
+}
+
+#[tokio::test]
+async fn eligibility_diagnostics_explain_why_a_queued_task_is_unclaimed() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = submit(&store, "diag", definition("diagnosed")).await;
+
+    // The online, capable Worker count reflects the live connection map.
+    let online: HashSet<WorkerId> = [worker()].into_iter().collect();
+    let eased = store
+        .task_eligibility_diagnostics(record.id.clone(), online.clone(), T0)
+        .await
+        .unwrap();
+    assert!(eased.claimable);
+    assert_eq!(eased.diagnostics.online_eligible_worker_count, 1);
+    assert!(eased.diagnostics.missing_capabilities.is_empty());
+    assert_eq!(eased.diagnostics.queued_for_ms, Some(0));
+    // No soft preference is set, so both preference hints are absent.
+    assert_eq!(eased.diagnostics.worker_with_preferred_role_online, None);
+    assert_eq!(
+        eased.diagnostics.worker_with_preferred_executor_kind_online,
+        None
+    );
+
+    // No Worker connected: nothing can claim it.
+    let lonely = store
+        .task_eligibility_diagnostics(record.id.clone(), HashSet::new(), T0 + 5_000)
+        .await
+        .unwrap();
+    assert_eq!(lonely.diagnostics.online_eligible_worker_count, 0);
+    assert_eq!(lonely.diagnostics.queued_for_ms, Some(5_000));
+
+    // A soft preference reports whether an eligible Worker matches it.
+    let mut preferred = definition("preferred");
+    preferred.routing.preferred_role = Some("builder".into());
+    preferred.routing.preferred_executor_kind = Some(myrlet_protocol::ExecutorKind::Claude);
+    let with_pref = store
+        .create_task("pref".into(), preferred, None, T0)
+        .await
+        .unwrap()
+        .0;
+    let hinted = store
+        .task_eligibility_diagnostics(with_pref.id.clone(), online, T0)
+        .await
+        .unwrap();
+    assert_eq!(
+        hinted.diagnostics.worker_with_preferred_role_online,
+        Some(false),
+        "the enrolled Worker has no builder role"
+    );
+    assert_eq!(
+        hinted
+            .diagnostics
+            .worker_with_preferred_executor_kind_online,
+        Some(true),
+        "the enrolled Worker reports the claude kind"
+    );
+}
+
+/// Two Workers each satisfy one of two required capabilities but neither satisfies both;
+/// diagnostics must report both capabilities as covered while no single Worker is eligible.
+#[tokio::test]
+async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match() {
+    let store = HubStore::open_in_memory().unwrap();
+    for name in ["rust", "docker"] {
+        let request: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
+            serde_json::json!({ "name": name, "description": "test capability" }),
+        )
+        .unwrap();
+        store.add_capability(request, T0).await.unwrap();
+    }
+
+    // Worker A reports `rust`, Worker B reports `docker`.
+    async fn enroll(store: &HubStore, id: &str, capability: &str) {
+        let issued = store
+            .create_enrollment_code(Some(600), None, T0)
+            .await
+            .unwrap();
+        let request: myrlet_protocol::PairWorkerRequest =
+            serde_json::from_value(serde_json::json!({
+                "enrollmentCode": issued.enrollment_code,
+                "workerId": id,
+            }))
+            .unwrap();
+        store
+            .redeem_pairing_code("hub_1".into(), request, T0)
+            .await
+            .unwrap();
+        let inv: WorkerInventory = serde_json::from_value(serde_json::json!({
+            "slots": 1,
+            "capabilities": [capability],
+            "executorKinds": ["claude"],
+        }))
+        .unwrap();
+        store
+            .record_inventory(WorkerId::new(id), inv, T0)
+            .await
+            .unwrap();
+        store.approve_worker(WorkerId::new(id), T0).await.unwrap();
+    }
+    enroll(&store, "wkr_00000000000A", "rust").await;
+    enroll(&store, "wkr_00000000000B", "docker").await;
+
+    let mut task = definition("needs both");
+    task.routing.required_capabilities = vec!["rust".into(), "docker".into()];
+    let record = store
+        .create_task("split".into(), task, None, T0)
+        .await
+        .unwrap()
+        .0;
+
+    let online: HashSet<WorkerId> = [
+        WorkerId::new("wkr_00000000000A"),
+        WorkerId::new("wkr_00000000000B"),
+    ]
+    .into_iter()
+    .collect();
+    let eligibility = store
+        .task_eligibility_diagnostics(record.id.clone(), online, T0)
+        .await
+        .unwrap();
+    assert!(
+        eligibility.diagnostics.missing_capabilities.is_empty(),
+        "both capabilities are covered by online Workers: {:?}",
+        eligibility.diagnostics.missing_capabilities
+    );
+    assert_eq!(
+        eligibility.diagnostics.online_eligible_worker_count, 0,
+        "no single Worker satisfies both required capabilities"
+    );
+}

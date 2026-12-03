@@ -1,6 +1,6 @@
 //! Fail-closed coverage for `MYRLET_HOME` resolution and managed-path checks.
 
-use myrlet_protocol::paths::{
+use myrlet_protocol::{
     ensure_private_dir, verify_private_file, verify_sqlite_sidecars, write_private_file_atomic,
 };
 use myrlet_protocol::{MyrletHome, PathError, TaskId};
@@ -48,7 +48,7 @@ fn rejects_relative_traversal_and_non_directory_roots() {
     ));
     assert!(matches!(
         MyrletHome::resolve(Some(&file)),
-        Err(PathError::NotDirectory)
+        Err(PathError::NotDirectory { path }) if path == file
     ));
     // An absent absolute root is legal: managed children are created on first use.
     assert!(MyrletHome::resolve(Some(&dir.path().join("fresh"))).is_ok());
@@ -79,12 +79,15 @@ fn rejects_symlinked_root_and_file() {
     let root_link = dir.path().join("root-link");
     symlink(&real, &root_link).expect("symlink root");
     let root_err = MyrletHome::resolve(Some(&root_link));
-    assert!(matches!(root_err, Err(PathError::Symlink)));
+    assert!(matches!(
+        root_err,
+        Err(PathError::Symlink { path }) if path == root_link
+    ));
     let dangling = dir.path().join("dangling");
     symlink(dir.path().join("nowhere"), &dangling).expect("dangling symlink");
     assert!(matches!(
         MyrletHome::resolve(Some(&dangling)),
-        Err(PathError::Symlink)
+        Err(PathError::Symlink { path }) if path == dangling
     ));
     let private = dir.path().join("private");
     ensure_private_dir(&private).expect("private dir");
@@ -92,11 +95,11 @@ fn rejects_symlinked_root_and_file() {
     symlink(private.join("target"), &file).expect("symlink file");
     assert!(matches!(
         verify_private_file(&file),
-        Err(PathError::Symlink)
+        Err(PathError::Symlink { path }) if path == file
     ));
     assert!(matches!(
         write_private_file_atomic(&file, b"{}"),
-        Err(PathError::Symlink)
+        Err(PathError::Symlink { path }) if path == file
     ));
 }
 
@@ -212,6 +215,35 @@ fn creates_private_dir_and_writes_atomic_0600_files() {
 }
 
 #[test]
+#[cfg(unix)]
+fn operator_root_may_be_shared_or_sticky_but_children_stay_private() {
+    let dir = tempdir();
+    let root = dir.path().join("shared-root");
+    fs::create_dir(&root).expect("create root");
+    set_mode(&root, 0o1777);
+
+    let home = MyrletHome::resolve(Some(&root)).expect("a shared/sticky operator root is allowed");
+    assert_eq!(mode_of(&root), 0o777, "the root mode is never rewritten");
+    assert_ne!(
+        fs::symlink_metadata(&root)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o1000,
+        0,
+        "the sticky bit remains set"
+    );
+
+    ensure_private_dir(&home.worker_dir()).expect("managed child is created privately");
+    assert_eq!(mode_of(&home.worker_dir()), 0o700);
+    assert_eq!(
+        mode_of(&root),
+        0o777,
+        "managed children never widen the root"
+    );
+}
+
+#[test]
 fn layout_and_task_directory_paths_match_contract() {
     let dir = tempdir();
     let home = MyrletHome::resolve(Some(dir.path())).expect("resolve root");
@@ -236,8 +268,48 @@ fn layout_and_task_directory_paths_match_contract() {
         home.worker_task_dir(&task).expect("safe id"),
         dir.path().join("worker/tasks/task_01-abc")
     );
-    for unsafe_id in ["..", ".", "a/b", ""] {
-        let unsafe_path = home.worker_task_dir(&TaskId::new(unsafe_id));
-        assert!(matches!(unsafe_path, Err(PathError::ParentTraversal)));
+}
+
+#[test]
+fn structural_errors_name_the_offending_path() {
+    let dir = tempdir();
+    let file = dir.path().join("file");
+    fs::write(&file, b"x").expect("write file");
+    match ensure_private_dir(&file) {
+        Err(PathError::NotDirectory { path }) => assert_eq!(path, file),
+        other => panic!("a file must not be a directory, got {other:?}"),
+    }
+
+    let directory = dir.path().join("directory");
+    fs::create_dir(&directory).expect("create directory");
+    match verify_private_file(&directory) {
+        Err(PathError::NotRegularFile { path }) => assert_eq!(path, directory),
+        other => panic!("a directory must not be a regular file, got {other:?}"),
+    }
+}
+
+#[test]
+fn invalid_task_segments_carry_the_attempted_path() {
+    let dir = tempdir();
+    let home = MyrletHome::resolve(Some(dir.path())).expect("resolve root");
+    for raw in ["..", ".", "a/b", "", "a b", "é"] {
+        let attempted = home.worker_tasks_dir().join(raw);
+        match home.worker_task_dir(&TaskId::new(raw)) {
+            Err(PathError::InvalidSegment { path }) => assert_eq!(path, attempted),
+            other => panic!("{raw:?} must be an invalid segment, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_missing_parent_directory_is_an_io_error_not_a_structure_error() {
+    let dir = tempdir();
+    let target = dir.path().join("absent").join("parent").join("result.md");
+    match write_private_file_atomic(&target, b"{}") {
+        Err(PathError::Io { path, source }) => {
+            assert_eq!(path, target.parent().expect("parent"));
+            assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+        }
+        other => panic!("a missing parent must be an I/O error, got {other:?}"),
     }
 }

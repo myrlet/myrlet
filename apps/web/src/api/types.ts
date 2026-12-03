@@ -342,8 +342,6 @@ export interface WorkerRecord {
 export interface WorkerDetail {
   worker: WorkerRecord;
   /** Present only in the Admin view. */
-  permissionTier?: PermissionTier | null;
-  /** Present only in the Admin view. */
   createdAtMs?: number | null;
   /** Present only in the Admin view. */
   rotatedAtMs?: number | null;

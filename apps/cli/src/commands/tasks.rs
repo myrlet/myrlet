@@ -2,26 +2,27 @@
 
 use std::io::Write;
 
-use myrlet_client::{Client, NativeTransport};
+use myrlet_client::Client;
 use myrlet_protocol::{
-    CancelTaskRequest, FinishTaskRequest, TaskBundleImportRequest, TaskId, UpdateTaskRequest,
+    CancelTaskRequest, FinishTaskRequest, PendingTaskUpdate, TaskBundleImportRequest, TaskId,
+    TaskReadResponse,
 };
 
 use super::{new_key, read_json, render, runtime, runtime_idempotent};
-use crate::args::Command;
+use crate::args::TasksCommand;
 use crate::output;
 use crate::CliError;
 
-type NativeClient = Client<NativeTransport>;
+type NativeClient = Client;
 
 pub(super) async fn execute<W: Write>(
     client: &NativeClient,
-    command: Command,
+    command: TasksCommand,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     match command {
-        Command::TasksList {
+        TasksCommand::List {
             limit,
             status,
             parent_task_id,
@@ -40,13 +41,13 @@ pub(super) async fn execute<W: Write>(
                 cursor,
             };
             let page = client.list_tasks(&query).await.map_err(runtime)?;
-            render(output::task_list(stdout, &page, json))
+            render(stdout, &page, json, |out| output::task_list(out, &page))
         }
-        Command::TasksShow { id } => {
+        TasksCommand::Show { id } => {
             let read = client.get_task(&TaskId::new(id)).await.map_err(runtime)?;
-            render(output::task_read(stdout, &read, json))
+            render(stdout, &read, json, |out| output::task_read(out, &read))
         }
-        Command::TasksTree {
+        TasksCommand::Tree {
             id,
             direction,
             max_depth,
@@ -56,23 +57,25 @@ pub(super) async fn execute<W: Write>(
                 .get_task_tree(&TaskId::new(id), direction, max_depth, limit)
                 .await
                 .map_err(runtime)?;
-            render(output::task_tree(stdout, &tree, json))
+            render(stdout, &tree, json, |out| output::task_tree(out, &tree))
         }
-        Command::TasksActivity { id, after, limit } => {
+        TasksCommand::Activity { id, after, limit } => {
             let page = client
                 .get_task_activity(&TaskId::new(id), after, limit)
                 .await
                 .map_err(runtime)?;
-            render(output::task_activity(stdout, &page, json))
+            render(stdout, &page, json, |out| output::task_activity(out, &page))
         }
-        Command::TasksEligibility { id } => {
+        TasksCommand::Eligibility { id } => {
             let eligibility = client
                 .get_task_eligibility(&TaskId::new(id))
                 .await
                 .map_err(runtime)?;
-            render(output::task_eligibility(stdout, &eligibility, json))
+            render(stdout, &eligibility, json, |out| {
+                output::task_eligibility(out, &eligibility)
+            })
         }
-        Command::TasksSubmit {
+        TasksCommand::Submit {
             file,
             idempotency_key,
             definition,
@@ -91,21 +94,26 @@ pub(super) async fn execute<W: Write>(
                 .create_task(&key, &definition)
                 .await
                 .map_err(|error| runtime_idempotent(error, &key))?;
-            render(output::task_record(stdout, &record, json))
+            render(stdout, &record, json, |out| {
+                output::task_record(out, &record)
+            })
         }
-        Command::TasksRetry {
+        TasksCommand::Retry {
             id,
             idempotency_key,
         } => {
             let source_id = TaskId::new(id);
             let read = client.get_task(&source_id).await.map_err(runtime)?;
-            let source = read.task.ok_or_else(|| {
-                CliError::Runtime(
-                    "the source Task is not readable in full; a business retry needs its \
-                     definition"
-                        .to_string(),
-                )
-            })?;
+            let source = match read {
+                TaskReadResponse::Full { task, .. } => task,
+                TaskReadResponse::Related { .. } => {
+                    return Err(CliError::Runtime(
+                        "the source Task is not readable in full; a business retry needs its \
+                         definition"
+                            .to_string(),
+                    ))
+                }
+            };
             // A retry repeats the source definition as a brand-new Task; it never touches
             // the source itself and always links back to it.
             let mut definition = source.task;
@@ -116,9 +124,11 @@ pub(super) async fn execute<W: Write>(
                 .create_task(&key, &definition)
                 .await
                 .map_err(|error| runtime_idempotent(error, &key))?;
-            render(output::task_record(stdout, &record, json))
+            render(stdout, &record, json, |out| {
+                output::task_record(out, &record)
+            })
         }
-        Command::TasksImport {
+        TasksCommand::Import {
             file,
             idempotency_key,
         } => {
@@ -128,9 +138,11 @@ pub(super) async fn execute<W: Write>(
                 .import_bundle(&key, &request)
                 .await
                 .map_err(|error| runtime_idempotent(error, &key))?;
-            render(output::bundle_import(stdout, &response, json))
+            render(stdout, &response, json, |out| {
+                output::bundle_import(out, &response)
+            })
         }
-        Command::TasksUpdate {
+        TasksCommand::Update {
             id,
             idempotency_key,
             dependencies,
@@ -143,7 +155,7 @@ pub(super) async fn execute<W: Write>(
             let task_id = TaskId::new(id);
             // `--file` carries any editable field as a JSON `PendingTaskUpdate`; the
             // dedicated flags override the same fields from the file.
-            let mut update: myrlet_protocol::PendingTaskUpdate = match file {
+            let mut update: PendingTaskUpdate = match file {
                 Some(path) => read_json(&path)?,
                 None => Default::default(),
             };
@@ -164,25 +176,29 @@ pub(super) async fn execute<W: Write>(
             // Task only when a routing flag was actually supplied.
             if !routing.is_empty() {
                 let read = client.get_task(&task_id).await.map_err(runtime)?;
-                let record = read.task.ok_or_else(|| {
-                    CliError::Runtime(
-                        "the Task is not readable in full; a routing edit needs its current \
-                         routing"
-                            .to_string(),
-                    )
-                })?;
+                let record =
+                    match read {
+                        TaskReadResponse::Full { task, .. } => task,
+                        TaskReadResponse::Related { .. } => return Err(CliError::Runtime(
+                            "the Task is not readable in full; a routing edit needs its current \
+                             routing"
+                                .to_string(),
+                        )),
+                    };
                 let current = update.routing.clone().unwrap_or(record.task.routing);
                 update.routing = Some(routing.apply_to(&current));
             }
-            let request = UpdateTaskRequest { update };
+            let request = update;
             let key = idempotency_key.unwrap_or_else(new_key);
             let record = client
                 .update_task(&key, &task_id, &request)
                 .await
                 .map_err(runtime)?;
-            render(output::task_record(stdout, &record, json))
+            render(stdout, &record, json, |out| {
+                output::task_record(out, &record)
+            })
         }
-        Command::TasksCancel {
+        TasksCommand::Cancel {
             id,
             idempotency_key,
             reason,
@@ -194,9 +210,11 @@ pub(super) async fn execute<W: Write>(
                 .cancel_task(&key, &task_id, &request)
                 .await
                 .map_err(runtime)?;
-            render(output::task_record(stdout, &record, json))
+            render(stdout, &record, json, |out| {
+                output::task_record(out, &record)
+            })
         }
-        Command::TasksFinish {
+        TasksCommand::Finish {
             id,
             idempotency_key,
         } => {
@@ -206,9 +224,11 @@ pub(super) async fn execute<W: Write>(
                 .finish_task(&key, &task_id, &FinishTaskRequest {})
                 .await
                 .map_err(runtime)?;
-            render(output::task_record(stdout, &record, json))
+            render(stdout, &record, json, |out| {
+                output::task_record(out, &record)
+            })
         }
-        Command::TasksTake {
+        TasksCommand::Take {
             id,
             idempotency_key,
         } => {
@@ -218,8 +238,9 @@ pub(super) async fn execute<W: Write>(
                 .take_ownership(&key, &task_id)
                 .await
                 .map_err(runtime)?;
-            render(output::task_record(stdout, &record, json))
+            render(stdout, &record, json, |out| {
+                output::task_record(out, &record)
+            })
         }
-        _ => unreachable!("only tasks commands reach the tasks executor"),
     }
 }

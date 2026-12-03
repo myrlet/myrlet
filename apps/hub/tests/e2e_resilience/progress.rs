@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::fixtures::{clear_trust_gates, create_task, show, status, summary_of};
+use crate::fixtures::{clear_trust_gates, create_task, show, show_status, summary_of};
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_worker,
     shutdown, spawn_daemon, start_hub, write_script, Cli, ADMIN_TOKEN,
@@ -113,7 +113,7 @@ fn pass_stage(signals: &Path, done: &str, next: &str) {
 }
 
 fn assert_receipt(reply: &Value, task: &str, hub_confirmed: bool) {
-    assert_eq!(reply["operation"], "progress.sync", "{reply}");
+    assert_eq!(reply["operation"], "progress_sync", "{reply}");
     assert_eq!(reply["taskId"], task, "{reply}");
     assert_eq!(
         reply["localReceipt"], true,
@@ -183,7 +183,7 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     register_capability(&client, "shell");
 
     enroll_and_pair(&client, &worker_bin, &home, &hub_url);
-    myrlet_protocol::paths::write_private_file_atomic(
+    myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
         progress_yaml(&hub_url, &script).as_bytes(),
     )
@@ -207,7 +207,7 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     pass_stage(&signals, "absent-done", "absent-continue");
     assert_receipt(&sync_reply(&signals, "sync-absent.json"), &task, false);
     let shown = show(&client, &task);
-    assert_eq!(status(&shown), "dispatched", "{shown}");
+    assert_eq!(show_status(&shown), "dispatched", "{shown}");
     assert_eq!(
         detail_steps(&client, &task),
         Some(Value::Null),
@@ -259,7 +259,7 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     // Progress is an observation: a live Harness has not finished anything yet.
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(
-        status(&show(&client, &task)),
+        show_status(&show(&client, &task)),
         "dispatched",
         "Progress never infers a Finish while the Harness is alive"
     );
@@ -282,7 +282,7 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
         Some(expected_summary(2, 3, Some(66), Some(0))),
         "the Snapshot exposes the revised estimate"
     );
-    assert_eq!(status(&show(&client, &task)), "dispatched");
+    assert_eq!(show_status(&show(&client, &task)), "dispatched");
 
     // Stage D: an explicitly empty plan is valid after a non-empty report. The full detail
     // becomes `[]` and the summary counts zero steps, with no percentage and no estimate.
@@ -306,7 +306,7 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
 
     // The Harness exits; only then does the Worker observe end of handling and finish.
     poll("the Task to finish", Duration::from_secs(20), || {
-        (status(&show(&client, &task)) == "finished").then_some(())
+        (show_status(&show(&client, &task)) == "finished").then_some(())
     });
     assert_eq!(
         detail_steps(&client, &task),

@@ -6,16 +6,14 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
-    ClaimTaskRequest, CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest,
-    WorkerDetailView, WorkerId, WorkerListResponse, WorkerUpdateRequest,
+    CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest, WorkerDetailView, WorkerId,
+    WorkerListResponse, WorkerUpdateRequest,
 };
 
-use crate::auth::{self, Caller};
+use crate::auth::{self, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{
-    connection_id, fenced_write, read_bounded_json, require_global_reader, run_bounded,
-};
+use crate::http::{read_bounded_json, reports::worker_write, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
 
@@ -80,13 +78,12 @@ pub async fn get_worker(
     Path(worker_id): Path<String>,
 ) -> Result<Response, ApiError> {
     let caller = require_global_reader(&state, &headers).await?;
-    let admin = matches!(caller, Caller::Admin);
     let detail: WorkerDetailView = state
         .store
         .worker_detail(
             WorkerId::new(worker_id),
             state.online_map(),
-            admin,
+            caller.worker_id().cloned(),
             CLAIMABLE_LIMIT,
         )
         .await?;
@@ -125,29 +122,17 @@ pub async fn claim_task(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let worker = auth::require_worker(&state, &headers).await?;
-    let presented = connection_id(&headers)?;
-    if !state.is_current_connection(&worker.worker_id, &presented) {
-        return Err(myrlet_store::StoreError::StaleWrite.into());
-    }
-    run_bounded(state.clone(), async move {
-        let request: ClaimTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let worker_id = worker.worker_id.clone();
-        let (response, event) = fenced_write(&state, &worker_id, &presented, || {
-            let state = state.clone();
-            let worker_id = worker_id.clone();
-            async move {
-                state
-                    .store
-                    .claim_task(worker_id, request, now_ms())
-                    .await
-                    .map_err(ApiError::from)
-            }
-        })
-        .await?;
-        state.publish_event(event);
-        Ok(Json(response).into_response())
-    })
+    worker_write(
+        state,
+        headers,
+        body,
+        |store, worker_id, request, now_ms| async move {
+            store
+                .claim_task(worker_id, request, now_ms)
+                .await
+                .map(|(response, event)| (response, event.into_iter().collect()))
+        },
+    )
     .await
 }
 

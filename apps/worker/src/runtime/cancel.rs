@@ -21,7 +21,7 @@ use std::time::Duration;
 use myrlet_protocol::{
     CancelState, ExecutionRef, TaskCancelPayload, TaskCancelledPayload, TaskId, WorkerWireKind,
 };
-use myrlet_worker::{ExecutorAdapter, LocalTaskRecord};
+use myrlet_worker::{CancelReport, ExecutorAdapter, LocalTaskRecord};
 
 use super::blocking;
 use super::shutdown::ShutdownBudget;
@@ -53,8 +53,8 @@ impl RuntimeCore {
                 .send_cancelled(sink, &cancel.task_id, CancelState::Uncertain, cancel.reason)
                 .await;
         };
-        let state = match record.cancel_report.clone() {
-            Some((state, _)) => state,
+        let state = match record.cancel.as_ref() {
+            Some(cancel) => cancel.state,
             None => match (
                 record.execution_ref.as_ref(),
                 self.adapter_for_record(&record),
@@ -70,7 +70,14 @@ impl RuntimeCore {
         if let Err(error) =
             blocking::update_record(Arc::clone(&self.store), record.task_id.clone(), {
                 let reason = reason.clone();
-                move |record| record.cancel_report = Some((state, reason))
+                move |record| {
+                    let acked = record.cancel.as_ref().is_some_and(|cancel| cancel.acked);
+                    record.cancel = Some(CancelReport {
+                        state,
+                        reason,
+                        acked,
+                    });
+                }
             })
             .await
         {
@@ -93,7 +100,7 @@ impl RuntimeCore {
         loop {
             tokio::select! {
                 state = &mut cancel => return Ok(state),
-                () = tokio::time::sleep(heartbeat) => self.heartbeat_now(sink).await?,
+                () = tokio::time::sleep(heartbeat) => self.send_heartbeat(sink).await?,
             }
         }
     }
@@ -125,7 +132,9 @@ impl RuntimeCore {
         let entry = self.registry.entry(task_id);
         let _guard = entry.reconcile.lock().await;
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
-            record.cancel_acked = true;
+            if let Some(cancel) = &mut record.cancel {
+                cancel.acked = true;
+            }
             if record.group_observed_gone && record.terminal_at_ms.is_none() {
                 record.terminal_at_ms = Some(crate::now_ms());
             }
@@ -145,7 +154,7 @@ impl RuntimeCore {
         if self
             .store
             .get(task_id)
-            .is_some_and(|record| record.finish_acked)
+            .is_some_and(|record| record.finish_acked())
         {
             self.release_adapter(task_id);
         }
@@ -237,9 +246,9 @@ impl RuntimeCore {
             .into_iter()
             .filter(|record| {
                 record.execution_ref.is_some()
-                    && !record.finish_pending
-                    && !record.finish_acked
-                    && record.cancel_report.is_none()
+                    && !record.finish_pending()
+                    && !record.finish_acked()
+                    && record.cancel.is_none()
             })
             .collect()
     }

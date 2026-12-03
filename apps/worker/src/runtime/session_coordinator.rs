@@ -21,8 +21,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use myrlet_protocol::inventory::ExecutorKind;
 use myrlet_protocol::ClaimTaskRequest;
+use myrlet_protocol::ExecutorKind;
 use myrlet_worker::ExecutorAdapter;
 
 /// The advertised Executor adapters of the configuration that selected a claim.
@@ -179,6 +179,7 @@ impl SessionCoordinator {
     }
 
     /// Whether a claim is pending, and whether any request was ever attempted for it.
+    #[cfg(test)]
     pub(super) fn pending_claim_sent(&self) -> Option<bool> {
         self.lock()
             .pending_claim

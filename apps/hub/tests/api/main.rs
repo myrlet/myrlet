@@ -1,0 +1,16 @@
+//! In-process Hub API tests over an in-memory store and a real loopback listener.
+//!
+//! Store tests own state semantics; these cases assert the HTTP status, WSS frame, or
+//! camelCase wire shape each Hub route adds on top. Shared fixtures live in [`common`].
+
+mod auth;
+#[path = "../common/mod.rs"]
+mod common;
+mod dispatch;
+mod events;
+mod reads;
+mod reports;
+mod sessions;
+mod trust;
+mod ui;
+mod workspaces;

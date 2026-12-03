@@ -1,0 +1,135 @@
+//! Latest-value Result reconciliation and stale-write fencing.
+
+use crate::support::*;
+
+#[tokio::test]
+async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("r"), "r").await;
+    let (receipt, event) = store
+        .record_result(
+            worker(),
+            record.id.clone(),
+            result(1, Some("# Findings")),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert!(!receipt.duplicate && !receipt.cleared);
+    assert_eq!(event.unwrap().kind, "task.result");
+
+    let replay = store
+        .record_result(
+            worker(),
+            record.id.clone(),
+            result(2, Some("# Findings")),
+            T0 + 2,
+        )
+        .await
+        .unwrap()
+        .0;
+    assert!(replay.duplicate, "equal content is a no-op");
+
+    // Different content replaces the value; there is no write-once rule.
+    let changed = store
+        .record_result(
+            worker(),
+            record.id.clone(),
+            result(3, Some("# Other")),
+            T0 + 3,
+        )
+        .await
+        .unwrap()
+        .0;
+    assert!(!changed.duplicate && !changed.cleared);
+    let detail = store.get_task(record.id.clone()).await.unwrap();
+    assert_eq!(detail.result_markdown.as_deref(), Some("# Other"));
+    assert_eq!(detail.result_recorded_at_ms, Some(T0 + 3));
+    assert_eq!(detail.result_sha256.as_deref().map(str::len), Some(64));
+    assert_eq!(
+        detail.status,
+        TaskStatus::Dispatched,
+        "result is not a verdict"
+    );
+
+    // Finish does not erase it, and sync keeps working afterwards.
+    store
+        .record_finish(worker(), record.id.clone(), finish(), T0 + 4)
+        .await
+        .unwrap();
+    let after_finish = store
+        .record_result(
+            worker(),
+            record.id.clone(),
+            result(5, Some("# After finish")),
+            T0 + 5,
+        )
+        .await
+        .unwrap()
+        .0;
+    assert!(!after_finish.cleared);
+
+    // A confirmed absence clears the Hub copy, and repeating it is harmless.
+    let cleared = store
+        .record_result(worker(), record.id.clone(), result(6, None), T0 + 6)
+        .await
+        .unwrap()
+        .0;
+    assert!(cleared.cleared && !cleared.duplicate);
+    assert!(store
+        .get_task(record.id.clone())
+        .await
+        .unwrap()
+        .result_markdown
+        .is_none());
+    let repeat = store
+        .record_result(worker(), record.id.clone(), result(7, None), T0 + 7)
+        .await
+        .unwrap()
+        .0;
+    assert!(repeat.duplicate && !repeat.cleared);
+}
+
+#[tokio::test]
+async fn a_delayed_older_result_never_undoes_a_newer_value() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(&store, definition("late"), "late").await;
+    store
+        .record_result(
+            worker(),
+            record.id.clone(),
+            result(100, Some("# v1")),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    store
+        .record_result(
+            worker(),
+            record.id.clone(),
+            result(200, Some("# v2")),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    let delayed = store
+        .record_result(
+            worker(),
+            record.id.clone(),
+            result(150, Some("# v1 delayed")),
+            T0 + 3,
+        )
+        .await;
+    assert!(matches!(delayed, Err(StoreError::StaleWrite)));
+    assert_eq!(
+        store
+            .get_task(record.id)
+            .await
+            .unwrap()
+            .result_markdown
+            .as_deref(),
+        Some("# v2")
+    );
+}

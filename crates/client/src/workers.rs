@@ -1,4 +1,4 @@
-//! Worker enrollment and fleet administration over any [`Transport`].
+//! Worker enrollment and fleet administration directly over the native client.
 
 use myrlet_protocol::{
     CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse, SecurityTrustSettings,
@@ -8,17 +8,16 @@ use myrlet_protocol::{
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, invalid_segment, Client};
-use crate::transport::Transport;
 use crate::wire::encode_json;
 
-impl<T: Transport> Client<T> {
+impl Client {
     /// Issue a one-time Worker pairing code (`POST /v1/enrollment-codes`).
     pub async fn create_enrollment_code(
         &self,
         req: &CreateEnrollmentCodeRequest,
     ) -> Result<CreateEnrollmentCodeResponse, ClientError> {
         let body = self
-            .post("/v1/enrollment-codes", None, encode_json(req)?)
+            .post("/v1/enrollment-codes", None, encode_json(req))
             .await?;
         decode_direct(&body)
     }
@@ -51,7 +50,7 @@ impl<T: Transport> Client<T> {
                 &format!("/v1/workers/{id}"),
                 true,
                 None,
-                Some(encode_json(req)?),
+                Some(encode_json(req)),
             )
             .await?;
         decode_direct(&body)
@@ -122,7 +121,7 @@ impl<T: Transport> Client<T> {
                 "/v1/settings/security-trust",
                 true,
                 None,
-                Some(encode_json(request)?),
+                Some(encode_json(request)),
             )
             .await?;
         decode_direct(&body)

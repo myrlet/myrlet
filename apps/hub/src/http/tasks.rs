@@ -9,11 +9,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
-    CancelTaskRequest, FinishTaskRequest, SubmitTaskResponse, TakeOwnershipRequest,
-    TaskBundleImportRequest, TaskCancelPayload, TaskCursor, TaskDefinition, TaskEligibility,
-    TaskId, TaskListQuery, TaskReadResponse, TaskStatus, TaskTreeDirection, UpdateTaskRequest,
+    CancelTaskRequest, FinishTaskRequest, PendingTaskUpdate, SubmitTaskResponse,
+    TakeOwnershipRequest, TaskBundleImportRequest, TaskCancelPayload, TaskCursor, TaskDefinition,
+    TaskEligibility, TaskId, TaskListQuery, TaskReadResponse, TaskStatus, TaskTreeDirection,
     WorkerId, WorkerWireKind, MAX_TREE_DEPTH,
 };
+use serde::Serialize;
 
 use crate::auth::{authenticate, require_global_reader};
 use crate::config::{MAX_BODY_BYTES, MAX_BUNDLE_BYTES};
@@ -22,9 +23,6 @@ use crate::http::{authorize_command, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
 use crate::ws::build_hub_frame;
-
-/// Stored free text; an absent value reads as `None`.
-type Text = String;
 
 const DEFAULT_TREE_LIMIT: usize = 200;
 const MAX_TREE_LIMIT: usize = 500;
@@ -117,16 +115,9 @@ pub async fn list_tasks(
 
 /// Parse a `status` filter into one of the five Task states.
 fn parse_status(raw: &str) -> Result<TaskStatus, ApiError> {
-    match raw {
-        "held" => Ok(TaskStatus::Held),
-        "queued" => Ok(TaskStatus::Queued),
-        "dispatched" => Ok(TaskStatus::Dispatched),
-        "finished" => Ok(TaskStatus::Finished),
-        "cancelled" => Ok(TaskStatus::Cancelled),
-        _ => Err(ApiError::bad_request(
-            "status must be held, queued, dispatched, finished, or cancelled",
-        )),
-    }
+    TaskStatus::parse(raw).ok_or_else(|| {
+        ApiError::bad_request("status must be held, queued, dispatched, finished, or cancelled")
+    })
 }
 
 /// `GET /v1/tasks/{id}`: a global reader gets the full Task; a `worker`-tier credential
@@ -140,20 +131,15 @@ pub async fn get_task(
     let task_id = TaskId::new(task_id);
     if caller.is_global() {
         let task = state.store.get_task(task_id).await?;
-        return Ok(Json(TaskReadResponse {
-            task: Some(task),
-            summary: None,
+        return Ok(Json(TaskReadResponse::Full {
+            task,
             related: Vec::new(),
             related_truncated: false,
         })
         .into_response());
     }
     let worker_id = caller.worker_scope()?;
-    match state.store.worker_task_read(worker_id, task_id).await? {
-        Some(read) => Ok(Json(read).into_response()),
-        // Conceal a Task outside the Worker's visibility boundary.
-        None => Err(ApiError::from(myrlet_store::StoreError::NotFound)),
-    }
+    concealed(state.store.worker_task_read(worker_id, task_id).await?)
 }
 
 /// `GET /v1/tasks/{id}/activity`: a `seq`-ordered Activity page. Owner/Admin for any Task;
@@ -182,21 +168,18 @@ pub async fn task_activity(
         return Ok(Json(page).into_response());
     }
     let worker_id = caller.worker_scope()?;
-    match state
-        .store
-        .worker_task_activity(worker_id, task_id, after, limit)
-        .await?
-    {
-        Some(page) => Ok(Json(page).into_response()),
-        None => Err(ApiError::from(myrlet_store::StoreError::NotFound)),
-    }
+    concealed(
+        state
+            .store
+            .worker_task_activity(worker_id, task_id, after, limit)
+            .await?,
+    )
 }
 
 /// `GET /v1/tasks/{id}/eligibility`: whether this Task can be claimed, and why not.
 ///
-/// Owner/Admin receive the base claimability plus read-only fleet diagnostics. A Worker
-/// receives the base fields for its claimed or directly related Task (its view does not
-/// include the global fleet).
+/// Owner/Admin and a Worker both receive read-only fleet diagnostics. Worker visibility is
+/// checked first, and a Task outside that boundary is concealed as `404`.
 pub async fn task_eligibility(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -212,14 +195,12 @@ pub async fn task_eligibility(
         return Ok(Json(eligibility).into_response());
     }
     let worker_id = caller.worker_scope()?;
-    match state
-        .store
-        .worker_task_eligibility(worker_id, task_id)
-        .await?
-    {
-        Some(eligibility) => Ok(Json(eligibility).into_response()),
-        None => Err(ApiError::from(myrlet_store::StoreError::NotFound)),
-    }
+    concealed(
+        state
+            .store
+            .worker_task_eligibility(worker_id, task_id, state.online_map(), now_ms())
+            .await?,
+    )
 }
 
 pub async fn get_task_tree(
@@ -254,10 +235,14 @@ pub async fn get_task_tree(
         return Ok(Json(tree).into_response());
     }
     let worker_id = caller.worker_scope()?;
-    match state.store.worker_task_tree(worker_id, task_id).await? {
-        Some(tree) => Ok(Json(tree).into_response()),
-        None => Err(ApiError::from(myrlet_store::StoreError::NotFound)),
-    }
+    concealed(state.store.worker_task_tree(worker_id, task_id).await?)
+}
+
+/// Map an optional Worker-scoped read to JSON, concealing an out-of-scope Task as `404`.
+fn concealed<T: Serialize>(value: Option<T>) -> Result<Response, ApiError> {
+    value
+        .map(|value| Json(value).into_response())
+        .ok_or_else(ApiError::not_found)
 }
 
 fn bounded(raw: &str, name: &str) -> Result<usize, ApiError> {
@@ -274,7 +259,7 @@ pub async fn update_task(
 ) -> Result<Response, ApiError> {
     let (key, caller) = authorize_command(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: UpdateTaskRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let request: PendingTaskUpdate = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (record, events, _) = state
             .store
             .update_task(key, TaskId::new(task_id), request, caller, now_ms())
@@ -352,7 +337,7 @@ pub async fn take_ownership(
 }
 
 /// Best-effort `task.cancel` for the live connection of a just-cancelled Task.
-fn send_cancel(state: &HubState, task_id: &TaskId, worker_id: &WorkerId, reason: Option<Text>) {
+fn send_cancel(state: &HubState, task_id: &TaskId, worker_id: &WorkerId, reason: Option<String>) {
     let payload = TaskCancelPayload {
         task_id: task_id.clone(),
         reason,

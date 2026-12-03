@@ -10,7 +10,7 @@ use rusqlite::params;
 
 use myrlet_protocol::{
     HubEventEnvelope, SnapshotWorker, WorkerDetailView, WorkerId, WorkerInventory,
-    WorkerUpdateRequest, WorkerUpdateResponse,
+    WorkerUpdateRequest, WorkerUpdateResponse, WorkerUpdatedPayload,
 };
 
 use crate::error::StoreError;
@@ -126,10 +126,10 @@ pub fn update_worker_attributes(
         Some(insert_event(
             &tx,
             EVENT_WORKER_UPDATED,
-            &serde_json::json!({
-                "workerId": worker_id.as_str(),
-                "changedFields": changed_fields,
-            }),
+            &serde_json::to_value(WorkerUpdatedPayload {
+                worker_id: worker_id.clone(),
+                changed_fields,
+            })?,
             now_ms,
         )?)
     };
@@ -220,13 +220,17 @@ pub fn get_worker(
 
 /// One Worker's detail. The Owner view carries status, inventory, `name`/`roles`; the
 /// Admin view adds the stored tier, credential lifecycle times, and claimable Task IDs.
+///
+/// `caller` follows the store's caller convention: `None` is the Admin principal, and
+/// `Some(worker_id)` is a Worker principal (the Hub admits only global readers here).
 pub fn worker_detail_view(
     conn: &rusqlite::Connection,
     worker_id: &WorkerId,
     online_map: &HashSet<WorkerId>,
-    admin: bool,
+    caller: Option<&WorkerId>,
     claimable_limit: usize,
 ) -> Result<WorkerDetailView, StoreError> {
+    let admin = caller.is_none();
     let row = load_worker(conn, worker_id)?;
     let claimable_task_ids = if admin && row.may_claim() {
         crate::reads::claimable_for_worker(conn, row.inventory()?.as_ref(), claimable_limit)?
@@ -236,7 +240,6 @@ pub fn worker_detail_view(
     let worker = into_snapshot(conn, row.clone(), online_map)?;
     Ok(WorkerDetailView {
         worker,
-        permission_tier: admin.then_some(row.permission_tier),
         created_at_ms: admin.then_some(row.created_at_ms),
         rotated_at_ms: if admin { row.rotated_at_ms } else { None },
         claimable_task_ids,

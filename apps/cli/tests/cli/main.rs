@@ -1,0 +1,12 @@
+//! End-to-end CLI behavior against an in-process axum Hub stub.
+//!
+//! Each module owns one command surface; shared harness pieces live in [`support`].
+
+mod credentials;
+mod local;
+mod support;
+mod tasks;
+mod tasks_read;
+mod tasks_update;
+mod usage;
+mod workers;

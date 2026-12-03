@@ -9,8 +9,8 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use myrlet_protocol::id::{ExecutionRef, TaskId};
-use myrlet_protocol::task::CancelState;
+use myrlet_protocol::CancelState;
+use myrlet_protocol::{ExecutionRef, TaskId};
 use tokio::process::Command;
 use tokio::sync::mpsc::Sender;
 use tokio::sync::oneshot;
@@ -63,8 +63,8 @@ impl ProcessRunner {
         spec: SpawnSpec<'_>,
         on_exit: Sender<HandlingEnded>,
     ) -> Result<ExecutionRef, AdapterError> {
-        // Files, not pipes, so a Worker crash never breaks the Harness. Append keeps a
-        // re-adopted execution's earlier output when the same Task is submitted again.
+        // Files, not pipes, so a Worker crash never breaks the Harness. Append does not
+        // truncate output the Harness already wrote before a crash.
         let stdout = open_append(spec.stdout_path).map_err(|source| AdapterError::Spawn {
             executor: executor.to_owned(),
             source,
@@ -97,10 +97,10 @@ impl ProcessRunner {
         // restarted Worker can prove or disprove that this group is still its execution.
         let identity = pgid.and_then(ProcessIdentity::capture);
         if let Some(text) = spec.stdin_prompt {
-            let Some(stdin) = child.stdin.take() else {
-                let _ = child.start_kill();
-                return Err(AdapterError::UncontrollableProcess(executor.to_owned()));
-            };
+            let stdin = child
+                .stdin
+                .take()
+                .expect("stdin is piped when stdin_prompt is set");
             // A short startup prompt fits the pipe buffer; a Harness that exits early
             // closes stdin, which is not a submission failure, but an undelivered prompt
             // must leave a trace instead of vanishing.
@@ -284,28 +284,20 @@ async fn deliver_startup_prompt(
 
 /// Cancel an execution this process did not spawn, proving identity before any signal.
 async fn cancel_foreign_execution(execution_ref: &ExecutionRef) -> CancelState {
-    #[cfg(unix)]
-    {
-        let Some(identity) = ProcessIdentity::parse(execution_ref.as_str()) else {
-            return CancelState::Uncertain;
-        };
-        match probe_identity(&identity) {
-            Probe::Gone => CancelState::Confirmed,
-            // Only a proven live group is signalled, and only its observed disappearance
-            // confirms the cancel.
-            Probe::Alive if terminate_foreign_group(&identity).await => {
-                match probe_identity(&identity) {
-                    Probe::Gone => CancelState::Confirmed,
-                    _ => CancelState::Uncertain,
-                }
+    let Some(identity) = ProcessIdentity::parse(execution_ref.as_str()) else {
+        return CancelState::Uncertain;
+    };
+    match probe_identity(&identity) {
+        Probe::Gone => CancelState::Confirmed,
+        // Only a proven live group is signalled, and only its observed disappearance
+        // confirms the cancel.
+        Probe::Alive if terminate_foreign_group(&identity).await => {
+            match probe_identity(&identity) {
+                Probe::Gone => CancelState::Confirmed,
+                _ => CancelState::Uncertain,
             }
-            _ => CancelState::Uncertain,
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = execution_ref;
-        CancelState::Uncertain
+        _ => CancelState::Uncertain,
     }
 }
 
@@ -341,7 +333,7 @@ mod tests {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
-    use myrlet_protocol::id::TaskId;
+    use myrlet_protocol::TaskId;
 
     use super::{deliver_startup_prompt, open_append};
 

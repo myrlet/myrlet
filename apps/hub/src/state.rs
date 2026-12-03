@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use myrlet_protocol::WorkerId;
 use myrlet_store::HubStore;
-use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Semaphore};
+use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
 
 use myrlet_protocol::HubEventEnvelope;
 
@@ -54,6 +54,8 @@ pub struct HubState {
     pub(crate) wakeup_rotation: Arc<WakeupRotation>,
     /// In-memory page cursor of the bounded wakeup scan; never persisted.
     pub(crate) wakeup_cursor: Arc<AsyncMutex<WakeupScanCursor>>,
+    /// Coalesced wakeup signal; a burst of commands leaves at most one pending scan.
+    pub(crate) wakeup_notify: Arc<Notify>,
 }
 
 impl HubState {
@@ -72,6 +74,7 @@ impl HubState {
             config,
             wakeup_rotation: Arc::new(WakeupRotation::default()),
             wakeup_cursor: Arc::new(AsyncMutex::new(WakeupScanCursor::default())),
+            wakeup_notify: Arc::new(Notify::new()),
         }
     }
 
@@ -97,25 +100,27 @@ impl HubState {
 
     /// Live Worker IDs, used to derive connectivity.
     pub fn online_map(&self) -> HashSet<WorkerId> {
-        match self.connections.read() {
-            Ok(guard) => guard.keys().cloned().collect(),
-            Err(_) => HashSet::new(),
-        }
+        self.connections
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect()
     }
 
     /// Whether `worker_id` holds a live connection.
     pub fn is_online(&self, worker_id: &WorkerId) -> bool {
         self.connections
             .read()
-            .map(|guard| guard.contains_key(worker_id))
-            .unwrap_or(false)
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(worker_id)
     }
 
     /// The `connection_id` of a Worker's current connection, when it is online.
     pub fn current_connection(&self, worker_id: &WorkerId) -> Option<String> {
         self.connections
             .read()
-            .ok()?
+            .unwrap_or_else(PoisonError::into_inner)
             .get(worker_id)
             .map(|live| live.connection_id.clone())
     }
@@ -155,9 +160,11 @@ impl HubState {
     /// inside the same fence, so inventory and current connection always come from one
     /// session and a rotate/revoke that committed first is observed before admission.
     pub(crate) fn install_connection(&self, worker_id: WorkerId, live: LiveWorker) {
-        if let Ok(mut guard) = self.connections.write() {
-            let _previous = guard.insert(worker_id, live);
-        }
+        let mut guard = self
+            .connections
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(guard.insert(worker_id, live));
     }
 
     /// Run `f` while holding the per-Worker fence and confirming `connection_id` is still
@@ -185,29 +192,33 @@ impl HubState {
 
     /// Remove a session only while it is still the Worker's current one.
     pub fn unregister_connection(&self, worker_id: &WorkerId, connection_id: &str) {
-        if let Ok(mut guard) = self.connections.write() {
-            if guard
-                .get(worker_id)
-                .is_some_and(|live| live.connection_id == connection_id)
-            {
-                guard.remove(worker_id);
-            }
+        let mut guard = self
+            .connections
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if guard
+            .get(worker_id)
+            .is_some_and(|live| live.connection_id == connection_id)
+        {
+            drop(guard.remove(worker_id));
         }
     }
 
     /// Drop a Worker's session so its WSS loop closes cleanly.
     pub fn disconnect_worker(&self, worker_id: &WorkerId) {
-        let _removed = match self.connections.write() {
-            Ok(mut guard) => guard.remove(worker_id),
-            Err(_) => None,
-        };
+        let mut guard = self
+            .connections
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(guard.remove(worker_id));
     }
 
     /// Queue one frame for the Worker's current connection; `false` means no bytes were sent.
     pub fn send_to_worker(&self, worker_id: &WorkerId, frame: String) -> bool {
-        let Ok(guard) = self.connections.read() else {
-            return false;
-        };
+        let guard = self
+            .connections
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
         match guard.get(worker_id) {
             Some(live) => live.tx.try_send(frame).is_ok(),
             None => false,
@@ -230,11 +241,58 @@ impl HubState {
     }
 }
 
-/// Current Unix time in milliseconds.
-pub fn now_ms() -> i64 {
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis())
-        .unwrap_or(0);
-    i64::try_from(millis).unwrap_or(i64::MAX)
+/// Current Unix time in milliseconds, shared with the Worker binary.
+pub use myrlet_protocol::now_ms;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myrlet_protocol::MyrletHome;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    fn state() -> (tempfile::TempDir, HubState) {
+        let home = tempfile::tempdir().unwrap();
+        let config = HubConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            admin_token: "admin".into(),
+            home: MyrletHome::resolve(Some(home.path())).unwrap(),
+            shutdown_timeout_ms: 1_000,
+            ui_enabled: false,
+        };
+        let state = HubState::new(
+            config,
+            Arc::new(HubStore::open_in_memory().unwrap()),
+            "hub_test".to_string(),
+        );
+        (home, state)
+    }
+
+    /// A poisoned connection map must still drop the revoked Worker instead of silently
+    /// keeping the stale session alive.
+    #[test]
+    fn poisoning_the_connection_lock_does_not_disable_disconnect() {
+        let (_home, state) = state();
+        let worker_id = WorkerId::new("wkr_000000000000");
+        let (tx, _rx) = mpsc::channel(CONNECTION_QUEUE);
+        state.install_connection(
+            worker_id.clone(),
+            LiveWorker {
+                connection_id: "conn_live".to_string(),
+                tx,
+            },
+        );
+        assert!(state.is_online(&worker_id));
+
+        let poisoned = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = state.connections.write().unwrap();
+            panic!("poison the connection lock");
+        }));
+        assert!(poisoned.is_err());
+
+        state.disconnect_worker(&worker_id);
+        assert!(
+            !state.is_online(&worker_id),
+            "revoke still removes the entry from a poisoned map"
+        );
+    }
 }

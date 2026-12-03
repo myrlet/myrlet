@@ -1,0 +1,396 @@
+//! In-process axum stub Hub used by the CLI integration tests.
+#![allow(unused_imports)]
+
+use std::collections::HashMap;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use serde_json::{json, Value};
+
+use crate::support::events::events_route;
+use crate::support::fixtures::*;
+
+/// How the stub answers `GET /v1/events`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum EventsMode {
+    /// Replay two events and close, as a plain Hub would.
+    #[default]
+    Replay,
+    /// Replay from `Last-Event-ID`, delivering one further event on each reconnect.
+    Resume,
+    /// Reject the first request with `410 CursorExpired`, then deliver one event.
+    ExpireFirst,
+}
+
+/// How the stub answers `POST /v1/tasks`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum SubmitReply {
+    /// A normal created Task.
+    #[default]
+    Ok,
+    /// An ambiguous server failure: the request may already have committed.
+    ServerError,
+    /// A success status whose response body cannot be decoded.
+    InvalidJson,
+}
+
+/// How the stub answers `POST /v1/tasks/{id}/cancel`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CancelReply {
+    /// A normal cancelled Task.
+    #[default]
+    Ok,
+    /// A permission-tier denial.
+    Forbidden,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Hub {
+    pub(crate) log: Arc<Mutex<Vec<Recorded>>>,
+    /// Structured `input` the stub reports on every full Task read.
+    pub(crate) task_input: Arc<Mutex<Option<Value>>>,
+    pub(crate) events_mode: Arc<Mutex<EventsMode>>,
+    pub(crate) events_requests: Arc<Mutex<usize>>,
+    pub(crate) submit_reply: Arc<Mutex<SubmitReply>>,
+    pub(crate) cancel_reply: Arc<Mutex<CancelReply>>,
+}
+
+impl Hub {
+    pub(crate) fn with_task_input(input: Value) -> Self {
+        Self {
+            task_input: Arc::new(Mutex::new(Some(input))),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_cancel_reply(reply: CancelReply) -> Self {
+        Self {
+            cancel_reply: Arc::new(Mutex::new(reply)),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Recorded {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) key: Option<String>,
+    pub(crate) authorization: Option<String>,
+    pub(crate) body: Value,
+    pub(crate) last_event_id: Option<String>,
+}
+
+impl Hub {
+    pub(crate) fn push(&self, request: Recorded) {
+        self.log.lock().unwrap().push(request);
+    }
+    pub(crate) fn all(&self) -> Vec<Recorded> {
+        self.log.lock().unwrap().clone()
+    }
+}
+
+pub(crate) async fn capture(
+    State(hub): State<Hub>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let (parts, body) = request.into_parts();
+    let header = |name: &str| {
+        parts
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    let key = header("idempotency-key");
+    let authorization = header("authorization");
+    let last_event_id = header("last-event-id");
+    let bytes = axum::body::to_bytes(body, usize::MAX)
+        .await
+        .unwrap_or_default();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    hub.push(Recorded {
+        method: parts.method.to_string(),
+        path: parts
+            .uri
+            .path_and_query()
+            .map(std::string::ToString::to_string)
+            .unwrap_or_default(),
+        key,
+        authorization,
+        body,
+        last_event_id,
+    });
+    next.run(axum::extract::Request::from_parts(parts, Body::from(bytes)))
+        .await
+}
+
+pub(crate) fn router(hub: Hub) -> Router {
+    let task_input = Arc::clone(&hub.task_input);
+    let submit_reply = Arc::clone(&hub.submit_reply);
+    let cancel_reply = Arc::clone(&hub.cancel_reply);
+    let events_hub = hub.clone();
+    Router::new()
+        .route("/v1/snapshot", get(|| async { Json(snapshot_value()) }))
+        .route("/v1/stats", get(|| async { Json(stats_value()) }))
+        .route(
+            "/v1/workspaces",
+            get(|| async {
+                Json(json!({ "workspaces": [workspace_value("general", "General", Value::Null)] }))
+            })
+            .post(|| async { Json(workspace_value("ops", "Operations", json!("context"))) }),
+        )
+        .route(
+            "/v1/workspaces/:id",
+            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                Json(workspace_value(&id, "Operations", Value::Null))
+            })
+            .patch(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                Json(workspace_value(&id, "Operations", Value::Null))
+            })
+            .delete(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                Json(json!({ "id": id, "removed": true }))
+            }),
+        )
+        .route(
+            "/v1/tasks",
+            get(|| async { Json(task_list()) }).post(move || {
+                let submit_reply = Arc::clone(&submit_reply);
+                async move {
+                    match *submit_reply.lock().unwrap() {
+                        SubmitReply::Ok => Json(json!({
+                            "task": task("queued", Value::Null),
+                            "eligible": true,
+                        }))
+                        .into_response(),
+                        SubmitReply::ServerError => (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({
+                                "error": "InternalError",
+                                "message": "the request failed",
+                            })),
+                        )
+                            .into_response(),
+                        SubmitReply::InvalidJson => (
+                            StatusCode::CREATED,
+                            [(axum::http::header::CONTENT_TYPE, "application/json")],
+                            "not-json",
+                        )
+                            .into_response(),
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/tasks/:id",
+            get(move |axum::extract::Path(id): axum::extract::Path<String>| {
+                let task_input = Arc::clone(&task_input);
+                async move {
+                    if id == "task_related" {
+                        Json(summary_only_read(&id))
+                    } else {
+                        let mut read = task_read("dispatched", claim());
+                        if let Some(input) = task_input.lock().unwrap().clone() {
+                            read["task"]["task"]["input"] = input;
+                        }
+                        Json(read)
+                    }
+                }
+            })
+            .post(|| async { Json(task("queued", Value::Null)) }),
+        )
+        .route(
+            "/v1/tasks/:id/eligibility",
+            get(
+                |axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    Json(json!({
+                        "taskId": id,
+                        "claimable": false,
+                        "blockedBy": [{ "taskId": "task_blocker", "status": "queued" }],
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/tasks/:id/activity",
+            get(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| async move {
+                    Json(json!({
+                        "taskId": id,
+                        "items": [
+                            { "seq": 0, "kind": "prompt", "text": "do the thing" },
+                            { "seq": 1, "kind": "toolCall", "name": "Read", "status": "completed" },
+                            { "seq": 2, "kind": "toolCall", "name": "Bash", "status": "completed", "isError": true }
+                        ],
+                        "nextSeq": query.get("after").map(|_| 2),
+                        "truncated": query.contains_key("after"),
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/tasks/:id/owner",
+            post(|| async { Json(task("queued", Value::Null)) }),
+        )
+        .route(
+            "/v1/tasks/:id/cancel",
+            post(move || {
+                let cancel_reply = Arc::clone(&cancel_reply);
+                async move {
+                    match *cancel_reply.lock().unwrap() {
+                        CancelReply::Ok => Json(task("cancelled", Value::Null)).into_response(),
+                        CancelReply::Forbidden => (
+                            StatusCode::FORBIDDEN,
+                            Json(json!({
+                                "error": "Forbidden",
+                                "message": "the owner or admin tier is required for coordination",
+                                "requiredTier": "owner",
+                                "currentTier": "worker",
+                            })),
+                        )
+                            .into_response(),
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/tasks/:id/finish",
+            post(|| async { Json(task("finished", Value::Null)) }),
+        )
+        .route(
+            "/v1/task-bundles/import",
+            post(|| async {
+                Json(json!({
+                    "clientRefToTaskId": { "a": "task_01" },
+                    "tasks": [task("queued", Value::Null)],
+                    "eligibleTaskIds": ["task_01"],
+                }))
+            }),
+        )
+        .route(
+            "/v1/workers",
+            get(|| async { Json(json!({ "workers": [worker_value()] })) }),
+        )
+        .route(
+            "/v1/workers/:id",
+            get(|| async { Json(worker_detail_value()) }).patch(
+                |Json(body): Json<Value>| async move {
+                    // The Hub stores the present fields and answers with all stored values.
+                    let permission_tier = match body.get("permissionTier") {
+                        Some(Value::String(tier)) => Value::String(tier.clone()),
+                        _ => json!("worker"),
+                    };
+                    let roles = match body.get("roles") {
+                        Some(Value::Array(roles)) => Value::Array(roles.clone()),
+                        _ => json!([]),
+                    };
+                    Json(json!({
+                        "workerId": "wkr_000000000000",
+                        "permissionTier": permission_tier,
+                        "name": body.get("name").cloned().unwrap_or(Value::Null),
+                        "roles": roles,
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/workers/:id/approve",
+            post(|| async { StatusCode::NO_CONTENT }),
+        )
+        .route(
+            "/v1/capabilities",
+            get(|| async {
+                Json(json!({
+                    "capabilities": [
+                        { "name": "docker", "description": "run containers", "createdAtMs": 1 }
+                    ]
+                }))
+            })
+            .post(|Json(body): Json<Value>| async move {
+                Json(json!({ "capability": {
+                    "name": body["name"].clone(),
+                    "description": body["description"].clone(),
+                    "createdAtMs": 2
+                }}))
+            }),
+        )
+        .route(
+            "/v1/capabilities/:name",
+            delete(
+                |axum::extract::Path(name): axum::extract::Path<String>| async move {
+                    Json(json!({ "name": name, "removed": true }))
+                },
+            ),
+        )
+        .route(
+            "/v1/settings/security-trust",
+            get(|| async { Json(json!({ "requireWorkerApproval": true })) }).patch(
+                |Json(body): Json<Value>| async move {
+                    Json(json!({
+                        "requireWorkerApproval": body
+                            .get("requireWorkerApproval")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true),
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/events",
+            get(
+                move |headers: axum::http::HeaderMap| {
+                    let hub = events_hub.clone();
+                    async move { events_route(hub, headers).await }
+                },
+            ),
+        )
+        .layer(axum::middleware::from_fn_with_state(hub, capture))
+}
+
+pub(crate) async fn start(hub: Hub) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router(hub)).await.unwrap() });
+    format!("http://{address}")
+}
+
+pub(crate) async fn run(
+    args: &[&str],
+    url: Option<&str>,
+    token: Option<&str>,
+) -> (ExitCode, String, String) {
+    let mut env = HashMap::new();
+    env.extend(url.map(|u| ("MYRLET_HUB_URL".to_string(), u.to_string())));
+    env.extend(token.map(|t| ("MYRLET_ADMIN_TOKEN".to_string(), t.to_string())));
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code =
+        myrlet_cli::run_with_io(&args, |k| env.get(k).cloned(), &mut stdout, &mut stderr).await;
+    (
+        code,
+        String::from_utf8(stdout).unwrap(),
+        String::from_utf8(stderr).unwrap(),
+    )
+}
+
+pub(crate) async fn ok(args: &[&str], url: &str) -> (String, String) {
+    let (code, out, err) = run(args, Some(url), Some("admin-token")).await;
+    assert_eq!(code, ExitCode::SUCCESS, "stderr: {err}");
+    (out, err)
+}
+
+pub(crate) async fn ok_err(args: &[&str], url: &str) -> (ExitCode, String, String) {
+    run(args, Some(url), Some("admin-token")).await
+}

@@ -12,13 +12,12 @@ use myrlet_protocol::{
 };
 
 use crate::capability::validate_required_capabilities;
+use crate::commands::{created_event, queue_event};
 use crate::error::StoreError;
-use crate::events::insert_event;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
 use crate::task_row::load_task;
 use crate::tasks::{
-    build_record, generate_task_id, insert_task, recompute_readiness, require_authority,
-    status_str, NewTask, EVENT_TASK_CREATED, EVENT_TASK_QUEUED,
+    build_record, generate_task_id, insert_task, recompute_readiness, require_authority, NewTask,
 };
 use crate::BundleOutcome;
 
@@ -130,7 +129,9 @@ pub fn import_bundle(
             return Err(StoreError::invalid("bundle parent references form a cycle"));
         };
         if depth > MAX_TREE_DEPTH {
-            return Err(StoreError::invalid("task tree cannot exceed 5 levels"));
+            return Err(StoreError::invalid(format!(
+                "task tree cannot exceed {MAX_TREE_DEPTH} levels"
+            )));
         }
         let root = raw_roots[index]
             .clone()
@@ -162,7 +163,6 @@ pub fn import_bundle(
                 root_task_id: root,
                 depth: *depth,
                 owner_worker_id,
-                status: TaskStatus::Held,
             },
             &resolved[index],
             now_ms,
@@ -176,28 +176,9 @@ pub fn import_bundle(
         if row.status == TaskStatus::Queued {
             eligible_task_ids.push(id.clone());
         }
-        events.push(insert_event(
-            &tx,
-            EVENT_TASK_CREATED,
-            &serde_json::json!({
-                "taskId": id.as_str(),
-                "parentTaskId": row.parent_task_id.as_ref().map(TaskId::as_str),
-                "rootTaskId": row.root_task_id.as_str(),
-                "ownerWorkerId": owner_worker_id.map(WorkerId::as_str),
-                "status": status_str(row.status),
-            }),
-            now_ms,
-        )?);
+        events.push(created_event(&tx, &row, now_ms)?);
         if row.status == TaskStatus::Queued {
-            events.push(insert_event(
-                &tx,
-                EVENT_TASK_QUEUED,
-                &serde_json::json!({
-                    "taskId": id.as_str(),
-                    "status": status_str(TaskStatus::Queued),
-                }),
-                now_ms,
-            )?);
+            events.push(queue_event(&tx, id, now_ms)?);
         }
     }
 
@@ -215,7 +196,6 @@ pub fn import_bundle(
         &tx,
         IdempotencyScope::new(OP_BUNDLE, owner_worker_id, idempotency_key),
         &digest,
-        201,
         &serde_json::to_string(&response)?,
         now_ms,
     )?;

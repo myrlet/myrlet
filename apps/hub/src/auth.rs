@@ -50,9 +50,9 @@ impl Caller {
         }
     }
 
-    /// The Worker identity of a `worker`-tier caller, or `None` for a global caller.
+    /// The Worker identity of a Worker principal, or an internal error for a global caller.
     ///
-    /// Global readers never reach Worker-scoped handlers, so `None` here is a
+    /// Worker-scoped handlers never receive a global caller, so `None` here is a
     /// programming error rather than a caller-supplied condition.
     pub fn worker_scope(&self) -> Result<WorkerId, ApiError> {
         self.worker_id().cloned().ok_or_else(ApiError::internal)
@@ -113,6 +113,15 @@ pub async fn require_worker(
     if is_admin(state, token) {
         return Err(ApiError::unauthorized());
     }
+    authenticate_worker(state, token).await
+}
+
+/// Check the Worker verifier for a token that has already been rejected as the Admin
+/// principal, so the shared `authenticate` path hashes `is_admin` only once.
+async fn authenticate_worker(
+    state: &HubState,
+    token: &str,
+) -> Result<AuthenticatedWorker, ApiError> {
     match state.store.authenticate_worker(token.to_string()).await {
         Ok(worker) => Ok(worker),
         Err(StoreError::Unauthorized) => Err(ApiError::unauthorized()),
@@ -126,7 +135,7 @@ pub async fn authenticate(state: &HubState, headers: &HeaderMap) -> Result<Calle
     if is_admin(state, token) {
         return Ok(Caller::Admin);
     }
-    let worker = require_worker(state, headers).await?;
+    let worker = authenticate_worker(state, token).await?;
     Ok(Caller::Worker {
         worker_id: worker.worker_id,
         tier: worker.permission_tier,

@@ -1,18 +1,17 @@
 //! Read-only, fail-closed watch over the single Harness-authored Progress file. The Worker
 //! creates `worker/tasks/<taskId>/` but never creates, writes, or edits `progress.json`.
 //!
-//! A reading is one of five observations, and the distinction drives reconciliation: a
-//! missing file, an unsafe/invalid write, an unchanged valid snapshot, or a valid snapshot.
-//! File validation and normalization are owned by the protocol crate, so the same bytes
-//! always yield the same ordered steps and digest regardless of formatting or member order.
+//! A reading has three forms, and the distinction drives reconciliation: a missing file, an
+//! unsafe/invalid write, or a valid snapshot. File validation and normalization are owned by
+//! the protocol crate, so the same bytes always yield the same ordered steps and digest
+//! regardless of formatting or member order.
 
-use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
+use crate::private_file::{open_private_readonly, unchanged};
 use myrlet_protocol::{
-    progress::{ProgressFileDocument, ProgressValidationError, MAX_PROGRESS_FILE_BYTES},
-    sha256_hex,
+    sha256_hex, ProgressFileDocument, ProgressValidationError, MAX_PROGRESS_FILE_BYTES,
 };
 
 /// One Worker-side reading of the Progress file.
@@ -38,13 +37,6 @@ pub struct ProgressSnapshot {
     pub sha256: String,
     /// The canonical bytes that were digested, also the wire body.
     pub canonical: Vec<u8>,
-}
-
-impl LocalProgress {
-    /// Whether the reading is a valid report, i.e. worth a reconciliation attempt.
-    pub fn has_report(&self) -> bool {
-        matches!(self, Self::Report(_))
-    }
 }
 
 impl ProgressSnapshot {
@@ -87,8 +79,8 @@ pub fn read_local_progress(path: &Path) -> LocalProgress {
     if path.parent().is_none() {
         return LocalProgress::Invalid(ProgressReadError::Unsafe("no parent directory".into()));
     }
-    let read = || -> io::Result<Option<Vec<u8>>> {
-        let file = open_progress(path)?;
+    let read = || -> io::Result<Vec<u8>> {
+        let file = open_private_readonly(path)?;
         let before = file.metadata()?;
         if !before.is_file() || before.len() > MAX_PROGRESS_FILE_BYTES as u64 {
             return Err(io::ErrorKind::InvalidData.into());
@@ -102,58 +94,20 @@ pub fn read_local_progress(path: &Path) -> LocalProgress {
         if bytes.len() > MAX_PROGRESS_FILE_BYTES || !stable {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok(Some(bytes))
+        Ok(bytes)
     };
     match read() {
-        Ok(Some(bytes)) => match ProgressFileDocument::parse_bounded(&bytes) {
+        Ok(bytes) => match ProgressFileDocument::parse_bounded(&bytes) {
             Ok(document) => match ProgressSnapshot::of(&document) {
                 Ok(snapshot) => LocalProgress::Report(snapshot),
                 Err(error) => LocalProgress::Invalid(ProgressReadError::Invalid(error.to_string())),
             },
             Err(error) => LocalProgress::Invalid(ProgressReadError::Invalid(error.to_string())),
         },
-        Ok(None) => LocalProgress::Absent,
         Err(error) if error.kind() == io::ErrorKind::NotFound => LocalProgress::Absent,
         Err(error) => {
             tracing::debug!(%error, path = %path.display(), "progress file could not be read");
             LocalProgress::Invalid(ProgressReadError::Unsafe(error.to_string()))
         }
     }
-}
-
-#[cfg(unix)]
-fn open_progress(path: &Path) -> io::Result<File> {
-    use rustix::fs::{open, openat, Mode, OFlags};
-    use std::os::unix::fs::PermissionsExt;
-
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let dir = File::from(open(
-        path.parent().ok_or(io::ErrorKind::InvalidInput)?,
-        flags | OFlags::DIRECTORY,
-        Mode::empty(),
-    )?);
-    if dir.metadata()?.permissions().mode() & 0o077 != 0 {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    let file = File::from(openat(
-        &dir,
-        path.file_name().ok_or(io::ErrorKind::InvalidInput)?,
-        flags | OFlags::NONBLOCK,
-        Mode::empty(),
-    )?);
-    if file.metadata()?.permissions().mode() & 0o077 != 0 {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    Ok(file)
-}
-
-#[cfg(not(unix))]
-fn open_progress(path: &Path) -> io::Result<File> {
-    myrlet_protocol::paths::verify_private_file(path).map_err(io::Error::other)?;
-    File::open(path)
-}
-
-/// Whether two `fstat` readings describe the same file state.
-fn unchanged(before: &std::fs::Metadata, after: &std::fs::Metadata) -> bool {
-    before.len() == after.len() && before.modified().ok() == after.modified().ok()
 }

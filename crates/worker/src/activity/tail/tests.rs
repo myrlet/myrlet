@@ -4,7 +4,7 @@
 //! tests use only the public tailer API and the same fixtures as before.
 
 use super::*;
-use myrlet_protocol::activity::ActivityUploadRequest;
+use myrlet_protocol::ActivityUploadRequest;
 use serde_json::json;
 
 fn append(path: &Path, value: &serde_json::Value) {
@@ -141,7 +141,7 @@ fn absorb_reads_only_the_accepted_prefix() {
     tailer.absorb_accepted(&events);
     // The accepted line rebuilt parser state without being emitted; the unaccepted line
     // past the offset is still the tailer's to parse.
-    assert_eq!(tailer.offset(), accepted.len() as u64);
+    assert_eq!(tailer.checkpoint().offset, accepted.len() as u64);
     assert_eq!(tailer.facts(), &RunFacts::default());
     let next = tailer.poll(&events);
     assert_eq!(next.items.len(), 1);
@@ -162,7 +162,7 @@ fn absorb_survives_a_truncated_file_and_warns() {
     let mut tailer = ActivityTailer::new(HarnessKind::Claude, checkpoint);
     tailer.absorb_accepted(&events);
     // Recovery must not panic or invent state; the tailer is still usable.
-    assert_eq!(tailer.offset(), 4096);
+    assert_eq!(tailer.checkpoint().offset, 4096);
     let next = tailer.poll(&events);
     assert!(next.items.is_empty(), "nothing new past a vanished prefix");
 }
@@ -177,4 +177,45 @@ fn absorb_is_a_no_op_for_a_fresh_checkpoint() {
     let next = tailer.poll(&events);
     assert_eq!(next.items.len(), 1);
     assert_eq!(next.items[0].text.as_deref(), Some("one"));
+}
+
+#[test]
+fn one_poll_reads_at_most_the_fixed_chunk_and_resumes_from_the_last_newline() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let body = "x\n".repeat(POLL_READ_LIMIT as usize + 1);
+    std::fs::write(&events, &body).unwrap();
+
+    let mut offset = 0;
+    let first = read_new_lines(&events, &mut offset).unwrap().unwrap();
+    assert!(
+        offset <= POLL_READ_LIMIT,
+        "one poll is bounded by the chunk"
+    );
+    assert!(offset > 0);
+    assert!(first.ends_with('\n'), "the read stops at a complete line");
+
+    let before = offset;
+    let second = read_new_lines(&events, &mut offset).unwrap().unwrap();
+    assert!(
+        offset > before,
+        "the next poll resumes after the first chunk"
+    );
+    assert!(second.ends_with('\n'));
+}
+
+#[test]
+fn a_read_error_is_returned_instead_of_looking_like_no_new_data() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    std::fs::create_dir(&events).unwrap();
+
+    let mut offset = 0;
+    let error = read_new_lines(&events, &mut offset)
+        .expect_err("an unreadable events path is reported, not swallowed");
+    assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(
+        offset, 0,
+        "a failed read does not advance the candidate offset"
+    );
 }

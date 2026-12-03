@@ -10,8 +10,9 @@ use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::CertificateDer;
 use url::Url;
 
-/// Bound every Hub HTTP call so a stalled Hub cannot wedge reporting forever.
-const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// Bound every Hub HTTP call and local control request so a stalled peer cannot wedge the
+/// Worker forever.
+pub(crate) const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Failure to prepare verified Hub transport.
 #[derive(Debug, thiserror::Error)]
@@ -44,23 +45,21 @@ pub fn build_tls_config(ca_file: Option<&Path>) -> Result<Arc<rustls::ClientConf
 }
 
 /// Build the reqwest client used for Pairing and Progress/Finish reporting. Certificate
-/// verification is always on; `ca_file` only *adds* a trusted root.
+/// verification is always on; `ca_file` only *adds* a trusted root. HTTP and WSS share one
+/// TLS configuration, one PEM parser, no environment proxy, and no redirect following.
 pub fn build_http_client(ca_file: Option<&Path>) -> Result<reqwest::Client, TlsError> {
-    let mut builder = reqwest::Client::builder().timeout(HTTP_TIMEOUT);
-    if let Some(path) = ca_file {
-        let bytes = std::fs::read(path).map_err(|error| ca_error(path, error))?;
-        let certificates =
-            reqwest::Certificate::from_pem_bundle(&bytes).map_err(|error| ca_error(path, error))?;
-        if certificates.is_empty() {
-            return Err(no_certificates(path));
-        }
-        for certificate in certificates {
-            builder = builder.add_root_certificate(certificate);
-        }
-    }
-    builder.build().map_err(|error| TlsError::Http {
-        message: error.to_string(),
-    })
+    let tls = build_tls_config(ca_file)?;
+    reqwest::Client::builder()
+        .timeout(HTTP_TIMEOUT)
+        // The Worker talks to the configured Hub directly. An environment proxy or a redirect
+        // would silently send the Worker credential somewhere the operator never configured.
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .use_preconfigured_tls((*tls).clone())
+        .build()
+        .map_err(|error| TlsError::Http {
+            message: error.to_string(),
+        })
 }
 
 /// `http://` → `ws://` and `https://` → `wss://`, targeting the WSS upgrade route.

@@ -1,7 +1,7 @@
 //! Retention: the event log keeps exactly the backfillable window, and expired
 //! bookkeeping rows are removed without disturbing live state.
 
-use myrlet_protocol::{PairWorkerRequest, TaskDefinition};
+use myrlet_protocol::{PairWorkerRequest, TaskDefinition, WorkerId};
 use myrlet_store::HubStore;
 
 const T0: i64 = 1_764_070_000_000;
@@ -35,7 +35,13 @@ async fn event_log_is_trimmed_to_the_retained_window() {
     let backfill = store.list_events_after(15, 100, 5).await.unwrap();
     assert_eq!(backfill.len(), 5);
     // At or before the oldest retained sequence the cursor still resolves; older fails.
-    assert!(store.list_events_after(16, 100, 5).await.is_ok());
+    let after_oldest = store.list_events_after(16, 100, 5).await.unwrap();
+    assert_eq!(after_oldest.len(), 4);
+    assert_eq!(
+        after_oldest.first().map(|event| event.seq),
+        Some(17),
+        "the page starts strictly after the requested sequence"
+    );
     assert!(matches!(
         store.list_events_after(0, 100, 5).await,
         Err(myrlet_store::StoreError::CursorExpired)
@@ -88,23 +94,34 @@ async fn expired_and_consumed_pairing_codes_are_pruned() {
         .unwrap();
     // Long past the short retention: expired and consumed codes go.
     let later = T0 + 10 * 24 * 60 * 60 * 1_000;
-    // A code issued just before the sweep is still live and must survive it.
+    // A code issued just before the sweep is still live and must survive it. Its suggested
+    // Worker ID lets the redemption's returned identity be checked exactly.
+    let live_worker = WorkerId::new("wkr_222222222222");
     let live = store
-        .create_enrollment_code(Some(600), None, later)
+        .create_enrollment_code(Some(600), Some(live_worker.clone()), later)
         .await
         .unwrap();
     let sweep = store.prune_retained(0, 1_000, 0, later).await.unwrap();
     assert_eq!(sweep.pairing_codes, 2);
 
-    // The live code is still redeemable after the sweep.
+    // The live code is still redeemable after the sweep and produces the expected Worker.
     let request: PairWorkerRequest = serde_json::from_value(serde_json::json!({
         "enrollmentCode": live.enrollment_code,
     }))
     .unwrap();
-    assert!(store
+    let (paired, _) = store
         .redeem_pairing_code("hub_1".into(), request, T0 + 1)
         .await
-        .is_ok());
+        .unwrap();
+    assert_eq!(paired.worker_id, live_worker);
+    assert_eq!(
+        store
+            .authenticate_worker(paired.credential)
+            .await
+            .unwrap()
+            .worker_id,
+        live_worker
+    );
 }
 
 /// An `Idempotency-Key` older than retention is forgotten; a recent one still replays.

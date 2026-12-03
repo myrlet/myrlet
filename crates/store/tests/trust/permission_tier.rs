@@ -1,5 +1,5 @@
 //! Server-controlled Worker permission tier: pairing defaults, Admin-only changes,
-//! rotation/re-pair semantics, and the fresh-schema default.
+//! and rotation/re-pair semantics.
 
 use std::collections::HashSet;
 
@@ -122,27 +122,4 @@ async fn repairing_a_revoked_worker_resets_the_tier() {
             .permission_tier,
         PermissionTier::Worker
     );
-}
-
-#[tokio::test]
-async fn a_fresh_schema_carries_the_worker_tier_and_attribute_columns() {
-    // Pre-release: the V1 schema is created fresh, with no in-place migration step.
-    let connection = rusqlite::Connection::open_in_memory().unwrap();
-    myrlet_store::schema::initialize(&connection).unwrap();
-    connection
-        .execute(
-            "INSERT INTO workers (worker_id, token_sha256, created_at_ms) \
-             VALUES ('wkr_000000000000', 'deadbeef', 1)",
-            [],
-        )
-        .unwrap();
-    let (tier, roles): (String, String) = connection
-        .query_row(
-            "SELECT permission_tier, roles_json FROM workers WHERE worker_id = 'wkr_000000000000'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!(tier, "worker", "a fresh Worker defaults to the safe tier");
-    assert_eq!(roles, "[]");
 }

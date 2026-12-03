@@ -1,12 +1,11 @@
 //! Durable Task domain types: five-state lifecycle, immutable definition, and Hub record.
 //!
 //! A Task carries its own claim (Worker, Slot, Executor kind, cancel state) and its latest
-//! Result, activity summary, and run record. There is no separate Delivery identity and no
-//! Task version (`task-model.md`).
+//! Result, activity summary, and run record (`task-model.md`).
 
 use crate::activity::RunRecord;
 use crate::id::{is_workspace_id, SlotId, TaskId, WorkerId, WorkspaceId};
-use crate::inventory::ExecutorKind;
+use crate::inventory::{ExecutorKind, WorkerInventory};
 use crate::progress::ProgressStep;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -32,6 +31,29 @@ pub enum TaskStatus {
 }
 
 impl TaskStatus {
+    /// Canonical wire token.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Held => "held",
+            Self::Queued => "queued",
+            Self::Dispatched => "dispatched",
+            Self::Finished => "finished",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    /// Parse the canonical wire token; anything else is refused.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "held" => Some(Self::Held),
+            "queued" => Some(Self::Queued),
+            "dispatched" => Some(Self::Dispatched),
+            "finished" => Some(Self::Finished),
+            "cancelled" => Some(Self::Cancelled),
+            _ => None,
+        }
+    }
+
     /// `finished` and `cancelled` never change again.
     pub fn is_terminal(&self) -> bool {
         matches!(self, Self::Finished | Self::Cancelled)
@@ -41,7 +63,8 @@ impl TaskStatus {
     ///
     /// Submission moves a Task straight to `queued` when its prerequisites are already
     /// `finished`, and leaves it `held` otherwise. A committed claim moves it to
-    /// `dispatched`.
+    /// `dispatched`. An unclaimed coordination-only Task may be finished directly from
+    /// `held` or `queued`; the store enforces that it was never claimed.
     pub fn can_transition_to(&self, next: TaskStatus) -> bool {
         use TaskStatus::*;
         if next == Cancelled {
@@ -49,7 +72,10 @@ impl TaskStatus {
         }
         matches!(
             (self, next),
-            (Held, Queued) | (Queued, Dispatched) | (Dispatched, Finished)
+            (Held, Queued)
+                | (Queued, Dispatched)
+                | (Dispatched, Finished)
+                | (Held | Queued, Finished)
         )
     }
 }
@@ -64,6 +90,29 @@ pub enum CancelState {
     Unsupported,
 }
 
+impl CancelState {
+    /// Canonical wire token.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Confirmed => "confirmed",
+            Self::Failed => "failed",
+            Self::Uncertain => "uncertain",
+            Self::Unsupported => "unsupported",
+        }
+    }
+
+    /// Parse the canonical wire token; anything else is refused.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "confirmed" => Some(Self::Confirmed),
+            "failed" => Some(Self::Failed),
+            "uncertain" => Some(Self::Uncertain),
+            "unsupported" => Some(Self::Unsupported),
+            _ => None,
+        }
+    }
+}
+
 /// Routing constraints; capabilities and Slot choice are hard, the rest are soft.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -73,6 +122,18 @@ pub struct TaskRouting {
     pub preferred_worker_id: Option<WorkerId>,
     pub preferred_role: Option<String>,
     pub preferred_executor_kind: Option<ExecutorKind>,
+}
+
+impl TaskRouting {
+    /// Whether a Worker with this inventory can take the Task right now: it has a free
+    /// Slot and reports every required capability. Soft preferences never affect this.
+    pub fn is_supported_by(&self, inventory: &WorkerInventory) -> bool {
+        inventory.slots > 0
+            && self
+                .required_capabilities
+                .iter()
+                .all(|required| inventory.capabilities.contains(required))
+    }
 }
 
 /// Execution hints passed through to the Harness without Hub interpretation.
@@ -155,19 +216,10 @@ impl TaskDefinition {
         }
         Ok(())
     }
-
-    /// The status submission gives this Task: `queued` only when every declared
-    /// dependency is already `finished`, otherwise `held`.
-    pub fn submitted_status(&self, dependencies_finished: bool) -> TaskStatus {
-        if dependencies_finished {
-            TaskStatus::Queued
-        } else {
-            TaskStatus::Held
-        }
-    }
 }
 
-fn default_workspace_id() -> WorkspaceId {
+/// The default Workspace for a Task definition that omits `workspaceId`.
+pub fn default_workspace_id() -> WorkspaceId {
     WorkspaceId::new("general")
 }
 
@@ -222,7 +274,7 @@ pub struct BlockingDependency {
 ///
 /// The claim fields are written by the one committed claim; the Result fields hold the
 /// latest Markdown value and its SHA-256; the activity fields hold the Summary, count, and
-/// one run record. There is no Task `version`.
+/// one run record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskRecord {
@@ -313,10 +365,17 @@ mod tests {
     fn statuses_and_transitions_follow_the_contract() {
         let json = serde_json::to_string(&TaskStatus::Dispatched).unwrap();
         assert_eq!(json, "\"dispatched\"");
+        assert_eq!(TaskStatus::Held.as_str(), "held");
+        assert_eq!(TaskStatus::Queued.as_str(), "queued");
+        assert_eq!(TaskStatus::Dispatched.as_str(), "dispatched");
+        assert_eq!(TaskStatus::Finished.as_str(), "finished");
+        assert_eq!(TaskStatus::Cancelled.as_str(), "cancelled");
         assert!(TaskStatus::Cancelled.is_terminal());
         assert!(!TaskStatus::Held.is_terminal());
         assert!(TaskStatus::Held.can_transition_to(TaskStatus::Queued));
         assert!(!TaskStatus::Held.can_transition_to(TaskStatus::Dispatched));
+        assert!(TaskStatus::Held.can_transition_to(TaskStatus::Finished));
+        assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Finished));
         assert!(TaskStatus::Queued.can_transition_to(TaskStatus::Dispatched));
         assert!(TaskStatus::Dispatched.can_transition_to(TaskStatus::Finished));
         assert!(TaskStatus::Dispatched.can_transition_to(TaskStatus::Cancelled));
@@ -325,10 +384,26 @@ mod tests {
     }
 
     #[test]
-    fn submission_authorizes_only_ready_tasks() {
-        let task = definition();
-        assert_eq!(task.submitted_status(true), TaskStatus::Queued);
-        assert_eq!(task.submitted_status(false), TaskStatus::Held);
+    fn status_and_cancel_state_tokens_round_trip() {
+        for status in [
+            TaskStatus::Held,
+            TaskStatus::Queued,
+            TaskStatus::Dispatched,
+            TaskStatus::Finished,
+            TaskStatus::Cancelled,
+        ] {
+            assert_eq!(TaskStatus::parse(status.as_str()), Some(status));
+        }
+        assert_eq!(TaskStatus::parse("running"), None);
+        for state in [
+            CancelState::Confirmed,
+            CancelState::Failed,
+            CancelState::Uncertain,
+            CancelState::Unsupported,
+        ] {
+            assert_eq!(CancelState::parse(state.as_str()), Some(state));
+        }
+        assert_eq!(CancelState::parse("running"), None);
     }
 
     #[test]
@@ -336,8 +411,9 @@ mod tests {
         let task = definition();
         assert_eq!(task.workspace_id.as_str(), "general");
         assert!(task.validate().is_ok());
-        let unknown =
-            serde_json::from_str::<TaskDefinition>(r#"{"title":"t","prompt":"p","priority":7}"#);
+        let unknown = serde_json::from_str::<TaskDefinition>(
+            r#"{"title":"t","prompt":"p","unknownField":7}"#,
+        );
         assert!(unknown.is_err());
         let mut task = definition();
         task.title = "  ".into();
@@ -361,6 +437,25 @@ mod tests {
             serde_json::to_value(TaskRouting::default()).unwrap()["preferredExecutorKind"],
             serde_json::Value::Null
         );
+    }
+
+    /// Task routing is hard only for Slot availability and required capabilities.
+    #[test]
+    fn routing_requires_a_free_slot_and_every_capability() {
+        let routing = TaskRouting {
+            required_capabilities: vec!["shell".into(), "gpu".into()],
+            ..Default::default()
+        };
+        let mut inventory = WorkerInventory {
+            slots: 1,
+            capabilities: vec!["shell".into()],
+            executor_kinds: vec![ExecutorKind::Claude],
+        };
+        assert!(!routing.is_supported_by(&inventory));
+        inventory.capabilities.push("gpu".into());
+        assert!(routing.is_supported_by(&inventory));
+        inventory.slots = 0;
+        assert!(!routing.is_supported_by(&inventory));
     }
 
     #[test]

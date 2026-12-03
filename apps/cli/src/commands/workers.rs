@@ -2,35 +2,37 @@
 
 use std::io::Write;
 
-use myrlet_client::{Client, NativeTransport};
+use myrlet_client::Client;
 use myrlet_protocol::{WorkerId, WorkerUpdateRequest};
 
-use super::{render, runtime};
-use crate::args::Command;
+use super::{render, render_result, runtime};
+use crate::args::WorkersCommand;
 use crate::output;
 use crate::CliError;
 
-type NativeClient = Client<NativeTransport>;
+type NativeClient = Client;
 
 pub(super) async fn execute<W: Write>(
     client: &NativeClient,
-    command: Command,
+    command: WorkersCommand,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     match command {
-        Command::WorkersList => {
+        WorkersCommand::List => {
             let list = client.list_workers().await.map_err(runtime)?;
-            render(output::worker_list(stdout, &list, json))
+            render(stdout, &list, json, |out| output::worker_list(out, &list))
         }
-        Command::WorkersShow { id } => {
+        WorkersCommand::Show { id } => {
             let detail = client
                 .get_worker(&WorkerId::new(id))
                 .await
                 .map_err(runtime)?;
-            render(output::worker_detail(stdout, &detail, json))
+            render(stdout, &detail, json, |out| {
+                output::worker_detail(out, &detail)
+            })
         }
-        Command::WorkersEnroll {
+        WorkersCommand::Enroll {
             ttl_seconds,
             suggested_worker_id,
         } => {
@@ -42,26 +44,30 @@ pub(super) async fn execute<W: Write>(
                 .create_enrollment_code(&request)
                 .await
                 .map_err(runtime)?;
-            render(output::enrollment(stdout, &response, json))
+            render(stdout, &response, json, |out| {
+                output::enrollment(out, &response)
+            })
         }
-        Command::WorkersRotate { id } => {
+        WorkersCommand::Rotate { id } => {
             let response = client
                 .rotate_worker(&WorkerId::new(id))
                 .await
                 .map_err(runtime)?;
-            render(output::rotate(stdout, &response, json))
+            render(stdout, &response, json, |out| {
+                output::rotate(out, &response)
+            })
         }
-        Command::WorkersRevoke { id } => {
+        WorkersCommand::Revoke { id } => {
             let worker_id = WorkerId::new(id);
             client.revoke_worker(&worker_id).await.map_err(runtime)?;
-            render(output::revoked(stdout, &worker_id, json))
+            render_result(output::revoked(stdout, &worker_id, json))
         }
-        Command::WorkersApprove { id } => {
+        WorkersCommand::Approve { id } => {
             let worker_id = WorkerId::new(id);
             client.approve_worker(&worker_id).await.map_err(runtime)?;
-            render(output::approved(stdout, &worker_id, json))
+            render_result(output::approved(stdout, &worker_id, json))
         }
-        Command::WorkersUpdate {
+        WorkersCommand::Update {
             id,
             permission_tier,
             name,
@@ -77,8 +83,9 @@ pub(super) async fn execute<W: Write>(
                 .update_worker(&worker_id, &request)
                 .await
                 .map_err(runtime)?;
-            render(output::worker_updated(stdout, &response, json))
+            render(stdout, &response, json, |out| {
+                output::worker_updated(out, &response)
+            })
         }
-        _ => unreachable!("only workers commands reach the workers executor"),
     }
 }

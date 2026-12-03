@@ -9,11 +9,10 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 
 use myrlet_protocol::{
-    QueuedStats, StatsResponse, StatsTotals, TaskStatusCounts, WorkerId, WorkerStats,
+    QueuedStats, StatsResponse, StatsTotals, TaskStatus, TaskStatusCounts, WorkerId, WorkerStats,
 };
 
 use crate::error::StoreError;
-use crate::tasks::status_str;
 
 /// Build the operations overview as of `now_ms`.
 pub fn stats(
@@ -49,15 +48,15 @@ fn task_status_counts(conn: &Connection) -> Result<TaskStatusCounts, StoreError>
     for row in rows {
         let (status, count) = row?;
         let count = u64::try_from(count).unwrap_or(0);
-        match status.as_str() {
-            "held" => counts.held = count,
-            "queued" => counts.queued = count,
-            "dispatched" => counts.dispatched = count,
-            "finished" => counts.finished = count,
-            "cancelled" => counts.cancelled = count,
-            other => {
-                return Err(StoreError::invalid(format!(
-                    "unknown stored task status {other}"
+        match TaskStatus::parse(&status) {
+            Some(TaskStatus::Held) => counts.held = count,
+            Some(TaskStatus::Queued) => counts.queued = count,
+            Some(TaskStatus::Dispatched) => counts.dispatched = count,
+            Some(TaskStatus::Finished) => counts.finished = count,
+            Some(TaskStatus::Cancelled) => counts.cancelled = count,
+            None => {
+                return Err(StoreError::corrupt(format!(
+                    "unknown stored task status {status}"
                 )))
             }
         }
@@ -87,7 +86,7 @@ fn queued_stats(conn: &Connection, now_ms: i64) -> Result<QueuedStats, StoreErro
         conn,
         &format!(
             "SELECT COUNT(*) FROM tasks WHERE status = '{}'",
-            status_str(myrlet_protocol::TaskStatus::Queued)
+            TaskStatus::Queued.as_str()
         ),
     )?;
     let oldest_created: Option<i64> = conn.query_row(

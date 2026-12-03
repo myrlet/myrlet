@@ -1,7 +1,9 @@
 //! Worker-scoped Task reads: the one-hop authorization boundary, deterministic bounded
 //! related summaries, and the indexes that keep the lookup cheap.
 
-use myrlet_protocol::{PermissionTier, TaskDefinition, TaskId, WorkerId, WorkerInventory};
+use myrlet_protocol::{
+    PermissionTier, TaskDefinition, TaskId, TaskReadResponse, WorkerId, WorkerInventory,
+};
 use myrlet_store::HubStore;
 
 const T0: i64 = 1_764_070_000_000;
@@ -140,10 +142,18 @@ async fn one_hop_visibility_covers_all_four_directions() {
         .await
         .unwrap()
         .expect("assigned is visible");
-    assert!(assigned.task.is_some());
-    assert!(assigned.summary.is_none());
+    let TaskReadResponse::Full {
+        task,
+        related,
+        related_truncated,
+    } = &assigned
+    else {
+        panic!("the claimed Task reads in full");
+    };
+    assert_eq!(task.id, graph.assigned);
+    assert!(!related_truncated);
 
-    let related: Vec<&str> = assigned.related.iter().map(|t| t.id.as_str()).collect();
+    let related: Vec<&str> = related.iter().map(|t| t.id.as_str()).collect();
     assert!(
         related.contains(&graph.root.as_str()),
         "parent: {related:?}"
@@ -168,9 +178,10 @@ async fn one_hop_visibility_covers_all_four_directions() {
             .await
             .unwrap()
             .unwrap_or_else(|| panic!("{id} should be visible"));
-        assert!(read.task.is_none(), "{id} must not be a full record");
-        assert_eq!(read.summary.as_ref().unwrap().id, *id);
-        assert!(!read.related_truncated);
+        let TaskReadResponse::Related { summary } = read else {
+            panic!("{id} must not be a full record");
+        };
+        assert_eq!(summary.id, *id);
     }
 
     // The dependency Task is a sibling and stays invisible.
@@ -211,11 +222,10 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
         .await
         .unwrap()
         .unwrap();
-    let related: Vec<&str> = from_dependency
-        .related
-        .iter()
-        .map(|t| t.id.as_str())
-        .collect();
+    let TaskReadResponse::Full { related, .. } = from_dependency else {
+        panic!("the claimed Task reads in full");
+    };
+    let related: Vec<&str> = related.iter().map(|t| t.id.as_str()).collect();
     assert!(related.contains(&assigned.as_str()), "{related:?}");
 
     // The blocked dependent is a direct relative, but only as a limited summary.
@@ -224,8 +234,10 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
         .await
         .unwrap()
         .expect("a direct dependent is visible");
-    assert!(dependent.task.is_none());
-    assert_eq!(dependent.summary.unwrap().id, assigned);
+    let TaskReadResponse::Related { summary } = dependent else {
+        panic!("a direct dependent reads only as a summary");
+    };
+    assert_eq!(summary.id, assigned);
 
     // A finished claim still authorizes reads.
     let finish: myrlet_protocol::FinishReportRequest =
@@ -239,11 +251,10 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
         .await
         .unwrap()
         .expect("a finished claim still assigns the Task");
-    assert!(after_finish.task.is_some());
-    assert_eq!(
-        after_finish.task.unwrap().status,
-        myrlet_protocol::TaskStatus::Finished
-    );
+    let TaskReadResponse::Full { task, .. } = after_finish else {
+        panic!("a finished claim still reads in full");
+    };
+    assert_eq!(task.status, myrlet_protocol::TaskStatus::Finished);
 }
 
 #[tokio::test]
@@ -274,18 +285,30 @@ async fn related_summaries_are_bounded_and_ordered_deterministically() {
         .await
         .unwrap()
         .unwrap();
-    assert!(
-        read.related_truncated,
-        "an oversized page reports truncation"
-    );
-    assert_eq!(read.related.len(), limit);
+    let TaskReadResponse::Full {
+        related,
+        related_truncated,
+        ..
+    } = &read
+    else {
+        panic!("the claimed Task reads in full");
+    };
+    assert!(*related_truncated, "an oversized page reports truncation");
+    assert_eq!(related.len(), limit);
     let again = store
         .worker_task_read(worker_id, assigned)
         .await
         .unwrap()
         .unwrap();
-    let ids: Vec<&str> = read.related.iter().map(|t| t.id.as_str()).collect();
-    let again_ids: Vec<&str> = again.related.iter().map(|t| t.id.as_str()).collect();
+    let TaskReadResponse::Full {
+        related: again_related,
+        ..
+    } = &again
+    else {
+        panic!("the claimed Task reads in full");
+    };
+    let ids: Vec<&str> = related.iter().map(|t| t.id.as_str()).collect();
+    let again_ids: Vec<&str> = again_related.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, again_ids);
     // The parent is present among the bounded page.
     assert!(ids.contains(&root.as_str()));
@@ -303,8 +326,16 @@ async fn zero_related_tasks_is_an_empty_untruncated_page() {
         .await
         .unwrap()
         .unwrap();
-    assert!(read.related.is_empty());
-    assert!(!read.related_truncated);
+    let TaskReadResponse::Full {
+        related,
+        related_truncated,
+        ..
+    } = read
+    else {
+        panic!("the claimed Task reads in full");
+    };
+    assert!(related.is_empty());
+    assert!(!related_truncated);
 }
 
 /// Assert that a query plan names a dedicated index, not an incidental primary-key scan.
@@ -315,6 +346,8 @@ fn assert_uses_index(plan: &[String], index: &str) {
 
 #[tokio::test]
 async fn the_production_authorization_queries_use_their_indexes() {
+    // Deliberate performance guard: these are the exact SQL statements the production reads
+    // execute. A plan that loses either index fails here instead of silently scanning.
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, _credential) = enrolled(&store).await;
     let graph = graph(&store, worker_id.clone()).await;
@@ -370,8 +403,10 @@ async fn a_large_claim_history_keeps_the_authorization_boundary_intact() {
         .await
         .unwrap()
         .expect("a direct child is visible");
-    assert!(reachable.task.is_none());
-    assert_eq!(reachable.summary.unwrap().id, neighbor);
+    let TaskReadResponse::Related { summary } = reachable else {
+        panic!("a direct child reads only as a summary");
+    };
+    assert_eq!(summary.id, neighbor);
 
     let unrelated = create(&store, "unrelated", definition("Unrelated", None, &[])).await;
     assert!(store

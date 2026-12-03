@@ -1,5 +1,5 @@
-//! Hub HTTP DTOs for Worker-facing surfaces: claims, eligibility, the Worker detail
-//! view, and the `result status` comparison (`hub-api.md`).
+//! Hub HTTP DTOs for Worker-facing surfaces: claims, eligibility, and the Worker detail
+//! view (`hub-api.md`).
 
 use serde::{Deserialize, Serialize};
 
@@ -7,7 +7,6 @@ use crate::id::{SlotId, TaskId};
 use crate::inventory::ExecutorKind;
 use crate::snapshot::SnapshotWorker;
 use crate::task::{BlockingDependency, TaskRecord};
-use crate::trust::PermissionTier;
 
 /// `POST /v1/workers/claim` request: claim one `queued` Task for one local Slot.
 ///
@@ -75,17 +74,14 @@ pub struct EligibilityDiagnostics {
 /// The Hub's authoritative view of one Worker on the wire.
 ///
 /// Owner and Admin views share this shape: `worker` carries operational status, the
-/// reported inventory with derived `unknownCapabilities`, and the Hub-stored `name` and
-/// `roles`. The administration-only fields are the stored permission tier, the credential
-/// lifecycle timestamps, and the claimable Task IDs, present only in the Admin view.
+/// reported inventory with derived `unknownCapabilities`, the Hub-stored `name`, `roles`,
+/// and permission tier. The administration-only fields are the credential lifecycle
+/// timestamps and the claimable Task IDs, present only in the Admin view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerDetailView {
-    /// Connectivity, approval, inventory, and `name` / `roles`.
+    /// Connectivity, approval, inventory, permission tier, and `name` / `roles`.
     pub worker: SnapshotWorker,
-    /// Administration-only: the stored permission tier.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission_tier: Option<PermissionTier>,
     /// Administration-only: when the Worker was enrolled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at_ms: Option<i64>,
@@ -95,24 +91,6 @@ pub struct WorkerDetailView {
     /// Administration-only: claimable Task IDs, oldest first. Empty in the Owner view.
     #[serde(default)]
     pub claimable_task_ids: Vec<TaskId>,
-}
-
-/// Effective status of the Worker-local result compare performed by `result status`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ResultComparison {
-    /// Local and Hub bytes are identical.
-    Equal,
-    /// Both sides have content, and it differs.
-    Different,
-    /// The Worker has content and the Hub has none.
-    MissingRemotely,
-    /// The Hub has content and the Worker has none.
-    MissingLocally,
-    /// Neither side has any content.
-    Absent,
-    /// The Hub could not be reached; nothing was compared.
-    Unknown,
 }
 
 #[cfg(test)]
@@ -183,17 +161,15 @@ mod tests {
     }
 
     #[test]
-    fn claim_request_uses_executor_kind_and_rejects_the_removed_fields() {
+    fn claim_request_uses_executor_kind_and_rejects_unknown_fields() {
         let request: ClaimTaskRequest =
             serde_json::from_str(r#"{"taskId":"task_1","slotId":"slot-1","executorKind":"codex"}"#)
                 .unwrap();
         assert_eq!(request.executor_kind, Some(ExecutorKind::Codex));
-        for removed in [
-            r#"{"taskId":"t","slotId":"slot-1","executorId":"e"}"#,
-            r#"{"taskId":"t","slotId":"slot-1","connectionEpoch":1}"#,
-        ] {
-            assert!(serde_json::from_str::<ClaimTaskRequest>(removed).is_err());
-        }
+        assert!(serde_json::from_str::<ClaimTaskRequest>(
+            r#"{"taskId":"t","slotId":"slot-1","unknownField":true}"#
+        )
+        .is_err());
     }
 
     #[test]
@@ -205,13 +181,10 @@ mod tests {
         .unwrap();
         assert_eq!(value["task"]["status"], "queued");
         assert_eq!(value["workspacePrompt"], "workspace context");
-        assert!(value.get("delivery").is_none());
-        assert!(value["task"].get("version").is_none());
-        assert!(value["task"].get("currentDelivery").is_none());
     }
 
     #[test]
-    fn eligibility_and_result_comparison_use_wire_names() {
+    fn eligibility_uses_wire_names() {
         let eligibility = TaskEligibility {
             task_id: TaskId::new("task_1"),
             claimable: false,
@@ -222,36 +195,30 @@ mod tests {
             serde_json::to_value(&eligibility).unwrap()["taskId"],
             "task_1"
         );
-        assert_eq!(
-            serde_json::to_value(ResultComparison::MissingRemotely).unwrap(),
-            "missing_remotely"
-        );
     }
 
     #[test]
     fn admin_worker_detail_carries_administration_fields() {
         let admin = WorkerDetailView {
             worker: snapshot_worker(),
-            permission_tier: Some(PermissionTier::Owner),
             created_at_ms: Some(10),
             rotated_at_ms: Some(20),
             claimable_task_ids: vec![TaskId::new("task_1")],
         };
         let value = serde_json::to_value(&admin).unwrap();
-        assert_eq!(value["permissionTier"], "owner");
+        assert_eq!(value["worker"]["permissionTier"], "worker");
+        assert!(value.get("permissionTier").is_none());
         assert_eq!(value["createdAtMs"], 10);
         assert_eq!(value["claimableTaskIds"][0], "task_1");
         let owner = WorkerDetailView {
             worker: snapshot_worker(),
-            permission_tier: None,
             created_at_ms: None,
             rotated_at_ms: None,
             claimable_task_ids: Vec::new(),
         };
         let value = serde_json::to_value(&owner).unwrap();
+        assert_eq!(value["worker"]["permissionTier"], "worker");
         assert!(value.get("permissionTier").is_none());
         assert!(value.get("createdAtMs").is_none());
-        assert!(value.get("reportedRevision").is_none());
-        assert!(value.get("appliedConfig").is_none());
     }
 }

@@ -1,0 +1,18 @@
+//! One Worker integration-test binary. The modules group scenarios by topic, so each file
+//! reads on its own while sharing the stub Hub and home fixtures in `support`.
+
+mod credential_import;
+mod shutdown_drain;
+mod support;
+mod worker_activity_budget;
+mod worker_adapter_lifecycle;
+mod worker_config_reload;
+mod worker_daemon;
+mod worker_drain;
+mod worker_progress;
+mod worker_recovery;
+mod worker_result_intent;
+mod worker_retention;
+mod worker_session;
+mod worker_workspace_prompt;
+mod wss_tls;

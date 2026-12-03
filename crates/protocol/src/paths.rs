@@ -27,14 +27,16 @@ pub enum PathError {
     RelativePath,
     #[error("path must not contain parent-directory (`..`) components")]
     ParentTraversal,
+    #[error("managed path {path:?} is not a single safe path segment")]
+    InvalidSegment { path: PathBuf },
     #[error("path must not be inside a Git repository")]
     InsideGitRepo,
-    #[error("managed path must not be a symlink")]
-    Symlink,
-    #[error("managed path must be a directory")]
-    NotDirectory,
-    #[error("managed path must be a regular file")]
-    NotRegularFile,
+    #[error("managed path {path:?} must not be a symlink")]
+    Symlink { path: PathBuf },
+    #[error("managed path {path:?} must be a directory")]
+    NotDirectory { path: PathBuf },
+    #[error("managed path {path:?} must be a regular file")]
+    NotRegularFile { path: PathBuf },
     #[error("managed path {path:?} is accessible by group or others (mode {mode:o})")]
     PermissiveMode { path: PathBuf, mode: u32 },
     #[error("managed path {path:?} is not owned by the current effective user")]
@@ -74,16 +76,21 @@ impl MyrletHome {
         }
 
         // Symlink/non-directory checks come first: a bad root must never be
-        // masked by (or reported as) the Git-repository check. Mode is enforced
-        // on the managed children (`ensure_private_dir`), not on the operator root.
+        // masked by (or reported as) the Git-repository check. Mode and ownership are
+        // enforced on managed children, never on the operator-supplied root, which may be
+        // shared or sticky and is never chmod-ed.
         match fs::symlink_metadata(&root) {
-            Ok(metadata) if metadata.file_type().is_symlink() => return Err(PathError::Symlink),
-            Ok(metadata) if !metadata.is_dir() => return Err(PathError::NotDirectory),
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(PathError::Symlink { path: root })
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(PathError::NotDirectory { path: root })
+            }
             Ok(_) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(source) => return Err(io_error(&root, source)),
         }
-        if is_inside_git_repo(&root) {
+        if is_inside_git_repo(&root)? {
             return Err(PathError::InsideGitRepo);
         }
         Ok(Self { root })
@@ -119,10 +126,11 @@ impl MyrletHome {
 
     /// `worker/tasks/<task_id>/` (`0700`); the Task ID must be one safe path segment.
     pub fn worker_task_dir(&self, task_id: &TaskId) -> Result<PathBuf, PathError> {
+        let path = self.worker_tasks_dir().join(task_id.as_str());
         if !task_id.is_valid_segment() {
-            return Err(PathError::ParentTraversal);
+            return Err(PathError::InvalidSegment { path });
         }
-        Ok(self.worker_tasks_dir().join(task_id.as_str()))
+        Ok(path)
     }
 }
 
@@ -163,7 +171,9 @@ pub fn verify_private_file(path: &Path) -> Result<(), PathError> {
 /// vets the destination (symlink/mode) first, then a synced `0600` sibling is renamed in
 /// and the parent directory entry is synced, so the write survives a crash or power loss.
 pub fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PathError> {
-    let parent = path.parent().ok_or(PathError::NotDirectory)?;
+    let parent = path.parent().ok_or_else(|| PathError::NotDirectory {
+        path: path.to_path_buf(),
+    })?;
     ensure_private_dir(parent)?;
     verify_private_file(path)?; // existing destinations must already be symlink-free & private
 
@@ -184,7 +194,9 @@ pub fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PathEr
 
 /// Read credentials only from a private parent and a verified file descriptor.
 pub fn open_private_read(path: &Path) -> Result<fs::File, PathError> {
-    let parent = path.parent().ok_or(PathError::NotDirectory)?;
+    let parent = path.parent().ok_or_else(|| PathError::NotDirectory {
+        path: path.to_path_buf(),
+    })?;
     verify_private_dir(parent)?;
     verify_private_file(path)?;
     let mut options = fs::OpenOptions::new();
@@ -205,7 +217,9 @@ pub fn open_private_read(path: &Path) -> Result<fs::File, PathError> {
 pub fn verify_private_file_handle(path: &Path, file: &fs::File) -> Result<(), PathError> {
     let metadata = file.metadata().map_err(|source| io_error(path, source))?;
     if !metadata.is_file() {
-        return Err(PathError::NotRegularFile);
+        return Err(PathError::NotRegularFile {
+            path: path.to_path_buf(),
+        });
     }
     #[cfg(unix)]
     {
@@ -246,33 +260,32 @@ fn is_missing(path: &Path) -> bool {
 fn verify_entry(path: &Path, want_dir: bool) -> Result<(), PathError> {
     let metadata = fs::symlink_metadata(path).map_err(|source| io_error(path, source))?;
     if metadata.file_type().is_symlink() {
-        return Err(PathError::Symlink);
+        return Err(PathError::Symlink {
+            path: path.to_path_buf(),
+        });
     }
     if metadata.is_dir() != want_dir || (!want_dir && !metadata.is_file()) {
         return Err(if want_dir {
-            PathError::NotDirectory
+            PathError::NotDirectory {
+                path: path.to_path_buf(),
+            }
         } else {
-            PathError::NotRegularFile
+            PathError::NotRegularFile {
+                path: path.to_path_buf(),
+            }
         });
     }
     verify_owner_only(path, &metadata)
 }
 
 fn verify_owner_only(path: &Path, metadata: &Metadata) -> Result<(), PathError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = metadata.permissions().mode() & 0o777;
-        if mode & 0o077 != 0 {
-            return Err(PathError::PermissiveMode {
-                path: path.to_path_buf(),
-                mode,
-            });
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (path, metadata); // no POSIX mode bits; ACLs are platform-specific
+    use std::os::unix::fs::PermissionsExt;
+    let mode = metadata.permissions().mode() & 0o777;
+    if mode & 0o077 != 0 {
+        return Err(PathError::PermissiveMode {
+            path: path.to_path_buf(),
+            mode,
+        });
     }
     Ok(())
 }
@@ -280,13 +293,8 @@ fn verify_owner_only(path: &Path, metadata: &Metadata) -> Result<(), PathError> 
 /// Create a `0700` dir (never recursive: parents are verified separately) and sync the
 /// parent directory entry so the new directory survives a crash or power loss.
 fn create_private_dir(path: &Path) -> Result<(), PathError> {
-    #[cfg(unix)]
-    let created = {
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new().mode(0o700).create(path)
-    };
-    #[cfg(not(unix))]
-    let created = fs::DirBuilder::new().create(path);
+    use std::os::unix::fs::DirBuilderExt;
+    let created = fs::DirBuilder::new().mode(0o700).create(path);
     created.map_err(|source| io_error(path, source))?;
     // A filesystem root has no parent and can never be created, so this only runs for a
     // real child; an empty parent (bare relative name) resolves to the current directory.
@@ -304,28 +312,24 @@ fn create_private_dir(path: &Path) -> Result<(), PathError> {
 /// `MYRLET_HOME` to be on a local filesystem). An unsupported filesystem therefore fails
 /// closed instead of silently reporting a durable write.
 fn sync_dir_entries(dir: &Path) -> Result<(), PathError> {
-    #[cfg(unix)]
-    {
-        let dir = if dir.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            dir
-        };
-        let handle = fs::File::open(dir).map_err(|source| io_error(dir, source))?;
-        handle.sync_all().map_err(|source| io_error(dir, source))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir; // no portable directory fsync; see the Unix-only V1 contract
-        Ok(())
-    }
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let handle = fs::File::open(dir).map_err(|source| io_error(dir, source))?;
+    handle.sync_all().map_err(|source| io_error(dir, source))
 }
 
 /// Create a unique hidden sibling temp file with `0600`: `create_new` never adopts a
 /// pre-existing file's wider mode, and the sibling keeps the `rename` atomic.
 fn create_temp_sibling(path: &Path) -> Result<(PathBuf, fs::File), PathError> {
-    let parent = path.parent().ok_or(PathError::NotDirectory)?;
-    let name = path.file_name().ok_or(PathError::NotRegularFile)?;
+    let parent = path.parent().ok_or_else(|| PathError::NotDirectory {
+        path: path.to_path_buf(),
+    })?;
+    let name = path.file_name().ok_or_else(|| PathError::NotRegularFile {
+        path: path.to_path_buf(),
+    })?;
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     for attempt in 0..5 {
@@ -350,10 +354,19 @@ fn create_temp_sibling(path: &Path) -> Result<(PathBuf, fs::File), PathError> {
     ))
 }
 
-/// Walk ancestors for `.git` via `symlink_metadata`: dangling links still mark a checkout.
-fn is_inside_git_repo(path: &Path) -> bool {
-    path.ancestors()
-        .any(|dir| fs::symlink_metadata(dir.join(".git")).is_ok())
+/// Walk ancestors for `.git` via `symlink_metadata`: dangling links still mark a checkout,
+/// while only a genuinely absent entry means "not a checkout". Any other error, including
+/// `EACCES`, fails closed instead of silently allowing the root.
+fn is_inside_git_repo(path: &Path) -> Result<bool, PathError> {
+    for dir in path.ancestors() {
+        let marker = dir.join(".git");
+        match fs::symlink_metadata(&marker) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(source) => return Err(io_error(&marker, source)),
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -396,5 +409,29 @@ mod tests {
             vec![std::ffi::OsString::from("task.json")],
             "no temp sibling remains after the synced rename"
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn git_check_fails_closed_on_permission_errors() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // Root can traverse a `000` directory, so the probe cannot produce `EACCES` there.
+        // SAFETY: `geteuid` takes no arguments and only reads the current process credential.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocked = dir.path().join("blocked");
+        fs::create_dir(&blocked).expect("blocked dir");
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).expect("chmod");
+        let probe = blocked.join("child");
+        let result = is_inside_git_repo(&probe);
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).expect("restore");
+        assert!(matches!(
+            result,
+            Err(PathError::Io { source, .. })
+                if source.kind() == ErrorKind::PermissionDenied
+        ));
     }
 }

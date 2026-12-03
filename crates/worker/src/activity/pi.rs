@@ -52,8 +52,8 @@ impl PiParser {
             facts.model = Some(model.to_owned());
         }
         if let Some(usage) = event.get("usage").and_then(Value::as_object) {
-            self.usage.absorb(usage);
-            facts.usage = self.usage.clone();
+            absorb_usage(&mut self.usage, usage);
+            facts.usage = self.usage;
         }
         let Some(blocks) = event.get("content").and_then(Value::as_array) else {
             return;
@@ -108,21 +108,18 @@ impl PiParser {
     }
 }
 
-/// Running total of assistant usage across `message_end` events.
-impl Usage {
-    /// Add one assistant message's usage into `self`. Values Pi does not emit stay `None`;
-    /// a key absent from every message stays `None`.
-    fn absorb(&mut self, usage: &Map<String, Value>) {
-        let add = |current: &mut Option<u64>, key: &str| {
-            if let Some(value) = u64_field(usage, key) {
-                *current = Some(current.unwrap_or(0) + value);
-            }
-        };
-        add(&mut self.input_tokens, "input");
-        add(&mut self.output_tokens, "output");
-        add(&mut self.cache_read_tokens, "cacheRead");
-        add(&mut self.cache_write_tokens, "cacheWrite");
-    }
+/// Add one assistant message's usage into `current`. Values Pi does not emit stay `None`;
+/// a key absent from every message stays `None`.
+fn absorb_usage(current: &mut Usage, usage: &Map<String, Value>) {
+    let add = |value: &mut Option<u64>, key: &str| {
+        if let Some(amount) = u64_field(usage, key) {
+            *value = Some(value.unwrap_or(0) + amount);
+        }
+    };
+    add(&mut current.input_tokens, "input");
+    add(&mut current.output_tokens, "output");
+    add(&mut current.cache_read_tokens, "cacheRead");
+    add(&mut current.cache_write_tokens, "cacheWrite");
 }
 
 /// Reduce a file-modifying tool input to its path(s) and a change kind, discarding content.

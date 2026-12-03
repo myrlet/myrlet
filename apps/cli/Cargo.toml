@@ -21,6 +21,7 @@ uuid.workspace = true
 axum.workspace = true
 futures.workspace = true
 myrlet-worker.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
