@@ -49,11 +49,11 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | Table | Holds |
 | --- | --- |
 | `workspaces` | Logical Workspace catalog (`id`, `name`, optional `prompt`, `created_at_ms`, `updated_at_ms`). The `general` row always exists. Owned by [Workspaces](workspaces.md). |
-| `tasks` | Task definition and relationship fields, the referenced `workspace_id`, status, owner, claim fields (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, `claimed_workspace_prompt`, `cancelState`, `cancelReason`), Result (`resultMarkdown`, `resultSha256`, `resultRecordedAtMs`), activity summary and run record (`harness_summary`, `executor_kind`, `model`, `session_id`, `started_at_ms`, `ended_at_ms`, the five token-usage columns), and timestamps. `claimed_workspace_prompt` is a private claim artifact captured by the first claim and never read by Task/Snapshot projections. No `version`. |
+| `tasks` | Task definition and relationship fields, the referenced `workspace_id`, status, owner, claim fields (`claimed_worker_id`, `slot_id`, `executor_kind`, `claimed_at_ms`, `claimed_workspace_prompt`, `cancel_state`, `cancel_reason`), Result (`result_markdown`, `result_sha256`, `result_observed_at_ms`, `result_recorded_at_ms`), activity summary and run record (`harness_summary`, `run_executor_kind`, `run_model`, `run_session_id`, `run_started_at_ms`, `run_ended_at_ms`, the five token-usage columns), and timestamps. `claimed_workspace_prompt` is a private claim artifact captured by the first claim and never read by Task/Snapshot projections. No `version`. |
 | `task_deps` | Sibling dependency edges. |
 | `task_progress` | One latest Progress row per Task (Task ID, normalized steps and nullable Harness estimate from the same report, Worker observation stamp, latest and first Hub receipt times). |
 | `task_activity` | One Activity row per `(task_id, seq)` (`task_id`, `seq`, `kind`, `name`, `input`, `output`, `is_error`, `status`, `text`), upserted on `seq`. |
-| `workers` | Server-controlled `permissionTier` (`worker` or `owner`), Admin-set display `name` and `roles`, approval, revoked state, `inventory_json` (latest `worker.hello` inventory), token hash, and last-seen. |
+| `workers` | Server-controlled `permissionTier` (`worker` or `owner`), Admin-set display `name` and `roles`, approval, revoked state, `inventory_json` (latest `worker.hello` inventory), token hash, last-seen, `created_at_ms`, and `rotated_at_ms`. |
 | `capabilities` | Hub-maintained capability list (`name`, `description`, `created_at_ms`). |
 | `hub_settings` | Singleton row with `require_worker_approval` and `hub_id`. |
 | `enrollment_codes` | Short-lived one-time pairing codes. |

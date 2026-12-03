@@ -78,7 +78,7 @@ Ownership is a coordination boundary between Workers; per-Agent identity stays o
 - Any owner-tier Worker may create a Root Task. **Takeover**: any owner-tier Worker may become owner of a Task via `POST /v1/tasks/{id}/owner`. Takeover is unconditional by design: ownership is a coordination boundary that prevents accidental cross-Worker writes, not an isolation boundary against another owner-tier Worker. Each takeover appends `task.owner_changed { taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }` to the Hub event log. Accepted limitation: events live only within the fixed retention window and the Task keeps only its current owner, so this is not a permanent audit trail.
 - **Stored vs effective owner**: `ownerWorkerId` is the stored owner and may point at a revoked or demoted Worker. Authority comes only from an effective owner: the stored owner while it is unrevoked and owner-tier. A revoked or demoted owner keeps the record but loses its write authority; another owner-tier Worker takes over, or the Admin acts.
 - **Denial**: an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields; `requiredTier` / `currentTier` remain for tier denials only.
-- The Admin may perform every Task coordination action.
+- The Admin may perform every Task coordination action. Admin takeover clears `ownerWorkerId` and records `byAdmin: true` in the ownership-change event; Admin is not a synthetic Worker owner.
 
 ## Task Read Visibility
 
@@ -96,7 +96,7 @@ Owner and Admin may read all Task records and their full supported coordination/
 
 ## Worker and Agent Observability
 
-Owner and Admin may read Worker status and scheduling-relevant inventory. Owner may also read internal Agent runtime state that the Worker reports for coordination. Such state is telemetry owned by the Worker, not a separate Agent identity, and grants no control over the Agent process.
+Owner and Admin may read Worker status, scheduling-relevant inventory, and the server-assigned `permissionTier`; this tier is observational information, not a credential. Owner may also read internal Agent runtime state that the Worker reports for coordination. Such state is telemetry owned by the Worker, not a separate Agent identity, and grants no control over the Agent process.
 
 Myrlet can expose only runtime information actually reported by the Worker. The current V1 Worker protocol does not define a separate Agent-state frame or introspection of Harness-private subagents/Sessions; richer Agent telemetry requires its own approved protocol contract. Worker-tier principals do not receive global Worker or Agent observability.
 
