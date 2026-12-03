@@ -125,6 +125,7 @@ impl WorkerRuntime {
         let store = TaskStore::open(home.worker_tasks_dir())?;
         let inventory = config.inventory();
         let adapters = config.build_adapters().into_iter().collect();
+        tls::warn_plaintext_hub(&config.hub);
         let ca_file = config.hub_ca_file.clone();
         let reporter = HubReporter::new(
             config.hub.clone(),
@@ -310,6 +311,11 @@ impl RuntimeCore {
             match self.session(shutdown).await {
                 Ok(session::Outcome::Shutdown) => return Ok(()),
                 Ok(session::Outcome::Lost) => backoff = INITIAL_BACKOFF,
+                Err(
+                    error @ (RuntimeError::HubMismatch { .. } | RuntimeError::WorkerMismatch { .. }),
+                ) => {
+                    return Err(error);
+                }
                 Err(error) => tracing::warn!(%error, "worker session ended with an error"),
             }
             self.session.clear_connection();
