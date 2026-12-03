@@ -59,15 +59,26 @@ pub(crate) fn serve_one_local_request(
     (handle, request_path)
 }
 
+/// Create a short private temp directory under `/tmp`.
+///
+/// A Unix socket path must stay under `SUN_LEN` (~104 bytes), so Worker homes are
+/// deliberately short. `tempfile` creates directories with the default mode, so ask
+/// for `0700` explicitly: the protocol rejects a permissive home rather than chmodding it.
+pub(crate) fn private_tempdir() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+
+    tempfile::Builder::new()
+        .prefix("mrl-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .expect("short private temp home under /tmp")
+}
+
 /// Write a minimal paired Worker home under a short private temp path.
 ///
-/// A Unix socket path must stay under `SUN_LEN` (~104 bytes), so this home is
-/// deliberately short. The returned `TempDir` removes the home when the test ends.
+/// The returned `TempDir` removes the home when the test ends.
 pub(crate) fn short_worker_home(credential: &str) -> tempfile::TempDir {
-    let home = tempfile::Builder::new()
-        .prefix("mrl-")
-        .tempdir_in("/tmp")
-        .expect("short temp home under /tmp");
+    let home = private_tempdir();
     let worker_dir = home.path().join("worker");
     myrlet_protocol::ensure_private_dir(home.path()).unwrap();
     myrlet_protocol::ensure_private_dir(&worker_dir).unwrap();
