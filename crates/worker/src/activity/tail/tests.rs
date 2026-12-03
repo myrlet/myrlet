@@ -238,7 +238,10 @@ fn oversized_partial_line_keeps_its_checkpoint_until_the_newline_arrives() {
     for _ in 0..2 {
         let batch = tailer.poll(&events);
         assert!(batch.items.is_empty());
-        assert_eq!(batch.offset, 0, "partial oversized lines are not checkpointed");
+        assert_eq!(
+            batch.offset, 0,
+            "partial oversized lines are not checkpointed"
+        );
     }
 
     let mut file = std::fs::OpenOptions::new()

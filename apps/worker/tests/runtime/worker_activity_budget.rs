@@ -479,7 +479,11 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
     );
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
     let reports = collect_until_finish(&mut hub).await;
-    let items: Vec<_> = reports.iter().filter_map(activity_items).flatten().collect();
+    let items: Vec<_> = reports
+        .iter()
+        .filter_map(activity_items)
+        .flatten()
+        .collect();
     assert_eq!(
         items.iter().map(|item| item.seq).collect::<Vec<_>>(),
         vec![0, 1, 2]
