@@ -310,7 +310,20 @@ fn progress_watch_refuses_symlinks_and_wide_modes() {
         "a group/world-readable file is refused, not cleared"
     );
 
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let replacement = dir.join("replacement.json");
+    myrlet_protocol::write_private_file_atomic(&replacement, br#"{"progress":[]}"#).unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    assert!(matches!(
+        read_local_progress(&path),
+        LocalProgress::Report(_)
+    ));
+    std::fs::write(&replacement, br#"{"progress":[]}"#).unwrap();
+    std::fs::set_permissions(&replacement, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    assert!(matches!(
+        read_local_progress(&path),
+        LocalProgress::Invalid(_)
+    ));
     let target = temp.path().join("elsewhere.json");
     std::fs::write(&target, br#"{"progress":[]}"#).unwrap();
     std::fs::remove_file(&path).unwrap();
