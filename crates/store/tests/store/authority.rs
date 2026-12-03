@@ -5,21 +5,21 @@ use crate::support::*;
 #[tokio::test]
 async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
+    let (_, token) = enrolled(&store).await;
     promote(&store, worker()).await;
-    let _ = enrolled_other(&store).await;
+    let (_, other_token) = enrolled_other(&store).await;
     promote(&store, other()).await;
     let task = submit(&store, "take-scope", definition("take-scope")).await;
 
     // Worker A takes ownership under a key; replaying it returns the same result.
     let (taken, _, replay) = store
-        .take_ownership("take-key".into(), task.id.clone(), Some(worker()), T0)
+        .take_ownership("take-key".into(), task.id.clone(), Some(CoordinationCredential::new(worker(), &token)), T0)
         .await
         .unwrap();
     assert!(!replay);
     assert_eq!(taken.owner_worker_id, Some(worker()));
     let (replayed, _, replay) = store
-        .take_ownership("take-key".into(), task.id.clone(), Some(worker()), T0)
+        .take_ownership("take-key".into(), task.id.clone(), Some(CoordinationCredential::new(worker(), &token)), T0)
         .await
         .unwrap();
     assert!(replay);
@@ -28,7 +28,7 @@ async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
     // Worker B reusing the same key actually performs its own (unconditional) takeover
     // instead of being handed Worker A's cached response.
     let (b_takeover, events, replay) = store
-        .take_ownership("take-key".into(), task.id.clone(), Some(other()), T0 + 1)
+        .take_ownership("take-key".into(), task.id.clone(), Some(CoordinationCredential::new(other(), &other_token)), T0 + 1)
         .await
         .unwrap();
     assert!(!replay, "a different caller performs its own takeover");
@@ -115,7 +115,7 @@ async fn a_worker_reads_only_a_result_for_a_task_it_claimed() {
 #[tokio::test]
 async fn a_worker_submission_is_owned_and_an_admin_submission_is_not() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
+    let (_, token) = enrolled(&store).await;
     store
         .update_worker_attributes(
             worker(),
@@ -127,7 +127,7 @@ async fn a_worker_submission_is_owned_and_an_admin_submission_is_not() {
         )
         .await
         .unwrap();
-    let owned = submit_as(&store, "owned", definition("owned"), Some(worker())).await;
+    let owned = submit_as(&store, "owned", definition("owned"), Some(CoordinationCredential::new(worker(), &token))).await;
     assert_eq!(owned.owner_worker_id, Some(worker()));
     let admin_task = submit(&store, "admin", definition("admin")).await;
     assert!(admin_task.owner_worker_id.is_none());
@@ -136,7 +136,7 @@ async fn a_worker_submission_is_owned_and_an_admin_submission_is_not() {
 #[tokio::test]
 async fn ownership_authority_inherits_down_the_tree() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
+    let (_, token) = enrolled(&store).await;
     store
         .update_worker_attributes(
             worker(),
@@ -148,9 +148,9 @@ async fn ownership_authority_inherits_down_the_tree() {
         )
         .await
         .unwrap();
-    let root = submit_as(&store, "root", definition("root"), Some(worker())).await;
+    let root = submit_as(&store, "root", definition("root"), Some(CoordinationCredential::new(worker(), &token))).await;
     // A child created by the owner under its own root inherits authority.
-    let child_record = submit_as(&store, "child", child("child", &root.id), Some(worker())).await;
+    let child_record = submit_as(&store, "child", child("child", &root.id), Some(CoordinationCredential::new(worker(), &token))).await;
 
     // The owner may edit and cancel the child it owns through its ancestor.
     store
@@ -158,7 +158,7 @@ async fn ownership_authority_inherits_down_the_tree() {
             "edit".into(),
             child_record.id.clone(),
             update_request(Vec::new()),
-            Some(worker()),
+            Some(CoordinationCredential::new(worker(), &token)),
             T0,
         )
         .await
@@ -168,7 +168,7 @@ async fn ownership_authority_inherits_down_the_tree() {
             "cancel".into(),
             child_record.id.clone(),
             cancel_request(),
-            Some(worker()),
+            Some(CoordinationCredential::new(worker(), &token)),
             T0,
         )
         .await
@@ -178,7 +178,7 @@ async fn ownership_authority_inherits_down_the_tree() {
 #[tokio::test]
 async fn a_worker_without_authority_is_denied_with_not_task_owner() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
+    let (_, token) = enrolled(&store).await;
     store
         .update_worker_attributes(
             worker(),
@@ -198,7 +198,7 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
                 "u".into(),
                 task.id.clone(),
                 update_request(Vec::new()),
-                Some(worker()),
+                Some(CoordinationCredential::new(worker(), &token)),
                 T0,
             )
             .await
@@ -208,7 +208,7 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
                 "c".into(),
                 task.id.clone(),
                 cancel_request(),
-                Some(worker()),
+                Some(CoordinationCredential::new(worker(), &token)),
                 T0,
             )
             .await
@@ -218,13 +218,13 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
                 "f".into(),
                 task.id.clone(),
                 finish_request(),
-                Some(worker()),
+                Some(CoordinationCredential::new(worker(), &token)),
                 T0,
             )
             .await
             .map(|_| ()),
         store
-            .create_task("child".into(), child("child", &task.id), Some(worker()), T0)
+            .create_task("child".into(), child("child", &task.id), Some(CoordinationCredential::new(worker(), &token)), T0)
             .await
             .map(|_| ()),
     ] {
@@ -240,13 +240,13 @@ async fn a_worker_without_authority_is_denied_with_not_task_owner() {
 #[tokio::test]
 async fn takeover_is_unconditional_and_emits_owner_changed() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
+    let (_, token) = enrolled(&store).await;
     promote(&store, worker()).await;
-    let _ = enrolled_other(&store).await;
+    let (_, other_token) = enrolled_other(&store).await;
     promote(&store, other()).await;
     let task = submit(&store, "take", definition("take")).await;
     let (record, event, _) = store
-        .take_ownership("takeover".into(), task.id.clone(), Some(other()), T0)
+        .take_ownership("takeover".into(), task.id.clone(), Some(CoordinationCredential::new(other(), &other_token)), T0)
         .await
         .unwrap();
     assert_eq!(record.owner_worker_id, Some(other()));
@@ -260,7 +260,7 @@ async fn takeover_is_unconditional_and_emits_owner_changed() {
 
     // A second takeover records the previous owner.
     let (_record, event, _) = store
-        .take_ownership("takeover-2".into(), task.id.clone(), Some(worker()), T0 + 1)
+        .take_ownership("takeover-2".into(), task.id.clone(), Some(CoordinationCredential::new(worker(), &token)), T0 + 1)
         .await
         .unwrap();
     let payload: TaskOwnerChangedPayload =

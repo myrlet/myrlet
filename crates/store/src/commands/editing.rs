@@ -4,10 +4,11 @@ use rusqlite::{params, Connection, Transaction};
 
 use myrlet_protocol::{
     PendingTaskUpdate, SubmitTaskResponse, TaskDefinition, TaskId, TaskRecord, TaskStatus,
-    WorkerId, MAX_TREE_DEPTH,
+    MAX_TREE_DEPTH,
 };
 
 use super::{created_event, queue_event};
+use crate::access::{authenticated_coordinator, CoordinationCredential};
 use crate::capability::validate_required_capabilities as validate_capabilities;
 use crate::error::StoreError;
 use crate::events::insert_event;
@@ -30,12 +31,13 @@ pub fn create_task(
     conn: &mut Connection,
     idempotency_key: &str,
     def: &TaskDefinition,
-    owner_worker_id: Option<&WorkerId>,
+    credential: Option<&CoordinationCredential>,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
     validate_definition(def)?;
     let digest = digest_request(def)?;
     let tx = conn.transaction()?;
+    let owner_worker_id = authenticated_coordinator(&tx, credential)?;
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
@@ -117,7 +119,7 @@ pub fn update_task(
     idempotency_key: &str,
     task_id: &TaskId,
     request: &PendingTaskUpdate,
-    caller: Option<&WorkerId>,
+    credential: Option<&CoordinationCredential>,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
     let digest = digest_request(&serde_json::json!({
@@ -125,6 +127,7 @@ pub fn update_task(
         "request": request,
     }))?;
     let tx = conn.transaction()?;
+    let caller = authenticated_coordinator(&tx, credential)?;
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_UPDATE, caller, idempotency_key),

@@ -111,13 +111,23 @@ pub fn build_router(state: HubState) -> Router {
 ///
 /// Task coordination is available to the Admin principal and to an `owner`-tier Worker
 /// credential; a `worker`-tier credential receives `403`. The returned identity is the
-/// coordination caller (`None` for Admin), which the store uses for Task authority.
+/// coordination credential (`None` for Admin), rechecked at the Store write boundary.
 pub(crate) async fn authorize_command(
     state: &HubState,
     headers: &HeaderMap,
-) -> Result<(String, Option<WorkerId>), ApiError> {
+) -> Result<(String, Option<myrlet_store::access::CoordinationCredential>), ApiError> {
     let caller = crate::auth::require_global_reader(state, headers).await?;
-    Ok((idempotency_key(headers)?, caller.worker_id().cloned()))
+    let credential = caller
+        .worker_id()
+        .map(|worker_id| {
+            let bearer = crate::auth::extract_bearer(headers).ok_or_else(ApiError::unauthorized)?;
+            Ok::<_, ApiError>(myrlet_store::access::CoordinationCredential::new(
+                worker_id.clone(),
+                bearer,
+            ))
+        })
+        .transpose()?;
+    Ok((idempotency_key(headers)?, credential))
 }
 
 fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {

@@ -123,7 +123,7 @@ async fn independent_tasks_may_share_a_slot_without_weakening_the_single_claim()
 async fn multi_thread_store_calls_serialize_overlapping_claims_and_progress() {
     let store = Arc::new(HubStore::open_in_memory().unwrap());
     let _ = enrolled(&store).await;
-    let second = enrolled_other(&store).await;
+    let (second, _) = enrolled_other(&store).await;
     store
         .record_inventory(second.clone(), inventory(&["shell"], 1), T0)
         .await

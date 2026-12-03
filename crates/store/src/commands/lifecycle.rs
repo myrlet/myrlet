@@ -4,10 +4,10 @@ use rusqlite::{params, Connection, Transaction};
 
 use myrlet_protocol::{
     CancelTaskRequest, FinishTaskRequest, HubEventEnvelope, TaskId, TaskRecord, TaskStatus,
-    WorkerId,
 };
 
 use super::queue_event;
+use crate::access::{authenticated_coordinator, CoordinationCredential};
 use crate::error::StoreError;
 use crate::events::insert_event;
 use crate::idempotency::{check_idempotency, digest_request, record_idempotency, IdempotencyScope};
@@ -30,7 +30,7 @@ pub fn cancel_task(
     idempotency_key: &str,
     task_id: &TaskId,
     request: &CancelTaskRequest,
-    caller: Option<&WorkerId>,
+    credential: Option<&CoordinationCredential>,
     now_ms: i64,
 ) -> Result<CancellationOutcome, StoreError> {
     let digest = digest_request(&serde_json::json!({
@@ -38,6 +38,7 @@ pub fn cancel_task(
         "request": request,
     }))?;
     let tx = conn.transaction()?;
+    let caller = authenticated_coordinator(&tx, credential)?;
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_CANCEL, caller, idempotency_key),
@@ -87,7 +88,7 @@ pub fn finish_coordination_task(
     idempotency_key: &str,
     task_id: &TaskId,
     request: &FinishTaskRequest,
-    caller: Option<&WorkerId>,
+    credential: Option<&CoordinationCredential>,
     now_ms: i64,
 ) -> Result<TaskMutation, StoreError> {
     let digest = digest_request(&serde_json::json!({
@@ -95,6 +96,7 @@ pub fn finish_coordination_task(
         "request": request,
     }))?;
     let tx = conn.transaction()?;
+    let caller = authenticated_coordinator(&tx, credential)?;
     if let Some(hit) = check_idempotency(
         &tx,
         IdempotencyScope::new(OP_FINISH, caller, idempotency_key),

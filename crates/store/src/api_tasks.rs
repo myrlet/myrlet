@@ -12,6 +12,7 @@ use myrlet_protocol::{
     TaskRecord, TaskTreeDirection, TaskTreeResponse, WorkerId,
 };
 
+use crate::access::CoordinationCredential;
 use crate::{
     activity, bundle, capability, claim, commands, events, reads, scoped, BundleOutcome,
     CancellationOutcome, HubStore, StoreError, TaskMutation,
@@ -72,7 +73,7 @@ impl HubStore {
         &self,
         idempotency_key: String,
         task: TaskDefinition,
-        owner: Option<WorkerId>,
+        owner: Option<CoordinationCredential>,
         now_ms: i64,
     ) -> Result<TaskMutation, StoreError> {
         self.db
@@ -87,7 +88,7 @@ impl HubStore {
         idempotency_key: String,
         task_id: TaskId,
         request: PendingTaskUpdate,
-        caller: Option<WorkerId>,
+        caller: Option<CoordinationCredential>,
         now_ms: i64,
     ) -> Result<TaskMutation, StoreError> {
         self.db
@@ -108,7 +109,7 @@ impl HubStore {
         &self,
         idempotency_key: String,
         request: TaskBundleImportRequest,
-        owner: Option<WorkerId>,
+        owner: Option<CoordinationCredential>,
         now_ms: i64,
     ) -> Result<BundleOutcome, StoreError> {
         self.db
@@ -262,7 +263,7 @@ impl HubStore {
         idempotency_key: String,
         task_id: TaskId,
         request: CancelTaskRequest,
-        caller: Option<WorkerId>,
+        caller: Option<CoordinationCredential>,
         now_ms: i64,
     ) -> Result<CancellationOutcome, StoreError> {
         self.db
@@ -284,7 +285,7 @@ impl HubStore {
         idempotency_key: String,
         task_id: TaskId,
         request: FinishTaskRequest,
-        caller: Option<WorkerId>,
+        caller: Option<CoordinationCredential>,
         now_ms: i64,
     ) -> Result<TaskMutation, StoreError> {
         self.db
@@ -305,7 +306,7 @@ impl HubStore {
         &self,
         idempotency_key: String,
         task_id: TaskId,
-        caller: Option<WorkerId>,
+        caller: Option<CoordinationCredential>,
         now_ms: i64,
     ) -> Result<TaskMutation, StoreError> {
         self.db

@@ -70,34 +70,35 @@ fn cancellation(task_id: &TaskId) -> TaskCancelledPayload {
 }
 
 /// Pair a Worker and promote it to `owner`, the tier Task coordination requires.
-async fn owner_worker(store: &HubStore) -> myrlet_protocol::WorkerId {
+async fn owner_worker(store: &HubStore) -> (myrlet_protocol::WorkerId, String) {
     set_policy(store, false).await;
-    let (worker_id, _credential) = pair(store).await;
+    let (worker_id, credential) = pair(store).await;
     store
         .update_worker_attributes(worker_id.clone(), tier(PermissionTier::Owner), T0)
         .await
         .unwrap();
-    worker_id
+    (worker_id, credential)
 }
 
 #[tokio::test]
 async fn a_revoked_owner_can_no_longer_create_tasks() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
-    let worker_id = owner_worker(&store).await;
+    let (worker_id, credential) = owner_worker(&store).await;
+    let caller = myrlet_store::access::CoordinationCredential::new(worker_id.clone(), &credential);
 
     // Baseline: an owner-tier Worker creates root and child Tasks before revocation.
     let (root, _, _) = store
         .create_task(
             "root".into(),
             definition("shell"),
-            Some(worker_id.clone()),
+            Some(caller.clone()),
             T0,
         )
         .await
         .unwrap();
     store
-        .create_task("child".into(), child(&root.id), Some(worker_id.clone()), T0)
+        .create_task("child".into(), child(&root.id), Some(caller.clone()), T0)
         .await
         .unwrap();
 
@@ -109,7 +110,7 @@ async fn a_revoked_owner_can_no_longer_create_tasks() {
         .create_task(
             "child-2".into(),
             child(&root.id),
-            Some(worker_id.clone()),
+            Some(caller.clone()),
             T0,
         )
         .await;
@@ -121,7 +122,7 @@ async fn a_revoked_owner_can_no_longer_create_tasks() {
         .create_task(
             "root-2".into(),
             definition("shell"),
-            Some(worker_id.clone()),
+            Some(caller.clone()),
             T0,
         )
         .await;
@@ -135,12 +136,13 @@ async fn a_revoked_owner_can_no_longer_create_tasks() {
 async fn a_demoted_owner_can_no_longer_coordinate_tasks() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
-    let worker_id = owner_worker(&store).await;
+    let (worker_id, credential) = owner_worker(&store).await;
+    let caller = myrlet_store::access::CoordinationCredential::new(worker_id.clone(), &credential);
     let (root, _, _) = store
         .create_task(
             "root".into(),
             definition("shell"),
-            Some(worker_id.clone()),
+            Some(caller.clone()),
             T0,
         )
         .await
@@ -153,7 +155,7 @@ async fn a_demoted_owner_can_no_longer_coordinate_tasks() {
         .unwrap();
 
     let denied = store
-        .create_task("child".into(), child(&root.id), Some(worker_id.clone()), T0)
+        .create_task("child".into(), child(&root.id), Some(caller.clone()), T0)
         .await;
     assert!(
         matches!(denied, Err(StoreError::OwnerTierRequired)),
