@@ -2,15 +2,13 @@
  * The `?` keyboard Shortcuts sheet — read-only.
  *
  * Every entry here exists in `useWorkspaceShortcuts`; there are no Task write
- * entry points to list because this UI never creates or mutates Tasks. It is
- * separate from the ⌘K palette so each overlay owns its own focus lifecycle.
+ * entry points to list because this UI never creates or mutates Tasks.
  */
 
 import { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 
 const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = [
-  { keys: "⌘K", label: "Open or close the Command Palette" },
   { keys: "F", label: "Fit the Board to the current workspace" },
   { keys: "Shift+F", label: "Center the selected Task on the Board" },
   { keys: "I", label: "Show or hide the Inspector" },

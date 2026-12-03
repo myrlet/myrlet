@@ -28,7 +28,7 @@
 
 /* An array index is a position, not a name: it is never quoted. */
 .json-index { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.json-string { color: var(--status-finished-fg); }
+.json-string { color: var(--status-online-fg); }
 .json-number { color: var(--status-dispatched-fg); }
 .json-boolean,
 .json-literal { color: var(--status-queued-fg); }

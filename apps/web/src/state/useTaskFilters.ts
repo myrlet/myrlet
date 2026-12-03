@@ -1,14 +1,13 @@
 /**
  * Workspace filter state for the unified control bar.
  *
- * Owns the perspective (Active / All), the multi-select status set, the inline
- * query, and the List sort. The derived Task list and status counts are pure
- * projections from `model/taskFilters`, so board, list, palette, and status bar
- * all read the same set.
+ * Owns the perspective (All / Active), the multi-select status set, and the
+ * List sort. The derived Task list and status counts are pure projections from
+ * `model/taskFilters`, so board, list, and status bar all read the same set.
  *
- * The perspective is the primary switch: `active` means the three moving
- * states, so a fresh visit never starts drowned in terminal history. Every
- * change is explicit; nothing is inferred from Task outcomes.
+ * The perspective is the primary switch: `all` is the default so a first visit
+ * states the full loaded set; `active` narrows to the three moving states.
+ * Every change is explicit; nothing is inferred from Task outcomes.
  */
 
 import { useCallback, useMemo, useState } from "react";
@@ -20,7 +19,6 @@ import {
   filterTasks,
   matchesTaskFilters,
   nextSort,
-  sortTasks,
   toggleStatus,
   type TaskFilterSelection,
   type TaskPerspective,
@@ -29,14 +27,13 @@ import {
 } from "../model/taskFilters";
 
 export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
-  const [perspective, setPerspectiveState] = useState<TaskPerspective>("active");
+  const [perspective, setPerspectiveState] = useState<TaskPerspective>("all");
   const [statuses, setStatusesState] = useState<ReadonlySet<TaskStatus>>(EMPTY_STATUSES);
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<TaskSort | null>(null);
+  const [sort, setSort] = useState<TaskSort>({ key: "status", direction: "asc" });
 
   const selection = useMemo<TaskFilterSelection>(
-    () => ({ perspective, statuses, query }),
-    [perspective, statuses, query],
+    () => ({ perspective, statuses }),
+    [perspective, statuses],
   );
 
   /** Switching perspective drops statuses it excludes; the gate is honest. */
@@ -62,16 +59,14 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
   const visibleTasks = useMemo(() => filterTasks(tasks, selection), [tasks, selection]);
 
   /**
-   * The same perspective and query without the status narrowing. Dim mode lays
-   * these out so a status filter can mute the excluded cards in place instead
-   * of dropping them and moving everything else.
+   * The same perspective without the status narrowing. Dim mode lays these out
+   * so a status filter can mute the excluded cards in place instead of dropping
+   * them and moving everything else.
    */
   const perspectiveTasks = useMemo(
-    () => filterTasks(tasks, { perspective, statuses: EMPTY_STATUSES, query }),
-    [tasks, perspective, query],
+    () => filterTasks(tasks, { perspective, statuses: EMPTY_STATUSES }),
+    [tasks, perspective],
   );
-
-  const sortedTasks = useMemo(() => sortTasks(visibleTasks, sort), [visibleTasks, sort]);
 
   /** Counts inside the perspective, before the status narrowing. */
   const perspectiveCounts = useMemo<Record<TaskStatus, number>>(() => {
@@ -106,14 +101,11 @@ export function useTaskFilters(tasks: readonly SnapshotTaskSummary[]) {
     setStatuses: setStatusesState,
     toggleStatus: toggle,
     clearStatuses,
-    query,
-    setQuery,
     sort,
     sortByColumn,
     selection,
     visibleTasks,
     perspectiveTasks,
-    sortedTasks,
     perspectiveCounts,
     activeCount,
   };

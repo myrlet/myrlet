@@ -1,37 +1,38 @@
 /**
  * One Board card: a fixed four-part rhythm at a fixed footprint.
  *
+ * The card is a Snapshot-only scanning surface. It deliberately does not read
+ * Task Detail, so selecting a Task changes the accent and nothing else: the
+ * title, status, signal, and footer stay identical. The deeper evidence —
+ * Result prose, full step names, ETA, and Activity counts — belongs to the
+ * Inspector.
+ *
  * Every card states the same four things, in the same places, so scanning the
  * board never jumps:
  *
- * 1. micro-meta — exactly one semantic state indicator (a pulsing dot for
- *    `dispatched`, the neutral status shape for the other four states), the
- *    compact relationship chips (`⑂` subtree, `dep` dependencies), and the last
- *    Hub write;
+ * 1. micro-meta — the compact 16px status icon (its Chinese name lives in the
+ *    accessible label and hover title), the compact relationship chips (`⑂`
+ *    subtree, `dep` dependencies), and the last Hub write;
  * 2. title — at most two lines, full text in the tooltip;
- * 3. one no-wrap signal row for the state: a segmented Progress bar plus its
- *    reported counts for a dispatched claim, the blocking count while held, the
- *    slot wait while queued, or the final counts and Task-local duration once
- *    handling ended / was cancelled;
- * 4. footer — the executor mark, the claim identity with its presence, and a
- *    hover-revealed open affordance.
+ * 3. one no-wrap signal row for the state, from Snapshot facts only: reported
+ *    Progress counts for a dispatched claim, the blocking count while held, the
+ *    Worker wait while queued, or the duration since creation for a terminal
+ *    Task. A cancellation keeps its reported answer. The terminal duration is
+ *    labeled 历时 because the Snapshot carries no claim time; it is never called
+ *    handling time. An unrecorded finish time is stated honestly rather than
+ *    invented;
+ * 4. footer — the minimal claim identity (executor mark, Worker, presence dot)
+ *    and a hover-revealed open affordance.
  *
  * The card never invents a count, an estimate, a cancel answer, or a Result.
- * `finished` means only "Handling ended": the neutral shape is paired with the
- * full wording in the accessible name, never a success verdict. A cancelled
- * Task keeps its reported cancellation answer on the signal line, because the
- * terminal status alone never proves the Harness process stopped. Terminal cards
- * recede (`data-terminal`) until hover, selection, or focus. In dim mode the
- * card stays in its layout position but renders muted and never takes pointer
+ * `finished` means only "已结束": the neutral stop icon is paired with the
+ * full wording in the accessible name, never a success verdict. Terminal cards
+ * keep full contrast because "All" is the default board. In dim mode the card
+ * stays in its layout position but renders muted and never takes pointer
  * events.
  */
 
-import {
-  AlertTriangle,
-  ArrowRight,
-  FileText,
-  GitBranch,
-} from "lucide-react";
+import { ArrowRight, GitBranch } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 
 import { shortId } from "../../model/shortId";
@@ -40,7 +41,6 @@ import type {
   CancelState,
   ProgressSummary,
   SnapshotTaskSummary,
-  TaskRecord,
   TaskStatus,
   WorkerRecord,
 } from "../../api/types";
@@ -50,13 +50,12 @@ import {
   formatCount,
   formatProgressCounts,
   formatRelativeTime,
-  formatStaleEstimate,
 } from "../../format";
 import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
 import type { AtlasDensity } from "./atlasViewport";
 import { HarnessGlyph } from "../workers/WorkerInventory";
-import { StatusGlyph } from "../StatusBadge";
 import type { TaskWorkContext } from "../../model/taskContext";
+import { TaskStatusBadge } from "../StatusBadge";
 
 interface AtlasTaskNodeProps {
   readonly task: SnapshotTaskSummary;
@@ -70,10 +69,7 @@ interface AtlasTaskNodeProps {
   readonly filteredOut?: boolean;
   readonly density: AtlasDensity;
   readonly worker: WorkerRecord | undefined;
-  readonly taskTitles: ReadonlyMap<string, string>;
   readonly taskContext: TaskWorkContext | null;
-  /** Authoritative detail, used only when it is this card's own Task. */
-  readonly taskDetail?: TaskRecord | null;
   readonly onHover: (taskId: string | null) => void;
   readonly onSelect: (taskId: string) => void;
 }
@@ -90,20 +86,6 @@ interface SignalFact {
   readonly tone: SignalTone;
   /** Present only for a dispatched claim with a real report: drives the segments. */
   readonly summary: ProgressSummary | null;
-}
-
-/** `resolved/total · estimate left`; an unreported estimate stays `—`. */
-function progressText(
-  summary: ProgressSummary,
-  task: SnapshotTaskSummary,
-  workerOnline: boolean,
-): string {
-  const estimate = formatStaleEstimate(
-    summary.estimatedRemainingMs,
-    task.updatedAtMs,
-    workerOnline,
-  );
-  return `${formatProgressCounts(summary)} · ${estimate?.text ?? "—"}`;
 }
 
 /**
@@ -127,150 +109,105 @@ function formatOutcomeDuration(elapsedMs: number): string {
 }
 
 /**
- * The Task's own elapsed time, from its creation to the terminal write. Both
- * facts must exist; otherwise the duration is omitted entirely rather than
- * invented. `finished` uses its own `finishedAtMs`; a cancellation has no such
- * stamp, so its last Hub write (`updatedAtMs`, the cancellation) is the
- * terminal fact.
+ * Elapsed time between two Task stamps, or `null` when either is missing.
+ * The Snapshot has no claim stamp, so this is always time since creation and
+ * must never be presented as handling time.
  */
-function taskDuration(task: SnapshotTaskSummary): string | null {
-  const endedAtMs = task.finishedAtMs ?? task.updatedAtMs;
-  if (!Number.isFinite(task.createdAtMs) || !Number.isFinite(endedAtMs)) {
+function elapsedBetween(startMs: number, endMs: number): string | null {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
     return null;
   }
-  return formatOutcomeDuration(endedAtMs - task.createdAtMs);
+  return formatOutcomeDuration(endMs - startMs);
 }
 
-function signalFact(
-  task: SnapshotTaskSummary,
-  resultAvailable: boolean,
-  taskDetail: TaskRecord | null,
-  taskTitles: ReadonlyMap<string, string>,
-  contextKind: TaskWorkContext["kind"] | null,
-  workerOnline: boolean,
-  cancelState: CancelState | null,
-): SignalFact {
+/** `finished` has its own terminal stamp; never substitute another write. */
+function finishedElapsed(task: SnapshotTaskSummary): string | null {
+  return task.finishedAtMs === null
+    ? null
+    : elapsedBetween(task.createdAtMs, task.finishedAtMs);
+}
+
+/**
+ * The single state-specific fact the card can prove from the Snapshot. Detail
+ * fields (Result Markdown, step titles, routing capabilities, ETA) are
+ * intentionally absent.
+ */
+function signalFact(task: SnapshotTaskSummary): SignalFact {
   switch (task.status) {
     case "held": {
       const blockedCount = task.blockedBy.length;
       const text =
         blockedCount === 0
-          ? "Ready to run"
-          : contextKind === "blocked"
-            ? "前置任务未完成"
-            : `等待：${taskTitles.get(task.blockedBy[0].taskId) ?? shortId(task.blockedBy[0].taskId)}${
-                blockedCount > 1 ? ` +${formatCount(blockedCount - 1)}` : ""
-              }`;
+          ? "暂无前置任务明细"
+          : `等待 ${formatCount(blockedCount)} 条前置任务`;
       return { text, ariaText: text, tone: "held", summary: null };
     }
     case "queued": {
-      const required = taskDetail?.task.routing.requiredCapabilities ?? [];
-      const text =
-        required.length === 0
-          ? "等待符合条件的 Worker 认领"
-          : `能力：${required.join(" / ")}`;
+      const text = "等待 Worker 认领";
       return { text, ariaText: text, tone: "queued", summary: null };
     }
     case "dispatched": {
       const summary = task.progressSummary;
       if (summary === null) {
         return {
-          text: "No progress reported",
-          ariaText: "No progress reported",
+          text: "尚未报告进度",
+          ariaText: "尚未报告进度",
           tone: "missing",
           summary: null,
         };
       }
-      const text = progressText(summary, task, workerOnline);
-      const currentStep =
-        taskDetail?.progress?.find((step) => step.status === "running") ??
-        taskDetail?.progress?.find((step) => step.status === "pending") ??
-        null;
+      const text = `${formatProgressCounts(summary)} 步`;
       return {
-        text: currentStep === null ? text : `${currentStep.title} · ${text}`,
-        ariaText: `Progress reported ${text}`,
+        text,
+        ariaText: `已报告进度 ${text}`,
         tone: "progress",
         summary,
       };
     }
     case "finished": {
-      const summary = task.progressSummary;
-      /* A finished Task's duration exists only when Hub stamped it; never fall
-         back to another timestamp for it. A verified Result outranks the raw
-         counts, exactly as before. */
-      const duration =
-        task.finishedAtMs === null ? null : taskDuration(task);
-      if (resultAvailable) {
-        const text = `Result available${duration === null ? "" : ` · ${duration}`}`;
+      const elapsed = finishedElapsed(task);
+      if (elapsed !== null) {
+        const text = `历时 ${elapsed}`;
         return { text, ariaText: text, tone: "finished", summary: null };
       }
-      if (summary === null) {
-        const text = `${TASK_STATUS_META.finished.label}${
-          duration === null ? "" : ` · ${duration}`
-        }`;
+      const summary = task.progressSummary;
+      if (summary !== null) {
+        const text = `${formatProgressCounts(summary)} 步`;
         return {
           text,
-          ariaText: text,
+          ariaText: `已报告进度 ${text}`,
           tone: "finished",
           summary: null,
         };
       }
-      const text = `${formatProgressCounts(summary)} steps${
-        duration === null ? "" : ` · ${duration}`
-      }`;
-      return { text, ariaText: text, tone: "finished", summary: null };
+      return {
+        text: "结束时间未记录",
+        ariaText: "结束时间未记录",
+        tone: "missing",
+        summary: null,
+      };
     }
     case "cancelled": {
       /* Cancelled is terminal, but the cancellation answer alone says whether
-         the Worker could prove the process ended; it stays on the signal line. */
-      const answer =
-        cancelState === null ? "" : ` · ${CANCEL_STATE_LABELS[cancelState]}`;
-      const summary = task.progressSummary;
-      if (summary === null) {
-        const text = `${TASK_STATUS_META.cancelled.label}${answer}`;
-        return {
-          text,
-          ariaText: text,
-          tone: "cancel",
-          summary: null,
-        };
-      }
-      // The same counts the List shows; without a terminal timing fact the
-      // duration is omitted rather than invented.
-      const duration = taskDuration(task);
-      const text = `${TASK_STATUS_META.cancelled.label} at step ${formatProgressCounts(
-        summary,
-      )}${duration === null ? "" : ` · ${duration}`}${answer}`;
+         the Worker could prove the process ended; it stays on the signal line.
+         The last Hub write is the cancellation because the state is terminal. */
+      const answer = cancelAnswer(task.cancelState);
+      const elapsed = elapsedBetween(task.createdAtMs, task.updatedAtMs);
+      const text = elapsed === null ? answer : `${answer} · 历时 ${elapsed}`;
       return { text, ariaText: text, tone: "cancel", summary: null };
     }
   }
 }
 
-/** The single semantic indicator for this card's state. */
-function StatusIndicator({
-  status,
-  animated,
-}: {
-  readonly status: TaskStatus;
-  readonly animated: boolean;
-}) {
-  if (status === "dispatched") {
-    return (
-      <span className="atlas-node-indicator" data-status={status} aria-hidden="true">
-        {animated ? (
-          <span className="atlas-node-indicator-pulse" />
-        ) : (
-          <span className="atlas-node-indicator-static" />
-        )}
-      </span>
-    );
-  }
-  const meta = TASK_STATUS_META[status];
-  return (
-    <span className="atlas-node-indicator" data-status={status} aria-hidden="true">
-      <StatusGlyph shape={meta.shape} />
-    </span>
-  );
+function cancelAnswer(cancelState: CancelState | null): string {
+  return cancelState === null
+    ? "取消答案未记录"
+    : CANCEL_STATE_LABELS[cancelState];
+}
+
+/** The single semantic status marker for this card: icon-only on the Canvas. */
+function StatusMarker({ status }: { readonly status: TaskStatus }) {
+  return <TaskStatusBadge status={status} variant="icon" />;
 }
 
 /**
@@ -332,7 +269,7 @@ function StepSegments({
 function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const {
     task, x, y, selected, hovered, dragging, dimmed, filteredOut = false, density, worker,
-  taskDetail, taskTitles, taskContext, onHover, onSelect,
+    taskContext, onHover, onSelect,
   } = props;
   const online = isWorkerOnline(worker);
   const progressSignature =
@@ -360,24 +297,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const descendantCount = Math.max(0, task.subtree.total - 1);
   const dependencyCount = task.dependencies.length;
   const hasRelationBadge = descendantCount > 0 || dependencyCount > 0;
-  const detailForTask = taskDetail && taskDetail.id === task.id ? taskDetail : null;
-  /* Detail-only facts colour the visible outcome line while the card keeps its
-     prescribed rhythm: a verified Result, and the cancellation answer. */
-  const resultAvailable =
-    detailForTask !== null &&
-    ((detailForTask.resultMarkdown !== null && detailForTask.resultMarkdown !== "") ||
-      detailForTask.resultSha256 !== null ||
-      detailForTask.resultRecordedAtMs !== null);
-  const cancelState = detailForTask?.cancelState ?? task.cancelState;
-  const signal = signalFact(
-    task,
-    resultAvailable,
-    detailForTask,
-    taskTitles,
-    taskContext?.kind ?? null,
-    online,
-    cancelState,
-  );
+  const signal = signalFact(task);
   const updatedText = formatRelativeTime(task.updatedAtMs);
   const workerName =
     task.claimedWorkerId === null
@@ -420,11 +340,12 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     accessibleParts.push(workerTitle);
   }
   accessibleParts.push(`Updated ${updatedText}`);
-  const hasDocument =
-    task.activityCount > 0 ||
-    (detailForTask !== null &&
-      (detailForTask.harnessSummary !== null || detailForTask.resultMarkdown !== null));
-  const showFooter = claimedWorkerId !== null || hasDocument;
+
+  /* A held Task already states its wait on the signal line, so the relation
+     context would repeat the same fact. Other contexts (parent, impact,
+     duplicate) stay visible because they add information the signal lacks. */
+  const showContext =
+    taskContext !== null && !(task.status === "held" && taskContext.kind === "blocked");
 
   return (
     <div
@@ -432,7 +353,6 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
          can tab into and no press can select while the filter is active. */
       role="button" tabIndex={filteredOut ? -1 : 0} className="atlas-node" data-task-id={task.id}
       data-status={task.status}
-      data-terminal={meta.terminal ? "true" : undefined}
       data-selected={selected} data-hovered={hovered} data-dragging={dragging} data-density={density}
       data-dimmed={dimmed ? "true" : undefined}
       data-filtered={filteredOut ? "out" : undefined}
@@ -460,9 +380,9 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         }
       }}
     >
-      {/* 1 — micro-meta: one state indicator, compact relations, last write. */}
+      {/* 1 — micro-meta: status icon, compact relations, last write. */}
       <div className="atlas-node-meta-row">
-        <StatusIndicator status={task.status} animated={task.status !== "dispatched" || online} />
+        <StatusMarker status={task.status} />
         {filteredOut ? (
           <span className="atlas-node-related-context">关联上下文</span>
         ) : null}
@@ -499,7 +419,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
       {/* 2 — identity: the Task title, clamped to two lines. */}
       <div className="atlas-node-title" title={title}>{title}</div>
 
-      {taskContext === null ? null : (
+      {showContext && taskContext !== null ? (
         <div
           className="atlas-node-context"
           data-kind={taskContext.kind}
@@ -510,11 +430,10 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
             <span className="atlas-node-context-detail"> · {taskContext.detail}</span>
           )}
         </div>
-      )}
+      ) : null}
 
-      {/* 3 — exactly one no-wrap line of the signal for this state. */}
-      {task.status === "held" && taskContext?.kind === "blocked" ? null : (
-        <div className="atlas-node-signal-row" data-tone={signal.tone}>
+      {/* 3 — exactly one no-wrap line of the state-specific Snapshot signal. */}
+      <div className="atlas-node-signal-row" data-tone={signal.tone}>
         {signal.summary === null ? null : (
           <StepSegments
             summary={signal.summary}
@@ -522,19 +441,10 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
             changedIndex={changedStepIndex}
           />
         )}
-        {signal.tone === "held" ? (
-          <span className="atlas-node-held-pill">
-            <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span className="atlas-node-signal-text">{signal.text}</span>
-          </span>
-        ) : (
-          <span className="atlas-node-signal-text">{signal.text}</span>
-        )}
+        <span className="atlas-node-signal-text">{signal.text}</span>
       </div>
-      )}
 
-      {/* 4 — footer: the claim identity and a hover-revealed open affordance. */}
-      {showFooter ? (
+      {/* 4 — footer: minimal claim identity and a hover-revealed open affordance. */}
       <div className="atlas-node-footer">
         {claimedWorkerId === null ? null : (
           <span className="atlas-node-claim" title={metaTitle}>
@@ -544,9 +454,6 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
               </span>
             )}
             <span className="atlas-node-worker-name">{workerName}</span>
-            <span className="atlas-node-worker-presence">
-              {online ? "在线" : "离线"}
-            </span>
             <span
               className="connection-dot"
               data-state={online ? "online" : "offline"}
@@ -554,26 +461,10 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
             />
           </span>
         )}
-        {hasDocument ? (
-          <span
-            className="atlas-node-document"
-            title={
-              detailForTask?.resultMarkdown
-                ? "有可阅读的结果"
-                : detailForTask?.harnessSummary
-                  ? "有可阅读的 Harness 摘要"
-                  : "有可查看的 Activity"
-            }
-            aria-label="有可阅读的报告或 Activity"
-          >
-            <FileText size={12} strokeWidth={1.75} aria-hidden="true" />
-          </span>
-        ) : null}
         <span className="atlas-node-arrow" aria-hidden="true">
           <ArrowRight size={14} strokeWidth={1.75} />
         </span>
       </div>
-      ) : null}
     </div>
   );
 }

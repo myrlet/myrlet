@@ -187,7 +187,6 @@ export function useAtlasViewport({
     framedSizeRef.current = { width, height };
     setViewState(initialAtlasView(width, height, bounds, anchors, positions));
   }, [anchors, bounds, positions, scopeKey, stageRef]);
-
   useEffect(() => {
     const element = stageRef.current;
     if (!element) return;

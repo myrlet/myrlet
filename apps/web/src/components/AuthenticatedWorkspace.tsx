@@ -24,7 +24,6 @@ import { useTaskWorkspaces } from "../state/useTaskWorkspaces";
 import { useCancelReasons } from "../state/useCancelReasons";
 import { useWorkspaceOutline } from "../state/useWorkspaceOutline";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
-import { CommandPalette } from "./CommandPalette";
 import { WorkspacePicker } from "./WorkspacePicker";
 import { CenterIsland, LeftIsland, RightIsland } from "./CanvasIslands";
 import { CapabilitiesPanel } from "./CapabilitiesPanel";
@@ -72,7 +71,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const {
     workspaces,
     workspaceIdByTaskId,
-    nameByWorkspaceId,
     currentWorkspace,
     setWorkspace,
     scopedTasks,
@@ -81,8 +79,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
      row states the second, the status bar the first. */
   const allTasksCount = tasks.length;
 
-  /* A fresh session opens on the dense operational list. */
-  const [mode, setMode] = useState<WorkspaceMode>("list");
+  /* A fresh session opens on the full Board with every loaded Task in view. */
+  const [mode, setMode] = useState<WorkspaceMode>("board");
   /** One Task the canvas should fly to, consumed after the flight. */
   const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
   /* Board-only: when a status filter is active, keep every card in place and
@@ -91,15 +89,14 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [workersOpen, setWorkersOpen] = useState(false);
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [atlasMeta, setAtlasMeta] = useState<AtlasBoardMeta>(INITIAL_ATLAS_META);
-  const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [reportView, setReportView] = useState<TaskReportView | null>(null);
   const [pendingReportTaskId, setPendingReportTaskId] = useState<string | null>(null);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const atlasRef = useRef<TaskGraphControls | null>(null);
-  /* The real Workers trigger, so a drawer opened from ⌘K still returns focus
-     to a mounted control rather than to the vanished palette option. */
+  /* The real Workers trigger, so a drawer opened from the Inspector still
+     returns focus to a mounted control rather than a vanished row. */
   const workersTriggerRef = useRef<HTMLButtonElement | null>(null);
   const inspector = useInspectorPanel({ backgroundRef: workspaceRef });
 
@@ -111,64 +108,49 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     setStatuses,
     toggleStatus,
     clearStatuses,
-    query,
-    setQuery,
     sort,
     sortByColumn,
     selection,
     visibleTasks,
     perspectiveTasks,
-    sortedTasks,
     perspectiveCounts,
     activeCount,
   } = filters;
-  const filterActive = statuses.size > 0 || query.trim() !== "" || perspective === "active";
+  const filterActive = statuses.size > 0 || perspective === "active";
 
   /* A Worker focus narrows both views, so the List rows are built from the
-     focused set while the outline's own filter stays the status/query set. */
+     focused set while the outline's own filter stays the status set. */
   const [focusWorkerId, setFocusWorkerId] = useState<string | null>(null);
   const [taskReturn, setTaskReturn] = useState<{
     readonly taskId: string;
     readonly workspace: string | null;
     readonly perspective: "active" | "all";
     readonly statuses: ReadonlySet<TaskStatus>;
-    readonly query: string;
-    readonly focusWorkerId: string | null;
-    readonly mode: WorkspaceMode;
-  } | null>(null);
-  const [paletteReturn, setPaletteReturn] = useState<{
-    readonly taskId: string | null;
-    readonly workspace: string | null;
-    readonly perspective: "active" | "all";
-    readonly statuses: ReadonlySet<TaskStatus>;
-    readonly query: string;
     readonly focusWorkerId: string | null;
     readonly mode: WorkspaceMode;
   } | null>(null);
   const focusFilteredTasks = useMemo(
     () =>
       focusWorkerId === null
-        ? sortedTasks
-        : sortedTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
-    [focusWorkerId, sortedTasks],
+        ? visibleTasks
+        : visibleTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
+    [focusWorkerId, visibleTasks],
   );
   const { rows, allExpanded, hasTreeRows, toggleExpand, toggleExpandAll } =
-    useWorkspaceOutline(focusFilteredTasks, currentWorkspace, selection);
+    useWorkspaceOutline(focusFilteredTasks, currentWorkspace, selection, sort);
 
   /* Switching scope clears the status narrowing: the new set is a fresh view,
      not the old workspace's filter applied to unfamiliar Tasks. */
   const changeWorkspace = useCallback(
     (workspace: string) => {
       clearStatuses();
-      setQuery("");
       setWorkspace(workspace);
     },
-    [clearStatuses, setWorkspace, setQuery],
+    [clearStatuses, setWorkspace],
   );
   const clearFilter = useCallback(() => {
     clearStatuses();
-    setQuery("");
-  }, [clearStatuses, setQuery]);
+  }, [clearStatuses]);
 
   /* A Task hidden by the current view can never stay selected. */
   const visibleTaskIds = useMemo(
@@ -198,7 +180,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   );
 
   /**
-   * A jump from outside the current scope (⌘K, a Worker slot, a related Task)
+   * A jump from outside the current scope (a Worker slot or a related Task)
    * has to widen the scope first, or the Task would open hidden. In `All Tasks`
    * that is already true, so nothing changes.
    */
@@ -212,7 +194,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
          request to see it, so clear the filter rather than reopening it and
          letting the hidden-selection rule close it again. */
       clearStatuses();
-      setQuery("");
       setPerspective("all");
       if (focusWorkerId !== null) setFocusWorkerId(null);
       revealTask(taskId);
@@ -227,14 +208,12 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       changeWorkspace,
       revealTask,
       setPerspective,
-      setQuery,
     ],
   );
 
   const selectTaskFromList = useCallback(
     (taskId: string) => {
       setTaskReturn(null);
-      setPaletteReturn(null);
       revealTask(taskId);
     },
     [revealTask],
@@ -248,12 +227,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           workspace: currentWorkspace,
           perspective,
           statuses,
-          query,
           focusWorkerId,
           mode,
         });
       }
-      setQuery("");
       setPerspective("all");
       setStatuses(new Set());
       jumpToTask(taskId);
@@ -265,79 +242,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       jumpToTask,
       mode,
       perspective,
-      query,
       setPerspective,
-      setQuery,
       setStatuses,
       statuses,
     ],
   );
-
-  const openPaletteTask = useCallback(
-    (taskId: string) => {
-      setPaletteReturn({
-        taskId: hub.selectedTaskId,
-        workspace: currentWorkspace,
-        perspective,
-        statuses,
-        query,
-        focusWorkerId,
-        mode,
-      });
-      const workspaceId = workspaceIdByTaskId.get(taskId);
-      setStatuses(new Set());
-      setPerspective("all");
-      setQuery("");
-      setFocusWorkerId(null);
-      if (workspaceId !== undefined) setWorkspace(workspaceId);
-      revealTask(taskId);
-      setFlyToTaskId(taskId);
-    },
-    [
-      currentWorkspace,
-      workspaceIdByTaskId,
-      focusWorkerId,
-      hub.selectedTaskId,
-      mode,
-      perspective,
-      query,
-      revealTask,
-      setWorkspace,
-      setPerspective,
-      setQuery,
-      setStatuses,
-      statuses,
-    ],
-  );
-
-  const returnFromPalette = useCallback(() => {
-    if (paletteReturn === null) return;
-    const source = paletteReturn;
-    setPaletteReturn(null);
-    setWorkspace(source.workspace ?? ALL_TASKS);
-    setPerspective(source.perspective);
-    setStatuses(new Set(source.statuses));
-    setQuery(source.query);
-    setFocusWorkerId(source.focusWorkerId);
-    setMode(source.mode);
-    if (source.taskId === null) {
-      inspector.close();
-      void hub.selectTask(null);
-    } else {
-      inspector.reveal();
-      void hub.selectTask(source.taskId);
-    }
-  }, [
-    hub.selectTask,
-    inspector.close,
-    inspector.reveal,
-    paletteReturn,
-    setWorkspace,
-    setMode,
-    setPerspective,
-    setQuery,
-    setStatuses,
-  ]);
 
   const returnToSourceTask = useCallback(() => {
     if (taskReturn === null) return;
@@ -346,7 +255,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     setWorkspace(source.workspace ?? ALL_TASKS);
     setPerspective(source.perspective);
     setStatuses(new Set(source.statuses));
-    setQuery(source.query);
     setFocusWorkerId(source.focusWorkerId);
     setMode(source.mode);
     inspector.reveal();
@@ -358,7 +266,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     setFocusWorkerId,
     setMode,
     setPerspective,
-    setQuery,
     setStatuses,
     taskReturn,
   ]);
@@ -366,14 +273,13 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const focusWorkerTasks = useCallback(
     (workerId: string) => {
       clearStatuses();
-      setQuery("");
       setPerspective("all");
       setWorkspace(ALL_TASKS);
       setMode("list");
       setFocusWorkerId(workerId);
       setWorkersOpen(false);
     },
-    [clearStatuses, setWorkspace, setMode, setPerspective, setQuery],
+    [clearStatuses, setWorkspace, setMode, setPerspective],
   );
 
   const locateTaskInList = useCallback(
@@ -478,8 +384,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     [rows, hub.selectedTaskId, revealTask],
   );
 
-  const togglePalette = useCallback(() => setPaletteOpen((current) => !current), []);
-  const closePalette = useCallback(() => setPaletteOpen(false), []);
   const closeReport = useCallback(() => {
     const restoreScroll = reportView?.scrollTop ?? 0;
     setReportView(null);
@@ -506,14 +410,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   useWorkspaceShortcuts({
     mode,
-    paletteOpen,
     shortcutsOpen,
     workersOpen,
-    filterApplied: statuses.size > 0 || query.trim() !== "",
+    filterApplied: statuses.size > 0,
     selectionActive: hub.selectedTaskId !== null || inspector.open,
     hasSelectedTask: hub.selectedTaskId !== null,
-    togglePalette,
-    closePalette,
     openShortcuts,
     closeShortcuts,
     closeWorkers,
@@ -572,13 +473,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     }
     return result;
   }, [hub.selectedTaskId, tasks]);
-  const displayedTasks = useMemo(
-    () =>
-      focusWorkerId === null
-        ? visibleTasks
-        : visibleTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
-    [focusWorkerId, visibleTasks],
-  );
   useEffect(() => {
     if (
       pendingReportTaskId === null ||
@@ -693,8 +587,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                 perspective={perspective}
                 activeCount={activeCount}
                 onSelectPerspective={setPerspective}
-                query={query}
-                onChangeQuery={setQuery}
                 statuses={statuses}
                 statusCounts={perspectiveCounts}
                 onToggleStatus={toggleStatus}
@@ -703,7 +595,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                 onClearWorker={() => setFocusWorkerId(null)}
                 isolated={canvasIsolated}
                 onClearIsolation={() => atlasRef.current?.isolateSelected()}
-                onOpenPalette={togglePalette}
           />
           <div className="workspace-filter-scope">
                 <span className="workspace-context-kicker">筛选范围</span>
@@ -727,22 +618,22 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                 <button
                   type="button"
                   className="mode-switch-btn"
-                  data-active={mode === "list"}
-                  aria-pressed={mode === "list"}
-                  onClick={() => setMode("list")}
-                >
-                  <ListTree size={13} strokeWidth={1.75} aria-hidden="true" />
-                  <span>List</span>
-                </button>
-                <button
-                  type="button"
-                  className="mode-switch-btn"
                   data-active={mode === "board"}
                   aria-pressed={mode === "board"}
                   onClick={() => setMode("board")}
                 >
                   <Network size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>Canvas</span>
+                </button>
+                <button
+                  type="button"
+                  className="mode-switch-btn"
+                  data-active={mode === "list"}
+                  aria-pressed={mode === "list"}
+                  onClick={() => setMode("list")}
+                >
+                  <ListTree size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <span>List</span>
                 </button>
           </div>
         </div>
@@ -751,18 +642,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       <div className="workspace-split" data-view={mode}>
         <div className="workspace-task-surface">
           <div className="view-body" data-view={mode} ref={workspaceRef}>
-            {paletteReturn === null || reportView !== null ? null : (
-              <div className="palette-scope-return">
-                <span>已从 ⌘K 打开全局结果</span>
-                <button
-                  type="button"
-                  className="button button-sm button-ghost"
-                  onClick={returnFromPalette}
-                >
-                  ← 返回原范围
-                </button>
-              </div>
-            )}
             {!boardMode && focusWorker !== null && reportView === null ? (
               <div className="list-scope-header">
                 <div>
@@ -793,17 +672,16 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             ) : null}
             <div className="workspace-view-layer" hidden={!boardMode || reportView !== null}>
               <TaskGraphView
-              tasks={displayedTasks}
+              tasks={focusFilteredTasks}
               allTasks={
                 focusWorkerId === null
                   ? perspectiveTasks
                   : perspectiveTasks.filter((task) => task.claimedWorkerId === focusWorkerId)
               }
               filterMode={boardFilterMode}
-              filterActive={statuses.size > 0 || query.trim() !== ""}
+              filterActive={statuses.size > 0 || perspective === "active"}
               workers={workers}
               selectedTaskId={hub.selectedTaskId}
-              selectedDetail={hub.selectedTask}
               inspectorOpen={inspector.open}
               activeStatusLabel={activeStatusLabel}
               scopeKey={`${currentWorkspace ?? "none"}::${perspective}::${boardFilterMode}::${
@@ -816,6 +694,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               onSelectTask={selectTaskFromList}
               onClearSelection={clearSelection}
               onClearFilter={clearFilter}
+              onShowAll={perspective === "active" ? () => setPerspective("all") : undefined}
               onBoardMetaChange={setAtlasMeta}
               flyToTaskId={flyToTaskId}
               onFlightHandled={() => setFlyToTaskId(null)}
@@ -856,7 +735,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                 report={reportView}
                 onClose={closeReport}
                 onCopyText={copyText}
-                tasks={displayedTasks}
+                tasks={focusFilteredTasks}
                 onSelectTask={(taskId) => {
                   setReportView(null);
                   setPendingReportTaskId(taskId);
@@ -895,7 +774,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                     workspace: currentWorkspace,
                     perspective,
                     statuses,
-                    query,
                     focusWorkerId,
                     mode,
                   });
@@ -955,8 +833,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             ? `${Math.max(
                 0,
                 atlasMeta.onCanvas - atlasMeta.context,
-              )} 匹配 · ${atlasMeta.context} 关联上下文 · ${atlasMeta.archived} 已归档`
-            : `${displayedTasks.length} 条匹配 · ${allTasksCount} 已加载`}
+              )} 匹配${atlasMeta.context ? ` · ${atlasMeta.context} 关联上下文` : ""}${atlasMeta.archived ? ` · ${atlasMeta.archived} 已归档` : ""}`
+            : `${focusFilteredTasks.length} 条匹配 · ${allTasksCount} 已加载`}
         </div>
       </footer>
 
@@ -964,25 +842,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         open={capabilitiesOpen}
         onClose={() => setCapabilitiesOpen(false)}
         capabilities={hub.capabilities}
-      />
-
-      <CommandPalette
-        open={paletteOpen}
-        mode={mode}
-        /* ⌘K searches every loaded Task, not just the current scope; selecting
-           one switches the scope to its workspace. */
-        tasks={tasks}
-        workspaceNameById={nameByWorkspaceId}
-        selectedTask={hub.selectedTask}
-        theme={theme}
-        onClose={() => setPaletteOpen(false)}
-        onSelectTask={openPaletteTask}
-        onSelectMode={setMode}
-        onOpenWorkers={openWorkers}
-        onToggleInspector={toggleInspector}
-        onFitBoard={() => atlasRef.current?.fit()}
-        onArrangeBoard={() => atlasRef.current?.arrange()}
-        onChangeTheme={onChangeTheme}
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

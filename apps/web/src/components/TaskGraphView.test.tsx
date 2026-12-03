@@ -1,9 +1,8 @@
 /**
- * UI-04: relation framing is a request, not a permanent mode.
- *
- * Opening the Inspector frames the selected Task once. A later Snapshot refresh
- * must not re-run that framing over the operator's camera, and a user pan/zoom
- * retires the pending relation frame so a stage resize cannot replay it.
+ * Camera stability on the Canvas: opening the Inspector must not recompose the
+ * board. Selecting a Task opens detail in place; a later Snapshot refresh keeps
+ * the operator's pan; and the explicit relationship focus stays a one-shot that
+ * a user gesture retires.
  */
 
 import { act, cleanup, render } from "@testing-library/react";
@@ -35,16 +34,28 @@ async function settle(milliseconds: number): Promise<void> {
   });
 }
 
-function renderGraph(tasks: readonly SnapshotTaskSummary[], controlsRef: MutableRefObject<TaskGraphControls | null>) {
-  return render(
+function renderGraph(
+  tasks: readonly SnapshotTaskSummary[],
+  controlsRef: MutableRefObject<TaskGraphControls | null>,
+  overrides: { selectedTaskId?: string | null; inspectorOpen?: boolean } = {},
+) {
+  return render(renderGraphElement(tasks, controlsRef, overrides));
+}
+
+function renderGraphElement(
+  tasks: readonly SnapshotTaskSummary[],
+  controlsRef: MutableRefObject<TaskGraphControls | null>,
+  { selectedTaskId = "task-a", inspectorOpen = true }: { selectedTaskId?: string | null; inspectorOpen?: boolean } = {},
+) {
+  return (
     <TaskGraphView
       tasks={tasks}
       allTasks={tasks}
       filterMode="dim"
       filterActive={false}
       workers={[]}
-      selectedTaskId="task-a"
-      inspectorOpen
+      selectedTaskId={selectedTaskId}
+      inspectorOpen={inspectorOpen}
       activeStatusLabel={null}
       scopeKey="all"
       onToggleInspector={NOOP}
@@ -57,7 +68,7 @@ function renderGraph(tasks: readonly SnapshotTaskSummary[], controlsRef: Mutable
       onBoardMetaChange={NOOP}
       controlsRef={controlsRef}
       taskContextById={new Map()}
-    />,
+    />
   );
 }
 
@@ -75,7 +86,26 @@ function wheel(stage: HTMLElement): void {
 }
 
 describe("TaskGraphView relation framing", () => {
-  it("keeps an operator pan across a Snapshot refresh", async () => {
+  it("opens detail in place without changing the camera zoom", async () => {
+    const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
+    const closed = renderGraph(TASKS, controlsRef, { selectedTaskId: null, inspectorOpen: false });
+    const stage = closed.container.querySelector<HTMLElement>(".atlas-stage");
+    expect(stage).not.toBeNull();
+    stageSize(stage as HTMLElement);
+    await settle(30);
+    const cameraBefore = transformOf(closed.container);
+
+    closed.rerender(renderGraphElement(TASKS, controlsRef, { selectedTaskId: "task-a", inspectorOpen: true }));
+    await settle(60);
+
+    /* Selecting a Task must not move or zoom the board: the same camera that
+       shows the overview still shows the selected card's neighbours. */
+    expect(transformOf(closed.container)).toBe(cameraBefore);
+    const card = closed.container.querySelector<HTMLElement>('.atlas-node[data-task-id="task-a"]');
+    expect(card?.getAttribute("data-selected")).toBe("true");
+  });
+
+  it("keeps the card, its position and the operator pan when the selected task finishes", async () => {
     const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
     const view = renderGraph(TASKS, controlsRef);
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
@@ -87,10 +117,14 @@ describe("TaskGraphView relation framing", () => {
     const panned = transformOf(view.container);
     expect(panned).not.toBe("");
 
+    const card = view.container.querySelector<HTMLElement>('.atlas-node[data-task-id="task-a"]');
+    expect(card).not.toBeNull();
+    const placement = card?.style.transform;
+    const ended = TASKS.map((task) => task.id === "task-a" ? { ...task, status: "finished" as const } : task);
     view.rerender(
       <TaskGraphView
-        tasks={TASKS.map((task) => ({ ...task }))}
-        allTasks={TASKS.map((task) => ({ ...task }))}
+        tasks={ended}
+        allTasks={ended}
         filterMode="dim"
         filterActive={false}
         workers={[]}
@@ -113,6 +147,9 @@ describe("TaskGraphView relation framing", () => {
     await settle(40);
 
     expect(transformOf(view.container)).toBe(panned);
+    expect(card?.isConnected).toBe(true);
+    expect(card?.getAttribute("data-status")).toBe("finished");
+    expect(card?.style.transform).toBe(placement);
   });
 
   it("does not replay relation framing after a user gesture and resize", async () => {

@@ -22,40 +22,31 @@
   }
 }
 
-/*
- * Columns: TASK flex | STATUS 120 | PROGRESS 130 | WORKER 160 | WORKSPACE 110 |
- * UPDATED 90 | ACTIONS 30. Optional columns drop out by variant so no empty
- * track is left behind and the table never overflows horizontally.
- */
 .list-columns,
 .list-row {
   display: grid;
-  grid-template-columns: minmax(200px, 1fr) 120px 130px 160px 30px;
   align-items: center;
   column-gap: 14px;
   padding: 0 12px 0 14px;
 }
 
-/* Variant tracks are desktop-only: phones stack in named areas, and this rule
-   would otherwise win on specificity over the responsive layout. */
 @media (min-width: 821px) {
-  /* WORKSPACE only in the All Tasks scope. */
-  .list-outline[data-show-workspace="true"] .list-columns,
-  .list-outline[data-show-workspace="true"] .list-row {
-    grid-template-columns: minmax(200px, 1fr) 120px 130px 160px 110px 30px;
+  .list-outline {
+    --list-core-columns: minmax(0, 3fr) clamp(74px, 6vw, 100px) minmax(136px, 1.65fr) minmax(68px, .95fr);
+    --list-workspace-column: ;
+    --list-updated-column: ;
   }
 
-  /* UPDATED is present unless the Inspector collapses it. */
-  .list-outline[data-show-updated="true"] .list-columns,
-  .list-outline[data-show-updated="true"] .list-row {
-    grid-template-columns: minmax(200px, 1fr) 120px 130px 160px 90px 30px;
+  .list-outline[data-show-workspace="true"] { --list-workspace-column: minmax(68px, .85fr); }
+  .list-outline[data-show-updated="true"] { --list-updated-column: minmax(64px, .65fr); }
+
+  .list-columns,
+  .list-row {
+    grid-template-columns: var(--list-core-columns) var(--list-workspace-column) var(--list-updated-column) 28px;
   }
 
-  /* Both optional columns: the full ops table. */
-  .list-outline[data-show-workspace="true"][data-show-updated="true"] .list-columns,
-  .list-outline[data-show-workspace="true"][data-show-updated="true"] .list-row {
-    grid-template-columns: minmax(200px, 1fr) 120px 130px 160px 110px 90px 30px;
-  }
+  .list-outline[data-tree="false"] .list-leaf-marker { display: none; }
+  .list-cell-task > .list-guides:empty { display: none; }
 }
 
 .list-columns {
@@ -126,6 +117,10 @@
   transition: background-color 110ms var(--ease-out);
 }
 
+.list-row[data-status="dispatched"] {
+  background-color: color-mix(in srgb, var(--status-dispatched-fg) 6%, var(--bg-canvas));
+}
+
 .list-row + .list-row::after {
   content: "";
   position: absolute;
@@ -177,10 +172,21 @@
 }
 
 .list-cell-status {
+  flex-wrap: wrap;
+  gap: 2px 4px;
   min-width: 0;
 }
 
+.list-cell-status .status-badge[data-variant="icon"] {
+  flex: none;
+}
+
 .list-cell-progress {
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 2px;
+  padding-block: 4px;
   overflow: hidden;
 }
 
@@ -367,7 +373,8 @@
 /* The Worker's cancellation answer beside the terminal status badge. Kept
    visible because `cancelled` alone does not prove the process stopped. */
 .list-cancel-state {
-  flex: none;
+  max-width: 100%;
+  flex: 0 1 auto;
   padding: 0 5px;
   border: 1px solid var(--status-cancelled-border);
   border-radius: var(--radius-xs);
@@ -375,7 +382,7 @@
   color: var(--status-cancelled-fg);
   font-size: 9.5px;
   line-height: 17px;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .list-inline-counts {
@@ -383,27 +390,27 @@
   font-size: 10.5px;
 }
 
-/* Latest Progress: text + receipt age on one line, nothing when absent. */
+/* The step count owns its width. Only the meter yields to a narrow pane. */
 .list-progress-line {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
   width: 100%;
 }
 
 .list-progress-text {
-  flex: 0 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
   white-space: nowrap;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .list-progress-line .progress-meter.list-progress-meter {
-  width: 40px;
-  height: 5px;
+  width: 64px;
+  min-width: 0;
+  flex: 0 1 64px;
+  height: 4px;
 }
 
 .list-progress-muted {
@@ -415,16 +422,13 @@
 }
 
 .list-progress-age {
-  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.35;
+  font-size: 11px;
   color: var(--text-muted);
-  font-size: 9.5px;
-  opacity: 0.8;
-}
-
-.list-progress-age[data-stale="true"] {
-  flex: 1 1 100%;
-  white-space: normal;
-  line-height: 1.3;
 }
 
 .list-worker-chip {

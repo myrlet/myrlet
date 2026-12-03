@@ -15,15 +15,17 @@ import { workerSlots } from "../../model/workerInventory";
 import { isWorkerOnline } from "../../model/workerPresence";
 import claude from "../../assets/harness-icons/claude-code-color.svg";
 import codex from "../../assets/harness-icons/codex-color.svg";
-import pi from "../../assets/harness-icons/pi.svg";
 
-const HARNESS_MARKS: Partial<Record<ExecutorKind, string>> = { claude, codex, pi };
+const HARNESS_MARKS: Partial<Record<ExecutorKind, string>> = { claude, codex };
 
 export function harnessName(kind: ExecutorKind): string {
   return kind === "process" ? "Local process" : EXECUTOR_KIND_LABELS[kind];
 }
 
 export function HarnessGlyph({ kind }: { readonly kind: ExecutorKind }) {
+  if (kind === "pi") {
+    return <span className="worker-brand-mark pi-brand-mark" data-kind="pi" aria-hidden="true" />;
+  }
   const mark = HARNESS_MARKS[kind];
   return mark ? (
     <img

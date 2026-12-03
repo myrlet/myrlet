@@ -6,12 +6,7 @@
  * layout bounds always produce the same transform.
  */
 
-import {
-  NODE_HEIGHT,
-  NODE_WIDTH,
-  comfortableAtlasFrame,
-  fitAtlasFrame,
-} from "../workAtlasLayout";
+import { NODE_HEIGHT, NODE_WIDTH, comfortableAtlasFrame, fitAtlasFrame } from "../workAtlasLayout";
 import type {
   AtlasFramingBounds,
   AtlasFramingOptions,
@@ -19,6 +14,7 @@ import type {
   AtlasTreeAnchor,
   AtlasView,
 } from "../workAtlasLayout";
+import { MAX_STANDALONE_COLUMNS } from "../spatialLayout";
 
 export const MIN_SCALE = 0.25;
 export const MAX_SCALE = 1.65;
@@ -43,6 +39,8 @@ const FIT_PAD_LEFT = MINIMAP_WIDTH + 16;
 const FIT_MAX_SCALE = 1;
 /** Lowest scale the first frame may auto-fit to before cards stop being readable. */
 const READABLE_MIN_SCALE = 0.5;
+/** Equal horizontal/vertical gutters between standalone grid cards. */
+const STANDALONE_GAP_PX = 12;
 /** Below this stage width the default frame shows one root card instead of the atlas. */
 const NARROW_STAGE_WIDTH = 640;
 const MOBILE_ROOT_SCALE = 1;
@@ -104,11 +102,49 @@ export function fitWholeAtlas(
 }
 
 /**
+ * Standalone-grid columns for a stage: enough that cards stay near natural size
+ * across the available width, never so many that they shrink to thumbnails.
+ *
+ * Density (and readable card size) is the point, not cramming every card into
+ * one frame — `Fit` is the explicit "show everything" action, so the first
+ * frame is allowed to run past the fold on a long board.
+ */
+export function standaloneColumnsFor(count: number, width: number): number {
+  if (count <= 1 || width <= 0) {
+    return 1;
+  }
+  const availW = Math.max(NODE_WIDTH, width - (FIT_PAD_LEFT + FIT_PAD_X));
+  const columns = Math.floor((availW + STANDALONE_GAP_PX) / (NODE_WIDTH + STANDALONE_GAP_PX));
+  return Math.max(1, Math.min(MAX_STANDALONE_COLUMNS, columns));
+}
+
+/**
+ * Smallest camera move that keeps a card clear of `keepVisibleRight` (the room
+ * the Inspector occupies), never changing zoom. Cards already visible are left
+ * untouched; wide cards keep their left edge when they cannot fully fit.
+ */
+export const revealTaskInView = (
+  view: AtlasView,
+  cardWorld: AtlasPosition,
+  viewport: AtlasViewportSize,
+  keepVisibleRight: number,
+): AtlasView => {
+  const left = view.panX + cardWorld.x * view.scale;
+  const right = left + NODE_WIDTH * view.scale;
+  const limit = Math.max(NODE_WIDTH * view.scale, viewport.width - keepVisibleRight);
+  if (right <= limit) {
+    return view;
+  }
+  return { ...view, panX: view.panX - (right - limit) };
+};
+
+/**
  * First frame after the stage has a size, and every automatic re-frame after a
- * filter or scope change. Narrow stages land on one readable root card; wider
- * stages fit the whole visible set, so no card starts cropped behind a scroll
- * the operator has to discover. Only a board too large to stay readable at
- * `READABLE_MIN_SCALE` keeps the readable scale and lets `Fit` do the rest.
+ * filter or scope change. The caller has already laid the standalone grid out
+ * for this stage (see `standaloneColumnsFor`), so a fit at the readable floor
+ * shows every card. Narrow stages land on one readable root card; if the board
+ * still cannot read at `READABLE_MIN_SCALE`, it keeps the readable scale and
+ * lets `Fit` do the rest.
  */
 export function initialAtlasView(
   width: number,
@@ -119,11 +155,17 @@ export function initialAtlasView(
 ): AtlasView {
   if (width < NARROW_STAGE_WIDTH) {
     const first = [...anchors].sort((a, b) => a.y - b.y || a.x - b.x)[0];
-    const root = positions.get(first?.rootId ?? "");
-    if (first && root) {
+    /* A flat board has no group anchor, so fall back to its top-left card. */
+    const root =
+      positions.get(first?.rootId ?? "") ??
+      [...positions.values()].sort((a, b) => a.y - b.y || a.x - b.x)[0];
+    if (root) {
       return mobileRootFrame(root, width, height);
     }
   }
+  /* Readable first frame: run past the fold rather than shrink the whole
+     board to thumbnails. `Fit` is the explicit "show everything" action and
+     will fit the complete bounds. */
   const { view: fitted, zoomToFit } = fitAtlasFrame(width, height, bounds, FIT_OPTIONS);
   if (zoomToFit >= READABLE_MIN_SCALE) {
     return fitted;

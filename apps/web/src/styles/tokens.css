@@ -139,10 +139,10 @@
   --status-dispatched-bg: #eaf2fb;
   --status-dispatched-border: #c9ddf2;
 
-  /* Task status: finished — sage ("Handling ended", never a verdict) */
-  --status-finished-fg: #2f6b57;
-  --status-finished-bg: #e8f4ee;
-  --status-finished-border: #c4e0d2;
+  /* Task status: finished — neutral ("已结束", never a verdict) */
+  --status-finished-fg: #4b5563;
+  --status-finished-bg: #f2f4f7;
+  --status-finished-border: #dde2e9;
 
   /* Task status: cancelled — muted rust */
   --status-cancelled-fg: #9a3f2e;
@@ -227,9 +227,9 @@
     --status-dispatched-bg: #12202f;
     --status-dispatched-border: #24425f;
 
-    --status-finished-fg: #6fd3b5;
-    --status-finished-bg: #0f2420;
-    --status-finished-border: #1e4a3e;
+    --status-finished-fg: #aeb8c6;
+    --status-finished-bg: #171b23;
+    --status-finished-border: #2b3342;
 
     --status-cancelled-fg: #f0907e;
     --status-cancelled-bg: #2a1815;
@@ -308,9 +308,9 @@
   --status-dispatched-bg: #12202f;
   --status-dispatched-border: #24425f;
 
-  --status-finished-fg: #6fd3b5;
-  --status-finished-bg: #0f2420;
-  --status-finished-border: #1e4a3e;
+  --status-finished-fg: #aeb8c6;
+  --status-finished-bg: #171b23;
+  --status-finished-border: #2b3342;
 
   --status-cancelled-fg: #f0907e;
   --status-cancelled-bg: #2a1815;
