@@ -234,3 +234,37 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
     assert_eq!(stored.status, myrlet_protocol::TaskStatus::Dispatched);
     assert_eq!(stored.cancel_state, None);
 }
+
+#[tokio::test]
+async fn queued_coordination_with_rotated_credential_cannot_write_or_replay() {
+    let store = HubStore::open_in_memory().unwrap();
+    list_capability(&store, "shell").await;
+    let (worker_id, credential) = owner_worker(&store).await;
+    let old = myrlet_store::access::CoordinationCredential::new(worker_id.clone(), &credential);
+    let task = store
+        .create_task("before".into(), definition("shell"), Some(old.clone()), T0)
+        .await
+        .unwrap()
+        .0;
+    let (rotated, _) = store
+        .rotate_worker_credential("hub_1".into(), worker_id.clone(), T0 + 1)
+        .await
+        .unwrap();
+    let seq = store.latest_seq().await.unwrap();
+    for key in ["before", "after"] {
+        let denied = store
+            .create_task(key.into(), definition("shell"), Some(old.clone()), T0)
+            .await;
+        assert!(matches!(denied, Err(StoreError::Unauthorized)));
+    }
+    assert_eq!(store.latest_seq().await.unwrap(), seq);
+    let current =
+        myrlet_store::access::CoordinationCredential::new(worker_id, &rotated.credential);
+    let replay = store
+        .create_task("before".into(), definition("shell"), Some(current), T0)
+        .await
+        .unwrap();
+    assert!(replay.2);
+    assert_eq!(replay.0.id, task.id);
+    assert_eq!(store.latest_seq().await.unwrap(), seq);
+}
