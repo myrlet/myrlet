@@ -154,11 +154,6 @@ async fn cross_process_hub_worker_cli_end_to_end() {
 ///
 /// The local CLI talks to the Worker over `worker/control.sock` under `MYRLET_HOME`, so the
 /// executor sets it rather than depending on the daemon's inherited environment.
-
-/// A Harness-style worker that writes a Result and calls `myrlet done` before exiting.
-///
-/// The local CLI talks to the Worker over `worker/control.sock` under `MYRLET_HOME`, so the
-/// executor sets it rather than depending on the daemon's inherited environment.
 fn done_yaml(hub_url: &str, cli: &Path, home: &Path) -> String {
     let document = r#"hub: 'HUB_URL'
 slots: 1
