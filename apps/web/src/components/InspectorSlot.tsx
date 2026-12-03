@@ -7,7 +7,7 @@
  * wrapper, so it can never swallow the panel's own close control.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { CSSProperties, RefObject } from "react";
 
 import type { HubClient } from "../api/client";
@@ -24,7 +24,6 @@ import {
   useInspectorPanel,
 } from "../state/useInspectorPanel";
 import { TaskDetailPanel } from "./TaskDetailPanel";
-import type { DetailTab } from "./TaskDetailPanel";
 import type { TaskReportView } from "./TaskReportPane";
 import { WorkspaceInspector } from "./WorkspaceInspector";
 
@@ -89,17 +88,8 @@ export function InspectorSlot({
   onExploreRelations,
   onLocateInList,
 }: InspectorSlotProps) {
-  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
-  const [wideActivitySeq, setWideActivitySeq] = useState<number | null>(null);
-  const readingScrollRef = useRef<Record<DetailTab, number>>({
-    overview: 0,
-    activity: 0,
-  });
-  useEffect(() => {
-    setActiveTab("overview");
-    setWideActivitySeq(null);
-    readingScrollRef.current = { overview: 0, activity: 0 };
-  }, [selectedTaskId]);
+  const readingScrollRef = useRef(0);
+  useEffect(() => { readingScrollRef.current = 0; }, [selectedTaskId]);
 
   useEffect(() => {
     if (!inspector.expanded) return;
@@ -162,17 +152,9 @@ export function InspectorSlot({
             onLocateInList={onLocateInList}
             expanded
             onToggleExpanded={inspector.collapse}
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-            restoreScrollTop={readingScrollRef.current[activeTab]}
-            onScrollPositionChange={(tab, top) => {
-              readingScrollRef.current[tab] = top;
-            }}
-            wideActivitySeq={wideActivitySeq}
-            onOpenWideActivity={(seq) => {
-              setActiveTab("activity");
-              setWideActivitySeq(seq);
-              inspector.expand();
+            restoreScrollTop={readingScrollRef.current}
+            onScrollPositionChange={(top) => {
+              readingScrollRef.current = top;
             }}
           />
         </div>
@@ -239,17 +221,9 @@ export function InspectorSlot({
             onLocateInList={onLocateInList}
             expanded={false}
             onToggleExpanded={inspector.expand}
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-            restoreScrollTop={readingScrollRef.current[activeTab]}
-            onScrollPositionChange={(tab, top) => {
-              readingScrollRef.current[tab] = top;
-            }}
-            wideActivitySeq={wideActivitySeq}
-            onOpenWideActivity={(seq) => {
-              setActiveTab("activity");
-              setWideActivitySeq(seq);
-              inspector.expand();
+            restoreScrollTop={readingScrollRef.current}
+            onScrollPositionChange={(top) => {
+              readingScrollRef.current = top;
             }}
           />
         ) : (

@@ -2,15 +2,14 @@
  * Task Detail headers: the pending header (Snapshot facts only, while the full
  * read loads or after it failed) and the loaded header.
  *
- * The loaded header is one sticky block of three rows: the ancestry breadcrumb
- * with the copyable Task ID and the view controls, the two-line title, and the
- * status plus the state-driven CLI command chips. Neither header decides
+ * The loaded header shows task identity, ancestry when available, and view
+ * controls. Secondary actions live in the task tools disclosure. Neither header decides
  * anything about the Task; they only present the facts the panel was handed,
  * and every chip only copies text — the Web UI never writes.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Braces, Check, ChevronDown, Copy, Maximize2, Minimize2, X } from "lucide-react";
+import { Braces, Check, Ellipsis, Copy, Maximize2, Minimize2, X } from "lucide-react";
 
 import type { TaskRecord, TaskTreeResponse, TaskStatus } from "../../api/types";
 import { TaskStatusBadge } from "../StatusBadge";
@@ -250,40 +249,41 @@ function cliCommands(taskId: string, status: TaskStatus): CliCommand[] {
   }
 }
 
-/** State-driven read-only command chips; each button copies a CLI verb. */
-function DetailActionBar({
-  taskId,
-  status,
-  onCopyText,
-}: {
-  taskId: string;
-  status: TaskStatus;
-  onCopyText: (label: string, text: string) => void;
+/** Secondary task utilities, with the primary view and close controls alongside. */
+function TaskTools({ task, onLocate, onCopyText, onToggleJson, jsonMode }: {
+  task: TaskRecord;
+  onLocate?: (id: string) => void;
+  onCopyText: LoadedDetailHeaderProps["onCopyText"];
+  onToggleJson: () => void;
+  jsonMode: boolean;
 }) {
-  const commands = cliCommands(taskId, status);
-  if (commands.length === 0) {
-    return null;
-  }
+  const menu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      if (menu.current?.open && !menu.current.contains(event.target as Node)) menu.current.open = false;
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, []);
   return (
-    <details className="detail-cli-menu">
-      <summary className="detail-cli-summary">
-        <Copy size={11} strokeWidth={1.75} aria-hidden="true" />
-        <span>复制 CLI 命令</span>
-        <ChevronDown size={11} strokeWidth={1.75} aria-hidden="true" />
-      </summary>
-      <div className="detail-cli-menu-list" role="group" aria-label="Task CLI commands">
-        {commands.map((entry) => (
-          <button
-            key={entry.key}
-            type="button"
-            className="detail-cli-menu-item"
-            data-kind={entry.key}
-            aria-label={entry.ariaLabel}
-            title={entry.title}
-            onClick={() => onCopyText("CLI command", entry.command)}
-          >
-            <span>{entry.ariaLabel.replace("Copy ", "复制 ")}</span>
-          </button>
+    <details className="detail-cli-menu" ref={menu} onKeyDown={event => {
+      if (event.key === "Escape" && menu.current?.open) {
+        event.stopPropagation();
+        menu.current.open = false;
+        menu.current.querySelector("summary")?.focus();
+      }
+    }}>
+      <summary className="icon-button detail-tools-trigger" aria-label="任务工具" title="任务工具"><Ellipsis size={16} /></summary>
+      <div className="detail-cli-menu-list" role="group" aria-label="任务工具" onClick={() => {
+        if (menu.current) menu.current.open = false;
+      }}>
+        {onLocate && <button className="detail-cli-menu-item" type="button" onClick={() => onLocate(task.id)}>在列表中定位</button>}
+        {!jsonMode && <button className="detail-cli-menu-item" type="button" onClick={onToggleJson} aria-label="Show Task JSON">
+          <Braces size={13} /> 查看任务 JSON
+        </button>}
+        {cliCommands(task.id, task.status).map(entry => (
+          <button key={entry.key} className="detail-cli-menu-item" type="button" aria-label={entry.ariaLabel} title={entry.title}
+            onClick={() => onCopyText("CLI command", entry.command)}>复制 {entry.label} 命令</button>
         ))}
       </div>
     </details>
@@ -325,23 +325,12 @@ export function LoadedDetailHeader({
               ← 返回原任务
             </button>
           )}
-          <nav className="detail-breadcrumb" aria-label="Task ancestry">
+          {ancestry.length > 1 && <nav className="detail-breadcrumb" aria-label="Task ancestry">
             <AncestryBreadcrumb ancestry={ancestry} onSelectTask={onSelectTask} />
-          </nav>
-          <CopyIdChip taskId={taskId} copyId={copyId} />
-          {loading ? <span className="detail-refreshing">Refreshing…</span> : null}
+          </nav>}
           <div className="detail-header-actions" role="group" aria-label="Task detail view">
-            <button
-              type="button"
-              className="icon-button"
-              data-active={jsonMode ? "true" : undefined}
-              aria-pressed={jsonMode}
-              onClick={onToggleJson}
-              aria-label={jsonMode ? "Hide Task JSON" : "Show Task JSON"}
-              title={jsonMode ? "Show the Task tabs" : "Show the raw Task JSON"}
-            >
-              <Braces size={15} strokeWidth={1.75} aria-hidden="true" />
-            </button>
+            {jsonMode && <button type="button" className="detail-return-peek" aria-label="Hide Task JSON" onClick={onToggleJson}>返回详情</button>}
+            <TaskTools key={taskId} task={task} onCopyText={onCopyText} onLocate={onLocateInList} onToggleJson={onToggleJson} jsonMode={jsonMode} />
             {expanded ? (
               <button
                 type="button"
@@ -370,16 +359,9 @@ export function LoadedDetailHeader({
         </h2>
         <div className="detail-subtitle">
           <TaskStatusBadge status={status} />
-          {onLocateInList === undefined ? null : (
-            <button
-              type="button"
-              className="detail-locate-button"
-              onClick={() => onLocateInList(taskId)}
-            >
-              在列表中定位
-            </button>
-          )}
-          <DetailActionBar taskId={taskId} status={status} onCopyText={onCopyText} />
+          <CopyIdChip key={taskId} taskId={taskId} copyId={copyId} />
+          {task.task.workspaceId && <span className="detail-header-workspace" title="工作区">{task.task.workspaceId}</span>}
+          {loading && <span className="detail-refreshing" role="status">更新中…</span>}
         </div>
       </div>
     </header>

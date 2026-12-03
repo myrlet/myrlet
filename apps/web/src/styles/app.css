@@ -27,6 +27,7 @@
 @import "./workspace-picker.css";
 @import "./inspector.css";
 @import "./task-detail.css";
+@import "./task-panels.css";
 @import "./task-detail-relations.css";
 @import "./result-markdown.css";
 @import "./json-viewer.css";
