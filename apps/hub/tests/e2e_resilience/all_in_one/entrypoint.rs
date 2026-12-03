@@ -4,6 +4,7 @@
 //! The entrypoint uses `wait -n` (Bash 4.3+, as the image provides), so these tests need a
 //! modern Bash — `bash` on `PATH`, Homebrew bash, or `MYRLET_TEST_BASH`.
 
+use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -335,11 +336,16 @@ pub(crate) fn enroll_extra_worker(
         serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("enroll json")
     };
     let code = issued["enrollmentCode"].as_str().expect("enrollment code");
-    let output = Command::new(worker)
-        .args(["pair", "--hub-url", &entry.hub_url, "--code", code])
+    let mut child = Command::new(worker)
+        .args(["pair", "--hub-url", &entry.hub_url])
         .env("MYRLET_HOME", other_home)
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .expect("run worker pair");
+    writeln!(child.stdin.take().expect("pair stdin"), "{code}").expect("write pairing code");
+    let output = child.wait_with_output().expect("wait for worker pair");
     assert!(
         output.status.success(),
         "worker pair failed: {}",

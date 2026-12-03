@@ -103,6 +103,7 @@ Myrlet can expose only runtime information actually reported by the Worker. The 
 ## Pairing and Worker Credentials
 
 - Pairing codes are one-time, short-lived, and issued only by an authenticated Admin.
+- The `worker pair` command reads the enrollment code from standard input, never from command arguments.
 - Redeeming a valid code via `POST /v1/pair` immediately issues a Worker bearer credential bound to `(hubId, workerId)` and consumes the code. A newly paired Worker starts at `permissionTier: worker`.
 - `suggestedWorkerId` on an enrollment code is only a default identity, never a binding requirement: redemption may omit `workerId` to use it, or supply any canonical `workerId` to choose another identity. Re-pairing the same Worker ID after revocation is allowed and follows the re-pairing rules below; pairing an already-enrolled, unrevoked Worker is refused.
 - Only Admin may change the server-stored Worker permission tier to `worker` or `owner`; a Worker cannot elevate itself through pairing, inventory, or API payloads.

@@ -45,7 +45,7 @@ export MYRLET_HUB_URL='http://127.0.0.1:4140'
 
 # `-p myrlet-cli` runs the `myrlet` binary; `-p myrlet-worker-daemon` runs `worker`.
 code="$(cargo run --quiet -p myrlet-cli -- --json workers enroll | jq -er '.enrollmentCode')"
-cargo run -p myrlet-worker-daemon -- pair --hub-url "$MYRLET_HUB_URL" --code "$code"
+printf '%s\n' "$code" | cargo run -p myrlet-worker-daemon -- pair --hub-url "$MYRLET_HUB_URL"
 ```
 
 Create `$MYRLET_HOME/worker/worker.yaml` with the flat Worker-level shape (the shape is owned by [Configuration — worker.yaml](../architecture/configuration.md#workeryaml)):

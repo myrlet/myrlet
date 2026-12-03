@@ -161,7 +161,7 @@ async fn a_second_worker_and_worker_pair_fail_closed_while_a_worker_runs() {
 
     let paired = run_bounded(
         &worker_bin,
-        &["pair", "--hub-url", "http://127.0.0.1:1", "--code", "nope"],
+        &["pair", "--hub-url", "http://127.0.0.1:1"],
         &[("MYRLET_HOME", home_env)],
     );
     assert_held_by(&paired, holder, "worker pair");
