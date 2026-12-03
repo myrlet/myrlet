@@ -62,6 +62,13 @@ These bounds are fixed and are not configurable.
 | Startup prompt argv | 112 KiB UTF-8 | Maximum assembled prompt passed as one Harness argument; leaves headroom below Linux `MAX_ARG_STRLEN`. |
 | Capability name | `[a-z0-9][a-z0-9-]*`, ≤ 32 chars | Capability name format. |
 | Capabilities per Worker | 16 | Maximum capabilities a Worker may report. |
+| Task title | 256 chars | Maximum title length. |
+| Task prompt | 64 KiB UTF-8 | Maximum Task prompt size. |
+| Task tags | 64 tags, 64 chars each | Maximum tags and tag length. |
+| Task dependencies | 64 | Maximum sibling dependencies. |
+| Task external references | 32 | Maximum external references. |
+| Task required capabilities | 32 | Maximum required capabilities. |
+| Worker roles | 16 roles, 64 chars each | Maximum roles and role length. |
 | Bundle size | 100 Tasks | Maximum Tasks in one atomic import. |
 | Related-summary page | 200 summaries | One-hop related-Task page, ordered by `(createdAtMs, id)`. |
 | WSS frame size | 512 KiB | Maximum size of one WSS frame. |
