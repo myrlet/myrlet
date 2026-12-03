@@ -312,7 +312,8 @@ impl RuntimeCore {
                 Ok(session::Outcome::Shutdown) => return Ok(()),
                 Ok(session::Outcome::Lost) => backoff = INITIAL_BACKOFF,
                 Err(
-                    error @ (RuntimeError::HubMismatch { .. } | RuntimeError::WorkerMismatch { .. }),
+                    error
+                    @ (RuntimeError::HubMismatch { .. } | RuntimeError::WorkerMismatch { .. }),
                 ) => {
                     return Err(error);
                 }

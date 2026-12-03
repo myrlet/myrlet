@@ -157,11 +157,7 @@ mod tests {
         ] {
             assert!(!non_loopback_plaintext(url), "{url}");
         }
-        for url in [
-            "http://hub.example.com",
-            "http://192.168.1.1",
-            "http://hub",
-        ] {
+        for url in ["http://hub.example.com", "http://192.168.1.1", "http://hub"] {
             assert!(non_loopback_plaintext(url), "{url}");
         }
     }
