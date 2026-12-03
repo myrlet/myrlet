@@ -1,0 +1,137 @@
+/**
+ * Canvas layout and camera helpers: the width-aware standalone grid, the
+ * smallest reveal pan that clears the Inspector, and the readable first frame.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import type { SnapshotTaskSummary } from "../api/types";
+import { makeSnapshot } from "../test/fixtures";
+import {
+  MAX_STANDALONE_COLUMNS,
+  buildSpatialLayout,
+} from "./spatialLayout";
+import {
+  NODE_HEIGHT,
+  NODE_WIDTH,
+  type AtlasView,
+  fitAtlasFrame,
+} from "./workAtlasLayout";
+import {
+  MIN_SCALE,
+  fitWholeAtlas,
+  initialAtlasView,
+  revealTaskInView,
+  standaloneColumnsFor,
+} from "./atlas/atlasViewport";
+
+const tasks = (count: number): SnapshotTaskSummary[] =>
+  Array.from({ length: count }, (_, index) =>
+    makeSnapshot(`task-${String(index).padStart(2, "0")}`, {
+      status: "dispatched",
+      createdAtMs: index,
+    }),
+  );
+
+describe("standaloneColumnsFor", () => {
+  it("uses the desktop width and never exceeds the column cap", () => {
+    // 1440 stage minus overlays fits several 264px cards side by side.
+    expect(standaloneColumnsFor(18, 1440)).toBeGreaterThanOrEqual(4);
+    expect(standaloneColumnsFor(18, 100000)).toBe(MAX_STANDALONE_COLUMNS);
+  });
+
+  it("collapses to one column for a narrow stage or a single card", () => {
+    expect(standaloneColumnsFor(18, NODE_WIDTH)).toBe(1);
+    expect(standaloneColumnsFor(1, 1440)).toBe(1);
+    expect(standaloneColumnsFor(18, 0)).toBe(1);
+  });
+});
+
+describe("buildSpatialLayout standalone grid", () => {
+  it("tiles independent tasks left-to-right and only grows height per row", () => {
+    const layout = buildSpatialLayout(tasks(18), new Set(), 3);
+    const xs = new Set(layout.nodes.map((node) => node.x));
+    const ys = new Set(layout.nodes.map((node) => node.y));
+    expect(xs.size).toBe(3);
+    expect(ys.size).toBe(6);
+    // The tallest card's bottom is the board height: six rows of cards and gaps.
+    expect(layout.height).toBeGreaterThanOrEqual(6 * NODE_HEIGHT);
+  });
+
+  it("is a single column when given one, preserving the legacy order", () => {
+    const layout = buildSpatialLayout(tasks(4), new Set(), 1);
+    expect(new Set(layout.nodes.map((node) => node.x)).size).toBe(1);
+    expect(new Set(layout.nodes.map((node) => node.y)).size).toBe(4);
+  });
+
+  it("keeps a real tree in its own frame instead of the standalone grid", () => {
+    const parent = makeSnapshot("root", { status: "dispatched" });
+    const child = makeSnapshot("child", { status: "dispatched", parentTaskId: "root", rootTaskId: "root" });
+    const layout = buildSpatialLayout([parent, child, ...tasks(3)], new Set(), 3);
+    expect(layout.groups).toHaveLength(1);
+    expect(layout.standalone).toHaveLength(3);
+    // The framed tree sits left of the standalone grid.
+    const groupX = Math.min(...layout.groups.map((group) => group.x));
+    const standaloneXs = layout.standalone.map((task) => layout.positions.get(task.id)?.x ?? 0);
+    expect(Math.min(...standaloneXs)).toBeGreaterThan(groupX);
+  });
+});
+
+const VIEW: AtlasView = { panX: 100, panY: 50, scale: 1 };
+
+describe("revealTaskInView", () => {
+  it("does nothing when the card is already clear of the Inspector", () => {
+    const card = { x: 0, y: 0 };
+    const revealed = revealTaskInView(VIEW, card, { width: 1440, height: 800 }, 480);
+    // Card right edge = 100 + 264, well clear of 1440 - 480 = 960.
+    expect(revealed).toBe(VIEW);
+  });
+
+  it("pans only enough to move an overlapping card clear, keeping zoom", () => {
+    const card = { x: 760, y: 0 }; // right edge 100 + 1024 = 1124 > 960
+    const revealed = revealTaskInView(VIEW, card, { width: 1440, height: 800 }, 480);
+    expect(revealed.scale).toBe(VIEW.scale);
+    const cardRight = revealed.panX + card.x + NODE_WIDTH;
+    expect(cardRight).toBeCloseTo(960, 5);
+    expect(revealed.panY).toBe(VIEW.panY);
+    // The pan is a leftward shift of exactly the overlap.
+    expect(revealed.panX).toBeLessThan(VIEW.panX);
+  });
+});
+
+describe("initialAtlasView readable first frame", () => {
+  const bounds = { minX: 0, minY: 0, width: 1080, height: 700 };
+  const noAnchors: readonly never[] = [];
+  const positions = new Map([["root", { x: 0, y: 0 }]]);
+
+  it("shows the whole board when it still reads at the floor scale", () => {
+    const view = initialAtlasView(1440, 766, bounds, noAnchors, positions);
+    expect(view.scale).toBeGreaterThanOrEqual(0.5);
+    // Every corner of the board is inside the stage.
+    expect(view.panX + bounds.width * view.scale).toBeLessThanOrEqual(1440);
+  });
+
+  it("keeps a readable scale on a too-tall board instead of shrinking to thumbnails", () => {
+    const tall = { minX: 0, minY: 0, width: 300, height: 4000 };
+    const view = initialAtlasView(1440, 766, tall, noAnchors, positions);
+    expect(view.scale).toBeGreaterThanOrEqual(0.5);
+    expect(view.scale).toBeLessThanOrEqual(1);
+    expect(fitWholeAtlas(1440, 766, tall).scale).toBeGreaterThanOrEqual(MIN_SCALE);
+  });
+
+  it("agrees with Fit when the board fits, so Fit never zooms out and crops", () => {
+    const view = initialAtlasView(1440, 766, bounds, noAnchors, positions);
+    const fit = fitWholeAtlas(1440, 766, bounds);
+    const { zoomToFit } = fitAtlasFrame(1440, 766, bounds, {
+      minScale: MIN_SCALE,
+      maxScale: 1,
+      padX: 48,
+      padTop: 28,
+      padBottom: 170,
+      padLeft: 192,
+    });
+    if (zoomToFit >= 0.5) {
+      expect(view.scale).toBeCloseTo(fit.scale, 5);
+    }
+  });
+});

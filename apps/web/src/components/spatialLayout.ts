@@ -7,7 +7,7 @@
  * - **Tree groups** (Zone 1): a Root Task with children becomes a framed group
  *   whose title band sits above its tree spine. Collapsing a group shrinks it to
  *   one summary card without moving any other zone.
- * - **Standalone active Tasks** (Zone 2): `dispatched`, `queued`, and `held`
+ * - **Standalone Tasks** (Zone 2): matching Tasks of any status
  *   Tasks that own no tree and connect to nothing visible are laid out in a
  *   readable column beside Zone 1.
  * - The Completed Dock is an index only. Every matched Task, including terminal
@@ -28,6 +28,11 @@ export const GROUP_HEADER_HEIGHT = 44;
 export const GROUP_PADDING = 16;
 export const GROUP_GAP_Y = 24;
 export const ZONE_GAP_X = 120;
+/** Gutter between standalone columns: one grid step of breathing room. */
+const STANDALONE_GAP_X = 12;
+/** Standalone cards per row: `1` is the single column a narrow stage falls back to. */
+export const DEFAULT_STANDALONE_COLUMNS = 3;
+export const MAX_STANDALONE_COLUMNS = 8;
 
 /** One framed tree on the canvas. */
 export interface SpatialGroup {
@@ -53,7 +58,7 @@ export interface SpatialLayout {
   readonly groups: readonly SpatialGroup[];
   /** Terminal Tasks whose cards live in the Completed Dock instead. */
   readonly archived: readonly SnapshotTaskSummary[];
-  /** Standalone active Tasks, in display order. */
+  /** Standalone Tasks, in display order. */
   readonly standalone: readonly SnapshotTaskSummary[];
   readonly width: number;
   readonly height: number;
@@ -74,20 +79,6 @@ const countStatuses = (
   }
   return counts;
 };
-
-/** A Task's related Task ids, across the three real Hub relations. */
-function relatedIds(task: SnapshotTaskSummary, byId: ReadonlyMap<string, SnapshotTaskSummary>) {
-  const ids = new Set<string>();
-  if (task.parentTaskId !== null) ids.add(task.parentTaskId);
-  if (task.sourceTaskId !== null) ids.add(task.sourceTaskId);
-  for (const dependency of task.dependencies) ids.add(dependency);
-  for (const candidate of byId.values()) {
-    if (candidate.parentTaskId === task.id || candidate.sourceTaskId === task.id) {
-      ids.add(candidate.id);
-    }
-  }
-  return ids;
-}
 
 interface GroupDraft {
   readonly rootId: string;
@@ -175,41 +166,29 @@ function draftGroup(
 }
 
 /**
- * Build the three zones.
+ * Build the zones.
  *
  * Group frames stack in the left band by size (largest tree first) so the eye
- * lands on the biggest body of work; standalone active Tasks form a single
- * column to their right; the archive leaves the canvas.
+ * lands on the biggest body of work; standalone Tasks (which have no relation
+ * to route) tile into a width-aware grid to their right, so a flat board stays
+ * readable instead of becoming one several-thousand-pixel-tall column. The grid
+ * is ordered by creation and filled row-major, so a lifecycle update that keeps
+ * a Task's created time preserves its slot.
  */
 export function buildSpatialLayout(
   tasks: readonly SnapshotTaskSummary[],
   collapsedGroups: ReadonlySet<string> = new Set<string>(),
+  standaloneColumns: number = DEFAULT_STANDALONE_COLUMNS,
 ): SpatialLayout {
-  const byId = new Map<string, SnapshotTaskSummary>(tasks.map((task) => [task.id, task]));
-
-  /* All view contract: every Task in the supplied zero-result-filtered set is
-     a canvas node. The Completed Dock remains as an index, never as the only
-     place a terminal Task may exist. */
-  const onCanvas = [...tasks];
-  const onCanvasIds = new Set(onCanvas.map((task) => task.id));
+  const columns = Math.max(
+    1,
+    Math.min(MAX_STANDALONE_COLUMNS, Math.floor(standaloneColumns) || 1),
+  );
   const byRoot = new Map<string, SnapshotTaskSummary[]>();
-  for (const task of onCanvas) {
+  for (const task of tasks) {
     const members = byRoot.get(task.rootTaskId);
     if (members) members.push(task);
     else byRoot.set(task.rootTaskId, [task]);
-  }
-
-  /* A single-Task block whose Task owns no visible relation is standalone; a
-     lone Task that is referenced by, or depends on, another stays a "group of
-     one" so its edge still has both endpoints on the canvas. */
-  const connected = new Set<string>();
-  for (const task of onCanvas) {
-    for (const relatedId of relatedIds(task, byId)) {
-      if (onCanvasIds.has(relatedId) && relatedId !== task.id) {
-        connected.add(task.id);
-        connected.add(relatedId);
-      }
-    }
   }
 
   const groupDrafts: GroupDraft[] = [];
@@ -272,15 +251,23 @@ export function buildSpatialLayout(
   }
 
   const standaloneX = leftWidth > 0 ? leftWidth + ZONE_GAP_X : 0;
-  let standaloneY = 0;
-  let standaloneWidth = 0;
-  for (const task of standalone) {
-    const placed = { task, x: standaloneX, y: standaloneY };
+  const standaloneRows = Math.ceil(standalone.length / columns);
+  standalone.forEach((task, index) => {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    const placed = {
+      task,
+      x: standaloneX + column * (NODE_WIDTH + STANDALONE_GAP_X),
+      y: row * (NODE_HEIGHT + GROUP_GAP_Y),
+    };
     nodes.push(placed);
     positions.set(task.id, { x: placed.x, y: placed.y });
-    standaloneY += NODE_HEIGHT + GROUP_GAP_Y;
-    standaloneWidth = NODE_WIDTH;
-  }
+  });
+
+  const standaloneWidth =
+    standalone.length === 0
+      ? 0
+      : columns * NODE_WIDTH + (columns - 1) * STANDALONE_GAP_X;
 
   return {
     nodes,
@@ -291,7 +278,7 @@ export function buildSpatialLayout(
     width: Math.max(leftWidth, standaloneX + standaloneWidth, NODE_WIDTH),
     height: Math.max(
       leftY > 0 ? leftY - GROUP_GAP_Y : 0,
-      standaloneY > 0 ? standaloneY - GROUP_GAP_Y : 0,
+      standaloneRows > 0 ? standaloneRows * NODE_HEIGHT + (standaloneRows - 1) * GROUP_GAP_Y : 0,
       NODE_HEIGHT,
     ),
   };

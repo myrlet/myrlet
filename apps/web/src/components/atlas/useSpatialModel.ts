@@ -34,10 +34,11 @@ export function useSpatialModel(
   workers: readonly WorkerRecord[],
   offsets: AtlasOffsets,
   collapsedGroups: ReadonlySet<string>,
+  standaloneColumns: number = 1,
 ): SpatialModel {
   const spatial = useMemo(
-    () => buildSpatialLayout(tasks, collapsedGroups),
-    [tasks, collapsedGroups],
+    () => buildSpatialLayout(tasks, collapsedGroups, standaloneColumns),
+    [tasks, collapsedGroups, standaloneColumns],
   );
 
   const workerById = useMemo(() => {
