@@ -135,6 +135,10 @@ pub struct StubHub {
     claim_gate: Option<Arc<tokio::sync::Notify>>,
     claim_held: Arc<AtomicBool>,
     current_connection: Arc<std::sync::Mutex<String>>,
+    /// Keep at most a small number of stub-Hub scenarios alive at once. The suite spawns many
+    /// real Worker runtimes and processes; without a cap, a highly parallel test runner starves
+    /// them and unrelated report/claim waits time out.
+    _serial: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl StubHub {
@@ -524,6 +528,11 @@ struct Options {
 }
 
 async fn launch(options: Options) -> StubHub {
+    static SERIAL: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    let serial = Arc::clone(SERIAL.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(2))))
+        .acquire_owned()
+        .await
+        .expect("stub-Hub test slot");
     let (reports_tx, reports) = mpsc::unbounded_channel();
     let (frames_tx, frames) = mpsc::unbounded_channel();
     let (outbound_tx, outbound) = mpsc::unbounded_channel();
@@ -588,6 +597,7 @@ async fn launch(options: Options) -> StubHub {
         claim_gate: options.claim_gate,
         claim_held,
         current_connection,
+        _serial: serial,
     }
 }
 
