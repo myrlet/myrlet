@@ -149,7 +149,13 @@ async fn an_oversized_backlog_is_uploaded_as_ordered_bounded_batches_then_finish
         &home,
         "task_big",
         "startup prompt",
-        &[message_line(&big), message_line(&big), message_line(&big)],
+        &[
+            message_line(&big),
+            message_line(&big),
+            message_line(&big),
+            message_line(&big),
+            message_line(&big),
+        ],
     );
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
     let reports = collect_until_finish(&mut hub).await;
@@ -177,7 +183,7 @@ async fn an_oversized_backlog_is_uploaded_as_ordered_bounded_batches_then_finish
     assert!(batches >= 2, "the backlog is split into multiple uploads");
     assert_eq!(
         every_seq,
-        vec![0, 1, 2, 3],
+        vec![0, 1, 2, 3, 4, 5],
         "the startup prompt and all messages arrive exactly once, in order"
     );
     support::stop_worker(worker, shutdown).await;
@@ -454,4 +460,39 @@ async fn an_oversized_summary_is_bounded_and_finish_still_converges() {
         saw_summary_note,
         "the oversized Summary is replaced by an explicit, diagnosable note"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let huge = "x".repeat(5 * 1024 * 1024);
+    seed_finished_claude_task(
+        &home,
+        "task_huge_line",
+        "prompt",
+        &[
+            message_line(&huge),
+            message_line("later"),
+            result_line("final summary"),
+        ],
+    );
+    let (worker, shutdown) = start_worker(&mut hub, &home).await;
+    let reports = collect_until_finish(&mut hub).await;
+    let items: Vec<_> = reports.iter().filter_map(activity_items).flatten().collect();
+    assert_eq!(
+        items.iter().map(|item| item.seq).collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    assert!(items[1]
+        .text
+        .as_deref()
+        .unwrap()
+        .contains("exceeds the 4 MiB event read limit"));
+    assert_eq!(items[2].text.as_deref(), Some("later"));
+    assert!(reports.iter().any(|report| matches!(
+        report,
+        Report::Activity { harness_summary: Some(summary), .. } if summary == "final summary"
+    )));
+    support::stop_worker(worker, shutdown).await;
 }

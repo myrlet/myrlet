@@ -92,6 +92,8 @@ pub struct ActivityTailer {
     /// `key` → `(seq, name, input)` for tool calls started but not yet paired.
     pending: HashMap<String, (u64, String, Option<String>)>,
     offset: u64,
+    // Scan past an oversized record without checkpointing a partial line.
+    oversized_scan: Option<u64>,
     next_seq: u64,
     finalized: bool,
 }
@@ -106,6 +108,7 @@ impl ActivityTailer {
                 .map(|call| (call.key, (call.seq, call.name, call.input)))
                 .collect(),
             offset: checkpoint.offset,
+            oversized_scan: None,
             next_seq: checkpoint.next_seq.max(1),
             finalized: false,
         }
@@ -170,8 +173,12 @@ impl ActivityTailer {
             .iter()
             .rposition(|byte| *byte == b'\n')
             .map_or(0, |i| i + 1);
-        for line in String::from_utf8_lossy(&bytes[..complete]).lines() {
-            let _ = self.parser.push_line(line);
+        for line in bytes[..complete].split_inclusive(|byte| *byte == b'\n') {
+            // Oversized raw records were omitted, not parsed, during live capture.
+            if line.len() as u64 <= POLL_READ_LIMIT {
+                let text = String::from_utf8_lossy(line);
+                let _ = self.parser.push_line(text.trim_end_matches(['\r', '\n']));
+            }
         }
     }
 
@@ -180,33 +187,61 @@ impl ActivityTailer {
         self.parser.facts()
     }
 
-    /// Read every complete new line past the offset. The trailing partial line (no newline
-    /// yet) is left for the next poll. Returns only items, Summary, and the *candidate*
-    /// offset/next-seq; the caller persists the offset when uploading them.
+    /// Read one bounded chunk of complete lines. A trailing partial line is deferred.
+    /// The candidate checkpoint is persisted only after the resulting upload is accepted.
     pub fn poll(&mut self, events_path: &Path) -> ActivityBatch {
-        let mut batch = ActivityBatch::default();
-        match read_new_lines(events_path, &mut self.offset) {
-            Ok(Some(text)) => {
-                for line in text.lines() {
-                    let activities = self.parser.push_line(line);
-                    self.absorb(activities, &mut batch);
-                }
-            }
-            Ok(None) => {}
-            Err(error) => tracing::warn!(
-                path = %events_path.display(),
-                %error,
-                "events.jsonl read failed; no new Activity was observed this poll"
-            ),
-        }
-        self.fill_state(batch)
+        self.poll_chunk(events_path).0
     }
 
-    /// Finish the stream: emit the Summary that is only known once it ended, mark unpaired
-    /// tool calls `unknown`, and freeze the tailer. Idempotent.
+    fn poll_chunk(&mut self, events_path: &Path) -> (ActivityBatch, bool) {
+        let mut batch = ActivityBatch::default();
+        let more = match read_new_lines(events_path, &mut self.offset, &mut self.oversized_scan) {
+            Ok(chunk) => {
+                if chunk.omitted {
+                    tracing::warn!(
+                        path = %events_path.display(),
+                        offset = self.offset,
+                        "oversized events.jsonl record omitted"
+                    );
+                    self.absorb(
+                        vec![Activity::Message {
+                            text: "[record omitted by Worker: exceeds the 4 MiB event read limit]"
+                                .to_owned(),
+                        }],
+                        &mut batch,
+                    );
+                }
+                if let Some(text) = chunk.text {
+                    for line in text.lines() {
+                        let activities = self.parser.push_line(line);
+                        self.absorb(activities, &mut batch);
+                    }
+                }
+                chunk.more
+            }
+            Err(error) => {
+                tracing::warn!(
+                    path = %events_path.display(),
+                    %error,
+                    "events.jsonl read failed; no new Activity was observed this poll"
+                );
+                false
+            }
+        };
+        (self.fill_state(batch), more)
+    }
+
+    /// Drain one chunk of the ended stream. Finalize the Summary and unpaired calls only
+    /// once there are no more complete events to read. Call again while `ended` is false.
     pub fn finish(&mut self, events_path: &Path) -> ActivityBatch {
-        let mut batch = self.poll(events_path);
         if self.finalized {
+            return self.fill_state(ActivityBatch {
+                ended: true,
+                ..ActivityBatch::default()
+            });
+        }
+        let (mut batch, more) = self.poll_chunk(events_path);
+        if more {
             return batch;
         }
         self.finalized = true;
@@ -316,24 +351,68 @@ fn tool_input(value: &serde_json::Value) -> Option<String> {
 /// single reconciliation tick into an unbounded read.
 const POLL_READ_LIMIT: u64 = 4 * 1024 * 1024;
 
-/// Read at most [`POLL_READ_LIMIT`] bytes from `offset`, advancing `offset` past the last
-/// complete line in that window. A trailing partial line is left for the next poll. A missing
-/// file is `Ok(None)`; every other I/O failure is returned so the caller can record it.
-fn read_new_lines(path: &Path, offset: &mut u64) -> std::io::Result<Option<String>> {
+#[derive(Default)]
+struct ReadChunk {
+    text: Option<String>,
+    more: bool,
+    omitted: bool,
+}
+
+/// Read at most one chunk, advancing the candidate offset only past complete lines.
+/// If a raw line exceeds the chunk, scan it incrementally without buffering it. Keep the
+/// checkpoint at the start of that line until its newline is found, so a restart can
+/// reproduce the omission and sequence number.
+fn read_new_lines(
+    path: &Path,
+    offset: &mut u64,
+    oversized_scan: &mut Option<u64>,
+) -> std::io::Result<ReadChunk> {
     let mut file = match std::fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ReadChunk::default());
+        }
         Err(error) => return Err(error),
     };
-    file.seek(SeekFrom::Start(*offset))?;
+    let start = oversized_scan.unwrap_or(*offset);
+    file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
     file.take(POLL_READ_LIMIT).read_to_end(&mut bytes)?;
-    let Some(newline) = bytes.iter().rposition(|byte| *byte == b'\n') else {
-        return Ok(None);
-    };
-    let complete = &bytes[..=newline];
-    *offset += complete.len() as u64;
-    Ok(Some(String::from_utf8_lossy(complete).into_owned()))
+    let full = bytes.len() as u64 == POLL_READ_LIMIT;
+
+    if oversized_scan.is_some() {
+        if let Some(newline) = bytes.iter().position(|byte| *byte == b'\n') {
+            *offset = start + newline as u64 + 1;
+            *oversized_scan = None;
+            return Ok(ReadChunk {
+                more: true,
+                omitted: true,
+                ..ReadChunk::default()
+            });
+        }
+        *oversized_scan = Some(start + bytes.len() as u64);
+        return Ok(ReadChunk {
+            more: full,
+            ..ReadChunk::default()
+        });
+    }
+
+    if let Some(newline) = bytes.iter().rposition(|byte| *byte == b'\n') {
+        let complete = &bytes[..=newline];
+        *offset += complete.len() as u64;
+        return Ok(ReadChunk {
+            text: Some(String::from_utf8_lossy(complete).into_owned()),
+            more: full,
+            omitted: false,
+        });
+    }
+    if full {
+        *oversized_scan = Some(start + bytes.len() as u64);
+    }
+    Ok(ReadChunk {
+        more: full,
+        ..ReadChunk::default()
+    })
 }
 
 #[cfg(test)]

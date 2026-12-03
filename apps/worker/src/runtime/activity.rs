@@ -76,13 +76,13 @@ impl ActivityTracker {
     /// Parse new complete lines, or finalize the stream once handling has ended.
     pub(crate) fn refresh(&mut self, finish: bool) {
         let batch = if finish && !self.finalized {
-            self.finalized = true;
             self.tailer.finish(&self.events_path)
         } else if self.finalized {
             return;
         } else {
             self.tailer.poll(&self.events_path)
         };
+        self.finalized = batch.ended;
         self.queue.extend(batch.items);
         if let Some(summary) = batch.summary {
             self.summary = Some(summary);
@@ -124,7 +124,7 @@ impl ActivityTracker {
     /// prefix. The persisted checkpoint is the caller's decision, made only when `drained`.
     pub(crate) fn acknowledged(&mut self, acknowledged: usize, final_payload: bool) {
         self.queue.drain(..acknowledged.min(self.queue.len()));
-        if final_payload {
+        if final_payload && self.finalized {
             self.final_payload_acked = true;
         }
     }
