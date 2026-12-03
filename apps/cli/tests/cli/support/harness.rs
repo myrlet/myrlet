@@ -40,6 +40,16 @@ pub(crate) enum SubmitReply {
     InvalidJson,
 }
 
+/// How the stub answers `POST /v1/tasks/{id}/cancel`.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CancelReply {
+    /// A normal cancelled Task.
+    #[default]
+    Ok,
+    /// A permission-tier denial.
+    Forbidden,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Hub {
     pub(crate) log: Arc<Mutex<Vec<Recorded>>>,
@@ -48,12 +58,20 @@ pub(crate) struct Hub {
     pub(crate) events_mode: Arc<Mutex<EventsMode>>,
     pub(crate) events_requests: Arc<Mutex<usize>>,
     pub(crate) submit_reply: Arc<Mutex<SubmitReply>>,
+    pub(crate) cancel_reply: Arc<Mutex<CancelReply>>,
 }
 
 impl Hub {
     pub(crate) fn with_task_input(input: Value) -> Self {
         Self {
             task_input: Arc::new(Mutex::new(Some(input))),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_cancel_reply(reply: CancelReply) -> Self {
+        Self {
+            cancel_reply: Arc::new(Mutex::new(reply)),
             ..Self::default()
         }
     }
@@ -121,6 +139,7 @@ pub(crate) async fn capture(
 pub(crate) fn router(hub: Hub) -> Router {
     let task_input = Arc::clone(&hub.task_input);
     let submit_reply = Arc::clone(&hub.submit_reply);
+    let cancel_reply = Arc::clone(&hub.cancel_reply);
     let events_hub = hub.clone();
     Router::new()
         .route("/v1/snapshot", get(|| async { Json(snapshot_value()) }))
@@ -227,7 +246,24 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/tasks/:id/cancel",
-            post(|| async { Json(task("cancelled", Value::Null)) }),
+            post(move || {
+                let cancel_reply = Arc::clone(&cancel_reply);
+                async move {
+                    match *cancel_reply.lock().unwrap() {
+                        CancelReply::Ok => Json(task("cancelled", Value::Null)).into_response(),
+                        CancelReply::Forbidden => (
+                            StatusCode::FORBIDDEN,
+                            Json(json!({
+                                "error": "Forbidden",
+                                "message": "the owner or admin tier is required for coordination",
+                                "requiredTier": "owner",
+                                "currentTier": "worker",
+                            })),
+                        )
+                            .into_response(),
+                    }
+                }
+            }),
         )
         .route(
             "/v1/tasks/:id/finish",

@@ -103,9 +103,7 @@ async fn capabilities_list_add_and_remove() {
 }
 
 #[tokio::test]
-async fn a_worker_coordination_command_reaches_the_hub_with_the_summary_read() {
-    // A Worker may read a directly related Task only as a summary; a coordination command
-    // must still reach the Hub and surface its 403.
+async fn cancel_sends_one_request_with_a_worker_bearer_token() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer");
@@ -119,7 +117,40 @@ async fn a_worker_coordination_command_reaches_the_hub_with_the_summary_read() {
     .await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let requests = hub.all();
-    assert_eq!(requests.len(), 1, "a cancel no longer pre-reads the Task");
+    assert_eq!(requests.len(), 1, "a cancel sends exactly one request");
+    assert_eq!(requests[0].path, "/v1/tasks/task_related/cancel");
+    assert_eq!(
+        requests[0].authorization.as_deref(),
+        Some("Bearer worker-bearer")
+    );
+}
+
+#[tokio::test]
+async fn cancel_surfaces_the_hub_forbidden_response() {
+    let hub = Hub::with_cancel_reply(CancelReply::Forbidden);
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer");
+
+    let (code, _, err) = run_with_home(
+        &["tasks", "cancel", "task_related"],
+        &url,
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(
+        err.contains(
+            "Hub returned 403 (Forbidden): the owner or admin tier is required for coordination"
+        ),
+        "{err}"
+    );
+    let requests = hub.all();
+    assert_eq!(
+        requests.len(),
+        1,
+        "a denied cancel sends exactly one request"
+    );
     assert_eq!(requests[0].path, "/v1/tasks/task_related/cancel");
     assert_eq!(
         requests[0].authorization.as_deref(),
