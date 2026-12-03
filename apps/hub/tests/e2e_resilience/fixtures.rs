@@ -198,6 +198,7 @@ executors:
             'Progress file: '*) progress="${line#Progress file: }" ;;
           esac
         done
+        umask 077
         printf '{"progress":[{"index":1,"title":"gpu queued ok","status":"done"}]}' > "$progress"
 "#;
     document.replace("HUB_URL", hub_url)
@@ -258,6 +259,7 @@ executors:
           esac
         done
         sleep 2
+        umask 077
         printf '# Long task result\n\nNo progress was ever written.\n' > "$result"
 "#;
     document

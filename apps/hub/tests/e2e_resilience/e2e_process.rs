@@ -35,6 +35,7 @@ executors:
             'Optionally write the final Markdown result '*) result="$(printf '%s\n' "${line##* to }" | sed 's/,.*//')" ;;
           esac
         done
+        umask 077
         printf '{"progress":[{"index":1,"title":"e2e progress ok","status":"done"}]}' > "$progress"
         printf '# Findings\n' > "$result"
   - kind: pi
@@ -172,6 +173,7 @@ executors:
             'Optionally write the final Markdown result '*) result="${line##* to }"; result="${result%%,*}" ;;
           esac
         done
+        umask 077
         printf '# Harness result\n\n- done via CLI\n' > "$result"
         MYRLET_HOME=MYRLET_HOME_VALUE "$MYRLET_CLI" done "$task" > /dev/null 2>&1 || printf 'done command failed\n' >> "$result"
 "#;
