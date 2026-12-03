@@ -72,8 +72,12 @@ fn authorize(env: &Env<'_>, requires_admin: bool, label: &str) -> Result<Client,
     } else {
         worker_credential(env)?
     };
-    Client::new_with_ca(env.hub_url, bearer, env.hub_ca_file.map(std::path::Path::new))
-        .map_err(|error| CliError::Runtime(error.to_string()))
+    Client::new_with_ca(
+        env.hub_url,
+        bearer,
+        env.hub_ca_file.map(std::path::Path::new),
+    )
+    .map_err(|error| CliError::Runtime(error.to_string()))
 }
 
 /// Read the Worker's own Hub-issued credential from `MYRLET_HOME`, failing closed.
