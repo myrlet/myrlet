@@ -38,6 +38,42 @@ pub(super) enum ProgressOutcome {
     StampExhausted,
 }
 
+impl ProgressOutcome {
+    /// Record one reconciliation outcome on the Worker's local diagnostic log.
+    ///
+    /// Every variant is named explicitly, so a new outcome cannot be dropped silently. Only
+    /// outcomes that leave the Harness's write unsent or unacknowledged emit a line; the
+    /// recorded reason is the validation or storage failure, never the Progress content.
+    pub(super) fn log(&self, task_id: &TaskId) {
+        match self {
+            Self::Missing
+            | Self::Unchanged
+            | Self::Confirmed
+            | Self::Disconnected
+            | Self::Pending => {}
+            Self::Invalid(reason) => tracing::warn!(
+                task = %task_id,
+                reason = %reason,
+                "progress file was rejected; nothing was sent and pending intent is kept"
+            ),
+            Self::Storage(error) => tracing::warn!(
+                task = %task_id,
+                %error,
+                "progress was not sent because its intent could not be saved"
+            ),
+            Self::ConfirmedUnsaved(error) => tracing::warn!(
+                task = %task_id,
+                %error,
+                "confirmed progress ack was not saved; it will replay"
+            ),
+            Self::StampExhausted => tracing::warn!(
+                task = %task_id,
+                "progress was not sent because its stamp cannot advance"
+            ),
+        }
+    }
+}
+
 impl RuntimeCore {
     /// One serialized reconciliation pass for a Task's Progress.
     ///
@@ -167,6 +203,121 @@ mod tests {
     use myrlet_protocol::SlotId;
     use myrlet_worker::LocalTaskRecord;
     use std::path::PathBuf;
+
+    /// Run `body` under a private capturing subscriber and return everything it logged.
+    fn logged(body: impl FnOnce()) -> String {
+        use std::sync::{Arc, Mutex};
+
+        use tracing_subscriber::fmt::MakeWriter;
+
+        #[derive(Clone, Default)]
+        struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+        impl std::io::Write for Buffer {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        impl<'a> MakeWriter<'a> for Buffer {
+            type Writer = Buffer;
+
+            fn make_writer(&'a self) -> Self::Writer {
+                self.clone()
+            }
+        }
+
+        let buffer = Buffer::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(buffer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, body);
+        let bytes = buffer
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    #[test]
+    fn every_failure_outcome_is_logged_and_benign_outcomes_stay_silent() {
+        let task = TaskId::new("task_1");
+        for outcome in [
+            ProgressOutcome::Invalid("progress file is not a valid Progress document".into()),
+            ProgressOutcome::Storage("disk full".into()),
+            ProgressOutcome::ConfirmedUnsaved("disk full".into()),
+            ProgressOutcome::StampExhausted,
+        ] {
+            let text = logged(|| outcome.log(&task));
+            assert!(text.contains("WARN"), "{outcome:?} must be visible: {text}");
+            assert!(
+                text.contains("task_1"),
+                "{outcome:?} must name the Task: {text}"
+            );
+        }
+        for outcome in [
+            ProgressOutcome::Missing,
+            ProgressOutcome::Unchanged,
+            ProgressOutcome::Confirmed,
+            ProgressOutcome::Disconnected,
+            ProgressOutcome::Pending,
+        ] {
+            let text = logged(|| outcome.log(&task));
+            assert!(text.is_empty(), "{outcome:?} must not log: {text}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_invalid_file_is_logged_without_its_content() {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+        let directory = tempfile::Builder::new()
+            .prefix("mrl-progress-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("private temp dir");
+        let path = directory.path().join("progress.json");
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .expect("open progress");
+        // A torn write: the payload is rejected and its secret title must never reach the log.
+        file.write_all(br#"{"progress":[{"index":1,"title":"SECRET-SENTINEL"#)
+            .expect("write progress");
+        file.sync_all().expect("sync progress");
+
+        let outcome = match read_local_progress(&path) {
+            LocalProgress::Invalid(error) => ProgressOutcome::Invalid(error.to_string()),
+            other => panic!("expected an invalid reading, got {other:?}"),
+        };
+        let text = logged(|| outcome.log(&TaskId::new("task_1")));
+        assert!(
+            text.contains("WARN"),
+            "the rejection must be visible: {text}"
+        );
+        assert!(text.contains("progress file was rejected"), "{text}");
+        assert!(text.contains("not a valid Progress document"), "{text}");
+        assert!(text.contains("task_1"), "{text}");
+        assert!(
+            !text.contains("SECRET-SENTINEL"),
+            "the Progress content must never be logged: {text}"
+        );
+    }
 
     fn record() -> LocalTaskRecord {
         LocalTaskRecord::new(

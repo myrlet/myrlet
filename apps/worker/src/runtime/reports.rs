@@ -15,7 +15,6 @@ use tokio::task::JoinHandle;
 use tokio::time::Interval;
 
 use super::blocking;
-use super::progress::ProgressOutcome;
 use super::registry::TaskEntry;
 use super::{RuntimeCore, RuntimeError, PROGRESS_FALLBACK_POLL, REPORT_POLL};
 use crate::reporting::ReportError;
@@ -120,23 +119,8 @@ impl RuntimeCore {
                     // One read per Task per tick inside reconciliation: a durable intent
                     // replays, a changed file sends, and an unchanged one writes nothing.
                     for task_id in self.store.unsettled_task_ids() {
-                        match self.reconcile_progress(&task_id).await {
-                            ProgressOutcome::Storage(error) => tracing::warn!(
-                                task = %task_id,
-                                %error,
-                                "progress was not sent because its intent could not be saved"
-                            ),
-                            ProgressOutcome::ConfirmedUnsaved(error) => tracing::warn!(
-                                task = %task_id,
-                                %error,
-                                "confirmed progress ack was not saved; it will replay"
-                            ),
-                            ProgressOutcome::StampExhausted => tracing::warn!(
-                                task = %task_id,
-                                "progress was not sent because its stamp cannot advance"
-                            ),
-                            _ => {}
-                        }
+                        let outcome = self.reconcile_progress(&task_id).await;
+                        outcome.log(&task_id);
                     }
                 }
             }
@@ -214,18 +198,8 @@ impl RuntimeCore {
             self.post_finish_if_pending(task_id, &connection_id).await;
         }
         self.sync_result(&record, &connection_id).await;
-        match self.reconcile_progress_locked(task_id).await {
-            ProgressOutcome::Storage(error) => {
-                tracing::warn!(task = %task_id, %error, "progress intent was not saved; nothing sent")
-            }
-            ProgressOutcome::ConfirmedUnsaved(error) => {
-                tracing::warn!(task = %task_id, %error, "confirmed progress ack was not saved")
-            }
-            ProgressOutcome::StampExhausted => {
-                tracing::warn!(task = %task_id, "progress stamp cannot advance; nothing sent")
-            }
-            _ => {}
-        }
+        let outcome = self.reconcile_progress_locked(task_id).await;
+        outcome.log(task_id);
         self.release_start_if_settled(&entry, task_id);
     }
 

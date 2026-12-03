@@ -605,3 +605,92 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
 
     support::stop_worker(worker, shutdown).await;
 }
+
+/// An invalid Progress file is deferred, but never silently: the fallback poll records the
+/// rejection locally, names the Task, keeps the payload out of the log, and writes no Hub.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invalid_file_is_logged_by_the_fallback_poll_without_its_content() {
+    use std::sync::{Arc, Mutex};
+
+    use tracing_subscriber::fmt::MakeWriter;
+
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> MakeWriter<'a> for Captured {
+        type Writer = Captured;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    fn text(captured: &Captured) -> String {
+        String::from_utf8_lossy(
+            &captured
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+        .into_owned()
+    }
+
+    // This test binary installs the one capturing subscriber; no other test here does.
+    let captured = Captured::default();
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(captured.clone())
+            .finish(),
+    )
+    .expect("install the capturing subscriber for this test binary");
+
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+
+    // A torn write: the payload is rejected and its title must never reach the log.
+    write_progress(
+        &home.worker_tasks_dir().join("task_one/progress.json"),
+        r#"{"progress":[{"index":1,"title":"SECRET-SENTINEL"#,
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !text(&captured).contains("progress file was rejected") {
+        let logged = text(&captured);
+        assert!(
+            Instant::now() < deadline,
+            "the rejected Progress file was never logged: {logged}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let logged = text(&captured);
+    assert!(logged.contains("task_one"), "{logged}");
+    assert!(
+        !logged.contains("SECRET-SENTINEL"),
+        "the Progress content must never be logged: {logged}"
+    );
+
+    // Invalid input stays local: nothing is reported to the Hub.
+    let quiet = tokio::time::timeout(Duration::from_millis(700), hub.next_report()).await;
+    assert!(
+        quiet.is_err(),
+        "invalid input must not write the Hub: {quiet:?}"
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
