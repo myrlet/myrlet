@@ -1,23 +1,6 @@
-/**
- * Read-only Task Detail pane with two segmented tabs: Overview and
- * Activity (N). The raw JSON and the workbench's dual-column reading are
- * header toggles, not tabs. Every write entry point (Submit / Finish / Cancel /
- * Subtask / Copy-Retry) belongs to the CLI, not this UI.
- *
- * The panel orchestrates: it owns the active tab, the sliding tab indicator,
- * JSON mode, the Result reader overlay and its focus/scroll restoration, the
- * Activity page lifecycle, the failure notice, and the sticky header. Each tab
- * is a small view with narrow props (`./taskDetail/`), and the ancestry
- * projection is React-free (`./taskDetail/projections`).
- *
- * Facts come from the Hub and the Harness only. `finished` reads "Handling
- * ended", cancellation states such as `uncertain` stay visible, and a missing
- * claim, run record, Progress, or Activity is stated explicitly instead of
- * being guessed.
- */
-
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode, RefObject } from "react";
+/** Read-only Task inspector, report reader launch and on-demand diagnostics. */
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { ArrowLeft, ArrowUpRight, Inbox, RotateCcw } from "lucide-react";
 
 import type { HubClient } from "../api/client";
@@ -33,11 +16,10 @@ import {
   LoadedDetailHeader,
   PendingDetailHeader,
 } from "./taskDetail/DetailHeader";
-import { OverviewView } from "./taskDetail/OverviewView";
 import { ActivityTabView } from "./taskDetail/ActivityTabView";
 import { JsonViewer } from "./taskDetail/JsonViewer";
+import { UnifiedTaskPanel } from "./taskDetail/UnifiedTaskPanel";
 
-export type DetailTab = "overview" | "activity";
 
 function WorkerQuickView({
   worker,
@@ -105,14 +87,6 @@ function WorkerQuickView({
   );
 }
 
-/** Exactly two tabs; the count is the Task's captured Activity items. */
-function tabEntries(activityCount: number): readonly { id: DetailTab; label: string }[] {
-  return [
-    { id: "overview", label: "Overview" },
-    { id: "activity", label: `Activity (${activityCount})` },
-  ];
-}
-
 export interface TaskDetailPanelProps {
   readonly selectedTaskId: string | null;
   readonly summary: SnapshotTaskSummary | null;
@@ -127,14 +101,12 @@ export interface TaskDetailPanelProps {
   readonly onRetry: () => void;
   /** Dismiss the failure notice and keep the panel open. */
   readonly onDismissError: () => void;
-  /** The live Hub session client, so the Activity tab can page its timeline. */
+  /** The live Hub session client, so the reference column can page Activity. */
   readonly clientRef: RefObject<HubClient | null>;
   /** Opens a report in the workspace's main reading column. */
   readonly onOpenReport: (report: TaskReportView) => void;
   readonly returnTask?: { readonly id: string; readonly title: string } | null;
   readonly onReturnTask?: () => void;
-  /** Dev-only visual preview rendered above the Overview tab content. */
-  readonly progressPreview?: ReactNode;
   /** Latest `task.activity` hint from the Hub session, if any. */
   readonly activityHint?: ActivityHint | null;
   /** Display titles keyed by Task id from the loaded Snapshot. */
@@ -144,19 +116,14 @@ export interface TaskDetailPanelProps {
   readonly workers?: readonly WorkerRecord[];
   /** Opens the Workers surface focused on a Worker. */
   readonly onOpenWorker?: (workerId: string) => void;
-  /** Opens the Task in Canvas to explore its relationships. */
   readonly onExploreRelations?: (taskId: string) => void;
   readonly onLocateInList?: (taskId: string) => void;
-  /** Workbench mode: hide the tabs and render Activity beside Overview. */
+  /** Workbench mode: render the unified Task workspace wider. */
   readonly expanded?: boolean;
   /** Toggles workbench mode; the header's `⤢` button calls it. */
   readonly onToggleExpanded?: () => void;
-  readonly activeTab?: DetailTab;
-  readonly onTabChange?: (tab: DetailTab) => void;
   readonly restoreScrollTop?: number;
-  readonly onScrollPositionChange?: (tab: DetailTab, scrollTop: number) => void;
-  readonly wideActivitySeq?: number | null;
-  readonly onOpenWideActivity?: (seq: number | null) => void;
+  readonly onScrollPositionChange?: (scrollTop: number) => void;
 }
 
 export function TaskDetailPanel(props: TaskDetailPanelProps) {
@@ -176,7 +143,6 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     onOpenReport,
     returnTask = null,
     onReturnTask,
-    progressPreview,
     activityHint = null,
     taskLabels,
     workerOnline,
@@ -186,50 +152,42 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     onLocateInList,
     expanded = false,
     onToggleExpanded,
-    activeTab,
-    onTabChange,
     restoreScrollTop,
     onScrollPositionChange,
-    wideActivitySeq = null,
-    onOpenWideActivity,
   } = props;
 
-  const [internalTab, setInternalTab] = useState<DetailTab>("overview");
-  const tab = activeTab ?? internalTab;
-  const setTab = (next: DetailTab): void => {
-    if (onTabChange === undefined) setInternalTab(next);
-    else onTabChange(next);
-  };
   const [jsonMode, setJsonMode] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsBackRef = useRef<HTMLButtonElement | null>(null);
+  const detailsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const mainScrollRef = useRef(0);
   const [workerQuickId, setWorkerQuickId] = useState<string | null>(null);
   const [showPendingSkeleton, setShowPendingSkeleton] = useState(false);
   const detailBodyRef = useRef<HTMLDivElement | null>(null);
-  const tabScrollRef = useRef<Record<DetailTab, number>>({
-    overview: 0,
-    activity: 0,
-  });
-  const progressSummary = summary?.progressSummary ?? null;
-  const tabIdPrefix = useId();
 
   const selectionId = selectedTaskId ?? task?.id ?? null;
 
-  // A new Task selection always starts on Overview with the tabs, not the raw
-  // JSON from the previous Task.
+  // A new Task selection starts at the top, not the raw JSON or a prior
+  // worker drill-down.
   useEffect(() => {
-    if (activeTab === undefined) {
-      setInternalTab("overview");
-    }
     setJsonMode(false);
+    setDetailsOpen(false);
     setWorkerQuickId(null);
-    tabScrollRef.current = { overview: 0, activity: 0 };
-  }, [activeTab, selectionId]);
+    mainScrollRef.current = 0;
+  }, [selectionId]);
+
+  useEffect(() => {
+    if (!detailsOpen) return;
+    const frame = window.requestAnimationFrame(() => detailsBackRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [detailsOpen]);
 
   useLayoutEffect(() => {
     if (detailBodyRef.current !== null) {
       detailBodyRef.current.scrollTop =
-        restoreScrollTop ?? tabScrollRef.current[tab];
+        restoreScrollTop ?? mainScrollRef.current;
     }
-  }, [restoreScrollTop, selectionId, tab]);
+  }, [restoreScrollTop, selectionId]);
 
   useEffect(() => {
     if (!loading || task !== null) {
@@ -240,11 +198,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     return () => window.clearTimeout(timer);
   }, [loading, task]);
 
-  // Activity belongs to the selected Task; it is read only while Activity is
-  // on screen. A `task.activity` hint for this Task re-reads the loaded range,
-  // including an item corrected in place at the same `seq` (and beyond the
-  // first page).
-  const activityVisible = task !== null && (jsonMode ? false : expanded || tab === "activity");
+  const activityVisible = task !== null && detailsOpen && !jsonMode;
   const activity = useTaskActivity({ taskId: selectionId, clientRef });
   useActivityAutoRead(activity, {
     taskId: selectionId,
@@ -329,25 +283,29 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     );
   }
 
+  const header = (
+      <LoadedDetailHeader
+        task={task}
+        tree={tree}
+        loading={loading}
+        copyId={() => onCopyText("Task ID", task.id)}
+        onCopyText={onCopyText}
+        onSelectTask={onSelectTask}
+        onClose={onClose}
+        jsonMode={jsonMode}
+        onToggleJson={() => setJsonMode(!jsonMode)}
+        expanded={expanded}
+        onToggleExpanded={onToggleExpanded ?? (() => undefined)}
+        returnTask={returnTask}
+        onReturnTask={onReturnTask}
+        onLocateInList={onLocateInList}
+      />
+  );
+
   if (jsonMode) {
     return (
       <aside className="detail-pane" aria-label="Task detail">
-        <LoadedDetailHeader
-          task={task}
-          tree={tree}
-          loading={loading}
-          copyId={() => onCopyText("Task ID", task.id)}
-          onCopyText={onCopyText}
-          onSelectTask={onSelectTask}
-          onClose={onClose}
-          jsonMode
-          onToggleJson={() => setJsonMode(false)}
-          expanded={expanded}
-          onToggleExpanded={onToggleExpanded ?? (() => undefined)}
-          returnTask={returnTask}
-          onReturnTask={onReturnTask}
-          onLocateInList={onLocateInList}
-        />
+        {header}
         <div className="detail-body">
           {error === null ? null : (
             <DetailErrorNotice
@@ -363,6 +321,45 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     );
   }
 
+  if (detailsOpen) {
+    return (
+      <aside className="detail-pane" aria-label="Task execution details">
+        {header}
+        <div className="detail-body task-details-view">
+          <button
+            ref={detailsBackRef}
+            type="button"
+            className="task-details-back"
+            onClick={() => {
+              setDetailsOpen(false);
+              window.requestAnimationFrame(() => {
+                detailsTriggerRef.current?.focus();
+                if (detailBodyRef.current !== null) {
+                  detailBodyRef.current.scrollTop = mainScrollRef.current;
+                }
+              });
+            }}
+          >
+            ← 返回任务
+          </button>
+          {error === null ? null : (
+            <DetailErrorNotice
+              message={error}
+              busy={loading}
+              onRetry={onRetry}
+              onDismiss={onDismissError}
+            />
+          )}
+          <ActivityTabView
+            task={task}
+            activity={activity}
+            onCopyText={onCopyText}
+          />
+        </div>
+      </aside>
+    );
+  }
+
   const quickWorker =
     workerQuickId === null
       ? null
@@ -370,22 +367,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
   if (quickWorker !== null) {
     return (
       <aside className="detail-pane" aria-label="Task detail">
-        <LoadedDetailHeader
-          task={task}
-          tree={tree}
-          loading={loading}
-          copyId={() => onCopyText("Task ID", task.id)}
-          onCopyText={onCopyText}
-          onSelectTask={onSelectTask}
-          onClose={onClose}
-          jsonMode={false}
-          onToggleJson={() => setJsonMode(true)}
-          expanded={expanded}
-          onToggleExpanded={onToggleExpanded ?? (() => undefined)}
-          returnTask={returnTask}
-          onReturnTask={onReturnTask}
-          onLocateInList={onLocateInList}
-        />
+        {header}
         <WorkerQuickView
           worker={quickWorker}
           task={task}
@@ -401,152 +383,41 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
 
   return (
     <aside className="detail-pane" aria-label="Task detail">
-      <LoadedDetailHeader
-        task={task}
-        tree={tree}
-        loading={loading}
-        copyId={() => onCopyText("Task ID", task.id)}
-        onCopyText={onCopyText}
-        onSelectTask={onSelectTask}
-        onClose={onClose}
-        jsonMode={false}
-        onToggleJson={() => setJsonMode(true)}
-        expanded={expanded}
-        onToggleExpanded={onToggleExpanded ?? (() => undefined)}
-        returnTask={returnTask}
-        onReturnTask={onReturnTask}
-        onLocateInList={onLocateInList}
-      />
+      {header}
 
-      {expanded ? null : (
-        <div className="detail-tabs" role="tablist" aria-label="Task detail sections">
-          <span className="detail-tab-indicator" data-index={tab === "overview" ? 0 : 1} aria-hidden="true" />
-          {tabEntries(task.activityCount).map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              id={`${tabIdPrefix}-tab-${entry.id}`}
-              className="detail-tab"
-              data-active={tab === entry.id}
-              aria-selected={tab === entry.id}
-              aria-controls={`${tabIdPrefix}-tabpanel`}
-              tabIndex={tab === entry.id ? 0 : -1}
-              onClick={() => {
-                if (detailBodyRef.current !== null) {
-                  tabScrollRef.current[tab] = detailBodyRef.current.scrollTop;
-                }
-                setTab(entry.id);
-              }}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {expanded ? (
-        <div className="detail-body detail-body-workbench" data-reading={tab}>
-          {error === null ? null : (
-            <DetailErrorNotice
-              message={error}
-              busy={loading}
-              onRetry={onRetry}
-              onDismiss={onDismissError}
-            />
-          )}
-          {tab === "activity" ? (
-            <div className="detail-wide-activity" aria-label="Full Activity timeline">
-              <ActivityTabView
-                task={task}
-                activity={activity}
-                onCopyText={onCopyText}
-                focusSeq={wideActivitySeq}
-              />
-            </div>
-          ) : (
-          <div className="detail-columns">
-            <div className="detail-column detail-column-activity" aria-label="Activity column">
-              <ActivityTabView
-                task={task}
-                activity={activity}
-                onCopyText={onCopyText}
-                focusSeq={wideActivitySeq}
-              />
-            </div>
-            <div className="detail-column detail-column-overview" aria-label="Overview column">
-              {progressPreview}
-              <OverviewView
-                task={task}
-                progressSummary={progressSummary}
-                tree={tree}
-                onCopyText={onCopyText}
-                onOpenReport={openReport}
-                onSelectTask={onSelectTask}
-                taskLabels={taskLabels}
-                workerOnline={workerOnline}
-                workerRecords={workers}
-                refreshing={loading}
-                onOpenWorker={(workerId) => setWorkerQuickId(workerId)}
-                onExploreRelations={onExploreRelations}
-              />
-            </div>
-          </div>
-          )}
-        </div>
-      ) : (
-        <div
-          className="detail-body"
-          id={`${tabIdPrefix}-tabpanel`}
-          role="tabpanel"
-          aria-labelledby={`${tabIdPrefix}-tab-${tab}`}
-          ref={detailBodyRef}
-          onScroll={(event) => {
-            tabScrollRef.current[tab] = event.currentTarget.scrollTop;
-            onScrollPositionChange?.(tab, event.currentTarget.scrollTop);
-          }}
-        >
-          {error === null ? null : (
-            <DetailErrorNotice
-              message={error}
-              busy={loading}
-              onRetry={onRetry}
-              onDismiss={onDismissError}
-            />
-          )}
-
-          {tab === "overview" && (
-            <>
-              {progressPreview}
-              <OverviewView
-                task={task}
-                progressSummary={progressSummary}
-                tree={tree}
-                onCopyText={onCopyText}
-                onOpenReport={openReport}
-                onOpenActivity={() => setTab("activity")}
-                onSelectTask={onSelectTask}
-                taskLabels={taskLabels}
-                workerOnline={workerOnline}
-                workerRecords={workers}
-                refreshing={loading}
-                onOpenWorker={(workerId) => setWorkerQuickId(workerId)}
-                onExploreRelations={onExploreRelations}
-              />
-            </>
-          )}
-          {tab === "activity" && (
-            <ActivityTabView
-              task={task}
-              activity={activity}
-              onCopyText={onCopyText}
-              focusSeq={wideActivitySeq}
-              onOpenWide={(seq) => onOpenWideActivity?.(seq)}
-            />
-          )}
-        </div>
-      )}
-
+      <div
+        ref={detailBodyRef}
+        className={expanded ? "detail-body detail-body-workbench" : "detail-body"}
+        onScroll={(event) => {
+          mainScrollRef.current = event.currentTarget.scrollTop;
+          onScrollPositionChange?.(event.currentTarget.scrollTop);
+        }}
+      >
+        {error === null ? null : (
+          <DetailErrorNotice
+            message={error}
+            busy={loading}
+            onRetry={onRetry}
+            onDismiss={onDismissError}
+          />
+        )}
+        <UnifiedTaskPanel
+          task={task}
+          progressSummary={summary?.id === task.id ? summary.progressSummary : null}
+          tree={tree}
+          onCopyText={onCopyText}
+          onOpenReport={openReport}
+          onOpenDetails={() => setDetailsOpen(true)}
+          onOpenWorker={setWorkerQuickId}
+          onExploreRelations={onExploreRelations}
+          onSelectTask={onSelectTask}
+          taskLabels={taskLabels}
+          workerOnline={workerOnline}
+          workerRecords={workers}
+          refreshing={loading}
+          detailsTriggerRef={detailsTriggerRef}
+        />
+      </div>
     </aside>
   );
 }
