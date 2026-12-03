@@ -1,63 +1,40 @@
 # Hub-managed prompts and skills
 
-**Status: proposed / pending maintainer approval.** Refs [#137](https://github.com/myrlet/myrlet/issues/137).
+**Proposed in [#137](https://github.com/myrlet/myrlet/issues/137). Pending maintainer approval.** All commands and routes below describe the proposal.
 
-Operators repeat delivery and review instructions in Task prompts. Workspace prompts already live on the Hub, but a Worker prompt changes only through `worker.yaml` on its machine, and a reusable procedure such as [`skills/myrlet`](../../skills/myrlet/SKILL.md) spans `SKILL.md` plus relative references. Hub ownership of that text and those directories lets one edit reach every affected claim and shows an operator what a claim received.
+An operator should be able to change a Worker’s Git instructions or publish a review checklist through the Hub CLI or API. A Task submitter still supplies the goal once, on the Task. For example, “Address the comment on PR #412” is a complete goal. The submitter can leave the applicable instructions and available skills to the Hub. `preferredRole` retains its existing scheduling meaning.
 
-## Ownership and layering
+## Two directories, three binding scopes
 
-The catalog holds **prompts** (one named immutable text revision) and **skills** (one named immutable directory revision holding a required `SKILL.md` plus relative references, assets, and optional scripts as one tree). Content never changes in place; an edit publishes a new revision.
+`prompts/` contains named instruction texts. `skills/` contains named directories with a `SKILL.md` entry point and any relative references, assets or scripts. For an example of a skill that spans files, see the [Myrlet skill](../../skills/myrlet/SKILL.md). The names `prompts/review` and `skills/review` can coexist and both can apply to one Task. Each directory has its own CLI commands, API resource and bindings.
 
-Bindings are ordered name lists at three scopes: Hub defaults, a Workspace, then the claiming Worker. Resolution concatenates them in that order, preserving each list's order; that order is the precedence, and no binding rewrites another's text.
+The Hub owns the content and the bindings at all three scopes: Hub defaults, Workspace and Worker. Admins can publish a new immutable revision in either directory. A binding has separate `prompts` and `skills` fields. Prompts are read in scope order (Hub, Workspace, claiming Worker) and in binding order within each scope. A repeated prompt name appears once at its most specific position. Different prompts retain their text and provenance so the reader can identify conflicting instructions. Skills form a set of options by name. A repeated skill is listed once with its binding sources. Skill listing order has no instruction precedence.
 
-- **Provenance** — each entry records its scope (`hub`, `workspace:<id>`, `worker:<id>`), name, revision, and kind.
-- **Duplicates** — a resource bound at several scopes appears once at its most specific position, so a Worker can reposition a default without copying text; identical text under different names is not merged.
-- **Conflicts** — contradictory instructions are not reconciled: both appear in order, the later one reading as narrower.
+## Current catalog and claimed context
 
-The Task goal stays on the Task and is delivered verbatim. There is no per-Task template selection, required-skill list, or role abstraction; `preferredRole` remains a soft scheduling hint and never selects content.
+Catalog reads return the current published revision. The [first committed claim](../architecture/hub-api.md#claiming-a-task) pins the applicable resource names, revisions and binding sources in the same transaction. An edit before claim affects a queued Task. An edit after claim leaves every page of that Task’s context on the pinned revisions, including after Worker restart or claim replay. Referenced revisions remain readable for the lifetime of the claim record.
 
-## Claim pinning
+Both kinds of reads go directly to the Hub API using the caller’s existing credential. Admins manage the catalog and bindings and can inspect a Task’s pinned context remotely. A claiming Worker can fetch its Task’s index, prompt texts and bound skill files. The Hub checks the caller’s authority and the Task’s pinned resources on every read, including continuation requests. Knowing a Task ID, path or cursor grants no additional access. A Worker cache is optional. This would change the current [Worker-local context read](../architecture/platform.md#execution-local-cli-commands).
 
-The [first committed claim](../architecture/hub-api.md#claiming-a-task) extends here: the claim transaction resolves ordered bindings and pins each entry, skill revisions included, to a concrete revision. The claim response and the Worker's `task.json` carry it, like today's captured prompts in [Storage](../architecture/storage.md#worker-per-task-directory-and-taskjson). Replay returns the same pin, and later edits cannot change a claimed Task's context. Pinned revisions stay readable while any claim references them.
+| Operation | Proposed CLI | Proposed Hub API |
+| --- | --- | --- |
+| Publish a prompt or skill | `myrlet prompts put review --file review.md` or `myrlet skills put review ./review` | `PUT /v1/prompts/review` or `PUT /v1/skills/review` |
+| Read the current prompt or skill entry | `myrlet prompts read review` or `myrlet skills read review` | `GET /v1/prompts/review` or `GET /v1/skills/review` |
+| Set a scope’s bindings | `myrlet bindings set workspace:release-1 --prompt review --skill review` | `PUT /v1/bindings/{scope}` with separate prompt and skill lists |
+| Discover claimed context | `myrlet context show <task-id>` | `GET /v1/tasks/{id}/context` |
+| Read all effective prompts, or one by name | `myrlet context prompts read <task-id> [name]` | `GET /v1/tasks/{id}/context/prompts` or `…/prompts/{name}` |
+| Read a skill entry or a relative file | `myrlet context skills read <task-id> <name> [path]` | `GET /v1/tasks/{id}/context/skills/{name}` with optional `path` |
 
-An edit therefore differs by Task state:
+## Reading within an agent’s context budget
 
-- **`held` / `queued`** (unclaimed) — no pin exists; the next claim resolves current bindings and revisions.
-- **`dispatched`** (running) — the pin is frozen; the edit affects only future claims.
+`context show` returns a bounded index. Each prompt entry includes its name, source, revision and UTF-8 byte length. Each skill entry includes its name, sources, revision and short description. The startup instructions direct the agent to read the effective prompts before acting. One `context prompts read` request returns them in order, preserving boundaries and identifying each text. The agent chooses skills by description. A skill read defaults to `SKILL.md`; references are fetched individually when needed.
 
-## Operator flow (proposed, not shipped)
+The index and content reads have bounded pages. If another page exists, the CLI prints the exact continuation command with `--cursor`; JSON returns `nextCursor` and `done: false`. The final page returns `nextCursor: null` and `done: true`. Text pages end on UTF-8 boundaries and resume without gaps or repeated content. A failed read identifies the requested revision. Fetching a skill file proves only that it was requested. Any script execution remains a Harness action under its existing permissions. File reads accept only regular files in the pinned directory and reject absolute paths, traversal and symlinks. Catalog entries must exclude credentials.
 
-Catalog writes are Admin-only Hub routes; claimed-task reads stay Worker-local with no Hub credential, as in [Platform](../architecture/platform.md#execution-local-cli-commands).
+## Adoption and acceptance
 
-| Operation | Proposed CLI / API |
-| --- | --- |
-| Publish a revision | `myrlet prompts put <name> --file p.md`, `myrlet skills put <name> <dir>` / `PUT /v1/prompts/{name}`, `PUT /v1/skills/{name}` |
-| Bind ordered names | `myrlet bindings set worker:wkr_… --order review-followup` / `PUT /v1/bindings/{scope}` |
-| Read pinned context or a file | `myrlet context show <task-id>`, `myrlet context read <task-id> <skill> <path>` / none, Worker socket |
+Today the Workspace prompt lives on the Hub and the Worker prompt in `worker.yaml`. An operator adopting the proposed contract publishes those texts and binds them at their original scopes. The catalog then becomes the single source for both. Task prompts stay on their Tasks. Adoption of these contract changes requires maintainer approval.
 
-`context show` returns ordered entries with provenance plus pinned skill metadata (name, revision, `SKILL.md` description, file list) and no skill bytes; `context read` returns one pinned file on demand. On a cache miss the Worker may fetch only a file from a skill revision pinned to a Task it claimed. A failed fetch reports the requested revision and path and never falls back to the latest revision.
-
-## Available, read, executed
-
-- **Made available** — pinned to the claim, with metadata in the local context; files are not fetched.
-- **Requested/read** — the Harness asked for a file through `context read`; the Worker keeps a local receipt; the Hub records no read fact.
-- **Executed** — at most what the Harness's own stdout shows in [Activity](../architecture/harness-integration.md#activity-capture). Myrlet never asserts a skill was followed and adds no monitoring subsystem.
-
-The Worker serves regular files under the pinned skill directory and rejects absolute paths, traversal and symlinks under the existing [path-safety rules](../architecture/security.md). A script can be read like any other file. Reading it never starts a process. Any later execution belongs to the Harness and uses its existing permissions. Catalog content must exclude credentials. Publishing a skill leaves global Harness configuration under operator control.
-
-## Adopting today's prompts
-
-Pre-release, adoption is explicit and one-way. `workspace.prompt` and the `worker.yaml` `prompt` would leave the contract in the same Architecture Change that introduces the catalog. One step publishes each value as a revision bound at the matching scope; afterwards the catalog is the only source of truth. A dual-read path or "catalog if present, YAML otherwise" rule would leave two authoritative sources; neither is acceptable.
-
-## Example: a review follow-up
-
-An operator publishes `review-followup` and the `pr-review-followup` skill, whose `SKILL.md` points at `references/checklist.md`, binds both at Hub defaults, and adds a Workspace binding placing `review-followup` last for `release-1`. A Task is submitted with only its goal: "Address the review comment on PR #412 and reply on the thread." At claim the Hub resolves two entries in order: the Hub-bound skill at revision 3 and the Workspace-bound prompt. The Worker shows both entries and their sources in `context show`.
-
-While it runs, the operator fixes a typo in `references/checklist.md` and republishes the skill as revision 4. The Task still reads revision 3, a retried Task claims revision 4, and replaying the first claim after a restart returns revision 3.
-
-## Acceptance scenario
-
-- `context show` lists ordered entries with scope, name, revision, and pinned skill metadata, with no skill bytes.
-- `context read <task-id> pr-review-followup references/checklist.md` returns exactly the pinned bytes; `../secrets`, an absolute path, and a symlink are rejected.
-- A Task queued at edit time claims the new binding; one dispatched before keeps its pin across replay and restart.
-- No Task or Hub record gains a "prompt read" or "skill used" field.
+- Bind both resources named `review`, claim a Task and read the complete prompt collection. The prompt appears once and the skill remains separately discoverable. Reading the skill opens `SKILL.md`.
+- Publish revision 4 while a reader is between pages of revision 3. Concatenating the pages reproduces revision 3 exactly; a subsequent new claim sees revision 4.
+- Read `references/checklist.md` from the claiming Worker and from an authorized operator CLI. Both receive the same pinned bytes. An unrelated worker-tier credential, an unbound skill and a path outside the skill directory are rejected.
