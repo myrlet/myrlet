@@ -52,6 +52,7 @@ pub async fn pair_with_hub(
     worker_id: Option<WorkerId>,
     credentials_path: &Path,
 ) -> Result<WorkerCredentials, CredentialsError> {
+    crate::tls::warn_plaintext_hub(hub_url);
     let http = crate::tls::build_http_client(ca_file).map_err(|error| CredentialsError::Pair {
         url: hub_url.to_owned(),
         message: error.to_string(),

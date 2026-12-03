@@ -218,8 +218,8 @@ pub fn get_worker(
     into_snapshot(conn, row, online_map)
 }
 
-/// One Worker's detail. The Owner view carries status, inventory, `name`/`roles`; the
-/// Admin view adds the stored tier, credential lifecycle times, and claimable Task IDs.
+/// One Worker's detail. The Owner view carries status, inventory, `name`/`roles`, and
+/// permission tier; the Admin view adds credential lifecycle times and claimable Task IDs.
 ///
 /// `caller` follows the store's caller convention: `None` is the Admin principal, and
 /// `Some(worker_id)` is a Worker principal (the Hub admits only global readers here).
