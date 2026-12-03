@@ -158,7 +158,9 @@ async fn task_list_filters_paginates_and_validates_input() {
     assert_eq!(hub.get_admin("/v1/tasks?statu=queued").await.0, 400);
     let future = hub.store().latest_seq().await.unwrap() + 1;
     assert_eq!(
-        hub.get_admin(&format!("/v1/events?cursor={future}")).await.0,
+        hub.get_admin(&format!("/v1/events?cursor={future}"))
+            .await
+            .0,
         400
     );
 }
