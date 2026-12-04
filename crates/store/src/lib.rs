@@ -6,6 +6,34 @@ use rusqlite::Connection;
 
 use myrlet_protocol::{ensure_private_dir, verify_sqlite_sidecars, PathError, TaskRecord};
 
+/// Generate the pure-forwarding half of the [`HubStore`] async facade.
+///
+/// Each entry is one `self.db.call(move |conn| ...)` wrapper. The single-writer bridge stays
+/// explicit; the macro only removes the repeated signature and closure boilerplate across
+/// the facade's many one-line methods. A method that pre- or post-processes its result stays
+/// written out by hand.
+///
+/// `$conn` is a call-site identifier, so the `conn` an entry's body names resolves to the
+/// closure parameter the macro binds.
+macro_rules! store_facade {
+    (
+        $conn:ident,
+        $(
+            $(#[$meta:meta])*
+            $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) -> $ret:ty { $body:expr }
+        )*
+    ) => {
+        impl $crate::HubStore {
+            $(
+                $(#[$meta])*
+                pub async fn $name(&self, $($arg: $ty),*) -> Result<$ret, $crate::StoreError> {
+                    self.db.call(move |$conn| $body).await
+                }
+            )*
+        }
+    };
+}
+
 pub mod access;
 pub mod activity;
 pub mod api_tasks;

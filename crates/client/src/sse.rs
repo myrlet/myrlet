@@ -30,11 +30,6 @@ impl SseParser {
         Self::default()
     }
 
-    /// Collect the complete frames in this transport chunk.
-    pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<SseFrame>, ClientError> {
-        self.frames(chunk).collect()
-    }
-
     /// The native reader awaits channel capacity between frames from the same chunk.
     pub(crate) fn frames<'a>(
         &'a mut self,

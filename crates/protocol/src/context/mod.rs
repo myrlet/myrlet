@@ -11,8 +11,7 @@ mod snapshot;
 mod validation;
 
 pub use bindings::{
-    is_workspace_scope_id, parse_binding_scope, unique_binding_names, Binding, BindingScope,
-    SetBindingsRequest,
+    parse_binding_scope, unique_binding_names, Binding, BindingScope, SetBindingsRequest,
 };
 pub use catalog::{
     Prompt, PromptListResponse, PromptSummary, PutPromptRequest, PutSkillRequest, Skill, SkillFile,

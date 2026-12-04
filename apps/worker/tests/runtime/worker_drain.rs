@@ -32,9 +32,7 @@ async fn a_draining_worker_ignores_wakeups_and_keeps_its_session() {
     let run = support::boot(&hub, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     let home = run.home.clone();
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     enter_drain().await;
 
@@ -69,9 +67,7 @@ async fn drain_during_an_in_flight_claim_adopts_it_but_sends_no_new_claim() {
     let run = support::boot(&hub, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     let home = run.home.clone();
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     // A wakeup sends a claim that the stub holds open; it is in flight with `sent = true`.
     hub.send_frame(support::wakeup_frame("task_held"));
@@ -114,9 +110,7 @@ async fn drain_before_a_claim_is_sent_suppresses_it() {
     let run = support::boot(&hub, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     let home = run.home.clone();
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     // Enter drain before any wakeup, then deliver one: nothing may be claimed.
     enter_drain().await;
@@ -141,9 +135,7 @@ async fn a_never_attempted_claim_is_dropped_by_drain_without_a_claim_request() {
     let run = support::boot(&hub, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
     let home = run.home.clone();
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     // Enter drain before any wakeup, then deliver one: the claim is admitted from the wakeup
     // but the drain decision drops it before any request is attempted.
@@ -172,9 +164,7 @@ async fn an_uncertain_claim_still_replays_after_drain() {
     let run = support::boot(&hub, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
     let home = run.home.clone();
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     // The stub commits the Task but answers with a server error, so the outcome is unknown.
     hub.send_frame(support::wakeup_frame("task_uncertain"));
