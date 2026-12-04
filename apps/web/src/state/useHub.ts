@@ -124,6 +124,8 @@ export function useHub() {
   /** Latest Snapshot refresh, so a retry timer does not need to depend on it. */
   const refreshAllRef = useRef<() => Promise<void>>(async () => undefined);
   const cursorRef = useRef(0);
+  const previewActivityId = useRef<string | null>(null);
+  const watchPreviewActivity = useCallback((taskId: string | null) => { previewActivityId.current = taskId; }, []);
   const activityRevisionRef = useRef(0);
   /** Whether the SSE stream is open, so a recovered read can restore `connected`. */
   const streamOpenRef = useRef(false);
@@ -148,6 +150,7 @@ export function useHub() {
     streamOpenRef.current = false;
     cursorRef.current = 0;
     activityRevisionRef.current = 0;
+    previewActivityId.current = null;
     setSnapshot(null);
     setEventCursor(0);
     setSettings(null);
@@ -218,18 +221,18 @@ export function useHub() {
   }, []);
 
   /**
-   * Record a `task.activity` hint only for the Task currently selected: another
+   * Follow the open preview/log target or, by default, the selected task. Another
    * Task's frame must not replace a pending selected or reconnect hint in the
    * same tick, or this Task's re-read is lost until it is invalidated again.
    */
   const noteActivityHint = useCallback(
     (envelope: HubEventEnvelope) => {
       const taskId = activityTaskId(envelope);
-      if (taskId === null || taskId !== selectedIdRef.current) {
+      if (taskId === null || taskId !== (previewActivityId.current ?? selectedIdRef.current)) {
         return;
       }
       activityRevisionRef.current += 1;
-      setActivityHint({ taskId, revision: activityRevisionRef.current });
+      setActivityHint({ taskId, revision: activityRevisionRef.current, createdAtMs: envelope.createdAtMs });
     },
     [selectedIdRef],
   );
@@ -675,6 +678,7 @@ export function useHub() {
 
     /** Latest Activity invalidation hint; `null` until the first one arrives. */
     activityHint,
+    watchPreviewActivity,
 
     ...selection,
 

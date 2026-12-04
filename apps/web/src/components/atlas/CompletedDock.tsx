@@ -65,6 +65,7 @@ export function CompletedDock({ archived, selectedTaskId, onSelectTask }: Comple
                 <button
                   type="button"
                   className="completed-dock-row"
+                  data-task-id={task.id}
                   data-selected={task.id === selectedTaskId}
                   onClick={() => onSelectTask(task.id)}
                 >

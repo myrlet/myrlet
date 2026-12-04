@@ -8,6 +8,7 @@ export interface TaskDeliverable {
   readonly href: string;
   readonly title: string;
   readonly source: string;
+  readonly status?: string;
 }
 
 function classify(href: string): DeliverableKind {
@@ -39,7 +40,7 @@ function titleFor(href: string, supplied: string): string {
 export function taskDeliverables(task: TaskRecord): readonly TaskDeliverable[] {
   const found: TaskDeliverable[] = [];
   const seen = new Set<string>();
-  const add = (raw: string, title: string, source: string): void => {
+  const add = (raw: string, title: string, source: string, status?: string): void => {
     const href = safeHttpUrl(raw);
     if (href === null || seen.has(href)) return;
     seen.add(href);
@@ -48,11 +49,12 @@ export function taskDeliverables(task: TaskRecord): readonly TaskDeliverable[] {
       href,
       title: titleFor(href, title),
       source,
+      ...(status && {status}),
     });
   };
 
   if (task.resultMarkdown?.trim()) {
-    for (const link of readReportLinks(task.resultMarkdown)) add(link.url, link.label, "Harness Result");
+    for (const link of readReportLinks(task.resultMarkdown)) add(link.url, link.label, "Harness Result", link.status);
   }
   for (const reference of task.task.externalReferences) {
     const trimmed = reference.trim();

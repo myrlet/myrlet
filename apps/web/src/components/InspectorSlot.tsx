@@ -46,6 +46,7 @@ export interface InspectorSlotProps {
   /** The live Hub session client, so Task Detail can page Activity. */
   readonly clientRef: RefObject<HubClient | null>;
   /** Latest `task.activity` hint, so the open Activity tab can re-read itself. */
+  readonly hubConnected?: boolean;
   readonly activityHint?: ActivityHint | null;
   /** Display titles keyed by Task id from the loaded Snapshot. */
   readonly taskLabels?: ReadonlyMap<string, string>;
@@ -79,6 +80,7 @@ export function InspectorSlot({
   onOpenWorkers,
   clientRef,
   activityHint = null,
+  hubConnected = true,
   taskLabels,
   workerOnline,
   onOpenWorker,
@@ -94,7 +96,8 @@ export function InspectorSlot({
   useEffect(() => {
     if (!inspector.expanded) return;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest('dialog[open], [aria-label="Task execution details"]')) return;
       event.preventDefault();
       event.stopPropagation();
       inspector.collapse();
@@ -140,6 +143,7 @@ export function InspectorSlot({
             onRetry={onRetrySelected}
             onDismissError={onDismissError}
             clientRef={clientRef}
+            hubConnected={hubConnected}
             activityHint={activityHint}
             taskLabels={taskLabels}
             workerOnline={workerOnline}
@@ -209,6 +213,7 @@ export function InspectorSlot({
             onRetry={onRetrySelected}
             onDismissError={onDismissError}
             clientRef={clientRef}
+            hubConnected={hubConnected}
             activityHint={activityHint}
             taskLabels={taskLabels}
             workerOnline={workerOnline}

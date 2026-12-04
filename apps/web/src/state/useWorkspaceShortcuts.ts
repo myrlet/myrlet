@@ -55,6 +55,7 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
       if (event.key === "Escape") {
         // A nested surface (e.g. the Settings popover) already consumed this
         // Escape; do not also close the drawer or clear the selection.

@@ -6,7 +6,7 @@
  */
 
 import type { LucideIcon } from "lucide-react";
-import { FilePlus2, FileText, PenLine, Search, Terminal, Wrench } from "lucide-react";
+import { Wrench } from "lucide-react";
 
 import type { ActivityItem } from "../../api/types";
 import { ACTIVITY_STATUS_LABELS } from "../../format";
@@ -31,25 +31,9 @@ export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boole
   }
 }
 
-/** The tool icon that names a call's kind at a glance. */
-export function toolIcon(name: string | null | undefined): LucideIcon {
-  switch ((name ?? "").toLowerCase()) {
-    case "bash":
-    case "shell":
-      return Terminal;
-    case "read":
-      return FileText;
-    case "edit":
-    case "multiedit":
-      return PenLine;
-    case "write":
-      return FilePlus2;
-    case "grep":
-    case "glob":
-      return Search;
-    default:
-      return Wrench;
-  }
+/** Every tool keeps one neutral glyph: Activity never guesses what a call did. */
+export function toolIcon(): LucideIcon {
+  return Wrench;
 }
 
 export interface ToolPresentation {
@@ -60,20 +44,86 @@ export interface ToolPresentation {
   readonly command: string | null;
 }
 
-function parsedRecord(text: string | null | undefined): Record<string, unknown> | null {
+function parsedJson(text: string | null | undefined): unknown {
   if (text == null || text.trim() === "") return null;
   try {
-    const parsed: unknown = JSON.parse(text);
-    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
+    return JSON.parse(text) as unknown;
   } catch {
     return null;
   }
 }
 
+function parsedRecord(text: string | null | undefined): Record<string, unknown> | null {
+  const parsed = parsedJson(text);
+  return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : null;
+}
+
 function stringValue(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
+}
+
+/** The captured tool name, shortening verbose Codex `command_execution` for compact rows. */
+export function toolDisplayName(item: ActivityItem): string {
+  const name = item.name?.trim();
+  if (name === undefined || name === "") return "工具调用";
+  if (name.toLowerCase() === "command_execution") return "bash";
+  return name;
+}
+
+/**
+ * Strip common shell wrapper prefixes (e.g. `/usr/bin/bash -c "..."`) for
+ * single-line collapsed previews only; expanded views still show the full command.
+ */
+export function compactCommandPreview(command: string | null | undefined): string | null {
+  if (command == null) return null;
+  let text = command.trim();
+  const wrapped = text.match(/^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da|a)?sh\s+-[a-zA-Z]*c\s+([\s\S]+)$/);
+  if (wrapped) {
+    let inner = wrapped[1].trim();
+    if (
+      (inner.startsWith('"') && inner.endsWith('"')) ||
+      (inner.startsWith("'") && inner.endsWith("'"))
+    ) {
+      inner = inner.slice(1, -1).trim();
+    }
+    text = inner;
+  }
+  return firstLine(text);
+}
+
+/** Only an explicitly supplied string `description`, reduced to one line. */
+function descriptionValue(record: Record<string, unknown> | null): string | null {
+  return firstLine(stringValue(record?.description));
+}
+
+/**
+ * A compact preview of the fields the protocol actually captures: a JSON string
+ * input (Codex `command_execution`), an object `command`, a file path, or the
+ * first `paths` entry. Anything else has no usable summary — the name stands alone.
+ */
+export function toolInputSummary(item: ActivityItem): string | null {
+  const parsed = parsedJson(item.input);
+  if (typeof parsed === "string") {
+    return firstLine(parsed);
+  }
+  const record =
+    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  if (record === null) {
+    return null;
+  }
+  const paths = Array.isArray(record.paths)
+    ? record.paths.filter((value): value is string => stringValue(value) !== null)
+    : [];
+  return (
+    firstLine(stringValue(record.command)) ??
+    firstLine(stringValue(record.file_path)) ??
+    firstLine(stringValue(record.path)) ??
+    firstLine(paths[0])
+  );
 }
 
 export function targetSummary(path: string | null): string | null {
@@ -90,21 +140,26 @@ export function targetSummary(path: string | null): string | null {
 export function toolPresentation(item: ActivityItem): ToolPresentation {
   const name = (item.name ?? "").toLowerCase();
   const record = parsedRecord(item.input);
-  if (name === "bash" || name === "shell") {
+  if (name === "bash" || name === "shell" || name === "exec_command" || name === "command_execution") {
+    const parsed = parsedJson(item.input);
+    const rawCommand =
+      (typeof parsed === "string" ? stringValue(parsed) : null) ??
+      stringValue(record?.command) ??
+      stringValue(record?.cmd);
     return {
       kind: "bash",
-      label: item.name ?? "Bash",
-      target: stringValue(record?.command),
-      description: stringValue(record?.description),
-      command: stringValue(record?.command),
+      label: toolDisplayName(item),
+      target: rawCommand,
+      description: descriptionValue(record),
+      command: rawCommand,
     };
   }
   if (name === "read") {
     return {
       kind: "read",
-      label: "Read",
-      target: stringValue(record?.file_path),
-      description: null,
+      label: toolDisplayName(item),
+      target: stringValue(record?.file_path) ?? stringValue(record?.path),
+      description: descriptionValue(record),
       command: null,
     };
   }
@@ -114,9 +169,9 @@ export function toolPresentation(item: ActivityItem): ToolPresentation {
       : [];
     return {
       kind: "edit",
-      label: "Edit",
-      target: stringValue(record?.file_path) ?? paths[0] ?? null,
-      description: null,
+      label: toolDisplayName(item),
+      target: stringValue(record?.file_path) ?? stringValue(record?.path) ?? paths[0] ?? null,
+      description: descriptionValue(record),
       command: null,
     };
   }
@@ -126,25 +181,25 @@ export function toolPresentation(item: ActivityItem): ToolPresentation {
       : [];
     return {
       kind: "write",
-      label: "Write",
-      target: stringValue(record?.file_path) ?? paths[0] ?? null,
-      description: null,
+      label: toolDisplayName(item),
+      target: stringValue(record?.file_path) ?? stringValue(record?.path) ?? paths[0] ?? null,
+      description: descriptionValue(record),
       command: null,
     };
   }
   return {
     kind: "unknown",
-    label: item.name ?? "Tool call",
+    label: toolDisplayName(item),
     target: null,
-    description: null,
+    description: descriptionValue(record),
     command: null,
   };
 }
 
 /** Longest prompt/message preview kept inline; the full value is in the title. */
 const PREVIEW_CHARS = 400;
-/** Longest single-line preview for a collapsed tool-call row. */
-const ROW_PREVIEW_CHARS = 90;
+/** Longest single-line preview kept for a collapsed tool-call row. */
+export const ROW_PREVIEW_CHARS = 90;
 
 export function preview(text: string | null | undefined): string | null {
   if (text == null || text === "") {
@@ -154,8 +209,7 @@ export function preview(text: string | null | undefined): string | null {
 }
 
 /** First non-empty line of a tool input/output, trimmed for the compact row. */
-export function firstLine(text: string | null | undefined): string | null {
-  if (text == null) {
+export function firstLine(text: string | null | undefined): string | null {  if (text == null) {
     return null;
   }
   const line = text
@@ -171,11 +225,11 @@ export function firstLine(text: string | null | undefined): string | null {
 export function activityLabel(item: ActivityItem): string {
   switch (item.kind) {
     case "prompt":
-      return "Startup prompt";
+      return "启动提示词";
     case "message":
-      return "Message";
+      return "消息";
     case "toolCall":
-      return item.name ?? "Tool call";
+      return toolDisplayName(item);
   }
 }
 
@@ -186,11 +240,11 @@ export function missingOutputNote(item: ActivityItem): string | null {
   }
   switch (item.status) {
     case "running":
-      return "No output yet: the Harness has not finished this call.";
+      return "尚未产生输出：执行器仍在进行此调用。";
     case "completed":
-      return "The Harness reported this call ended without output.";
+      return "执行器报告此调用已结束，未产生输出。";
     default:
-      return "No output was captured for this call.";
+      return "未记录此调用的输出。";
   }
 }
 

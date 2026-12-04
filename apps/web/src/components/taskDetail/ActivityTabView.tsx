@@ -36,7 +36,10 @@ export interface ActivityTabViewProps {
   /** Existing clipboard feedback: label and the complete text to copy. */
   readonly onCopyText: (label: string, text: string) => void;
   readonly onOpenWide?: (seq: number | null) => void;
+  readonly initialErrors?: boolean;
   readonly focusSeq?: number | null;
+  /** Hide RunTelemetry when Execution Summary is already rendered above in the Unified Task Panel. */
+  readonly hideTelemetry?: boolean;
 }
 
 export function ActivityTabView({
@@ -45,6 +48,8 @@ export function ActivityTabView({
   onCopyText,
   onOpenWide,
   focusSeq = null,
+  initialErrors = false,
+  hideTelemetry = false,
 }: ActivityTabViewProps) {
   const hasTimeline = task.activityCount > 0 || activity.items.length > 0;
   /*
@@ -58,8 +63,8 @@ export function ActivityTabView({
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(
     () => cachedUi?.expanded ?? new Set(),
   );
-  const [filter, setFilter] = useState<ActivityFilter>(cachedUi?.filter ?? "all");
-  const [query, setQuery] = useState(cachedUi?.query ?? "");
+  const [filter, setFilter] = useState<ActivityFilter>(initialErrors ? "errors" : cachedUi?.filter ?? "all");
+  const [query, setQuery] = useState(initialErrors ? "" : cachedUi?.query ?? "");
   const [continueSearch, setContinueSearch] = useState(false);
   const listRef = useRef<HTMLUListElement | null>(null);
 
@@ -138,8 +143,26 @@ export function ActivityTabView({
     }
   }, [activity.hasMore, continueSearch, shownItems.length, trimmedQuery]);
 
+  // Auto-page forward when a caller focuses a tail seq (e.g. from Recent Activity)
+  // that has not been loaded yet, stopping as soon as it arrives or no more pages exist.
+  useEffect(() => {
+    if (
+      focusSeq === null ||
+      activity.error !== null ||
+      activity.loading ||
+      activity.loadingMore ||
+      !activity.hasMore ||
+      activity.items.length === 0 ||
+      activity.items.some((item) => item.seq === focusSeq)
+    ) {
+      return;
+    }
+    void activity.loadMore();
+  }, [activity, focusSeq]);
+
   useEffect(() => {
     if (focusSeq === null) return;
+    if (!activity.items.some((item) => item.seq === focusSeq)) return;
     setExpanded((current) => {
       if (current.has(focusSeq)) return current;
       const next = new Set(current);
@@ -149,7 +172,7 @@ export function ActivityTabView({
     const scrollToTarget = (): void => {
       listRef.current
         ?.querySelector<HTMLElement>(`[data-seq="${focusSeq}"]`)
-        ?.scrollIntoView({ block: "center" });
+        ?.scrollIntoView({ block: "center", behavior: "smooth" });
     };
     const frame = window.requestAnimationFrame(() => {
       window.requestAnimationFrame(scrollToTarget);
@@ -159,45 +182,82 @@ export function ActivityTabView({
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [activity.items.length, focusSeq]);
+  }, [activity.items, focusSeq]);
+
+  const filterLabel = (id: ActivityFilter, fallback: string): string => {
+    switch (id) {
+      case "all":
+        return "全部";
+      case "errors":
+        return "仅错误";
+      case "toolCalls":
+        return "工具调用";
+      default:
+        return fallback;
+    }
+  };
 
   return (
     <>
-      <RunTelemetry key={`telemetry:${task.id}`} task={task} />
+      {hideTelemetry ? null : <RunTelemetry key={`telemetry:${task.id}`} task={task} />}
 
-      <section className="detail-section">
-        <div className="prompt-box-head">
-          <h3 className="detail-section-title">Activity</h3>
-          <span className="header-spacer" />
-          <span
-            className="activity-count tabular"
-            title="Loaded Activity items out of the total captured by the Hub, with reported errors in the loaded range"
-          >
-            已加载 {activity.items.length} / {task.activityCount}
-            {activity.items.length === 0 ? "" : `，其中 ${reportedErrorCount} 条含错误`}
-          </span>
-          {onOpenWide === undefined ? null : (
-            <button
-              type="button"
-              className="button button-sm button-ghost"
-              onClick={() => onOpenWide(null)}
+      <section className={hideTelemetry ? "detail-section detail-section-inline" : "detail-section"}>
+        {hideTelemetry ? (
+          <div className="inline-activity-meta">
+            <span
+              className="activity-count tabular"
+              title="已加载事件数 / Hub 采集总数"
             >
-              宽栏阅读
-            </button>
-          )}
-          {shownItems.length === 0 ? null : (
-            <button
-              type="button"
-              className="button button-sm button-ghost"
-              onClick={() => {
-                const last = listRef.current?.lastElementChild;
-                last?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-              }}
+              已加载 {activity.items.length} / {task.activityCount}
+              {activity.items.length === 0 ? "" : ` · ${reportedErrorCount} 条含错误`}
+            </span>
+            {shownItems.length === 0 ? null : (
+              <button
+                type="button"
+                className="task-section-link"
+                onClick={() => {
+                  const last = listRef.current?.lastElementChild;
+                  last?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                }}
+              >
+                跳到最近
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="prompt-box-head">
+            <h3 className="detail-section-title">日志记录</h3>
+            <span className="header-spacer" />
+            <span
+              className="activity-count tabular"
+              title="Loaded Activity items out of the total captured by the Hub, with reported errors in the loaded range"
             >
-              跳到最近已加载
-            </button>
-          )}
-        </div>
+              已加载 {activity.items.length} / {task.activityCount}
+              {activity.items.length === 0 ? "" : `，其中 ${reportedErrorCount} 条含错误`}
+            </span>
+            {onOpenWide === undefined ? null : (
+              <button
+                type="button"
+                className="button button-sm button-ghost"
+                onClick={() => onOpenWide(null)}
+              >
+                宽栏阅读
+              </button>
+            )}
+            {shownItems.length === 0 ? null : (
+              <button
+                type="button"
+                className="button button-sm button-ghost"
+                onClick={() => {
+                  const last = listRef.current?.lastElementChild;
+                  last?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                }}
+              >
+                跳到最近已加载
+              </button>
+            )}
+          </div>
+        )}
 
         {activity.error ? (
           <div className="alert alert-error" role="alert">
@@ -237,7 +297,7 @@ export function ActivityTabView({
                     aria-pressed={filter === entry.id}
                     onClick={() => setFilter(entry.id)}
                   >
-                    {entry.label}
+                    {filterLabel(entry.id, entry.label)}
                     {entry.id === "errors" ? (
                       <span
                         className="activity-filter-count tabular"
@@ -255,8 +315,8 @@ export function ActivityTabView({
                 <input
                   type="search"
                   className="activity-search-input"
-                  placeholder="Search Activity…"
-                  aria-label="Search Activity"
+                  placeholder="搜索活动…"
+                  aria-label="搜索活动"
                   value={query}
                   onChange={(event) => {
                     setQuery(event.target.value);
@@ -330,7 +390,7 @@ export function ActivityTabView({
               void activity.loadMore();
             }}
           >
-            {activity.loadingMore ? "Loading…" : "Load more Activity"}
+            {activity.loadingMore ? "加载中…" : "加载更多记录"}
           </button>
         ) : null}
       </section>

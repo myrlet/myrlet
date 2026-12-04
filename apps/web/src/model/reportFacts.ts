@@ -10,6 +10,7 @@ export interface ReportLink {
   /** Already validated as an absolute http(s) URL. */
   readonly url: string;
   readonly label: string;
+  readonly status?: string;
 }
 
 export function safeHttpUrl(value: string): string | null {
@@ -56,5 +57,28 @@ export function readReportLinks(markdown: string): readonly ReportLink[] {
 
   collect(root);
   root.children.forEach(visit);
-  return links;
+  // Accept either a resource/status row or a two-column field table with one resource.
+  const states = new Map<string, Set<string>>();
+  function record(href: string, value: string) {
+    const label = value.trim();
+    if (!label || label.length > 100) return;
+    const prior = states.get(href) ?? new Set<string>();
+    prior.add(label); states.set(href, prior);
+  }
+  for (const table of root.children) {
+    if (table.type !== 'table') continue;
+    const [head,...rows] = table.children;
+    const statusColumn = head.children.findIndex(cell => /^(?:status|state|状态)$/i.test(toString(cell).trim()));
+    if (statusColumn >= 0) {
+      for (const row of rows) {
+        const urls = row.children.flatMap((cell,i) => i === statusColumn ? [] : cell.children.map(linkUrl).filter((value):value is string => !!value));
+        if (urls.length === 1 && row.children[statusColumn]) record(urls[0], toString(row.children[statusColumn]));
+      }
+    } else if (head.children.length === 2 && /^(?:field|key|字段)$/i.test(toString(head.children[0]).trim())) {
+      const urls = rows.flatMap(row => /^(?:pr(?: url)?|mr(?: url)?|pull request|issue|artifact|resource|交付物)$/i.test(toString(row.children[0]).trim()) ? row.children[1]?.children.map(linkUrl).filter((value):value is string=>!!value) ?? [] : []);
+      if (urls.length !== 1) continue;
+      for (const row of rows) if (/^(?:status|state|状态)$/i.test(toString(row.children[0]).trim()) && row.children[1]) record(urls[0], toString(row.children[1]));
+    }
+  }
+  return links.map(link => {const values=states.get(link.url); return values?.size === 1 ? {...link,status:[...values][0]} : link;});
 }

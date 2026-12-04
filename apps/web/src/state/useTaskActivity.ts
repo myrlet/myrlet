@@ -50,6 +50,8 @@ export interface TaskActivityState {
  * Activity tab to re-read). The Activity tab filters by its current selection.
  */
 export interface ActivityHint {
+  /** Hub time of a real Activity event. Reconnect invalidations have no event time. */
+  readonly createdAtMs?: number;
   readonly revision: number;
   readonly taskId: string | null;
 }
