@@ -5,7 +5,7 @@
   --bg-surface: #ffffff;
   --bg-well: #f0f2f5;
   --bg-hover: #eef0f4;
-  --bg-selected: #f3f1ff;
+  --bg-selected: #e7f5f2;
 
   --border-subtle: #e4e7ec;
   --border-default: #d5dae2;
@@ -14,8 +14,9 @@
   --text-secondary: #525c6a;
   --text-muted: #616b7a;
 
-  --accent: #5b4fcf;
-  --accent-soft: #f3f1ff;
+  /* One teal accent in both light and dark; the dark value brightens only. */
+  --accent: #0f766e;
+  --accent-soft: #e7f5f2;
   --control-primary: #181a1f;
   --control-primary-hover: #272b33;
   --control-primary-fg: #ffffff;
@@ -66,7 +67,8 @@
 
 /*
  * Graphite dark palette. Values mirror apps/web/src/styles/tokens.css so the
- * public site and the Hub Web UI share one visual contract. The media query is
+ * public site and the Hub Web UI share one visual contract, except that the
+ * public site keeps a single teal accent in both modes. The media query is
  * the no-JavaScript fallback; `data-theme` is set before first paint by the
  * inline head script for explicit Light/Dark choices.
  */
@@ -271,14 +273,22 @@ pre code {
 }
 
 /*
- * The ant mark is decorative and follows the resolved PAGE theme, not the
- * browser tab-bar theme. Background images resolve from this stylesheet, so
- * the same classes work on the landing page and inside site/docs/.
+ * The ant mark is an inline SVG symbol that inherits `currentColor`, so it
+ * follows the resolved page theme instantly and never waits for a second
+ * image request when the theme changes. The symbol lives once per page.
  */
+.svg-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
 .brand-mark {
   display: inline-block;
   flex: none;
-  background: url("assets/myrlet-mark.svg") center / contain no-repeat;
+  color: var(--text-primary);
+  fill: currentColor;
 }
 
 .brand-mark-16 {
@@ -294,16 +304,6 @@ pre code {
 .brand-mark-24 {
   width: 24px;
   height: 24px;
-}
-
-:root[data-theme="dark"] .brand-mark {
-  background-image: url("assets/myrlet-mark-inverse.svg");
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .brand-mark {
-    background-image: url("assets/myrlet-mark-inverse.svg");
-  }
 }
 
 .brand-version {
@@ -412,18 +412,13 @@ pre code {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  width: 28px;
   height: 26px;
-  min-width: 28px;
-  padding: 0 8px;
+  padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), box-shadow 120ms var(--ease-out);
 }
@@ -568,6 +563,16 @@ pre code {
   font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
+}
+
+.worker-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.worker-sep {
+  color: var(--border-default);
 }
 
 .broker-body {
@@ -803,6 +808,61 @@ pre code {
   color: var(--text-secondary);
 }
 
+/* Four-role topology strip */
+.role-flow {
+  list-style: none;
+  margin: 0 0 32px;
+  padding: 18px 10px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.role-node {
+  position: relative;
+  min-width: 0;
+  padding: 6px 14px;
+}
+
+.role-node:not(:last-child)::after {
+  content: "→";
+  position: absolute;
+  top: 50%;
+  right: -7px;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.role-kicker {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.role-name {
+  display: block;
+  margin-top: 3px;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.role-desc {
+  display: block;
+  margin-top: 3px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
 /* 3 Pillars */
 .pillars {
   display: grid;
@@ -934,9 +994,22 @@ pre code {
   border-radius: var(--radius-md);
 }
 
+.spec-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.spec-head svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--accent);
+}
+
 .spec-card h3 {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 16.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -957,6 +1030,12 @@ pre code {
   display: flex;
   flex-direction: column;
   gap: 22px;
+  transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+}
+
+.handoff-box.is-highlighted {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .handoff-copy h2 {
@@ -1098,22 +1177,21 @@ pre code {
 /* ==========================================================================
    RESPONSIVE
    ========================================================================== */
-@media (max-width: 1100px) {
-  .theme-segment-label {
-    display: none;
-  }
-
-  .theme-segment-btn {
-    padding: 0 7px;
-  }
-}
-
 @media (max-width: 900px) {
   .broker-body,
   .pillars,
   .spec-grid,
   .lifecycle-shell {
     grid-template-columns: 1fr;
+  }
+
+  .role-flow {
+    grid-template-columns: repeat(2, 1fr);
+    row-gap: 16px;
+  }
+
+  .role-node:not(:last-child)::after {
+    display: none;
   }
 
   .task-list {
@@ -1145,6 +1223,11 @@ pre code {
     padding: 56px 0;
   }
 
+  .role-flow {
+    grid-template-columns: 1fr;
+    padding: 14px 6px;
+  }
+
   .handoff-box {
     padding: 24px 20px;
   }
@@ -1155,10 +1238,6 @@ pre code {
 
   .topbar-llms-link {
     display: none;
-  }
-
-  .theme-segment-btn {
-    padding: 0 6px;
   }
 
   /* Keep the example-data disclaimer; drop only secondary chrome detail. */

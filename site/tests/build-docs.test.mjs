@@ -14,9 +14,15 @@ before(async () => {
   const guides = path.join(root, 'docs/guides');
   await mkdir(site);
   await mkdir(guides, { recursive: true });
+  await mkdir(path.join(root, 'assets/brand'), { recursive: true });
+  await mkdir(path.join(root, 'docs/architecture'), { recursive: true });
   for (const file of ['build-docs.mjs', 'docs-config.json']) {
     await cp(new URL(`../${file}`, import.meta.url), path.join(site, file));
   }
+  await cp(
+    new URL('../../assets/brand/myrlet-mark.svg', import.meta.url),
+    path.join(root, 'assets/brand/myrlet-mark.svg')
+  );
   await writeFile(path.join(guides, 'getting-started.md'), `# Fixture
 
 1. First
@@ -39,6 +45,9 @@ printf '<sample>'
 [Next](next.md#details) and [contract](../architecture/context.md).
 `);
   await writeFile(path.join(guides, 'next.md'), '# Next\n\n## Details\n');
+  await writeFile(path.join(root, 'docs/architecture/README.md'), '# Architecture Contract\n\nOne normative contract.\n');
+  await writeFile(path.join(root, 'docs/architecture/authorization.md'), '# Authorization Model\n\nThree fixed tiers.\n');
+  await writeFile(path.join(root, 'docs/architecture/security.md'), '# Security Boundaries\n\nTLS and filesystem checks.\n');
   execFileSync(process.execPath, [path.join(site, 'build-docs.mjs')]);
   pageHtml = await readFile(path.join(site, 'docs/index.html'), 'utf8');
   article = pageHtml.match(/<article\b[^>]*>([\s\S]*?)<\/article>/)[1];
@@ -60,8 +69,62 @@ test('a fenced code block preserves literal Markdown and escapes HTML', () => {
 });
 
 test('published links retain fragments and repository references point to GitHub', () => {
-  assert.match(article, /href="\.\/next\.html#details">Next<\/a>/);
+  assert.match(article, /href="\.\/next#details">Next<\/a>/);
   assert.match(article, /href="https:\/\/github\.com\/myrlet\/myrlet\/blob\/main\/docs\/architecture\/context\.md"/);
+});
+
+test('internal documentation links use clean URLs and canonical sidebar titles', () => {
+  assert.match(pageHtml, /<a class="side-link is-active" href="\.\/" aria-current="page">Quickstart<\/a>/);
+  assert.match(pageHtml, /<a class="side-link" href="\.\/next">Next<\/a>/);
+  assert.match(pageHtml, /<a class="side-link" href="\.\/architecture">Architecture Contract<\/a>/);
+  assert.doesNotMatch(pageHtml, /href="\.\/[^"]*\.html"/);
+});
+
+test('architecture pages, search index, and search UI are generated', async () => {
+  const index = JSON.parse(
+    await readFile(path.join(root, 'site/docs/search-index.json'), 'utf8')
+  );
+  assert.deepEqual(
+    index.pages.map((page) => page.slug).sort(),
+    ['architecture', 'authorization', 'index', 'next', 'security']
+  );
+
+  const architecture = await readFile(path.join(root, 'site/docs/architecture.html'), 'utf8');
+  assert.match(architecture, /<title>Architecture Contract — Myrlet Docs<\/title>/);
+  assert.match(pageHtml, /id="search-open"/);
+  assert.match(pageHtml, /id="search-dialog"/);
+  assert.match(pageHtml, /src="\.\.\/search\.js" defer/);
+});
+
+test('brand mark is inlined once per page and matches the approved asset', async () => {
+  const asset = await readFile(
+    new URL('../../assets/brand/myrlet-mark.svg', import.meta.url),
+    'utf8'
+  );
+  const pathData = asset.match(/<path[^>]*\sd="([^"]+)"/)[1];
+  const landing = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+
+  for (const html of [pageHtml, landing]) {
+    assert.equal((html.match(/<symbol id="myrlet-mark"/g) || []).length, 1);
+    assert.match(html, /<symbol id="myrlet-mark" viewBox="170 110 684 804">/);
+    assert.ok(html.includes(pathData), 'the inlined path matches the brand asset');
+    assert.match(html, /<svg class="brand-mark[^"]*"[^>]*><use href="#myrlet-mark"><\/use><\/svg>/);
+    assert.doesNotMatch(html, /class="brand-mark[^"]*"[^>]*><\/span>/);
+  }
+});
+
+test('the public site uses one teal accent in both themes', async () => {
+  const css = await readFile(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.match(css, /--accent: #0f766e;/);
+  assert.equal((css.match(/--accent: #2dd4bf;/g) || []).length, 2);
+  assert.doesNotMatch(css, /#5b4fcf/);
+});
+
+test('queued and finished use distinct status glyphs', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /pill-queued"><span class="pill-glyph">◌<\/span>queued/);
+  assert.match(html, /pill-finished"><span class="pill-glyph">◎<\/span>finished/);
+  assert.doesNotMatch(html, /pill-finished"><span class="pill-glyph">○</);
 });
 
 test('generated guides carry the shared adaptive theme contract', () => {

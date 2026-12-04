@@ -38,11 +38,8 @@ jobs:
         with:
           node-version: 22
 
-      - name: Sync brand marks and build docs
-        run: |
-          mkdir -p site/assets
-          cp assets/brand/myrlet-mark.svg assets/brand/myrlet-mark-inverse.svg site/assets/
-          node site/build-docs.mjs
+      - name: Build docs, search index, and inline brand mark
+        run: node site/build-docs.mjs
 
       - name: Test Markdown rendering
         run: node --test site/tests/build-docs.test.mjs
@@ -51,13 +48,14 @@ jobs:
         run: |
           test -f site/index.html
           test -f site/docs/index.html
+          test -f site/docs/search-index.json
           test -f site/llms.txt
 
       - name: Stage public site
         if: github.ref == 'refs/heads/main'
         run: |
           mkdir -p "$RUNNER_TEMP/pages"
-          cp -R site/assets site/docs site/index.html site/main.js site/*.css site/llms.txt "$RUNNER_TEMP/pages/"
+          cp -R site/assets site/docs site/index.html site/main.js site/search.js site/*.css site/llms.txt "$RUNNER_TEMP/pages/"
 
       - name: Upload Pages artifact
         if: github.ref == 'refs/heads/main'

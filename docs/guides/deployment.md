@@ -1,6 +1,6 @@
 # Deployment
 
-Covers native binaries, containers, TLS, backup/restore, and rollback for Myrlet V1. For local source development, see [Developer quickstart](getting-started.md).
+Covers native binaries, containers, TLS, backup/restore, and rollback for Myrlet V1. For local source development, see [Quickstart](getting-started.md).
 
 V1 ships three binaries — `hub`, `worker`, and `myrlet` — or the equivalent pre-built container images (`ghcr.io/myrlet/{hub,worker,myrlet}`). The Hub (and the all-in-one image) also serves the built-in Web UI from the same origin.
 
@@ -168,7 +168,7 @@ docker run -d --name myrlet-worker --restart unless-stopped \
   -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
 ```
 
-In the Admin shell, approve the ID printed by `pair` and verify that `myrlet --json workers list` shows it online. For Claude Code, Codex, or Pi, make the chosen Harness and its credentials available inside the container as described in [Harness setup](harness-setup.md). Provision any repository checkout needed by its Tasks on that Worker.
+In the Admin shell, approve the ID printed by `pair` and verify that `myrlet --json workers list` shows it online. For Claude Code, Codex, or Pi, make the chosen Harness and its credentials available inside the container as described in [Harness Setup](harness-setup.md). Provision any repository checkout needed by its Tasks on that Worker.
 
 ### Readiness and Health
 

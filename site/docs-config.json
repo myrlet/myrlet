@@ -11,21 +11,33 @@
         "deployment.md",
         "harness-setup.md",
         "agent-integration.md"
-      ]
+      ],
+      "titleOverrides": {
+        "getting-started.md": "Quickstart",
+        "deployment.md": "Deployment",
+        "harness-setup.md": "Harness Setup",
+        "agent-integration.md": "Agent Integration"
+      }
+    },
+    {
+      "title": "Architecture",
+      "dir": "docs/architecture",
+      "include": [
+        "README.md",
+        "authorization.md",
+        "security.md"
+      ],
+      "slugOverrides": {
+        "README.md": "architecture",
+        "authorization.md": "authorization",
+        "security.md": "security"
+      },
+      "titleOverrides": {
+        "README.md": "Architecture Contract",
+        "authorization.md": "Authorization Model",
+        "security.md": "Security Boundaries"
+      }
     }
   ],
-  "externalLinks": [
-    {
-      "title": "Architecture Contract",
-      "href": "https://github.com/myrlet/myrlet/blob/main/docs/architecture/README.md"
-    },
-    {
-      "title": "Authorization Model",
-      "href": "https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md"
-    },
-    {
-      "title": "Security Boundaries",
-      "href": "https://github.com/myrlet/myrlet/blob/main/docs/architecture/security.md"
-    }
-  ]
+  "externalLinks": []
 }
