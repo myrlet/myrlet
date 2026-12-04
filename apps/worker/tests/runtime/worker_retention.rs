@@ -194,7 +194,7 @@ async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
         task.mark_finish_acked();
         task.group_observed_gone = true;
         task.terminal_at_ms = Some(1);
-        task.archive.confirmed = true;
+        task.archive_confirmed = true;
         store.register_if_absent(task).expect("seed confirmed");
     }
     let config = WorkerConfig::load(&confirmed_home.worker_config()).expect("config");

@@ -1,120 +1,125 @@
 //! Deliver the one compressed Harness stdout archive after local handling ends.
 //!
-//! Compression is deterministic, so an interrupted upload resumes from the Hub-acknowledged
-//! compressed offset and a restart produces the same stream. The local `events.jsonl` and
-//! the durable archive state are retained until the Hub verifies the declared uncompressed
-//! length and SHA-256; only then may the Task directory be pruned.
+//! Compression is deterministic, so a restarted Worker recompresses the same stream and
+//! resends from offset zero; the Hub's receipt reports the compressed prefix it already
+//! owns, and the upload resumes there. The Worker persists only the Hub's confirmation.
+//! Each reconciliation uploads a bounded number of chunks, so one large archive cannot
+//! monopolize the report loop; the regular report poll continues the transfer.
 
 use std::sync::Arc;
 
 use myrlet_protocol::{ArchiveFinalizeRequest, TaskId};
-use myrlet_worker::{chunk_requests, compress_events, ArchiveCheckpoint, LocalTaskRecord};
+use myrlet_worker::{chunk_at, compress_events, CompressedArchive, LocalTaskRecord};
 
+use super::registry::TaskEntry;
 use super::{blocking, RuntimeCore};
 use crate::reporting::ReportError;
+
+/// Maximum archive chunks uploaded by one reconciliation pass (8 MiB compressed at the fixed
+/// chunk size). The regular report poll resumes the transfer, so a large archive never
+/// delays another Task's Progress, Result, Activity, or Finish report.
+const MAX_ARCHIVE_CHUNKS_PER_SYNC: usize = 16;
 
 impl RuntimeCore {
     /// Upload and finalize the archive once local handling has ended.
     ///
-    /// A required archive that is not yet confirmed is retried on later polls. A permanent
-    /// rejection stops attempts but still never permits pruning, honoring "retain until
-    /// confirmed"; the failure is logged for the operator.
-    pub(super) async fn sync_archive(&self, record: &LocalTaskRecord, connection_id: &str) {
+    /// The compressed stream is cached on this Task's entry for the process lifetime of the
+    /// delivery, so an unreachable Hub does not trigger recompression on every poll. A
+    /// required archive that is not yet confirmed is retried on later polls; delivery
+    /// failures never discard the local `events.jsonl`, which is retained until the Hub
+    /// verifies and confirms the exact stream.
+    pub(super) async fn sync_archive(
+        &self,
+        entry: &TaskEntry,
+        record: &LocalTaskRecord,
+        connection_id: &str,
+    ) {
         if self.shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
         if !record.archive_required()
-            || record.archive.confirmed
-            || record.archive.aborted
+            || record.archive_confirmed
             || !(record.finish_pending() || record.finish_acked())
         {
+            entry.clear_archive();
             return;
         }
 
-        let mut checkpoint = record.archive.clone();
-
-        // If every compressed byte was already acknowledged, only verification remains.
-        let fully_uploaded = matches!(
-            (checkpoint.raw_length, checkpoint.raw_sha256.as_ref(), checkpoint.compressed_length),
-            (Some(_), Some(_), Some(length)) if checkpoint.uploaded_bytes >= length
-        );
-
-        if !fully_uploaded {
-            let path = record.events_path();
-            let archive = match tokio::task::spawn_blocking(move || compress_events(&path)).await {
-                Ok(Ok(archive)) => archive,
-                Ok(Err(error)) => {
-                    tracing::warn!(task = %record.task_id, %error, "events.jsonl could not be compressed for the archive");
-                    return;
-                }
-                Err(error) => {
-                    tracing::warn!(task = %record.task_id, %error, "archive compression task failed");
-                    return;
-                }
-            };
-
-            // A changed source stream invalidates a partially acknowledged prefix: the Hub
-            // would reject a mismatched overlap, and the new stream must start at zero.
-            let same_stream = checkpoint.raw_sha256.as_deref() == Some(archive.raw_sha256.as_str())
-                && checkpoint.compressed_length == Some(archive.compressed.len() as u64);
-            if !same_stream {
-                checkpoint.uploaded_bytes = 0;
-            }
-            checkpoint.raw_length = Some(archive.raw_length);
-            checkpoint.raw_sha256 = Some(archive.raw_sha256.clone());
-            checkpoint.compressed_length = Some(archive.compressed.len() as u64);
-            if !self.persist_archive(&record.task_id, &checkpoint).await {
-                return;
-            }
-
-            for chunk in chunk_requests(&archive.compressed) {
-                let end = chunk.offset + base64_decoded_len(&chunk.data_base64) as u64;
-                if end <= checkpoint.uploaded_bytes {
-                    continue;
-                }
-                match self
-                    .reporter
-                    .post_archive_chunk(connection_id, &record.task_id, &chunk)
+        let archive = match entry.archive() {
+            Some(archive) => archive,
+            None => {
+                let path = record.events_path();
+                let archive = match tokio::task::spawn_blocking(move || compress_events(&path))
                     .await
                 {
-                    Ok(receipt) => {
-                        if receipt.received_bytes > checkpoint.uploaded_bytes {
-                            checkpoint.uploaded_bytes = receipt.received_bytes;
-                            if !self.persist_archive(&record.task_id, &checkpoint).await {
-                                return;
-                            }
-                        }
-                        if receipt.confirmed {
-                            checkpoint.confirmed = true;
-                            self.persist_archive(&record.task_id, &checkpoint).await;
-                            return;
-                        }
-                    }
-                    Err(error) => {
-                        match self.archive_error(&record.task_id, connection_id, &error) {
-                            ArchiveDisposition::Reset => {
-                                checkpoint.uploaded_bytes = 0;
-                                self.persist_archive(&record.task_id, &checkpoint).await;
-                            }
-                            ArchiveDisposition::Abort => {
-                                self.abort_archive(&record.task_id, &checkpoint).await;
-                            }
-                            ArchiveDisposition::Retry => {}
-                        }
+                    Ok(Ok(archive)) => Arc::new(archive),
+                    Ok(Err(error)) => {
+                        tracing::warn!(task = %record.task_id, %error, "Harness stdout could not be archived; local data is retained");
                         return;
                     }
+                    Err(error) => {
+                        tracing::warn!(task = %record.task_id, %error, "archive compression task failed");
+                        return;
+                    }
+                };
+                entry.seed_archive(Arc::clone(&archive));
+                archive
+            }
+        };
+
+        match self.deliver_archive(&archive, record, connection_id).await {
+            ArchiveOutcome::Confirmed => {
+                entry.clear_archive();
+                self.mark_archive_confirmed(&record.task_id).await;
+            }
+            ArchiveOutcome::Deferred => {}
+        }
+    }
+
+    /// Upload the cached stream from the Hub-acknowledged prefix, then finalize it.
+    async fn deliver_archive(
+        &self,
+        archive: &CompressedArchive,
+        record: &LocalTaskRecord,
+        connection_id: &str,
+    ) -> ArchiveOutcome {
+        // Start at zero every pass. The Hub reports its acknowledged prefix, so a restart or
+        // an interrupted transfer resumes without any locally persisted upload offset.
+        let mut offset = 0u64;
+        let mut sent = 0usize;
+        while let Some(chunk) = chunk_at(&archive.compressed, offset) {
+            match self
+                .reporter
+                .post_archive_chunk(connection_id, &record.task_id, &chunk)
+                .await
+            {
+                Ok(receipt) => {
+                    if receipt.confirmed {
+                        return ArchiveOutcome::Confirmed;
+                    }
+                    if receipt.received_bytes <= offset {
+                        // No forward progress; leave the rest to a later poll.
+                        return ArchiveOutcome::Deferred;
+                    }
+                    offset = receipt.received_bytes;
+                    sent += 1;
+                    if offset >= archive.compressed.len() as u64 {
+                        break;
+                    }
+                    if sent >= MAX_ARCHIVE_CHUNKS_PER_SYNC {
+                        return ArchiveOutcome::Deferred;
+                    }
+                }
+                Err(error) => {
+                    self.archive_write_error(&record.task_id, connection_id, &error);
+                    return ArchiveOutcome::Deferred;
                 }
             }
         }
 
-        let (Some(raw_length), Some(raw_sha256)) =
-            (checkpoint.raw_length, checkpoint.raw_sha256.clone())
-        else {
-            return;
-        };
         let request = ArchiveFinalizeRequest {
-            raw_length,
-            raw_sha256,
+            raw_length: archive.raw_length,
+            raw_sha256: archive.raw_sha256.clone(),
         };
         match self
             .reporter
@@ -122,99 +127,59 @@ impl RuntimeCore {
             .await
         {
             Ok(receipt) if receipt.confirmed => {
-                checkpoint.confirmed = true;
-                self.persist_archive(&record.task_id, &checkpoint).await;
                 tracing::info!(task = %record.task_id, "Task archive confirmed on the Hub");
+                ArchiveOutcome::Confirmed
             }
-            Ok(_) => {}
-            Err(error) => match self.archive_error(&record.task_id, connection_id, &error) {
-                ArchiveDisposition::Reset => {
-                    checkpoint.uploaded_bytes = 0;
-                    checkpoint.raw_length = None;
-                    checkpoint.raw_sha256 = None;
-                    checkpoint.compressed_length = None;
-                    self.persist_archive(&record.task_id, &checkpoint).await;
-                }
-                ArchiveDisposition::Abort => {
-                    self.abort_archive(&record.task_id, &checkpoint).await;
-                }
-                ArchiveDisposition::Retry => {}
-            },
-        }
-    }
-
-    /// Persist archive delivery state; returns whether the record still exists and was saved.
-    async fn persist_archive(&self, task_id: &TaskId, checkpoint: &ArchiveCheckpoint) -> bool {
-        let checkpoint = checkpoint.clone();
-        match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
-            record.archive = checkpoint;
-        })
-        .await
-        {
-            Ok(Some(_)) => true,
-            Ok(None) => false,
+            Ok(_) => ArchiveOutcome::Deferred,
             Err(error) => {
-                tracing::warn!(task = %task_id, %error, "archive checkpoint was not saved");
-                false
+                self.archive_write_error(&record.task_id, connection_id, &error);
+                ArchiveOutcome::Deferred
             }
         }
     }
 
-    /// Classify an archive delivery failure. `Reset` means the Hub rejected the prefix and
-    /// the next attempt must restart at offset zero; `Abort` stops retries for a permanent
-    /// rejection (the local directory is still retained); `Retry` waits for a later poll.
-    fn archive_error(
-        &self,
-        task_id: &TaskId,
-        connection_id: &str,
-        error: &ReportError,
-    ) -> ArchiveDisposition {
-        match error {
-            ReportError::StaleWrite(_) => {
-                self.stale_write(connection_id);
-                ArchiveDisposition::Retry
-            }
-            ReportError::Response { status, .. } if *status == 409 => {
-                tracing::warn!(task = %task_id, "archive prefix was rejected; restarting the upload");
-                ArchiveDisposition::Reset
-            }
+    /// Record Hub confirmation, which is what eventually permits local pruning.
+    async fn mark_archive_confirmed(&self, task_id: &TaskId) {
+        if let Err(error) =
+            blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
+                record.archive_confirmed = true
+            })
+            .await
+        {
+            tracing::warn!(task = %task_id, %error, "archive confirmation was not saved");
+        }
+    }
+
+    /// A superseded connection token drops the live session; every other failure keeps the
+    /// local stdout and retries on a later poll. A non-retryable rejection stays observable at
+    /// warn level without any durable suppression that could strand a recoverable archive.
+    fn archive_write_error(&self, task_id: &TaskId, connection_id: &str, error: &ReportError) {
+        if matches!(error, ReportError::StaleWrite(_)) {
+            self.stale_write(connection_id);
+            return;
+        }
+        if matches!(
+            error,
             ReportError::Response { status, .. }
-                if (400..500).contains(status) && *status != 408 && *status != 429 =>
-            {
-                tracing::warn!(task = %task_id, %error, "the Hub permanently rejected the archive; local data is retained");
-                ArchiveDisposition::Abort
-            }
-            _ => {
-                tracing::debug!(task = %task_id, %error, "archive delivery deferred until the next poll");
-                ArchiveDisposition::Retry
-            }
+                if (400..500).contains(status) && *status != 408 && *status != 429
+        ) {
+            tracing::warn!(
+                task = %task_id,
+                %error,
+                "the Hub rejected the archive; local stdout is retained and delivery is retried"
+            );
+        } else {
+            tracing::debug!(
+                task = %task_id,
+                %error,
+                "archive delivery deferred until the next poll"
+            );
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ArchiveDisposition {
-    Retry,
-    Reset,
-    Abort,
-}
-
-/// Decoded length of a standard padded base64 chunk without allocating the bytes.
-fn base64_decoded_len(encoded: &str) -> usize {
-    let padding = encoded
-        .bytes()
-        .rev()
-        .take_while(|byte| *byte == b'=')
-        .count();
-    encoded.len() / 4 * 3 - padding
-}
-
-impl RuntimeCore {
-    /// Persist the terminal `aborted` observation for an archive the Hub permanently
-    /// rejected. Local `events.jsonl` and the unconfirmed state remain.
-    async fn abort_archive(&self, task_id: &TaskId, checkpoint: &ArchiveCheckpoint) {
-        let mut next = checkpoint.clone();
-        next.aborted = true;
-        let _ = self.persist_archive(task_id, &next).await;
-    }
+/// Whether one delivery pass confirmed the archive and may release the cached stream.
+enum ArchiveOutcome {
+    Confirmed,
+    Deferred,
 }

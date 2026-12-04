@@ -203,6 +203,11 @@ impl From<StoreError> for ApiError {
                 "ArchiveConflict",
                 "the archive chunk conflicts with already accepted bytes",
             ),
+            StoreError::ArchiveTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "ArchiveTooLarge",
+                "the archive exceeds the fixed compressed or uncompressed size bound",
+            ),
             StoreError::ArchiveVerificationFailed => (
                 StatusCode::CONFLICT,
                 "ArchiveVerificationFailed",

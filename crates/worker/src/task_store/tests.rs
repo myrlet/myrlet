@@ -92,7 +92,7 @@ fn prune_waits_for_an_in_flight_update_to_finish_before_removing() {
 #[test]
 fn non_option_fields_are_required_while_option_fields_stay_optional() {
     let value = serde_json::to_value(record("task_shape")).unwrap();
-    for field in ["groupObservedGone", "activity", "archive"] {
+    for field in ["groupObservedGone", "activity", "archiveConfirmed"] {
         let mut missing = value.clone();
         missing.as_object_mut().unwrap().remove(field);
         assert!(
@@ -191,7 +191,7 @@ fn a_required_unconfirmed_archive_keeps_the_directory_even_after_finish_is_acked
         "a Harness Task is not pruneable until the Hub confirms its archive"
     );
 
-    record.archive.confirmed = true;
+    record.archive_confirmed = true;
     assert!(record.archive_settled());
 
     // A start failure proves no Harness ran, and a plain process Executor captures no

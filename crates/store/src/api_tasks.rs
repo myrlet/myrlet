@@ -150,9 +150,6 @@ store_facade! {
     read_archive(task_id: TaskId) -> Option<ArchiveDownload> {
         archive::read_archive(conn, &task_id)
     }
-    archive_confirmed(task_id: TaskId) -> bool {
-        archive::archive_confirmed(conn, &task_id)
-    }
 
     // Capability catalog.
     list_capabilities() -> CapabilityListResponse { capability::list_capabilities(conn) }
