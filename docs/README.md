@@ -25,6 +25,7 @@ Index of maintained documentation in Myrlet. Each durable fact has one authorita
 - [CI and verification](guides/ci.md) — GitHub Actions workflow and local checks.
 - [E2E testing](guides/e2e.md) — Hub, Worker, and Integration verification boundaries.
 - [Deployment](guides/deployment.md) — native binaries, TLS, containers, and backup/rollback.
+- [Harness setup guidance](guides/harness-setup.md) — optional checklist for making a Harness executable available to a Worker.
 
 ## Brand & Agent Skills
 
