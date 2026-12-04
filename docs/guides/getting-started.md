@@ -94,6 +94,8 @@ A Harness may optionally write its execution steps to `$MYRLET_HOME/worker/tasks
 
 ## Next Steps
 
-- [Architecture](../architecture/README.md) · [Owner Agent integration](agent-integration.md)
-- [E2E testing](e2e.md) · [CI](ci.md)
-- [Deployment](deployment.md) — pre-built container images (`ghcr.io/myrlet/{hub,worker,myrlet}`) and the multi-stage `Dockerfile` targets.
+- [Owner Agent integration](agent-integration.md) — recommended CLI/HTTP loop for an external Owner Agent.
+- [Agent Skill](../../skills/myrlet/SKILL.md) · [CLI Reference](../../skills/myrlet/references/cli.md) — installable Agent instructions and exact command syntax.
+- [Deployment](deployment.md) — native binaries, pre-built container images (`ghcr.io/myrlet/{hub,worker,myrlet}`), TLS, and backup/rollback.
+- [Architecture contract](../architecture/README.md) — the normative V1 source of truth.
+- Maintainers: [contributor runbooks](../contributing/README.md) — CI and E2E verification boundaries on GitHub.

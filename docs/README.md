@@ -33,16 +33,22 @@ Authoring rules for published directories (`docs/guides/`, `skills/myrlet/`):
   - [Platform](architecture/platform.md)
 - [UI Design System](design/ui-system.md) — visual tokens, shared controls, accessibility, and V1 App layout.
 
-## Develop and Operate
+## Use and Operate
 
 - [Developer quickstart](guides/getting-started.md) — build, start local Hub and Worker, and submit a Task.
-- [Contributing](../CONTRIBUTING.md) — naming, simplicity policy, pre-release rules, review, and verification.
-- [Owner Agent integration](guides/agent-integration.md) — recommended workflow for external Owner Agents.
-- [CI and verification](guides/ci.md) — GitHub Actions workflow and local checks.
-- [E2E testing](guides/e2e.md) — Hub, Worker, and Integration verification boundaries.
 - [Deployment](guides/deployment.md) — native binaries, TLS, containers, and backup/rollback.
+- [Owner Agent integration](guides/agent-integration.md) — recommended workflow for external Owner Agents.
+- [Agent Skill](../skills/myrlet/SKILL.md) — installable instructions for coding Agents using the CLI.
+- [CLI reference](../skills/myrlet/references/cli.md) — command syntax, credentials, and environment variables.
 
-## Brand & Agent Skills
+## Contribute and Verify
+
+- [Contributing](../CONTRIBUTING.md) — naming, simplicity policy, pre-release rules, review, and verification.
+- [Contributor runbooks](contributing/README.md) — CI, E2E, and maintainer verification boundaries.
+- [CI and verification](contributing/ci.md) — GitHub Actions workflow and local checks.
+- [E2E testing](contributing/e2e.md) — Hub, Worker, and Integration verification boundaries.
+
+## Brand
 
 - [Brand assets](../assets/brand/README.md) · [Status Face System](../assets/brand/expressions/README.md)
-- [Myrlet Task Skill](../skills/myrlet/SKILL.md) · [Design Skill](../skills/myrlet-design/SKILL.md)
+- [Design Skill](../skills/myrlet-design/SKILL.md)

@@ -6,7 +6,7 @@ description: Submit, inspect, claim, and monitor Myrlet Hub Tasks, and report do
 # Myrlet Tasks
 
 Use the `myrlet` CLI (built on `myrlet-client`). Do not build another HTTP client, scheduler, or Worker loop.
-See [references/cli.md](references/cli.md) for exact command syntax and [docs/architecture/README.md](../../docs/architecture/README.md) for the canonical V1 contract.
+For a local Hub and Worker first, see the [Developer Quickstart](../../docs/guides/getting-started.md). See [references/cli.md](references/cli.md) for exact command syntax and [docs/architecture/README.md](../../docs/architecture/README.md) for the canonical V1 contract.
 
 > Pre-release: commands follow the [#41 contract](https://github.com/myrlet/myrlet/issues/41); parts of it are still being implemented.
 

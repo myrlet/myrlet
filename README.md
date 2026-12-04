@@ -151,6 +151,8 @@ The Hub image includes the web UI. The worker image includes the daemon and CLI.
 
 - **[Developer Quickstart](docs/guides/getting-started.md)** · local setup, verification commands, and end-to-end walkthrough
 - **[Deployment Guide](docs/guides/deployment.md)** · native binaries, containers, GHCR images, TLS (`hubCaFile`), backup, and restore
+- **[Owner Agent Integration](docs/guides/agent-integration.md)** · the observe, submit, watch, and retry loop for an external Owner Agent
+- **[Agent Skill](skills/myrlet/SKILL.md) · [CLI Reference](skills/myrlet/references/cli.md)** · installable Agent instructions and exact command syntax
 - **[Architecture Contract](docs/architecture/README.md)** · normative V1 specs for [Task Model](docs/architecture/task-model.md), [Authorization](docs/architecture/authorization.md), [Security](docs/architecture/security.md), [Worker Protocol](docs/architecture/worker-protocol.md), [Harness Integration](docs/architecture/harness-integration.md), [Hub API](docs/architecture/hub-api.md), [Storage](docs/architecture/storage.md), [Configuration](docs/architecture/configuration.md), and [Platform](docs/architecture/platform.md)
 - **[Documentation Index](docs/README.md)** · **[Brand Assets](assets/brand/README.md)**
 

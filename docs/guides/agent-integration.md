@@ -2,6 +2,8 @@
 
 Recommended interaction loop for an external Owner Agent operating Myrlet through the `myrlet` CLI or Hub HTTP/SSE API. Myrlet imposes no mandatory Planner, DAG engine, or prompt format. The Hub exposes capabilities; the agent makes the decisions.
 
+For command syntax, see the [CLI Reference](../../skills/myrlet/references/cli.md); for the installable Agent Skill, see [Agent Skill](../../skills/myrlet/SKILL.md). To create a local Hub and Worker first, start with the [Developer quickstart](getting-started.md).
+
 > Pre-release: commands follow the [#41 contract](https://github.com/myrlet/myrlet/issues/41); parts of it are still being implemented.
 
 ## Standard loop

@@ -1,5 +1,7 @@
 # Myrlet CLI Reference
 
+Command syntax, credential requirements, and environment variables for the `myrlet` CLI. For local setup, see the [Developer Quickstart](../../../docs/guides/getting-started.md); for the Agent workflow, see the [Agent Skill](../SKILL.md).
+
 Executable: `myrlet`.
 
 ## Commands

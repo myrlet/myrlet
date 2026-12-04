@@ -724,7 +724,7 @@ change.
   sibling `worker` and `myrlet` paths, asserting all three exist.
 - CI builds every workspace binary before running tests:
   `.github/workflows/ci.yml:61-65` runs `cargo build --workspace --bins`.
-- `docs/guides/e2e.md:5-12` already describes real hub + worker + CLI coverage
+- `docs/contributing/e2e.md:5-12` already describes real hub + worker + CLI coverage
   but does not name the test directory.
 
 **Options.**
@@ -735,7 +735,7 @@ change.
 
 **Recommendation.** Option 1. It adds no crate, the existing harness already
 builds/resolves all binaries, and CI explicitly builds the bins first. Document
-the location in `docs/guides/e2e.md` when that guide is next edited; rely on the
+the location in `docs/contributing/e2e.md` when that guide is next edited; rely on the
 ST-28 mtime failure check mentioned by the finding.
 
 **Impact.** No code change; no new crate.
