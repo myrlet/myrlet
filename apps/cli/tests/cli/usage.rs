@@ -121,7 +121,8 @@ async fn help_and_cli_reference_agree() {
     assert!(!help_commands.is_empty(), "{help}");
 
     let reference = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/cli.md"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../skills/myrlet/references/cli.md"),
     )
     .unwrap();
     let documented = reference_commands(&reference);
@@ -149,7 +150,8 @@ async fn help_and_cli_reference_agree_on_options() {
     let (help, _) = ok(&["--help"], "http://127.0.0.1:1").await;
     let help_commands = help_command_options(&help);
     let reference = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/cli.md"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../skills/myrlet/references/cli.md"),
     )
     .unwrap();
     let documented = reference_command_options(&reference);

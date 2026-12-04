@@ -29,7 +29,7 @@ node site/build-docs.mjs
 node --test site/tests/*.test.mjs
 ```
 
-The builder enforces the publication allowlist, rejects broken guide links and anchors, and regenerates `site/docs/` and `site/llms.txt` from the Guides alone. The governance tests also check repository-internal Markdown links. The [Pages workflow](../../.github/workflows/pages.yml) runs the same checks on pull requests that change documentation, the site, skills, or brand assets, and deploys `site/` on pushes to `main`.
+The builder enforces the publication allowlist, rejects broken guide links and anchors, and regenerates `site/docs/`, `site/docs/search-index.json`, and `site/llms.txt` from the Guides alone. The governance tests also check repository-internal Markdown links. The `Docs` job in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs the same build and tests on every pull request, including code-only changes, so removing a file referenced by documentation cannot silently pass. The [Pages workflow](../../.github/workflows/pages.yml) builds and deploys `site/` only on pushes to `main`; it does not gate pull requests.
 
 ## Test-suite map
 

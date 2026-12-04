@@ -41,16 +41,19 @@ The Hub listens on `127.0.0.1:4140` by default and serves the Web UI same-origin
 
 The Hub holds `hub/hub.lock` for its process lifetime. A second Hub on the same `MYRLET_HOME` exits non-zero naming the holder's PID; see [Single-instance locks](../architecture/storage.md#single-instance-locks).
 
-### 2. Enroll and pair a Worker
+### 2. Configure, enroll, and pair a Worker
 
-In an Admin shell with `MYRLET_ADMIN_TOKEN` set, request a one-time enrollment code and deliver the `enrollmentCode` value to the Worker operator through a private channel:
+In an Admin shell with `MYRLET_ADMIN_TOKEN` set, request a one-time enrollment code and deliver the `enrollmentCode` value to the Worker operator through a private channel. When the Hub uses a private CA, also point the Admin CLI at the CA bundle:
 
 ```bash
 export MYRLET_HUB_URL='https://hub.example.invalid'
+export MYRLET_HUB_CA_FILE='/etc/myrlet/hub-ca.pem'   # private CA only
 myrlet --json workers enroll
 ```
 
-On the Worker host, redeem the code. Pairing prints the new Worker ID; keep it for approval.
+On the Worker host, create `$MYRLET_HOME/worker/worker.yaml` before pairing. Pairing reads the Hub URL and any `hubCaFile` trust anchor from that file. Use the shape owned by [`worker.yaml`](../architecture/storage.md#workeryaml), including `hub` and, for a private CA, `hubCaFile` (for example `/etc/myrlet/hub-ca.pem`).
+
+Then redeem the code. Pairing prints the new Worker ID; keep it for approval.
 
 ```bash
 export MYRLET_HOME=/var/lib/myrlet
@@ -60,7 +63,7 @@ printf '%s\n' "$code" | worker pair --hub-url "$MYRLET_HUB_URL"
 unset code
 ```
 
-Create `$MYRLET_HOME/worker/worker.yaml` with the same Hub URL, a Slot count, and the configured Executors. The field shape is owned by [`worker.yaml`](../architecture/storage.md#workeryaml). Run as the Worker service account:
+After pairing, validate and start the Worker as the Worker service account:
 
 ```bash
 chmod 600 "$MYRLET_HOME/worker/worker.yaml"
@@ -161,7 +164,7 @@ executors:
 YAML
 ```
 
-Replace the URL with the reachable HTTPS address of the Hub. Obtain a one-time code in the enrollment step, then pair once on the Worker host:
+Replace the URL with the reachable HTTPS address of the Hub. Add `hubCaFile` to this file when the Hub uses a private CA; pairing reads it from the same mounted directory. Obtain a one-time code in the enrollment step, then pair once on the Worker host:
 
 ```bash
 read -rs -p 'Enrollment code: ' code

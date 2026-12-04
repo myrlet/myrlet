@@ -143,6 +143,35 @@ test('a broken guide anchor fails the build', async () => {
   assert.match(buildFailure(root), /missing anchor #nope/);
 });
 
+test('every worker.yaml example with executors includes the required hub', async () => {
+  const guides = path.join(repoRoot, 'docs/guides');
+  for (const name of await readdir(guides)) {
+    if (!name.endsWith('.md')) continue;
+    const markdown = await readFile(path.join(guides, name), 'utf8');
+    for (const match of markdown.matchAll(/```yaml\n([\s\S]*?)```/g)) {
+      const block = match[1];
+      if (!/^executors:/m.test(block)) continue;
+      assert.match(block, /^hub:\s+\S+/m, `${name}: worker.yaml example is missing hub`);
+    }
+  }
+});
+
+test('the myrlet Agent Skill is self-contained', async () => {
+  const skillRoot = path.join(repoRoot, 'skills/myrlet');
+  const skillRootWithSeparator = `${skillRoot}${path.sep}`;
+  for (const file of await markdownFiles(skillRoot)) {
+    const markdown = await readFile(file, 'utf8');
+    for (const href of markdownLinks(markdown)) {
+      if (/^(https?:|mailto:|#)/.test(href)) continue;
+      const target = path.resolve(path.dirname(file), href.split('#')[0]);
+      assert.ok(
+        target.startsWith(skillRootWithSeparator),
+        `${path.relative(repoRoot, file)}: link escapes the Skill directory: ${href}`
+      );
+    }
+  }
+});
+
 function githubSlugify(text) {
   return text
     .toLowerCase()

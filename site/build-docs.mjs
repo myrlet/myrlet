@@ -134,6 +134,17 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+// Inline text is HTML-escaped before links are parsed, so a captured URL is already
+// entity-encoded. Decode it before resolving, then escape the final href exactly once.
+function unescapeHtml(str) {
+  return str
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
 function slugify(text) {
   return text
     .toLowerCase()
@@ -397,7 +408,7 @@ function renderInline(text, sourcePath) {
   work = escapeHtml(work);
 
   work = work.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;(.*?)&quot;)?\)/g, (_, label, url, title) => {
-    const { href, external } = resolveLink(url.trim(), sourcePath);
+    const { href, external } = resolveLink(unescapeHtml(url.trim()), sourcePath);
     const titleAttr = title ? ` title="${title}"` : '';
     const attrs = external ? ' target="_blank" rel="noopener noreferrer"' : '';
     return `<a href="${escapeHtml(href)}"${titleAttr}${attrs}>${label}</a>`;

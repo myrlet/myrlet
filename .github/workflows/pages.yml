@@ -1,19 +1,12 @@
 name: Pages
 
 # Builds the Myrlet landing page and public documentation from `docs/guides/`
-# and deploys `site/` to GitHub Pages on pushes to `main`.
+# and deploys `site/` to GitHub Pages on pushes to `main`. Pull-request
+# documentation verification runs in ci.yml so code-only PRs cannot skip it.
 
 on:
   push:
     branches: [main]
-    paths:
-      - "site/**"
-      - "docs/**"
-      - "skills/**"
-      - "assets/brand/**"
-      - "*.md"
-      - ".github/workflows/pages.yml"
-  pull_request:
     paths:
       - "site/**"
       - "docs/**"
@@ -28,7 +21,7 @@ permissions:
 
 concurrency:
   group: pages-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   build:

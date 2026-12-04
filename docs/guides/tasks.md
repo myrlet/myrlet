@@ -1,6 +1,6 @@
 # Task Workflow
 
-This guide covers the practical Task lifecycle: submit, inspect, diagnose blockers, edit unclaimed work, cancel, finish a coordination-only parent, retry, and read Progress, Result, and Activity. The normative Task model is owned by [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../reference/cli.md).
+This guide covers the practical Task lifecycle: submit, inspect, diagnose blockers, edit unclaimed work, cancel, finish a coordination-only parent, retry, and read Progress, Result, and Activity. The normative Task model is owned by [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
 
 You need an owner-tier Worker credential or an Admin token for Task coordination. See [Owner Agent integration](agent-integration.md#authenticate).
 
