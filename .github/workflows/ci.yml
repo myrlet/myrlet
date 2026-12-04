@@ -2,22 +2,49 @@ name: CI
 
 on:
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "site/**"
+      - "skills/**"
+      - "assets/**"
+      - "*.md"
+      - ".github/workflows/pages.yml"
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "site/**"
+      - "skills/**"
+      - "assets/**"
+      - "*.md"
+      - ".github/workflows/pages.yml"
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
     name: Rust
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
-      # The Hub embeds `apps/web/dist`, so the Web UI is built first: every Cargo
-      # step below (check, clippy, build, test) then compiles against the real
-      # bundle instead of a stub, and Hub tests exercise the embedded UI.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      # Fail fast on formatting before installing Node dependencies or compiling.
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      # The Hub embeds `apps/web/dist`, so the Web UI is built before Cargo
+      # compiles: clippy, build, and test all run against the real bundle.
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
@@ -41,26 +68,16 @@ jobs:
         working-directory: apps/web
         run: npm run build
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Format check
-        run: cargo fmt --all -- --check
-
-      - name: Check workspace
-        run: cargo check --workspace --all-targets
-
+      # `cargo clippy --all-targets` performs full type and borrow checking, so
+      # a separate `cargo check` pass is unnecessary in CI.
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       # Build every binary first: cross-process E2E tests spawn the sibling
       # `hub`, `worker`, and `myrlet` executables, so they must already exist.
-      # `--workspace --bins` covers all three headless binaries.
       - name: Build workspace binaries
         run: cargo build --workspace --bins
 

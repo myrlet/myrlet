@@ -1,10 +1,10 @@
 name: Release
 
 # Publishes prebuilt `hub`, `worker`, and `myrlet` binaries for every supported
-# platform. Each target is built on a native runner — x86_64 on `ubuntu-latest`,
-# aarch64 Linux on `ubuntu-24.04-arm`, aarch64 macOS on `macos-latest` — so there
-# is no cross compilation to babysit. The Web UI is built first on every runner so
-# the released `hub` binary bundles the real embedded SPA (`apps/web/dist`).
+# platform. `apps/web/dist` is built once on Linux and shared as an artifact to
+# every native Rust runner — x86_64 on `ubuntu-latest`, aarch64 Linux on
+# `ubuntu-24.04-arm`, aarch64 macOS on `macos-latest` — so there is neither
+# cross compilation nor redundant Web UI builds.
 
 on:
   push:
@@ -12,15 +12,53 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   BINARIES: hub worker myrlet
 
 jobs:
+  # `hub` embeds `apps/web/dist` at compile time. Because the SPA bundle is
+  # platform-independent, build it once and reuse it across all three targets.
+  build-web:
+    name: Build Web UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Build Web UI
+        working-directory: apps/web
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+
+      - name: Upload Web UI bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: apps/web/dist
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: ${{ matrix.target }}
+    needs: build-web
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -32,19 +70,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # `hub` embeds `apps/web/dist` at compile time, so the SPA must exist before
-      # any Cargo invocation below.
-      - name: Set up Node
-        uses: actions/setup-node@v4
+      - name: Download Web UI bundle
+        uses: actions/download-artifact@v4
         with:
-          node-version: 22
-
-      - name: Build Web UI
-        working-directory: apps/web
-        run: |
-          set -euo pipefail
-          npm ci
-          npm run build
+          name: web-dist
+          path: apps/web/dist
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -63,7 +93,7 @@ jobs:
           cargo build --release --locked --target "${{ matrix.target }}" \
             -p myrlet-hub -p myrlet-worker-daemon -p myrlet-cli
 
-      - name: Package tarball
+      - name: Package and smoke-test tarball
         shell: bash
         run: |
           set -euo pipefail
@@ -72,7 +102,9 @@ jobs:
           mkdir -p "$stage" dist
           for bin in $BINARIES; do
             install -m 0755 "target/${{ matrix.target }}/release/$bin" "$stage/$bin"
+            test -x "$stage/$bin"
           done
+          "$stage/myrlet" --help >/dev/null
           cp README.md LICENSE-MIT LICENSE-APACHE "$stage/"
           tar -czf "dist/$name.tar.gz" -C "$RUNNER_TEMP" "$name"
 
@@ -101,6 +133,9 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'myrlet/myrlet'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@v4
