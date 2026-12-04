@@ -247,9 +247,7 @@ fn operator_root_may_be_shared_or_sticky_but_children_stay_private() {
 fn layout_and_task_directory_paths_match_contract() {
     let dir = tempdir();
     let home = MyrletHome::resolve(Some(dir.path())).expect("resolve root");
-    assert_eq!(home.root(), dir.path());
     let paths = [
-        (home.hub_dir(), "hub"),
         (home.hub_config(), "hub/hub.yaml"),
         (home.hub_database(), "hub/hub.sqlite"),
         (home.hub_lock(), "hub/hub.lock"),

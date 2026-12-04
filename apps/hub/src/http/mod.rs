@@ -240,6 +240,29 @@ pub(crate) async fn run_bounded<T>(
     outcome.map_err(|_| ApiError::request_timeout())?
 }
 
+/// Read one bounded JSON body and run it as a command under [`run_bounded`].
+///
+/// The caller must authenticate **before** calling this, so an unauthenticated request
+/// never reaches the body reader; keeping both steps together makes that ordering the only
+/// shape the handlers can write.
+pub(crate) async fn run_command<Req, Out, F, Fut>(
+    state: HubState,
+    body: Body,
+    max_bytes: usize,
+    command: F,
+) -> Result<Out, ApiError>
+where
+    Req: DeserializeOwned,
+    F: FnOnce(Req) -> Fut,
+    Fut: Future<Output = Result<Out, ApiError>>,
+{
+    run_bounded(state, async move {
+        let request: Req = read_bounded_json(body, max_bytes).await?;
+        command(request).await
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

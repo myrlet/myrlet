@@ -121,9 +121,7 @@ async fn a_local_only_change_keeps_the_live_connection() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     // Only the drain bound and the Executor args change: no reconnect, no new hello.
     write_config(
@@ -156,9 +154,7 @@ async fn an_invalid_worker_yaml_edit_keeps_the_last_valid_configuration() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     write_config(&home, "hub: ftp://nope\n");
     hub.send_frame(support::wakeup_frame("task_invalid"));
@@ -187,9 +183,7 @@ async fn a_committed_task_keeps_its_adapter_across_a_config_reload() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_lifecycle"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     let registered = home.worker_tasks_dir().join("task_lifecycle/task.json");
@@ -242,9 +236,7 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     hub.send_frame(support::wakeup_frame("task_held"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
@@ -313,9 +305,7 @@ async fn a_claim_selected_before_a_default_reorder_admits_the_snapshotted_adapte
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_snapshot"));
     assert!(
         matches!(hub.next_report().await, Report::Claim { task_id, .. } if task_id == "task_snapshot")

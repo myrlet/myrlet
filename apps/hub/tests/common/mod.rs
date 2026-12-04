@@ -2,18 +2,19 @@
 //!
 //! Each test binary compiles this module separately, so helpers a given binary does not
 //! use are expected rather than dead.
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 use std::sync::Arc;
-use std::time::Duration;
+pub use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
 use myrlet_hub::{build_router, HubConfig, HubState};
-use myrlet_protocol::{MyrletHome, WORKER_PROTOCOL_VERSION};
+use myrlet_protocol::MyrletHome;
+pub use myrlet_protocol::{WorkerId, SNAPSHOT_SCHEMA_VERSION, WORKER_PROTOCOL_VERSION};
 use myrlet_store::HubStore;
-use serde_json::{json, Value};
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::HeaderValue;
+pub use serde_json::{json, Value};
+pub use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+pub use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 /// Operator-provisioned Admin token used by every test Hub.

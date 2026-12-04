@@ -5,65 +5,22 @@ use myrlet_protocol::{
     Skill, SkillListResponse,
 };
 
-use crate::{context, HubStore, StoreError};
+use crate::context;
 
-impl HubStore {
-    pub async fn list_prompts(&self) -> Result<PromptListResponse, StoreError> {
-        self.db.call(|conn| context::list_prompts(conn)).await
+store_facade! {
+    conn,
+    list_prompts() -> PromptListResponse { context::list_prompts(conn) }
+    get_prompt(name: String) -> Prompt { context::get_prompt(conn, &name) }
+    put_prompt(name: String, request: PutPromptRequest, now_ms: i64) -> Prompt {
+        context::put_prompt(conn, &name, &request, now_ms)
     }
-
-    pub async fn get_prompt(&self, name: String) -> Result<Prompt, StoreError> {
-        self.db
-            .call(move |conn| context::get_prompt(conn, &name))
-            .await
+    list_skills() -> SkillListResponse { context::list_skills(conn) }
+    get_skill(name: String) -> Skill { context::get_skill(conn, &name) }
+    put_skill(name: String, request: PutSkillRequest, now_ms: i64) -> Skill {
+        context::put_skill(conn, &name, &request, now_ms)
     }
-
-    pub async fn put_prompt(
-        &self,
-        name: String,
-        request: PutPromptRequest,
-        now_ms: i64,
-    ) -> Result<Prompt, StoreError> {
-        self.db
-            .call(move |conn| context::put_prompt(conn, &name, &request, now_ms))
-            .await
+    set_bindings(scope: String, request: SetBindingsRequest, now_ms: i64) -> Binding {
+        context::set_bindings(conn, &scope, &request, now_ms)
     }
-
-    pub async fn list_skills(&self) -> Result<SkillListResponse, StoreError> {
-        self.db.call(|conn| context::list_skills(conn)).await
-    }
-
-    pub async fn get_skill(&self, name: String) -> Result<Skill, StoreError> {
-        self.db
-            .call(move |conn| context::get_skill(conn, &name))
-            .await
-    }
-
-    pub async fn put_skill(
-        &self,
-        name: String,
-        request: PutSkillRequest,
-        now_ms: i64,
-    ) -> Result<Skill, StoreError> {
-        self.db
-            .call(move |conn| context::put_skill(conn, &name, &request, now_ms))
-            .await
-    }
-
-    pub async fn set_bindings(
-        &self,
-        scope: String,
-        request: SetBindingsRequest,
-        now_ms: i64,
-    ) -> Result<Binding, StoreError> {
-        self.db
-            .call(move |conn| context::set_bindings(conn, &scope, &request, now_ms))
-            .await
-    }
-
-    pub async fn get_bindings(&self, scope: String) -> Result<Binding, StoreError> {
-        self.db
-            .call(move |conn| context::get_bindings(conn, &scope))
-            .await
-    }
+    get_bindings(scope: String) -> Binding { context::get_bindings(conn, &scope) }
 }

@@ -96,14 +96,7 @@ impl MyrletHome {
         Ok(Self { root })
     }
 
-    /// Data root itself.
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
     layout! {
-        /// `hub/`.
-        hub_dir => "hub";
         /// `hub/hub.yaml`.
         hub_config => "hub"."hub.yaml";
         /// `hub/hub.sqlite` (mode `0600`).

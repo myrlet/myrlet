@@ -57,9 +57,7 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_lost"));
 
     // The stub commits the Task but answers with a server error, so the Worker treats the
@@ -186,9 +184,7 @@ async fn an_ambiguous_timed_out_result_write_replays_without_dropping_the_sessio
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_result"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 
@@ -310,9 +306,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     // The Harness appends the rest of its stdout now; the Worker tails from its checkpoint.
     {
@@ -489,9 +483,7 @@ async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     let (finished, activity) =
         saw_finish_and_activity_within(&mut hub, Duration::from_secs(2)).await;
@@ -537,9 +529,7 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     let (finished, activity) =
         saw_finish_and_activity_within(&mut hub, Duration::from_secs(2)).await;

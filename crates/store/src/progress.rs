@@ -10,7 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use myrlet_protocol::{
     FinishReceipt, FinishReportRequest, HubEventEnvelope, ProgressFileDocument, ProgressReceipt,
-    ProgressReportRequest, ProgressStep, ProgressSummary, TaskId, TaskStatus, WorkerId,
+    ProgressReportRequest, ProgressSummary, TaskId, TaskStatus, WorkerId,
 };
 
 use crate::error::StoreError;
@@ -27,17 +27,7 @@ struct ProgressMeta {
     received_at_ms: i64,
 }
 
-/// The Task's latest accepted steps in index order, when a report was accepted.
-///
-/// `None` means no report was ever accepted; `Some([])` is an explicitly empty plan.
-pub fn progress_steps(
-    conn: &Connection,
-    task_id: &TaskId,
-) -> Result<Option<Vec<ProgressStep>>, StoreError> {
-    Ok(load_document(conn, task_id)?.map(|document| document.progress))
-}
-
-/// Derived counts for Task lists and the Snapshot.
+/// Derived counts and the reported estimate for Task lists and the Snapshot.
 pub fn progress_summary(
     conn: &Connection,
     task_id: &TaskId,

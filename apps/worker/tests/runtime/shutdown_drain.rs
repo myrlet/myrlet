@@ -89,9 +89,7 @@ async fn shutdown_reaps_owned_groups_within_a_below_bound_budget() {
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_one"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     let leader = poll_leader(&pid_file);
@@ -218,9 +216,7 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_one"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     let leader = poll_leader(&pid_file);
@@ -331,9 +327,7 @@ async fn shutdown_signals_owned_executions_without_writing_an_answer() {
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_write_failure"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     let leader = poll_leader(&pid_file);

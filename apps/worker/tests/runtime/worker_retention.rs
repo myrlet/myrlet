@@ -155,9 +155,7 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
     let (shutdown, rx) = tokio::sync::watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_completed"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 

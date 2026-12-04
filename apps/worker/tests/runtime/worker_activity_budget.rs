@@ -89,9 +89,7 @@ async fn start_worker(
     let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     (worker, shutdown)
 }
 

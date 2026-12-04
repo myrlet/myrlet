@@ -1,14 +1,17 @@
 //! Workspace catalog and Task reference tests over an in-memory Hub.
 
 use myrlet_protocol::{
-    ClaimTaskRequest, CreateWorkspaceRequest, PairWorkerRequest, PendingTaskUpdate,
-    TaskBundleImportRequest, TaskDefinition, TaskId, UpdateWorkspaceRequest, WorkerId,
-    WorkerInventory, WorkspaceId,
+    CreateWorkspaceRequest, PendingTaskUpdate, TaskBundleImportRequest, UpdateWorkspaceRequest,
+    WorkspaceId,
 };
 use myrlet_store::{HubStore, StoreError};
 
+#[path = "common/mod.rs"]
+mod common;
+
+use common::{claim, definition, enrolled, submit, worker};
+
 const T0: i64 = 1_764_070_000_000;
-const WORKER: &str = "wkr_000000000000";
 
 fn workspace_request(id: &str, name: &str) -> CreateWorkspaceRequest {
     CreateWorkspaceRequest {
@@ -17,61 +20,8 @@ fn workspace_request(id: &str, name: &str) -> CreateWorkspaceRequest {
     }
 }
 
-fn worker() -> WorkerId {
-    WorkerId::from(WORKER)
-}
-
-fn definition(title: &str) -> TaskDefinition {
-    serde_json::from_value(serde_json::json!({ "title": title, "prompt": "do the thing" })).unwrap()
-}
-
-fn claim(task_id: &TaskId) -> ClaimTaskRequest {
-    serde_json::from_value(serde_json::json!({
-        "taskId": task_id.as_str(),
-        "slotId": "slot-1",
-    }))
-    .unwrap()
-}
-
 fn cancel_request() -> myrlet_protocol::CancelTaskRequest {
     serde_json::from_value(serde_json::json!({})).unwrap()
-}
-
-async fn enrolled(store: &HubStore) -> WorkerId {
-    let issued = store
-        .create_enrollment_code(Some(600), None, T0)
-        .await
-        .unwrap();
-    let request: PairWorkerRequest = serde_json::from_value(serde_json::json!({
-        "enrollmentCode": issued.enrollment_code,
-        "workerId": WORKER,
-    }))
-    .unwrap();
-    store
-        .redeem_pairing_code("hub_1".into(), request, T0)
-        .await
-        .unwrap();
-    let inventory: WorkerInventory = serde_json::from_value(serde_json::json!({
-        "slots": 1,
-        "capabilities": [],
-        "executorKinds": ["claude"],
-    }))
-    .unwrap();
-    store
-        .record_inventory(worker(), inventory, T0)
-        .await
-        .unwrap();
-    store.approve_worker(worker(), T0).await.unwrap();
-    worker()
-}
-
-async fn submit(store: &HubStore, key: &str, definition: TaskDefinition) -> TaskId {
-    store
-        .create_task(key.into(), definition, None, T0)
-        .await
-        .unwrap()
-        .0
-        .id
 }
 
 #[tokio::test]

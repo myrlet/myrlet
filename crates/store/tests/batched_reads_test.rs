@@ -13,17 +13,13 @@ use myrlet_protocol::{
 };
 use myrlet_store::{HubStore, StoreError};
 
+#[path = "common/mod.rs"]
+mod common;
+
+use common::{definition, worker, WORKER};
+
 const T0: i64 = 1_764_070_000_000;
-const WORKER: &str = "wkr_000000000000";
 const SLOT: &str = "slot-1";
-
-fn worker() -> WorkerId {
-    WorkerId::from(WORKER)
-}
-
-fn definition(title: &str) -> TaskDefinition {
-    serde_json::from_value(serde_json::json!({ "title": title, "prompt": "do the thing" })).unwrap()
-}
 
 fn child(title: &str, parent: &TaskId) -> TaskDefinition {
     let mut definition = definition(title);
