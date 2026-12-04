@@ -1,0 +1,219 @@
+(() => {
+  /* --------------------------------------------------------------------------
+     1. Hero Interactive Broker Inspector
+     -------------------------------------------------------------------------- */
+  const taskData = {
+    review: {
+      id: 'task_01J9X4K2',
+      title: 'Independent review of JWT rotation',
+      state: 'dispatched',
+      glyph: '●',
+      worker: 'wkr_9F3K2M7P1Q4X · slot-1',
+      caps: ['docker', 'read-only'],
+      progress: '3 / 4 steps done',
+      run: 'claude · 4,210 tok',
+      traceLabel: 'Activity timeline (native stdout)',
+      trace: [
+        ['seq 0', 'Startup prompt: inspect base..head commits'],
+        ['seq 6', 'toolCall: git diff 91f2a..c4e81 auth/'],
+        ['seq 14', 'message: Found refresh-token race in revoke()'],
+      ],
+    },
+    xcode: {
+      id: 'task_01J9X4K9',
+      title: 'Verify iOS keychain migration',
+      state: 'queued',
+      glyph: '◌',
+      worker: 'Awaiting eligible claim',
+      caps: ['xcode'],
+      progress: 'No progress reported yet',
+      run: 'Pending harness launch',
+      traceLabel: 'Hub readiness status',
+      trace: [
+        ['ready', 'All prerequisites finished'],
+        ['match', '1 online worker advertises capability: xcode'],
+        ['wakeup', 'Wake frame sent over outbound WSS'],
+      ],
+    },
+    merge: {
+      id: 'task_01J9X4L4',
+      title: 'Summarize findings for release PR',
+      state: 'held',
+      glyph: '◷',
+      worker: 'Unclaimed',
+      caps: [],
+      progress: 'Waiting on prerequisites',
+      run: 'Not started',
+      traceLabel: 'Blocking dependencies (blockedBy)',
+      trace: [
+        ['dep 1', 'task_01J9X4K2 (dispatched)'],
+        ['dep 2', 'task_01J9X4K9 (queued)'],
+        ['rule', 'Moves to queued automatically when both finish'],
+      ],
+    },
+    patch: {
+      id: 'task_01J9X4J8',
+      title: 'Prepare auth rotation patch',
+      state: 'finished',
+      glyph: '○',
+      worker: 'wkr_4A8N1C2D3E5F · slot-2',
+      caps: ['mac-dev'],
+      progress: '4 / 4 steps done',
+      run: 'codex · 6,420 tok · 84s',
+      traceLabel: 'Stored Markdown Result (sha256: 8f3a91c)',
+      trace: [
+        ['result', 'Branch feat/jwt-rotation pushed (commit c4e81)'],
+        ['sync', 'Result synced to Hub; readable if worker disconnects'],
+        ['verdict', 'Handling ended (owner decides next action)'],
+      ],
+    },
+  };
+
+  const taskRows = document.querySelectorAll('.task-row');
+  const inspId = document.getElementById('insp-id');
+  const inspTitle = document.getElementById('insp-title');
+  const inspPill = document.getElementById('insp-pill');
+  const inspWorker = document.getElementById('insp-worker');
+  const inspCaps = document.getElementById('insp-caps');
+  const inspProgress = document.getElementById('insp-progress');
+  const inspRun = document.getElementById('insp-run');
+  const inspTraceLabel = document.getElementById('insp-trace-label');
+  const inspTrace = document.getElementById('insp-trace');
+
+  function selectTask(key) {
+    const t = taskData[key];
+    if (!t) return;
+    inspId.textContent = t.id;
+    inspTitle.textContent = t.title;
+    inspPill.className = `pill pill-${t.state}`;
+    inspPill.innerHTML = `<span class="pill-glyph">${t.glyph}</span>${t.state}`;
+    inspWorker.textContent = t.worker;
+    inspCaps.textContent = t.caps.join(', ') || 'none required';
+    inspProgress.textContent = t.progress;
+    inspRun.textContent = t.run;
+    inspTraceLabel.textContent = t.traceLabel;
+    inspTrace.innerHTML = t.trace
+      .map(
+        ([seq, msg]) =>
+          `<div class="trace-line"><span class="trace-seq">${seq}</span><span>${msg}</span></div>`
+      )
+      .join('');
+
+    taskRows.forEach((row) => {
+      const active = row.dataset.task === key;
+      row.classList.toggle('is-selected', active);
+      row.setAttribute('aria-selected', String(active));
+    });
+  }
+
+  taskRows.forEach((row) => {
+    row.addEventListener('click', () => selectTask(row.dataset.task));
+  });
+
+  /* --------------------------------------------------------------------------
+     2. Honest 5-State Lifecycle Tabs
+     -------------------------------------------------------------------------- */
+  function taskExample(task, fields) {
+    return { id: task.id, status: task.state, ...fields };
+  }
+
+  const stateData = {
+    held: {
+      title: 'Held until prerequisites finish',
+      desc: 'Submission authorizes execution immediately. If any declared dependency is not yet finished, the task stays held and exposes the exact blocking task IDs in blockedBy.',
+      json: taskExample(taskData.merge, {
+        blockedBy: [taskData.review, taskData.xcode].map(dependency => ({ taskId: dependency.id, status: dependency.state })),
+        task: { routing: { requiredCapabilities: taskData.merge.caps } },
+      }),
+    },
+    queued: {
+      title: 'Queued for an eligible worker',
+      desc: 'Once every prerequisite reports finished, the Hub moves the task to queued and wakes an approved online worker advertising all required capabilities.',
+      json: taskExample(taskData.xcode, {
+        blockedBy: [],
+        task: { routing: { requiredCapabilities: taskData.xcode.caps } },
+      }),
+    },
+    dispatched: {
+      title: 'Claimed once, never double-run',
+      desc: 'A worker picks a free slot, durably writes taskId to local storage before invoking the harness, and streams structured stdout activity, progress, and result updates.',
+      json: taskExample(taskData.review, { slotId: 'slot-1', activityCount: 15 }),
+    },
+    finished: {
+      title: 'Finished means handling ended',
+      desc: 'The claiming worker reports finished when harness handling ends. Hub never judges success or failure; the owner reads the stored Markdown result and decides what comes next.',
+      json: taskExample(taskData.patch, { run: { executorKind: 'codex' } }),
+    },
+    cancelled: {
+      title: 'Explicitly cancelled and terminal',
+      desc: 'A later finish report never overwrites cancelled. Cancellation does not fabricate proof that a remote process stopped, and dependent tasks stay held until edited or cancelled.',
+      json: { id: 'task_01J9X4M1', status: 'cancelled' },
+    },
+  };
+
+  const stateTabs = document.querySelectorAll('.state-tab');
+  const stTitle = document.getElementById('st-title');
+  const stDesc = document.getElementById('st-desc');
+  const stJson = document.getElementById('st-json');
+
+  function selectState(key) {
+    const s = stateData[key];
+    if (!s) return;
+    stTitle.textContent = s.title;
+    stDesc.textContent = s.desc;
+    stJson.textContent = JSON.stringify(s.json, null, 2);
+    stateTabs.forEach((tab) => {
+      const active = tab.dataset.state === key;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+  }
+
+  selectState('held');
+  stateTabs.forEach((tab) => {
+    tab.addEventListener('click', () => selectState(tab.dataset.state));
+  });
+
+  /* --------------------------------------------------------------------------
+     3. AI-Native Agent Prompt Switcher
+     -------------------------------------------------------------------------- */
+  const presets = {
+    local:
+      'Read https://github.com/myrlet/myrlet (start with docs/guides/getting-started.md). Build and start a local Myrlet Hub and one paired Worker, approve it, and run a smoke-test task end to end.',
+    docker:
+      'Read https://github.com/myrlet/myrlet/blob/main/docs/guides/deployment.md. Deploy Myrlet using ghcr.io/myrlet/hub and ghcr.io/myrlet/worker with private permissions and TLS verification.',
+    audit:
+      'Read docs/architecture/README.md, authorization.md, and security.md in https://github.com/myrlet/myrlet. Summarize how Myrlet enforces worker isolation, idempotent handoffs, and permission tiers.',
+    skill:
+      'Install skills/myrlet/SKILL.md from https://github.com/myrlet/myrlet into your agent skill directory, verify myrlet --json workers list works, and explain how you will delegate tasks across workers.',
+  };
+
+  const presetBtns = document.querySelectorAll('.preset-btn');
+  const promptText = document.getElementById('prompt-text');
+  const copyBtn = document.getElementById('copy-prompt-btn');
+
+  presetBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.preset;
+      if (!presets[key]) return;
+      promptText.textContent = presets[key];
+      copyBtn.textContent = 'Copy prompt';
+      presetBtns.forEach((b) => {
+        const active = b.dataset.preset === key;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-selected', String(active));
+      });
+    });
+  });
+
+  if (copyBtn) {
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(promptText.textContent);
+        copyBtn.textContent = 'Copied';
+      } catch {
+        copyBtn.textContent = 'Select & copy';
+      }
+    });
+  }
+})();

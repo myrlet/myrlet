@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Myrlet — Self-hosted task broker for coding agents</title>
+  <meta name="description" content="A self-hosted Rust task broker that lets Claude Code, Codex, and Pi delegate work across your machines.">
+  <link rel="icon" type="image/svg+xml" href="assets/myrlet-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar" id="top">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top" aria-label="Myrlet home">
+        <img src="assets/myrlet-mark.svg" alt="" width="24" height="24" class="brand-mark">
+        <span class="brand-name">Myrlet</span>
+        <span class="brand-version">0.1.0</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="#workflow">How it works</a>
+        <a href="#lifecycle">States</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#agent-handoff">Deploy</a>
+      </nav>
+      <div class="topbar-actions">
+        <a class="btn btn-ghost btn-sm" href="./docs/index.html">Docs</a>
+        <a class="btn btn-primary btn-sm" href="https://github.com/myrlet/myrlet">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- HERO -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="hero-meta">
+            <span class="status-dot online" aria-hidden="true"></span>
+            <span>Self-hosted Rust · Single SQLite · Claude Code, Codex, Pi</span>
+          </div>
+          <h1 class="hero-title">
+            Delegate coding tasks across your machines.
+          </h1>
+          <p class="hero-sub">
+            Coding agents already know when to ask for a second opinion or test on another OS. Myrlet gives them one self-hosted Rust Hub and a small CLI to send work where the right tools and permissions live.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="#agent-handoff">Hand it to your agent</a>
+            <a class="btn btn-secondary" href="./docs/index.html">Read the guides</a>
+          </div>
+        </div>
+
+        <!-- Interactive Live Broker Preview -->
+        <div class="broker-window" aria-label="Interactive Myrlet Hub task inspector preview">
+          <div class="window-chrome">
+            <div class="chrome-left">
+              <img src="assets/myrlet-mark.svg" alt="" width="16" height="16">
+              <span class="chrome-title">myrlet-hub</span>
+              <span class="chrome-sep">/</span>
+              <span class="chrome-sub">auth-rotation</span>
+            </div>
+            <div class="chrome-right">
+              <span class="worker-chip">Example data · <span class="status-dot online"></span>3 workers online</span>
+            </div>
+          </div>
+
+          <div class="broker-body">
+            <!-- Left: Task Tree -->
+            <div class="task-list" role="listbox" aria-label="Tasks in auth-rotation workspace">
+              <button type="button" class="task-row is-selected" data-task="review" role="option" aria-selected="true">
+                <div class="task-row-head">
+                  <span class="task-id">task_01J9X4K2</span>
+                  <span class="pill pill-dispatched"><span class="pill-glyph">●</span>dispatched</span>
+                </div>
+                <div class="task-row-title">Independent review of JWT rotation</div>
+                <div class="task-row-meta">claude · linux-review-01 · slot-1</div>
+              </button>
+
+              <button type="button" class="task-row" data-task="xcode" role="option" aria-selected="false">
+                <div class="task-row-head">
+                  <span class="task-id">task_01J9X4K9</span>
+                  <span class="pill pill-queued"><span class="pill-glyph">◌</span>queued</span>
+                </div>
+                <div class="task-row-title">Verify iOS keychain migration</div>
+                <div class="task-row-meta">requires: xcode · waiting for claim</div>
+              </button>
+
+              <button type="button" class="task-row" data-task="merge" role="option" aria-selected="false">
+                <div class="task-row-head">
+                  <span class="task-id">task_01J9X4L4</span>
+                  <span class="pill pill-held"><span class="pill-glyph">◷</span>held</span>
+                </div>
+                <div class="task-row-title">Summarize findings for release PR</div>
+                <div class="task-row-meta">blockedBy: 2 prerequisites</div>
+              </button>
+
+              <button type="button" class="task-row" data-task="patch" role="option" aria-selected="false">
+                <div class="task-row-head">
+                  <span class="task-id">task_01J9X4J8</span>
+                  <span class="pill pill-finished"><span class="pill-glyph">○</span>finished</span>
+                </div>
+                <div class="task-row-title">Prepare auth rotation patch</div>
+                <div class="task-row-meta">codex · macbook-pro · result.md stored</div>
+              </button>
+            </div>
+
+            <!-- Right: Inspector -->
+            <div class="inspector" aria-live="polite">
+              <div class="inspector-head">
+                <div>
+                  <div class="inspector-id" id="insp-id">task_01J9X4K2</div>
+                  <div class="inspector-title" id="insp-title">Independent review of JWT rotation</div>
+                </div>
+                <span class="pill pill-dispatched" id="insp-pill"><span class="pill-glyph">●</span>dispatched</span>
+              </div>
+
+              <dl class="inspector-grid">
+                <div>
+                  <dt>Worker &amp; Slot</dt>
+                  <dd id="insp-worker">wkr_9F3K2M7P1Q4X · slot-1</dd>
+                </div>
+                <div>
+                  <dt>Capabilities</dt>
+                  <dd id="insp-caps">docker, read-only</dd>
+                </div>
+                <div>
+                  <dt>Progress</dt>
+                  <dd id="insp-progress">3 / 4 steps done</dd>
+                </div>
+                <div>
+                  <dt>Run Record</dt>
+                  <dd id="insp-run">claude · 4,210 tok</dd>
+                </div>
+              </dl>
+
+              <div class="inspector-trace">
+                <div class="trace-label" id="insp-trace-label">Activity timeline (native stdout)</div>
+                <div class="trace-lines" id="insp-trace">
+                  <div class="trace-line"><span class="trace-seq">seq 0</span><span>Startup prompt: inspect base..head commits</span></div>
+                  <div class="trace-line"><span class="trace-seq">seq 6</span><span>toolCall: git diff 91f2a..c4e81 auth/</span></div>
+                  <div class="trace-line"><span class="trace-seq">seq 14</span><span>message: Found refresh-token race in revoke()</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- WORKFLOW: 3 calm pillars -->
+    <section class="section section-surface" id="workflow">
+      <div class="container">
+        <div class="section-head">
+          <h2>Built for how agents actually work.</h2>
+          <p>Hub tracks task and worker facts. Owner agents make decisions. Harnesses keep full control of how they run.</p>
+        </div>
+
+        <div class="pillars">
+          <article class="pillar">
+            <div class="pillar-tag">Cross-machine review</div>
+            <h3>Send work across models and OSes</h3>
+            <p>Codex prepares an auth patch on your Mac and submits a review task with the commit range and question. Claude Code reviews it on a Linux Worker that already has a read-only checkout of those commits.</p>
+          </article>
+
+          <article class="pillar">
+            <div class="pillar-tag">Environment isolation</div>
+            <h3>One container per permission boundary</h3>
+            <p>Label a Mac with <code>xcode</code>, a Linux host with <code>docker</code>, and a reviewer with read-only mounts. The OS or container enforces isolation; Myrlet enforces who can submit, claim, and read.</p>
+          </article>
+
+          <article class="pillar">
+            <div class="pillar-tag">Zero LLM proxy</div>
+            <h3>Native observability without extra calls</h3>
+            <p>Workers parse each harness's own structured stdout into an activity timeline, run record, and summary, while syncing optional JSON progress and a durable Markdown result by SHA-256.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIFECYCLE: Honest 5-state machine -->
+    <section class="section" id="lifecycle">
+      <div class="container">
+        <div class="section-head">
+          <h2>Five honest states. Zero guessed verdicts.</h2>
+          <p>Myrlet never marks a task as succeeded or failed, never silently retries, and never pretends a disconnected worker stopped running.</p>
+        </div>
+
+        <div class="lifecycle-shell">
+          <div class="state-tabs" role="tablist" aria-label="Task lifecycle states">
+            <button type="button" class="state-tab is-active" data-state="held" role="tab" aria-selected="true">
+              <span class="pill pill-held"><span class="pill-glyph">◷</span>held</span>
+              <span class="state-tab-sub">Waiting on prerequisites</span>
+            </button>
+            <button type="button" class="state-tab" data-state="queued" role="tab" aria-selected="false">
+              <span class="pill pill-queued"><span class="pill-glyph">◌</span>queued</span>
+              <span class="state-tab-sub">Authorized and claimable</span>
+            </button>
+            <button type="button" class="state-tab" data-state="dispatched" role="tab" aria-selected="false">
+              <span class="pill pill-dispatched"><span class="pill-glyph">●</span>dispatched</span>
+              <span class="state-tab-sub">Claimed once by a worker</span>
+            </button>
+            <button type="button" class="state-tab" data-state="finished" role="tab" aria-selected="false">
+              <span class="pill pill-finished"><span class="pill-glyph">○</span>finished</span>
+              <span class="state-tab-sub">Handling ended, not a verdict</span>
+            </button>
+            <button type="button" class="state-tab" data-state="cancelled" role="tab" aria-selected="false">
+              <span class="pill pill-cancelled"><span class="pill-glyph">×</span>cancelled</span>
+              <span class="state-tab-sub">Terminal, never overwritten</span>
+            </button>
+          </div>
+
+          <div class="state-panel" aria-live="polite">
+            <div class="state-panel-copy">
+              <h3 id="st-title">Held until prerequisites finish</h3>
+              <p id="st-desc">Submission authorizes execution immediately. If any declared dependency is not yet finished, the task stays held and exposes the exact blocking task IDs in <code>blockedBy</code>.</p>
+            </div>
+            <pre class="state-code"><code id="st-json">Enable JavaScript to inspect the example Task.</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ARCHITECTURE: Quiet spec grid -->
+    <section class="section section-surface" id="architecture">
+      <div class="container">
+        <div class="section-head">
+          <h2>Small surface. Hard invariants.</h2>
+          <p>Designed around a single normative contract so both humans and coding agents can reason about every edge case.</p>
+        </div>
+
+        <div class="spec-grid">
+          <article class="spec-card">
+            <h3>Two-method harness adapter</h3>
+            <p>Only <code>submit</code> and <code>cancel</code>. Works with Claude Code, Codex, Pi, and plain processes without forks, plugins, hooks, or MCP injection.</p>
+          </article>
+
+          <article class="spec-card">
+            <h3>Three fixed trust tiers</h3>
+            <p><code>admin</code> approves workers and owns the Web UI. <code>owner</code> coordinates task trees and reads worker state. <code>worker</code> sees only its own claimed tasks.</p>
+          </article>
+
+          <article class="spec-card">
+            <h3>Idempotent handoffs</h3>
+            <p>Workers durably record <code>taskId</code> before starting a harness so replays never double-submit. Business retries create a new task linked via <code>sourceTaskId</code>.</p>
+          </article>
+
+          <article class="spec-card">
+            <h3>Outbound WSS with TLS</h3>
+            <p>Workers connect outbound to the Hub with mandatory TLS verification, one active connection per worker, and a connection token required on every write.</p>
+          </article>
+
+          <article class="spec-card">
+            <h3>Single SQLite, zero brokers</h3>
+            <p>Three Rust binaries (<code>hub</code>, <code>worker</code>, <code>myrlet</code>) and one local SQLite file with OS file locks. Pre-built GHCR containers included.</p>
+          </article>
+
+          <article class="spec-card">
+            <h3>Portable Markdown results</h3>
+            <p>Results are synced by SHA-256 content hash and remain readable from the Hub even after the producing worker disconnects.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- AI-NATIVE HANDOFF CTA -->
+    <section class="section" id="agent-handoff">
+      <div class="container">
+        <div class="handoff-box">
+          <div class="handoff-copy">
+            <h2>Skip the manual setup. Hand it to your agent.</h2>
+            <p>Pick a goal and paste the prompt into Claude Code, Codex, or Pi. Your agent will read the repo docs directly and handle deployment or evaluation for you.</p>
+          </div>
+
+          <div class="prompt-switcher" role="tablist" aria-label="Agent prompt presets">
+            <button type="button" class="preset-btn is-active" data-preset="local" role="tab" aria-selected="true">Deploy locally</button>
+            <button type="button" class="preset-btn" data-preset="docker" role="tab" aria-selected="false">Deploy with Docker</button>
+            <button type="button" class="preset-btn" data-preset="audit" role="tab" aria-selected="false">Audit architecture</button>
+            <button type="button" class="preset-btn" data-preset="skill" role="tab" aria-selected="false">Install Agent Skill</button>
+          </div>
+
+          <div class="terminal-card">
+            <div class="terminal-bar">
+              <span class="terminal-label">Prompt for Claude Code / Codex / Pi</span>
+              <button type="button" class="copy-btn" id="copy-prompt-btn">Copy prompt</button>
+            </div>
+            <pre class="terminal-body"><code id="prompt-text">Read https://github.com/myrlet/myrlet (start with docs/guides/getting-started.md). Build and start a local Myrlet Hub and one paired Worker, approve it, and run a smoke-test task end to end.</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/myrlet-mark.svg" alt="" width="22" height="22">
+        <span>Myrlet</span>
+        <span class="footer-meta">Pre-release 0.1.0 · MIT or Apache-2.0</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/myrlet/myrlet">GitHub</a>
+        <a href="./docs/index.html">Quickstart</a>
+        <a href="./docs/deployment.html">Deployment</a>
+        <a href="./docs/agent-integration.html">Agent Integration</a>
+        <a href="./docs/harness-setup.html">Harness Setup</a>
+        <a href="./llms.txt">llms.txt</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="main.js" defer></script>
+</body>
+</html>

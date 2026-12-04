@@ -1,23 +1,23 @@
 # Developer Quickstart
 
-Local source-development setup. For deployment, see [Deployment](deployment.md).
-
-> Pre-release: commands follow the [#41 contract](https://github.com/myrlet/myrlet/issues/41); parts of it are still being implemented.
+Build a local Hub, pair one Worker, and submit a Task. For prebuilt images or a multi-host installation, see [Deployment](deployment.md).
 
 ## Prerequisites
 
-- Git and stable Rust (`rustfmt`, `clippy`).
-- A free local port (default Hub port: `4140`).
-- No LLM key is required for workspace checks or Process Executor tests.
+- Git, stable Rust, Node.js 22 with npm, `curl`, and `jq`.
+- Port `4140` available on loopback.
+- An isolated VM or container in which to run this local walkthrough. The Hub and Worker share loopback and the same data root. The example uses Claude Code. Verify it works under the Worker account, or choose another [supported Harness](harness-setup.md).
 
-## 1. Verify Workspace
+## 1. Build the Web UI
+
+From the repository root, build the files that the Hub embeds when Cargo compiles it:
 
 ```bash
-cargo fmt --all -- --check
-cargo check --workspace --all-targets
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --all-targets
+npm --prefix apps/web ci
+npm --prefix apps/web run build
 ```
+
+For the full contributor test sequence, see [CI and verification](../contributing/ci.md#check-the-application-locally).
 
 ## 2. Start Local Hub
 
@@ -30,7 +30,7 @@ export MYRLET_ADMIN_TOKEN='replace-with-local-admin-token'
 cargo run -p myrlet-hub            # runs the `hub` binary
 ```
 
-Check liveness:
+Leave the Hub running. Check liveness from a second terminal:
 
 ```bash
 curl --fail-with-body http://127.0.0.1:4140/v1/health
@@ -38,7 +38,7 @@ curl --fail-with-body http://127.0.0.1:4140/v1/health
 
 ## 3. Enroll and Start Worker
 
-In a second terminal (export the same `MYRLET_HOME` and `MYRLET_ADMIN_TOKEN`):
+In that second terminal, export the same `MYRLET_HOME` and `MYRLET_ADMIN_TOKEN` you used for the Hub, then run:
 
 ```bash
 export MYRLET_HUB_URL='http://127.0.0.1:4140'
@@ -61,9 +61,10 @@ The Hub enables the **Worker approval** gate by default, so a freshly paired Wor
 and claims nothing until an Admin approves it (see [Authorization — Worker trust and approval](../architecture/authorization.md#worker-trust-and-approval)). Validate the file, approve the Worker, then run it:
 
 ```bash
+chmod 600 "$MYRLET_HOME/worker/worker.yaml"
 cargo run -p myrlet-worker-daemon -- check-config
 
-worker_id="$(cargo run --quiet -p myrlet-cli -- --json workers list | jq -er '.workers[0].workerId')"
+worker_id="$(jq -er '.workerId' "$MYRLET_HOME/worker/credentials.json")"
 cargo run --quiet -p myrlet-cli -- --json workers approve "$worker_id"
 
 unset MYRLET_ADMIN_TOKEN
@@ -94,6 +95,6 @@ A Harness may optionally write its execution steps to `$MYRLET_HOME/worker/tasks
 
 ## Next Steps
 
-- [Architecture](../architecture/README.md) · [Owner Agent integration](agent-integration.md)
-- [E2E testing](e2e.md) · [CI](ci.md)
-- [Deployment](deployment.md) — pre-built container images (`ghcr.io/myrlet/{hub,worker,myrlet}`) and the multi-stage `Dockerfile` targets.
+- [Deployment](deployment.md) covers containers, TLS, and backup and restore.
+- [Harness setup](harness-setup.md) explains how to verify an executor inside the Worker environment.
+- [Owner Agent integration](agent-integration.md) walks through submitting work and evaluating the result.
