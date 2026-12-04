@@ -2,34 +2,26 @@
 
 Covers native binaries, containers, TLS, backup/restore, and rollback for Myrlet V1. For local source development, see [Developer quickstart](getting-started.md).
 
-> Pre-release: commands follow the [#41 contract](https://github.com/myrlet/myrlet/issues/41); parts of it are still being implemented.
-
 V1 ships three binaries — `hub`, `worker`, and `myrlet` — or the equivalent pre-built container images (`ghcr.io/myrlet/{hub,worker,myrlet}`). The Hub (and the all-in-one image) also serves the built-in Web UI from the same origin.
 
 ## Local State (`MYRLET_HOME`)
 
-Set an explicit absolute `MYRLET_HOME` on a local filesystem, outside any Git repository (e.g. `/var/lib/myrlet`). Hub and Worker fail closed on symlinked paths, `..` traversal, Git checkout roots, or group/world-accessible directories (`>0700`) and credential/database/lock files (`>0600`). The canonical layout is owned by [Storage — Data Root](../architecture/storage.md#data-root-myrlet_home), and the file-safety rules by [Security — Transport and filesystem safety](../architecture/security.md#transport-and-filesystem-safety).
+Set `MYRLET_HOME` to an absolute path on a local filesystem outside the checkout (for example `/var/lib/myrlet`). Give the service account ownership of the data directory and mode `0700`. Hub and Worker may use separate hosts. See the [directory layout](../architecture/storage.md#data-root-myrlet_home) and [file permissions](../architecture/security.md#transport-and-filesystem-safety).
 
-```text
-MYRLET_HOME/
-├── hub/
-│   ├── hub.yaml              # optional Hub configuration
-│   ├── hub.lock              # exclusive single-instance lock (0600)
-│   └── hub.sqlite            # Hub database (0600, holds hubId)
-└── worker/
-    ├── worker.yaml           # Worker Slots, capabilities, Executors
-    ├── credentials.json      # Worker machine credential (0600)
-    ├── worker.lock           # exclusive single-instance lock (0600)
-    ├── control.sock          # local CLI control channel (0600)
-    └── tasks/<taskId>/       # 0700 per-Task directory
-        ├── task.json  progress.json  result.md  events.jsonl  stderr.log
-```
+| To inspect | Look on |
+| --- | --- |
+| Tasks, Activity, Progress, and the latest Result | The Hub, in `hub/hub.sqlite` under its data root |
+| Raw Harness stdout and stderr | The claiming Worker, in `worker/tasks/<taskId>/events.jsonl` and `stderr.log` |
 
-`MYRLET_HOME` must be on a local filesystem. Pre-release development state has no in-place migration contract: back up and start from a fresh `MYRLET_HOME` across breaking schema changes.
+The Worker uploads parsed Activity. For example, the Hub can display a tool call after the Worker's raw log has expired. A settled Task directory becomes eligible for cleanup 24 hours after its terminal report once outstanding uploads are acknowledged. See [Worker retention](../architecture/storage.md#worker-task-directory-retention) and [Activity capture](../architecture/harness-integration.md#activity-capture).
 
 ## Build from Source
 
+Build the Web UI before compiling the Hub so the binary includes the browser application. Run these commands from the repository root with Node.js 22 and stable Rust.
+
 ```bash
+npm --prefix apps/web ci
+npm --prefix apps/web run build
 # Produces binaries `hub`, `worker`, and `myrlet` under target/release/
 cargo build --release -p myrlet-hub -p myrlet-worker-daemon -p myrlet-cli
 ```
@@ -50,33 +42,42 @@ The Hub holds `hub/hub.lock` for its process lifetime; a second Hub on the same 
 
 ### 2. Enroll and Start Worker (Single-Step Pairing)
 
+In an Admin shell with `MYRLET_ADMIN_TOKEN` set, request a one-time enrollment code. Deliver the `enrollmentCode` value to the Worker operator through a private channel.
+
 ```bash
 export MYRLET_HUB_URL='https://hub.example.invalid'
-code="$(myrlet --json workers enroll | jq -er '.enrollmentCode')"
-printf '%s\n' "$code" | worker pair --hub-url "$MYRLET_HUB_URL"
+myrlet --json workers enroll
 ```
 
-Configure `/var/lib/myrlet/worker/worker.yaml` (YAML only; the shape is owned by [Configuration — worker.yaml](../architecture/configuration.md#workeryaml)), validate with `check-config`, and run:
+In a Bash shell on the Worker host, pair using the code. The command prints the new Worker ID. Keep it for the approval step.
 
 ```bash
 export MYRLET_HOME=/var/lib/myrlet
+export MYRLET_HUB_URL='https://hub.example.invalid'
+read -rs -p 'Enrollment code: ' code; printf '\n'
+printf '%s\n' "$code" | worker pair --hub-url "$MYRLET_HUB_URL"
+unset code
+```
+
+Create `$MYRLET_HOME/worker/worker.yaml` with the same Hub URL, a Slot count, and your configured Executors. The [configuration reference](../architecture/configuration.md#workeryaml) defines the fields. Run the following as the Worker service account:
+
+```bash
+chmod 600 "$MYRLET_HOME/worker/worker.yaml"
 worker check-config
 worker
 ```
 
-`MYRLET_HUB_URL` is the Hub base URL the CLI uses (default `http://127.0.0.1:4140`). The Worker reads its Hub URL from `hub` in `worker.yaml`, so keep the two consistent.
-
 ### 3. Approve the Worker
 
-The Hub enables the **Worker approval** gate by default. A newly paired Worker is `pending`: it
+Return to the Admin shell. The Hub enables the **Worker approval** gate by default. A newly paired Worker is `pending`: it
 connects, reports its inventory, and can read, but it **claims nothing** until an Admin approves it. The gate semantics are owned by [Authorization — Worker trust and approval](../architecture/authorization.md#worker-trust-and-approval).
 
 ```bash
-myrlet --json workers list        # find approval state
+myrlet --json workers list        # match the ID printed by worker pair
 myrlet --json workers approve '<worker-id>'
 ```
 
-Approval governs later decisions and never acts retroactively on a committed claim. Rotation keeps the approval decision; revoking a Worker and re-pairing the same ID starts a fresh approval. The same operations live in the Web UI: the Workers page filters pending Workers and offers Approve and Revoke. Web **Settings → Security & Trust** edits the policy; it is also editable without the Web UI through the Admin CLI (`myrlet policy show`, `myrlet policy set --auto-approve`) or `GET`/`PATCH /v1/settings/security-trust`. The Hub schedules against the latest inventory the Worker reports, so there is no configuration-approval step.
+Approval governs later decisions and never acts retroactively on a committed claim. Rotation keeps the approval decision; revoking a Worker and re-pairing the same ID starts a fresh approval. The same operations live in the Web UI: the Workers page filters pending Workers and offers Approve and Revoke. Web **Settings → Security & Trust** edits the policy; it is also editable without the Web UI through the Admin CLI (`myrlet policy show`, `myrlet policy set --auto-approve true|false`) or `GET`/`PATCH /v1/settings/security-trust`. The Hub schedules against the latest inventory the Worker reports, so there is no configuration-approval step.
 
 ### Worker Configuration Reload
 
@@ -106,30 +107,30 @@ docker build --target worker -t myrlet/worker:0.1.0 .
 docker build --target myrlet -t myrlet/myrlet:0.1.0 .
 
 # Or pull the published images
-docker pull ghcr.io/myrlet/hub:latest
-docker pull ghcr.io/myrlet/worker:latest
-docker pull ghcr.io/myrlet/myrlet:latest
+docker pull ghcr.io/myrlet/hub:edge
+docker pull ghcr.io/myrlet/worker:edge
+docker pull ghcr.io/myrlet/myrlet:edge
 ```
 
-Images are lean and headless (no GUI dependencies): release binaries plus `ca-certificates` on `debian:bookworm-slim`, with no Python, toolchain, dev tools, or demo fixtures. Each runs as unprivileged UID/GID `10001` with a private `0700` data root at `MYRLET_HOME=/var/lib/myrlet`. `--target hub` is the last stage, so a plain `docker build .` yields the Hub image.
+Images are lean and headless (no GUI dependencies): release binaries plus `ca-certificates` on `debian:bookworm-slim`, with no Python, toolchain, dev tools, or demo fixtures. Each runs as unprivileged UID/GID `10001` with a private `0700` data root at `MYRLET_HOME=/var/lib/myrlet`. Use an explicit `--target` to select an image. The final Dockerfile stage builds the all-in-one image.
+
+The examples bind port 4140 to host loopback. Before starting a Hub-only container, prepare the private bind mount for UID/GID `10001` and set `bindAddr: 0.0.0.0:4140` in its `hub/hub.yaml` so the published port reaches the Hub. Run one example at a time.
 
 ```bash
 # Hub only: serves the API and (by default) the built-in Web UI on the same origin
 docker run --rm \
   -e MYRLET_ADMIN_TOKEN="$MYRLET_ADMIN_TOKEN" \
   -v /var/lib/myrlet:/var/lib/myrlet \
-  -p 4140:4140 \
-  ghcr.io/myrlet/hub:latest
+  -p 127.0.0.1:4140:4140 \
+  ghcr.io/myrlet/hub:edge
 
 # All-in-one local/homelab: Hub + built-in Web UI + auto-paired local Worker
 docker run --rm \
   -e MYRLET_ADMIN_TOKEN="$MYRLET_ADMIN_TOKEN" \
   -v /var/lib/myrlet:/var/lib/myrlet \
-  -p 4140:4140 \
-  ghcr.io/myrlet/myrlet:latest
+  -p 127.0.0.1:4140:4140 \
+  ghcr.io/myrlet/myrlet:edge
 ```
-
-Hub configuration is read from the mounted `$MYRLET_HOME/hub/hub.yaml`, so set `bindAddr: 0.0.0.0:4140` there to accept connections from outside the container, and `uiEnabled: false` to serve the API only.
 
 The all-in-one image starts the Hub with the Worker approval gate on, exactly like the other images. The container entrypoint never changes that policy. Instead it identifies the Worker it enrolled from the `workerId` that pairing reported, waits for that Worker to come online, and approves it through the same Admin CLI an operator would use — converging again on every restart. Because the policy is untouched, any other Worker enrolled with the same Hub stays subject to the configured trust gate, and no other Worker is ever approved. The local Worker runs `slots: 1` with a single `process` Executor that writes one complete Progress step (`done`) and exits, so a first Task visibly completes with a stored step report. The Process executor is kept for tests, demos, and custom bridges only: it captures no Activity and has no session, so a production Worker runs a real Harness in an isolated VM or container (see [Harness integration — Activity capture](../architecture/harness-integration.md#activity-capture)).
 
@@ -145,4 +146,4 @@ Restore each Worker's `worker/tasks/` directory — including `task.json` and it
 
 Use SQLite's online backup (`sqlite3 /var/lib/myrlet/hub/hub.sqlite ".backup '/path/to/backup.sqlite'"`) and back up each Worker's `worker/credentials.json` separately with mode `0600`. Treat database backups as sensitive (they contain token verifiers).
 
-Upgrade Hub and Workers together on wire changes (no mixed-version compatibility in pre-release): stop Workers, stop Hub, back up `hub.sqlite` + credentials, deploy new binaries, start Hub then Workers, and verify handshake + one submitted Task being claimed to `finished`.
+Upgrade Hub and Workers together on wire changes (no mixed-version compatibility in pre-release): stop Workers, stop Hub, back up the Hub database, service configuration, Worker credentials, and per-Task directories, deploy new binaries, start Hub then Workers, and verify handshake + one submitted Task being claimed to `finished`.

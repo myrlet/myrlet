@@ -1,35 +1,29 @@
-# Documentation
+# Myrlet documentation
 
-Index of maintained documentation in Myrlet. Each durable fact has one authoritative home.
+## Set up and use Myrlet
 
-## Product and Architecture
+| Goal | Guide |
+| --- | --- |
+| Build from source, pair a Worker, and submit a first Task | [Developer quickstart](guides/getting-started.md) |
+| Run the services, configure TLS, or restore a backup | [Deployment](guides/deployment.md) |
+| Give a Worker a working Claude Code, Codex, or Pi executable | [Harness setup](guides/harness-setup.md) |
+| Submit Tasks and follow their results from an external agent | [Owner Agent integration](guides/agent-integration.md) |
 
-- [Product brief](../PRODUCT.md) — product purpose, users, and V1 scope.
-- [Architecture contract](architecture/README.md) — **normative V1 source of truth**:
-  - [Task model](architecture/task-model.md)
-  - [Authorization and Worker trust](architecture/authorization.md)
-  - [Security](architecture/security.md)
-  - [Worker protocol and execution](architecture/worker-protocol.md)
-  - [Harness integration](architecture/harness-integration.md)
-  - [Hub API](architecture/hub-api.md)
-  - [Storage](architecture/storage.md)
-  - [Configuration](architecture/configuration.md)
-  - [Platform](architecture/platform.md)
-- [UI Design System](design/ui-system.md) — visual tokens, shared controls, accessibility, and V1 App layout.
+The public documentation site builds its pages and `llms.txt` guide entries from `docs/guides/`. Links from a guide to other repository documents open on GitHub.
 
-Markdown under `docs/guides/` is published to the documentation site. Repository references outside this directory link to GitHub.
+## Understand the design
 
-## Develop and Operate
+- [Product brief](../PRODUCT.md) describes who Myrlet serves and what V1 covers.
+- [Architecture contract](architecture/README.md) names the owning specification for each concept, including Tasks, Workspaces, authorization, storage, and Hub-managed context.
+- [Design documents](design/README.md) cover the UI system, workflow scenarios, and design rationale.
 
-- [Developer quickstart](guides/getting-started.md) — build, start local Hub and Worker, and submit a Task.
-- [Contributing](../CONTRIBUTING.md) — naming, simplicity policy, pre-release rules, review, and verification.
-- [Owner Agent integration](guides/agent-integration.md) — recommended workflow for external Owner Agents.
-- [CI and verification](contributing/ci.md) — GitHub Actions workflow and local checks.
-- [E2E testing](contributing/e2e.md) — Hub, Worker, and Integration verification boundaries.
-- [Deployment](guides/deployment.md) — native binaries, TLS, containers, and backup/rollback.
-- [Harness setup guidance](guides/harness-setup.md) — optional checklist for making a Harness executable available to a Worker.
+## Contribute and verify a change
 
-## Brand & Agent Skills
+- [Contributing](../CONTRIBUTING.md) covers development conventions and the pull request workflow.
+- [CI and verification](contributing/ci.md) lists the local checks and explains when workflows run.
+- [End-to-end testing](contributing/e2e.md) maps runtime behaviors to the suites that exercise them.
 
-- [Brand assets](../assets/brand/README.md) · [Status Face System](../assets/brand/expressions/README.md)
-- [Myrlet Task Skill](../skills/myrlet/SKILL.md) · [Design Skill](../skills/myrlet-design/SKILL.md)
+## Repository resources
+
+- [Myrlet agent skill](../skills/myrlet/SKILL.md) and [CLI reference](../skills/myrlet/references/cli.md)
+- [Design skill](../skills/myrlet-design/SKILL.md), [brand assets](../assets/brand/README.md), and [status faces](../assets/brand/expressions/README.md)

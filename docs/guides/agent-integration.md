@@ -1,8 +1,16 @@
 # Owner Agent Integration Guide
 
-Recommended interaction loop for an external Owner Agent operating Myrlet through the `myrlet` CLI or Hub HTTP/SSE API. Myrlet imposes no mandatory Planner, DAG engine, or prompt format. The Hub exposes capabilities; the agent makes the decisions.
+Use an Owner-tier Worker credential or an Admin token to submit a Task and read its result. If you still need a paired Worker, start with the [developer quickstart](getting-started.md).
 
-For command syntax, see the [CLI Reference](../../skills/myrlet/references/cli.md); for the installable Agent Skill, see [Agent Skill](../../skills/myrlet/SKILL.md). To create a local Hub and Worker first, start with the [Developer quickstart](getting-started.md).
+## Submit one Task
+
+```bash
+myrlet --json tasks submit --title 'Review the release notes' \
+  --prompt 'Check the release notes against the changes in this checkout.' \
+  --preferred-executor-kind codex --idempotency-key release-notes-review-1
+```
+
+Use the returned `id` with `myrlet --json tasks show <id>`. After a claim, `task.executorKind` identifies the executor that actually received the work. Once handling ends, read `task.resultMarkdown` and the Activity timeline to evaluate the outcome. Use a fresh idempotency key for a new request. For the full command syntax, see the [CLI reference](../../skills/myrlet/references/cli.md).
 
 ## Standard loop
 

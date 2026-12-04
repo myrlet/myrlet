@@ -1,33 +1,19 @@
-# E2E Testing
+# End-to-end testing
 
-Myrlet tests drive real HTTP/WSS/CLI interfaces over disposable temporary `MYRLET_HOME` directories and ephemeral loopback ports, inspecting SQLite and local Worker state read-only. No production debug or mutation endpoints exist.
+Start with the suite that crosses the boundary you changed. The [local build steps](ci.md#check-the-application-locally) prepare the Web assets and executables used by the tests.
 
-## Current coverage
-
-| Layer | Scope |
+| What you need to verify | Where to look |
 | --- | --- |
-| **Protocol & Store** | DTO round-trips, SQLite schema invariants, idempotency, precondition checks, event backfill |
-| **Hub API & WSS** | Auth, pairing, Task submit/Tree/Bundle, wakeup and claim, cancel, SSE resume, HTTP Progress/Result/Finish |
-| **Worker & Adapters** | Claim/handoff idempotency via local files, Progress file watch, Process/Harness adapter launch & cancel |
-| **Integration E2E** | Real `hub` + `worker` + `myrlet` CLI end-to-end over WSS/HTTP, including reconnect & restart |
+| The CLI submits a Task, the Hub dispatches it, and the Worker reports Progress and Result | [Cross-process scenarios](../../apps/hub/tests/e2e_resilience/), including [the process fixture](../../apps/hub/tests/e2e_resilience/e2e_process.rs) |
+| Hub HTTP/WSS authorization, connection fencing, Activity, or SSE replay | [Hub API tests](../../apps/hub/tests/api/) |
+| A Worker reconnects, recovers after a restart, or retries an unacknowledged report | [Worker runtime tests](../../apps/worker/tests/runtime/) |
+| An adapter interprets Harness output or a local Task record survives recovery | [Worker core](../../crates/worker/src/activity/) and [Worker integration tests](../../crates/worker/tests/) |
+| A state transition or ownership check commits atomically | [Store tests](../../crates/store/tests/) |
 
-## Planned with #41
+The cross-process suite uses disposable data roots and loopback ports. To run it after building the workspace binaries:
 
-| Area | Behavior |
-| --- | --- |
-| **Authorization** | Ownership and takeover. |
-| **Worker protocol** | Connection-token write fencing. |
-| **Harness integration** | Activity timeline (`prompt`, `message`, `toolCall` upserts) and the run record, per [Harness integration — Activity capture](../architecture/harness-integration.md#activity-capture). |
-| **Worker local state** | Per-Task directory and in-memory index. |
-| **Restart recovery** | Process identity and Slot release. |
-| **Process safety** | Single-instance locks. |
-| **Worker trust** | Approval gate and latest-only inventory reporting. |
+```bash
+cargo test -p myrlet-hub --test e2e_resilience
+```
 
-## Submission, claim, and Result acceptance
-
-The [scenarios](../design/agent-workflow.md#acceptance-scenarios) cover an unclaimed wakeup, two racing claims, a lost claim acknowledgment, delayed writes following reconnect, and recovered empty or deleted Result files, plus global reads and denied administrative writes. The Current coverage layers are the implemented behaviors the suite exercises.
-
-## Evidence Boundaries
-
-- Process Executor E2E proves the tested process path, not every external LLM Harness, and the Process executor captures no Activity; Activity parsing is verified against recorded Harness output, and a real Harness must run in an isolated VM or container.
-- Missing Progress or disconnects preserve uncertainty and never prove termination or failure.
+The Process fixture exercises dispatch and reporting without an LLM. To verify an installed Claude Code, Codex, or Pi executor, run a real invocation in the isolated Worker environment using the [Harness setup guide](../guides/harness-setup.md). For expected behavior under claim races, lost acknowledgements, and reconnects, see the [workflow acceptance scenarios](../design/agent-workflow.md#acceptance-scenarios).
