@@ -31,9 +31,9 @@ fn tool_calls_upsert_by_seq_and_unpaired_become_unknown() {
     );
     let first = tailer.poll(&events);
     assert_eq!(first.items.len(), 2);
-    assert_eq!(first.items[0].seq, 1);
+    assert_eq!(first.items[0].seq, 0);
     assert_eq!(first.items[0].kind, ActivityKind::Message);
-    assert_eq!(first.items[1].seq, 2);
+    assert_eq!(first.items[1].seq, 1);
     assert_eq!(first.items[1].status, Some(ActivityStatus::Running));
 
     append(
@@ -44,7 +44,7 @@ fn tool_calls_upsert_by_seq_and_unpaired_become_unknown() {
     );
     let second = tailer.poll(&events);
     assert_eq!(second.items.len(), 1);
-    assert_eq!(second.items[0].seq, 2, "the end replaces the running row");
+    assert_eq!(second.items[0].seq, 1, "the end replaces the running row");
     assert_eq!(second.items[0].status, Some(ActivityStatus::Completed));
     assert_eq!(second.items[0].output.as_deref(), Some("body"));
 
@@ -67,7 +67,7 @@ fn an_unpaired_call_is_uploaded_once_as_unknown_when_handling_ends() {
     assert_eq!(tailer.poll(&events).items.len(), 1);
     let end = tailer.finish(&events);
     assert_eq!(end.items.len(), 1);
-    assert_eq!(end.items[0].seq, 1, "the same seq is upserted");
+    assert_eq!(end.items[0].seq, 0, "the same seq is upserted");
     assert_eq!(end.items[0].status, Some(ActivityStatus::Unknown));
     assert!(
         tailer.finish(&events).items.is_empty(),
@@ -98,13 +98,13 @@ fn partial_lines_are_deferred_and_a_persisted_offset_resumes() {
     // The durable checkpoint after the first accepted upload: offset and next seq.
     let checkpoint = ActivityCheckpoint {
         offset,
-        next_seq: 2,
+        next_seq: 1,
         ..ActivityCheckpoint::fresh()
     };
     let mut resumed = ActivityTailer::new(HarnessKind::Claude, checkpoint);
     let next = resumed.poll(&events);
     assert_eq!(next.items.len(), 1);
-    assert_eq!(next.items[0].seq, 2);
+    assert_eq!(next.items[0].seq, 1);
     assert_eq!(next.items[0].text.as_deref(), Some("two"));
 
     let upload = ActivityUploadRequest {
@@ -135,6 +135,7 @@ fn absorb_reads_only_the_accepted_prefix() {
     std::fs::write(&events, format!("{accepted}{}", line("unaccepted"))).unwrap();
     let checkpoint = ActivityCheckpoint {
         offset: accepted.len() as u64,
+        next_seq: 1,
         ..ActivityCheckpoint::fresh()
     };
     let mut tailer = ActivityTailer::new(HarnessKind::Claude, checkpoint);
@@ -265,6 +266,6 @@ fn oversized_partial_line_keeps_its_checkpoint_until_the_newline_arrives() {
     resumed.absorb_accepted(&events);
     let next = resumed.poll(&events);
     assert_eq!(next.items.len(), 1);
-    assert_eq!(next.items[0].seq, 2);
+    assert_eq!(next.items[0].seq, 1);
     assert_eq!(next.items[0].text.as_deref(), Some("later"));
 }

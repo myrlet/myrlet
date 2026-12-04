@@ -3,9 +3,10 @@
 //! The adapter captures the Harness's stdout into the Task directory, so a Worker crash
 //! never breaks the Harness. This tailer reads only complete new lines past the **persisted**
 //! byte offset and turns them into an ordered Activity timeline: `seq` is assigned in order
-//! of first appearance (`seq 0`, the startup prompt, is owned by the runtime), then
-//! `message` and `toolCall` items. A `toolCall` is upserted by `seq` (`running` at start,
-//! replaced at end), and any call still unpaired when handling ends becomes `unknown`.
+//! of first appearance starting at `0`, then `message`, `toolCall`, `error`, and
+//! `notification` items. A `toolCall` is upserted by `seq` (`running` at start, replaced at
+//! end), and any call still unpaired when handling ends becomes `unknown`. The exact raw
+//! bytes, including an unterminated final line, are preserved separately in the Task archive.
 //!
 //! The tailer keeps parser state and never re-uploads. Reading advances the in-memory offset as
 //! soon as complete lines are seen; that offset is only a candidate checkpoint. Persist it only
@@ -78,7 +79,7 @@ impl ActivityCheckpoint {
     pub fn fresh() -> Self {
         Self {
             offset: 0,
-            next_seq: 1,
+            next_seq: 0,
             pending: Vec::new(),
             facts: RunFacts::default(),
         }
@@ -109,7 +110,7 @@ impl ActivityTailer {
                 .collect(),
             offset: checkpoint.offset,
             oversized_scan: None,
-            next_seq: checkpoint.next_seq.max(1),
+            next_seq: checkpoint.next_seq,
             finalized: false,
         }
     }
@@ -281,6 +282,18 @@ impl ActivityTailer {
                     });
                     batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
                 }
+                Activity::Error { text } => {
+                    let seq = self.take_seq();
+                    batch.items.push(text_item(seq, ActivityKind::Error, text));
+                    batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
+                }
+                Activity::Notification { text } => {
+                    let seq = self.take_seq();
+                    batch
+                        .items
+                        .push(text_item(seq, ActivityKind::Notification, text));
+                    batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
+                }
                 Activity::ToolCall(call) => {
                     let input = tool_input(&call.input);
                     let status = call.status;
@@ -339,6 +352,20 @@ fn tool_item(
         output,
         is_error,
         status: Some(status),
+    }
+}
+
+/// A text-only `message`, `error`, or `notification` item.
+fn text_item(seq: u64, kind: ActivityKind, text: String) -> ActivityItem {
+    ActivityItem {
+        seq,
+        kind,
+        text: Some(text),
+        name: None,
+        input: None,
+        output: None,
+        is_error: None,
+        status: None,
     }
 }
 

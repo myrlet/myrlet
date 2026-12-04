@@ -19,17 +19,19 @@ pub const EVENT_ACTIVITY: &str = "task.activity";
 
 fn kind_str(kind: ActivityKind) -> &'static str {
     match kind {
-        ActivityKind::Prompt => "prompt",
         ActivityKind::Message => "message",
         ActivityKind::ToolCall => "toolCall",
+        ActivityKind::Error => "error",
+        ActivityKind::Notification => "notification",
     }
 }
 
 fn parse_kind(raw: &str) -> Result<ActivityKind, StoreError> {
     match raw {
-        "prompt" => Ok(ActivityKind::Prompt),
         "message" => Ok(ActivityKind::Message),
         "toolCall" => Ok(ActivityKind::ToolCall),
+        "error" => Ok(ActivityKind::Error),
+        "notification" => Ok(ActivityKind::Notification),
         other => Err(StoreError::corrupt(format!(
             "unknown stored activity kind {other}"
         ))),
@@ -248,7 +250,7 @@ pub fn record_activity(
 
 /// Read a `seq`-ordered activity page after `after`, bounded by `limit`.
 ///
-/// `after` is exclusive; `None` starts at `seq 0`, which is always the startup prompt.
+/// `after` is exclusive; `None` starts before the first item (sequence `0`).
 pub fn read_activity(
     conn: &Connection,
     task_id: &TaskId,

@@ -5,6 +5,7 @@ compile_error!("Myrlet V1 is Unix-only");
 
 mod activity;
 mod api;
+mod archive;
 mod bundle;
 mod capability;
 mod context;
@@ -32,6 +33,7 @@ pub const SNAPSHOT_SCHEMA_VERSION: &str = "myrlet.snapshot/v1";
 
 pub use activity::*;
 pub use api::*;
+pub use archive::*;
 pub use bundle::*;
 pub use capability::*;
 pub use context::*;

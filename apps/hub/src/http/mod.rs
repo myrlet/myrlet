@@ -50,6 +50,7 @@ pub fn build_router(state: HubState) -> Router {
         .route("/v1/tasks/:id/owner", post(tasks::take_ownership))
         .route("/v1/tasks/:id/eligibility", get(tasks::task_eligibility))
         .route("/v1/tasks/:id/activity", get(tasks::task_activity))
+        .route("/v1/tasks/:id/archive", get(tasks::task_archive))
         .route("/v1/task-bundles/import", post(tasks::import_bundle))
         .route(
             "/v1/capabilities",
@@ -116,6 +117,14 @@ pub fn build_router(state: HubState) -> Router {
         .route(
             "/v1/worker/tasks/:task_id/activity",
             post(reports::report_activity),
+        )
+        .route(
+            "/v1/worker/tasks/:task_id/archive/chunks",
+            post(reports::report_archive_chunk),
+        )
+        .route(
+            "/v1/worker/tasks/:task_id/archive/finalize",
+            post(reports::report_archive_finalize),
         )
         .method_not_allowed_fallback(|| async { ApiError::method_not_allowed() })
         .fallback(ui::serve_ui)

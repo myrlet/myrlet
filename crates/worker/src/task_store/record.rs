@@ -99,6 +99,35 @@ pub struct CancelReport {
     pub acked: bool,
 }
 
+/// Durable state of the one compressed Harness stdout archive.
+///
+/// The Worker keeps the local `events.jsonl` until the Hub confirms the complete archive.
+/// `uploadedBytes` is the compressed prefix the Hub acknowledged, so an interrupted
+/// transfer resumes instead of restarting. Recompression is deterministic, so a restart
+/// produces the same stream.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArchiveCheckpoint {
+    /// The Hub verified and confirmed the complete archive.
+    pub confirmed: bool,
+    /// Compressed bytes the Hub acknowledged.
+    pub uploaded_bytes: u64,
+    /// Uncompressed length and digest computed from the exact local bytes.
+    pub raw_length: Option<u64>,
+    pub raw_sha256: Option<String>,
+    /// Length of the deterministic gzip stream.
+    pub compressed_length: Option<u64>,
+    /// A permanent Hub rejection stopped retries; unconfirmed local data is still retained.
+    pub aborted: bool,
+}
+
+impl ArchiveCheckpoint {
+    /// Whether this Task's execution kind produces a Harness stdout archive.
+    pub fn required_for(executor_kind: ExecutorKind, submit_error: Option<&str>) -> bool {
+        submit_error.is_none() && crate::HarnessKind::for_kind(executor_kind).is_some()
+    }
+}
+
 /// One locally retained Task: durable correlation, pending report intent, and the last
 /// content hashes and Activity offset reconciled with the Hub.
 ///
@@ -139,9 +168,9 @@ pub struct LocalTaskRecord {
     /// calls, and run facts. Persisted after every accepted upload so a restart resumes
     /// without reusing a `seq` or losing a pending tool completion.
     pub activity: ActivityCheckpoint,
-    /// The exact startup prompt passed to the Harness, so Activity `seq 0` survives a
-    /// restart and remains byte-identical.
-    pub startup_prompt: String,
+    /// Durable compressed stdout archive delivery state. The local directory is retained
+    /// until the Hub confirms the archive.
+    pub archive: ArchiveCheckpoint,
     /// Complete prompts and skill files captured by the first committed claim. The
     /// execution-local CLI reads this snapshot; it never follows later catalog edits.
     pub claim_context_snapshot: Option<ClaimContextSnapshot>,
@@ -183,7 +212,7 @@ impl LocalTaskRecord {
             last_result_observed_ms: None,
             cancel: None,
             activity: ActivityCheckpoint::fresh(),
-            startup_prompt: String::new(),
+            archive: ArchiveCheckpoint::default(),
             claim_context_snapshot: None,
             submit_error: None,
             terminal_at_ms: None,
@@ -259,5 +288,16 @@ impl LocalTaskRecord {
             && self.progress_pending.is_none()
             && self.result_pending.is_none()
             && self.cancel.as_ref().is_none_or(|cancel| cancel.acked)
+    }
+
+    /// Whether this Task's Harness stdout must be archived on the Hub.
+    pub fn archive_required(&self) -> bool {
+        ArchiveCheckpoint::required_for(self.executor_kind, self.submit_error.as_deref())
+    }
+
+    /// Whether the archive no longer blocks local pruning. A required archive that was never
+    /// confirmed keeps the directory even if delivery was permanently rejected.
+    pub fn archive_settled(&self) -> bool {
+        !self.archive_required() || self.archive.confirmed
     }
 }

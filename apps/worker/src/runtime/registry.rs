@@ -222,15 +222,22 @@ mod tests {
     async fn a_task_with_pending_activity_is_not_ready_to_prune() {
         let registry = ActiveTaskRegistry::default();
         let entry = registry.entry(&TaskId::new("task_a"));
-        // `ActivityTracker::new` seeds the un-uploaded `seq 0` prompt, so it is not drained.
-        entry.seed_activity(ActivityTracker::new(
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        std::fs::write(
+            &path,
+            "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\n",
+        )
+        .unwrap();
+        let mut tracker = ActivityTracker::new(
             myrlet_worker::ActivityTailer::new(
                 myrlet_worker::HarnessKind::Claude,
                 myrlet_worker::ActivityCheckpoint::fresh(),
             ),
-            std::path::PathBuf::from("/tmp/events.jsonl"),
-            "startup prompt".to_owned(),
-        ));
+            path,
+        );
+        tracker.refresh(false);
+        entry.seed_activity(tracker);
         assert!(!entry.activity_drained());
         assert!(
             !entry.has_no_pending_work(),

@@ -278,7 +278,6 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         myrlet_protocol::ExecutorKind::Claude,
         events_dir.clone(),
     );
-    record.startup_prompt = "startup prompt".to_owned();
     record.execution_ref = None;
     record.activity = ActivityCheckpoint {
         offset: accepted.len() as u64,
@@ -357,10 +356,10 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             .any(|(seq, status)| *seq >= 3 && status.contains("None")),
         "the rest of the stream is parsed from the checkpoint, not replayed: {seqs:?}"
     );
-    // `seq 0` is the startup prompt, which is re-seeded verbatim (an upsert of the same
-    // row); no *other* accepted sequence may come back.
+    // The accepted prefix is never re-parsed: only the paired completion at its accepted
+    // sequence and genuinely new items may be uploaded.
     assert!(
-        seqs.iter().all(|(seq, _)| *seq >= 2 || *seq == 0),
+        seqs.iter().all(|(seq, _)| *seq >= 2),
         "no accepted sequence is reused: {seqs:?}"
     );
     let run = run.expect("run facts survive the restart");
@@ -448,8 +447,7 @@ async fn saw_finish_and_activity_within(
 }
 
 /// After a restart, a record whose Adapter could not start the Harness still converges
-/// through Finish, but recovery must not invent Activity `seq 0` for a prompt no Harness
-/// received.
+/// through Finish, but recovery must not invent Activity for a prompt no Harness received.
 #[tokio::test(flavor = "multi_thread")]
 async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
     let mut hub = support::start().await;
@@ -466,7 +464,6 @@ async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
         myrlet_protocol::ExecutorKind::Claude,
         task_dir,
     );
-    record.startup_prompt = "prompt no Harness ever received".to_owned();
     // Exactly the state `record_start_failure` persists: registration stands, the start
     // failure is only a local observation, and no execution identity exists.
     record.submit_error = Some("spawn failed".to_owned());
@@ -511,13 +508,12 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
     ensure_private_dir(&task_dir).expect("task dir");
     std::fs::write(task_dir.join("events.jsonl"), "").expect("events file");
 
-    let mut record = LocalTaskRecord::new(
+    let record = LocalTaskRecord::new(
         TaskId::new("task_unproven_activity"),
         SlotId::new("slot-1"),
         myrlet_protocol::ExecutorKind::Claude,
         task_dir,
     );
-    record.startup_prompt = "prompt whose delivery cannot be proven".to_owned();
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .register_if_absent(record)

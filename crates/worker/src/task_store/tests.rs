@@ -30,10 +30,14 @@ fn store(temp: &tempfile::TempDir) -> (TaskStore, TaskId, PathBuf) {
 }
 
 fn record(task: &str) -> LocalTaskRecord {
+    record_with_kind(task, ExecutorKind::Process)
+}
+
+fn record_with_kind(task: &str, kind: ExecutorKind) -> LocalTaskRecord {
     LocalTaskRecord::new(
         TaskId::new(task),
         SlotId::new("slot-1"),
-        ExecutorKind::Process,
+        kind,
         PathBuf::from(format!("/tmp/{task}")),
     )
 }
@@ -88,7 +92,7 @@ fn prune_waits_for_an_in_flight_update_to_finish_before_removing() {
 #[test]
 fn non_option_fields_are_required_while_option_fields_stay_optional() {
     let value = serde_json::to_value(record("task_shape")).unwrap();
-    for field in ["groupObservedGone", "startupPrompt", "activity"] {
+    for field in ["groupObservedGone", "activity", "archive"] {
         let mut missing = value.clone();
         missing.as_object_mut().unwrap().remove(field);
         assert!(
@@ -169,6 +173,35 @@ fn finish_and_cancel_states_are_explicit_and_monotonic() {
     assert_eq!(value["cancel"]["acked"], true);
     assert!(value.get("cancelReport").is_none());
     assert!(value.get("cancelAcked").is_none());
+}
+
+#[test]
+fn a_required_unconfirmed_archive_keeps_the_directory_even_after_finish_is_acked() {
+    let mut record = LocalTaskRecord::new(
+        TaskId::new("task_archive"),
+        SlotId::new("slot-1"),
+        ExecutorKind::Claude,
+        PathBuf::from("/tmp/task_archive"),
+    );
+    record.mark_finish_acked();
+    assert!(record.settled());
+    assert!(record.archive_required());
+    assert!(
+        !record.archive_settled(),
+        "a Harness Task is not pruneable until the Hub confirms its archive"
+    );
+
+    record.archive.confirmed = true;
+    assert!(record.archive_settled());
+
+    // A start failure proves no Harness ran, and a plain process Executor captures no
+    // production Harness archive, so neither requires one.
+    record.submit_error = Some("spawn failed".to_owned());
+    assert!(!record.archive_required());
+    let mut process = record_with_kind("task_process", ExecutorKind::Process);
+    process.mark_finish_acked();
+    assert!(!process.archive_required());
+    assert!(process.archive_settled());
 }
 
 #[test]

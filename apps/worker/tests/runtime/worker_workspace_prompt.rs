@@ -1,4 +1,4 @@
-//! Issue #96: claim-scoped prompt retrieval and truthful Activity `seq 0`.
+//! Issue #96: claim-scoped prompt retrieval and a truthful startup prompt.
 //! Stand-ins record the actual final argv and stdin, so no paid model is invoked.
 #![cfg(unix)]
 
@@ -121,9 +121,10 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
         WORKSPACE_PROMPT.len() as u64
     );
 
-    // Finish follows the final Activity flush, so this captures seq 0.
+    // The stand-in emits no stdout, so the Activity timeline stays empty: there is no
+    // synthetic startup-prompt row and no item at all. Finish still follows the final flush.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    let mut seq_zero = None;
+    let mut activity_items = 0usize;
     loop {
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -131,16 +132,16 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
         );
         match hub.next_report().await {
             Report::Activity { task_id, items, .. } if task_id == TASK_ID => {
-                seq_zero = items
-                    .into_iter()
-                    .find(|item| item.seq == 0)
-                    .and_then(|item| item.text)
-                    .or(seq_zero);
+                activity_items += items.len();
             }
             Report::Finish { task_id, .. } if task_id == TASK_ID => break,
             _ => {}
         }
     }
+    assert_eq!(
+        activity_items, 0,
+        "empty stdout yields zero Activity items, including no startup-prompt row"
+    );
 
     // The stand-in records what the adapter actually launched; stdin must stay empty.
     let captured = std::fs::read_to_string(capture.join("prompt")).expect("captured final argv");
@@ -152,12 +153,6 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
         kind.as_str()
     );
     assert_startup_prompt(&captured);
-    assert_eq!(
-        seq_zero.as_deref(),
-        Some(captured.as_str()),
-        "Activity seq 0 must be byte-identical to the prompt {} received",
-        kind.as_str()
-    );
 
     support::stop_worker(worker, shutdown).await;
 }

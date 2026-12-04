@@ -27,7 +27,7 @@ Pre-release formats carry **no backward-compatibility obligation**. Change canon
 | [Prompt and Skill Context](context.md) | Hub prompt/skill catalogs, Hub/Workspace/Worker bindings, claim snapshots, local index and paged reads |
 | [Authorization, Worker trust, and security](authorization.md) | Principals and three permission tiers, Task ownership and per-Task authority, Task read visibility, Worker/Agent observability, pairing and credentials, Worker approval, the capability list, WSS TLS verification, filesystem and path safety, untrusted input, and the explicit no-sandbox Harness boundary |
 | [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the 9-frame matrix, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, control socket and shutdown |
-| [Harness integration](harness-integration.md) | Non-invasive adapter principles, the 2-method adapter contract, executors, the single unrestricted launch mode, startup prompt, Progress file, Result file, `done`, the activity timeline and run record, reporting convergence |
+| [Harness integration](harness-integration.md) | Non-invasive adapter principles, the 2-method adapter contract, executors, the single unrestricted launch mode, startup prompt, Progress file, Result file, `done`, the activity timeline and run record, the raw Task archive, reporting convergence |
 | [Hub API](hub-api.md) | HTTP/SSE wire contract: conventions, route tables, request/response DTO shapes, error codes, SSE mechanics, event kinds, Global Snapshot shape, ingress bounds and shutdown behavior |
 | [Storage, configuration, and runtime state](storage.md) | `MYRLET_HOME` layout, single-instance locks, Hub SQLite concurrency model and tables, Worker per-Task directory and `task.json`, `hub.yaml`, `worker.yaml`, environment variables, fixed constants, and overridable defaults |
 | [Platform](platform.md) | Cargo workspace crates and boundaries, the three binaries, and client surfaces (CLI, Web, Desktop) |
@@ -44,7 +44,7 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Task Bundle import, copy/retry, coordination-only parents | [Task model](task-model.md) |
 | Workspace model, Task `workspaceId`, catalog CRUD, delete protection | [Workspaces](workspaces.md) |
 | Prompt/skill catalogs, bindings, resolution order, claim snapshot, local context reads | [Prompt and Skill Context](context.md) |
-| Startup prompt composition and Activity `seq 0` visibility | [Harness integration — Startup prompt](harness-integration.md#startup-prompt) |
+| Startup prompt composition and prompt visibility | [Harness integration — Startup prompt](harness-integration.md#startup-prompt) |
 | Principals, permission tiers, authentication rules | [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers) |
 | Task ownership, per-Task authority, takeover | [Authorization — Task ownership](authorization.md#task-ownership) |
 | Task read visibility and one-hop related summaries | [Authorization — Task read visibility](authorization.md#task-read-visibility) |
@@ -62,7 +62,7 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Local control socket and Worker shutdown | [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown) |
 | Adapter contract, executors, launch mode, startup prompt | [Harness integration](harness-integration.md) |
 | Progress file, Result file, `done`, end detection | [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files) |
-| Activity capture (timeline, run record, upload) | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
+| Activity capture (timeline, run record, upload) and the raw Task archive | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
 | Result, Progress, and activity convergence | [Harness integration — Convergence](harness-integration.md#result-progress-and-activity-convergence) |
 | HTTP conventions, error body, route tables, DTO shapes | [Hub API](hub-api.md) |
 | SSE mechanics, event kinds, retention behavior | [Hub API — Event log and SSE](hub-api.md#event-log-and-sse) |
@@ -102,7 +102,8 @@ The full tier table, authentication rules, and per-tier authority live in [Autho
 - **Capability** — an Admin-listed name for an environment constraint a Harness cannot remove by itself (container/VM support, hardware, network reachability, host access, or a platform such as `xcode`); a Task may require one and a Worker may report it. Owned by [Authorization — Capability list](authorization.md#capability-list).
 - **Progress** — the latest optional [step snapshot](harness-integration.md#progress-steps) written by the Harness.
 - **Result** — an optional latest-value Markdown text written by the Harness and reconciled to the Hub by the claiming Worker.
-- **Activity** — the ordered timeline of what a Harness did, parsed from its own structured stdout: `seq 0` is the exact startup prompt, followed by `message` and `toolCall` items up to `activityCount`, uploaded by `(taskId, seq)`.
+- **Activity** — the ordered timeline of what a Harness did, projected from its own structured stdout: `message`, `toolCall`, `error`, and `notification` items ordered by `seq`, uploaded by `(taskId, seq)`. The complete raw stdout is independently preserved as one compressed per-Task archive.
+- **Task archive** — the exact, losslessly compressed Harness stdout bytes for one Task, verified by uncompressed length and SHA-256 and downloadable by any reader with full Task visibility; it expires without deleting the Task.
 - **Run record** — one per Task: `executorKind`, the `model` the Harness emitted (`null` when absent), an observational `sessionId`, the Harness process's `startedAtMs` / `endedAtMs` on the Worker clock, and normalized token `usage`.
 - **harnessSummary** — the last assistant text captured from Harness output; it is never a Result and never a verdict.
 - **executionRef** — a Worker-local handle to one submitted Harness process, encoding the boot ID, process-group ID, and group-leader start time.

@@ -1,14 +1,16 @@
 //! Claude Code `--output-format stream-json` events.
 //!
-//! Tool starts/ends pair `tool_use` and `tool_result` blocks by `tool_use_id`. Subagent
-//! events (non-null `parent_tool_use_id`), stream deltas, thinking, hooks, `init` (except
-//! model/session), and `permission_denied` are ignored.
+//! Tool starts/ends pair `tool_use` and `tool_result` blocks by `tool_use_id`.
+//! `task_notification` system events become notifications and an error `result` becomes an
+//! error item. Subagent events (non-null `parent_tool_use_id`), stream deltas
+//! (`thinking_tokens`), tool progress heartbeats, thinking, hooks, `init` (except
+//! model/session), and `permission_denied` are coalesced or ignored.
 
 use serde_json::{Map, Value};
 
 use super::{
-    completed, file_input, message, running, string_field, summary, text_content, u64_field,
-    Activity, Pending, RunFacts, Usage,
+    completed, error, file_input, message, notification, running, string_field, summary,
+    text_content, u64_field, Activity, Pending, RunFacts, Usage,
 };
 
 /// File-modifying tools whose input is reduced to paths and kind.
@@ -35,20 +37,37 @@ impl ClaudeParser {
             facts.session_id = Some(session.to_owned());
         }
         match string_field(obj, "type") {
-            Some("system") => self.push_system(obj, facts),
+            Some("system") => self.push_system(obj, facts, out),
             Some("assistant") => self.push_assistant(obj, out),
             Some("user") => self.push_user(obj, out),
             Some("result") => self.push_result(obj, facts, out),
+            // A progress heartbeat updates a tool call already represented by its `running`
+            // row. It never creates a row per chunk; the archive keeps the raw heartbeat.
+            Some("tool_progress") => {}
             _ => {}
         }
     }
 
-    fn push_system(&mut self, obj: &Map<String, Value>, facts: &mut RunFacts) {
-        if string_field(obj, "subtype") != Some("init") {
-            return;
-        }
-        if let Some(model) = string_field(obj, "model") {
-            facts.model = Some(model.to_owned());
+    fn push_system(
+        &mut self,
+        obj: &Map<String, Value>,
+        facts: &mut RunFacts,
+        out: &mut Vec<Activity>,
+    ) {
+        match string_field(obj, "subtype") {
+            Some("init") => {
+                if let Some(model) = string_field(obj, "model") {
+                    facts.model = Some(model.to_owned());
+                }
+            }
+            Some("task_notification") => {
+                if let Some(text) =
+                    string_field(obj, "summary").or_else(|| string_field(obj, "status"))
+                {
+                    out.push(notification(text));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -112,7 +131,15 @@ impl ClaudeParser {
         facts: &mut RunFacts,
         out: &mut Vec<Activity>,
     ) {
-        if let Some(text) = string_field(obj, "result") {
+        let text = string_field(obj, "result");
+        if obj.get("is_error").and_then(Value::as_bool) == Some(true) {
+            // An error result is not an assistant summary and never becomes one.
+            let detail = text
+                .or_else(|| string_field(obj, "terminal_reason"))
+                .or_else(|| string_field(obj, "stop_reason"))
+                .unwrap_or("the Harness reported an error");
+            out.push(error(detail));
+        } else if let Some(text) = text {
             out.push(summary(text));
         }
         if let Some(usage) = obj.get("usage").and_then(Value::as_object) {

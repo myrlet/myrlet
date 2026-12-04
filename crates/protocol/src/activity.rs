@@ -3,20 +3,21 @@
 //!
 //! Activity is parsed by the claiming Worker from the Harness's own structured stdout and
 //! uploaded over Hub HTTP. It is upserted by `(taskId, seq)`, never changes Task status,
-//! and is not a verdict.
+//! and is not a verdict. The synthetic startup prompt is not an Activity item: the
+//! submitted Task prompt lives on the Task and the exact raw stdout lives in the archive.
 
 use crate::id::TaskId;
 use crate::inventory::ExecutorKind;
 use serde::{Deserialize, Serialize};
 
-/// One Activity timeline item. `seq` is assigned in order of first appearance; `seq 0` is
-/// always the exact startup prompt the Worker passed.
+/// One Activity timeline item. `seq` is assigned in order of first appearance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityItem {
     pub seq: u64,
     pub kind: ActivityKind,
-    /// The exact startup prompt for `prompt`, or intermediate assistant text for `message`.
+    /// Assistant text for `message`, the error text for `error`, and the notification
+    /// text for `notification`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// Tool name, for a `toolCall`.
@@ -36,14 +37,16 @@ pub struct ActivityItem {
     pub status: Option<ActivityStatus>,
 }
 
-/// Closed Activity item kinds: the startup prompt, an assistant message, or a tool call.
+/// Closed Activity item kinds: an assistant message, a tool call, a Harness error, or a
+/// Harness notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ActivityKind {
-    Prompt,
     Message,
     #[serde(rename = "toolCall")]
     ToolCall,
+    Error,
+    Notification,
 }
 
 /// Tool-call lifecycle as observed from the Harness output; unpaired calls end `unknown`.
@@ -140,10 +143,6 @@ mod tests {
     #[test]
     fn item_kinds_use_the_closed_camel_case_vocabulary() {
         assert_eq!(
-            serde_json::to_value(ActivityKind::Prompt).unwrap(),
-            "prompt"
-        );
-        assert_eq!(
             serde_json::to_value(ActivityKind::Message).unwrap(),
             "message"
         );
@@ -151,7 +150,12 @@ mod tests {
             serde_json::to_value(ActivityKind::ToolCall).unwrap(),
             "toolCall"
         );
-        for dead in ["tool_call", "result", "thinking"] {
+        assert_eq!(serde_json::to_value(ActivityKind::Error).unwrap(), "error");
+        assert_eq!(
+            serde_json::to_value(ActivityKind::Notification).unwrap(),
+            "notification"
+        );
+        for dead in ["prompt", "tool_call", "result", "thinking"] {
             assert!(serde_json::from_value::<ActivityKind>(serde_json::json!(dead)).is_err());
         }
         assert_eq!(
@@ -169,19 +173,33 @@ mod tests {
     }
 
     #[test]
-    fn prompt_and_tool_items_round_trip_with_camel_case_and_omitted_options() {
-        let prompt = ActivityItem {
+    fn message_and_tool_items_round_trip_with_camel_case_and_omitted_options() {
+        let message = ActivityItem {
             text: Some("do the thing".into()),
-            ..item(0, ActivityKind::Prompt)
+            ..item(0, ActivityKind::Message)
         };
-        let value = serde_json::to_value(&prompt).unwrap();
+        let value = serde_json::to_value(&message).unwrap();
         assert_eq!(value["seq"], 0);
-        assert_eq!(value["kind"], "prompt");
+        assert_eq!(value["kind"], "message");
         assert_eq!(value["text"], "do the thing");
         assert!(value.get("name").is_none());
         assert_eq!(
             serde_json::from_value::<ActivityItem>(value).unwrap(),
-            prompt
+            message
+        );
+
+        let error = ActivityItem {
+            text: Some("model call failed".into()),
+            ..item(3, ActivityKind::Error)
+        };
+        assert_eq!(serde_json::to_value(&error).unwrap()["kind"], "error");
+        let notification = ActivityItem {
+            text: Some("background task completed".into()),
+            ..item(4, ActivityKind::Notification)
+        };
+        assert_eq!(
+            serde_json::to_value(&notification).unwrap()["kind"],
+            "notification"
         );
 
         let call = ActivityItem {
@@ -244,7 +262,7 @@ mod tests {
     fn activity_page_and_receipt_serialize_camel_case() {
         let page = ActivityPage {
             task_id: TaskId::new("task_1"),
-            items: vec![item(0, ActivityKind::Prompt)],
+            items: vec![item(0, ActivityKind::Message)],
             next_seq: Some(1),
             truncated: true,
         };

@@ -31,6 +31,12 @@ pub enum StoreError {
     WorkspaceProtected,
     #[error("the context snapshot is {size} bytes, exceeding the {limit} byte limit")]
     ContextSnapshotTooLarge { size: usize, limit: usize },
+    #[error("archive chunk offset does not continue the accepted prefix")]
+    ArchiveOffsetGap,
+    #[error("archive chunk conflicts with already accepted bytes")]
+    ArchiveConflict,
+    #[error("archive verification failed: the declared length or checksum does not match")]
+    ArchiveVerificationFailed,
     #[error("invalid input: {0}")]
     InvalidInput(String),
     #[error("event cursor is older than the retained window")]

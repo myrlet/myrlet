@@ -5,7 +5,8 @@ use std::collections::HashSet;
 #[cfg(any(test, feature = "test-support"))]
 use myrlet_protocol::EligibilityDiagnostics;
 use myrlet_protocol::{
-    ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, CancelTaskRequest,
+    ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArchiveChunkReceipt,
+    ArchiveChunkRequest, ArchiveFinalizeReceipt, ArchiveFinalizeRequest, CancelTaskRequest,
     CapabilityListResponse, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot,
     HubEventEnvelope, PendingTaskUpdate, StatsResponse, TaskBundleImportRequest, TaskCursor,
     TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
@@ -13,8 +14,9 @@ use myrlet_protocol::{
 };
 
 use crate::access::CoordinationCredential;
+use crate::archive::ArchiveDownload;
 use crate::{
-    activity, bundle, capability, claim, commands, events, reads, scoped, BundleOutcome,
+    activity, archive, bundle, capability, claim, commands, events, reads, scoped, BundleOutcome,
     CancellationOutcome, HubStore, StoreError, TaskMutation,
 };
 
@@ -24,6 +26,7 @@ pub struct RetentionSweep {
     pub events: usize,
     pub pairing_codes: usize,
     pub idempotency_keys: usize,
+    pub archives: usize,
 }
 
 store_facade! {
@@ -126,6 +129,31 @@ store_facade! {
         activity::record_activity(conn, &worker_id, &task_id, &request, now_ms)
     }
 
+    // Raw Harness stdout archive reporting and reads.
+    record_archive_chunk(
+        worker_id: WorkerId,
+        task_id: TaskId,
+        request: ArchiveChunkRequest,
+        now_ms: i64,
+    ) -> ArchiveChunkReceipt {
+        archive::record_archive_chunk(conn, &worker_id, &task_id, &request, now_ms)
+    }
+    finalize_archive(
+        worker_id: WorkerId,
+        task_id: TaskId,
+        request: ArchiveFinalizeRequest,
+        now_ms: i64,
+        retention_ms: i64,
+    ) -> (ArchiveFinalizeReceipt, Option<HubEventEnvelope>) {
+        archive::finalize_archive(conn, &worker_id, &task_id, &request, now_ms, retention_ms)
+    }
+    read_archive(task_id: TaskId) -> Option<ArchiveDownload> {
+        archive::read_archive(conn, &task_id)
+    }
+    archive_confirmed(task_id: TaskId) -> bool {
+        archive::archive_confirmed(conn, &task_id)
+    }
+
     // Capability catalog.
     list_capabilities() -> CapabilityListResponse { capability::list_capabilities(conn) }
     add_capability(request: myrlet_protocol::CreateCapabilityRequest, now_ms: i64)
@@ -147,6 +175,7 @@ impl HubStore {
         event_window: usize,
         pairing_retention_ms: i64,
         idempotency_retention_ms: i64,
+        archive_retention_ms: i64,
         now_ms: i64,
     ) -> Result<RetentionSweep, StoreError> {
         self.db
@@ -159,10 +188,12 @@ impl HubStore {
                     now_ms,
                     idempotency_retention_ms,
                 )?;
+                let archives = archive::prune_archives(conn, now_ms, archive_retention_ms)?;
                 Ok(RetentionSweep {
                     events,
                     pairing_codes,
                     idempotency_keys,
+                    archives,
                 })
             })
             .await

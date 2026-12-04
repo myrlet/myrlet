@@ -135,8 +135,8 @@ export interface RunRecord {
   usage: TokenUsage | null;
 }
 
-/** `prompt` is always `seq 0`; `message` and `toolCall` follow in emission order. */
-export type ActivityKind = "prompt" | "message" | "toolCall";
+/** Items start at `seq 0` in emission order; there is no synthetic prompt row. */
+export type ActivityKind = "message" | "toolCall" | "error" | "notification";
 
 /** A `toolCall` is `running` until paired, then `completed`, else `unknown`. */
 export type ActivityStatus = "running" | "completed" | "unknown";

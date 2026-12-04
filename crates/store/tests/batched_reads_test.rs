@@ -119,7 +119,7 @@ fn activity(items: Vec<ActivityItem>) -> ActivityUploadRequest {
 fn prompt(seq: u64, text: &str) -> ActivityItem {
     ActivityItem {
         seq,
-        kind: ActivityKind::Prompt,
+        kind: ActivityKind::Message,
         text: Some(text.into()),
         name: None,
         input: None,

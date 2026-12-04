@@ -5,7 +5,10 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use myrlet_protocol::{ActivityUploadReceipt, ActivityUploadRequest};
+use myrlet_protocol::{
+    ActivityUploadReceipt, ActivityUploadRequest, ArchiveChunkReceipt, ArchiveChunkRequest,
+    ArchiveFinalizeReceipt, ArchiveFinalizeRequest,
+};
 use myrlet_protocol::{
     ClaimTaskRequest, ClaimTaskResponse, ErrorResponse, FinishReceipt, FinishReportRequest,
     ProgressReceipt, ProgressReportRequest, ProgressValidationError, ResultReceipt,
@@ -117,8 +120,38 @@ impl HubReporter {
             .map_err(|error| ReportError::Decode(format!("invalid Activity receipt: {error}")))
     }
 
-    /// Report end of handling (`POST .../finish`). `Ok(None)` means an identical report
-    /// is already in flight for this Task, so this call did not post anything.
+    /// Append one bounded chunk of the compressed stdout archive
+    /// (`POST .../archive/chunks`). A repeated chunk at an acknowledged offset is safe.
+    pub async fn post_archive_chunk(
+        &self,
+        connection_id: &str,
+        task_id: &TaskId,
+        request: &ArchiveChunkRequest,
+    ) -> Result<ArchiveChunkReceipt, ReportError> {
+        let body = self
+            .post(connection_id, task_id, "archive/chunks", request)
+            .await?;
+        serde_json::from_slice(&body)
+            .map_err(|error| ReportError::Decode(format!("invalid archive chunk receipt: {error}")))
+    }
+
+    /// Declare the uncompressed length and SHA-256 so the Hub verifies and confirms the one
+    /// archive (`POST .../archive/finalize`).
+    pub async fn finalize_archive(
+        &self,
+        connection_id: &str,
+        task_id: &TaskId,
+        request: &ArchiveFinalizeRequest,
+    ) -> Result<ArchiveFinalizeReceipt, ReportError> {
+        let body = self
+            .post(connection_id, task_id, "archive/finalize", request)
+            .await?;
+        serde_json::from_slice(&body).map_err(|error| {
+            ReportError::Decode(format!("invalid archive finalize receipt: {error}"))
+        })
+    }
+
+    /// Report end of handling (`POST .../finish`). `Ok(None)` means an identical report    /// is already in flight for this Task, so this call did not post anything.
     pub async fn post_finish(
         &self,
         connection_id: &str,

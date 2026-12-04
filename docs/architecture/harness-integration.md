@@ -27,7 +27,7 @@ Prompt and skill bodies are **not inlined**. The first committed claim captures 
 
 ### Prompt visibility and size
 
-Activity `seq 0` records the exact assembled startup prompt passed to the Harness. It contains the operational instructions, the context-read commands, and the original Task prompt, but not the prompt or skill bodies. Prompt and skill content is still execution context and must not contain secrets or credentials. The complete claim snapshot is independently bounded to 1 MiB (see [Storage and configuration](storage.md#fixed-constants) and [Prompt and Skill Context](context.md)); the startup prompt passed as one argv value is bounded to 112 KiB with Linux `MAX_ARG_STRLEN` headroom. When the indivisible startup prompt exceeds the Hub request bound, the explicit bounded-batch placeholder for `seq 0` applies exactly as described in [Activity capture](#activity-capture).
+The startup prompt is passed to the Harness but is **not** an Activity item: the submitted Task prompt already lives on the Task, and the exact Harness stdout is preserved independently in the [Task archive](#raw-task-archive). Prompt and skill content is still execution context and must not contain secrets or credentials. The complete claim snapshot is independently bounded to 1 MiB (see [Storage and configuration](storage.md#fixed-constants) and [Prompt and Skill Context](context.md)); the startup prompt passed as one argv value is bounded to 112 KiB with Linux `MAX_ARG_STRLEN` headroom.
 
 The following is the required content of the Progress portion of the prompt:
 
@@ -76,7 +76,7 @@ Fetch the complete, authoritative fields with:
   myrlet --json tasks show <task-id>
 ```
 
-Only the field names that are actually present are listed, in the fixed order `input`, `expectedOutput`, `externalReferences`. The `myrlet --json tasks show <task-id>` command prints the full Task record, so the Harness reads the exact stored values with no size or escaping loss. The prompt's own text (its Progress instructions and the original `prompt`) is otherwise unchanged, and Activity `seq 0` records exactly what the Harness received, byte for byte, unless that indivisible startup prompt itself exceeds the Hub request bound, in which case the explicit bounded-batch placeholder below applies.
+Only the field names that are actually present are listed, in the fixed order `input`, `expectedOutput`, `externalReferences`. The `myrlet --json tasks show <task-id>` command prints the full Task record, so the Harness reads the exact stored values with no size or escaping loss. The prompt's own text (its Progress instructions and the original `prompt`) is otherwise unchanged.
 
 ## Progress and Result Files
 
@@ -131,7 +131,7 @@ There is exactly one permission mode, and it is unrestricted. Myrlet launches ea
 
 ### Activity Model
 
-The claiming Worker reports one **run record** and one ordered **activity timeline** per Task:
+The claiming Worker reports one **run record**, one ordered **activity timeline**, and one **raw archive** per Task:
 
 ```text
 Task
@@ -143,15 +143,19 @@ Task
 │   ├── startedAtMs / endedAtMs     // Harness process spawn and exit, Worker clock
 │   └── usage? { inputTokens?, outputTokens?, cacheReadTokens?, cacheWriteTokens?, reasoningTokens? }
 ├── activityCount
-└── activity[] ordered by seq
-    ├── seq 0 { kind: "prompt",   text }   // the exact startup prompt the Worker passed
-    ├── { kind: "message",  text }         // intermediate assistant text (the last one is also harnessSummary)
-    └── { kind: "toolCall", name, input, output?, isError?, status: running | completed | unknown }
+├── activity[] ordered by seq
+│   ├── { kind: "message",      text }    // intermediate assistant text (the last one is also harnessSummary)
+│   ├── { kind: "toolCall", name, input, output?, isError?, status: running | completed | unknown }
+│   ├── { kind: "error",        text }    // an error the Harness emitted and the adapter understands
+│   └── { kind: "notification", text }    // a notification the Harness emitted
+└── archive                         // exact compressed stdout, downloaded separately
 ```
 
-- **`seq`** is assigned in order of first appearance. `seq 0` is always the exact startup prompt the Worker passed, so `message` and `toolCall` items interleave in one timeline in emission order. If that single prompt is larger than the Hub request bound it is represented by the explicit bounded-batch placeholder for `seq 0` described below.
+- **`seq`** is assigned in order of first appearance, starting at `0`; `message`, `toolCall`, `error`, and `notification` items interleave in one timeline in emission order. There is **no synthetic startup-prompt row**: the submitted Task prompt lives on the Task and the exact stdout bytes live in the archive.
 - **A `toolCall` is upserted by `(taskId, seq)`**: it is written as `running` at start and replaced at end. Any call still unpaired when handling ends becomes `unknown`.
-- **No per-event timestamps**: pairing is best-effort, and unparsable lines are skipped.
+- **No per-event timestamps**: pairing is best-effort, and unparsable lines are skipped. Every raw line, parsed or not, remains in the archive.
+- **Deltas and tool progress are coalesced**: streaming assistant deltas become one final `message` row, and partial tool progress updates the existing `toolCall` row. A burst of deltas never creates a row per chunk, and the original chunks remain in the archive.
+- **Errors and notifications** the adapters understand are projected as their own items; they never become a Task success/failure verdict.
 - **File-modifying tools** (claude `Edit` / `Write` / `MultiEdit`, codex `file_change`, pi `edit` / `write`) keep only the file path(s) and the change kind in `input`, never content or diffs.
 - **`sessionId` is observational**: Myrlet never reuses it to resume a Task's Harness session.
 
@@ -163,6 +167,9 @@ Task
 | name / input | `name` / `input` | `item.type` / `command` or `changes[].path` | `toolName` / `args` |
 | output / isError | `tool_result` text / `is_error` | `aggregated_output` / `exit_code != 0` | `result.content` text / `isError` |
 | message | assistant `text` blocks | `agent_message` | assistant `message_end` text |
+| error | error `result` (`is_error: true`) | `item.completed` type `error`, `turn.failed`, `error` | assistant `message_end` with `stopReason: "error"` |
+| notification | `system/task_notification` (`summary` / `status`) | not emitted | not emitted |
+| coalesced deltas / progress | `system/thinking_tokens`, `tool_progress` | `reasoning`, streaming items | `message_update`, `tool_execution_update` |
 | harnessSummary | `result.result` | last `agent_message` | last assistant message |
 | model | `system/init.model` | not emitted → `null` | assistant `message.model` |
 | sessionId | `session_id` | `thread.started.thread_id` | `session.id` |
@@ -176,25 +183,37 @@ Task
 - **`reasoningTokens`**: Codex only.
 - Any value a Harness does not emit stays `null`.
 
-### Not Collected
+### Not Collected as Activity Rows
+
+These remain in the raw archive but are not separate Activity rows:
 
 - thinking content;
-- streaming deltas (`stream_event`, `message_update`, `thinking_tokens`) and partial tool output;
+- streaming deltas (`stream_event`, `message_update`, `thinking_tokens`) and partial tool output, which are coalesced into the final message or tool-call row;
 - diffs and file contents of edits;
 - Claude-only structured `tool_use_result`;
 - cost (unreliable across all three);
-- the Harness's self-reported success or failure as a field (it would be a verdict);
+- the Harness's self-reported success or failure as a verdict;
 - subagent events (top level only);
 - system prompts, hook, init, and `permission_denied` events;
 - stderr (kept only in the Worker-local `stderr.log`).
 
 ### Upload and Reads
 
-- **Upload**: `POST /v1/worker/tasks/{taskId}/activity` with `{ run?, items: [{ seq, kind, … }], harnessSummary? }`. `items` are upserted by `(taskId, seq)`, and `run` fields are merged as they become known. The wire shapes live in [Hub API — Worker reporting](hub-api.md#worker-progress-result-finish-and-activity-reporting-http).
-- **Bounded batches**: The Worker sends an ordered prefix of pending items whose exact encoded request stays below the Hub's fixed 2 MiB request-body bound; successive polls drain the rest in order, so a large backlog never blocks Finish behind a permanently rejected oversized POST. The same bound applies to the request's optional `run` and `harnessSummary` fields: a Summary or run identifier too large for the request is replaced by an explicit deterministic note stating its encoded size, and the envelope always leaves room for at least one record. The durable Activity checkpoint advances only once the queue is fully drained; a partially acknowledged backlog is re-parsed from the last accepted offset after a restart and re-upserted by `seq`, which is safe because every item is an idempotent upsert. A single item that cannot fit the bound is uploaded as one deterministic placeholder for its `seq` (same kind and status, and the same `name` when it fits, with a note stating its encoded size), so the omission is explicit and the timeline keeps its identity; a record is never silently truncated or retried forever. This also applies to an indivisible record such as an oversized `seq 0` startup prompt: it cannot be transmitted whole without exceeding the Hub bound, so it is represented by the same explicit placeholder.
-- **Storage**: the Hub table `task_activity(task_id, seq, kind, name, input, output, is_error, status, text)` holds the timeline; the Task carries `harness_summary` and the run fields. See [Storage — Tables](storage.md#tables).
+- **Activity upload**: `POST /v1/worker/tasks/{taskId}/activity` with `{ run?, items: [{ seq, kind, … }], harnessSummary? }`. `items` are upserted by `(taskId, seq)`, and `run` fields are merged as they become known. The wire shapes live in [Hub API — Worker reporting](hub-api.md#worker-progress-result-finish-activity-and-archive-reporting-http).
+- **Bounded batches**: The Worker sends an ordered prefix of pending items whose exact encoded request stays below the Hub's fixed 2 MiB request-body bound; successive polls drain the rest in order, so a large backlog never blocks Finish behind a permanently rejected oversized POST. The same bound applies to the request's optional `run` and `harnessSummary` fields: a Summary or run identifier too large for the request is replaced by an explicit deterministic note stating its encoded size, and the envelope always leaves room for at least one record. The durable Activity checkpoint advances only once the queue is fully drained; a partially acknowledged backlog is re-parsed from the last accepted offset after a restart and re-upserted by `seq`, which is safe because every item is an idempotent upsert. A single item that cannot fit the bound is uploaded as one deterministic placeholder for its `seq` (same kind and status, and the same `name` when it fits, with a note stating its encoded size), so the omission is explicit and the timeline keeps its identity; a record is never silently truncated or retried forever.
+- **Activity storage**: the Hub table `task_activity(task_id, seq, kind, name, input, output, is_error, status, text)` holds the timeline; the Task carries `harness_summary` and the run fields. See [Storage — Tables](storage.md#tables).
 - **No per-item size limit** on the Hub beyond the fixed request-body bound; the Worker applies the batching rule above.
-- **Reads**: Task detail adds `run`, `activityCount`, and `harnessSummary`; `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` is paginated by `seq`; the event is `task.activity`; the Snapshot carries only the count.
+- **Activity reads**: Task detail adds `run`, `activityCount`, and `harnessSummary`; `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` is paginated by `seq`; the event is `task.activity`; the Snapshot carries only the count.
+
+### Raw Task Archive
+
+The Worker preserves the **exact bytes** the Harness wrote to its stdout, independently of the Activity parser. Unknown event types, nested payloads, malformed lines, empty output, CRLF endings, invalid UTF-8, and a final line without a newline all survive unchanged.
+
+- **One archive per Task**: the Worker gzip-compresses `events.jsonl` losslessly and uploads the compressed stream in bounded chunks (`POST /v1/worker/tasks/{taskId}/archive/chunks`). Chunk offsets are byte offsets in the compressed stream. A repeated chunk must match the stored prefix and a chunk that overlaps it may extend it, so an interrupted transfer resumes at the acknowledged offset; once confirmed, the archive is immutable. The Worker recompresses deterministically after a restart and keeps its local `events.jsonl` until the Hub confirms the archive.
+- **Verification before confirmation**: `POST /v1/worker/tasks/{taskId}/archive/finalize` declares the uncompressed `rawLength` and `rawSha256`. The Hub decompresses its stored stream, verifies both values, and only then confirms the archive. A mismatch discards the receiving bytes and returns `409 ArchiveVerificationFailed`; an unconfirmed or expired archive is not downloadable.
+- **Authorized download**: `GET /v1/tasks/{taskId}/archive` returns the exact uncompressed bytes with the same visibility as a full Task read: Owner/Admin for any Task, the claiming Worker for its own Task. A directly related Task never exposes it. Raw output may contain secrets, so it is never part of a Task summary, Snapshot, related summary, or Worker inventory.
+- **Expiry preserves the Task**: the Hub retains a confirmed archive for the [fixed archive retention](storage.md#fixed-constants) and then deletes only the archive row. The Task and its Activity/Result remain. On the Worker, a settled Task directory is pruned only after the archive is confirmed.
+- **Process Executor**: it has no supported production Harness and produces no archive.
 
 ### Process Executor
 
@@ -204,7 +223,7 @@ The plain `process` Executor is kept for tests, demos (including the all-in-one 
 
 - A Summary never replaces a Result (clients show the Result, else the Summary).
 - Activity never changes Task status and is **not** a verdict.
-- Finish is posted after the final activity flush.
+- Finish is posted after the final activity flush. Archive delivery is independent and may continue after Finish; the local directory is not pruned until it is confirmed.
 - There is no extra LLM call and no hooks, plugins, MCP servers, or file injection: reading the Harness's own stdout is non-invasive.
 
 ### Accepted Limitations
@@ -216,4 +235,4 @@ The plain `process` Executor is kept for tests, demos (including the all-in-one 
 
 ## Result, Progress, and Activity Convergence
 
-The claiming Worker is the single writer of Progress, Result, and activity. It serializes reconciliation per Task, rereads current local content on every attempt, compares content hashes so an already confirmed value with no outstanding write causes no new upload, and re-uploads an activity item only when its stored form changes. The three streams are independent: updating one leaves the others untouched. The Hub write boundary validates Task ownership, the monotonic `observedAtMs` stamp on Progress and Result, and the ordered `seq` of Activity items, which is the whole conflict story — there is no revision counter, history, multi-writer resolution, content CAS, or distinct missing/clear business state. Activity keeps no history: a `(taskId, seq)` row is replaced in place. The HTTP request/response shapes for these reports live in [Hub API](hub-api.md).
+The claiming Worker is the single writer of Progress, Result, activity, and the Task archive. It serializes reconciliation per Task, rereads current local content on every attempt, compares content hashes so an already confirmed value with no outstanding write causes no new upload, and re-upserts an activity item only when its stored form changes. The streams are independent: updating one leaves the others untouched. The Hub write boundary validates Task ownership, the monotonic `observedAtMs` stamp on Progress and Result, and the ordered `seq` of Activity items, which is the whole conflict story — there is no revision counter, history, multi-writer resolution, content CAS, or distinct missing/clear business state. Activity keeps no history: a `(taskId, seq)` row is replaced in place. Archive delivery is retry-safe by chunk offset and confirmed only after the declared uncompressed length and SHA-256 match. The HTTP request/response shapes for these reports live in [Hub API](hub-api.md).

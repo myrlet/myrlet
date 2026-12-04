@@ -305,9 +305,11 @@ pub(crate) fn router(hub: Hub) -> Router {
                     Json(json!({
                         "taskId": id,
                         "items": [
-                            { "seq": 0, "kind": "prompt", "text": "do the thing" },
+                            { "seq": 0, "kind": "message", "text": "do the thing" },
                             { "seq": 1, "kind": "toolCall", "name": "Read", "status": "completed" },
-                            { "seq": 2, "kind": "toolCall", "name": "Bash", "status": "completed", "isError": true }
+                            { "seq": 2, "kind": "toolCall", "name": "Bash", "status": "completed", "isError": true },
+                            { "seq": 3, "kind": "error", "text": "the model call failed" },
+                            { "seq": 4, "kind": "notification", "text": "background task completed" }
                         ],
                         "nextSeq": query.get("after").map(|_| 2),
                         "truncated": query.contains_key("after"),
