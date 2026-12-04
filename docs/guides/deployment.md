@@ -134,6 +134,42 @@ docker run --rm \
 
 The all-in-one image starts the Hub with the Worker approval gate on, exactly like the other images. The container entrypoint never changes that policy. Instead it identifies the Worker it enrolled from the `workerId` that pairing reported, waits for that Worker to come online, and approves it through the same Admin CLI an operator would use — converging again on every restart. Because the policy is untouched, any other Worker enrolled with the same Hub stays subject to the configured trust gate, and no other Worker is ever approved. The local Worker runs `slots: 1` with a single `process` Executor that writes one complete Progress step (`done`) and exits, so a first Task visibly completes with a stored step report. The Process executor is kept for tests, demos, and custom bridges only: it captures no Activity and has no session, so a production Worker runs a real Harness in an isolated VM or container (see [Harness integration — Activity capture](../architecture/harness-integration.md#activity-capture)).
 
+### Standalone Worker on a second host
+
+The Worker connects outbound to the Hub. On the Worker host, create a private directory on a local disk. The container runs as UID/GID `10001`. This example uses the `process` executor for a connectivity check.
+
+```bash
+worker_data=/var/lib/myrlet-worker
+sudo install -d -m 0700 -o 10001 -g 10001 "$worker_data" "$worker_data/worker"
+sudo install -m 0600 -o 10001 -g 10001 /dev/stdin "$worker_data/worker/worker.yaml" <<'YAML'
+hub: https://hub.example.invalid
+slots: 1
+executors:
+  - kind: process
+    path: /bin/true
+YAML
+```
+
+Replace the example URL with the reachable HTTPS address of your Hub. Obtain a one-time code in the [Admin enrollment step](#2-enroll-and-start-worker-single-step-pairing). For a new Worker, run this once in Bash on the Worker host:
+
+```bash
+read -rs -p 'Enrollment code: ' code
+printf '\n'
+printf '%s\n' "$code" | docker run --rm -i \
+  -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge pair
+unset code
+```
+
+Pairing writes `worker/credentials.json` alongside `worker.yaml` in the bind mount. Reuse that mount on every start to preserve the Worker identity and Task records. For an already paired Worker, use its existing data directory and skip pairing.
+
+```bash
+docker run --rm -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge check-config
+docker run -d --name myrlet-worker --restart unless-stopped \
+  -v "$worker_data:/var/lib/myrlet" ghcr.io/myrlet/worker:edge
+```
+
+In the Admin shell, approve the ID printed by `pair` and verify that `myrlet --json workers list` shows it online. For Claude Code, Codex, or Pi, make the chosen Harness and its credentials available inside the container as described in [Harness setup](harness-setup.md). Provision any repository checkout needed by its Tasks on that Worker.
+
 ### Readiness and Health
 
 `GET /health` (also `/v1/health`) is the unauthenticated liveness probe used by the all-in-one entrypoint and container health checks; it answers once the Hub is serving. Readiness for scheduling is a separate, explicit fact: a Worker appears in `GET /v1/workers` with `online: true` and `approval: "approved"` (see [Authorization — Worker trust and approval](../architecture/authorization.md#worker-trust-and-approval)). A pending Worker is healthy but not scheduling; it will claim nothing until an Admin approves it.

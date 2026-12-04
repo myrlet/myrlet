@@ -63,7 +63,7 @@
               <span class="chrome-sub">auth-rotation</span>
             </div>
             <div class="chrome-right">
-              <span class="worker-chip"><span class="status-dot online"></span>3 workers online</span>
+              <span class="worker-chip">Example data · <span class="status-dot online"></span>3 workers online</span>
             </div>
           </div>
 
@@ -120,7 +120,7 @@
               <dl class="inspector-grid">
                 <div>
                   <dt>Worker &amp; Slot</dt>
-                  <dd id="insp-worker">wkr_9f3k2m7p · slot-1</dd>
+                  <dd id="insp-worker">wkr_9F3K2M7P1Q4X · slot-1</dd>
                 </div>
                 <div>
                   <dt>Capabilities</dt>
@@ -162,7 +162,7 @@
           <article class="pillar">
             <div class="pillar-tag">Cross-machine review</div>
             <h3>Send work across models and OSes</h3>
-            <p>Codex prepares an auth patch on your Mac and hands a read-only Linux container running Claude Code the repo, commit range, and question. Each harness uses its own session and tools.</p>
+            <p>Codex prepares an auth patch on your Mac and submits a review task with the commit range and question. Claude Code reviews it on a Linux Worker that already has a read-only checkout of those commits.</p>
           </article>
 
           <article class="pillar">
@@ -217,12 +217,7 @@
               <h3 id="st-title">Held until prerequisites finish</h3>
               <p id="st-desc">Submission authorizes execution immediately. If any declared dependency is not yet finished, the task stays held and exposes the exact blocking task IDs in <code>blockedBy</code>.</p>
             </div>
-            <pre class="state-code"><code id="st-json">{
-  "id": "task_01J9X4L4",
-  "state": "held",
-  "blockedBy": ["task_01J9X4K2", "task_01J9X4K9"],
-  "requiredCapabilities": ["docker"]
-}</code></pre>
+            <pre class="state-code"><code id="st-json">Enable JavaScript to inspect the example Task.</code></pre>
           </div>
         </div>
       </div>

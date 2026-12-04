@@ -8,8 +8,8 @@
       title: 'Independent review of JWT rotation',
       state: 'dispatched',
       glyph: '●',
-      worker: 'wkr_9f3k2m7p · slot-1',
-      caps: 'docker, read-only',
+      worker: 'wkr_9F3K2M7P1Q4X · slot-1',
+      caps: ['docker', 'read-only'],
       progress: '3 / 4 steps done',
       run: 'claude · 4,210 tok',
       traceLabel: 'Activity timeline (native stdout)',
@@ -25,7 +25,7 @@
       state: 'queued',
       glyph: '◌',
       worker: 'Awaiting eligible claim',
-      caps: 'xcode',
+      caps: ['xcode'],
       progress: 'No progress reported yet',
       run: 'Pending harness launch',
       traceLabel: 'Hub readiness status',
@@ -41,7 +41,7 @@
       state: 'held',
       glyph: '◷',
       worker: 'Unclaimed',
-      caps: 'none required',
+      caps: [],
       progress: 'Waiting on prerequisites',
       run: 'Not started',
       traceLabel: 'Blocking dependencies (blockedBy)',
@@ -56,8 +56,8 @@
       title: 'Prepare auth rotation patch',
       state: 'finished',
       glyph: '○',
-      worker: 'wkr_4a8n1c2d · slot-2',
-      caps: 'mac-dev',
+      worker: 'wkr_4A8N1C2D3E5F · slot-2',
+      caps: ['mac-dev'],
       progress: '4 / 4 steps done',
       run: 'codex · 6,420 tok · 84s',
       traceLabel: 'Stored Markdown Result (sha256: 8f3a91c)',
@@ -88,7 +88,7 @@
     inspPill.className = `pill pill-${t.state}`;
     inspPill.innerHTML = `<span class="pill-glyph">${t.glyph}</span>${t.state}`;
     inspWorker.textContent = t.worker;
-    inspCaps.textContent = t.caps;
+    inspCaps.textContent = t.caps.join(', ') || 'none required';
     inspProgress.textContent = t.progress;
     inspRun.textContent = t.run;
     inspTraceLabel.textContent = t.traceLabel;
@@ -113,56 +113,41 @@
   /* --------------------------------------------------------------------------
      2. Honest 5-State Lifecycle Tabs
      -------------------------------------------------------------------------- */
+  function taskExample(task, fields) {
+    return { id: task.id, status: task.state, ...fields };
+  }
+
   const stateData = {
     held: {
       title: 'Held until prerequisites finish',
       desc: 'Submission authorizes execution immediately. If any declared dependency is not yet finished, the task stays held and exposes the exact blocking task IDs in blockedBy.',
-      json: `{
-  "id": "task_01J9X4L4",
-  "state": "held",
-  "blockedBy": ["task_01J9X4K2", "task_01J9X4K9"],
-  "requiredCapabilities": ["docker"]
-}`,
+      json: taskExample(taskData.merge, {
+        blockedBy: [taskData.review, taskData.xcode].map(dependency => ({ taskId: dependency.id, status: dependency.state })),
+        task: { routing: { requiredCapabilities: taskData.merge.caps } },
+      }),
     },
     queued: {
       title: 'Queued for an eligible worker',
       desc: 'Once every prerequisite reports finished, the Hub moves the task to queued and wakes an approved online worker advertising all required capabilities.',
-      json: `{
-  "id": "task_01J9X4K9",
-  "state": "queued",
-  "blockedBy": [],
-  "requiredCapabilities": ["xcode"]
-}`,
+      json: taskExample(taskData.xcode, {
+        blockedBy: [],
+        task: { routing: { requiredCapabilities: taskData.xcode.caps } },
+      }),
     },
     dispatched: {
       title: 'Claimed once, never double-run',
       desc: 'A worker picks a free slot, durably writes taskId to local storage before invoking the harness, and streams structured stdout activity, progress, and result updates.',
-      json: `{
-  "id": "task_01J9X4K2",
-  "state": "dispatched",
-  "claimedWorkerId": "wkr_9f3k2m7p1q4x",
-  "slotId": "slot-1",
-  "activityCount": 14
-}`,
+      json: taskExample(taskData.review, { slotId: 'slot-1', activityCount: 15 }),
     },
     finished: {
       title: 'Finished means handling ended',
       desc: 'The claiming worker reports finished when harness handling ends. Hub never judges success or failure; the owner reads the stored Markdown result and decides what comes next.',
-      json: `{
-  "id": "task_01J9X4J8",
-  "state": "finished",
-  "resultSha256": "8f3a91c0d4e2...",
-  "run": { "executorKind": "codex", "durationMs": 84200 }
-}`,
+      json: taskExample(taskData.patch, { run: { executorKind: 'codex' } }),
     },
     cancelled: {
       title: 'Explicitly cancelled and terminal',
       desc: 'A later finish report never overwrites cancelled. Cancellation does not fabricate proof that a remote process stopped, and dependent tasks stay held until edited or cancelled.',
-      json: `{
-  "id": "task_01J9X4M1",
-  "state": "cancelled",
-  "note": "Terminal state; dependents remain held until updated"
-}`,
+      json: { id: 'task_01J9X4M1', status: 'cancelled' },
     },
   };
 
@@ -176,7 +161,7 @@
     if (!s) return;
     stTitle.textContent = s.title;
     stDesc.textContent = s.desc;
-    stJson.textContent = s.json;
+    stJson.textContent = JSON.stringify(s.json, null, 2);
     stateTabs.forEach((tab) => {
       const active = tab.dataset.state === key;
       tab.classList.toggle('is-active', active);
@@ -184,6 +169,7 @@
     });
   }
 
+  selectState('held');
   stateTabs.forEach((tab) => {
     tab.addEventListener('click', () => selectState(tab.dataset.state));
   });

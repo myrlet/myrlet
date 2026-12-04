@@ -179,19 +179,53 @@ function isTableSeparator(line) {
   return /^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(line.trim());
 }
 
-function renderMarkdown(rawMd, sourcePath) {
-  const md = stripFrontmatter(rawMd).replace(/\r\n/g, '\n');
-  const lines = md.split('\n');
-  const html = [];
-  const toc = [];
-  const usedIds = new Map();
+const listMarker = /^( *)([-*+]|\d+\.)( +)(.*)$/;
 
+function renderList(lines, start, renderBlocks) {
+  const [, indent, firstMarker] = lines[start].match(listMarker);
+  const ordered = firstMarker.endsWith('.');
+  const tag = ordered ? 'ol' : 'ul';
+  const items = [];
+  let i = start;
+  while (i < lines.length) {
+    const marker = lines[i].match(listMarker);
+    if (!marker || marker[1] !== indent || marker[2].endsWith('.') !== ordered) break;
+    const contentIndent = indent.length + marker[2].length + marker[3].length;
+    const padding = ' '.repeat(contentIndent);
+    const content = [marker[4]];
+    i++;
+    while (i < lines.length) {
+      if (!lines[i].trim()) {
+        content.push('');
+      } else if (lines[i].startsWith(padding)) {
+        content.push(lines[i].slice(contentIndent));
+      } else {
+        break;
+      }
+      i++;
+    }
+    items.push(`<li>${renderBlocks(content)}</li>`);
+  }
+  const startNumber = Number.parseInt(firstMarker, 10);
+  const offset = ordered && startNumber !== 1 ? ` start="${startNumber}"` : '';
+  return { html: `<${tag}${offset}>${items.join('')}</${tag}>`, next: i };
+}
+
+function renderMarkdown(rawMd, sourcePath) {
+  const lines = stripFrontmatter(rawMd).replace(/\r\n/g, '\n').split('\n');
+  const toc = [];
+  const bodyHtml = renderBlocks(lines, sourcePath, toc, new Map());
+  return { bodyHtml, toc };
+}
+
+function renderBlocks(lines, sourcePath, toc, usedIds) {
   function uniqueId(base) {
     const count = usedIds.get(base) || 0;
     usedIds.set(base, count + 1);
     return count === 0 ? base : `${base}-${count}`;
   }
 
+  const html = [];
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
@@ -267,33 +301,10 @@ function renderMarkdown(rawMd, sourcePath) {
       continue;
     }
 
-    if (/^\s*[-*+]\s+/.test(line)) {
-      const items = [];
-      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-        let itemText = lines[i].replace(/^\s*[-*+]\s+/, '');
-        i += 1;
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*[-*+]\s+/.test(lines[i])) {
-          itemText += ' ' + lines[i].trim();
-          i += 1;
-        }
-        items.push(`<li>${renderInline(itemText, sourcePath)}</li>`);
-      }
-      html.push(`<ul>${items.join('')}</ul>`);
-      continue;
-    }
-
-    if (/^\s*\d+\.\s+/.test(line)) {
-      const items = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        let itemText = lines[i].replace(/^\s*\d+\.\s+/, '');
-        i += 1;
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*\d+\.\s+/.test(lines[i])) {
-          itemText += ' ' + lines[i].trim();
-          i += 1;
-        }
-        items.push(`<li>${renderInline(itemText, sourcePath)}</li>`);
-      }
-      html.push(`<ol>${items.join('')}</ol>`);
+    if (listMarker.test(line)) {
+      const list = renderList(lines, i, content => renderBlocks(content, sourcePath, toc, usedIds));
+      html.push(list.html);
+      i = list.next;
       continue;
     }
 
@@ -301,11 +312,10 @@ function renderMarkdown(rawMd, sourcePath) {
     while (
       i < lines.length &&
       lines[i].trim() &&
-      !lines[i].startsWith('```') &&
+      !/^```([\w-]*)\s*$/.test(lines[i]) &&
       !/^#{1,4}\s+/.test(lines[i]) &&
       !lines[i].trimStart().startsWith('>') &&
-      !/^\s*[-*+]\s+/.test(lines[i]) &&
-      !/^\s*\d+\.\s+/.test(lines[i]) &&
+      !listMarker.test(lines[i]) &&
       !(lines[i].includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
     ) {
       pLines.push(lines[i].trim());
@@ -313,8 +323,7 @@ function renderMarkdown(rawMd, sourcePath) {
     }
     html.push(`<p>${renderInline(pLines.join(' '), sourcePath)}</p>`);
   }
-
-  return { bodyHtml: html.join('\n'), toc };
+  return html.join('\n');
 }
 
 function buildSidebar(currentSlug) {
