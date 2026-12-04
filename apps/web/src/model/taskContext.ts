@@ -1,5 +1,7 @@
 import type { SnapshotTaskSummary } from "../api/types";
+import { formatCompactDateTime } from "../format";
 import { shortId } from "./shortId";
+import { taskDisplayTitle } from "./taskDisplay";
 
 export type TaskWorkContextKind = "blocked" | "parent" | "impact" | "duplicate";
 
@@ -13,26 +15,6 @@ export function displayCancelReason(reason: string): string {
   return reason === "Attempt superseded by a later retry of the same Task"
     ? "被后续重试取代"
     : reason;
-}
-
-function formatTaskTime(ms: number): string {
-  const date = new Date(ms);
-  const now = new Date();
-  if (Number.isNaN(date.getTime())) return "时间未知";
-  const time = `${String(date.getHours()).padStart(2, "0")}:${String(
-    date.getMinutes(),
-  ).padStart(2, "0")}`;
-  if (
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate()
-  ) {
-    return time;
-  }
-  const day = `${String(date.getMonth() + 1).padStart(2, "0")}-${String(
-    date.getDate(),
-  ).padStart(2, "0")} ${time}`;
-  return date.getFullYear() === now.getFullYear() ? day : `${date.getFullYear()}-${day}`;
 }
 
 /**
@@ -72,21 +54,22 @@ export function buildTaskContextIndex(
     const disambiguator = ambiguous
       ? `${
           cancelReason === null ? "" : `${cancelReason} · `
-        }${shortId(task.id)} · ${formatTaskTime(task.createdAtMs)}`
+        }${shortId(task.id)} · ${formatCompactDateTime(task.createdAtMs)}`
       : cancelReason;
 
     let kind: TaskWorkContextKind;
     let text: string;
     if (blocker !== undefined) {
       kind = "blocked";
-      text = `等待 → ${byId.get(blocker.taskId)?.title ?? shortId(blocker.taskId)}`;
+      const blockerTask = byId.get(blocker.taskId);
+      text = `等待 → ${blockerTask === undefined ? shortId(blocker.taskId) : taskDisplayTitle(blockerTask)}`;
       if (task.blockedBy.length > 1) text += ` 等 ${task.blockedBy.length} 条`;
     } else if (parent !== null) {
       kind = "parent";
-      text = `属于 ${parent.title || shortId(parent.id)}`;
+      text = `属于 ${taskDisplayTitle(parent)}`;
     } else if (dependent !== undefined) {
       kind = "impact";
-      text = `${dependent.title || shortId(dependent.id)} 正在等待`;
+      text = `${taskDisplayTitle(dependent)} 正在等待`;
     } else if (ambiguous) {
       kind = "duplicate";
       text = "同名任务";

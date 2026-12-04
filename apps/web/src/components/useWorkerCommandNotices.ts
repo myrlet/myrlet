@@ -9,24 +9,13 @@
 
 import { useCallback, useState } from "react";
 
-import { HubApiError } from "../api/client";
+import { describeHubError } from "../api/errors";
 import type { UpdateSecurityTrustRequest } from "../api/types";
 import type {
   RotateWorkerResponse,
   WorkerUpdateRequest,
   WorkerUpdateResponse,
 } from "../api/types";
-
-/** One Hub failure as short operator-facing text. */
-export function describeHubError(error: unknown): string {
-  if (error instanceof HubApiError) {
-    return error.message;
-  }
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return "The Hub command could not be completed.";
-}
 
 interface WorkerCommandSource {
   readonly refresh: () => Promise<void>;

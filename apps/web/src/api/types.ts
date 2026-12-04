@@ -3,8 +3,8 @@
  *
  * Mirrors the contract in `docs/architecture/` (Task model, Hub API, Harness
  * integration activity capture, Authorization capability list) exactly: every
- * JSON object uses `camelCase` keys and every enum value is the `snake_case`
- * variant serde emits. Identifiers are opaque strings on the wire (`taskId`,
+ * JSON object uses `camelCase` keys and enum values match serde's emitted
+ * variants (`snake_case` for statuses, `toolCall` for the one camelCase kind). Identifiers are opaque strings on the wire (`taskId`,
  * `workerId`, `slotId`).
  *
  * These are *facts*. Do not model success/failure verdicts here — Hub does not
@@ -73,28 +73,6 @@ export interface TaskDefinition {
   routing: TaskRoutingHints;
   execution: TaskExecutionHints;
   metadata: Record<string, unknown>;
-}
-
-/**
- * Task definition accepted by `POST /v1/tasks` and Task Bundle import.
- * Fields serde would default (`workspaceId` -> `"general"`) or treat as absent
- * (`Option`/`Vec`/maps) may be omitted; `title` and `prompt` are required.
- */
-export interface TaskDefinitionInput {
-  clientRef?: string | null;
-  parentTaskId?: TaskId | null;
-  sourceTaskId?: TaskId | null;
-  dependencies?: TaskId[];
-  workspaceId?: WorkspaceId;
-  tags?: string[];
-  title: string;
-  prompt: string;
-  input?: unknown;
-  expectedOutput?: unknown;
-  externalReferences?: string[];
-  routing?: TaskRoutingHints;
-  execution?: TaskExecutionHints;
-  metadata?: Record<string, unknown>;
 }
 
 /**
@@ -378,25 +356,6 @@ export interface WorkspaceListResponse {
   workspaces: Workspace[];
 }
 
-/** `POST /v1/workspaces` request (Admin only). */
-export interface CreateWorkspaceRequest {
-  id: WorkspaceId;
-  name: string;
-}
-
-/** `PATCH /v1/workspaces/{id}` request; omitted fields keep stored values. */
-export interface UpdateWorkspaceRequest {
-  name?: string;
-  /** Explicit `null` clears the prompt. */
-  prompt?: string | null;
-}
-
-/** `DELETE /v1/workspaces/{id}` response. */
-export interface DeleteWorkspaceResponse {
-  id: WorkspaceId;
-  removed: boolean;
-}
-
 /** One Admin-managed capability name that names an environment constraint. */
 export interface Capability {
   name: string;
@@ -495,68 +454,9 @@ export interface BlockingDependency {
   status: TaskStatus;
 }
 
-/** Bounded Task summary page returned by `GET /v1/tasks`. */
-export interface TaskListResponse {
-  tasks: SnapshotTaskSummary[];
-  totalTasks: number;
-  truncated: boolean;
-  /** Opaque cursor for the next page; `null` on the last page. */
-  nextCursor?: string | null;
-  eventCursor: number;
-}
-
-/** `POST /v1/tasks` response: the authorized Task and whether it became `queued`. */
-export interface SubmitTaskResponse {
-  task: TaskRecord;
-  eligible: boolean;
-}
-
-/** Where a Task stands for a would-be claimer. */
-export interface TaskEligibility {
-  taskId: TaskId;
-  claimable: boolean;
-  blockedBy: BlockingDependency[];
-  /** Read-only fleet hints explaining why a queued Task is unclaimed (Owner/Admin). */
-  diagnostics?: EligibilityDiagnostics;
-}
-
-/** Read-only claimability hints accompanying `TaskEligibility`. */
-export interface EligibilityDiagnostics {
-  onlineEligibleWorkerCount: number;
-  missingCapabilities: string[];
-  workerWithPreferredRoleOnline: boolean | null;
-  workerWithPreferredExecutorKindOnline: boolean | null;
-  queuedForMs: number | null;
-}
-
 /* --------------------------------------------------------------------- */
-/* Task Bundle import                                                     */
+/* Enrollment, credentials, health, errors                                */
 /* --------------------------------------------------------------------- */
-
-/** One Task definition inside a Bundle import (`tasks[]` entry). */
-export type TaskBundleItem = TaskDefinitionInput;
-
-/** `POST /v1/task-bundles/import` request (1..=100 definitions). */
-export interface TaskBundleImportRequest {
-  tasks: TaskBundleItem[];
-}
-
-/** `POST /v1/task-bundles/import` response with resolved local references. */
-export interface TaskBundleImportResponse {
-  clientRefToTaskId: Record<string, TaskId>;
-  tasks: TaskRecord[];
-}
-
-/* --------------------------------------------------------------------- */
-/* Workers, enrollment, health, errors                                    */
-/* --------------------------------------------------------------------- */
-
-/** `GET /v1/workers` response. */
-export interface ListWorkersResponse {
-  workers: WorkerRecord[];
-}
-
-/** `POST /v1/enrollment-codes` request. */
 export interface CreateEnrollmentCodeRequest {
   ttlSeconds?: number | null;
   suggestedWorkerId?: WorkerId | null;

@@ -23,6 +23,7 @@ import {
   INSPECTOR_MIN_WIDTH,
   useInspectorPanel,
 } from "../state/useInspectorPanel";
+import { useEscapeLayer } from "../state/useEscapeLayer";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import type { TaskReportView } from "./TaskReportPane";
 import { WorkspaceInspector } from "./WorkspaceInspector";
@@ -46,6 +47,7 @@ export interface InspectorSlotProps {
   /** The live Hub session client, so Task Detail can page Activity. */
   readonly clientRef: RefObject<HubClient | null>;
   /** Latest `task.activity` hint, so the open Activity tab can re-read itself. */
+  readonly hubConnected?: boolean;
   readonly activityHint?: ActivityHint | null;
   /** Display titles keyed by Task id from the loaded Snapshot. */
   readonly taskLabels?: ReadonlyMap<string, string>;
@@ -79,6 +81,7 @@ export function InspectorSlot({
   onOpenWorkers,
   clientRef,
   activityHint = null,
+  hubConnected = true,
   taskLabels,
   workerOnline,
   onOpenWorker,
@@ -91,17 +94,13 @@ export function InspectorSlot({
   const readingScrollRef = useRef(0);
   useEffect(() => { readingScrollRef.current = 0; }, [selectedTaskId]);
 
-  useEffect(() => {
-    if (!inspector.expanded) return;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      inspector.collapse();
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [inspector.collapse, inspector.expanded]);
+  useEscapeLayer(inspector.expanded, () => {
+    if (document.activeElement instanceof Element &&
+        document.activeElement.closest('dialog[open], [aria-label="Task execution details"]')) {
+      return;
+    }
+    inspector.collapse();
+  });
 
   if (!inspector.open) {
     return null;
@@ -140,6 +139,7 @@ export function InspectorSlot({
             onRetry={onRetrySelected}
             onDismissError={onDismissError}
             clientRef={clientRef}
+            hubConnected={hubConnected}
             activityHint={activityHint}
             taskLabels={taskLabels}
             workerOnline={workerOnline}
@@ -209,6 +209,7 @@ export function InspectorSlot({
             onRetry={onRetrySelected}
             onDismissError={onDismissError}
             clientRef={clientRef}
+            hubConnected={hubConnected}
             activityHint={activityHint}
             taskLabels={taskLabels}
             workerOnline={workerOnline}

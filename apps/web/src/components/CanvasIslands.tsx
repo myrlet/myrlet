@@ -28,6 +28,7 @@ import type { TaskPerspective } from "../model/taskFilters";
 import { THEMES } from "../state/useAppearance";
 import type { Theme } from "../state/useAppearance";
 import type { ConnectionStatus } from "../state/useHub";
+import { useEscapeLayer } from "../state/useEscapeLayer";
 import { BrandMark } from "./BrandMark";
 import { StatusMenu } from "./StatusMenu";
 
@@ -211,6 +212,8 @@ export function RightIsland(props: RightIslandProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement | null>(null);
 
+  useEscapeLayer(menuOpen, () => setMenuOpen(false));
+
   useEffect(() => {
     if (!menuOpen) return;
     const onPointerDown = (event: MouseEvent): void => {
@@ -218,17 +221,9 @@ export function RightIsland(props: RightIslandProps) {
       if (target instanceof Node && settingsRef.current?.contains(target)) return;
       setMenuOpen(false);
     };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      setMenuOpen(false);
-    };
     document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [menuOpen]);
 

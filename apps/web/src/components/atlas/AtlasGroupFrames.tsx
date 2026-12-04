@@ -15,14 +15,6 @@ import type { TaskStatus } from "../../api/types";
 import type { SpatialGroup } from "../spatialLayout";
 
 /** One segment colour per state, keyed to the shared status tokens. */
-const SEGMENT_TOKEN: Readonly<Record<TaskStatus, string>> = {
-  held: "held",
-  queued: "queued",
-  dispatched: "dispatched",
-  finished: "finished",
-  cancelled: "cancelled",
-};
-
 const SEGMENT_ORDER: readonly TaskStatus[] = [
   "finished",
   "dispatched",
@@ -106,7 +98,7 @@ export function AtlasGroupFrames({ groups, onToggleCollapse }: AtlasGroupFramesP
                 <span
                   key={segment.status}
                   className="atlas-group-segment"
-                  data-tone={SEGMENT_TOKEN[segment.status]}
+                  data-tone={segment.status}
                   data-status={segment.status}
                   style={{ flexGrow: segment.count }}
                   title={`${segment.count} ${

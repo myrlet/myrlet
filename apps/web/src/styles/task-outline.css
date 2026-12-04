@@ -1,5 +1,5 @@
 /*
- * Dense desktop outline: one scroll container, a sticky column header, and a
+ * Dense desktop outline: one scroll container, an in-flow column header, and a
  * direct Task tree instead of repeated cards. Title leads; status, latest
  * Progress, Worker, workspace, and last-write age align on one row.
  */
@@ -50,9 +50,6 @@
 }
 
 .list-columns {
-  position: sticky;
-  top: 0;
-  z-index: 3;
   height: 26px;
   margin-bottom: 2px;
   border-bottom: 1px solid var(--border-subtle);

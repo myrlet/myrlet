@@ -1,0 +1,13 @@
+.task-hover-card {
+  position: fixed;
+  z-index: calc(var(--z-inspector) + 10);
+  width: min(440px, calc(100vw - 20px));
+  max-height: min(720px, calc(100dvh - 20px));
+  display: flex;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-popover);
+}
+.task-hover-card > .detail-pane { height: auto; max-height: inherit; border-radius: inherit; overflow: hidden; }
+.task-hover-card .detail-body { overscroll-behavior: contain; }

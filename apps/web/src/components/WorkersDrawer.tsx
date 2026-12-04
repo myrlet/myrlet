@@ -44,7 +44,6 @@ export interface WorkersDrawerProps extends WorkersSurfaceProps {
   readonly onCreateEnrollmentCode: (
     request: CreateEnrollmentCodeRequest,
   ) => Promise<void>;
-  readonly onRefresh?: () => Promise<void>;
   readonly onClose: () => void;
   /** Fallback for close focus: the App Bar pill, used when the real opener is gone. */
   readonly returnFocusRef: RefObject<HTMLElement | null>;

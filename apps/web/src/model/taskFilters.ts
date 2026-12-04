@@ -48,21 +48,26 @@ export interface TaskFilterSelection {
 
 export const EMPTY_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>();
 
-export function toggleStatus(
-  current: ReadonlySet<TaskStatus>,
-  status: TaskStatus,
-): ReadonlySet<TaskStatus> {
+/** Add or remove one value without mutating the caller's set. */
+export function toggleIn<T>(current: ReadonlySet<T>, value: T): ReadonlySet<T> {
   const next = new Set(current);
-  if (next.has(status)) {
-    next.delete(status);
+  if (next.has(value)) {
+    next.delete(value);
   } else {
-    next.add(status);
+    next.add(value);
   }
   return next;
 }
 
+export function toggleStatus(
+  current: ReadonlySet<TaskStatus>,
+  status: TaskStatus,
+): ReadonlySet<TaskStatus> {
+  return toggleIn(current, status);
+}
+
 /** Whether a perspective contains a status at all. */
-export function perspectiveIncludes(
+function perspectiveIncludes(
   perspective: TaskPerspective,
   status: TaskStatus,
 ): boolean {

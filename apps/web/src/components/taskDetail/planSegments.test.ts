@@ -1,74 +1,37 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from 'react';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, expect, it } from 'vitest';
+import type { ProgressStep } from '../../api/types';
+import { PlanSection } from './ExecutionPlan';
 
-import type { ProgressStep } from "../../api/types";
-import { planSegments, planSegmentWidths } from "./planSegments";
+afterEach(cleanup);
+const panel = (steps: ProgressStep[]) => createElement(PlanSection, { status: 'dispatched', steps });
+const weights = (meter: HTMLElement) => Array.from(meter.children, el => Number((el as HTMLElement).style.flexGrow));
+const step = (estimateMin: number, i: number): ProgressStep => ({index:i+1, title:`Step ${i+1}`, status:'pending', estimateMin});
 
-function step(overrides: Partial<ProgressStep> & Pick<ProgressStep, "index" | "status">): ProgressStep {
-  return { title: `Step ${overrides.index}`, estimateMin: 1, ...overrides };
-}
+it('allocates the entire rail to seven completed one-minute steps without timestamps', () => {
+  const steps = Array.from({length:7}, (_,i) => ({...step(1,i),status:'done' as const}));
+  render(createElement(PlanSection,{status:'finished',steps}));
+  const meter = screen.getByRole('progressbar');
+  expect(weights(meter)).toEqual(Array(7).fill(1));
+  expect(meter.getAttribute('aria-valuenow')).toBe('7');
+  expect(Array.from(meter.children, el => el.getAttribute('data-status'))).toEqual(Array(7).fill('done'));
+  expect(screen.queryByText(/估时不完整/)).toBeNull();
+});
 
-describe("reported plan segments", () => {
-  it("uses reported elapsed time and an equal unit fallback for missing time", () => {
-    const segments = planSegments([
-      step({ index: 1, status: "done", startedAtMs: 0, endedAtMs: 100 }),
-      step({ index: 2, status: "pending" }),
-      step({ index: 3, status: "pending" }),
-      step({ index: 4, status: "done", startedAtMs: 100, endedAtMs: 400 }),
-    ]);
+it('uses estimates from pending onward and changes width only when the estimate is revised', () => {
+  const steps = [2,6,2].map(step);
+  const view = render(panel(steps));
+  const meter = screen.getByRole('progressbar');
+  expect(weights(meter)).toEqual([2,6,2]);
+  view.rerender(panel(steps.map(s => ({...s,status:'done',startedAtMs:0,endedAtMs:480000}))));
+  expect(weights(meter)).toEqual([2,6,2]);
+  view.rerender(panel([{...steps[0],estimateMin:5}, ...steps.slice(1)]));
+  expect(weights(meter)).toEqual([5,6,2]);
+});
 
-    expect(segments.map((segment) => segment.timed)).toEqual([true, false, false, true]);
-    // Timed total is 400ms across four rows, so each untimed fallback is 100ms.
-    expect(segments.map((segment) => segment.weight)).toEqual([100, 100, 100, 300]);
-    expect(planSegmentWidths(segments).map((width) => Math.round(width * 10) / 10)).toEqual([
-      16.7, 16.7, 16.7, 50,
-    ]);
-  });
-
-  it("falls back to equal widths when no row has reported non-zero time", () => {
-    const segments = planSegments([
-      step({ index: 1, status: "done", startedAtMs: 0, endedAtMs: 0 }),
-      step({ index: 2, status: "running", startedAtMs: 10 }),
-      step({ index: 3, status: "pending" }),
-    ]);
-
-    expect(segments.map((segment) => segment.weight)).toEqual([1, 1, 1]);
-    expect(planSegmentWidths(segments).map((width) => Math.round(width * 10) / 10)).toEqual([
-      33.3, 33.3, 33.3,
-    ]);
-  });
-
-  it("rejects reversed and non-finite timestamps", () => {
-    const segments = planSegments([
-      step({ index: 1, status: "done", startedAtMs: 20, endedAtMs: 10 }),
-      step({ index: 2, status: "done", startedAtMs: Number.NaN, endedAtMs: 10 }),
-    ]);
-
-    expect(segments.map((segment) => segment.timed)).toEqual([false, false]);
-    expect(planSegmentWidths(segments).reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 10);
-  });
-
-  it("keeps segment widths in source order and totals exactly 100", () => {
-    const segments = planSegments([
-      step({ index: 1, status: "pending" }),
-      step({ index: 2, status: "done", startedAtMs: 0, endedAtMs: 1 }),
-      step({ index: 3, status: "done", startedAtMs: 1, endedAtMs: 3 }),
-    ]);
-    const widths = planSegmentWidths(segments);
-
-    expect(segments.map((segment) => segment.index)).toEqual([1, 2, 3]);
-    expect(widths).toHaveLength(3);
-    expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 10);
-  });
-
-  it("makes a long timed step visibly wider than a short timed step", () => {
-    const segments = planSegments([
-      step({ index: 1, status: "done", startedAtMs: 0, endedAtMs: 65_000 }),
-      step({ index: 2, status: "done", startedAtMs: 65_000, endedAtMs: 70_000 }),
-    ]);
-    const widths = planSegmentWidths(segments);
-
-    expect(widths[0]).toBeCloseTo(92.86, 2);
-    expect(widths[1]).toBeCloseTo(7.14, 2);
-    expect(widths[0]).toBeGreaterThan(widths[1] * 10);
-  });
+it('uses a labeled count-based rail when estimate data is incomplete', () => {
+  render(panel([step(0,0), step(6,1)]));
+  expect(weights(screen.getByRole('progressbar'))).toEqual([1,1]);
+  expect(screen.getByText('步骤估时不完整，按步骤数显示')).toBeTruthy();
 });

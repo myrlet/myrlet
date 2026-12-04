@@ -9,7 +9,7 @@
 import type { TaskRecord, TaskTreeResponse } from "../../api/types";
 
 /** Ancestry is display context; stop rather than walk an unbounded chain. */
-export const MAX_ANCESTRY_LENGTH = 12;
+const MAX_ANCESTRY_LENGTH = 12;
 
 /**
  * Root-to-current ancestry resolved against the bounded tree read.

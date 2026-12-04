@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { HubApiError } from "../api/client";
+import { HubApiError } from "../api/http";
 import type { HubClient } from "../api/client";
 import type {
   Capability,

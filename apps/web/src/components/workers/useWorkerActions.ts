@@ -15,7 +15,7 @@ import type {
   WorkerUpdateRequest,
   WorkerUpdateResponse,
 } from "../../api/types";
-import { describeError } from "./workerErrors";
+import { describeHubError } from "../../api/errors";
 
 export type PendingAction = "rotate" | "revoke" | null;
 
@@ -60,7 +60,7 @@ export function useWorkerActions({
         return true;
       } catch (actionError) {
         if (mountedRef.current) {
-          setError(describeError(actionError));
+          setError(describeHubError(actionError));
         }
         return false;
       } finally {
@@ -93,7 +93,7 @@ export function useWorkerActions({
       }
     } catch (rotateError) {
       if (mountedRef.current) {
-        setError(describeError(rotateError));
+        setError(describeHubError(rotateError));
       }
     } finally {
       if (mountedRef.current) {
@@ -113,7 +113,7 @@ export function useWorkerActions({
       }
     } catch (revokeError) {
       if (mountedRef.current) {
-        setError(describeError(revokeError));
+        setError(describeHubError(revokeError));
       }
     } finally {
       if (mountedRef.current) {

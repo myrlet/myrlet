@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import { Check, ChevronDown, SlidersHorizontal } from "lucide-react";
 
 import type { TaskStatus } from "../api/types";
+import { useEscapeLayer } from "../state/useEscapeLayer";
 import { TASK_STATUSES, TASK_STATUS_META, formatCount } from "../format";
 import { TaskStatusIcon } from "./StatusBadge";
 
@@ -33,6 +34,11 @@ export function StatusMenu({
   const menuId = useId();
   const [position, setPosition] = useState({ left: VIEWPORT_PAD, top: VIEWPORT_PAD });
 
+  useEscapeLayer(open, () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  });
+
   useEffect(() => {
     if (!open) {
       return;
@@ -47,21 +53,9 @@ export function StatusMenu({
       }
       setOpen(false);
     };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        // The open menu owns Escape: close only it, before the workspace
-        // shortcut handler can treat the same key as "clear the filter".
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
     document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [open]);
 

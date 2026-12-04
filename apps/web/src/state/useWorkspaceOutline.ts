@@ -10,8 +10,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { TaskFilterSelection, TaskSort } from "../model/taskFilters";
+import { toggleIn } from "../model/taskFilters";
 import { buildTaskTreeRows } from "../model/taskTree";
 import type { TaskFilter } from "../model/taskTree";
+import { taskParentId } from "../model/taskIndex";
 import type { TaskTreeSource } from "../model/taskIndex";
 
 export function useWorkspaceOutline(
@@ -27,7 +29,7 @@ export function useWorkspaceOutline(
   const parentIds = useMemo(() => {
     const parents = new Set<string>();
     for (const task of tasks) {
-      const parent = "task" in task ? task.task.parentTaskId : task.parentTaskId;
+      const parent = taskParentId(task);
       if (parent !== null) {
         parents.add(parent);
       }
@@ -50,7 +52,7 @@ export function useWorkspaceOutline(
     expandInitialized.current = true;
     const next = new Set<string>();
     for (const task of tasks) {
-      const parent = "task" in task ? task.task.parentTaskId : task.parentTaskId;
+      const parent = taskParentId(task);
       if (parent === null && parentIds.has(task.id)) {
         next.add(task.id);
       }
@@ -74,15 +76,7 @@ export function useWorkspaceOutline(
     parentIds.size > 0 && Array.from(parentIds).every((taskId) => expanded.has(taskId));
 
   const toggleExpand = useCallback((taskId: string) => {
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(taskId)) {
-        next.delete(taskId);
-      } else {
-        next.add(taskId);
-      }
-      return next;
-    });
+    setExpanded((current) => toggleIn(current, taskId));
   }, []);
 
   const toggleExpandAll = useCallback(() => {

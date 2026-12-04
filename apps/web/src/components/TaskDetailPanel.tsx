@@ -9,14 +9,12 @@ import { formatRelativeTime } from "../format";
 import { workerSlots } from "../model/workerInventory";
 import { isWorkerOnline, workerLabel } from "../model/workerPresence";
 import type { ActivityHint } from "../state/useTaskActivity";
-import { useActivityAutoRead, useTaskActivity } from "../state/useTaskActivity";
 import type { TaskReportView } from "./TaskReportPane";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import {
   LoadedDetailHeader,
   PendingDetailHeader,
 } from "./taskDetail/DetailHeader";
-import { ActivityTabView } from "./taskDetail/ActivityTabView";
 import { JsonViewer } from "./taskDetail/JsonViewer";
 import { UnifiedTaskPanel } from "./taskDetail/UnifiedTaskPanel";
 
@@ -108,6 +106,7 @@ export interface TaskDetailPanelProps {
   readonly returnTask?: { readonly id: string; readonly title: string } | null;
   readonly onReturnTask?: () => void;
   /** Latest `task.activity` hint from the Hub session, if any. */
+  readonly hubConnected?: boolean;
   readonly activityHint?: ActivityHint | null;
   /** Display titles keyed by Task id from the loaded Snapshot. */
   readonly taskLabels?: ReadonlyMap<string, string>;
@@ -144,6 +143,7 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     returnTask = null,
     onReturnTask,
     activityHint = null,
+    hubConnected = true,
     taskLabels,
     workerOnline,
     workers = [],
@@ -157,8 +157,6 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
   } = props;
 
   const [jsonMode, setJsonMode] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const detailsBackRef = useRef<HTMLButtonElement | null>(null);
   const detailsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mainScrollRef = useRef(0);
   const [workerQuickId, setWorkerQuickId] = useState<string | null>(null);
@@ -171,16 +169,9 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
   // worker drill-down.
   useEffect(() => {
     setJsonMode(false);
-    setDetailsOpen(false);
     setWorkerQuickId(null);
     mainScrollRef.current = 0;
   }, [selectionId]);
-
-  useEffect(() => {
-    if (!detailsOpen) return;
-    const frame = window.requestAnimationFrame(() => detailsBackRef.current?.focus());
-    return () => window.cancelAnimationFrame(frame);
-  }, [detailsOpen]);
 
   useLayoutEffect(() => {
     if (detailBodyRef.current !== null) {
@@ -197,15 +188,6 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     const timer = window.setTimeout(() => setShowPendingSkeleton(true), 200);
     return () => window.clearTimeout(timer);
   }, [loading, task]);
-
-  const activityVisible = task !== null && detailsOpen && !jsonMode;
-  const activity = useTaskActivity({ taskId: selectionId, clientRef });
-  useActivityAutoRead(activity, {
-    taskId: selectionId,
-    activityCount: task?.activityCount ?? 0,
-    active: activityVisible,
-    hint: activityHint,
-  });
 
   const openReport = (markdown: string, recordedAtMs: number | null): void => {
     onOpenReport({
@@ -321,45 +303,6 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
     );
   }
 
-  if (detailsOpen) {
-    return (
-      <aside className="detail-pane" aria-label="Task execution details">
-        {header}
-        <div className="detail-body task-details-view">
-          <button
-            ref={detailsBackRef}
-            type="button"
-            className="task-details-back"
-            onClick={() => {
-              setDetailsOpen(false);
-              window.requestAnimationFrame(() => {
-                detailsTriggerRef.current?.focus();
-                if (detailBodyRef.current !== null) {
-                  detailBodyRef.current.scrollTop = mainScrollRef.current;
-                }
-              });
-            }}
-          >
-            ← 返回任务
-          </button>
-          {error === null ? null : (
-            <DetailErrorNotice
-              message={error}
-              busy={loading}
-              onRetry={onRetry}
-              onDismiss={onDismissError}
-            />
-          )}
-          <ActivityTabView
-            task={task}
-            activity={activity}
-            onCopyText={onCopyText}
-          />
-        </div>
-      </aside>
-    );
-  }
-
   const quickWorker =
     workerQuickId === null
       ? null
@@ -402,12 +345,15 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
           />
         )}
         <UnifiedTaskPanel
+          hubConnected={hubConnected}
+          activityClient={clientRef.current}
+          clientRef={clientRef}
+          activityHint={activityHint}
           task={task}
           progressSummary={summary?.id === task.id ? summary.progressSummary : null}
           tree={tree}
-          onCopyText={onCopyText}
           onOpenReport={openReport}
-          onOpenDetails={() => setDetailsOpen(true)}
+          onCopyText={onCopyText}
           onOpenWorker={setWorkerQuickId}
           onExploreRelations={onExploreRelations}
           onSelectTask={onSelectTask}

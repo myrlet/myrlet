@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { WorkerDetail } from "../../api/types";
-import { describeError } from "./workerErrors";
+import { describeHubError } from "../../api/errors";
 
 export type WorkerDetailStatus = "idle" | "loading" | "ready" | "unavailable";
 
@@ -56,7 +56,7 @@ export function useWorkerDetail(
     } catch (loadError) {
       if (request === requestRef.current) {
         setStatus("unavailable");
-        setError(describeError(loadError));
+        setError(describeHubError(loadError));
       }
     }
   }, [fetchWorkerDetail, workerId]);

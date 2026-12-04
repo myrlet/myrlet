@@ -19,7 +19,7 @@
 
 import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
 import { compareTasks, indexTasks } from "../model/taskIndex";
-import { shortId } from "../model/shortId";
+import { taskDisplayTitle } from "../model/taskDisplay";
 import { NODE_HEIGHT, NODE_WIDTH, computeAtlasEdges } from "./workAtlasLayout";
 import type { AtlasEdge, AtlasNode, AtlasPosition } from "./workAtlasLayout";
 
@@ -231,7 +231,7 @@ export function buildSpatialLayout(
   for (const draft of groupDrafts) {
     groups.push({
       rootId: draft.rootId,
-      title: draft.root.title || shortId(draft.rootId),
+      title: taskDisplayTitle({ id: draft.rootId, title: draft.root.title }),
       root: draft.root,
       tasks: draft.tasks,
       x: 0,

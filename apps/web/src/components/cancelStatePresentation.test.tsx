@@ -14,10 +14,9 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
+import type { SnapshotTaskSummary } from "../api/types";
 import { AtlasTaskNode } from "./atlas/AtlasTaskNode";
 import { CompletedDock } from "./atlas/CompletedDock";
-import { OverviewView } from "./taskDetail/OverviewView";
 import { OutlineRow } from "./taskTree/OutlineRow";
 import { buildTaskTreeRows } from "../model/taskTree";
 
@@ -49,52 +48,6 @@ function summary(
     activityCount: 0,
     subtree: { total: 1, held: 0, queued: 0, dispatched: 0, finished: 0, cancelled: 1 },
     ...rest,
-  };
-}
-
-function record(overrides: Partial<TaskRecord> = {}): TaskRecord {
-  const task = summary({ id: "task-1", title: "Cancelled task" });
-  return {
-    id: task.id,
-    rootTaskId: task.rootTaskId,
-    depth: task.depth,
-    status: task.status,
-    ownerWorkerId: null,
-    createdAtMs: task.createdAtMs,
-    updatedAtMs: task.updatedAtMs,
-    finishedAtMs: task.finishedAtMs,
-    task: {
-      clientRef: null,
-      parentTaskId: null,
-      sourceTaskId: null,
-      dependencies: [],
-      workspaceId: "general",
-      tags: [],
-      title: task.title,
-      prompt: "Work.",
-      input: null,
-      expectedOutput: null,
-      externalReferences: [],
-      routing: {},
-      execution: {},
-      metadata: {},
-    },
-    claimedWorkerId: null,
-    slotId: null,
-    executorKind: null,
-    claimedAtMs: null,
-    cancelState: "uncertain",
-    cancelReason: "Worker disconnected mid-cancel.",
-    progress: null,
-    blockedBy: [],
-    resultMarkdown: null,
-    resultSha256: null,
-    resultRecordedAtMs: null,
-    harnessSummary: null,
-    activityCount: 0,
-    run: null,
-    subtree: task.subtree,
-    ...overrides,
   };
 }
 
@@ -151,35 +104,6 @@ describe("cancellation answer stays visible", () => {
     );
   });
 
-  it("names the cancellation answer in the Overview notice", () => {
-    const { container } = render(
-      <OverviewView
-        task={record()}
-        progressSummary={null}
-        tree={null}
-        onCopyText={() => undefined}
-        onOpenReport={() => undefined}
-      />,
-    );
-    expect(container.querySelector(".overview-cancel-reason")?.textContent).toContain(
-      "Cancel uncertain",
-    );
-  });
-
-  it("keeps the cancellation reason alongside the answer", () => {
-    const { container } = render(
-      <OverviewView
-        task={record()}
-        progressSummary={null}
-        tree={null}
-        onCopyText={() => undefined}
-        onOpenReport={() => undefined}
-      />,
-    );
-    expect(container.querySelector(".overview-cancel-reason")?.textContent).toContain(
-      "Worker disconnected mid-cancel.",
-    );
-  });
 });
 
 describe("terminal Task markers use the neutral icon set", () => {

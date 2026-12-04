@@ -223,32 +223,22 @@
   padding-left: 6px;
 }
 
-/* In a floating card the grab strip sits inside the rounded edge. */
-.inspector-slot:not(.inspector-slot-workbench) .resize-handle[data-floating="true"] {
-  top: 12px;
-  bottom: 12px;
-  border-radius: 4px;
-  background: linear-gradient(
-    to right,
-    transparent 1px,
-    var(--border-default) 1px,
-    var(--border-default) 2px,
-    transparent 2px
-  );
-  cursor: col-resize;
-}
-
-/* The Peek drawer floats, so the resize handle floats with it — but it is a
-   child pinned to the panel's own left edge, outside the content box. */
+/* Keep the resize target inside the inset; reveal the edge only on interaction. */
 .inspector-slot .resize-handle[data-floating="true"] {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  right: auto;
+  inset: 12px auto 12px 0;
   width: 5px;
   margin: 0;
   z-index: calc(var(--z-inspector) + 1);
+}
+
+.inspector-slot .resize-handle[data-floating="true"]::after {
+  background: transparent;
+}
+
+.inspector-slot .resize-handle[data-floating="true"]:is(:hover, :focus-visible, :active)::after {
+  background: var(--accent);
+  width: 2px;
 }
 
 /* Workbench: a centered dual-column modal over a blurred backdrop. */

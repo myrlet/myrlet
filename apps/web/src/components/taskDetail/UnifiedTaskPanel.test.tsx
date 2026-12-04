@@ -12,29 +12,41 @@ function renderPanel(task: TaskRecord) {
   const onOpenDetails = vi.fn();
   const panel = (record: TaskRecord) => (
     <UnifiedTaskPanel task={record} progressSummary={null} tree={null}
-      onCopyText={vi.fn()} onOpenReport={onOpenReport} onOpenDetails={onOpenDetails} />
+      onOpenReport={onOpenReport} onOpenDetails={onOpenDetails} />
   );
   const view = render(panel(task));
   return { ...view, onOpenReport, refresh: (record: TaskRecord) => view.rerender(panel(record)) };
 }
 
 describe("UnifiedTaskPanel", () => {
-  it("shows one report action in Deliverables and keeps the original Markdown out of the panel", () => {
+  it("keeps Deliverables immediately before Execution Plan across task states", () => {
+    const task = makeTaskRecord("stable-order");
+    const view = renderPanel(task);
+    const deliverables = screen.getByRole("region", { name: "交付物" });
+    for (const status of ["held", "queued", "dispatched", "finished", "cancelled"] as const) {
+      view.refresh({ ...task, status });
+      expect(deliverables.nextElementSibling).toBe(screen.getByRole("region", { name: "执行计划" }));
+    }
+  });
+
+  it("opens the complete report on demand without embedding a summary", () => {
     const task = makeTaskRecord("finished", {
       status: "finished", resultRecordedAtMs: 2100,
       resultMarkdown: "# Private report heading\n\nSee [PR #42](https://github.com/acme/repo/pull/42).",
       harnessSummary: "Assistant's last message",
     });
     const view = renderPanel(task);
-    const resources = screen.getByText("Deliverables");
-    const plan = screen.getByText("Execution Plan");
-    expect(resources.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "执行摘要" })).toBeNull();
     expect(screen.queryByText("Private report heading")).toBeNull();
-    expect(screen.queryByText("Assistant's last message")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "View Result" }));
+    const resources = screen.getByText("交付物");
+    const plan = screen.getByText("执行计划");
+    expect(resources.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "查看结果" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "查看结果" }));
     expect(view.onOpenReport).toHaveBeenCalledWith(task.resultMarkdown, 2100);
     view.refresh({ ...task, resultMarkdown: null });
-    expect(screen.queryByRole("button", { name: "View Result" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "查看结果" })).toBeNull();
+    expect(screen.queryByText("Assistant's last message")).toBeNull();
   });
 
   it("retains manual disclosure through refresh and uses lifecycle defaults on transition", () => {
@@ -59,12 +71,12 @@ describe("UnifiedTaskPanel", () => {
   it("shows waiting and empty states, and exposes a report with no links on its own", () => {
     const task = makeTaskRecord("waiting", { status: "queued" });
     const view = renderPanel(task);
-    expect(screen.getByText("等待 Worker 认领")).toBeTruthy();
-    expect(screen.getByText("暂无交付物或关联资源。")).toBeTruthy();
+    expect(screen.getAllByText("等待 Worker 认领").length).toBeGreaterThan(0);
+    expect(screen.getByText("暂无交付物。")).toBeTruthy();
     expect(screen.queryByRole("progressbar")).toBeNull();
     view.refresh({ ...task, resultMarkdown: "# Report without links" });
-    expect(screen.getAllByRole("button", { name: "View Result" })).toHaveLength(1);
-    expect(screen.queryByText("暂无交付物或关联资源。")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "查看结果" })).toHaveLength(1);
+    expect(screen.queryByText("暂无交付物。")).toBeNull();
     expect(screen.queryByText("Report without links")).toBeNull();
   });
 
@@ -76,7 +88,7 @@ describe("UnifiedTaskPanel", () => {
     });
     const view = renderPanel(task);
     expect(view.container.textContent).toContain("执行结果未确认");
-    expect(view.container.textContent).toContain("不是成功/失败判定");
+    expect(view.container.querySelector(".exec-summary-status")?.getAttribute("data-tone")).toBe("warn");
     expect(view.container.textContent).toContain("Worker did not report a process outcome.");
   });
 });

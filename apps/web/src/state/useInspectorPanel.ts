@@ -22,6 +22,8 @@ export const INSPECTOR_MIN_WIDTH = 360;
 export const INSPECTOR_MAX_WIDTH = 620;
 const DEFAULT_INSPECTOR_WIDTH = 460;
 
+const desktopPreview = () => window.matchMedia?.("(hover: hover) and (pointer: fine) and (min-width: 1025px)").matches ?? false;
+
 interface UseInspectorPanelOptions {
   /** The workspace body that goes inert behind the narrow sheet. */
   readonly backgroundRef: RefObject<HTMLElement | null>;
@@ -37,7 +39,10 @@ export function useInspectorPanel({ backgroundRef }: UseInspectorPanelOptions) {
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const stopResizeRef = useRef<(() => void) | null>(null);
 
-  const reveal = useCallback(() => setOpen(true), []);
+  const reveal = useCallback(() => {
+    setExpanded(desktopPreview());
+    setOpen(true);
+  }, []);
   const close = useCallback(() => {
     setExpanded(false);
     setOpen(false);
@@ -51,7 +56,10 @@ export function useInspectorPanel({ backgroundRef }: UseInspectorPanelOptions) {
     });
   }, []);
   const expand = useCallback(() => setExpanded(true), []);
-  const collapse = useCallback(() => setExpanded(false), []);
+  const collapse = useCallback(() => {
+    setExpanded(false);
+    if (desktopPreview()) setOpen(false);
+  }, []);
   const toggleExpanded = useCallback(() => setExpanded((current) => !current), []);
 
   useEffect(() => {
@@ -70,7 +78,7 @@ export function useInspectorPanel({ backgroundRef }: UseInspectorPanelOptions) {
     if (!background) {
       return;
     }
-    if (narrow && open && !expanded) {
+    if (open && (expanded || narrow)) {
       // Record the real opener (row, Board card, toolbar button) once, before
       // the background goes inert and focus moves into the sheet.
       if (returnFocusRef.current === null) {
