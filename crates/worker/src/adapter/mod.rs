@@ -124,14 +124,19 @@ pub fn build_startup_prompt(req: &SubmitRequest) -> Result<String, StartupPrompt
 Task directory: {dir}\n\
 Progress file: {progress}\n\
 \n\
-You may report Progress. Write UTF-8 JSON to {progress}. After each complete\n\
-write, including an estimate-only update or an empty plan, close the file and run:\n  \
+You may report Progress. Write UTF-8 JSON to {progress}. The complete file is\n\
+authoritative Progress state. After each complete write, including an estimate-only\n\
+update or an empty plan, close the file and optionally notify the Worker:\n  \
 myrlet progress sync {task}\n\
+This notification is best-effort. If the Worker is offline, its control socket is\n\
+unavailable, or the command fails, continue your work normally. Do not stop, retry\n\
+indefinitely, or treat Progress as failed; reconnect flushing and periodic polling\n\
+recover the latest complete snapshot.\n\
 \n\
 Write one object with a required progress array. Each write replaces the whole\n\
 report. Include the other steps when one changes. Use {{\"progress\":[]}} to report\n\
 an explicitly empty plan. Example:\n\
-{{\"progress\":[{{\"index\":1,\"title\":\"Build\",\"status\":\"done\",\"estimateMin\":10,\"startedAtMs\":1000}},{{\"index\":2,\"title\":\"Test\",\"status\":\"running\",\"estimateMin\":5}},{{\"index\":3,\"title\":\"Review\",\"status\":\"pending\",\"estimateMin\":2}}]}}\n\
+{{\"progress\":[{{\"index\":1,\"title\":\"Build\",\"status\":\"done\",\"estimateMin\":10,\"startedAtMs\":1000,\"endedAtMs\":4000}},{{\"index\":2,\"title\":\"Test\",\"status\":\"running\",\"estimateMin\":5}},{{\"index\":3,\"title\":\"Review\",\"status\":\"skipped\",\"estimateMin\":2}}]}}\n\
 \n\
 Each step requires index (unique positive integer, stable across reports), title\n\
 (nonblank string), status: pending (planned), running (in progress), blocked\n\
