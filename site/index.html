@@ -5,7 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Myrlet — Self-hosted task broker for coding agents</title>
   <meta name="description" content="A self-hosted Rust task broker that lets Claude Code, Codex, and Pi delegate work across your machines.">
-  <link rel="icon" type="image/svg+xml" href="assets/myrlet-mark.svg">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0d11" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="assets/favicon-light.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="assets/favicon-dark.svg" media="(prefers-color-scheme: dark)">
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const key = 'myrlet.theme';
+      let preference = 'system';
+      try {
+        const stored = window.localStorage.getItem(key);
+        if (stored === 'system' || stored === 'light' || stored === 'dark') preference = stored;
+      } catch {}
+      const dark = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      root.dataset.theme = preference === 'system' ? (dark ? 'dark' : 'light') : preference;
+      root.dataset.themePreference = preference;
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -15,7 +33,7 @@
   <header class="topbar" id="top">
     <div class="container topbar-inner">
       <a class="brand" href="#top" aria-label="Myrlet home">
-        <img src="assets/myrlet-mark.svg" alt="" width="24" height="24" class="brand-mark">
+        <span class="brand-mark brand-mark-24" aria-hidden="true"></span>
         <span class="brand-name">Myrlet</span>
         <span class="brand-version">0.1.0</span>
       </a>
@@ -26,7 +44,21 @@
         <a href="#agent-handoff">Deploy</a>
       </nav>
       <div class="topbar-actions">
-        <a class="btn btn-ghost btn-sm" href="./docs/index.html">Docs</a>
+        <div class="theme-segment" role="group" aria-label="Color theme">
+          <button type="button" class="theme-segment-btn" data-theme-choice="system" aria-label="Follow the system color theme" title="System" aria-pressed="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            <span class="theme-segment-label">System</span>
+          </button>
+          <button type="button" class="theme-segment-btn" data-theme-choice="light" aria-label="Use the light color theme" title="Light" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            <span class="theme-segment-label">Light</span>
+          </button>
+          <button type="button" class="theme-segment-btn" data-theme-choice="dark" aria-label="Use the dark color theme" title="Dark" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <span class="theme-segment-label">Dark</span>
+          </button>
+        </div>
+        <a class="btn btn-ghost btn-sm topbar-docs-link" href="./docs/index.html">Docs</a>
         <a class="btn btn-primary btn-sm" href="https://github.com/myrlet/myrlet">GitHub</a>
       </div>
     </div>
@@ -57,13 +89,13 @@
         <div class="broker-window" aria-label="Interactive Myrlet Hub task inspector preview">
           <div class="window-chrome">
             <div class="chrome-left">
-              <img src="assets/myrlet-mark.svg" alt="" width="16" height="16">
+              <span class="brand-mark brand-mark-16" aria-hidden="true"></span>
               <span class="chrome-title">myrlet-hub</span>
               <span class="chrome-sep">/</span>
               <span class="chrome-sub">auth-rotation</span>
             </div>
             <div class="chrome-right">
-              <span class="worker-chip">Example data · <span class="status-dot online"></span>3 workers online</span>
+              <span class="worker-chip">Example data<span class="worker-count"> · <span class="status-dot online"></span>3 workers online</span></span>
             </div>
           </div>
 
@@ -296,7 +328,7 @@
   <footer class="footer">
     <div class="container footer-inner">
       <div class="footer-brand">
-        <img src="assets/myrlet-mark.svg" alt="" width="22" height="22">
+        <span class="brand-mark brand-mark-22" aria-hidden="true"></span>
         <span>Myrlet</span>
         <span class="footer-meta">Pre-release 0.1.0 · MIT or Apache-2.0</span>
       </div>
@@ -311,6 +343,49 @@
     </div>
   </footer>
 
+  <script>
+    (() => {
+      const storageKey = 'myrlet.theme';
+      const root = document.documentElement;
+      const media = window.matchMedia('(prefers-color-scheme: dark)');
+      const buttons = Array.from(document.querySelectorAll('[data-theme-choice]'));
+      const valid = ['system', 'light', 'dark'];
+      let preference = valid.includes(root.dataset.themePreference) ? root.dataset.themePreference : 'system';
+
+      function apply() {
+        const dark = preference === 'system' ? media.matches : preference === 'dark';
+        root.dataset.theme = dark ? 'dark' : 'light';
+        root.dataset.themePreference = preference;
+        buttons.forEach((button) => {
+          button.setAttribute('aria-pressed', String(button.dataset.themeChoice === preference));
+        });
+      }
+
+      function select(next) {
+        if (!valid.includes(next)) return;
+        preference = next;
+        try { window.localStorage.setItem(storageKey, next); } catch {}
+        apply();
+      }
+
+      buttons.forEach((button) => {
+        button.addEventListener('click', () => select(button.dataset.themeChoice));
+      });
+
+      const onSystemChange = () => { if (preference === 'system') apply(); };
+      if (typeof media.addEventListener === 'function') media.addEventListener('change', onSystemChange);
+      else if (typeof media.addListener === 'function') media.addListener(onSystemChange);
+
+      window.addEventListener('storage', (event) => {
+        if (event.key !== storageKey) return;
+        try { preference = window.localStorage.getItem(storageKey) || 'system'; } catch { preference = 'system'; }
+        if (!valid.includes(preference)) preference = 'system';
+        apply();
+      });
+
+      apply();
+    })();
+  </script>
   <script src="main.js" defer></script>
 </body>
 </html>

@@ -414,3 +414,14 @@
     padding: 16px 0;
   }
 }
+
+@media (max-width: 600px) {
+  .docs-topbar-inner {
+    padding: 0 16px;
+    gap: 12px;
+  }
+
+  .docs-layout {
+    padding: 0 16px;
+  }
+}
