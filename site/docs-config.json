@@ -1,0 +1,47 @@
+{
+  "githubRepo": "https://github.com/myrlet/myrlet/blob/main",
+  "sections": [
+    {
+      "title": "Guides",
+      "dir": "docs/guides",
+      "recursive": false,
+      "indexFile": "getting-started.md",
+      "order": [
+        "getting-started.md",
+        "deployment.md",
+        "agent-integration.md"
+      ]
+    },
+    {
+      "title": "Agent & CLI",
+      "dir": "skills/myrlet",
+      "recursive": true,
+      "order": [
+        "SKILL.md",
+        "references/cli.md"
+      ],
+      "slugOverrides": {
+        "SKILL.md": "agent-skill",
+        "references/cli.md": "cli-reference"
+      },
+      "titleOverrides": {
+        "SKILL.md": "Agent Skill",
+        "references/cli.md": "CLI Reference"
+      }
+    }
+  ],
+  "externalLinks": [
+    {
+      "title": "Architecture Contract",
+      "href": "https://github.com/myrlet/myrlet/blob/main/docs/architecture/README.md"
+    },
+    {
+      "title": "Authorization Model",
+      "href": "https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md"
+    },
+    {
+      "title": "Security Boundaries",
+      "href": "https://github.com/myrlet/myrlet/blob/main/docs/architecture/security.md"
+    }
+  ]
+}

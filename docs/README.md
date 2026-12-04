@@ -2,6 +2,22 @@
 
 Index of maintained documentation in Myrlet. Each durable fact has one authoritative home.
 
+## Publishing Boundary (Docs Site)
+
+Directory placement is the publishing contract for the public docs site (`/docs/`, built by `site/build-docs.mjs` and deployed via `.github/workflows/pages.yml`). There is no per-file exclusion list.
+
+| Directory | Audience & Publishing Rule |
+| --- | --- |
+| `docs/guides/` | **Public user & operator guides.** Every `.md` file here is published 1:1 to `/docs/` and `/llms.txt`. Internal CI, E2E, and maintainer runbooks do not belong here (place them under `docs/contributing/`). |
+| `skills/myrlet/` | **Public Agent Skill & CLI reference.** Published to `/docs/` under Agent & CLI. |
+| `docs/architecture/` | **Normative V1 engineering contract.** GitHub-only; not published to `/docs/`. |
+| `docs/design/` | **Internal UI & workflow design specs.** GitHub-only; not published to `/docs/`. |
+| `docs/contributing/` | **Internal contributor, CI, and testing runbooks.** GitHub-only; not published to `/docs/`. |
+
+Authoring rules for published directories (`docs/guides/`, `skills/myrlet/`):
+- Start each file with one `# H1` heading (used as the page and sidebar title) and a concise first paragraph (used for meta descriptions and `/llms.txt`).
+- Use standard relative Markdown links: links between published files become local `/docs/` links; links to repository-only docs (`../architecture/...`) automatically resolve to GitHub.
+
 ## Product and Architecture
 
 - [Product brief](../PRODUCT.md) — product purpose, users, and V1 scope.
