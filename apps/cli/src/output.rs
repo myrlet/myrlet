@@ -78,19 +78,15 @@ pub(crate) fn sanitize_terminal(text: &str) -> String {
         .collect()
 }
 
-/// `resolved/total` and the reported estimate for one Progress summary.
+/// `resolved/total` and the optional percentage for one Progress summary.
 ///
-/// The estimate is the Harness's own value and is never predicted or counted
-/// down; `none` marks an unknown estimate and an empty plan has no percentage.
+/// An empty plan has no percentage, and Progress carries no whole-Task estimate.
 pub(super) fn progress_summary(summary: &ProgressSummary) -> String {
     let percentage = summary
         .percentage
         .map_or_else(String::new, |value| format!(" {value}%"));
-    let estimate = summary
-        .estimated_remaining_ms
-        .map_or_else(|| "eta none".to_string(), |ms| format!("eta {ms}ms"));
     format!(
-        "steps {}/{}{percentage} {estimate}",
+        "steps {}/{}{percentage}",
         summary.resolved_steps, summary.total_steps
     )
 }

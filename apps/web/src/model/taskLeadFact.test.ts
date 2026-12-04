@@ -90,8 +90,8 @@ describe("buildTaskLeadFact", () => {
       status: "dispatched",
       updatedAtMs: 1_700_000_100_000,
       progress: [
-        { index: 1, title: "Read the repository", status: "done" },
-        { index: 2, title: "Apply the fix", status: "running", detail: "Editing the handler." },
+        { index: 1, title: "Read the repository", status: "done", estimateMin: 1 },
+        { index: 2, title: "Apply the fix", status: "running", estimateMin: 1, detail: "Editing the handler." },
       ],
     });
 
@@ -99,7 +99,6 @@ describe("buildTaskLeadFact", () => {
       resolvedSteps: 1,
       totalSteps: 2,
       percentage: 50,
-      estimatedRemainingMs: null,
     });
 
     expect(fact.source).toBe("harness");

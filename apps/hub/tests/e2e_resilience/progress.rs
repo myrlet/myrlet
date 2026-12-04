@@ -22,7 +22,8 @@ use crate::harness::{
 };
 
 /// One done step, one still running step, and one deliberately skipped step.
-const MIXED_STEPS: &str = r#"[{"index":1,"title":"Build","status":"done","detail":"compiled","startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","startedAtMs":4000},{"index":3,"title":"Review","status":"skipped"}]"#;
+const MIXED_STEPS: &str = r#"[{"index":1,"title":"Build","status":"done","detail":"compiled","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":5,"startedAtMs":4000},{"index":3,"title":"Review","status":"skipped","estimateMin":2}]"#;
+const REVISED_STEPS: &str = r#"[{"index":1,"title":"Build","status":"done","detail":"compiled","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":8,"startedAtMs":4000},{"index":3,"title":"Review","status":"skipped","estimateMin":2}]"#;
 
 /// The controlled simulated Harness: reads the real startup prompt, publishes one complete
 /// report per stage, runs the documented `myrlet progress sync`, then waits for the test.
@@ -59,15 +60,15 @@ sync sync-absent.json
 touch "$dir/absent-done"
 wait_for absent-continue
 
-# Stage B: one complete report with mixed statuses and an estimate.
-printf '%s\n' '{"progress":MIXED_STEPS,"estimatedRemainingMs":15000}' >"$progress"
+# Stage B: one complete report with mixed statuses and per-step estimates.
+printf '%s\n' '{"progress":MIXED_STEPS}' >"$progress"
 sleep 0.1
 sync sync-mixed.json
 touch "$dir/mixed-done"
 wait_for mixed-continue
 
-# Stage C: the same steps with a revised estimate of zero, which is a valid value.
-printf '%s\n' '{"progress":MIXED_STEPS,"estimatedRemainingMs":0}' >"$progress"
+# Stage C: the same steps with a revised per-step estimate.
+printf '%s\n' '{"progress":REVISED_STEPS}' >"$progress"
 sleep 0.1
 sync sync-zero.json
 touch "$dir/zero-done"
@@ -126,17 +127,11 @@ fn assert_receipt(reply: &Value, task: &str, hub_confirmed: bool) {
     );
 }
 
-fn expected_summary(
-    resolved: u32,
-    total: u32,
-    percentage: Option<u32>,
-    estimate: Option<u64>,
-) -> Value {
+fn expected_summary(resolved: u32, total: u32, percentage: Option<u32>) -> Value {
     json!({
         "resolvedSteps": resolved,
         "totalSteps": total,
         "percentage": percentage,
-        "estimatedRemainingMs": estimate,
     })
 }
 
@@ -176,7 +171,8 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
         "progress_harness.sh",
         &HARNESS
             .replace("SIGNAL_DIR", &signals.display().to_string())
-            .replace("MIXED_STEPS", MIXED_STEPS),
+            .replace("MIXED_STEPS", MIXED_STEPS)
+            .replace("REVISED_STEPS", REVISED_STEPS),
     );
     let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
     let client = cli(&cli_bin, &home, &hub_url);
@@ -231,16 +227,29 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     // projections expose the same ordered steps and derived summary.
     pass_stage(&signals, "mixed-done", "mixed-continue");
     assert_receipt(&sync_reply(&signals, "sync-mixed.json"), &task, true);
-    let steps = detail_steps(&client, &task);
+    let steps = detail_steps(&client, &task).expect("reported steps");
+    let step_array = steps.as_array().expect("step array");
+    assert_eq!(step_array.len(), 3);
+    assert_eq!(step_array[0]["index"], 1);
+    assert_eq!(step_array[0]["title"], "Build");
+    assert_eq!(step_array[0]["status"], "done");
+    assert_eq!(step_array[0]["estimateMin"], 10);
+    assert_eq!(step_array[1]["status"], "running");
+    assert_eq!(step_array[1]["estimateMin"], 5);
+    assert_eq!(step_array[2]["status"], "skipped");
+    assert_eq!(step_array[2]["estimateMin"], 2);
+    // The Harness owns the actual timestamp; the Worker must preserve it exactly. A skipped
+    // step never ran, so it has no actual completion.
     assert_eq!(
-        steps,
-        Some(json!([
-            {"index": 1, "title": "Build", "status": "done", "detail": "compiled",
-             "startedAtMs": 1000, "endedAtMs": 4000},
-            {"index": 2, "title": "Test", "status": "running", "startedAtMs": 4000},
-            {"index": 3, "title": "Review", "status": "skipped"},
-        ])),
-        "the full detail carries every step in index order with its own status"
+        step_array[0]["endedAtMs"], 4_000,
+        "the Harness actual end is preserved"
+    );
+    assert_eq!(step_array[2]["status"], "skipped");
+    assert!(step_array[2].get("endedAtMs").is_none());
+    assert!(step_array[2].get("endedAtMs").is_none());
+    assert!(
+        steps.to_string().find("estimatedRemainingMs").is_none(),
+        "the removed whole-Task estimate is absent: {steps}"
     );
     let listed = summary_of(&client, &task).expect("the Task summary");
     assert!(
@@ -249,12 +258,12 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     );
     assert_eq!(
         listed["progressSummary"],
-        expected_summary(2, 3, Some(66), Some(15_000)),
-        "done and skipped both resolve; the estimate is passed through: {listed}"
+        expected_summary(2, 3, Some(66)),
+        "done and skipped both resolve: {listed}"
     );
     assert_eq!(
         snapshot_progress(&hub_url, &task).await,
-        Some(expected_summary(2, 3, Some(66), Some(15_000))),
+        Some(expected_summary(2, 3, Some(66))),
         "the Global Snapshot derives the same summary"
     );
     // Progress is an observation: a live Harness has not finished anything yet.
@@ -265,28 +274,32 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
         "Progress never infers a Finish while the Harness is alive"
     );
 
-    // Stage C: only the estimate changes; zero is a valid value and must not be dropped.
+    // Stage C: only the Test step's estimate changes. The Harness supplies the full snapshot,
+    // so the already-done Build step retains its actual end and the revised estimate is exposed.
     pass_stage(&signals, "zero-done", "zero-continue");
     assert_receipt(&sync_reply(&signals, "sync-zero.json"), &task, true);
+    let revised = detail_steps(&client, &task).expect("revised steps");
+    let revised_array = revised.as_array().expect("step array");
     assert_eq!(
-        detail_steps(&client, &task),
-        steps,
-        "an estimate-only revision keeps the same steps"
+        revised_array[0], step_array[0],
+        "an estimate-only revision keeps the observed actual end"
     );
+    assert_eq!(revised_array[1]["estimateMin"], 8);
+    assert_eq!(revised_array[2], step_array[2]);
     assert_eq!(
         summary_of(&client, &task).expect("the Task summary")["progressSummary"],
-        expected_summary(2, 3, Some(66), Some(0)),
-        "zero remains a reported estimate"
+        expected_summary(2, 3, Some(66)),
+        "a step estimate revision does not add a whole-Task estimate"
     );
     assert_eq!(
         snapshot_progress(&hub_url, &task).await,
-        Some(expected_summary(2, 3, Some(66), Some(0))),
-        "the Snapshot exposes the revised estimate"
+        Some(expected_summary(2, 3, Some(66))),
+        "the Snapshot exposes the same counts"
     );
     assert_eq!(show_status(&show(&client, &task)), "dispatched");
 
     // Stage D: an explicitly empty plan is valid after a non-empty report. The full detail
-    // becomes `[]` and the summary counts zero steps, with no percentage and no estimate.
+    // becomes `[]` and the summary counts zero steps, with no percentage.
     pass_stage(&signals, "empty-done", "empty-continue");
     assert_receipt(&sync_reply(&signals, "sync-empty.json"), &task, true);
     assert_eq!(
@@ -296,12 +309,12 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     );
     assert_eq!(
         summary_of(&client, &task).expect("the Task summary")["progressSummary"],
-        expected_summary(0, 0, None, None),
+        expected_summary(0, 0, None),
         "an empty plan has zero counts and no percentage"
     );
     assert_eq!(
         snapshot_progress(&hub_url, &task).await,
-        Some(expected_summary(0, 0, None, None)),
+        Some(expected_summary(0, 0, None)),
         "the Snapshot derives the empty plan"
     );
 

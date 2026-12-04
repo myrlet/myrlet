@@ -93,6 +93,10 @@ impl RuntimeCore {
         };
         // Missing or invalid input defers: any outstanding intent and the last accepted Hub
         // value are preserved, and no Hub write happens.
+        let next_stamp = next_stamp(
+            record.last_progress_observed_ms,
+            record.progress_pending.as_ref().map(|p| p.observed_at_ms),
+        );
         let snapshot = match read_local_progress(&record.progress_path()) {
             LocalProgress::Report(snapshot) => snapshot,
             LocalProgress::Absent => return ProgressOutcome::Missing,
@@ -112,10 +116,7 @@ impl RuntimeCore {
             PendingIntent::New => {
                 // A stamp that cannot strictly advance would be treated as an idempotent
                 // duplicate by the Hub, silently dropping new content; refuse instead.
-                let Some(stamp) = next_stamp(
-                    record.last_progress_observed_ms,
-                    record.progress_pending.as_ref().map(|p| p.observed_at_ms),
-                ) else {
+                let Some(stamp) = next_stamp else {
                     return ProgressOutcome::StampExhausted;
                 };
                 // Persist the intent before sending. A failed write leaves the record (and its

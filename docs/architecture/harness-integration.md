@@ -32,30 +32,36 @@ Activity `seq 0` records the exact assembled startup prompt passed to the Harnes
 The following is the required content of the Progress portion of the prompt:
 
 ```text
-You may report Progress. Write UTF-8 JSON to <progress-path>. After each complete
-write, including an estimate-only update or an empty plan, close the file and run:
+You may report Progress. Write UTF-8 JSON to <progress-path>. The complete file is
+authoritative Progress state. After each complete write, including an estimate-only
+update or an empty plan, close the file and optionally notify the Worker:
   myrlet progress sync <task-id>
+This notification is best-effort. If the Worker is offline, its control socket is
+unavailable, or the command fails, continue your work normally. Do not stop, retry
+indefinitely, or treat Progress as failed; reconnect flushing and periodic polling
+recover the latest complete snapshot.
 
-Write one object with a required progress array and optional estimatedRemainingMs.
-Each write replaces the whole report. Include the other steps when one changes.
-Use {"progress":[]} to report an explicitly empty plan. Example:
-{"progress":[{"index":1,"title":"Build","status":"done","startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running"}],"estimatedRemainingMs":8000}
+Write one object with a required progress array. Each write replaces the whole
+report. Include the other steps when one changes. Use {"progress":[]} to report
+an explicitly empty plan. Example:
+{"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":5},{"index":3,"title":"Review","status":"skipped","estimateMin":2}]}
 
 Each step requires index (unique positive integer, stable across reports), title
-(nonblank string), and status: pending (planned), running (in progress), blocked
-(waiting), done (completed), or skipped (will not be performed). Multiple steps
-may be running. Optional detail is a string. Optional startedAtMs, estimatedEndAtMs,
-and endedAtMs are nonnegative integer Unix milliseconds: actual start, estimated
-end, and actual end of that step. Preserve the actual start; actual end must be
-at or after start when both are known. Omit unknown step times.
-
-Supply your own estimate of remaining time for the whole Task, in nonnegative
-integer milliseconds. Revise estimatedRemainingMs when your estimate changes;
-omit it or use null when unknown. Zero is valid. A local sync receipt alone
-does not confirm Hub storage. Send Progress only through the local Worker.
-Create Progress and Result files with private mode 0600. For atomic replacement,
-create the temporary file with mode 0600 before writing and renaming it.
-Do not change the umask of unrelated workspace operations.
+(nonblank string), status: pending (planned), running (in progress), blocked
+(waiting), done (completed), or skipped (will not be performed), and estimateMin.
+estimateMin is a positive integer number of minutes (minimum 1) estimating the
+step's duration, not a deadline or a timestamp. Every step, including pending and
+done, must provide it; revise it when that step's estimate changes. Multiple steps
+may be running. Optional detail is a string. startedAtMs and endedAtMs are actual
+observations in nonnegative Unix milliseconds: write startedAtMs when the step
+actually starts and endedAtMs when it actually finishes. They are never estimated,
+never derived from estimateMin or a target clock time, and must be nonnegative; when
+both exist the end must be at or after the start. Omit unknown times and never invent
+a completion timestamp.
+A local sync receipt alone does not confirm Hub storage. Send Progress only through
+the local Worker. Create Progress and Result files with private mode 0600. For
+atomic replacement, create the temporary file with mode 0600 before writing and
+renaming it. Do not change the umask of unrelated workspace operations.
 ```
 
 The prompt also gives the [fixed raw file and normalized report limits](configuration.md#fixed-constants). Extra Task context is available through the CLI. The local `context` commands read only the claim snapshot; they never contact the Hub.
@@ -82,28 +88,28 @@ The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `tas
 
 ### Progress steps
 
-The Harness writes one complete report to `progress.json` whenever a step or its estimate of remaining Task time changes. It retains the other steps in each write. The `progress` array holds the execution plan. Its sibling `estimatedRemainingMs` holds the Harness’s estimate for the entire Task, in milliseconds as of this report. The Harness can omit the estimate or send `null` when it is unknown. For example:
+The Harness writes one complete report to `progress.json` whenever a step or that step's estimate changes. It retains the other steps in each write. The `progress` array holds the execution plan; there is no whole-Task estimate or countdown. For example:
 
 ```json
 {
   "progress": [
-    {"index": 1, "title": "Build Worker", "status": "done", "startedAtMs": 1000, "endedAtMs": 4000},
-    {"index": 2, "title": "Run tests", "status": "running", "detail": "Checking reconnect", "startedAtMs": 4000, "estimatedEndAtMs": 12000},
-    {"index": 3, "title": "Review results", "status": "pending"}
-  ],
-  "estimatedRemainingMs": 15000
+    {"index": 1, "title": "Build Worker", "status": "done", "estimateMin": 10, "startedAtMs": 1000},
+    {"index": 2, "title": "Run tests", "status": "running", "detail": "Checking reconnect", "estimateMin": 5, "startedAtMs": 4000},
+    {"index": 3, "title": "Review results", "status": "pending", "estimateMin": 2}
+  ]
 }
 ```
 
 The Worker owns full Progress validation before sync:
 
-- Parse bounded JSON with a required `progress` array. Each step requires a unique positive integer `index`, a nonblank string `title`, and a `status` of `pending`, `running`, `blocked`, `done`, or `skipped`. Optional `detail` is a string. Apply the [file and normalized report limits](configuration.md#fixed-constants).
-- Step times, when supplied, are nonnegative integer Unix milliseconds. If both actual times exist, `endedAtMs` must be at least `startedAtMs`. The optional report-level duration is a nonnegative integer or `null`. Zero is a valid estimate.
+- Parse bounded JSON with a required `progress` array. Each step requires a unique positive integer `index`, a nonblank string `title`, a `status` of `pending`, `running`, `blocked`, `done`, or `skipped`, and `estimateMin`. Optional `detail` is a string. Apply the [file and normalized report limits](configuration.md#fixed-constants).
+- `estimateMin` is a positive integer number of minutes, minimum 1. It estimates that step's duration; it is not a deadline, a Unix timestamp, or a whole-Task countdown. Zero, `null`, and omission are invalid. Every step, including `pending` and `done`, must carry one. A later complete report may revise a step's estimate.
+- `startedAtMs` and `endedAtMs` are optional actual observations in nonnegative Unix milliseconds. The Harness supplies them when a step actually starts and finishes; the Worker validates and preserves them without synthesizing or rewriting either value. They are never derived from `estimateMin`, a target time, or the Task's finish time. When both exist, the end must be at least the start; a missing end stays absent.
 - Reject a partial, missing, malformed, or oversized report without replacing the latest accepted snapshot. A complete report with `"progress": []` is valid, even after a non-empty report. A missing file or `null` array cannot clear progress.
 
-The Harness keeps an index stable across writes and owns each step’s lifecycle. It records actual times when observed, preserves the original start across updates, and may revise a step’s estimated end. Unknown step times are omitted. Several steps may run concurrently. Readers order steps by index. Validation checks each snapshot independently, with no sequential transition rules or inferred step times.
+The Harness is the sole writer of `progress.json`. It keeps an index stable across writes and owns each step's status, estimate, and actual timestamps. It preserves the original actual start across updates, records the actual end when the step finishes, and may revise a step's estimate. Several steps may run concurrently. Readers order steps by index. Validation checks each snapshot independently, with no sequential transition rules or inferred step times. The Worker only reads, validates and forwards the complete snapshot.
 
-For change detection the Worker compares all known step fields in index order and the Task estimate, treating an omitted estimate as `null`. Formatting, JSON member order, unknown fields and input array order have no effect. A report changing only the estimate is forwarded, including a change from a value to unknown. The explicit [local sync request](worker-protocol.md#progress-sync) triggers reconciliation; periodic polling provides a fallback. A missed notification can be recovered from the latest valid file.
+For change detection the Worker compares all known step fields in index order, including `estimateMin` and the Harness-supplied actual timestamps. Formatting, JSON member order, unknown fields and input array order have no effect. A report changing only a step's estimate is forwarded. The explicit [local sync request](worker-protocol.md#progress-sync) triggers reconciliation; periodic polling provides a fallback. A missed notification can be recovered from the latest valid file.
 
 ## Activity Capture
 

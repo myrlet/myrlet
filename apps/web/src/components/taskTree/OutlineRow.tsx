@@ -23,7 +23,6 @@ import {
   formatCount,
   formatProgressCounts,
   formatRelativeTime,
-  formatStaleEstimate,
 } from "../../format";
 import { shortId } from "../../model/shortId";
 import { descendantUnfinishedCount } from "../../model/subtree";
@@ -96,12 +95,6 @@ export function OutlineRow(props: OutlineRowProps) {
   const executorKindLabel =
     row.task.executorKind !== null ? EXECUTOR_KIND_LABELS[row.task.executorKind] : null;
   const terminal = TASK_STATUS_META[row.status].terminal;
-  /* A terminal Task keeps only the counts its Harness last reported; its
-     estimate is not a live fact and must not be rendered as one. */
-  const estimate =
-    progress === null || terminal
-      ? null
-      : formatStaleEstimate(progress.estimatedRemainingMs, row.task.updatedAtMs, online);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.target !== event.currentTarget) {
@@ -254,10 +247,10 @@ export function OutlineRow(props: OutlineRowProps) {
 
       {/* 3. Latest Progress summary only; no dash placeholder when absent. On
           phones a row drops this line unless the Harness actually reported
-          Progress. An active Task keeps its counts and meter on one line, with
-          the Harness's own estimate — if any — on a second line. A terminal
-          Task keeps only the final recorded counts as static text: no meter,
-          percentage, or estimate, because nothing is still moving. */}
+          Progress. An active Task keeps its counts and meter on one line. A terminal
+          Task keeps only the final recorded counts as static text: no meter or
+          percentage, because nothing is still moving. Progress carries no
+          whole-Task estimate. */}
       <div
         role="cell"
         className="list-cell list-cell-progress"
@@ -294,19 +287,6 @@ export function OutlineRow(props: OutlineRowProps) {
                 className="list-progress-meter"
               />
             </span>
-            {estimate === null ? null : (
-              <span
-                className="list-progress-age mono"
-                data-stale={estimate.stale ? "true" : undefined}
-                title={
-                  estimate.stale
-                    ? "Harness estimate is stale; the text includes its last report time"
-                    : "Harness estimate of remaining Task time"
-                }
-              >
-                {estimate.text}
-              </span>
-            )}
           </>
         )}
       </div>

@@ -43,8 +43,6 @@ export interface OverviewViewProps {
   readonly onSelectTask?: (taskId: string) => void;
   /** Display titles keyed by Task id from the loaded Snapshot. */
   readonly taskLabels?: ReadonlyMap<string, string>;
-  /** Current Worker presence keyed by Worker id. */
-  readonly workerOnline?: ReadonlyMap<string, boolean>;
   readonly workerRecords?: readonly WorkerRecord[];
   readonly refreshing?: boolean;
   /** Opens the Workers surface focused on that Worker. */
@@ -326,7 +324,6 @@ export function OverviewView({
   onOpenActivity,
   onSelectTask,
   taskLabels,
-  workerOnline,
   workerRecords = [],
   refreshing = false,
   onOpenWorker,
@@ -387,15 +384,7 @@ export function OverviewView({
       {task.progress !== null && (
         <details key={`plan:${task.id}`} className="overview-environment">
           <summary>上报的执行计划{progressSummary && ` · ${progressSummary.resolvedSteps}/${progressSummary.totalSteps} 步`}</summary>
-          <MiniStepper
-            task={task}
-            progressSummary={progressSummary}
-            workerOnline={
-              task.claimedWorkerId === null
-                ? false
-                : workerOnline?.get(task.claimedWorkerId) ?? false
-            }
-          />
+          <MiniStepper task={task} progressSummary={progressSummary} />
         </details>
       )}
 

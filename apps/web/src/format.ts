@@ -108,67 +108,6 @@ export function formatProgressCounts(summary: ProgressSummary | null | undefined
   return `${formatCount(summary.resolvedSteps)}/${formatCount(summary.totalSteps)}`;
 }
 
-/**
- * The Harness's own remaining-time estimate, rendered exactly as reported
- * (`0s` included). `null` means unknown and stays `—`; nothing counts it down.
- */
-export function formatEstimate(ms: number | null | undefined): string {
-  if (ms == null || !Number.isFinite(ms) || ms < 0) {
-    return "—";
-  }
-  const totalSeconds = Math.floor(ms / 1_000);
-  if (totalSeconds < 60) {
-    return `${totalSeconds}s`;
-  }
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (minutes < 60) {
-    return seconds === 0 ? `${minutes}m` : `${minutes}m ${seconds}s`;
-  }
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  return remainder === 0 ? `${hours}h` : `${hours}h ${remainder}m`;
-}
-
-function formatEstimateZh(ms: number): string {
-  const totalSeconds = Math.floor(ms / 1_000);
-  if (totalSeconds < 60) return `${totalSeconds} 秒`;
-  const minutes = Math.floor(totalSeconds / 60);
-  if (minutes < 60) return `${minutes} 分钟`;
-  const hours = Math.floor(minutes / 60);
-  return minutes % 60 === 0 ? `${hours} 小时` : `${hours} 小时 ${minutes % 60} 分钟`;
-}
-
-export function formatRelativeTimeZh(
-  ms: number | null | undefined,
-  nowMs: number = Date.now(),
-): string {
-  if (ms == null || !Number.isFinite(ms)) return "未知";
-  const magnitude = Math.abs(nowMs - ms);
-  const suffix = nowMs < ms ? "后" : "前";
-  if (magnitude < 60_000) return `${Math.max(1, Math.floor(magnitude / 1_000))} 秒${suffix}`;
-  if (magnitude < 3_600_000) return `${Math.floor(magnitude / 60_000)} 分钟${suffix}`;
-  if (magnitude < 86_400_000) return `${Math.floor(magnitude / 3_600_000)} 小时${suffix}`;
-  return `${Math.floor(magnitude / 86_400_000)} 天${suffix}`;
-}
-
-/** A stale Harness estimate keeps its reporting time instead of sounding live. */
-export function formatStaleEstimate(
-  estimateMs: number | null | undefined,
-  updatedAtMs: number,
-  workerOnline: boolean,
-  nowMs: number = Date.now(),
-): { readonly text: string; readonly stale: boolean } | null {
-  if (estimateMs == null || !Number.isFinite(estimateMs) || estimateMs < 0) return null;
-  const stale = !workerOnline || nowMs > updatedAtMs + estimateMs;
-  return stale
-    ? {
-        text: `上次预计剩余 ${formatEstimateZh(estimateMs)} · ${formatRelativeTimeZh(updatedAtMs, nowMs)}`,
-        stale: true,
-      }
-    : { text: `预计剩余 ${formatEstimateZh(estimateMs)}`, stale: false };
-}
-
 /* --------------------------------------------------------------------- */
 /* Value formatting                                                       */
 /* --------------------------------------------------------------------- */

@@ -100,8 +100,8 @@ fn progress(observed_at_ms: i64, text: &str) -> ProgressReportRequest {
     serde_json::from_value(serde_json::json!({
         "observedAtMs": observed_at_ms,
         "progress": [
-            { "index": 1, "title": text, "status": "done" },
-            { "index": 2, "title": "second", "status": "running" },
+            { "index": 1, "title": text, "status": "done", "estimateMin": 1 },
+            { "index": 2, "title": "second", "status": "running", "estimateMin": 1 },
         ],
     }))
     .unwrap()

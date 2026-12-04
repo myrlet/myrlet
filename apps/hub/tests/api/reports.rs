@@ -20,8 +20,7 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
 
     let progress = json!({
         "observedAtMs": 1_000,
-        "progress": [{ "index": 1, "title": "Run the build", "status": "running" }],
-        "estimatedRemainingMs": 30_000
+        "progress": [{ "index": 1, "title": "Run the build", "status": "running", "estimateMin": 5 }]
     });
     let path = format!("/v1/worker/tasks/{task_id}/progress");
     let reported = hub
@@ -45,7 +44,6 @@ async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
     assert_eq!(listed["progressSummary"]["resolvedSteps"], 0);
     assert_eq!(listed["progressSummary"]["totalSteps"], 1);
     assert_eq!(listed["progressSummary"]["percentage"], 0);
-    assert_eq!(listed["progressSummary"]["estimatedRemainingMs"], 30_000);
     assert!(
         listed.get("progress").is_none(),
         "a list summary carries only progressSummary"
@@ -78,8 +76,7 @@ async fn a_newer_progress_stamp_is_stored_even_when_the_report_is_unchanged() {
     let report = |observed: i64| {
         json!({
             "observedAtMs": observed,
-            "progress": [{ "index": 1, "title": "Same", "status": "running" }],
-            "estimatedRemainingMs": 1000
+            "progress": [{ "index": 1, "title": "Same", "status": "running", "estimateMin": 1 }]
         })
         .to_string()
     };

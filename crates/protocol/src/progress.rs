@@ -32,15 +32,20 @@ pub struct ProgressStep {
     pub status: StepStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// Actual start, in nonnegative Unix milliseconds.
+    /// Required estimate of this step's duration in minutes; minimum 1.
+    ///
+    /// This is a planning value, not a deadline or a Unix timestamp. A later complete
+    /// report may revise it.
+    pub estimate_min: u32,
+    /// Actual start, in nonnegative Unix milliseconds; never an estimate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at_ms: Option<u64>,
     /// Actual end, in nonnegative Unix milliseconds; at or after `started_at_ms`.
+    ///
+    /// The Harness supplies this when the step actually finishes. The Worker only validates
+    /// and forwards it; it never synthesizes or rewrites an end timestamp.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at_ms: Option<u64>,
-    /// Harness estimate of this step's end, in nonnegative Unix milliseconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub estimated_end_at_ms: Option<u64>,
 }
 
 /// Observation of one step; several steps may be `running` at once.
@@ -59,6 +64,13 @@ pub enum StepStatus {
     Skipped,
 }
 
+impl StepStatus {
+    /// Whether this status is an observed terminal state.
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Done | Self::Skipped)
+    }
+}
+
 /// Harness-authored Progress file document: one complete report, replaced on each write.
 ///
 /// Serialization is the normalized canonical form used for change detection and as the
@@ -68,9 +80,6 @@ pub enum StepStatus {
 pub struct ProgressFileDocument {
     /// The whole execution plan; `[]` is an explicitly empty plan.
     pub progress: Vec<ProgressStep>,
-    /// Harness estimate of remaining Task time; `null` when unknown, zero is valid.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub estimated_remaining_ms: Option<u64>,
 }
 
 impl ProgressFileDocument {
@@ -78,6 +87,7 @@ impl ProgressFileDocument {
     ///
     /// Steps are ordered by index; the report is rejected as a whole when any step is
     /// malformed, so an invalid write never replaces the latest accepted snapshot.
+    /// Harness-supplied actual start and end timestamps are validated and preserved.
     pub fn parse_bounded(bytes: &[u8]) -> Result<Self, ProgressValidationError> {
         if bytes.len() > MAX_PROGRESS_FILE_BYTES {
             return Err(ProgressValidationError::FileTooLarge);
@@ -105,6 +115,9 @@ impl ProgressFileDocument {
             if step.title.trim().is_empty() {
                 return Err(ProgressValidationError::BlankTitle(step.index));
             }
+            if step.estimate_min == 0 {
+                return Err(ProgressValidationError::InvalidEstimate(step.index));
+            }
             if let (Some(started), Some(ended)) = (step.started_at_ms, step.ended_at_ms) {
                 if ended < started {
                     return Err(ProgressValidationError::EndBeforeStart(step.index));
@@ -125,13 +138,13 @@ impl ProgressFileDocument {
     /// Derived read summary for Task lists and the Global Snapshot.
     ///
     /// `percentage` is the integer floor of `100 × resolved / total`, or `null` for an
-    /// empty plan. The estimate is passed through as reported, including zero.
+    /// empty plan.
     pub fn summary(&self) -> ProgressSummary {
         let total_steps = self.progress.len() as u32;
         let resolved_steps = self
             .progress
             .iter()
-            .filter(|step| matches!(step.status, StepStatus::Done | StepStatus::Skipped))
+            .filter(|step| step.status.is_terminal())
             .count() as u32;
         let percentage = (total_steps > 0)
             .then(|| (100 * u64::from(resolved_steps) / u64::from(total_steps)) as u32);
@@ -139,7 +152,6 @@ impl ProgressFileDocument {
             resolved_steps,
             total_steps,
             percentage,
-            estimated_remaining_ms: self.estimated_remaining_ms,
         }
     }
 }
@@ -154,8 +166,6 @@ pub struct ProgressSummary {
     pub total_steps: u32,
     /// Integer floor of `100 × resolvedSteps / totalSteps`; `null` for an empty plan.
     pub percentage: Option<u32>,
-    /// The Harness estimate from the same report, including zero; `null` when unknown.
-    pub estimated_remaining_ms: Option<u64>,
 }
 
 /// Worker HTTP Progress report: one flat envelope around a normalized step report.
@@ -191,8 +201,6 @@ impl<'de> Deserialize<'de> for ProgressReportRequest {
         struct Envelope {
             observed_at_ms: i64,
             progress: Vec<ProgressStep>,
-            #[serde(default)]
-            estimated_remaining_ms: Option<u64>,
         }
 
         let envelope = Envelope::deserialize(deserializer)?;
@@ -200,7 +208,6 @@ impl<'de> Deserialize<'de> for ProgressReportRequest {
             observed_at_ms: envelope.observed_at_ms,
             report: ProgressFileDocument {
                 progress: envelope.progress,
-                estimated_remaining_ms: envelope.estimated_remaining_ms,
             },
         })
     }
@@ -258,6 +265,8 @@ pub enum ProgressValidationError {
     DuplicateIndex(u32),
     #[error("progress step {0} has a blank title")]
     BlankTitle(u32),
+    #[error("progress step {0} estimateMin must be at least 1")]
+    InvalidEstimate(u32),
     #[error("progress step {0} ends before it starts")]
     EndBeforeStart(u32),
     #[error("progress report could not be encoded")]

@@ -105,7 +105,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
         .join("task_stale")
         .join("progress.json");
     let script = format!(
-        "umask 077; mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"first\",\"status\":\"running\"}}]}}' > {}; sleep 30",
+        "umask 077; mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"first\",\"status\":\"running\",\"estimateMin\":1}}]}}' > {}; sleep 30",
         progress.parent().unwrap().display(),
         progress.display()
     );

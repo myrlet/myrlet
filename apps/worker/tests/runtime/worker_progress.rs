@@ -33,6 +33,19 @@ fn write_progress(path: &Path, body: &str) {
     file.sync_all().expect("sync progress");
 }
 
+fn assert_progress_unavailable(home: &MyrletHome) {
+    assert!(
+        myrlet_protocol::send(
+            &home.worker_control_socket(),
+            &LocalCommand::ProgressSync {
+                task_id: TaskId::new("task_one"),
+            },
+        )
+        .is_err(),
+        "a stopped Worker must not accept progress sync"
+    );
+}
+
 /// Send one `progress sync` and return the reply.
 fn sync(home: &MyrletHome, task_id: &str) -> LocalReply {
     myrlet_protocol::send(
@@ -94,9 +107,37 @@ async fn start_worker(
     if report_on_start {
         write_progress(
             &home.worker_tasks_dir().join("task_one/progress.json"),
-            r#"{"progress":[{"index":1,"title":"A","status":"running"}]}"#,
+            r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#,
         );
     }
+    (worker, shutdown)
+}
+
+/// Start a Worker that already owns a persisted record. It reconnects the record instead
+/// of consuming a fresh wakeup, so this waits for hello/welcome and lets the periodic
+/// Progress poll recover the file.
+async fn restart_worker_with_persisted_task(
+    hub: &mut support::StubHub,
+    home: &MyrletHome,
+) -> (
+    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    watch::Sender<bool>,
+) {
+    write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.expect_authorized().await;
+    loop {
+        let frame = hub.next_frame().await;
+        match frame["kind"].as_str() {
+            Some("worker.hello") => break,
+            Some("worker.heartbeat") => continue,
+            other => panic!("expected worker.hello, got {other:?}"),
+        }
+    }
+    hub.send_frame(support::welcome_frame());
     (worker, shutdown)
 }
 
@@ -108,8 +149,9 @@ async fn progress_sync_sends_a_normalized_report_and_confirms_it() {
 
     write_progress(
         &home.worker_tasks_dir().join("task_one/progress.json"),
-        // Out of order, unknown member, zero estimate: all normalized on the Worker.
-        r#"{"progress":[{"index":2,"title":"Test","status":"running"},{"status":"done","title":"Build","index":1}],"unknown":1,"estimatedRemainingMs":0}"#,
+        // Out of order, unknown member, and old whole-Task estimate: all normalized on
+        // the Worker; only the per-step estimates remain.
+        r#"{"progress":[{"index":2,"title":"Test","status":"running","estimateMin":1},{"status":"done","title":"Build","index":1,"estimateMin":10}],"unknown":1,"estimatedRemainingMs":0}"#,
     );
     let reply = sync(&home, "task_one");
     assert!(reply.local_receipt, "{reply:?}");
@@ -126,10 +168,53 @@ async fn progress_sync_sends_a_normalized_report_and_confirms_it() {
                 vec![1, 2],
                 "steps are ordered by index"
             );
-            assert_eq!(report.estimated_remaining_ms, Some(0), "zero is forwarded");
+            assert_eq!(
+                report.progress[1].estimate_min, 1,
+                "the step estimate is forwarded"
+            );
         }
         other => panic!("expected a Progress report, got {other:?}"),
     }
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn harness_actual_timestamps_survive_and_are_never_synthesized() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+    let path = home.worker_tasks_dir().join("task_one/progress.json");
+
+    // The Harness owns the file and supplies the actual timestamps.
+    write_progress(
+        &path,
+        r#"{"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1,"endedAtMs":2},{"index":2,"title":"Test","status":"done","estimateMin":5}]}"#,
+    );
+    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    let before = std::fs::read(&path).expect("read unchanged progress file");
+    match hub.next_report().await {
+        Report::Progress { report, .. } => {
+            let step = &report.progress[0];
+            assert_eq!(step.estimate_min, 10);
+            assert_eq!(step.started_at_ms, Some(1));
+            assert_eq!(
+                step.ended_at_ms,
+                Some(2),
+                "the Worker preserves the Harness actual end"
+            );
+            assert_eq!(
+                report.progress[1].ended_at_ms, None,
+                "a done step without an end must not receive one"
+            );
+        }
+        other => panic!("expected a Progress report, got {other:?}"),
+    }
+    assert_eq!(
+        std::fs::read(&path).expect("read unchanged progress file"),
+        before,
+        "the Worker must never modify the Harness-owned Progress file"
+    );
 
     support::stop_worker(worker, shutdown).await;
 }
@@ -143,7 +228,7 @@ async fn an_unchanged_snapshot_confirms_without_a_second_write() {
     let path = home.worker_tasks_dir().join("task_one/progress.json");
     write_progress(
         &path,
-        r#"{"progress":[{"index":1,"title":"A","status":"running"}]}"#,
+        r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#,
     );
     assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
     assert!(matches!(hub.next_report().await, Report::Progress { .. }));
@@ -167,8 +252,8 @@ async fn a_progress_value_that_reverts_to_an_older_confirmed_one_is_reported() {
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
 
     let path = home.worker_tasks_dir().join("task_one/progress.json");
-    let a = r#"{"progress":[{"index":1,"title":"A","status":"running"}]}"#;
-    let b = r#"{"progress":[{"index":1,"title":"B","status":"running"}]}"#;
+    let a = r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#;
+    let b = r#"{"progress":[{"index":1,"title":"B","status":"running","estimateMin":1}]}"#;
 
     write_progress(&path, a);
     assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
@@ -210,7 +295,7 @@ async fn a_lost_progress_acknowledgement_replays_the_same_report_without_reconne
     // The Harness writes after start, so the fallback poll is the one that relays it.
     write_progress(
         &home.worker_tasks_dir().join("task_one/progress.json"),
-        r#"{"progress":[{"index":1,"title":"A","status":"running"}]}"#,
+        r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#,
     );
 
     let first = loop {
@@ -317,7 +402,7 @@ async fn a_local_persistence_failure_sends_nothing_and_reports_it() {
 
     write_progress(
         &progress,
-        r#"{"progress":[{"index":1,"title":"A","status":"running"}]}"#,
+        r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#,
     );
     // A real disk failure: the atomic rename cannot replace a directory at the record path.
     let saved = block_record(&task_json);
@@ -359,7 +444,7 @@ async fn a_failed_ack_save_keeps_the_exact_intent_for_an_idempotent_replay() {
     let task_json = home.worker_tasks_dir().join("task_one/task.json");
     write_progress(
         &home.worker_tasks_dir().join("task_one/progress.json"),
-        r#"{"progress":[{"index":1,"title":"Keep me","status":"running"}],"estimatedRemainingMs":12}"#,
+        r#"{"progress":[{"index":1,"title":"Keep me","status":"running","estimateMin":1}]}"#,
     );
 
     // The Hub observes the request, then the test blocks the local record before releasing
@@ -456,7 +541,7 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
     seed_task(&home, "task_one");
     write_progress(
         &home.worker_tasks_dir().join("task_one/progress.json"),
-        r#"{"progress":[{"index":1,"title":"Offline","status":"running"}]}"#,
+        r#"{"progress":[{"index":1,"title":"Offline","status":"running","estimateMin":1}]}"#,
     );
     write_config(
         &home,
@@ -498,6 +583,92 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
+    myrlet_worker_daemon::credentials::save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+    )
+    .expect("credentials");
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    hub.send_frame(support::wakeup_frame("task_one"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !home.worker_tasks_dir().join("task_one/task.json").exists() {
+        assert!(Instant::now() < deadline, "Task was never registered");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    write_progress(
+        &path,
+        r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1,"startedAtMs":1000}]}"#,
+    );
+    let original = std::fs::read(&path).expect("read original progress");
+
+    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    assert!(matches!(
+        hub.next_report().await,
+        Report::Progress { ref report, .. }
+            if report.progress[0].status == myrlet_protocol::StepStatus::Running
+    ));
+    support::stop_worker(worker, shutdown).await;
+    assert_progress_unavailable(&home);
+
+    // The Harness owns the file and can complete the work while the Worker is down.
+    let latest = r#"{"progress":[{"index":1,"title":"A","status":"done","estimateMin":1,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"B","status":"pending","estimateMin":2}]}"#;
+    write_progress(&path, latest);
+    let latest_bytes = std::fs::read(&path).expect("read latest progress");
+    assert_ne!(latest_bytes, original);
+
+    // `stop_worker` asks for a clean shutdown, so its final `worker.bye` can still be queued
+    // on the stub. Consume that old-session frame before treating the next hello as recovery.
+    while hub.next_frame().await["kind"] != "worker.bye" {}
+    let (worker, shutdown) = restart_worker_with_persisted_task(&mut hub, &home).await;
+
+    // No sync command is sent while offline, and no manual reconnect call is made here:
+    // periodic polling must discover and flush the complete newer snapshot.
+    let report = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let report = hub.next_report().await;
+            if let Report::Progress { .. } = report {
+                return report;
+            }
+        }
+    })
+    .await
+    .expect("restarted Worker flushed Progress");
+    let Report::Progress { report, .. } = report else {
+        unreachable!("the helper only returns Progress")
+    };
+    assert_eq!(report.progress.len(), 2);
+    assert_eq!(report.progress[0].status, myrlet_protocol::StepStatus::Done);
+    assert_eq!(
+        report.progress[0].ended_at_ms,
+        Some(4_000),
+        "the latest Harness actual end is recovered"
+    );
+    assert_eq!(report.progress[1].title, "B");
+    assert_eq!(
+        report.progress[1].status,
+        myrlet_protocol::StepStatus::Pending
+    );
+    assert_eq!(
+        std::fs::read(&path).expect("read progress after recovery"),
+        latest_bytes,
+        "Worker recovery must leave the Harness-owned file byte-identical"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_explicit_empty_plan_is_forwarded_like_any_other_snapshot() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
@@ -506,7 +677,7 @@ async fn an_explicit_empty_plan_is_forwarded_like_any_other_snapshot() {
 
     write_progress(
         &path,
-        r#"{"progress":[{"index":1,"title":"A","status":"done"}],"estimatedRemainingMs":5000}"#,
+        r#"{"progress":[{"index":1,"title":"A","status":"done","estimateMin":1}]}"#,
     );
     assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
     assert!(matches!(hub.next_report().await, Report::Progress { .. }));
@@ -517,7 +688,7 @@ async fn an_explicit_empty_plan_is_forwarded_like_any_other_snapshot() {
     match hub.next_report().await {
         Report::Progress { report, .. } => {
             assert!(report.progress.is_empty(), "the empty plan is forwarded");
-            assert_eq!(report.estimated_remaining_ms, None);
+            assert!(report.progress.is_empty(), "no whole-Task estimate remains");
         }
         other => panic!("expected an empty Progress plan, got {other:?}"),
     }
@@ -535,7 +706,7 @@ async fn a_disconnected_live_claim_reports_an_honest_unconfirmed_receipt() {
     let path = home.worker_tasks_dir().join("task_one/progress.json");
     write_progress(
         &path,
-        r#"{"progress":[{"index":1,"title":"Offline","status":"running"}]}"#,
+        r#"{"progress":[{"index":1,"title":"Offline","status":"running","estimateMin":1}]}"#,
     );
     let reply = sync(&home, "task_one");
     assert!(
@@ -560,7 +731,7 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
     let path = home.worker_tasks_dir().join("task_one/progress.json");
     write_progress(
         &path,
-        r#"{"progress":[{"index":1,"title":"Persisted","status":"running"}]}"#,
+        r#"{"progress":[{"index":1,"title":"Persisted","status":"running","estimateMin":1}]}"#,
     );
 
     // Simulate the previous process: persist the pending intent with a fixed stamp/hash.

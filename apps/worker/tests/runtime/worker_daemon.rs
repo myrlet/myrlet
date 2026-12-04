@@ -212,7 +212,7 @@ async fn reporter_sends_the_connection_token_and_dedupes_finish() {
     let http = build_http_client(None).expect("http client");
     let reporter = HubReporter::new(hub.url.clone(), CREDENTIAL, http.clone());
     let task_id = TaskId::new("task_report");
-    let progress = support::progress_report(10, 1, "step one", Some(8_000));
+    let progress = support::progress_report(10, 1, "step one", 8);
 
     let receipt = reporter
         .post_progress(CONNECTION_ID, &task_id, &progress)

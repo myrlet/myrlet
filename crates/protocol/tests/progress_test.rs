@@ -1,5 +1,6 @@
 //! Progress contract coverage: file validation, normalization, stable digest bytes,
-//! summary derivation, flat wire envelope, and the local `progress sync` command.
+//! summary derivation, flat wire envelope, step estimates, and the local `progress sync`
+//! command.
 
 use myrlet_protocol::{LocalCommand, ProgressStep, TaskId};
 use myrlet_protocol::{
@@ -11,11 +12,10 @@ use sha2::{Digest, Sha256};
 fn sample() -> &'static str {
     r#"{
       "progress": [
-        {"index": 1, "title": "Build Worker", "status": "done", "startedAtMs": 1000, "endedAtMs": 4000},
-        {"index": 2, "title": "Run tests", "status": "running", "detail": "Checking reconnect", "startedAtMs": 4000, "estimatedEndAtMs": 12000},
-        {"index": 3, "title": "Review results", "status": "pending"}
-      ],
-      "estimatedRemainingMs": 15000
+        {"index": 1, "title": "Build Worker", "status": "done", "estimateMin": 10, "startedAtMs": 1000},
+        {"index": 2, "title": "Run tests", "status": "running", "detail": "Checking reconnect", "estimateMin": 5, "startedAtMs": 4000},
+        {"index": 3, "title": "Review results", "status": "pending", "estimateMin": 2}
+      ]
     }"#
 }
 
@@ -23,18 +23,17 @@ fn digest(document: &ProgressFileDocument) -> [u8; 32] {
     Sha256::digest(document.canonical_bytes().expect("canonical")).into()
 }
 
-fn document_with_detail(detail: &str, estimate: Option<u64>) -> ProgressFileDocument {
+fn document_with_detail(detail: &str) -> ProgressFileDocument {
     ProgressFileDocument {
         progress: vec![ProgressStep {
             index: 1,
             title: "t".into(),
             status: StepStatus::Pending,
             detail: Some(detail.into()),
+            estimate_min: 1,
             started_at_ms: None,
             ended_at_ms: None,
-            estimated_end_at_ms: None,
         }],
-        estimated_remaining_ms: estimate,
     }
 }
 
@@ -50,40 +49,42 @@ fn parses_the_documented_example_and_orders_steps_by_index() {
         vec![1, 2, 3]
     );
     assert_eq!(document.progress[0].status, StepStatus::Done);
+    assert_eq!(document.progress[0].estimate_min, 10);
     assert_eq!(
         document.progress[1].detail.as_deref(),
         Some("Checking reconnect")
     );
-    assert_eq!(document.estimated_remaining_ms, Some(15_000));
+    assert_eq!(document.progress[2].estimate_min, 2);
 }
 
 #[test]
 fn out_of_order_input_normalizes_to_the_same_digest() {
     let shuffled = r#"{
-      "estimatedRemainingMs": 15000,
       "progress": [
-        {"status": "pending", "title": "Review results", "index": 3},
-        {"title": "Run tests", "index": 2, "status": "running", "detail": "Checking reconnect", "startedAtMs": 4000, "estimatedEndAtMs": 12000},
-        {"index": 1, "title": "Build Worker", "status": "done", "endedAtMs": 4000, "startedAtMs": 1000}
+        {"status": "pending", "title": "Review results", "index": 3, "estimateMin": 2},
+        {"title": "Run tests", "index": 2, "status": "running", "detail": "Checking reconnect", "startedAtMs": 4000, "estimateMin": 5},
+        {"index": 1, "title": "Build Worker", "status": "done", "startedAtMs": 1000, "estimateMin": 10}
       ]
     }"#;
     let ordered = ProgressFileDocument::parse_bounded(sample().as_bytes()).unwrap();
     let reordered = ProgressFileDocument::parse_bounded(shuffled.as_bytes()).unwrap();
     assert_eq!(ordered, reordered);
     assert_eq!(digest(&ordered), digest(&reordered));
-    // Step member order is canonical too: the serialized step starts with index/name/status.
+    // Step member order is canonical too: the serialized step starts with index/title/status.
     let steps = String::from_utf8(ordered.canonical_bytes().unwrap()).unwrap();
-    assert!(steps.starts_with(r#"{"progress":[{"index":1,"title":"Build Worker","status":"done""#));
+    assert!(steps.starts_with(
+        r#"{"progress":[{"index":1,"title":"Build Worker","status":"done","estimateMin":10"#
+    ));
 }
 
 #[test]
-fn unknown_fields_and_formatting_do_not_change_the_digest() {
+fn unknown_fields_formatting_and_old_whole_task_estimates_do_not_change_the_digest() {
     let noisy = r#"{
       "extra": {"nested": true},
       "progress": [
-        {"index": 1, "title": "Build Worker", "status": "done", "startedAtMs": 1000, "endedAtMs": 4000, "color": "red"},
-        {"index": 2, "title": "Run tests", "status": "running", "detail": "Checking reconnect", "startedAtMs": 4000, "estimatedEndAtMs": 12000},
-        {"index": 3, "title": "Review results", "status": "pending", "unknown": null}
+        {"index": 1, "title": "Build Worker", "status": "done", "estimateMin": 10, "startedAtMs": 1000, "color": "red"},
+        {"index": 2, "title": "Run tests", "status": "running", "detail": "Checking reconnect", "estimateMin": 5, "startedAtMs": 4000},
+        {"index": 3, "title": "Review results", "status": "pending", "estimateMin": 2, "unknown": null}
       ],
       "estimatedRemainingMs": 15000,
       "later": 1
@@ -91,38 +92,66 @@ fn unknown_fields_and_formatting_do_not_change_the_digest() {
     let clean = ProgressFileDocument::parse_bounded(sample().as_bytes()).unwrap();
     let noisy = ProgressFileDocument::parse_bounded(noisy.as_bytes()).unwrap();
     assert_eq!(digest(&clean), digest(&noisy));
+    assert!(
+        !String::from_utf8(clean.canonical_bytes().unwrap())
+            .unwrap()
+            .contains("estimatedRemainingMs"),
+        "the removed whole-Task estimate is not carried through"
+    );
+}
+
+#[test]
+fn a_harness_supplied_actual_end_is_validated_and_preserved() {
+    let document = ProgressFileDocument::parse_bounded(
+        br#"{"progress":[{"index":1,"title":"t","status":"done","estimateMin":1,"startedAtMs":9,"endedAtMs":12}]}"#,
+    )
+    .unwrap();
+    assert_eq!(document.progress[0].started_at_ms, Some(9));
+    assert_eq!(document.progress[0].ended_at_ms, Some(12));
 }
 
 #[test]
 fn rejects_malformed_documents_without_accepting_any_step() {
     let cases = [
         (
-            r#"{"progress":[{"index":0,"title":"t","status":"pending"}]}"#,
+            r#"{"progress":[{"index":0,"title":"t","status":"pending","estimateMin":1}]}"#,
             "zero index",
         ),
         (
-            r#"{"progress":[{"index":1,"title":"t","status":"pending"},{"index":1,"title":"u","status":"pending"}]}"#,
+            r#"{"progress":[{"index":1,"title":"t","status":"pending","estimateMin":1},{"index":1,"title":"u","status":"pending","estimateMin":1}]}"#,
             "duplicate index",
         ),
         (
-            r#"{"progress":[{"index":1,"title":"  ","status":"pending"}]}"#,
+            r#"{"progress":[{"index":1,"title":"  ","status":"pending","estimateMin":1}]}"#,
             "blank title",
         ),
         (
-            r#"{"progress":[{"index":1,"title":"t","status":"pending","startedAtMs":9,"endedAtMs":8}]}"#,
+            r#"{"progress":[{"index":1,"title":"t","status":"pending","estimateMin":1,"startedAtMs":9,"endedAtMs":8}]}"#,
             "end before start",
         ),
         (
-            r#"{"progress":[{"index":1,"title":"t","status":"working"}]}"#,
+            r#"{"progress":[{"index":1,"title":"t","status":"working","estimateMin":1}]}"#,
             "bad status",
         ),
         (
-            r#"{"progress":[{"index":1,"title":"t","status":"pending","startedAtMs":-1}]}"#,
+            r#"{"progress":[{"index":1,"title":"t","status":"pending","estimateMin":1,"startedAtMs":-1}]}"#,
             "negative time",
         ),
         (
-            r#"{"progress":[{"index":-1,"title":"t","status":"pending"}]}"#,
+            r#"{"progress":[{"index":-1,"title":"t","status":"pending","estimateMin":1}]}"#,
             "negative index",
+        ),
+        (
+            r#"{"progress":[{"index":1,"title":"t","status":"pending"}]}"#,
+            "omitted estimateMin",
+        ),
+        (
+            r#"{"progress":[{"index":1,"title":"t","status":"pending","estimateMin":null}]}"#,
+            "null estimateMin",
+        ),
+        (
+            r#"{"progress":[{"index":1,"title":"t","status":"pending","estimateMin":0}]}"#,
+            "zero estimateMin",
         ),
     ];
     for (raw, label) in cases {
@@ -133,6 +162,42 @@ fn rejects_malformed_documents_without_accepting_any_step() {
     }
     let empty = ProgressFileDocument::parse_bounded(br#"{"progress":[]}"#).unwrap();
     assert!(empty.progress.is_empty());
+}
+
+#[test]
+fn zero_estimate_has_its_own_validation_error() {
+    assert!(matches!(
+        ProgressFileDocument::parse_bounded(
+            br#"{"progress":[{"index":1,"title":"t","status":"pending","estimateMin":0}]}"#
+        ),
+        Err(ProgressValidationError::InvalidEstimate(1))
+    ));
+}
+
+#[test]
+fn a_pending_only_plan_with_required_estimates_is_valid() {
+    let document = ProgressFileDocument::parse_bounded(
+        br#"{"progress":[{"index":1,"title":"Plan","status":"pending","estimateMin":1},{"index":2,"title":"Review","status":"pending","estimateMin":30}]}"#,
+    )
+    .unwrap();
+    assert_eq!(document.summary().resolved_steps, 0);
+    assert_eq!(document.progress[0].estimate_min, 1);
+    assert_eq!(document.progress[1].estimate_min, 30);
+}
+
+#[test]
+fn a_later_report_may_revise_a_step_estimate() {
+    let first = ProgressFileDocument::parse_bounded(
+        br#"{"progress":[{"index":1,"title":"Build","status":"running","estimateMin":10}]}"#,
+    )
+    .unwrap();
+    let revised = ProgressFileDocument::parse_bounded(
+        br#"{"progress":[{"index":1,"title":"Build","status":"running","estimateMin":3}]}"#,
+    )
+    .unwrap();
+    assert_eq!(first.progress[0].estimate_min, 10);
+    assert_eq!(revised.progress[0].estimate_min, 3);
+    assert_ne!(digest(&first), digest(&revised));
 }
 
 #[test]
@@ -171,7 +236,6 @@ fn enforces_the_raw_file_and_normalized_report_bounds() {
     let mut index = 1;
     while serde_json::to_vec(&ProgressFileDocument {
         progress: steps.clone(),
-        estimated_remaining_ms: None,
     })
     .unwrap()
     .len()
@@ -182,17 +246,13 @@ fn enforces_the_raw_file_and_normalized_report_bounds() {
             title: "t".into(),
             status: StepStatus::Pending,
             detail: Some("d".repeat(200)),
+            estimate_min: 1,
             started_at_ms: None,
             ended_at_ms: None,
-            estimated_end_at_ms: None,
         });
         index += 1;
     }
-    let raw = serde_json::to_vec(&ProgressFileDocument {
-        progress: steps,
-        estimated_remaining_ms: None,
-    })
-    .unwrap();
+    let raw = serde_json::to_vec(&ProgressFileDocument { progress: steps }).unwrap();
     assert!(raw.len() > MAX_PROGRESS_REPORT_BYTES);
     // The file itself may sit under 64 KiB yet normalize above the compact report bound.
     assert!(raw.len() <= MAX_PROGRESS_FILE_BYTES);
@@ -211,12 +271,11 @@ fn summary_counts_done_and_skipped_and_floors_percentage() {
             resolved_steps: 1,
             total_steps: 3,
             percentage: Some(33),
-            estimated_remaining_ms: Some(15_000),
         }
     );
 
     let two = ProgressFileDocument::parse_bounded(
-        br#"{"progress":[{"index":1,"title":"a","status":"done"},{"index":2,"title":"b","status":"skipped"}]}"#,
+        br#"{"progress":[{"index":1,"title":"a","status":"done","estimateMin":1},{"index":2,"title":"b","status":"skipped","estimateMin":1}]}"#,
     )
     .unwrap();
     assert_eq!(two.summary().percentage, Some(100));
@@ -229,118 +288,83 @@ fn summary_counts_done_and_skipped_and_floors_percentage() {
             resolved_steps: 0,
             total_steps: 0,
             percentage: None,
-            estimated_remaining_ms: None,
         }
     );
 }
 
 #[test]
-fn summary_keeps_zero_and_null_estimates_distinct() {
-    let zero = ProgressFileDocument::parse_bounded(
-        br#"{"progress":[{"index":1,"title":"a","status":"running"}],"estimatedRemainingMs":0}"#,
-    )
-    .unwrap();
-    assert_eq!(zero.summary().estimated_remaining_ms, Some(0));
+fn summary_and_step_json_omit_both_removed_fields() {
+    let document = ProgressFileDocument::parse_bounded(sample().as_bytes()).unwrap();
+    let summary = serde_json::to_value(document.summary()).unwrap();
+    assert!(summary.get("estimatedRemainingMs").is_none());
     assert_eq!(
-        serde_json::to_value(zero.summary()).unwrap()["estimatedRemainingMs"],
-        serde_json::json!(0)
+        summary,
+        serde_json::json!({"resolvedSteps": 1, "totalSteps": 3, "percentage": 33})
     );
-
-    let unknown = ProgressFileDocument::parse_bounded(
-        br#"{"progress":[{"index":1,"title":"a","status":"running"}],"estimatedRemainingMs":null}"#,
-    )
-    .unwrap();
-    assert_eq!(unknown.summary().estimated_remaining_ms, None);
-    assert_eq!(
-        serde_json::to_value(unknown.summary()).unwrap()["estimatedRemainingMs"],
-        serde_json::Value::Null
-    );
+    let steps = serde_json::to_value(&document).unwrap();
+    let text = steps.to_string();
+    assert!(!text.contains("estimatedEndAtMs"));
+    assert!(!text.contains("estimatedRemainingMs"));
+    assert!(text.contains("estimateMin"));
 }
 
 #[test]
-fn report_request_is_flat_on_the_wire() {
+fn report_request_is_flat_on_the_wire_and_has_no_whole_task_estimate() {
     let request: ProgressReportRequest = serde_json::from_str(
-        r#"{"observedAtMs":1764070000123,"progress":[{"index":1,"title":"Run tests","status":"running"}],"estimatedRemainingMs":20000}"#,
+        r#"{"observedAtMs":1764070000123,"progress":[{"index":1,"title":"Run tests","status":"running","estimateMin":5}]}"#,
     )
     .expect("flat envelope");
     assert_eq!(request.observed_at_ms, 1_764_070_000_123);
     assert_eq!(request.report.progress.len(), 1);
-    assert_eq!(request.report.estimated_remaining_ms, Some(20_000));
+    assert_eq!(request.report.progress[0].estimate_min, 5);
     assert!(request.validate().is_ok());
     assert_eq!(
         serde_json::to_value(&request).unwrap(),
         serde_json::json!({
             "observedAtMs": 1764070000123_i64,
-            "progress": [{"index": 1, "title": "Run tests", "status": "running"}],
-            "estimatedRemainingMs": 20000
+            "progress": [{"index": 1, "title": "Run tests", "status": "running", "estimateMin": 5}]
         })
     );
     // An explicitly empty plan is valid on the wire too.
     let empty: ProgressReportRequest =
         serde_json::from_str(r#"{"observedAtMs":1,"progress":[]}"#).unwrap();
     assert!(empty.validate().is_ok());
-    assert!(empty.report.estimated_remaining_ms.is_none());
 }
 
 #[test]
-fn report_envelope_rejects_unknown_top_level_fields() {
+fn report_envelope_rejects_unknown_top_level_fields_and_the_old_estimate() {
     // The HTTP envelope stays wire-shape strict. Unknown members are tolerated only in the
     // Harness-owned file, never beside `observedAtMs`/`progress` on the wire.
     let cases = [
         r#"{"observedAtMs":1,"progress":[],"unknownField":7}"#,
         r#"{"unknownField":7,"observedAtMs":1,"progress":[]}"#,
+        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"t","status":"running","estimateMin":1}],"estimatedRemainingMs":20000}"#,
     ];
     for raw in cases {
         assert!(
             serde_json::from_str::<ProgressReportRequest>(raw).is_err(),
-            "unknown top-level fields must be rejected on the HTTP envelope"
+            "unknown or removed top-level fields must be rejected on the HTTP envelope"
         );
     }
 }
 
 #[test]
-fn report_envelope_accepts_a_valid_flat_request_with_and_without_eta() {
-    let with_eta: ProgressReportRequest = serde_json::from_str(
-        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"Run tests","status":"running"}],"estimatedRemainingMs":20000}"#,
+fn report_envelope_requires_estimate_min_on_every_step() {
+    for raw in [
+        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"t","status":"running"}]}"#,
+        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"t","status":"running","estimateMin":null}]}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<ProgressReportRequest>(raw).is_err(),
+            "estimateMin is required and cannot be null"
+        );
+    }
+    let zero: ProgressReportRequest = serde_json::from_str(
+        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"t","status":"running","estimateMin":0}]}"#,
     )
-    .expect("flat request with ETA");
-    assert_eq!(with_eta.observed_at_ms, 5);
-    assert_eq!(with_eta.report.progress.len(), 1);
-    assert_eq!(with_eta.report.estimated_remaining_ms, Some(20_000));
-    assert!(with_eta.validate().is_ok());
-
-    let without_eta: ProgressReportRequest = serde_json::from_str(
-        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"Run tests","status":"running"}]}"#,
-    )
-    .expect("flat request without ETA");
-    assert_eq!(without_eta.observed_at_ms, 5);
-    assert!(without_eta.report.estimated_remaining_ms.is_none());
-    assert!(without_eta.validate().is_ok());
-
-    // The Hub does not repeat full step validation: an envelope carrying an otherwise
-    // invalid step (here: a duplicate index) still deserializes, and `validate` only
-    // bounds the normalized known report.
-    let duplicated: ProgressReportRequest = serde_json::from_str(
-        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"a","status":"pending"},{"index":1,"title":"b","status":"done"}]}"#,
-    )
-    .expect("Hub envelope check does not run step validation");
-    assert!(duplicated.validate().is_ok());
-
-    // Unknown members *inside* a step belong to the Harness-owned file and stay
-    // tolerated; only the envelope itself is closed. Serialization drops them.
-    let noisy_step: ProgressReportRequest = serde_json::from_str(
-        r#"{"observedAtMs":5,"progress":[{"index":1,"title":"t","status":"running","color":"red"}]}"#,
-    )
-    .expect("unknown step members stay tolerated at the file boundary");
-    assert_eq!(noisy_step.report.progress[0].title, "t");
-    assert_eq!(
-        serde_json::to_value(&noisy_step).unwrap(),
-        serde_json::json!({
-            "observedAtMs": 5,
-            "progress": [{"index": 1, "title": "t", "status": "running"}]
-        }),
-        "round-trip emits the flat, normalized shape without the unknown member"
-    );
+    .expect("the Hub envelope leaves full step validation to the Worker");
+    // The Worker rejects zero before forwarding; the Hub only bounds the normalized report.
+    assert!(zero.validate().is_ok());
 }
 
 #[test]
@@ -354,9 +378,9 @@ fn report_validation_bounds_only_the_normalized_known_fields() {
         title: "t".into(),
         status: StepStatus::Pending,
         detail: Some("d".repeat(MAX_PROGRESS_REPORT_BYTES + 1)),
+        estimate_min: 1,
         started_at_ms: None,
         ended_at_ms: None,
-        estimated_end_at_ms: None,
     });
     assert!(matches!(
         request.validate(),
@@ -365,40 +389,23 @@ fn report_validation_bounds_only_the_normalized_known_fields() {
 }
 
 #[test]
-fn normalized_limit_counts_a_nullable_task_estimate() {
-    // The bound is the compact encoding of the known fields, and the docs list the
-    // nullable Task estimate among them. A report sized to just under the limit without
-    // the estimate must fail once the estimate is added.
-    let empty_len = document_with_detail("", None)
-        .canonical_bytes()
-        .unwrap()
-        .len();
-
-    // A detail that fills the report to exactly the limit without the estimate.
-    let detail_without_eta = "d".repeat(MAX_PROGRESS_REPORT_BYTES - empty_len);
-    let without_eta = document_with_detail(&detail_without_eta, None);
+fn normalized_limit_counts_the_required_step_estimate_text() {
+    let empty_len = document_with_detail("").canonical_bytes().unwrap().len();
+    // A detail that fills the report to exactly the limit including its estimate.
+    let detail = "d".repeat(MAX_PROGRESS_REPORT_BYTES - empty_len);
+    let exact = document_with_detail(&detail);
     assert_eq!(
-        without_eta.canonical_bytes().unwrap().len(),
+        exact.canonical_bytes().unwrap().len(),
         MAX_PROGRESS_REPORT_BYTES
     );
-    let request_without_eta = ProgressReportRequest {
-        observed_at_ms: 1,
-        report: without_eta,
-    };
-    assert!(request_without_eta.validate().is_ok());
 
-    // Adding the nullable estimate grows the normalized bytes past the limit, so the Hub
-    // bound alone rejects it: the estimate is part of the counted report.
-    let with_eta = ProgressReportRequest {
+    let oversized = document_with_detail(&(detail + "d"));
+    let request = ProgressReportRequest {
         observed_at_ms: 1,
-        report: document_with_detail(&detail_without_eta, Some(u64::MAX)),
+        report: oversized,
     };
-    assert!(
-        with_eta.report.canonical_bytes().unwrap().len() > MAX_PROGRESS_REPORT_BYTES,
-        "the nullable estimate must be counted in the normalized bound"
-    );
     assert!(matches!(
-        with_eta.validate(),
+        request.validate(),
         Err(ProgressValidationError::ReportTooLarge)
     ));
 }

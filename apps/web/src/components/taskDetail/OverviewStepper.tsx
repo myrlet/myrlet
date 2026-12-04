@@ -11,7 +11,7 @@
 import { AlertTriangle, Check } from "lucide-react";
 
 import type { ProgressSummary, StepStatus, TaskRecord } from "../../api/types";
-import { formatCount, formatDuration, formatStaleEstimate } from "../../format";
+import { formatCount, formatDuration } from "../../format";
 
 function StepGlyph({ status }: { readonly status: StepStatus }) {
   switch (status) {
@@ -30,11 +30,9 @@ function StepGlyph({ status }: { readonly status: StepStatus }) {
 export function MiniStepper({
   task,
   progressSummary,
-  workerOnline,
 }: {
   readonly task: TaskRecord;
   readonly progressSummary: ProgressSummary | null;
-  readonly workerOnline: boolean;
 }) {
   const steps = task.progress;
   const counts =
@@ -42,14 +40,6 @@ export function MiniStepper({
       ? null
       : `${formatCount(progressSummary.resolvedSteps)}/${formatCount(progressSummary.totalSteps)}` +
         (progressSummary.percentage === null ? "" : ` · ${progressSummary.percentage}%`);
-  const estimate =
-    progressSummary === null || task.status === "finished" || task.status === "cancelled"
-      ? null
-      : formatStaleEstimate(
-          progressSummary.estimatedRemainingMs,
-          task.updatedAtMs,
-          workerOnline,
-        );
 
   if (steps === null) {
     return (
@@ -85,14 +75,6 @@ export function MiniStepper({
         {counts === null ? null : (
           <span className="overview-stepper-counts tabular" title="Resolved steps and percentage">
             {counts}
-          </span>
-        )}
-        {estimate === null ? null : (
-          <span
-            className="overview-stepper-estimate"
-            data-stale={estimate.stale ? "true" : undefined}
-          >
-            {estimate.text}
           </span>
         )}
       </div>

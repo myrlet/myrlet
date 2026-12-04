@@ -2,7 +2,7 @@
  * UI-05: the List row's "unfinished" pill counts descendants, not the row
  * itself. The progress cell additionally splits by lifecycle: a terminal Task
  * keeps only its final recorded counts, while an active claim shows counts and
- * meter on one line with the Harness's reported estimate on the next.
+ * meter on one line. There is no whole-Task estimate.
  */
 
 import { cleanup, render } from "@testing-library/react";
@@ -144,7 +144,6 @@ describe("OutlineRow terminal progress", () => {
           resolvedSteps: 4,
           totalSteps: 4,
           percentage: 100,
-          estimatedRemainingMs: 0,
         },
       }),
     );
@@ -173,7 +172,6 @@ describe("OutlineRow terminal progress", () => {
           resolvedSteps: 2,
           totalSteps: 3,
           percentage: 66,
-          estimatedRemainingMs: 0,
         },
       }),
     );
@@ -204,7 +202,7 @@ describe("OutlineRow terminal progress", () => {
 });
 
 describe("OutlineRow active progress", () => {
-  it("puts nonshrinking counts and the meter on one line and the estimate on the next", () => {
+  it("puts nonshrinking counts and the meter on one line without an estimate", () => {
     const worker = makeWorker(WORKER_ID);
     const { container } = renderRow(
       snapshotRow({
@@ -215,7 +213,6 @@ describe("OutlineRow active progress", () => {
           resolvedSteps: 2,
           totalSteps: 5,
           percentage: 40,
-          estimatedRemainingMs: 5 * 60_000,
         },
       }),
       new Map([[WORKER_ID, worker]]),
@@ -223,7 +220,6 @@ describe("OutlineRow active progress", () => {
 
     const cell = progressCell(container);
     const line = cell.querySelector(".list-progress-line");
-    const age = cell.querySelector(".list-progress-age");
     expect(line?.querySelector(".list-progress-text")?.textContent).toBe("2/5");
     expect(line?.querySelector(".list-progress-text")?.getAttribute("title")).toBe(
       "Latest Progress: 2/5 steps",
@@ -232,34 +228,11 @@ describe("OutlineRow active progress", () => {
     expect(line?.querySelector('[role="progressbar"]')).not.toBeNull();
     expect(line?.textContent).not.toContain("%");
     expect(cell.textContent).not.toContain("%");
-    expect(age?.textContent).toBe("预计剩余 5 分钟");
-    expect(age?.getAttribute("data-stale")).toBeNull();
-    expect(line?.contains(age ?? null)).toBe(false);
+    expect(cell.querySelector(".list-progress-age")).toBeNull();
+    expect(cell.textContent).not.toContain("预计");
   });
 
-  it("keeps a stale estimate's original report time instead of sounding live", () => {
-    const worker = makeWorker(WORKER_ID);
-    const { container } = renderRow(
-      snapshotRow({
-        status: "dispatched",
-        claimedWorkerId: WORKER_ID,
-        updatedAtMs: Date.now() - 10 * 60_000,
-        progressSummary: {
-          resolvedSteps: 1,
-          totalSteps: 4,
-          percentage: 25,
-          estimatedRemainingMs: 60_000,
-        },
-      }),
-      new Map([[WORKER_ID, worker]]),
-    );
-
-    const age = progressCell(container).querySelector(".list-progress-age");
-    expect(age?.getAttribute("data-stale")).toBe("true");
-    expect(age?.textContent).toMatch(/^上次预计剩余 1 分钟 · \d+ 分钟前$/);
-  });
-
-  it("omits the estimate line when the Harness reported no estimate", () => {
+  it("renders counts and the meter without a whole-Task estimate", () => {
     const worker = makeWorker(WORKER_ID);
     const { container } = renderRow(
       snapshotRow({
@@ -270,7 +243,6 @@ describe("OutlineRow active progress", () => {
           resolvedSteps: 1,
           totalSteps: 3,
           percentage: null,
-          estimatedRemainingMs: null,
         },
       }),
       new Map([[WORKER_ID, worker]]),

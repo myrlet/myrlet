@@ -1358,17 +1358,6 @@
   font-size: 10.5px;
 }
 
-.overview-stepper-estimate {
-  flex: 1 1 100%;
-  color: var(--text-muted);
-  font-size: 10px;
-  line-height: 1.35;
-}
-
-.overview-stepper-estimate[data-stale="true"] {
-  color: var(--status-queued-fg);
-}
-
 /* The track is a single row of nodes; a long plan scrolls inside it rather
    than wrapping into a block that outgrows the header above. */
 .overview-stepper-track {

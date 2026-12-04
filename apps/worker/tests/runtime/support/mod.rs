@@ -1071,7 +1071,7 @@ pub fn progress_report(
     observed_at_ms: i64,
     index: u32,
     title: &str,
-    estimated_remaining_ms: Option<u64>,
+    estimate_min: u32,
 ) -> ProgressReportRequest {
     ProgressReportRequest {
         observed_at_ms,
@@ -1081,11 +1081,10 @@ pub fn progress_report(
                 title: title.to_owned(),
                 status: myrlet_protocol::StepStatus::Running,
                 detail: None,
+                estimate_min,
                 started_at_ms: None,
                 ended_at_ms: None,
-                estimated_end_at_ms: None,
             }],
-            estimated_remaining_ms,
         },
     }
 }

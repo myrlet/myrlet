@@ -255,24 +255,18 @@ fn progress_watch_validates_normalizes_and_never_creates_the_file() {
         "partial JSON is invalid, never relayed"
     );
 
-    write(
-        br#"{"progress":[{"index":1,"title":"starting","status":"running"}],"estimatedRemainingMs":0}"#,
-    );
+    write(br#"{"progress":[{"index":1,"title":"starting","status":"running","estimateMin":5}]}"#);
     let first = match read_local_progress(&path) {
         LocalProgress::Report(snapshot) => snapshot,
         other => panic!("a valid report reads: {other:?}"),
     };
     assert_eq!(first.sha256.len(), 64);
     assert_eq!(first.sha256, myrlet_protocol::sha256_hex(&first.canonical));
-    assert_eq!(
-        first.document.estimated_remaining_ms,
-        Some(0),
-        "zero is valid"
-    );
+    assert_eq!(first.document.progress[0].estimate_min, 5);
 
     // Formatting, member order, and unknown fields never change the digest.
     write(
-        br#"{"unknown":true,"estimatedRemainingMs":0,"progress":[{"status":"running","title":"starting","index":1,"extra":null}]}"#,
+        br#"{"unknown":true,"estimatedRemainingMs":0,"progress":[{"status":"running","title":"starting","index":1,"estimateMin":5,"extra":null}]}"#,
     );
     let same = match read_local_progress(&path) {
         LocalProgress::Report(snapshot) => snapshot,
@@ -280,7 +274,7 @@ fn progress_watch_validates_normalizes_and_never_creates_the_file() {
     };
     assert_eq!(same.sha256, first.sha256, "the normalized digest is stable");
 
-    write(br#"{"progress":[{"index":2,"title":"later","status":"pending"}]}"#);
+    write(br#"{"progress":[{"index":2,"title":"later","status":"pending","estimateMin":1}]}"#);
     let changed = match read_local_progress(&path) {
         LocalProgress::Report(snapshot) => snapshot,
         other => panic!("a valid report reads: {other:?}"),
@@ -517,7 +511,9 @@ fn startup_prompt_names_the_task_directory_and_the_done_command() {
     // The Progress portion is self-contained and names both the file and the sync command.
     assert!(prompt.contains("Progress file: /var/lib/myrlet/worker/tasks/task_01/progress.json\n"));
     assert!(prompt.contains("myrlet progress sync task_01"));
-    assert!(prompt.contains("estimatedRemainingMs"));
+    assert!(prompt.contains("estimateMin"));
+    assert!(!prompt.contains("estimatedRemainingMs"));
+    assert!(!prompt.contains("estimatedEndAtMs"));
     assert!(prompt.contains("skipped"));
     assert!(prompt.contains(r#"{"progress":[]}"#));
     for forbidden in [

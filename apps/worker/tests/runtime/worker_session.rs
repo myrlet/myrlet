@@ -23,7 +23,7 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     let progress = task_dir.join("progress.json");
     let result = task_dir.join("result.md");
     let script = format!(
-        "umask 077; mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"step one\",\"status\":\"running\"}}]}}' > {}; \
+        "umask 077; mkdir -p {}; printf '{{\"progress\":[{{\"index\":1,\"title\":\"step one\",\"status\":\"running\",\"estimateMin\":1}}]}}' > {}; \
          printf '{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"working\"}}]}},\"parent_tool_use_id\":null}}\\n' >> {}; \
          printf '# Result\\n\\nFindings.' > {}; sleep 1.5",
         task_dir.display(),

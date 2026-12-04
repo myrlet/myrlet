@@ -124,7 +124,7 @@ fn non_option_fields_are_required_while_option_fields_stay_optional() {
 #[test]
 fn pending_progress_stores_the_report_instead_of_a_byte_array() {
     let document = ProgressFileDocument::parse_bounded(
-        br#"{"progress":[{"index":1,"title":"Build","status":"running"}]}"#,
+        br#"{"progress":[{"index":1,"title":"Build","status":"running","estimateMin":5}]}"#,
     )
     .unwrap();
     let snapshot = crate::progress_watch::ProgressSnapshot::of(&document).unwrap();

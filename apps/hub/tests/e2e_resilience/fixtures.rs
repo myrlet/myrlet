@@ -199,7 +199,7 @@ executors:
           esac
         done
         umask 077
-        printf '{"progress":[{"index":1,"title":"gpu queued ok","status":"done"}]}' > "$progress"
+        printf '{"progress":[{"index":1,"title":"gpu queued ok","status":"done","estimateMin":1}]}' > "$progress"
 "#;
     document.replace("HUB_URL", hub_url)
 }

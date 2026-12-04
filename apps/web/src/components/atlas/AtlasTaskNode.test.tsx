@@ -118,7 +118,6 @@ describe("Atlas Task card information allocation", () => {
         resolvedSteps: 3,
         totalSteps: 5,
         percentage: 60,
-        estimatedRemainingMs: 900_000,
       },
     });
 
