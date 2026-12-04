@@ -396,10 +396,11 @@ function renderInline(text, sourcePath) {
 
   work = escapeHtml(work);
 
-  work = work.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => {
+  work = work.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;(.*?)&quot;)?\)/g, (_, label, url, title) => {
     const { href, external } = resolveLink(url.trim(), sourcePath);
+    const titleAttr = title ? ` title="${title}"` : '';
     const attrs = external ? ' target="_blank" rel="noopener noreferrer"' : '';
-    return `<a href="${escapeHtml(href)}"${attrs}>${label}</a>`;
+    return `<a href="${escapeHtml(href)}"${titleAttr}${attrs}>${label}</a>`;
   });
 
   work = work.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');

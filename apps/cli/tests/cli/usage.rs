@@ -1,5 +1,7 @@
 //! Global flags, help, usage errors, and the CLI reference check.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::support::*;
 
 #[tokio::test]
@@ -136,6 +138,218 @@ async fn help_and_cli_reference_agree() {
             help_commands.contains(command),
             "`{command}` is in cli.md but missing from --help"
         );
+    }
+}
+
+/// Every option in `myrlet --help` must also appear in the documented synopsis for that
+/// command, and every documented option must appear in `--help`. Command-name agreement
+/// alone would miss a flag that is documented but unsupported, or supported but hidden.
+#[tokio::test]
+async fn help_and_cli_reference_agree_on_options() {
+    let (help, _) = ok(&["--help"], "http://127.0.0.1:1").await;
+    let help_commands = help_command_options(&help);
+    let reference = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/cli.md"),
+    )
+    .unwrap();
+    let documented = reference_command_options(&reference);
+
+    let mut problems = Vec::new();
+    for (command, help_options) in &help_commands {
+        let Some(reference_options) = documented.get(command) else {
+            problems.push(format!("`{command}` is in --help but not in cli.md"));
+            continue;
+        };
+        for option in help_options.all.difference(&reference_options.all) {
+            problems.push(format!(
+                "`{command}` option {option} is in --help but missing from cli.md"
+            ));
+        }
+        for option in reference_options.all.difference(&help_options.all) {
+            problems.push(format!(
+                "`{command}` option {option} is in cli.md but missing from --help"
+            ));
+        }
+        for option in help_options
+            .required
+            .difference(&reference_options.required)
+        {
+            problems.push(format!(
+                "`{command}` option {option} is required in --help but optional in cli.md"
+            ));
+        }
+        for option in reference_options
+            .required
+            .difference(&help_options.required)
+        {
+            problems.push(format!(
+                "`{command}` option {option} is required in cli.md but optional in --help"
+            ));
+        }
+    }
+    for command in documented.keys() {
+        if !help_commands.contains_key(command) {
+            problems.push(format!("`{command}` is in cli.md but not in --help"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Option names and requiredness for one command.
+#[derive(Default)]
+struct CommandOptions {
+    all: BTreeSet<String>,
+    required: BTreeSet<String>,
+}
+
+impl CommandOptions {
+    fn extend(&mut self, text: &str) {
+        self.all.extend(option_names(text));
+        self.required.extend(required_option_names(text));
+    }
+}
+
+/// The `<group> <command>` prefix of each entry in the `--help` usage block.
+///
+/// Entries are indented by exactly two spaces; option continuation lines are indented
+/// further but stay left of the description column. Description prose starts at column
+/// 40 and is ignored so its wording cannot masquerade as an option.
+fn help_command_options(help: &str) -> BTreeMap<String, CommandOptions> {
+    let mut commands = BTreeMap::new();
+    let mut current: Option<String> = None;
+    for line in help.lines() {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let trimmed = line.trim_start();
+        if indent == 0 {
+            current = None;
+            continue;
+        }
+        if indent == 2 {
+            if trimmed.starts_with("MYRLET_") {
+                current = None;
+                continue;
+            }
+            // The usage portion ends before the description column.
+            let usage = trimmed.split("  ").next().unwrap_or(trimmed);
+            let Some(command) = command_pair(usage) else {
+                current = None;
+                continue;
+            };
+            commands
+                .entry(command.clone())
+                .or_insert_with(CommandOptions::default)
+                .extend(usage);
+            current = Some(command);
+        } else if let Some(command) = &current {
+            if indent < 40 {
+                commands
+                    .entry(command.clone())
+                    .or_insert_with(CommandOptions::default)
+                    .extend(trimmed);
+            }
+        }
+    }
+    commands
+}
+
+/// The `<group> <command>` prefix and options for each documented command row.
+///
+/// A row's Command cell may contain two alternatives separated by ` / `; both are
+/// documented commands, and escaped pipes inside a value list are not cell separators.
+fn reference_command_options(reference: &str) -> BTreeMap<String, CommandOptions> {
+    let mut commands = BTreeMap::new();
+    for row in reference
+        .lines()
+        .filter(|line| line.starts_with("| `myrlet "))
+    {
+        let cells = unescaped_table_cells(row);
+        let Some(cell) = cells.get(1) else {
+            continue;
+        };
+        let cell = cell.trim().replace('`', "");
+        for alternative in cell.split(" / ") {
+            let alternative = alternative.trim();
+            let alternative = alternative.strip_prefix("myrlet ").unwrap_or(alternative);
+            let Some(command) = command_pair(alternative) else {
+                continue;
+            };
+            commands
+                .entry(command)
+                .or_insert_with(CommandOptions::default)
+                .extend(alternative);
+        }
+    }
+    for options in commands.values_mut() {
+        options.all.remove("--json");
+        options.required.remove("--json");
+    }
+    commands
+}
+
+/// Split a Markdown table row on pipes that are not escaped as `\|`.
+fn unescaped_table_cells(row: &str) -> Vec<&str> {
+    let bytes = row.as_bytes();
+    let mut cells = Vec::new();
+    let mut start = 0;
+    for (index, byte) in bytes.iter().enumerate() {
+        if *byte == b'|' && (index == 0 || bytes[index - 1] != b'\\') {
+            cells.push(&row[start..index]);
+            start = index + 1;
+        }
+    }
+    cells.push(&row[start..]);
+    cells
+}
+
+/// Extract every `--flag` token from a usage or option fragment.
+fn option_names(text: &str) -> BTreeSet<String> {
+    let mut options = BTreeSet::new();
+    for_each_flag(text, |name, _| {
+        options.insert(name.to_string());
+    });
+    options
+}
+
+/// Extract the `--flag` tokens that are not wrapped in `[...]`, so a flag documented as
+/// required in one source and optional in the other is reported.
+fn required_option_names(text: &str) -> BTreeSet<String> {
+    let mut required = BTreeSet::new();
+    for_each_flag(text, |name, optional| {
+        if !optional {
+            required.insert(name.to_string());
+        }
+    });
+    required
+}
+
+/// Scan `--flag` tokens and classify each as optional when the nearest non-space
+/// character before it is `[`.
+fn for_each_flag(text: &str, mut visit: impl FnMut(&str, bool)) {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index + 2 <= bytes.len() {
+        if bytes[index] == b'-' && bytes[index + 1] == b'-' {
+            let start = index;
+            let mut end = index + 2;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_lowercase()
+                    || bytes[end].is_ascii_digit()
+                    || bytes[end] == b'-')
+            {
+                end += 1;
+            }
+            let name = text[start..end].trim_end_matches('-');
+            if name.len() > 2 {
+                let mut before = start;
+                while before > 0 && bytes[before - 1].is_ascii_whitespace() {
+                    before -= 1;
+                }
+                visit(name, before > 0 && bytes[before - 1] == b'[');
+            }
+            index = end.max(index + 2);
+        } else {
+            index += 1;
+        }
     }
 }
 

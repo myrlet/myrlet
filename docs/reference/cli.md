@@ -10,13 +10,13 @@ This is the authoritative reference for exact CLI syntax and behavior. The [Myrl
 | --- | --- | --- |
 | `myrlet [--json] tasks list [--limit <n>] [--status <s>] [--parent-task-id <id>] [--workspace <id>] [--claimed-worker-id <wkr_…>] [--owner-worker-id <wkr_…>] [--cursor <c>]` | Owner or Admin | Global Task summaries, newest-first; filters combine with `AND`, `--cursor` continues from a prior page's `nextCursor` |
 | `myrlet [--json] tasks show <id>` | Worker, Owner, or Admin | One Task: full for the Worker's claimed Task, Owner/Admin, or a one-hop summary for a directly related Task |
-| `myrlet [--json] tasks tree <id>` | Worker, Owner, or Admin | Bounded ancestors/descendants for Owner/Admin; Worker access anchors to its claimed Task and returns one-hop related summaries |
+| `myrlet [--json] tasks tree <id> [--direction ancestors\|descendants] [--max-depth <n>] [--limit <n>]` | Worker, Owner, or Admin | Bounded ancestors/descendants for Owner/Admin; Worker access anchors to its claimed Task and returns one-hop related summaries |
 | `myrlet [--json] tasks eligibility <id>` | Worker, Owner, or Admin | Whether a Task is claimable right now and which unfinished prerequisites block it; Owner/Admin for any Task, a Worker for its claimed or directly related Task |
 | `myrlet [--json] tasks activity <id> [--after <seq>] [--limit <n>]` | Worker, Owner, or Admin | The Task's ordered Activity timeline; the claiming Worker for its own Task, Owner/Admin for any Task |
 | `myrlet [--json] workers list` | Owner or Admin | Enrolled Workers, tier, approval, and scheduling inventory |
 | `myrlet [--json] workers show <id>` | Owner or Admin | One Worker, tier, approval, scheduling inventory (with derived `unknownCapabilities`), and claimable Task IDs |
 | `myrlet [--json] events watch [--cursor <seq>] [--limit <n>]` | Owner or Admin | Long-running Snapshot and event lines plus the SSE event stream; `--json` emits NDJSON, the default is human-readable; reconnects on EOF and transient errors (see [Events Watch](#events-watch)) |
-| `myrlet [--json] tasks submit [--idempotency-key <key>] --title <t> --prompt <p>` | Owner or Admin | Submit inline; add `--parent-task-id`, `--workspace` (default `general`), `--depends-on`, `--capability` (names from the Hub capability list), `--input`/`--expected-output` (JSON values), `--ref` (repeatable), `--preferred-executor-kind` |
+| `myrlet [--json] tasks submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--workspace <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <wkr_…>] [--preferred-role <role>] [--preferred-executor-kind claude\|codex\|pi\|process] [--preferred-model <model>] [--timeout-seconds <n>]` | Owner or Admin | Submit inline; `--workspace` defaults to `general`, `--capability` names come from the Hub capability list, `--input`/`--expected-output` take JSON values, and the `--preferred-*` flags set soft routing preferences |
 | `myrlet [--json] tasks submit --file <def.json> [--idempotency-key <key>]` | Owner or Admin | Submit from a full `TaskDefinition` |
 | `myrlet [--json] tasks retry <id> [--idempotency-key <key>]` | Owner or Admin | Business retry: read `<id>`'s definition and submit a **new** Task with the same definition and `sourceTaskId` = `<id>`; never cancels or replaces the source |
 | `myrlet [--json] tasks import --file <bundle> [--idempotency-key <key>]` | Owner or Admin | Atomically submit up to 100 Tasks from a Bundle |
@@ -29,7 +29,7 @@ This is the authoritative reference for exact CLI syntax and behavior. The [Myrl
 | `myrlet result check <task-id>` | local socket | Advisory Markdown feedback; never blocks |
 | `myrlet result sync <task-id>` | local socket | Reconcile the Hub Result copy now |
 | `myrlet result status <task-id>` | local socket | Compare local and Hub copies without writing |
-| `myrlet [--json] workers enroll [--ttl-seconds <n>]` | Admin | Operator bootstrap: issue a one-time pairing code |
+| `myrlet [--json] workers enroll [--ttl-seconds <n>] [--suggested-worker-id <wkr_…>]` | Admin | Operator bootstrap: issue a one-time pairing code; `--suggested-worker-id` supplies a default Worker ID when pairing omits one |
 | `myrlet [--json] workers rotate <id>` / `workers revoke <id>` | Admin | Operator credential administration |
 | `myrlet [--json] workers approve <id>` | Admin | Admit a pending Worker to scheduling; repeating it succeeds |
 | `myrlet [--json] workers update <id> [--permission-tier worker\|owner] [--name <t>] [--role <r>]...` | Admin | Set any present Worker attribute (permission tier, display `name`, `roles`); never creates a credential or Agent identity |

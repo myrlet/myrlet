@@ -12,7 +12,7 @@ Use this skill for visual or interaction work in `apps/web/`: new screens, layou
 Read these repository files before changing the UI:
 
 - `docs/design/ui-system.md` — normative visual and interaction system.
-- `docs/architecture/README.md` — canonical product boundaries and V1 non-goals.
+- `docs/architecture/README.md` — canonical product boundaries and non-goals.
 - `apps/web/src/styles/tokens.css` — implemented semantic tokens and theme values.
 - The relevant feature component and styles under `apps/web/src/` — current ownership and cascade are authoritative for implementation details.
 

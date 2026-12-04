@@ -59,4 +59,4 @@ To roll back, stop all processes, restore the matching backup and previous binar
 
 ## Schema changes
 
-The pre-release policy applies schema changes in place with no migration, compatibility column, dual-read path, or data rewrite. A Hub database created before an incompatible cutover is neither rewritten nor deleted; the operator must start the new Hub from a fresh `hub.sqlite`. See [Schema cutover](../architecture/storage.md#schema-cutover). Removing a database or Worker Task directory is destructive: confirm the exact path and take a backup first.
+An incompatible schema cutover requires a fresh `hub.sqlite`; the old database is neither rewritten nor deleted. Start the new Hub from a new database and keep the old file until you have verified the upgrade. The policy is owned by [Schema cutover](../architecture/storage.md#schema-cutover). Removing a database or Worker Task directory is destructive: confirm the exact path and take a backup first.

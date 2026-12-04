@@ -20,7 +20,7 @@ crates/protocol (myrlet-protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & pa
 ```
 
 - No library crate depends on an app crate. `apps/cli` and `crates/client` MUST NOT depend on any GUI framework.
-- `myrlet-protocol` also hosts native-only protocol helpers (filesystem and path-safety checks) that are not usable on a browser target. Because V1 is native-only, that does not constrain the shipped crates; a browser target would be a future contract change.
+- `myrlet-protocol` also hosts native-only protocol helpers (filesystem and path-safety checks) that are not usable on a browser target. Because `0.1.0` is native-only, that does not constrain the shipped crates; a browser target would be a future contract change.
 - Keep modules cohesive and cleanly decoupled (target **<= 300–400 LOC** per production `.rs` file; split distinct domain responsibilities instead of building monolithic files).
 - Production builds MUST NOT bundle test fixtures, demo datasets, or developer component galleries.
 
@@ -42,9 +42,9 @@ Binary names (`hub`, `worker`, `myrlet`) map 1:1 to the [`Dockerfile`](../../Doc
 
 All clients are thin presentation/automation shells over the Hub HTTP/SSE API; none owns a second Task state machine or scheduler. The Hub evaluates the credential's actual permission tier for every operation.
 
-V1 (`0.1.0`) ships the three pure-Rust binaries above, the same-origin Web UI compiled into `hub`, and one Agent Skill.
+Release `0.1.0` ships the three pure-Rust binaries above, the same-origin Web UI compiled into `hub`, and one Agent Skill.
 
-| Surface | Binary / Crate | V1 Scope |
+| Surface | Binary / Crate | Scope |
 | --- | --- | --- |
 | **CLI** | `myrlet` (`apps/cli`) | Supports all three tiers; Hub enforces each operation. Exact syntax and per-command credentials: [CLI reference](../reference/cli.md). |
 | **Shared Client SDK** | `myrlet-client` (`crates/client`) | One `Client` over the native `reqwest`/Tokio transport using canonical `myrlet-protocol` DTOs. A programmatic client may authenticate with a `worker`, `owner`, or `admin` credential. There is no browser transport and `wasm32-unknown-unknown` is not a supported target. Worker-originated claim and report writes carry the live WSS connection token and belong to the Worker daemon, not the SDK. |
@@ -57,7 +57,7 @@ V1 (`0.1.0`) ships the three pure-Rust binaries above, the same-origin Web UI co
 
 ### Desktop Shell (next iteration)
 
-Planned, not shipped in V1:
+Planned, not shipped in `0.1.0`:
 
 - **Desktop shell** — an optional Tauri 2 wrapper in a later iteration, hosting the same embedded Web UI as a native window without forking the web surface. As a human UI client, it requires Admin.
 - **Owner Agent (optional, BYOK)** — a future graphical Client MAY offer an optional BYOK Owner Agent (e.g., via Pi SDK) running strictly at the Client boundary through ordinary Hub APIs; it MUST NEVER become a Hub, Worker, CLI, or core Client dependency. If the Owner Agent runs inside a Worker, it uses that Worker's identity and tier.

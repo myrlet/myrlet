@@ -9,7 +9,9 @@ Myrlet documentation has exactly two responsibilities:
 | Responsibility | Location | Audience | Purpose |
 | --- | --- | --- | --- |
 | **Guides** | `docs/guides/` | Users and operators | Help someone understand and accomplish a real task with Myrlet. |
-| **Internal constraints** | Everywhere else under `docs/`, plus the root product, contribution, security, and support files | Maintainers, contributors, and Agents | Constrain product, architecture, design, engineering, and verification decisions. |
+| **Internal constraints** | Everywhere else under `docs/`, plus `PRODUCT.md`, `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`, `AGENTS.md`, and Agent-facing assets under `skills/` | Maintainers, contributors, and Agents | Constrain product, architecture, design, engineering, and verification decisions. |
+
+The governed set is every Markdown document under `docs/`, those root files, and the Agent Skills under `skills/`. Everything outside that set is not documentation governed by this file.
 
 `docs/guides/` is the **only** directory published to the documentation website. Internal documentation is never a second user-documentation system and is never published.
 
@@ -23,11 +25,11 @@ Myrlet documentation has exactly two responsibilities:
 
 ## Authority and ownership
 
-The authority order is: this governance file for documentation rules; `docs/architecture/` for the normative V1 contract; wire DTOs; source code and tests; then historical Issues, PRs, and Git history as context only.
+The authority order is: this governance file for documentation rules; `docs/architecture/` for the normative architecture contract; wire DTOs; source code and tests; then historical Issues, PRs, and Git history as context only.
 
 | Document | Owns |
 | --- | --- |
-| [Architecture contract](architecture/README.md) | Core boundary, identities, invariants, V1 non-goals, and the concept ownership index for every technical rule. |
+| [Architecture contract](architecture/README.md) | Core boundary, identities, invariants, non-goals, and the concept ownership index for every technical rule. |
 | [Task model](architecture/task-model.md) | Task fields, lifecycle, dependencies, submission and readiness, edits, bundles, retry, coordination-only parents. |
 | [Workspaces](architecture/workspaces.md) | Logical Workspace catalog and Task `workspaceId` reference. |
 | [Prompt and Skill Context](architecture/context.md) | Prompt/skill catalogs, bindings, claim snapshots, local context reads. |
@@ -43,6 +45,7 @@ The authority order is: this governance file for documentation rules; `docs/arch
 | [Product brief](../PRODUCT.md) | Product positioning, target users, principles, and scope. |
 | [Contributing](../CONTRIBUTING.md) | Engineering conventions, review policy, pre-release policy, and PR workflow. |
 | [Agent instructions](../AGENTS.md) | Repository rules for coding Agents. |
+| [Agent Skills](../skills/) | Agent-facing operating and design instructions; they link to their owning documents instead of restating them. |
 | [Security policy](../SECURITY.md) | Private vulnerability reporting and supported-version policy. |
 
 When a rule changes, change it in its owning document and link to it elsewhere. Do not copy the rule into a second document.
@@ -69,9 +72,9 @@ A guide contains only what a user needs for its task: purpose, prerequisites, pr
 
 1. **One fact, one owner, one place.** Do not maintain duplicate field tables, protocol definitions, configuration schemas, permission matrices, or command references.
 2. **Link, do not copy.** When another document needs a fact, link to its authoritative section. Preserve stable anchors where practical, and update every affected link when a document is merged, moved, or removed.
-3. **Change the owning document first.** A product or architectural change updates its owning internal document in the same PR that implements or accepts it. If the change alters an accepted V1 contract, follow the Architecture Change Issue process in [CONTRIBUTING.md](../CONTRIBUTING.md).
+3. **Change the owning document first.** A product or architectural change updates its owning internal document in the same PR that implements or accepts it. If the change alters an accepted architecture contract, follow the Architecture Change Issue process in [CONTRIBUTING.md](../CONTRIBUTING.md).
 4. **No meaningless documentation edits.** A PR that changes neither product behavior nor an architectural constraint does not need a documentation change. A PR that does must evaluate the affected guides and internal documents.
 5. **Accepted decisions over proposals.** Internal documents record accepted behavior and constraints. Historical discussion, superseded alternatives, and unresolved explorations do not belong in them; keep those in the Issue or PR that owns the decision.
-6. **Delete rather than preserve.** Remove a document that no longer has an owner, duplicates another document, or records only obsolete history. Do not keep redirect stubs, version labels, or archived copies inside the documentation tree.
+6. **Delete rather than preserve.** Remove a document that no longer has an owner, duplicates another document, or records only obsolete history. Do not keep redirect stubs or archived copies inside the documentation tree. A version label is allowed only where the statement depends on a specific shipped release; it never labels the current contract.
 7. **Verify before claiming.** Run the documentation checks in [Development verification](contributing/verification.md#documentation-checks). A guide command, configuration example, or feature claim must match the current implementation.
 8. **Agents follow the same rules.** An Agent changing documentation must identify the owning document, avoid duplicating content, update links, and run the same checks. Agents must not invent product behavior or silently resolve conflicting sources; record an unresolved conflict for a human decision.

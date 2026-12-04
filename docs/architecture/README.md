@@ -1,4 +1,4 @@
-# Myrlet V1 Architecture
+# Myrlet Architecture
 
 This directory is the **single normative contract** for Myrlet's first release (`0.1.0`).
 Myrlet is a self-hosted, single-Hub, cross-host Task Broker connecting Humans, Owner Agents, and enrolled Workers across machines.
@@ -85,7 +85,7 @@ Never collapse these identities into one another or let one grant the authority 
 
 ### Authorization Identities
 
-V1 has two principal kinds: the **Worker principal** (its Hub-issued credential binds `workerId`; the Hub assigns the `worker` or `owner` permission tier, and a new pairing defaults to `worker`) and the **Admin principal** (`MYRLET_ADMIN_TOKEN`, the only holder of the `admin` tier). The `owner` tier is a permission tier on the Worker principal, not a separate identity, and grants no write authority over a Task the Worker does not own directly or through an ancestor.
+Myrlet has two principal kinds: the **Worker principal** (its Hub-issued credential binds `workerId`; the Hub assigns the `worker` or `owner` permission tier, and a new pairing defaults to `worker`) and the **Admin principal** (`MYRLET_ADMIN_TOKEN`, the only holder of the `admin` tier). The `owner` tier is a permission tier on the Worker principal, not a separate identity, and grants no write authority over a Task the Worker does not own directly or through an ancestor.
 
 The full tier table, authentication rules, and per-tier authority live in [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). Harness Session, Thread, and Workspace identifiers are **Harness-private** and are not Myrlet identities.
 
@@ -107,7 +107,7 @@ The full tier table, authentication rules, and per-tier authority live in [Autho
 - **harnessSummary** — the last assistant text captured from Harness output; it is never a Result and never a verdict.
 - **executionRef** — a Worker-local handle to one submitted Harness process, encoding the boot ID, process-group ID, and group-leader start time.
 
-## V1 Core Invariants
+## Core Invariants
 
 1. **Single authoritative Hub**: One Hub process with one local SQLite database coordinates its enrolled Workers. Multi-Hub coordination and shared-DB multi-Hub operation are unsupported.
 2. **Submission authorizes execution**: There is no separate user-facing dispatch command. `submit` (and atomic `import`) moves a Task to `queued` when every declared prerequisite is already `finished`, and leaves it `held` otherwise.
@@ -124,11 +124,11 @@ The full tier table, authentication rules, and per-tier authority live in [Autho
 13. **One process per data root**: Hub and Worker each hold an exclusive, non-blocking OS file lock (`hub/hub.lock`, `worker/worker.lock`) for the process lifetime. A second process on the same `MYRLET_HOME` fails to start instead of sharing or corrupting state.
 14. **Code is a liability**: Keep the smallest responsibility, schema, and state space that satisfies these invariants.
 
-## Explicit V1 Non-Goals (Cut from Baseline)
+## Explicit Non-Goals (Cut from Baseline)
 
-To prevent over-engineering in `0.1.0`, the following are explicitly **excluded** from V1:
+To prevent over-engineering in `0.1.0`, the following are explicitly **excluded** from this contract:
 
-- Arbitrary configurable RBAC, custom permission scopes, multi-tenant isolation, explicit Task Assignment records / grant tokens, and per-Agent credentials. V1 uses only fixed `worker` / `owner` / `admin` tiers, Task ownership by an owner-tier Worker (authority inheriting down the tree), and one-hop related-Task visibility.
+- Arbitrary configurable RBAC, custom permission scopes, multi-tenant isolation, explicit Task Assignment records / grant tokens, and per-Agent credentials. Myrlet uses only fixed `worker` / `owner` / `admin` tiers, Task ownership by an owner-tier Worker (authority inheriting down the tree), and one-hop related-Task visibility.
 - Multi-stage credential issuance, per-Task or per-claim approval, approval workflows, Hub self-service configuration history or rollback, deterministic credential seed derivation, and proxy `X-Forwarded-For` rate limiters.
 - Task `priority` scheduling or validation ceremony, Human Inbox, and Owner notification delivery.
 - `GET /v1/work`, `GET /v1/history`, `POST /v1/matches/preview`, `POST /v1/task-bundles/preview`, Queue Intent stale reauthorization, and SHA-256 view-fingerprint / signed pagination cursors.

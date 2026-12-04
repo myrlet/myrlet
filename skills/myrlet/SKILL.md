@@ -8,7 +8,7 @@ description: Submit, inspect, claim, and monitor Myrlet Hub Tasks, and report do
 Use the `myrlet` CLI (built on `myrlet-client`). Do not build another HTTP client, scheduler, or Worker loop.
 
 - Exact command syntax and exit behavior: [CLI reference](../../docs/reference/cli.md).
-- Normative V1 contract: [Architecture](../../docs/architecture/README.md).
+- Normative contract: [Architecture](../../docs/architecture/README.md).
 - User-facing procedures: [Task workflow](../../docs/guides/tasks.md) and [Owner Agent integration](../../docs/guides/agent-integration.md).
 
 ## Authenticate

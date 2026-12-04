@@ -2,7 +2,7 @@
 
 Deploy Myrlet from release binaries or the published container images. This guide covers Hub and Worker startup, Worker approval, TLS, and container layouts. For a first local run from source, see [Getting started](getting-started.md). For backup, restore, and upgrades, see [Backup and recovery](backup-and-recovery.md).
 
-V1 ships three binaries — `hub`, `worker`, and `myrlet` — or the equivalent images (`ghcr.io/myrlet/{hub,worker,myrlet}`). The Hub and the all-in-one image serve the built-in Web UI from the same origin.
+Myrlet ships three binaries — `hub`, `worker`, and `myrlet` — or the equivalent images (`ghcr.io/myrlet/{hub,worker,myrlet}`). The Hub and the all-in-one image serve the built-in Web UI from the same origin.
 
 ## Data root
 
@@ -37,7 +37,7 @@ export MYRLET_ADMIN_TOKEN='<long-random-secret>'
 hub
 ```
 
-The Hub listens on `127.0.0.1:4140` by default and serves the Web UI same-origin. Both are configured only in `$MYRLET_HOME/hub/hub.yaml`, which accepts `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`; environment variables never override it. Set `uiEnabled: false` to serve the API only; UI paths then return `404 NotFound`. Every other bound is fixed (see [Fixed constants](../architecture/storage.md#fixed-constants)). Put a TLS reverse proxy in front of the Hub for any non-loopback network.
+The Hub listens on `127.0.0.1:4140` by default and serves the Web UI same-origin. Configuration lives only in `$MYRLET_HOME/hub/hub.yaml`; environment variables never override it. To serve the API without the Web UI, set `uiEnabled: false` there. See [`hub.yaml`](../architecture/storage.md#hubyaml) for the accepted keys and [Fixed constants](../architecture/storage.md#fixed-constants) for the bounds. Put a TLS reverse proxy in front of the Hub for any non-loopback network.
 
 The Hub holds `hub/hub.lock` for its process lifetime. A second Hub on the same `MYRLET_HOME` exits non-zero naming the holder's PID; see [Single-instance locks](../architecture/storage.md#single-instance-locks).
 
@@ -113,7 +113,13 @@ docker pull ghcr.io/myrlet/myrlet:edge
 
 Images are headless: release binaries plus `ca-certificates` on `debian:bookworm-slim`, with no Python, toolchain, dev tools, or demo fixtures. Each runs as unprivileged UID/GID `10001` with a private `0700` data root at `MYRLET_HOME=/var/lib/myrlet`.
 
-The examples bind port 4140 to host loopback. Before starting a Hub-only container, prepare the bind mount for UID/GID `10001` and set `bindAddr: 0.0.0.0:4140` in `hub/hub.yaml`. Run one example at a time.
+The examples bind port 4140 to host loopback. Both the Hub-only and all-in-one images run as UID/GID `10001`, so prepare the host bind-mount directory with that owner before starting either example:
+
+```bash
+sudo install -d -m 0700 -o 10001 -g 10001 /var/lib/myrlet
+```
+
+For the Hub-only image, also set `bindAddr: 0.0.0.0:4140` in `hub/hub.yaml`; the all-in-one entrypoint writes that default when no configuration is mounted. Run one example at a time.
 
 ```bash
 # Hub only: API and, by default, the built-in Web UI on the same origin
@@ -131,7 +137,13 @@ docker run --rm \
   ghcr.io/myrlet/myrlet:edge
 ```
 
-The all-in-one image leaves the approval policy untouched. Its entrypoint approves only the Worker it enrolled, converging again on every restart; any other Worker stays subject to the configured gate. The local Worker runs `slots: 1` with a single `process` Executor for a visible first Task. The `process` Executor is for tests, demos, and custom bridges only: it captures no Activity and has no session. Production Workers run a real Harness in an isolated VM or container.
+The all-in-one image leaves the approval policy untouched. Its entrypoint approves only the Worker it enrolled, converging again on every restart; any other Worker stays subject to the configured gate. The local Worker runs `slots: 2` with a single `process` Executor for a visible first Task. The `process` Executor is for tests, demos, and custom bridges only: it captures no Activity and has no session. Production Workers run a real Harness in an isolated VM or container.
+
+#### All-in-one trust boundary
+
+Treat `ghcr.io/myrlet/myrlet` as a trusted local or demo deployment, not as an isolation boundary. The entrypoint exports `MYRLET_ADMIN_TOKEN` so it can enroll and approve its local Worker, and the local Worker and every Harness it launches inherit that environment. The Hub and the Worker also share the container, UID/GID `10001`, and `MYRLET_HOME`, so a Harness in this image can read the Hub Admin token and any Hub data the Worker can read.
+
+Do not use the all-in-one image to execute untrusted Agents or Harnesses. For production, run the Hub and each Worker separately and isolate every Worker in its own VM or container, as described in [Harness environment boundary](#harness-environment-boundary) and [Security operations](security.md). Environment sanitization and Hub/Worker separation are tracked in [#159](https://github.com/myrlet/myrlet/issues/159).
 
 ### Standalone Worker on a second host
 
@@ -173,4 +185,4 @@ Approve the ID printed by `pair` and verify `myrlet --json workers list` shows i
 
 `GET /health` (also `/v1/health`) is the unauthenticated liveness probe used by container health checks. Scheduling readiness is separate: a Worker appears in `GET /v1/workers` with `online: true` and `approval: "approved"`. A pending Worker is healthy but claims nothing. See [Operations](operations.md) for monitoring.
 
-Images are published by [`.github/workflows/docker.yml`](../../.github/workflows/docker.yml) on `main` (tag `edge` and `sha-*`), on `v*` tags (`latest` and semver), and on `workflow_dispatch`. Pull requests build without pushing to verify the Dockerfile. Bind-mount data directories with the `10001` owner, and keep Hub and Workers on the same release.
+Images are published by [`.github/workflows/docker.yml`](../../.github/workflows/docker.yml) on `main` (tag `edge` and `sha-*`), on `v*` tags (`latest` and semver), and on `workflow_dispatch`. Pull requests build without pushing to verify the Dockerfile. Keep Hub and Workers on the same release.

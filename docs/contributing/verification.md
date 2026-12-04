@@ -63,6 +63,19 @@ A build has been cancelled and its dependent review Task is still `held`. The Ow
 
 The prompt for execution A supplies `done` with A’s Task ID. A calls it and receives a local acknowledgment while its process is still alive. The Hub can have its Result before the Worker observes process-group end and reports Finish. After Slot reuse, replay A’s command and verify that B’s Result and lifecycle remain untouched. Compare the [local command boundary](../architecture/platform.md#execution-local-cli-commands) with the [Worker’s wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
 
+### Offline Hub-managed Context reads
+
+This scenario checks that claim-captured prompt and skill bytes survive a Hub outage and a Worker restart. It remains a manual acceptance scenario: individual local-read and recovery paths are covered by tests, but no single automated test exercises this complete sequence.
+
+1. Claim a Task whose bindings include a prompt long enough to page and a Skill whose reference file the Harness has not opened.
+2. Capture the Context snapshot staged for that claim and the first page of `myrlet context prompts read <task-id>`.
+3. Disconnect the Hub.
+4. Continue reading the remaining prompt pages and open the previously unread Skill reference file. Both reads must return the content captured at claim time.
+5. Restart the Worker while the Hub is still unreachable.
+6. Repeat the reads for the same Task ID and verify that the original captured content is still available.
+
+The capture and read rules are owned by [Prompt and Skill Context — Claim snapshot and budget](../architecture/context.md#claim-snapshot-and-budget) and [Local reads and paging](../architecture/context.md#local-reads-and-paging); the restart boundary by [Worker protocol — Restart recovery](../architecture/worker-protocol.md#restart-recovery).
+
 ### Claim races, lost acknowledgements, and recovery
 
 | Scenario | Expected observation |

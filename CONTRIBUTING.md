@@ -19,9 +19,9 @@ type(scope): description
 
 Before adding any new table, state, HTTP route, WSS frame, trait, config option, cache, lock, or retry/recovery path, answer all five questions:
 
-1. Is it listed under **Explicit V1 Non-Goals** in `docs/architecture/README.md`? *(If yes, stop immediately.)*
+1. Is it listed under **Explicit Non-Goals** in `docs/architecture/README.md`? *(If yes, stop immediately.)*
 2. Can an existing table, state, or field represent it without adding a new mechanism?
-3. Does a concrete, supported V1 runtime path require it—not a hypothetical topology or test-only scenario?
+3. Does a concrete, supported runtime path require it—not a hypothetical topology or test-only scenario?
 4. Does a new abstraction or config knob have **at least two** real callers today? *(If not, inline it.)*
 5. Can narrowing a responsibility boundary eliminate the need for coordination machinery altogether?
 

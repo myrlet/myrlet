@@ -88,7 +88,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 - `queuedForMs`: elapsed time since the Task was created (`now - createdAtMs`); `null` unless it is `queued`. The Hub stores no separate queue-entry timestamp, so any time the Task spent `held` before it became `queued` is included.
 - A pending approval gate can leave `onlineEligibleWorkerCount` at `0` while Workers are online; the field therefore reflects approval and capability fit, not raw connectivity.
 
-## V1 Endpoint Surface
+## Endpoint Surface
 
 ### Public & Health
 
@@ -143,7 +143,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | `POST /v1/tasks/{id}/owner` | Take ownership of a Task (`Idempotency-Key` required); emits `task.owner_changed`. See [Authorization — Task ownership](authorization.md#task-ownership). |
 | `POST /v1/task-bundles/import` | Atomically submit up to 100 Tasks with local `clientRef` resolution (`Idempotency-Key`). See [Task model — Task Bundle Import](task-model.md#task-bundle-import). |
 
-This tier exposes the Task coordination operations already defined by the V1 Task Model. It does not introduce a separate dispatch or assignment API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference.
+This tier exposes the Task coordination operations already defined by the [Task model](task-model.md). It does not introduce a separate dispatch or assignment API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference.
 
 ### Admin Control Plane (`Authorization: Bearer <admin-token>`)
 

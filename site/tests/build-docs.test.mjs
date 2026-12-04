@@ -45,6 +45,7 @@ printf '<sample>'
 \`\`\`
 
 [Next](next.md#details) and [contract](../architecture/context.md).
+[Titled](next.md#details "Guide title").
 `);
   await writeFile(path.join(guides, 'next.md'), '# Next\n\n## Details\n');
   execFileSync(process.execPath, [path.join(site, 'build-docs.mjs')]);
@@ -121,6 +122,11 @@ test('queued and finished use distinct status glyphs', async () => {
   assert.match(html, /pill-queued"><span class="pill-glyph">◌<\/span>queued/);
   assert.match(html, /pill-finished"><span class="pill-glyph">◎<\/span>finished/);
   assert.doesNotMatch(html, /pill-finished"><span class="pill-glyph">○</);
+});
+
+test('a titled Markdown link keeps the title out of its href', () => {
+  assert.match(article, /<a href="\.\/next#details" title="Guide title">Titled<\/a>/);
+  assert.doesNotMatch(article, /href="[^"]*Guide title[^"]*"/);
 });
 
 test('generated guides carry the shared adaptive theme contract', () => {

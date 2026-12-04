@@ -16,7 +16,7 @@ The Hub owns catalog content and bindings at exactly three scopes:
 | `workspace:<workspaceId>` | Claims for Tasks in that existing Workspace. |
 | `worker:<workerId>` | Claims made by that existing Worker. |
 
-Each binding has separate ordered `prompts` and `skills` name lists. A binding write replaces both lists at that scope. Updates replace the current catalog content in place. V1 exposes current content only: there is no revision catalog, history browser, retention policy, or user-facing revision identifier.
+Each binding has separate ordered `prompts` and `skills` name lists. A binding write replaces both lists at that scope. Updates replace the current catalog content in place. This release exposes current content only: there is no revision catalog, history browser, retention policy, or user-facing revision identifier.
 
 ## Resolution and duplicate handling
 
