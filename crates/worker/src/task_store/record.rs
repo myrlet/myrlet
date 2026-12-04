@@ -9,7 +9,6 @@ use myrlet_protocol::ExecutorKind;
 use myrlet_protocol::{ExecutionRef, SlotId, TaskId};
 use myrlet_protocol::{ProgressFileDocument, ProgressReportRequest};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// One Progress write the Worker has decided to send and not yet had acknowledged.
@@ -130,9 +129,6 @@ pub struct LocalTaskRecord {
     /// The observation stamp and digest persisted **before** sending, so a lost
     /// acknowledgement replays byte-identically. Advanced only on a newer snapshot.
     pub progress_pending: Option<PendingProgress>,
-    /// Actual step ends observed by the Worker on a terminal transition, keyed by the
-    /// Harness-stable step index. Never authored by the Harness and never estimated.
-    pub progress_ended_at_ms: BTreeMap<u32, u64>,
     /// Highest `observedAtMs` already persisted for a Progress write.
     pub last_progress_observed_ms: Option<i64>,
     /// Highest `observedAtMs` already used for a Result report; the Hub rejects regressions.
@@ -183,7 +179,6 @@ impl LocalTaskRecord {
             result_pending: None,
             progress_acked_sha256: None,
             progress_pending: None,
-            progress_ended_at_ms: BTreeMap::new(),
             last_progress_observed_ms: None,
             last_result_observed_ms: None,
             cancel: None,

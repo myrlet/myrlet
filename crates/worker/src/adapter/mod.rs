@@ -139,10 +139,12 @@ Each step requires index (unique positive integer, stable across reports), title
 estimateMin is a positive integer number of minutes (minimum 1) estimating the\n\
 step's duration, not a deadline or a timestamp. Every step, including pending and\n\
 done, must provide it; revise it when that step's estimate changes. Multiple steps\n\
-may be running. Optional detail is a string. Optional startedAtMs is an actual\n\
-start observation in nonnegative Unix milliseconds; omit it while unknown. Do not\n\
-write endedAtMs: Myrlet records the actual end when it observes the step become\n\
-done. Actual end is never inferred from estimateMin or a target clock time.\n\
+may be running. Optional detail is a string. startedAtMs and endedAtMs are actual\n\
+observations in nonnegative Unix milliseconds: write startedAtMs when the step\n\
+actually starts and endedAtMs when it actually finishes. They are never estimated,\n\
+never derived from estimateMin or a target clock time, and must be nonnegative; when\n\
+both exist the end must be at or after the start. Omit unknown times and never invent\n\
+a completion timestamp.\n\
 A local sync receipt alone does not confirm Hub storage. Send Progress only through\n\
 the local Worker. Create Progress and Result files with private mode 0600. For\n\
 atomic replacement, create the temporary file with mode 0600 before writing and\n\

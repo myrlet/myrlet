@@ -47,10 +47,12 @@ Each step requires index (unique positive integer, stable across reports), title
 estimateMin is a positive integer number of minutes (minimum 1) estimating the
 step's duration, not a deadline or a timestamp. Every step, including pending and
 done, must provide it; revise it when that step's estimate changes. Multiple steps
-may be running. Optional detail is a string. Optional startedAtMs is an actual
-start observation in nonnegative Unix milliseconds; omit it while unknown. Do not
-write endedAtMs: Myrlet records the actual end when it observes the step become
-done. Actual end is never inferred from estimateMin or a target clock time.
+may be running. Optional detail is a string. startedAtMs and endedAtMs are actual
+observations in nonnegative Unix milliseconds: write startedAtMs when the step
+actually starts and endedAtMs when it actually finishes. They are never estimated,
+never derived from estimateMin or a target clock time, and must be nonnegative; when
+both exist the end must be at or after the start. Omit unknown times and never invent
+a completion timestamp.
 A local sync receipt alone does not confirm Hub storage. Send Progress only through
 the local Worker. Create Progress and Result files with private mode 0600. For
 atomic replacement, create the temporary file with mode 0600 before writing and
@@ -97,13 +99,12 @@ The Worker owns full Progress validation before sync:
 
 - Parse bounded JSON with a required `progress` array. Each step requires a unique positive integer `index`, a nonblank string `title`, a `status` of `pending`, `running`, `blocked`, `done`, or `skipped`, and `estimateMin`. Optional `detail` is a string. Apply the [file and normalized report limits](configuration.md#fixed-constants).
 - `estimateMin` is a positive integer number of minutes, minimum 1. It estimates that step's duration; it is not a deadline, a Unix timestamp, or a whole-Task countdown. Zero, `null`, and omission are invalid. Every step, including `pending` and `done`, must carry one. A later complete report may revise a step's estimate.
-- `startedAtMs` is an optional actual start observation in nonnegative Unix milliseconds. It is never an estimate.
-- `endedAtMs` is populated only by Myrlet from the actual lifecycle transition: when the Harness marks the step done, the Worker records that observed completion. The Harness must not write it; any supplied value is validated then discarded at the file boundary. It is never derived from `estimateMin`, a target time, or the Task's finish time. When both actual times exist, the end must be nonnegative and at least the start; if no valid actual end is observed, it stays absent.
+- `startedAtMs` and `endedAtMs` are optional actual observations in nonnegative Unix milliseconds. The Harness supplies them when a step actually starts and finishes; the Worker validates and preserves them without synthesizing or rewriting either value. They are never derived from `estimateMin`, a target time, or the Task's finish time. When both exist, the end must be at least the start; a missing end stays absent.
 - Reject a partial, missing, malformed, or oversized report without replacing the latest accepted snapshot. A complete report with `"progress": []` is valid, even after a non-empty report. A missing file or `null` array cannot clear progress.
 
-The Harness keeps an index stable across writes and owns each step's status and estimate. It preserves the original actual start across updates and may revise a step's estimate. Several steps may run concurrently. Readers order steps by index. Validation checks each snapshot independently, with no sequential transition rules or inferred step times.
+The Harness is the sole writer of `progress.json`. It keeps an index stable across writes and owns each step's status, estimate, and actual timestamps. It preserves the original actual start across updates, records the actual end when the step finishes, and may revise a step's estimate. Several steps may run concurrently. Readers order steps by index. Validation checks each snapshot independently, with no sequential transition rules or inferred step times. The Worker only reads, validates and forwards the complete snapshot.
 
-For change detection the Worker compares all known step fields in index order, including `estimateMin` and the system-observed actual end. Formatting, JSON member order, unknown fields and input array order have no effect. A report changing only a step's estimate is forwarded. The explicit [local sync request](worker-protocol.md#progress-sync) triggers reconciliation; periodic polling provides a fallback. A missed notification can be recovered from the latest valid file.
+For change detection the Worker compares all known step fields in index order, including `estimateMin` and the Harness-supplied actual timestamps. Formatting, JSON member order, unknown fields and input array order have no effect. A report changing only a step's estimate is forwarded. The explicit [local sync request](worker-protocol.md#progress-sync) triggers reconciliation; periodic polling provides a fallback. A missed notification can be recovered from the latest valid file.
 
 ## Activity Capture
 

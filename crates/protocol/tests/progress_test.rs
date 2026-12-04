@@ -101,12 +101,13 @@ fn unknown_fields_formatting_and_old_whole_task_estimates_do_not_change_the_dige
 }
 
 #[test]
-fn a_harness_supplied_actual_end_is_validated_then_discarded() {
+fn a_harness_supplied_actual_end_is_validated_and_preserved() {
     let document = ProgressFileDocument::parse_bounded(
         br#"{"progress":[{"index":1,"title":"t","status":"done","estimateMin":1,"startedAtMs":9,"endedAtMs":12}]}"#,
     )
     .unwrap();
-    assert_eq!(document.progress[0].ended_at_ms, None);
+    assert_eq!(document.progress[0].started_at_ms, Some(9));
+    assert_eq!(document.progress[0].ended_at_ms, Some(12));
 }
 
 #[test]

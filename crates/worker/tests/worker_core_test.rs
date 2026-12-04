@@ -2,7 +2,6 @@
 //! process lifecycle through the two-method Adapter trait, and the flat task directory
 //! layout.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -14,8 +13,8 @@ use myrlet_protocol::{SlotId, TaskId};
 use myrlet_worker::ExecutorAdapter as _;
 use myrlet_worker::{
     build_startup_prompt, read_local_progress, read_result, ActivityCheckpoint, ActivityTailer,
-    HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter, ProgressSnapshot,
-    StartupPromptError, SubmitRequest, TaskStore, MAX_STARTUP_PROMPT_BYTES,
+    HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter, StartupPromptError,
+    SubmitRequest, TaskStore, MAX_STARTUP_PROMPT_BYTES,
 };
 use tokio::sync::mpsc;
 
@@ -497,32 +496,6 @@ fn result_read_refuses_a_file_still_being_written() {
         LocalResult::Content(settled),
         "the settled file relays its complete text"
     );
-}
-
-#[test]
-fn an_observed_step_end_never_precedes_its_reported_start() {
-    let document = myrlet_protocol::ProgressFileDocument::parse_bounded(
-        br#"{"progress":[{"index":1,"title":"t","status":"done","estimateMin":1,"startedAtMs":5000}]}"#,
-    )
-    .unwrap();
-    let mut ends = BTreeMap::new();
-
-    let too_early = ProgressSnapshot::of(&document)
-        .unwrap()
-        .observe_ends(Some(4_000), &mut ends)
-        .unwrap();
-    assert_eq!(
-        too_early.document.progress[0].ended_at_ms, None,
-        "an actual end before the actual start is omitted, never rewritten"
-    );
-    assert!(ends.is_empty());
-
-    let observed = ProgressSnapshot::of(&document)
-        .unwrap()
-        .observe_ends(Some(6_000), &mut ends)
-        .unwrap();
-    assert_eq!(observed.document.progress[0].ended_at_ms, Some(6_000));
-    assert_eq!(ends.get(&1), Some(&6_000));
 }
 
 #[test]

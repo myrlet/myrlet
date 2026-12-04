@@ -42,9 +42,8 @@ pub struct ProgressStep {
     pub started_at_ms: Option<u64>,
     /// Actual end, in nonnegative Unix milliseconds; at or after `started_at_ms`.
     ///
-    /// Myrlet records this when it observes the step become done. A Harness-supplied
-    /// value is validated and then discarded at the file boundary; it is never taken as
-    /// an Agent prediction or derived from `estimate_min`.
+    /// The Harness supplies this when the step actually finishes. The Worker only validates
+    /// and forwards it; it never synthesizes or rewrites an end timestamp.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at_ms: Option<u64>,
 }
@@ -88,8 +87,7 @@ impl ProgressFileDocument {
     ///
     /// Steps are ordered by index; the report is rejected as a whole when any step is
     /// malformed, so an invalid write never replaces the latest accepted snapshot.
-    /// A Harness-supplied `endedAtMs` is validated for ordering and then removed: only
-    /// Myrlet's observed completion may populate the actual end.
+    /// Harness-supplied actual start and end timestamps are validated and preserved.
     pub fn parse_bounded(bytes: &[u8]) -> Result<Self, ProgressValidationError> {
         if bytes.len() > MAX_PROGRESS_FILE_BYTES {
             return Err(ProgressValidationError::FileTooLarge);
@@ -98,7 +96,6 @@ impl ProgressFileDocument {
             serde_json::from_slice(bytes).map_err(ProgressValidationError::InvalidJson)?;
         document.validate_steps()?;
         document.progress.sort_by_key(|step| step.index);
-        document.discard_harness_ends();
         if document.canonical_bytes()?.len() > MAX_PROGRESS_REPORT_BYTES {
             return Err(ProgressValidationError::ReportTooLarge);
         }
@@ -128,13 +125,6 @@ impl ProgressFileDocument {
             }
         }
         Ok(())
-    }
-
-    /// Drop every end supplied by the Harness so only the reporting system can set it.
-    pub fn discard_harness_ends(&mut self) {
-        for step in &mut self.progress {
-            step.ended_at_ms = None;
-        }
     }
 
     /// The compact canonical UTF-8 encoding of the known fields, in index order.

@@ -6,13 +6,12 @@
 //! the protocol crate, so the same bytes always yield the same ordered steps and digest
 //! regardless of formatting or member order.
 
-use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::path::Path;
 
 use crate::private_file::{open_private_readonly, unchanged};
 use myrlet_protocol::{
-    sha256_hex, ProgressFileDocument, ProgressValidationError, StepStatus, MAX_PROGRESS_FILE_BYTES,
+    sha256_hex, ProgressFileDocument, ProgressValidationError, MAX_PROGRESS_FILE_BYTES,
 };
 
 /// One Worker-side reading of the Progress file.
@@ -48,45 +47,6 @@ impl ProgressSnapshot {
             sha256: sha256_hex(&canonical),
             canonical,
             document: document.clone(),
-        })
-    }
-
-    /// Record the reporting system's actual end observations for completed steps.
-    ///
-    /// The Harness never supplies these. The first time a stable step index is observed
-    /// done, `observed_at_ms` becomes its actual end and is retained for later reports.
-    /// Any other status drops a retained end, and an end that would precede the reported
-    /// start is omitted rather than guessed into a valid order.
-    pub fn observe_ends(
-        mut self,
-        observed_at_ms: Option<u64>,
-        observed_ends: &mut BTreeMap<u32, u64>,
-    ) -> Result<Self, ProgressValidationError> {
-        for step in &mut self.document.progress {
-            if step.status != StepStatus::Done {
-                step.ended_at_ms = None;
-                observed_ends.remove(&step.index);
-                continue;
-            }
-            let valid = |end: &u64| step.started_at_ms.is_none_or(|start| *end >= start);
-            let existing = observed_ends.get(&step.index).copied().filter(valid);
-            let observed = observed_at_ms.filter(valid);
-            match existing.or(observed) {
-                Some(end) => {
-                    observed_ends.insert(step.index, end);
-                    step.ended_at_ms = Some(end);
-                }
-                None => {
-                    observed_ends.remove(&step.index);
-                    step.ended_at_ms = None;
-                }
-            }
-        }
-        let canonical = self.document.canonical_bytes()?;
-        Ok(Self {
-            sha256: sha256_hex(&canonical),
-            canonical,
-            document: self.document,
         })
     }
 }

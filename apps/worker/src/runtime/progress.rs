@@ -97,15 +97,8 @@ impl RuntimeCore {
             record.last_progress_observed_ms,
             record.progress_pending.as_ref().map(|p| p.observed_at_ms),
         );
-        let mut observed_ends = record.progress_ended_at_ms.clone();
         let snapshot = match read_local_progress(&record.progress_path()) {
-            LocalProgress::Report(snapshot) => match snapshot.observe_ends(
-                next_stamp.and_then(|stamp| u64::try_from(stamp).ok()),
-                &mut observed_ends,
-            ) {
-                Ok(snapshot) => snapshot,
-                Err(error) => return ProgressOutcome::Invalid(error.to_string()),
-            },
+            LocalProgress::Report(snapshot) => snapshot,
             LocalProgress::Absent => return ProgressOutcome::Missing,
             LocalProgress::Invalid(error) => return ProgressOutcome::Invalid(error.to_string()),
         };
@@ -133,7 +126,6 @@ impl RuntimeCore {
                     let pending = pending.clone();
                     move |record| {
                         record.progress_pending = Some(pending);
-                        record.progress_ended_at_ms = observed_ends;
                         record.last_progress_observed_ms = Some(stamp);
                     }
                 })

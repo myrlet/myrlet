@@ -139,49 +139,41 @@ async fn progress_sync_sends_a_normalized_report_and_confirms_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_done_step_gets_the_myrlet_observed_end_and_ignores_harness_predictions() {
+async fn harness_actual_timestamps_survive_and_are_never_synthesized() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
     let path = home.worker_tasks_dir().join("task_one/progress.json");
 
-    // The Harness claims `endedAtMs: 2`, which is a prediction, not an observation.
+    // The Harness owns the file and supplies the actual timestamps.
     write_progress(
         &path,
-        r#"{"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1,"endedAtMs":2}]}"#,
+        r#"{"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1,"endedAtMs":2},{"index":2,"title":"Test","status":"done","estimateMin":5}]}"#,
     );
     assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
-    let first_end = match hub.next_report().await {
+    let before = std::fs::read(&path).expect("read unchanged progress file");
+    match hub.next_report().await {
         Report::Progress { report, .. } => {
             let step = &report.progress[0];
             assert_eq!(step.estimate_min, 10);
-            let end = step.ended_at_ms.expect("Myrlet records the actual end");
-            assert!(end >= 1, "the actual end follows the actual start");
-            assert_ne!(end, 2, "the Harness prediction is never accepted");
-            end
-        }
-        other => panic!("expected a Progress report, got {other:?}"),
-    };
-    let stored = myrlet_worker::TaskStore::open(home.worker_tasks_dir())
-        .expect("store")
-        .get(&TaskId::new("task_one"))
-        .expect("record");
-    assert_eq!(stored.progress_ended_at_ms.get(&1), Some(&first_end));
-
-    // A later complete report changes another step. The already-observed actual end is
-    // retained even though the Harness never repeats it.
-    write_progress(
-        &path,
-        r#"{"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1},{"index":2,"title":"Test","status":"pending","estimateMin":5}]}"#,
-    );
-    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
-    match hub.next_report().await {
-        Report::Progress { report, .. } => {
-            assert_eq!(report.progress[0].ended_at_ms, Some(first_end));
-            assert_eq!(report.progress[1].ended_at_ms, None);
+            assert_eq!(step.started_at_ms, Some(1));
+            assert_eq!(
+                step.ended_at_ms,
+                Some(2),
+                "the Worker preserves the Harness actual end"
+            );
+            assert_eq!(
+                report.progress[1].ended_at_ms, None,
+                "a done step without an end must not receive one"
+            );
         }
         other => panic!("expected a Progress report, got {other:?}"),
     }
+    assert_eq!(
+        std::fs::read(&path).expect("read unchanged progress file"),
+        before,
+        "the Worker must never modify the Harness-owned Progress file"
+    );
 
     support::stop_worker(worker, shutdown).await;
 }

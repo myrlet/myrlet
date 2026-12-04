@@ -88,12 +88,7 @@ fn prune_waits_for_an_in_flight_update_to_finish_before_removing() {
 #[test]
 fn non_option_fields_are_required_while_option_fields_stay_optional() {
     let value = serde_json::to_value(record("task_shape")).unwrap();
-    for field in [
-        "groupObservedGone",
-        "startupPrompt",
-        "activity",
-        "progressEndedAtMs",
-    ] {
+    for field in ["groupObservedGone", "startupPrompt", "activity"] {
         let mut missing = value.clone();
         missing.as_object_mut().unwrap().remove(field);
         assert!(

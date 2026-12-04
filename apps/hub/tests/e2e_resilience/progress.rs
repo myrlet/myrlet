@@ -23,7 +23,7 @@ use crate::harness::{
 
 /// One done step, one still running step, and one deliberately skipped step.
 const MIXED_STEPS: &str = r#"[{"index":1,"title":"Build","status":"done","detail":"compiled","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":5,"startedAtMs":4000},{"index":3,"title":"Review","status":"skipped","estimateMin":2}]"#;
-const REVISED_STEPS: &str = r#"[{"index":1,"title":"Build","status":"done","detail":"compiled","estimateMin":10,"startedAtMs":1000,"endedAtMs":2000},{"index":2,"title":"Test","status":"running","estimateMin":8,"startedAtMs":4000},{"index":3,"title":"Review","status":"skipped","estimateMin":2}]"#;
+const REVISED_STEPS: &str = r#"[{"index":1,"title":"Build","status":"done","detail":"compiled","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":8,"startedAtMs":4000},{"index":3,"title":"Review","status":"skipped","estimateMin":2}]"#;
 
 /// The controlled simulated Harness: reads the real startup prompt, publishes one complete
 /// report per stage, runs the documented `myrlet progress sync`, then waits for the test.
@@ -272,8 +272,8 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
         "Progress never infers a Finish while the Harness is alive"
     );
 
-    // Stage C: only the Test step's estimate changes. The system-recorded actual end for the
-    // already-done Build step is retained, and the revised estimate is exposed on the step.
+    // Stage C: only the Test step's estimate changes. The Harness supplies the full snapshot,
+    // so the already-done Build step retains its actual end and the revised estimate is exposed.
     pass_stage(&signals, "zero-done", "zero-continue");
     assert_receipt(&sync_reply(&signals, "sync-zero.json"), &task, true);
     let revised = detail_steps(&client, &task).expect("revised steps");
