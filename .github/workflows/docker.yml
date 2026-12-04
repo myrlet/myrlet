@@ -16,6 +16,13 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "docs/**"
+      - "site/**"
+      - "skills/**"
+      - "assets/**"
+      - "*.md"
+      - ".github/workflows/pages.yml"
   pull_request:
     paths:
       - "Dockerfile"
@@ -27,7 +34,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: docker-${{ github.ref }}
@@ -44,6 +50,10 @@ jobs:
   build:
     name: ${{ matrix.target }} (${{ matrix.arch.platform }})
     runs-on: ${{ matrix.arch.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -97,8 +107,12 @@ jobs:
           target: ${{ matrix.target }}
           platforms: ${{ matrix.arch.platform }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.target }}-${{ matrix.arch.tag_suffix }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}-${{ matrix.arch.tag_suffix }}
+          cache-from: |
+            type=gha,scope=${{ matrix.target }}-${{ matrix.arch.tag_suffix }}
+            type=gha,scope=shared-${{ matrix.arch.tag_suffix }}
+          cache-to: |
+            type=gha,mode=max,scope=${{ matrix.target }}-${{ matrix.arch.tag_suffix }}
+            type=gha,mode=max,scope=shared-${{ matrix.arch.tag_suffix }}
           push: false
           provenance: true
 
@@ -114,8 +128,12 @@ jobs:
           platforms: ${{ matrix.arch.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ matrix.target }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=${{ matrix.target }}-${{ matrix.arch.tag_suffix }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}-${{ matrix.arch.tag_suffix }}
+          cache-from: |
+            type=gha,scope=${{ matrix.target }}-${{ matrix.arch.tag_suffix }}
+            type=gha,scope=shared-${{ matrix.arch.tag_suffix }}
+          cache-to: |
+            type=gha,mode=max,scope=${{ matrix.target }}-${{ matrix.arch.tag_suffix }}
+            type=gha,mode=max,scope=shared-${{ matrix.arch.tag_suffix }}
           provenance: true
 
       # Hand the bare digest to the `merge` job as a one-file artifact, which is
@@ -143,6 +161,10 @@ jobs:
     needs: build
     if: github.event_name != 'pull_request' && github.repository == 'myrlet/myrlet'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
