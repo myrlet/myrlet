@@ -76,7 +76,7 @@ Set up a local Myrlet Hub and one paired Worker on this machine, approve it, and
 
 **Evaluate architecture and security fit:**
 ```text
-Read docs/architecture/README.md, docs/architecture/authorization.md, and docs/architecture/security.md in https://github.com/myrlet/myrlet.
+Read docs/architecture/README.md and docs/architecture/authorization.md in https://github.com/myrlet/myrlet.
 Summarize how Myrlet handles worker isolation, task handoff idempotency, and permission boundaries for our setup.
 ```
 
@@ -89,11 +89,18 @@ For humans and agents looking for exact specs and operational runbooks:
 
 | Need | Start here |
 | --- | --- |
-| Local build, pairing, and walkthrough | [Developer Quickstart](docs/guides/getting-started.md) |
-| Production deploy, Docker / GHCR, TLS, backups | [Deployment Guide](docs/guides/deployment.md) |
+| Local build, pairing, and walkthrough | [Getting Started](docs/guides/getting-started.md) |
+| Production deploy, Docker / GHCR, and TLS | [Deployment Guide](docs/guides/deployment.md) |
+| Worker approval, tiers, capabilities, and catalogs | [Hub and Worker Management](docs/guides/hub-worker-management.md) |
+| Submit, inspect, and coordinate Tasks | [Task Workflow](docs/guides/tasks.md) |
+| Owner Agent integration | [Owner Agent Integration](docs/guides/agent-integration.md) |
+| Monitoring, drain, shutdown, troubleshooting | [Operations](docs/guides/operations.md) |
+| Backup, restore, upgrade, rollback | [Backup and Recovery](docs/guides/backup-and-recovery.md) |
+| Operational security | [Security Operations](docs/guides/security.md) |
 | Normative V1 contract (`0.1.0`) | [Architecture Overview](docs/architecture/README.md) |
+| Exact CLI syntax | [CLI Reference](docs/reference/cli.md) |
 | CLI skill for coding agents | [Myrlet Agent Skill](skills/myrlet/SKILL.md) |
-| Full docs and brand assets | [Documentation Index](docs/README.md) · [Brand Assets](assets/brand/README.md) |
+| Documentation rules and ownership map | [Documentation Governance](docs/README.md) · [Brand Assets](assets/brand/README.md) |
 
 ---
 

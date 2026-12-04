@@ -43,7 +43,7 @@ Slot range and Capability are hard constraints. `preferredWorkerId`, `preferredR
 - The Hub keeps each Worker's **current WSS connection in memory**. Frames from a superseded connection are dropped and that connection is closed.
 - `hub.welcome` carries a random opaque `connectionId` that exists only in Hub memory: it is never persisted, never ordered, and needs no resync.
 - Every Worker HTTP write — `POST /v1/workers/claim` and `POST /v1/worker/tasks/{taskId}/progress|result|finish|activity` — MUST send `Myrlet-Connection-Id: <connectionId>`. The Hub accepts the write only when the value equals that Worker's current connection and otherwise returns `409 StaleWrite`. After a reconnect the Worker retries with the new token. This isolates a superseded process that shares a copied credential. `GET /v1/worker/tasks/{taskId}/result` is a read and needs no token. `observedAtMs` orders observations across connections; stale observations are rejected as described in [Hub API](hub-api.md), without forcing a reconnect.
-- **Lease**: the Hub marks a Worker offline when it receives no Worker frame within the lease TTL; the Worker reconnects when it receives no Hub frame within the lease TTL. Missing heartbeats **never prove execution stopped**. Heartbeat interval and lease TTL are fixed constants (see [Configuration](configuration.md#fixed-constants)); neither is configurable.
+- **Lease**: the Hub marks a Worker offline when it receives no Worker frame within the lease TTL; the Worker reconnects when it receives no Hub frame within the lease TTL. Missing heartbeats **never prove execution stopped**. Heartbeat interval and lease TTL are fixed constants (see [Storage and configuration](storage.md#fixed-constants)); neither is configurable.
 - A Worker MUST disconnect and stop connecting with an error when `hub.welcome.hubId` or `workerId` differs from the binding in its credential. An identity mismatch is not a transient network failure.
 - If one credential is copied to two hosts, the newest connection wins, the Hub logs the repeated replacement, and the superseded process's writes are rejected by the connection-token check.
 
@@ -51,7 +51,7 @@ Slot range and Capability are hard constraints. `preferredWorkerId`, `preferredR
 
 Every WSS frame uses a closed `camelCase` JSON envelope (`deny_unknown_fields`):
 `{ v, kind, messageId, workerId, slotId?, sentAtMs, replyTo?, payload }`.
-Frames are capped at 512 KiB; inventory payloads are capped at 256 KiB with at most 256 Slots (see [Configuration](configuration.md#fixed-constants)). The matrix is exactly these 9 kinds.
+Frames are capped at 512 KiB; inventory payloads are capped at 256 KiB with at most 256 Slots (see [Storage and configuration](storage.md#fixed-constants)). The matrix is exactly these 9 kinds.
 
 | Kind | Direction | Purpose |
 | --- | --- | --- |
@@ -111,7 +111,7 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
 
 - Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` (atomic per-Task JSON, loaded into an in-memory index) for task correlation, the complete claim-captured prompt/skill context snapshot, pending Progress/Finish/cancel/Result intent, and the last content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory. See [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
 - **Local control socket** (`worker/control.sock`, mode `0600`): the `myrlet context show`, `myrlet context prompts read`, `myrlet context skills read`, `myrlet progress sync`, `myrlet done`, and `myrlet result check/sync/status` commands write one JSON request line here and read one `LocalReply`. Every such operation names its actual Task ID; the Worker resolves its own recorded Task and files and rejects an ID it never registered. The context commands return the bounded index or a UTF-8-bounded page of the prompt/skill snapshot captured by the first committed claim; they never reread the mutable Hub catalog. The snapshot survives Worker restart and the commands keep working while the Hub is unreachable. A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot. The index/page rules are owned by [Prompt and Skill Context](context.md#local-reads-and-paging).
-- On `SIGTERM` / `SIGINT`, Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs` in `worker.yaml` (default 30 s per [Configuration — Overridable Defaults](configuration.md#overridable-defaults)), reaps owned Unix process groups where applicable, and exits without fabricating `finished` reports.
+- On `SIGTERM` / `SIGINT`, Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs` in `worker.yaml` (default 30 s per [Overridable defaults](storage.md#overridable-defaults)), reaps owned Unix process groups where applicable, and exits without fabricating `finished` reports.
 
 ### Drain mode
 

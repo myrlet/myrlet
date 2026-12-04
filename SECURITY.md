@@ -21,7 +21,7 @@ If private vulnerability reporting is unavailable, do not publish exploit detail
 When reporting, include as much of the following as you can safely provide:
 
 - Affected commit, tag, or release and the deployment topology.
-- Impact and security boundary involved (Hub API, Worker connection, Scope/Owner authorization, credential handling, execution backend, or container image).
+- Impact and security boundary involved (Hub API, Worker connection, Task ownership or permission tier, credential handling, execution backend, or container image).
 - Reproduction steps or a proof of concept, with secrets and personal data removed.
 - Any known mitigations and whether the issue is known to be actively exploited.
 
@@ -29,6 +29,6 @@ The maintainers will acknowledge and assess reports, coordinate remediation, and
 
 ## Scope and security boundaries
 
-The architecture and trust assumptions are documented in [Authorization and Worker Trust](docs/architecture/authorization.md) and [Security Architecture](docs/architecture/security.md). Their permission-tier table and [Task read visibility](docs/architecture/authorization.md#task-read-visibility) describe the current binary. Operators provide isolation for Workers and execution backends. Report a vulnerability if an implementation violates a documented boundary or exposes credentials, data, or authority beyond the intended Scope.
+The architecture and trust assumptions are documented in [Authorization, Worker trust, and security](docs/architecture/authorization.md). Its permission-tier table and [Task read visibility](docs/architecture/authorization.md#task-read-visibility) describe the current binary. Operators provide isolation for Workers and execution backends. Report a vulnerability if an implementation violates a documented boundary or exposes credentials, data, or authority beyond the intended Task ownership, permission tier, or Worker trust boundary.
 
 Please distinguish a security vulnerability from a general bug or hardening suggestion. For non-sensitive bugs, use the public [Bug Report issue form](https://github.com/myrlet/myrlet/issues/new/choose).

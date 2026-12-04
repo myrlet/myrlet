@@ -25,13 +25,11 @@ Pre-release formats carry **no backward-compatibility obligation**. Change canon
 | [Task model](task-model.md) | 5-state Task lifecycle, 5-level Task Tree, sibling dependencies, minimal `TaskDefinition`, submission & readiness, pending edits, Task Bundle import, copy/retry |
 | [Workspaces](workspaces.md) | Logical Workspace catalog, Task `workspaceId` reference, catalog CRUD and authorization |
 | [Prompt and Skill Context](context.md) | Hub prompt/skill catalogs, Hub/Workspace/Worker bindings, claim snapshots, local index and paged reads |
-| [Authorization and Worker trust](authorization.md) | Principals and three permission tiers, Task ownership and per-Task authority, Task read visibility, Worker/Agent observability, pairing and credentials, Worker approval, the capability list |
-| [Security](security.md) | Mandatory WSS TLS verification, filesystem permission and path safety, untrusted-input handling, secrets, explicit no-sandbox Harness boundary |
+| [Authorization, Worker trust, and security](authorization.md) | Principals and three permission tiers, Task ownership and per-Task authority, Task read visibility, Worker/Agent observability, pairing and credentials, Worker approval, the capability list, WSS TLS verification, filesystem and path safety, untrusted input, and the explicit no-sandbox Harness boundary |
 | [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the 9-frame matrix, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, control socket and shutdown |
 | [Harness integration](harness-integration.md) | Non-invasive adapter principles, the 2-method adapter contract, executors, the single unrestricted launch mode, startup prompt, Progress file, Result file, `done`, the activity timeline and run record, reporting convergence |
 | [Hub API](hub-api.md) | HTTP/SSE wire contract: conventions, route tables, request/response DTO shapes, error codes, SSE mechanics, event kinds, Global Snapshot shape, ingress bounds and shutdown behavior |
-| [Storage](storage.md) | `MYRLET_HOME` layout, single-instance locks, Hub SQLite concurrency model and tables, Worker per-Task directory and `task.json` contents |
-| [Configuration](configuration.md) | `hub.yaml` keys, `worker.yaml` shape, environment variables, fixed constants, and overridable defaults |
+| [Storage, configuration, and runtime state](storage.md) | `MYRLET_HOME` layout, single-instance locks, Hub SQLite concurrency model and tables, Worker per-Task directory and `task.json`, `hub.yaml`, `worker.yaml`, environment variables, fixed constants, and overridable defaults |
 | [Platform](platform.md) | Cargo workspace crates and boundaries, the three binaries, and client surfaces (CLI, Web, Desktop) |
 
 ## Concept Ownership Index
@@ -54,7 +52,8 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Pairing codes, credentials, rotation, revocation | [Authorization — Pairing and Worker credentials](authorization.md#pairing-and-worker-credentials) |
 | Worker approval, inventory reporting, re-pairing | [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval) |
 | Capability list (Admin-managed `capabilities` names) | [Authorization — Capability list](authorization.md#capability-list) |
-| WSS TLS verification, filesystem and path safety, untrusted input, no-sandbox boundary | [Security](security.md) |
+| WSS TLS verification, filesystem and path safety, untrusted input | [Authorization — Transport and Filesystem Safety](authorization.md#transport-and-filesystem-safety) |
+| Explicit no-sandbox Harness boundary and secrets handling | [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox) |
 | Worker topology, enrollment flow, WSS transport and frames | [Worker protocol](worker-protocol.md) |
 | Current connection | [Worker protocol — Current connection](worker-protocol.md#current-connection) |
 | Wakeup and claim, handoff and idempotency | [Worker protocol — Wakeup and claim](worker-protocol.md#wakeup-and-claim) |
@@ -69,8 +68,7 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | SSE mechanics, event kinds, retention behavior | [Hub API — Event log and SSE](hub-api.md#event-log-and-sse) |
 | Global Snapshot shape | [Hub API — Global Snapshot](hub-api.md#global-snapshot) |
 | Ingress bounds and shutdown behavior | [Hub API — Ingress bounds and shutdown](hub-api.md#ingress-bounds-and-shutdown) |
-| `MYRLET_HOME` layout, locks, SQLite tables, per-Task directory | [Storage](storage.md) |
-| `hub.yaml`, `worker.yaml`, environment variables, fixed constants, overridable defaults | [Configuration](configuration.md) |
+| `MYRLET_HOME` layout, locks, SQLite tables, per-Task directory, `hub.yaml`, `worker.yaml`, environment variables, fixed constants, overridable defaults | [Storage, configuration, and runtime state](storage.md) |
 | Crates, binaries, client surfaces | [Platform](platform.md) |
 
 ## Distinct Identity Boundaries
@@ -85,15 +83,11 @@ Never collapse these identities into one another or let one grant the authority 
 | `executorKind` | The configured Harness adapter kind (`claude`, `codex`, `pi`, or `process`) selected for a Task. |
 | `executionRef` | Worker-local handle to one submitted Harness process. It encodes the boot ID, the process-group ID, and the group leader's start time, so a restarted Worker can prove or disprove process identity. |
 
-### Authorization Principals and Tiers
+### Authorization Identities
 
-V1 has two principal kinds and three permission tiers. A **Worker principal** is authenticated by its Hub-issued Worker credential and bound to `workerId`; the Hub assigns it the `worker` or `owner` permission tier, and a new pairing defaults to `worker`. The **Admin principal** is authenticated by `MYRLET_ADMIN_TOKEN` and is the only principal with the `admin` tier.
+V1 has two principal kinds: the **Worker principal** (its Hub-issued credential binds `workerId`; the Hub assigns the `worker` or `owner` permission tier, and a new pairing defaults to `worker`) and the **Admin principal** (`MYRLET_ADMIN_TOKEN`, the only holder of the `admin` tier). The `owner` tier is a permission tier on the Worker principal, not a separate identity, and grants no write authority over a Task the Worker does not own directly or through an ancestor.
 
-The `owner` tier is not a separate identity: it is a permission tier on the Worker principal, and it alone grants no write authority over a Task the Worker does not own directly or through an ancestor. Agent and Harness runtime identifiers are observational metadata only.
-
-The full tier table, authentication rules, and per-tier authority live in [authorization](authorization.md#principals-and-permission-tiers).
-
-Harness Session, Thread, and Workspace identifiers are **Harness-private** and are not Myrlet identities.
+The full tier table, authentication rules, and per-tier authority live in [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). Harness Session, Thread, and Workspace identifiers are **Harness-private** and are not Myrlet identities.
 
 ## Glossary
 

@@ -8,14 +8,18 @@ on:
     branches: [main]
     paths:
       - "site/**"
-      - "docs/guides/**"
+      - "docs/**"
+      - "skills/**"
       - "assets/brand/**"
+      - "*.md"
       - ".github/workflows/pages.yml"
   pull_request:
     paths:
       - "site/**"
-      - "docs/guides/**"
+      - "docs/**"
+      - "skills/**"
       - "assets/brand/**"
+      - "*.md"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -41,15 +45,24 @@ jobs:
       - name: Build docs, search index, and inline brand mark
         run: node site/build-docs.mjs
 
-      - name: Test Markdown rendering
-        run: node --test site/tests/build-docs.test.mjs
+      - name: Test Markdown rendering and documentation governance
+        run: node --test site/tests/*.test.mjs
 
-      - name: Verify built output
+      - name: Verify publication boundary
         run: |
           test -f site/index.html
           test -f site/docs/index.html
           test -f site/docs/search-index.json
           test -f site/llms.txt
+          # Exactly one generated page per Guide; no internal document is published.
+          guide_count="$(find docs/guides -name '*.md' | wc -l | tr -d ' ')"
+          page_count="$(find site/docs -name '*.html' | wc -l | tr -d ' ')"
+          test "$guide_count" -eq "$page_count"
+          # llms.txt is generated from docs/guides only.
+          if grep -q "^## Architecture" site/llms.txt; then
+            echo "llms.txt contains internal documentation entries" >&2
+            exit 1
+          fi
 
       - name: Stage public site
         if: github.ref == 'refs/heads/main'

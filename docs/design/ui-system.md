@@ -14,13 +14,13 @@ Myrlet is operational infrastructure, not a chatbot or decorative SaaS dashboard
 
 ### Reading workflow facts
 
-Explain `held` with the blocking dependency IDs and statuses, and `queued` with the Slot and capability requirements. Display a Worker assignment only for a committed Delivery. Use the latest Hub Result in Task Detail, refresh it on invalidation, and remove it after a confirmed clear. A disconnected Hub leaves the last observation stale. The Web workspace remains a reader of Task data; dependency edits and submission belong to the Owner CLI.
+Explain `held` with the blocking dependency IDs and statuses, and `queued` with the Slot and capability requirements. Display a Worker assignment only for a committed Claim. Use the latest Hub Result in Task Detail, refresh it on invalidation, and remove it after a confirmed clear. A disconnected Hub leaves the last observation stale. The Web workspace remains a reader of Task data; dependency edits and submission belong to the Owner CLI.
 
 ## 2. Tokens and Shared Controls
 
 - **Appearance**: exactly two visual themes — **light** and **dark** — selected by **System** (default, follows `prefers-color-scheme`), **Light**, or **Dark**. `useAppearance` writes the resolved value to `<html data-theme>` and persists the selected preference in `myrlet.theme`.
 - **Brand**: `BrandMark` (the ant collaboration silhouette) paints with `currentColor`; `public/favicon.svg` mirrors the same path and swaps ink to `prefers-color-scheme`.
-- **Fact wording**: Single formatting source for Task status (`等依赖`, `待认领`, `已认领`, `已结束`, `已取消`), Delivery milestones, and Progress provenance.
+- **Fact wording**: Single formatting source for Task status (`等依赖`, `待认领`, `已认领`, `已结束`, `已取消`), Claim milestones, and Progress provenance.
 - **Spacing scale**: `4px`, `8px`, `12px`, `16px`, `24px`. Compact desktop controls `28–32px`; dense rows `28–38px`.
 - **Typography**: System sans for UI, monospace only for IDs, shortcuts, and aligned numbers.
 - **Motion**: `120ms` / `180ms` for state changes; respect `prefers-reduced-motion`. No ambient animation.

@@ -183,7 +183,7 @@
     docker:
       'Read https://github.com/myrlet/myrlet/blob/main/docs/guides/deployment.md. Deploy Myrlet using ghcr.io/myrlet/hub and ghcr.io/myrlet/worker with private permissions and TLS verification.',
     audit:
-      'Read docs/architecture/README.md, authorization.md, and security.md in https://github.com/myrlet/myrlet. Summarize how Myrlet enforces worker isolation, idempotent handoffs, and permission tiers.',
+      'Read docs/architecture/README.md and docs/architecture/authorization.md in https://github.com/myrlet/myrlet. Summarize how Myrlet enforces worker isolation, idempotent handoffs, and permission tiers.',
     skill:
       'Install skills/myrlet/SKILL.md from https://github.com/myrlet/myrlet into your agent skill directory, verify myrlet --json workers list works, and explain how you will delegate tasks across workers.',
   };

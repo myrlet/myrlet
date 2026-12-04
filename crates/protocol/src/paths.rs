@@ -1,5 +1,5 @@
 //! `MYRLET_HOME` canonical layout (`storage.md`) and the fail-closed path,
-//! symlink, and permission rules of `security.md`.
+//! symlink, and permission rules of `authorization.md`.
 
 use crate::id::TaskId;
 use std::fs::{self, Metadata};

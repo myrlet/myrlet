@@ -1,0 +1,82 @@
+# Development Verification
+
+This document owns the local check sequence, the test-suite map, and the cross-process acceptance scenarios. Engineering conventions and review policy live in [CONTRIBUTING.md](../../CONTRIBUTING.md); the architecture contract lives in [docs/architecture/](../architecture/README.md).
+
+## Local checks
+
+Run these commands from the repository root with Node.js 22 and stable Rust. The Hub embeds the Web build at compile time, and the cross-process tests launch the compiled `hub`, `worker`, and `myrlet` binaries.
+
+```bash
+cargo fmt --all -- --check
+npm --prefix apps/web ci
+npm --prefix apps/web run typecheck
+npm --prefix apps/web test
+npm --prefix apps/web run build
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --workspace --bins
+cargo test --workspace --all-targets
+```
+
+CI uses Clippy for type and borrow checking. Report only checks that actually ran on the commit being reviewed; never claim a skipped check passed. The Rust and Web workflow is [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml); for pushes to `main`, it skips changes confined to its ignored paths.
+
+## Documentation checks
+
+The public documentation site is built from `docs/guides/` only. From the repository root:
+
+```bash
+node site/build-docs.mjs
+node --test site/tests/*.test.mjs
+```
+
+The builder enforces the publication allowlist, rejects broken guide links and anchors, and regenerates `site/docs/` and `site/llms.txt` from the Guides alone. The governance tests also check repository-internal Markdown links. The [Pages workflow](../../.github/workflows/pages.yml) runs the same checks on pull requests that change documentation, the site, skills, or brand assets, and deploys `site/` on pushes to `main`.
+
+## Test-suite map
+
+Start with the suite that crosses the boundary you changed. The [local build steps](#local-checks) prepare the Web assets and executables used by the tests.
+
+| What you need to verify | Where to look |
+| --- | --- |
+| The CLI submits a Task, the Hub dispatches it, and the Worker reports Progress and Result | [Cross-process scenarios](../../apps/hub/tests/e2e_resilience/), including [the process fixture](../../apps/hub/tests/e2e_resilience/e2e_process.rs) |
+| Hub HTTP/WSS authorization, connection fencing, Activity, or SSE replay | [Hub API tests](../../apps/hub/tests/api/) |
+| A Worker reconnects, recovers after a restart, or retries an unacknowledged report | [Worker runtime tests](../../apps/worker/tests/runtime/) |
+| An adapter interprets Harness output or a local Task record survives recovery | [Worker core](../../crates/worker/src/activity/) and [Worker integration tests](../../crates/worker/tests/) |
+| A state transition or ownership check commits atomically | [Store tests](../../crates/store/tests/) |
+
+The cross-process suite uses disposable data roots and loopback ports. To run it after building the workspace binaries:
+
+```bash
+cargo test -p myrlet-hub --test e2e_resilience
+```
+
+The Process fixture exercises dispatch and reporting without an LLM. To verify an installed Claude Code, Codex, or Pi executor, run a real invocation in the isolated Worker environment using the [Harness setup guide](../guides/harness-setup.md).
+
+## Cross-process acceptance scenarios
+
+Use these scenarios to review observable behavior across process boundaries when a supported scenario is not fully covered by an automated suite. They describe the implemented contract; the linked architecture documents are authoritative.
+
+### A blocked review Task
+
+A build has been cancelled and its dependent review Task is still `held`. The Owner can inspect the blocking build ID, see its `cancelled` status, and discover which other Tasks depend on it. Replacing that dependency with build C makes the review eligible when C reaches `finished`. If C already finished but no suitable Slot is available, the review appears `queued`. The Owner can inspect the hard requirements and edit them explicitly. See [Task submission and readiness](../architecture/task-model.md#submission-and-readiness).
+
+### Two Harnesses finishing on one machine
+
+The prompt for execution A supplies `done` with A’s Task ID. A calls it and receives a local acknowledgment while its process is still alive. The Hub can have its Result before the Worker observes process-group end and reports Finish. After Slot reuse, replay A’s command and verify that B’s Result and lifecycle remain untouched. Compare the [local command boundary](../architecture/platform.md#execution-local-cli-commands) with the [Worker’s wakeup and claim](../architecture/worker-protocol.md#wakeup-and-claim).
+
+### Claim races, lost acknowledgements, and recovery
+
+| Scenario | Expected observation |
+| --- | --- |
+| Worker A stays silent. The Hub wakes B, then both claim. | Before either claim the Task is `queued` with no claim. After the race exactly one claim exists. A lost claim acknowledgment recovers the winning assignment. |
+| Sync A times out, local content changes to B, and the Worker reconnects. | After the monotonic `observedAtMs` stamp advances and B is confirmed, delayed A cannot overwrite B. If A committed but its acknowledgment was lost, restart also converges to B. Exercise both cases independently for Progress and Result. |
+| A Harness rewrites `progress.json` and runs `myrlet progress sync <task-id>` while the Worker socket is down, then the Worker restarts. | The command failed with no local receipt; the durable pending intent and the observation stamp persisted before sending are replayed with the same stamp after reconnect, so the lost acknowledgement recovers without a newer value. A newer valid file is sent with a newer stamp, and an invalid or missing file preserves the last accepted Hub value. |
+| A stored Hub Result exists when the Worker restarts. | Incomplete recovery and read errors preserve it. After recovery, test an empty file and a confirmed deletion separately. Each clears the Hub Result, and repeating the sync leaves it absent. |
+
+### Boundaries these scenarios pin down
+
+- The atomic pickup exchange covers competing Workers, concurrent cancellation, and a crash between claim and Harness launch. A coordination-only parent closes with `tasks finish` once its own work is done.
+- Local Worker signaling and its acknowledgment boundary: a duplicate `done` for an old Task leaves a newer Task on the same Slot untouched.
+- Digest inputs are the exact Markdown bytes; the Hub enforces Task ownership and the monotonic `observedAtMs` stamp at its write boundary.
+- Global reads and operator bootstrap: a Harness can read Tasks but cannot cancel one or rotate a credential. Bearer, Task ownership, current-connection, and file-safety checks are preserved.
+
+Pre-release formats can change directly, with no shims.

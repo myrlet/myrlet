@@ -1,6 +1,8 @@
-# Quickstart
+# Getting Started
 
-Build a local Hub, pair one Worker, and submit a Task.
+Myrlet is a self-hosted Task Broker. One Hub owns the Task record; enrolled Workers on the machines you control claim ready Tasks, launch the configured coding Harness (Claude Code, Codex, or Pi), and report Progress, a Markdown Result, and Activity back to the Hub. An Owner Agent or operator decides what the work means; the Hub never declares success or failure.
+
+This guide builds a local Hub, pairs one Worker, approves it, and submits a first Task. For containers, TLS, and multi-host deployment, continue with [Deployment](deployment.md). For the full command surface, see the [CLI reference](../reference/cli.md).
 
 Choose how you want to start:
 
@@ -12,22 +14,22 @@ Choose how you want to start:
 
 - Git, stable Rust, Node.js 22 with npm, `curl`, and `jq`.
 - Port `4140` available on loopback.
-- An isolated VM or container in which to run this local walkthrough. The Hub and Worker share loopback and the same data root. The example uses Claude Code. Verify it works under the Worker account, or choose another [supported Harness](harness-setup.md).
+- An isolated VM or container for this walkthrough. The local example runs Hub and Worker on one machine with the same data root, and Myrlet launches Harnesses without its own sandbox. Verify the chosen Harness works under the Worker account; see [Harness setup](harness-setup.md).
 
 ## 1. Build the Web UI
 
-From the repository root, build the files that the Hub embeds when Cargo compiles it:
+The Hub embeds the browser application at compile time. From the repository root:
 
 ```bash
 npm --prefix apps/web ci
 npm --prefix apps/web run build
 ```
 
-For the full contributor test sequence, see [CI and verification](../contributing/ci.md#check-the-application-locally).
+The full contributor check sequence is in [Development verification](../contributing/verification.md#local-checks).
 
-## 2. Start Local Hub
+## 2. Start the Hub
 
-Use an absolute `MYRLET_HOME` on a local filesystem, outside the Git checkout (startup rejects roots inside a repository; the layout is owned by [Storage](../architecture/storage.md)):
+Use an absolute `MYRLET_HOME` on a local filesystem outside the Git checkout. Startup rejects roots inside a repository, and the layout is owned by [Storage, configuration, and runtime state](../architecture/storage.md#data-root-myrlet_home).
 
 ```bash
 export MYRLET_HOME="$HOME/.local/share/myrlet"
@@ -36,28 +38,26 @@ export MYRLET_ADMIN_TOKEN='replace-with-local-admin-token'
 cargo run -p myrlet-hub            # runs the `hub` binary
 ```
 
-Leave the Hub running. Check liveness from a second terminal:
+Leave the Hub running. From a second terminal, check liveness:
 
 ```bash
 curl --fail-with-body http://127.0.0.1:4140/v1/health
 ```
 
-## 3. Enroll and Start Worker
+Open `http://127.0.0.1:4140` for the built-in Web UI. It requires the Admin token and stores it only in memory and an origin-bound `sessionStorage` entry.
 
-In that second terminal, export the same `MYRLET_HOME` and `MYRLET_ADMIN_TOKEN` you used for the Hub, then run:
+## 3. Pair and start a Worker
+
+In the second terminal, export the same `MYRLET_HOME` and `MYRLET_ADMIN_TOKEN`, then issue a one-time pairing code and redeem it:
 
 ```bash
 export MYRLET_HUB_URL='http://127.0.0.1:4140'
 
-# `-p myrlet-cli` runs the `myrlet` binary; `-p myrlet-worker-daemon` runs `worker`.
-code="$(cargo run --quiet -p myrlet-cli -- \
-  --json workers enroll | jq -er '.enrollmentCode')"
-printf '%s\n' "$code" \
-  | cargo run -p myrlet-worker-daemon -- pair \
-    --hub-url "$MYRLET_HUB_URL"
+code="$(cargo run --quiet -p myrlet-cli -- --json workers enroll | jq -er '.enrollmentCode')"
+printf '%s\n' "$code" | cargo run -p myrlet-worker-daemon -- pair --hub-url "$MYRLET_HUB_URL"
 ```
 
-Create `$MYRLET_HOME/worker/worker.yaml` with the flat Worker-level shape (the shape is owned by [Configuration — worker.yaml](../architecture/configuration.md#workeryaml)):
+Create `$MYRLET_HOME/worker/worker.yaml` with the Worker-level shape owned by [`worker.yaml`](../architecture/storage.md#workeryaml):
 
 ```yaml
 hub: http://127.0.0.1:4140
@@ -66,28 +66,27 @@ executors:
   - kind: claude
 ```
 
-The Hub enables the **Worker approval** gate by default, so a freshly paired Worker is `pending`
-and claims nothing until an Admin approves it (see [Authorization — Worker trust and approval](../architecture/authorization.md#worker-trust-and-approval)). Validate the file, approve the Worker, then run it:
+The Hub enables the Worker approval gate by default, so a freshly paired Worker is `pending` and claims nothing until an Admin approves it. Validate the file, approve the Worker, then start it without the Admin token:
 
 ```bash
 chmod 600 "$MYRLET_HOME/worker/worker.yaml"
 cargo run -p myrlet-worker-daemon -- check-config
 
-worker_id="$(jq -er '.workerId' \
-  "$MYRLET_HOME/worker/credentials.json")"
+worker_id="$(jq -er '.workerId' "$MYRLET_HOME/worker/credentials.json")"
 cargo run --quiet -p myrlet-cli -- --json workers approve "$worker_id"
 
 unset MYRLET_ADMIN_TOKEN
 cargo run -p myrlet-worker-daemon
 ```
 
-The Hub schedules against the latest inventory the Worker reports, so there is no configuration-apply step. A later scheduling change to `worker.yaml` is picked up live: the Worker validates the new file, reconnects, and presents the new inventory in `worker.hello`, which applies immediately (see [Worker protocol — Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload)).
+The Hub schedules against the inventory the Worker reports in `worker.hello`; there is no separate configuration-apply step. A later scheduling change to `worker.yaml` reconnects the Worker and applies the new inventory immediately. See [Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload).
 
-## 4. Submit a Task
+## 4. Submit and observe a Task
 
 In a third terminal:
 
 ```bash
+export MYRLET_HOME="$HOME/.local/share/myrlet"
 export MYRLET_HUB_URL='http://127.0.0.1:4140'
 export MYRLET_ADMIN_TOKEN='replace-with-local-admin-token'
 
@@ -96,15 +95,19 @@ cargo run -p myrlet-cli -- tasks submit \
   --title 'Verify local Worker' \
   --prompt 'Run the configured Executor'
 
+cargo run --quiet -p myrlet-cli -- --json tasks list
+cargo run -p myrlet-cli -- tasks show '<task-id>'
 cargo run -p myrlet-cli -- events watch
 ```
 
-Submission authorizes the Task; readiness and `blockedBy` behavior are owned by [Task model — Submission and readiness](../architecture/task-model.md#submission-and-readiness): with no earlier prerequisites the Task becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot.
+Submission authorizes execution. With no earlier prerequisites the Task becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot. The five statuses and their readiness rules are owned by the [Task model](../architecture/task-model.md#lifecycle). `finished` means handling ended; it is not a success or failure verdict.
 
-A Harness may optionally write its execution steps to `$MYRLET_HOME/worker/tasks/<task-id>/progress.json` and run `myrlet progress sync <task-id>` after each complete write (see [Harness integration — Progress steps](../architecture/harness-integration.md#progress-steps) and [Worker protocol — Progress sync](../architecture/worker-protocol.md#progress-sync)). It may also write the final Markdown result to `$MYRLET_HOME/worker/tasks/<task-id>/result.md`. The Worker reconciles the latest values to the Hub (see [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files)); `tasks show <task-id>` lists the ordered steps, and the Web Task Detail shows them with the Harness's own times, even if the Worker later goes offline. The Harness asks the Worker to sync and finish by running `myrlet done <task-id>` before exit.
+A Harness can publish execution steps to `progress.json` and a Markdown report to `result.md` in the Task directory. The Worker reconciles both to the Hub, and `tasks show <task-id>` lists the steps and latest Result even if the Worker later disconnects. The exact file rules are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files).
 
-## Next Steps
+## Next steps
 
-- [Deployment](deployment.md) covers containers, TLS, and backup and restore.
-- [Harness Setup](harness-setup.md) explains how to verify an executor inside the Worker environment.
-- [Agent Integration](agent-integration.md) walks through submitting work and evaluating the result.
+- [Deployment](deployment.md) covers release binaries, containers, TLS, and multi-host installs.
+- [Hub and Worker management](hub-worker-management.md) covers approval, tiers, capabilities, Workspaces, and prompt/skill bindings.
+- [Task workflow](tasks.md) covers dependencies, edits, cancellation, retries, and bundles.
+- [Owner Agent integration](agent-integration.md) shows the autonomous submission and evaluation loop.
+- [Operations](operations.md) covers monitoring, drain, shutdown, and troubleshooting.

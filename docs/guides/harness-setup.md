@@ -1,23 +1,39 @@
 # Harness Setup
 
-**Optional guidance, not part of the Worker Core contract.** Myrlet does not install, configure, update, or authenticate a Harness. The user and their Agent decide which executable to use and how it is obtained.
+**Optional operational guidance, not part of the Worker Core contract.** Myrlet does not install, configure, update, or authenticate a Harness. The user and their Agent decide which executable to use and how it is obtained.
 
-Use this checklist when you want a Harness to be available to a Worker.
+Use this checklist when you want a Harness to be available to a Worker. The adapter contract and launch behavior are owned by [Harness integration](../architecture/harness-integration.md); the `worker.yaml` field shape by [`worker.yaml`](../architecture/storage.md#workeryaml).
 
 ## What the Worker needs
 
-1. A Harness executable that the Worker can launch.
+1. A Harness executable that the Worker can launch: Claude Code (`claude`), Codex (`codex`), or Pi (`pi`).
 2. The executable reachable through the Worker process's `PATH`, or an absolute `path` in `worker.yaml`.
 3. A usable model or service configuration for that Harness.
-4. An `executors` entry with the matching `kind` in `worker.yaml` (see [Configuration](../architecture/configuration.md#workeryaml)).
+4. An `executors` entry with the matching `kind` in `worker.yaml`.
 5. A successful `worker check-config`.
 6. One real invocation from the Worker environment that returns the Harness's own output.
 
-Only configure the Harness types you intend to use. A Worker can expose any nonempty subset of the supported Executor kinds.
+Only configure the Harness types you intend to use. A Worker can expose any nonempty subset of the supported Executor kinds. The first configured Executor is the default.
+
+Example `worker.yaml`:
+
+```yaml
+slots: 2
+executors:
+  - kind: claude
+    path: /usr/local/bin/claude
+  - kind: codex
+```
+
+Each kind appears at most once. The `process` kind is for tests, demos, and custom bridges; it captures no Activity and has no session.
+
+## Run it in the Worker environment
+
+A Harness must be installed and authenticated under the same OS account and container or VM that runs the Worker. Myrlet launches it in one unrestricted mode, so the Worker itself must be isolated externally; see [Security operations](security.md) and [Authorization — Non-Invasive Harness Boundary](../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 
 ## Suggested setup prompt
 
-Send the following to an Agent on the Worker machine, adapting the goal to the user's environment:
+Send the following to an Agent on the Worker machine, adapting the goal to the environment:
 
 ```text
 Prepare one of Myrlet's supported Harnesses for this Worker.
@@ -39,7 +55,7 @@ Do not modify Myrlet source code or treat a Harness installation as part of Work
 - The command found by the Worker runtime is the intended executable.
 - `worker.yaml` names the supported `kind` and, when needed, the executable `path`.
 - `worker check-config` succeeds without exposing credentials.
-- The chosen Harness can produce one real response from the Worker environment.
+- The chosen Harness produces one real response from the Worker environment.
 - Restarting the Worker preserves the executable and configuration where they are expected to persist.
 
 Authentication, installation methods, package sources, model providers, and credential storage are deployment choices. This guide intentionally does not prescribe them.

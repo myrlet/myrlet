@@ -1,5 +1,5 @@
 //! `worker/worker.yaml`: the Worker-level Hub connection, Slot count, capabilities, and
-//! ordered Executor adapters (`configuration.md`).
+//! ordered Executor adapters (`storage.md`).
 //!
 //! YAML only: environment variables never override it. `hub`, `hubCaFile`,
 //! `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never reported;

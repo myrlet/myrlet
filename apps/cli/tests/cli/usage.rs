@@ -119,8 +119,7 @@ async fn help_and_cli_reference_agree() {
     assert!(!help_commands.is_empty(), "{help}");
 
     let reference = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../skills/myrlet/references/cli.md"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/cli.md"),
     )
     .unwrap();
     let documented = reference_commands(&reference);

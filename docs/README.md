@@ -1,29 +1,77 @@
-# Myrlet documentation
+# Myrlet Documentation Governance
 
-## Set up and use Myrlet
+This file is the entry point for the repository's documentation and the permanent governance contract for it. It defines the two documentation responsibilities, the publication boundary, concept ownership, and the rules every change follows.
 
-| Goal | Guide |
+## Two responsibilities
+
+Myrlet documentation has exactly two responsibilities:
+
+| Responsibility | Location | Audience | Purpose |
+| --- | --- | --- | --- |
+| **Guides** | `docs/guides/` | Users and operators | Help someone understand and accomplish a real task with Myrlet. |
+| **Internal constraints** | Everywhere else under `docs/`, plus the root product, contribution, security, and support files | Maintainers, contributors, and Agents | Constrain product, architecture, design, engineering, and verification decisions. |
+
+`docs/guides/` is the **only** directory published to the documentation website. Internal documentation is never a second user-documentation system and is never published.
+
+## Publication boundary
+
+- Only Markdown under `docs/guides/` generates website pages. The builder rejects any configured section outside that directory.
+- `site/llms.txt` contains public Guide entries only. Internal documents are not listed in website navigation or `llms.txt`.
+- A guide may link to an internal document; the site renders that link to the document's GitHub source instead of publishing it.
+- Guide-to-guide links and anchors must resolve at build time. Removed guides disappear from the generated output on the next build.
+- The builder remains a zero-dependency static-site script. Do not add a documentation framework or generator.
+
+## Authority and ownership
+
+The authority order is: this governance file for documentation rules; `docs/architecture/` for the normative V1 contract; wire DTOs; source code and tests; then historical Issues, PRs, and Git history as context only.
+
+| Document | Owns |
 | --- | --- |
-| Build from source, pair a Worker, and submit a first Task | [Developer quickstart](guides/getting-started.md) |
-| Run the services, configure TLS, or restore a backup | [Deployment](guides/deployment.md) |
-| Give a Worker a working Claude Code, Codex, or Pi executable | [Harness setup](guides/harness-setup.md) |
-| Submit Tasks and follow their results from an external agent | [Owner Agent integration](guides/agent-integration.md) |
+| [Architecture contract](architecture/README.md) | Core boundary, identities, invariants, V1 non-goals, and the concept ownership index for every technical rule. |
+| [Task model](architecture/task-model.md) | Task fields, lifecycle, dependencies, submission and readiness, edits, bundles, retry, coordination-only parents. |
+| [Workspaces](architecture/workspaces.md) | Logical Workspace catalog and Task `workspaceId` reference. |
+| [Prompt and Skill Context](architecture/context.md) | Prompt/skill catalogs, bindings, claim snapshots, local context reads. |
+| [Authorization, Worker trust, and security](architecture/authorization.md) | Principals and tiers, Task ownership and read visibility, pairing and Worker trust, capabilities, transport/filesystem safety, and the explicit no-sandbox boundary. |
+| [Worker protocol](architecture/worker-protocol.md) | Worker enrollment, WSS frames, current connection, wakeup and claim, handoff, restart recovery, control socket, shutdown. |
+| [Harness integration](architecture/harness-integration.md) | Adapter contract, launch mode, startup prompt, Progress/Result files, Activity capture, convergence. |
+| [Hub API](architecture/hub-api.md) | HTTP/SSE routes, DTOs, errors, SSE mechanics, Snapshot, ingress bounds. |
+| [Storage, configuration, and runtime state](architecture/storage.md) | `MYRLET_HOME` layout, locks, SQLite tables, Worker Task records, YAML configuration, environment variables, and all fixed bounds. |
+| [Platform](architecture/platform.md) | Cargo crates, binaries and images, client surfaces, embedded Web UI, execution-local command surface. |
+| [CLI reference](reference/cli.md) | Exact `myrlet` command syntax, flags, credentials, output and exit behavior. |
+| [UI Design System](design/ui-system.md) | Accepted visual, interaction, accessibility, responsive, and motion constraints for `apps/web`. |
+| [Development verification](contributing/verification.md) | Local check sequence, test-suite map, and cross-process acceptance scenarios. |
+| [Product brief](../PRODUCT.md) | Product positioning, target users, principles, and scope. |
+| [Contributing](../CONTRIBUTING.md) | Engineering conventions, review policy, pre-release policy, and PR workflow. |
+| [Agent instructions](../AGENTS.md) | Repository rules for coding Agents. |
+| [Security policy](../SECURITY.md) | Private vulnerability reporting and supported-version policy. |
 
-The public documentation site builds its pages and `llms.txt` guide entries from `docs/guides/`. Links from a guide to other repository documents open on GitHub.
+When a rule changes, change it in its owning document and link to it elsewhere. Do not copy the rule into a second document.
 
-## Understand the design
+## Guides
 
-- [Product brief](../PRODUCT.md) describes who Myrlet serves and what V1 covers.
-- [Architecture contract](architecture/README.md) names the owning specification for each concept, including Tasks, Workspaces, authorization, storage, and Hub-managed context.
-- [Design documents](design/README.md) cover the UI system, workflow scenarios, and design rationale.
+Guides are organized around user journeys, not architecture chapters.
 
-## Contribute and verify a change
+| Journey | Guide |
+| --- | --- |
+| Understand Myrlet and run a first local Task | [Getting started](guides/getting-started.md) |
+| Deploy Hub and Workers, including containers and TLS | [Deployment](guides/deployment.md) |
+| Manage Workers, tiers, capabilities, Workspaces, prompts, and skills | [Hub and Worker management](guides/hub-worker-management.md) |
+| Make a Harness executable available to a Worker | [Harness setup](guides/harness-setup.md) |
+| Submit, inspect, edit, cancel, and retry Tasks | [Task workflow](guides/tasks.md) |
+| Integrate an external Owner Agent | [Owner Agent integration](guides/agent-integration.md) |
+| Monitor, troubleshoot, drain, and shut down | [Operations](guides/operations.md) |
+| Back up, restore, upgrade, and roll back | [Backup and recovery](guides/backup-and-recovery.md) |
+| Apply operational security controls | [Security operations](guides/security.md) |
 
-- [Contributing](../CONTRIBUTING.md) covers development conventions and the pull request workflow.
-- [CI and verification](contributing/ci.md) lists the local checks and explains when workflows run.
-- [End-to-end testing](contributing/e2e.md) maps runtime behaviors to the suites that exercise them.
+A guide contains only what a user needs for its task: purpose, prerequisites, practical instructions, executable examples, expected outcomes, verification, relevant troubleshooting, and links to related guides or internal constraints. A guide may state an operational consequence, but normative schemas, permission matrices, DTOs, and complete configuration tables stay in their owning internal document.
 
-## Repository resources
+## Maintenance rules
 
-- [Myrlet agent skill](../skills/myrlet/SKILL.md) and [CLI reference](../skills/myrlet/references/cli.md)
-- [Design skill](../skills/myrlet-design/SKILL.md), [brand assets](../assets/brand/README.md), and [status faces](../assets/brand/expressions/README.md)
+1. **One fact, one owner, one place.** Do not maintain duplicate field tables, protocol definitions, configuration schemas, permission matrices, or command references.
+2. **Link, do not copy.** When another document needs a fact, link to its authoritative section. Preserve stable anchors where practical, and update every affected link when a document is merged, moved, or removed.
+3. **Change the owning document first.** A product or architectural change updates its owning internal document in the same PR that implements or accepts it. If the change alters an accepted V1 contract, follow the Architecture Change Issue process in [CONTRIBUTING.md](../CONTRIBUTING.md).
+4. **No meaningless documentation edits.** A PR that changes neither product behavior nor an architectural constraint does not need a documentation change. A PR that does must evaluate the affected guides and internal documents.
+5. **Accepted decisions over proposals.** Internal documents record accepted behavior and constraints. Historical discussion, superseded alternatives, and unresolved explorations do not belong in them; keep those in the Issue or PR that owns the decision.
+6. **Delete rather than preserve.** Remove a document that no longer has an owner, duplicates another document, or records only obsolete history. Do not keep redirect stubs, version labels, or archived copies inside the documentation tree.
+7. **Verify before claiming.** Run the documentation checks in [Development verification](contributing/verification.md#documentation-checks). A guide command, configuration example, or feature claim must match the current implementation.
+8. **Agents follow the same rules.** An Agent changing documentation must identify the owning document, avoid duplicating content, update links, and run the same checks. Agents must not invent product behavior or silently resolve conflicting sources; record an unresolved conflict for a human decision.

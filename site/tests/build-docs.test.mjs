@@ -12,10 +12,12 @@ before(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'myrlet-docs-'));
   const site = path.join(root, 'site');
   const guides = path.join(root, 'docs/guides');
+  const architecture = path.join(root, 'docs/architecture');
   await mkdir(site);
   await mkdir(guides, { recursive: true });
   await mkdir(path.join(root, 'assets/brand'), { recursive: true });
-  await mkdir(path.join(root, 'docs/architecture'), { recursive: true });
+  await mkdir(architecture, { recursive: true });
+  await writeFile(path.join(architecture, 'context.md'), '# Context fixture\n');
   for (const file of ['build-docs.mjs', 'docs-config.json']) {
     await cp(new URL(`../${file}`, import.meta.url), path.join(site, file));
   }
@@ -45,9 +47,6 @@ printf '<sample>'
 [Next](next.md#details) and [contract](../architecture/context.md).
 `);
   await writeFile(path.join(guides, 'next.md'), '# Next\n\n## Details\n');
-  await writeFile(path.join(root, 'docs/architecture/README.md'), '# Architecture Contract\n\nOne normative contract.\n');
-  await writeFile(path.join(root, 'docs/architecture/authorization.md'), '# Authorization Model\n\nThree fixed tiers.\n');
-  await writeFile(path.join(root, 'docs/architecture/security.md'), '# Security Boundaries\n\nTLS and filesystem checks.\n');
   execFileSync(process.execPath, [path.join(site, 'build-docs.mjs')]);
   pageHtml = await readFile(path.join(site, 'docs/index.html'), 'utf8');
   article = pageHtml.match(/<article\b[^>]*>([\s\S]*?)<\/article>/)[1];
@@ -74,23 +73,20 @@ test('published links retain fragments and repository references point to GitHub
 });
 
 test('internal documentation links use clean URLs and canonical sidebar titles', () => {
-  assert.match(pageHtml, /<a class="side-link is-active" href="\.\/" aria-current="page">Quickstart<\/a>/);
+  assert.match(pageHtml, /<a class="side-link is-active" href="\.\/" aria-current="page">Fixture<\/a>/);
   assert.match(pageHtml, /<a class="side-link" href="\.\/next">Next<\/a>/);
-  assert.match(pageHtml, /<a class="side-link" href="\.\/architecture">Architecture Contract<\/a>/);
   assert.doesNotMatch(pageHtml, /href="\.\/[^"]*\.html"/);
 });
 
-test('architecture pages, search index, and search UI are generated', async () => {
+test('search index and search UI are generated', async () => {
   const index = JSON.parse(
     await readFile(path.join(root, 'site/docs/search-index.json'), 'utf8')
   );
   assert.deepEqual(
     index.pages.map((page) => page.slug).sort(),
-    ['architecture', 'authorization', 'index', 'next', 'security']
+    ['index', 'next']
   );
 
-  const architecture = await readFile(path.join(root, 'site/docs/architecture.html'), 'utf8');
-  assert.match(architecture, /<title>Architecture Contract — Myrlet Docs<\/title>/);
   assert.match(pageHtml, /id="search-open"/);
   assert.match(pageHtml, /id="search-dialog"/);
   assert.match(pageHtml, /src="\.\.\/search\.js" defer/);

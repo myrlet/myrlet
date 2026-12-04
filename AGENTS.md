@@ -1,8 +1,9 @@
 # Repository Agent Instructions
 
-- Read this file, `CONTRIBUTING.md`, and `docs/architecture/README.md` before writing code.
+- Read this file, `CONTRIBUTING.md`, `docs/README.md`, and `docs/architecture/README.md` before writing code.
 - `docs/architecture/` is the **single normative contract** for Myrlet V1 (`0.1.0`). **Never** implement anything listed under Explicit V1 Non-Goals, and **never** silently alter a contract without an approved Architecture Change Issue.
 - Each concept has one owning section listed in `docs/architecture/README.md` (Concept ownership index); change the rule only there and link to it elsewhere.
+- Documentation has two responsibilities: `docs/guides/` is the only public, website-published, task-oriented guide source; everything else is an internal constraint. Do not duplicate content between them. Follow [docs/README.md](docs/README.md) and run its documentation checks when changing docs.
 - **Anti-overengineering guardrails**:
   - Do not add new SQLite tables, Task states, HTTP routes, WSS frames, env vars, or trait methods outside `docs/architecture/`.
   - Keep the generic Harness Adapter trait strictly to `submit` and `cancel` (no `capabilities`, `validate`, `inspect`, `reconcile`, `reattach`, `resume_execution`, or `steer`).
@@ -15,8 +16,4 @@
 - **Pre-release policy**: no backward-compatibility shims, migration scripts, dual-read paths, or `#[allow(dead_code)]` escapes.
 - **Core invariants never weaken**: constant-time SHA-256 bearer verification (`Admin` / `Worker`), mandatory WSS TLS verification, POSIX `0600`/`0700` & symlink/traversal checks (including `worker.yaml` and lock files), single-instance locks, handoff idempotency (never double-submit; a Task is claimed at most once), the one in-memory current connection per Worker with its connection token required on every Worker HTTP write, monotonic `observedAtMs` stamps, single-writer precondition checks, Task ownership with per-Task authority, and honest uncertainty (5 Task states, no success/failure verdict; `uncertain` whenever process identity cannot be proven).
 - Work in an isolated branch/worktree per focused PR (keep routine PRs concise; split large milestones by crate/module). Never force-push shared history or auto-merge.
-- Run and report actual local checks before claiming completion:
-  - `cargo fmt --all -- --check`
-  - `cargo check --workspace --all-targets`
-  - `cargo clippy --workspace --all-targets -- -D warnings`
-  - `cargo test --workspace --all-targets`
+- Run and report actual local checks before claiming completion. The authoritative sequence is in [docs/contributing/verification.md](docs/contributing/verification.md#local-checks); it includes formatting, workspace checks, Clippy, tests, and the Web build.

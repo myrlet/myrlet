@@ -1,6 +1,6 @@
 # Harness Integration
 
-Myrlet integrates with Harnesses without modifying, forking, hooking, or sandboxing them. The explicit no-sandbox boundary and untrusted-input handling are owned by [Security](security.md#non-invasive-harness-boundary-explicitly-no-sandbox).
+Myrlet integrates with Harnesses without modifying, forking, hooking, or sandboxing them. The explicit no-sandbox boundary and untrusted-input handling are owned by [Security](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 
 ## Non-Invasive Adapters
 
@@ -13,7 +13,7 @@ Adapters are thin, non-invasive bridges over existing Harness interfaces (prefer
 
 ## Startup Prompt
 
-The Worker passes its live Hub URL and optional absolute CA bundle path to each launched Harness through `MYRLET_HUB_URL` and `MYRLET_HUB_CA_FILE` for Myrlet CLI calls. It does not change provider trust settings or inject credentials. See [configuration](configuration.md#environment-variables).
+The Worker passes its live Hub URL and optional absolute CA bundle path to each launched Harness through `MYRLET_HUB_URL` and `MYRLET_HUB_CA_FILE` for Myrlet CLI calls. It does not change provider trust settings or inject credentials. See [configuration](storage.md#environment-variables).
 
 Every adapter passes the same reporting instructions along with the Task ID, original prompt, absolute Task directory, optional Result path, and concrete `myrlet done <task-id>` command. The Worker expands `<progress-path>` to the absolute `$MYRLET_HOME/worker/tasks/<task-id>/progress.json` and substitutes the registered Task ID in the command.
 
@@ -27,7 +27,7 @@ Prompt and skill bodies are **not inlined**. The first committed claim captures 
 
 ### Prompt visibility and size
 
-Activity `seq 0` records the exact assembled startup prompt passed to the Harness. It contains the operational instructions, the context-read commands, and the original Task prompt, but not the prompt or skill bodies. Prompt and skill content is still execution context and must not contain secrets or credentials. The complete claim snapshot is independently bounded to 1 MiB (see [Configuration](configuration.md#fixed-constants) and [Prompt and Skill Context](context.md)); the startup prompt passed as one argv value is bounded to 112 KiB with Linux `MAX_ARG_STRLEN` headroom. When the indivisible startup prompt exceeds the Hub request bound, the explicit bounded-batch placeholder for `seq 0` applies exactly as described in [Activity capture](#activity-capture).
+Activity `seq 0` records the exact assembled startup prompt passed to the Harness. It contains the operational instructions, the context-read commands, and the original Task prompt, but not the prompt or skill bodies. Prompt and skill content is still execution context and must not contain secrets or credentials. The complete claim snapshot is independently bounded to 1 MiB (see [Storage and configuration](storage.md#fixed-constants) and [Prompt and Skill Context](context.md)); the startup prompt passed as one argv value is bounded to 112 KiB with Linux `MAX_ARG_STRLEN` headroom. When the indivisible startup prompt exceeds the Hub request bound, the explicit bounded-batch placeholder for `seq 0` applies exactly as described in [Activity capture](#activity-capture).
 
 The following is the required content of the Progress portion of the prompt:
 
@@ -64,7 +64,7 @@ atomic replacement, create the temporary file with mode 0600 before writing and
 renaming it. Do not change the umask of unrelated workspace operations.
 ```
 
-The prompt also gives the [fixed raw file and normalized report limits](configuration.md#fixed-constants). Extra Task context is available through the CLI. The local `context` commands read only the claim snapshot; they never contact the Hub.
+The prompt also gives the [fixed raw file and normalized report limits](storage.md#fixed-constants). Extra Task context is available through the CLI. The local `context` commands read only the claim snapshot; they never contact the Hub.
 
 ### Structured Task context
 
@@ -83,7 +83,7 @@ Only the field names that are actually present are listed, in the fixed order `i
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness inherits the operator's umask; Myrlet does not change it. The Harness writes its own `progress.json` and `result.md` with mode `0600`, including private temporary files before atomic replacement; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. See [Storage — Data Root](storage.md#data-root-myrlet_home).
 
 - **Progress file ownership**: The Harness may write `progress.json` as a [step snapshot](#progress-steps). The [startup prompt](#startup-prompt) gives the path, format and sync command. The Worker reads and validates the file before reporting it.
-- **Result file ownership**: Worker **never** creates, writes, or edits `result.md`. The Harness optionally writes one UTF-8 Markdown result (max 64 KiB per [Configuration](configuration.md#fixed-constants)); Worker polls it, classifies the reading, and reconciles the Hub copy by content hash. A missing file is `Absent`; a whitespace-only file is `Empty`; either clears the Hub copy. A symlinked, group/world-accessible, oversized, non-UTF-8, or partially written file is `Unreadable` and **never** clears it. Result sync is independent of Progress and Finish, and never invokes the Harness again. Finish reports observed end of handling without waiting for Result delivery; missing, unreadable, or temporarily unacknowledged Results do not block Finish. A final reconciliation attempt and subsequent fallback polling/restart replay continue independently.
+- **Result file ownership**: Worker **never** creates, writes, or edits `result.md`. The Harness optionally writes one UTF-8 Markdown result (max 64 KiB per [Storage and configuration](storage.md#fixed-constants)); Worker polls it, classifies the reading, and reconciles the Hub copy by content hash. A missing file is `Absent`; a whitespace-only file is `Empty`; either clears the Hub copy. A symlinked, group/world-accessible, oversized, non-UTF-8, or partially written file is `Unreadable` and **never** clears it. Result sync is independent of Progress and Finish, and never invokes the Harness again. Finish reports observed end of handling without waiting for Result delivery; missing, unreadable, or temporarily unacknowledged Results do not block Finish. A final reconciliation attempt and subsequent fallback polling/restart replay continue independently.
 - **`done` and end of handling**: The Harness may call `myrlet done <task-id>` as its last command; the signal is optional, repeatable, and idempotent. It tells the local Worker that handling finished and requests Result reconciliation, but never terminates the Harness. Worker-observed end of the Harness process group remains the authority for Finish; if `done` is omitted, end of the process group still triggers the final sync and Finish.
 
 ### Progress steps
@@ -102,7 +102,7 @@ The Harness writes one complete report to `progress.json` whenever a step or tha
 
 The Worker owns full Progress validation before sync:
 
-- Parse bounded JSON with a required `progress` array. Each step requires a unique positive integer `index`, a nonblank string `title`, a `status` of `pending`, `running`, `blocked`, `done`, or `skipped`, and `estimateMin`. Optional `detail` is a string. Apply the [file and normalized report limits](configuration.md#fixed-constants).
+- Parse bounded JSON with a required `progress` array. Each step requires a unique positive integer `index`, a nonblank string `title`, a `status` of `pending`, `running`, `blocked`, `done`, or `skipped`, and `estimateMin`. Optional `detail` is a string. Apply the [file and normalized report limits](storage.md#fixed-constants).
 - `estimateMin` is a positive integer number of minutes, minimum 1. It estimates that step's duration; it is not a deadline, a Unix timestamp, or a whole-Task countdown. Zero, `null`, and omission are invalid. Every step, including `pending` and `done`, must carry one. A later complete report may revise a step's estimate.
 - `startedAtMs` and `endedAtMs` are optional actual observations in nonnegative Unix milliseconds. The Harness supplies them when a step actually starts and finishes; the Worker validates and preserves them without synthesizing or rewriting either value. They are never derived from `estimateMin`, a target time, or the Task's finish time. When both exist, the end must be at least the start; a missing end stays absent.
 - Reject a partial, missing, malformed, or oversized report without replacing the latest accepted snapshot. A complete report with `"progress": []` is valid, even after a non-empty report. A missing file or `null` array cannot clear progress.
@@ -127,7 +127,7 @@ There is exactly one permission mode, and it is unrestricted. Myrlet launches ea
 
 - **stdin is `/dev/null`**: codex errors and Pi hangs otherwise.
 - **Files, not pipes**: stdout goes to `events.jsonl` and stderr to `stderr.log` in the Task directory, so a Worker crash never breaks the Harness.
-- **Isolation is external**: the Harness can reach everything the Worker user can, so **a Worker MUST run in an isolated VM or container**. Myrlet provides no sandbox itself; that boundary is owned by [Security — Non-Invasive Harness boundary](security.md#non-invasive-harness-boundary-explicitly-no-sandbox).
+- **Isolation is external**: the Harness can reach everything the Worker user can, so **a Worker MUST run in an isolated VM or container**. Myrlet provides no sandbox itself; that boundary is owned by [Security — Non-Invasive Harness boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 
 ### Activity Model
 

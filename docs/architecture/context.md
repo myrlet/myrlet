@@ -33,7 +33,7 @@ The **first committed claim** resolves the context and stores the complete snaps
 
 A replayed claim for the same Task, Worker, and Slot returns the stored snapshot byte for byte. The captured snapshot is a private claim artifact: it is absent from Task reads, Task lists, the Global Snapshot, Worker inventory, and SSE payloads.
 
-The serialized snapshot is measured with `serde_json` over the complete object, including metadata, paths, JSON encoding overhead, and file contents. The fixed budget is **1 MiB per snapshot** ([Configuration — Fixed Constants](configuration.md#fixed-constants)). The Hub checks the budget before writing any claim field. An oversized snapshot leaves the Task `queued` and unclaimed and returns `409 ContextSnapshotTooLarge` with the measured size and limit in the message, so an Admin can reduce the bindings.
+The serialized snapshot is measured with `serde_json` over the complete object, including metadata, paths, JSON encoding overhead, and file contents. The fixed budget is **1 MiB per snapshot** ([Fixed constants](storage.md#fixed-constants)). The Hub checks the budget before writing any claim field. An oversized snapshot leaves the Task `queued` and unclaimed and returns `409 ContextSnapshotTooLarge` with the measured size and limit in the message, so an Admin can reduce the bindings.
 
 The Worker stages the snapshot under its private Task directory and makes it available atomically only after a complete, validated write. It submits the Task to the Harness only after that durable registration. An interrupted handoff recovers the same snapshot through claim replay, and the existing at-most-once submission rule still applies. The snapshot contains no credentials.
 
