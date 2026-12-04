@@ -17,6 +17,28 @@ const config = JSON.parse(
 );
 
 /*
+ * Inline the ant mark once per page as an SVG symbol. The path inherits
+ * `currentColor`, so switching themes recolors it without a second request
+ * and without the invisible-logo flash caused by swapped background images.
+ */
+const brandSvg = await fs.readFile(
+  path.join(repoRoot, 'assets/brand/myrlet-mark.svg'),
+  'utf8'
+);
+const brandPath = brandSvg.match(/<path[^>]*\sd="([^"]+)"/)?.[1];
+if (!brandPath) throw new Error('Could not read the Myrlet brand mark path');
+
+const markSprite = `  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="myrlet-mark" viewBox="170 110 684 804">
+      <path fill="currentColor" fill-rule="evenodd" d="${brandPath}"/>
+    </symbol>
+  </svg>`;
+
+function brandMark(size) {
+  return `<svg class="brand-mark brand-mark-${size}" viewBox="0 0 684 804" aria-hidden="true" focusable="false"><use href="#myrlet-mark"></use></svg>`;
+}
+
+/*
  * Shared public-site appearance contract. Keep these snippets in sync with
  * site/index.html: the inline script resolves the stored preference before
  * first paint, and theme.js wires the segmented control.
@@ -39,15 +61,12 @@ const themeInitScript = `  <script>
 const themeSegmentHtml = `        <div class="theme-segment" role="group" aria-label="Color theme">
           <button type="button" class="theme-segment-btn" data-theme-choice="system" aria-label="Follow the system color theme" title="System" aria-pressed="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-            <span class="theme-segment-label">System</span>
           </button>
           <button type="button" class="theme-segment-btn" data-theme-choice="light" aria-label="Use the light color theme" title="Light" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-            <span class="theme-segment-label">Light</span>
           </button>
           <button type="button" class="theme-segment-btn" data-theme-choice="dark" aria-label="Use the dark color theme" title="Dark" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-            <span class="theme-segment-label">Dark</span>
           </button>
         </div>`;
 
@@ -120,6 +139,21 @@ function stripFrontmatter(md) {
   return md.slice(end + 5).trimStart();
 }
 
+// Flatten Markdown into searchable plain text while keeping code samples.
+function plainTextMarkdown(rawMd) {
+  return stripFrontmatter(rawMd)
+    .replace(/\r\n/g, '\n')
+    .replace(/^```[\w-]*\s*$/gm, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/`/g, '')
+    .replace(/^#{1,6}\s+/gm, ' ')
+    .replace(/[*_~>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function extractTitleAndSummary(rawMd, fallbackName) {
   const md = stripFrontmatter(rawMd).replace(/\r\n/g, '\n');
   const lines = md.split('\n');
@@ -168,9 +202,19 @@ for (const sec of config.sections) {
 
   let files = await listMarkdownFiles(absDir, '', Boolean(sec.recursive));
 
+  if (Array.isArray(sec.include)) {
+    const missing = sec.include.filter((file) => !files.includes(file));
+    if (missing.length > 0) {
+      throw new Error(`Section "${sec.title}" includes missing files: ${missing.join(', ')}`);
+    }
+    files = [...sec.include];
+  }
+
+  const order = orderList.length > 0 ? orderList : Array.isArray(sec.include) ? sec.include : [];
+
   files.sort((a, b) => {
-    const ia = orderList.indexOf(a);
-    const ib = orderList.indexOf(b);
+    const ia = order.indexOf(a);
+    const ib = order.indexOf(b);
     if (ia !== -1 && ib !== -1) return ia - ib;
     if (ia !== -1) return -1;
     if (ib !== -1) return 1;
@@ -202,7 +246,17 @@ for (const sec of config.sections) {
 const allItems = resolvedSections.flatMap((s) => s.items);
 const sourceToOut = new Map();
 for (const item of allItems) {
-  sourceToOut.set(item.source, `${item.slug}.html`);
+  sourceToOut.set(item.source, item.slug);
+}
+
+// GitHub Pages serves `docs/deployment` for `docs/deployment.html`, so all
+// internal documentation links stay extensionless.
+function pageHref(slug) {
+  return slug === 'index' ? './' : `./${slug}`;
+}
+
+function publicDocHref(slug) {
+  return slug === 'index' ? './docs/' : `./docs/${slug}`;
 }
 
 function resolveLink(href, sourcePath) {
@@ -215,7 +269,7 @@ function resolveLink(href, sourcePath) {
   const suffix = hash ? `#${hash}` : '';
 
   if (sourceToOut.has(resolved)) {
-    return { href: `./${sourceToOut.get(resolved)}${suffix}`, external: false };
+    return { href: `${pageHref(sourceToOut.get(resolved))}${suffix}`, external: false };
   }
   return {
     href: `${config.githubRepo}/${resolved}${suffix}`,
@@ -412,7 +466,7 @@ function buildSidebar(currentSlug) {
         .map((item) => {
           const active = item.slug === currentSlug ? ' is-active' : '';
           const aria = item.slug === currentSlug ? ' aria-current="page"' : '';
-          return `<a class="side-link${active}" href="./${item.slug}.html"${aria}>${escapeHtml(item.title)}</a>`;
+          return `<a class="side-link${active}" href="${pageHref(item.slug)}"${aria}>${escapeHtml(item.title)}</a>`;
         })
         .join('\n');
       return `<div class="side-group"><div class="side-title">${escapeHtml(sec.title)}</div>${links}</div>`;
@@ -426,8 +480,11 @@ function buildSidebar(currentSlug) {
     )
     .join('\n');
 
-  return `${sectionBlocks}
-<div class="side-group"><div class="side-title">Reference on GitHub</div>${extLinks}</div>`;
+  const externalGroup = extLinks
+    ? `\n<div class="side-group"><div class="side-title">Reference on GitHub</div>${extLinks}</div>`
+    : '';
+
+  return `${sectionBlocks}${externalGroup}`;
 }
 
 function buildPageHtml(item, idx, bodyHtml, toc) {
@@ -446,8 +503,8 @@ function buildPageHtml(item, idx, bodyHtml, toc) {
       : '<span class="toc-empty">Single-section guide</span>';
 
   const pagerHtml = `<nav class="doc-pager" aria-label="Pagination">
-    ${prev ? `<a class="pager-card" href="./${prev.slug}.html"><span class="pager-dir">Previous</span><span class="pager-title">${escapeHtml(prev.title)}</span></a>` : '<span></span>'}
-    ${next ? `<a class="pager-card pager-next" href="./${next.slug}.html"><span class="pager-dir">Next</span><span class="pager-title">${escapeHtml(next.title)}</span></a>` : '<span></span>'}
+    ${prev ? `<a class="pager-card" href="${pageHref(prev.slug)}"><span class="pager-dir">Previous</span><span class="pager-title">${escapeHtml(prev.title)}</span></a>` : '<span></span>'}
+    ${next ? `<a class="pager-card pager-next" href="${pageHref(next.slug)}"><span class="pager-dir">Next</span><span class="pager-title">${escapeHtml(next.title)}</span></a>` : '<span></span>'}
   </nav>`;
 
   const rawJson = JSON.stringify(item.rawMd).replace(/</g, '\\u003c');
@@ -472,24 +529,40 @@ ${themeInitScript}
   <link rel="stylesheet" href="../docs.css">
 </head>
 <body class="docs-page">
+${markSprite}
   <header class="topbar" id="top">
     <div class="docs-topbar-inner">
       <div class="topbar-left">
-        <a class="brand" href="../index.html" aria-label="Myrlet home">
-          <span class="brand-mark brand-mark-22" aria-hidden="true"></span>
+        <a class="brand" href="../" aria-label="Myrlet home">
+          ${brandMark(22)}
           <span class="brand-name">Myrlet</span>
         </a>
         <span class="topbar-sep">/</span>
-        <a class="topbar-docs-label" href="./index.html">Docs</a>
+        <a class="topbar-docs-label" href="./">Docs</a>
       </div>
       <div class="topbar-actions">
+        <button type="button" class="search-open" id="search-open" aria-label="Search documentation" aria-haspopup="dialog" aria-controls="search-dialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <span class="search-open-label">Search</span>
+          <kbd class="search-kbd">Ctrl K</kbd>
+        </button>
 ${themeSegmentHtml}
         <a class="btn btn-ghost btn-sm topbar-llms-link" href="../llms.txt">llms.txt</a>
-        <a class="btn btn-ghost btn-sm topbar-home-link" href="../index.html">Home</a>
+        <a class="btn btn-ghost btn-sm topbar-home-link" href="../">Home</a>
         <a class="btn btn-primary btn-sm" href="https://github.com/myrlet/myrlet">GitHub</a>
       </div>
     </div>
   </header>
+
+  <dialog class="search-dialog" id="search-dialog" aria-label="Search documentation">
+    <div class="search-form">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input class="search-input" id="search-input" type="search" placeholder="Search guides and architecture…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
+      <kbd class="search-kbd">Esc</kbd>
+    </div>
+    <div class="search-results" id="search-results" role="listbox" aria-label="Search results"></div>
+    <p class="search-hint">Use ↑ ↓ to move, Enter to open, Esc to close.</p>
+  </dialog>
 
   <div class="docs-layout">
     <aside class="docs-sidebar" aria-label="Documentation navigation">
@@ -548,6 +621,7 @@ ${themeControllerScript}
       });
     })();
   </script>
+  <script src="../search.js" defer></script>
 </body>
 </html>`;
 }
@@ -565,17 +639,35 @@ const llmsLines = [
   '',
 ];
 
+const searchPages = [];
+
 for (let idx = 0; idx < allItems.length; idx += 1) {
   const item = allItems[idx];
   const { bodyHtml, toc } = renderMarkdown(item.rawMd, item.source);
   const html = buildPageHtml(item, idx, bodyHtml, toc);
   await fs.writeFile(path.join(outDir, `${item.slug}.html`), html, 'utf8');
-  llmsLines.push(`- [${item.title}](./docs/${item.slug}.html): ${item.summary} (source: ${config.githubRepo}/${item.source})`);
+  llmsLines.push(`- [${item.title}](${publicDocHref(item.slug)}): ${item.summary} (source: ${config.githubRepo}/${item.source})`);
+  searchPages.push({
+    slug: item.slug,
+    title: item.title,
+    section: item.section,
+    summary: item.summary,
+    headings: toc.map((heading) => ({ id: heading.id, text: heading.text })),
+    text: plainTextMarkdown(item.rawMd).slice(0, 30000),
+  });
 }
 
-llmsLines.push('', '## Architecture Contract (GitHub)', '');
-for (const ext of config.externalLinks || []) {
-  llmsLines.push(`- [${ext.title}](${ext.href})`);
+await fs.writeFile(
+  path.join(outDir, 'search-index.json'),
+  `${JSON.stringify({ pages: searchPages })}\n`,
+  'utf8'
+);
+
+if ((config.externalLinks || []).length > 0) {
+  llmsLines.push('', '## Reference on GitHub', '');
+  for (const ext of config.externalLinks) {
+    llmsLines.push(`- [${ext.title}](${ext.href})`);
+  }
 }
 llmsLines.push('');
 

@@ -1,4 +1,4 @@
-# Harness setup guidance
+# Harness Setup
 
 **Optional guidance, not part of the Worker Core contract.** Myrlet does not install, configure, update, or authenticate a Harness. The user and their Agent decide which executable to use and how it is obtained.
 

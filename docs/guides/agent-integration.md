@@ -1,6 +1,6 @@
-# Owner Agent Integration Guide
+# Agent Integration
 
-Use an Owner-tier Worker credential or an Admin token to submit a Task and read its result. If you still need a paired Worker, start with the [developer quickstart](getting-started.md).
+Use an Owner-tier Worker credential or an Admin token to submit a Task and read its result. If you still need a paired Worker, start with the [Quickstart](getting-started.md).
 
 ## Submit one Task
 

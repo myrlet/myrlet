@@ -1,6 +1,12 @@
-# Developer Quickstart
+# Quickstart
 
-Build a local Hub, pair one Worker, and submit a Task. For prebuilt images or a multi-host installation, see [Deployment](deployment.md).
+Build a local Hub, pair one Worker, and submit a Task.
+
+Choose how you want to start:
+
+- **From source** — follow this page.
+- **With containers** — see [Deployment](deployment.md).
+- **With an agent** — give it [llms.txt](https://myrlet.fabian4.site/llms.txt) and ask it to set up Myrlet.
 
 ## Prerequisites
 
@@ -44,8 +50,11 @@ In that second terminal, export the same `MYRLET_HOME` and `MYRLET_ADMIN_TOKEN` 
 export MYRLET_HUB_URL='http://127.0.0.1:4140'
 
 # `-p myrlet-cli` runs the `myrlet` binary; `-p myrlet-worker-daemon` runs `worker`.
-code="$(cargo run --quiet -p myrlet-cli -- --json workers enroll | jq -er '.enrollmentCode')"
-printf '%s\n' "$code" | cargo run -p myrlet-worker-daemon -- pair --hub-url "$MYRLET_HUB_URL"
+code="$(cargo run --quiet -p myrlet-cli -- \
+  --json workers enroll | jq -er '.enrollmentCode')"
+printf '%s\n' "$code" \
+  | cargo run -p myrlet-worker-daemon -- pair \
+    --hub-url "$MYRLET_HUB_URL"
 ```
 
 Create `$MYRLET_HOME/worker/worker.yaml` with the flat Worker-level shape (the shape is owned by [Configuration — worker.yaml](../architecture/configuration.md#workeryaml)):
@@ -64,7 +73,8 @@ and claims nothing until an Admin approves it (see [Authorization — Worker tru
 chmod 600 "$MYRLET_HOME/worker/worker.yaml"
 cargo run -p myrlet-worker-daemon -- check-config
 
-worker_id="$(jq -er '.workerId' "$MYRLET_HOME/worker/credentials.json")"
+worker_id="$(jq -er '.workerId' \
+  "$MYRLET_HOME/worker/credentials.json")"
 cargo run --quiet -p myrlet-cli -- --json workers approve "$worker_id"
 
 unset MYRLET_ADMIN_TOKEN
@@ -96,5 +106,5 @@ A Harness may optionally write its execution steps to `$MYRLET_HOME/worker/tasks
 ## Next Steps
 
 - [Deployment](deployment.md) covers containers, TLS, and backup and restore.
-- [Harness setup](harness-setup.md) explains how to verify an executor inside the Worker environment.
-- [Owner Agent integration](agent-integration.md) walks through submitting work and evaluating the result.
+- [Harness Setup](harness-setup.md) explains how to verify an executor inside the Worker environment.
+- [Agent Integration](agent-integration.md) walks through submitting work and evaluating the result.

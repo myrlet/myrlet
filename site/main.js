@@ -55,7 +55,7 @@
       id: 'task_01J9X4J8',
       title: 'Prepare auth rotation patch',
       state: 'finished',
-      glyph: '○',
+      glyph: '◎',
       worker: 'wkr_4A8N1C2D3E5F · slot-2',
       caps: ['mac-dev'],
       progress: '4 / 4 steps done',
@@ -216,4 +216,38 @@
       }
     });
   }
+
+  /* --------------------------------------------------------------------------
+     4. Hero CTA → Deploy handoff feedback
+     -------------------------------------------------------------------------- */
+  const handoffBox = document.querySelector('.handoff-box');
+  let handoffObserver = null;
+
+  function highlightHandoff() {
+    handoffBox.classList.remove('is-highlighted');
+    void handoffBox.offsetWidth;
+    handoffBox.classList.add('is-highlighted');
+    window.setTimeout(() => handoffBox.classList.remove('is-highlighted'), 1600);
+  }
+
+  document.querySelectorAll('a[href="#agent-handoff"]').forEach((link) => {
+    link.addEventListener('click', () => {
+      if (!handoffBox) return;
+      if (!('IntersectionObserver' in window)) {
+        highlightHandoff();
+        return;
+      }
+      if (handoffObserver) handoffObserver.disconnect();
+      handoffObserver = new IntersectionObserver(
+        (entries) => {
+          if (!entries.some((entry) => entry.isIntersecting)) return;
+          handoffObserver?.disconnect();
+          handoffObserver = null;
+          highlightHandoff();
+        },
+        { threshold: 0.3 }
+      );
+      handoffObserver.observe(handoffBox);
+    });
+  });
 })();
