@@ -11,7 +11,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { SnapshotTaskSummary } from "../../api/types";
-import { makeSnapshot } from "../../test/fixtures";
+import { makeSnapshot, makeWorker } from "../../test/fixtures";
 import { AtlasTaskNode } from "./AtlasTaskNode";
 
 afterEach(cleanup);
@@ -48,9 +48,9 @@ function textOf(container: HTMLElement, selector: string): string {
 
 function statusName(container: HTMLElement): string {
   return (
-    container
-      .querySelector(".atlas-node-meta-row .status-badge")
-      ?.getAttribute("aria-label") ?? ""
+    container.querySelector(".atlas-node-meta-row .status-badge .status-label")?.textContent ??
+    container.querySelector(".atlas-node-meta-row .status-badge")?.getAttribute("aria-label") ??
+    ""
   );
 }
 
@@ -63,7 +63,7 @@ function visibleFacts(container: HTMLElement): readonly string[] {
 }
 
 describe("Atlas Task card information allocation", () => {
-  it("renders the Canvas status as an icon-only marker with a Chinese name", () => {
+  it("renders the Canvas status as an icon-only semantic marker with a Chinese accessible name", () => {
     const task = makeSnapshot("task-status", {
       title: "Status marker",
       status: "dispatched",
@@ -73,10 +73,8 @@ describe("Atlas Task card information allocation", () => {
     const node = container.querySelector(".atlas-node");
 
     expect(badge?.getAttribute("data-variant")).toBe("icon");
-    expect(badge?.getAttribute("role")).toBe("img");
+    expect(badge?.getAttribute("data-tone")).toBe("dispatched");
     expect(badge?.getAttribute("aria-label")).toBe("已认领");
-    expect(badge?.getAttribute("title")).toContain("已认领");
-    expect(badge?.textContent).toBe("");
     expect(container.querySelector(".status-label")).toBeNull();
     expect(container.querySelector('svg.status-icon[data-status="dispatched"]')).not.toBeNull();
     expect(node?.getAttribute("aria-label")).toContain("已认领");
@@ -140,10 +138,48 @@ describe("Atlas Task card information allocation", () => {
     expect(visibleFacts(view.container)).toEqual([
       "已结束",
       "Long running",
-      "历时 3m 05s",
+      "3/5 步 · 历时 3m 05s",
     ]);
-    // No Result excerpt, Activity badge, or StepSegments leak back onto the card.
+    // No Result excerpt or StepSegments leak back onto the card.
     expect(view.container.querySelector(".atlas-node-document")).toBeNull();
     expect(view.container.querySelector(".atlas-node-steps")).toBeNull();
+  });
+
+  it("surfaces slotId, activityCount, subtree progress, retry badge, and offline warning from Snapshot", () => {
+    const task = makeSnapshot("task-rich", {
+      title: "Rich snapshot card",
+      status: "dispatched",
+      claimedWorkerId: "wkr_offline",
+      slotId: "slot-2",
+      executorKind: "codex",
+      activityCount: 113,
+      sourceTaskId: "task-prev",
+      subtree: { total: 5, finished: 2, dispatched: 1, queued: 1, held: 1, cancelled: 0 },
+    });
+    const { container } = render(
+      <AtlasTaskNode
+        task={task}
+        x={0}
+        y={0}
+        selected={false}
+        hovered={false}
+        dragging={false}
+        dimmed={false}
+        density="regular"
+        worker={makeWorker("wkr_offline", {
+          name: "local",
+          online: false,
+        })}
+        taskContext={null}
+        onHover={NOOP}
+        onSelect={NOOP}
+      />,
+    );
+
+    expect(textOf(container, ".atlas-node-descendants")).toBe("2/4");
+    expect(textOf(container, ".atlas-node-retry")).toBe("retry");
+    expect(textOf(container, ".atlas-node-slot")).toBe("slot-2");
+    expect(textOf(container, ".atlas-node-activity-count")).toBe("113 条");
+    expect(textOf(container, ".atlas-node-offline-pill")).toBe("Worker 离线");
   });
 });

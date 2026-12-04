@@ -32,8 +32,8 @@
  * events.
  */
 
-import { ArrowRight, GitBranch } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import { ArrowRight, GitBranch, RotateCcw } from "lucide-react";
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { shortId } from "../../model/shortId";
 import { taskDisplayTitle } from "../../model/taskDisplay";
@@ -167,16 +167,23 @@ function signalFact(task: SnapshotTaskSummary): SignalFact {
     }
     case "finished": {
       const elapsed = finishedElapsed(task);
+      const summary = task.progressSummary;
+      const stepsText =
+        summary !== null && summary.totalSteps > 0
+          ? `${formatProgressCounts(summary)} 步`
+          : null;
+      if (stepsText !== null && elapsed !== null) {
+        const text = `${stepsText} · 历时 ${elapsed}`;
+        return { text, ariaText: text, tone: "finished", summary: null };
+      }
       if (elapsed !== null) {
         const text = `历时 ${elapsed}`;
         return { text, ariaText: text, tone: "finished", summary: null };
       }
-      const summary = task.progressSummary;
-      if (summary !== null) {
-        const text = `${formatProgressCounts(summary)} 步`;
+      if (stepsText !== null) {
         return {
-          text,
-          ariaText: `已报告进度 ${text}`,
+          text: stepsText,
+          ariaText: `已报告进度 ${stepsText}`,
           tone: "finished",
           summary: null,
         };
@@ -206,7 +213,7 @@ function cancelAnswer(cancelState: CancelState | null): string {
     : CANCEL_STATE_LABELS[cancelState];
 }
 
-/** The single semantic status marker for this card: icon-only on the Canvas. */
+/** Icon-only semantic status marker; card surface, border, and beacon carry pre-attentive state. */
 function StatusMarker({ status }: { readonly status: TaskStatus }) {
   return <TaskStatusBadge status={status} variant="icon" />;
 }
@@ -296,9 +303,37 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const title = taskDisplayTitle(task);
   const meta = TASK_STATUS_META[task.status];
   const descendantCount = Math.max(0, task.subtree.total - 1);
+  const descendantFinished = Math.max(
+    0,
+    task.subtree.finished - (task.status === "finished" ? 1 : 0),
+  );
+  const descendantActive = Math.max(
+    0,
+    task.subtree.dispatched - (task.status === "dispatched" ? 1 : 0),
+  );
   const dependencyCount = task.dependencies.length;
-  const hasRelationBadge = descendantCount > 0 || dependencyCount > 0;
+  const isRetry = task.sourceTaskId !== null;
+  const hasRelationBadge = descendantCount > 0 || dependencyCount > 0 || isRetry;
   const signal = signalFact(task);
+  const workerOfflineDispatched =
+    task.status === "dispatched" &&
+    task.claimedWorkerId !== null &&
+    worker !== undefined &&
+    !online;
+  const progressRatio =
+    task.status === "dispatched" &&
+    task.progressSummary !== null &&
+    task.progressSummary.totalSteps > 0
+      ? Math.min(
+          100,
+          Math.max(
+            4,
+            Math.round(
+              (task.progressSummary.resolvedSteps / task.progressSummary.totalSteps) * 100,
+            ),
+          ),
+        )
+      : null;
   const updatedText = formatRelativeTime(task.updatedAtMs);
   const workerName =
     task.claimedWorkerId === null
@@ -354,6 +389,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
          can tab into and no press can select while the filter is active. */
       role="button" tabIndex={filteredOut ? -1 : 0} className="atlas-node" data-task-id={task.id}
       data-status={task.status}
+      data-worker-offline={workerOfflineDispatched ? "true" : undefined}
       data-selected={selected} data-hovered={hovered} data-dragging={dragging} data-density={density}
       data-dimmed={dimmed ? "true" : undefined}
       data-filtered={filteredOut ? "out" : undefined}
@@ -381,6 +417,18 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         }
       }}
     >
+      {/* Top 2.5px status / progress edge (A+C visual grammar). */}
+      {task.status === "dispatched" || task.status === "queued" || task.status === "cancelled" ? (
+        <span
+          className="atlas-node-top-edge"
+          data-status={task.status}
+          data-indeterminate={task.status === "dispatched" && progressRatio === null ? "true" : undefined}
+          data-static={workerOfflineDispatched ? "true" : undefined}
+          style={progressRatio === null ? undefined : ({ "--edge-progress": `${progressRatio}%` } as CSSProperties)}
+          aria-hidden="true"
+        />
+      ) : null}
+
       {/* 1 — micro-meta: status icon, compact relations, last write. */}
       <div className="atlas-node-meta-row">
         <StatusMarker status={task.status} />
@@ -391,12 +439,15 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
           {descendantCount === 0 ? null : (
             <span
               className="atlas-node-descendants"
-              title={`${formatCount(descendantCount)} ${
-                descendantCount === 1 ? "descendant Task" : "descendant Tasks"
+              data-active={descendantActive > 0 ? "true" : undefined}
+              title={`子任务：已结束 ${formatCount(descendantFinished)} / 共 ${formatCount(descendantCount)}${
+                descendantActive > 0 ? ` · ${formatCount(descendantActive)} 运行中` : ""
               }`}
             >
               <GitBranch size={12} strokeWidth={1.75} aria-hidden="true" />
-              <span className="tabular">{formatCount(descendantCount)}</span>
+              <span className="tabular">
+                {formatCount(descendantFinished)}/{formatCount(descendantCount)}
+              </span>
             </span>
           )}
           {dependencyCount === 0 || taskContext?.kind === "blocked" ? null : (
@@ -410,6 +461,15 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
               <span className="tabular">{formatCount(dependencyCount)}</span>
             </span>
           )}
+          {isRetry ? (
+            <span
+              className="atlas-node-retry"
+              title={`重试自 ${shortId(task.sourceTaskId!)}`}
+            >
+              <RotateCcw size={10} strokeWidth={2} aria-hidden="true" />
+              <span>retry</span>
+            </span>
+          ) : null}
           <span className="atlas-node-time tabular" title={`Updated ${updatedText}`}>
             {hasRelationBadge ? <span aria-hidden="true">· </span> : null}
             {updatedText}
@@ -443,11 +503,16 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
           />
         )}
         <span className="atlas-node-signal-text">{signal.text}</span>
+        {workerOfflineDispatched ? (
+          <span className="atlas-node-offline-pill" title="已认领该任务的 Worker 当前离线">
+            Worker 离线
+          </span>
+        ) : null}
       </div>
 
-      {/* 4 — footer: minimal claim identity and a hover-revealed open affordance. */}
+      {/* 4 — footer: minimal claim identity, activity count, and open affordance. */}
       <div className="atlas-node-footer">
-        {claimedWorkerId === null ? null : (
+        {claimedWorkerId === null ? <span /> : (
           <span className="atlas-node-claim" title={metaTitle}>
             {task.executorKind === null ? null : (
               <span className="atlas-node-executor" aria-hidden="true">
@@ -455,6 +520,9 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
               </span>
             )}
             <span className="atlas-node-worker-name">{workerName}</span>
+            {task.slotId === null ? null : (
+              <span className="atlas-node-slot mono">{task.slotId}</span>
+            )}
             <span
               className="connection-dot"
               data-state={online ? "online" : "offline"}
@@ -462,8 +530,18 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
             />
           </span>
         )}
-        <span className="atlas-node-arrow" aria-hidden="true">
-          <ArrowRight size={14} strokeWidth={1.75} />
+        <span className="atlas-node-footer-right">
+          {task.activityCount > 0 ? (
+            <span
+              className="atlas-node-activity-count tabular"
+              title={`Hub 已采集 ${formatCount(task.activityCount)} 条执行事件`}
+            >
+              {formatCount(task.activityCount)} 条
+            </span>
+          ) : null}
+          <span className="atlas-node-arrow" aria-hidden="true">
+            <ArrowRight size={14} strokeWidth={1.75} />
+          </span>
         </span>
       </div>
     </div>
