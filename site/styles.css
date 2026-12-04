@@ -12,12 +12,14 @@
 
   --text-primary: #111827;
   --text-secondary: #525c6a;
-  --text-muted: #667080;
+  --text-muted: #616b7a;
 
   --accent: #5b4fcf;
   --accent-soft: #f3f1ff;
   --control-primary: #181a1f;
   --control-primary-hover: #272b33;
+  --control-primary-fg: #ffffff;
+  --topbar-bg: rgba(246, 247, 249, 0.88);
 
   --terminal-bg: #0d1117;
   --terminal-fg: #e6edf3;
@@ -56,7 +58,126 @@
   --radius-pill: 999px;
 
   --shadow-window: 0 1px 2px rgba(17, 24, 39, 0.05), 0 18px 40px -20px rgba(17, 24, 39, 0.16);
+  --shadow-card: 0 1px 2px rgba(17, 24, 39, 0.04);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  color-scheme: light;
+}
+
+/*
+ * Graphite dark palette. Values mirror apps/web/src/styles/tokens.css so the
+ * public site and the Hub Web UI share one visual contract. The media query is
+ * the no-JavaScript fallback; `data-theme` is set before first paint by the
+ * inline head script for explicit Light/Dark choices.
+ */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --bg-canvas: #0b0d11;
+    --bg-surface: #11141b;
+    --bg-well: #181c25;
+    --bg-hover: #171c25;
+    --bg-selected: #132629;
+
+    --border-subtle: #232936;
+    --border-default: #2c3443;
+
+    --text-primary: #edf0f5;
+    --text-secondary: #98a2b3;
+    --text-muted: #828c9d;
+
+    --accent: #2dd4bf;
+    --accent-soft: #132629;
+    --control-primary: #edf0f5;
+    --control-primary-hover: #ffffff;
+    --control-primary-fg: #0b0d11;
+    --topbar-bg: rgba(11, 13, 17, 0.82);
+
+    --terminal-bg: #0d1117;
+    --terminal-fg: #e6edf3;
+    --terminal-muted: #8b949e;
+    --terminal-border: #21262d;
+
+    --st-held-fg: #aeb8c6;
+    --st-held-bg: #171b23;
+    --st-held-bd: #2b3342;
+
+    --st-queued-fg: #e4b85e;
+    --st-queued-bg: #2a2313;
+    --st-queued-bd: #4a3e1f;
+
+    --st-dispatched-fg: #7fb6f0;
+    --st-dispatched-bg: #12202f;
+    --st-dispatched-bd: #24425f;
+
+    --st-finished-fg: #aeb8c6;
+    --st-finished-bg: #171b23;
+    --st-finished-bd: #2b3342;
+
+    --st-cancelled-fg: #f0907e;
+    --st-cancelled-bg: #2a1815;
+    --st-cancelled-bd: #4e2b24;
+
+    --st-online: #6fd3b5;
+
+    --shadow-window: 0 1px 2px rgba(0, 0, 0, 0.34), 0 18px 40px -20px rgba(0, 0, 0, 0.62);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-canvas: #0b0d11;
+  --bg-surface: #11141b;
+  --bg-well: #181c25;
+  --bg-hover: #171c25;
+  --bg-selected: #132629;
+
+  --border-subtle: #232936;
+  --border-default: #2c3443;
+
+  --text-primary: #edf0f5;
+  --text-secondary: #98a2b3;
+  --text-muted: #828c9d;
+
+  --accent: #2dd4bf;
+  --accent-soft: #132629;
+  --control-primary: #edf0f5;
+  --control-primary-hover: #ffffff;
+  --control-primary-fg: #0b0d11;
+  --topbar-bg: rgba(11, 13, 17, 0.82);
+
+  --terminal-bg: #0d1117;
+  --terminal-fg: #e6edf3;
+  --terminal-muted: #8b949e;
+  --terminal-border: #21262d;
+
+  --st-held-fg: #aeb8c6;
+  --st-held-bg: #171b23;
+  --st-held-bd: #2b3342;
+
+  --st-queued-fg: #e4b85e;
+  --st-queued-bg: #2a2313;
+  --st-queued-bd: #4a3e1f;
+
+  --st-dispatched-fg: #7fb6f0;
+  --st-dispatched-bg: #12202f;
+  --st-dispatched-bd: #24425f;
+
+  --st-finished-fg: #aeb8c6;
+  --st-finished-bg: #171b23;
+  --st-finished-bd: #2b3342;
+
+  --st-cancelled-fg: #f0907e;
+  --st-cancelled-bg: #2a1815;
+  --st-cancelled-bd: #4e2b24;
+
+  --st-online: #6fd3b5;
+
+  --shadow-window: 0 1px 2px rgba(0, 0, 0, 0.34), 0 18px 40px -20px rgba(0, 0, 0, 0.62);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
 }
 
 *,
@@ -127,7 +248,7 @@ pre code {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: rgba(246, 247, 249, 0.88);
+  background: var(--topbar-bg);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -147,6 +268,42 @@ pre code {
   font-weight: 600;
   font-size: 16px;
   letter-spacing: -0.02em;
+}
+
+/*
+ * The ant mark is decorative and follows the resolved PAGE theme, not the
+ * browser tab-bar theme. Background images resolve from this stylesheet, so
+ * the same classes work on the landing page and inside site/docs/.
+ */
+.brand-mark {
+  display: inline-block;
+  flex: none;
+  background: url("assets/myrlet-mark.svg") center / contain no-repeat;
+}
+
+.brand-mark-16 {
+  width: 16px;
+  height: 16px;
+}
+
+.brand-mark-22 {
+  width: 22px;
+  height: 22px;
+}
+
+.brand-mark-24 {
+  width: 24px;
+  height: 24px;
+}
+
+:root[data-theme="dark"] .brand-mark {
+  background-image: url("assets/myrlet-mark-inverse.svg");
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .brand-mark {
+    background-image: url("assets/myrlet-mark-inverse.svg");
+  }
 }
 
 .brand-version {
@@ -212,7 +369,7 @@ pre code {
 
 .btn-primary {
   background: var(--control-primary);
-  color: #ffffff;
+  color: var(--control-primary-fg);
 }
 
 .btn-primary:hover {
@@ -236,6 +393,64 @@ pre code {
 .btn-ghost:hover {
   background: var(--bg-well);
   color: var(--text-primary);
+}
+
+/* ==========================================================================
+   THEME SEGMENT (System / Light / Dark)
+   ========================================================================== */
+.theme-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-well);
+}
+
+.theme-segment-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  min-width: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), box-shadow 120ms var(--ease-out);
+}
+
+.theme-segment-btn:hover {
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+
+.theme-segment-btn svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  opacity: 0.9;
+}
+
+/*
+ * The resolved preference lives on <html> so the correct segment is already
+ * active at first paint, before the deferred theme controller runs.
+ */
+:root:not([data-theme-preference]) .theme-segment-btn[data-theme-choice="system"],
+:root[data-theme-preference="system"] .theme-segment-btn[data-theme-choice="system"],
+:root[data-theme-preference="light"] .theme-segment-btn[data-theme-choice="light"],
+:root[data-theme-preference="dark"] .theme-segment-btn[data-theme-choice="dark"] {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-card);
 }
 
 /* ==========================================================================
@@ -635,6 +850,7 @@ pre code {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .state-tab {
@@ -674,6 +890,7 @@ pre code {
   display: flex;
   flex-direction: column;
   gap: 20px;
+  min-width: 0;
 }
 
 .state-panel-copy h3 {
@@ -692,6 +909,7 @@ pre code {
 
 .state-code {
   margin: 0;
+  max-width: 100%;
   padding: 18px 20px;
   background: var(--terminal-bg);
   color: var(--terminal-fg);
@@ -780,7 +998,7 @@ pre code {
 
 .preset-btn.is-active {
   background: var(--control-primary);
-  color: #ffffff;
+  color: var(--control-primary-fg);
   border-color: var(--control-primary);
 }
 
@@ -880,6 +1098,16 @@ pre code {
 /* ==========================================================================
    RESPONSIVE
    ========================================================================== */
+@media (max-width: 1100px) {
+  .theme-segment-label {
+    display: none;
+  }
+
+  .theme-segment-btn {
+    padding: 0 7px;
+  }
+}
+
 @media (max-width: 900px) {
   .broker-body,
   .pillars,
@@ -896,9 +1124,19 @@ pre code {
   .nav {
     display: none;
   }
+
+  .brand-version,
+  .topbar-docs-label,
+  .topbar-sep {
+    display: none;
+  }
 }
 
 @media (max-width: 600px) {
+  .container {
+    padding: 0 16px;
+  }
+
   .hero {
     padding: 48px 0 60px;
   }
@@ -913,5 +1151,45 @@ pre code {
 
   .inspector-grid {
     grid-template-columns: 1fr;
+  }
+
+  .topbar-llms-link {
+    display: none;
+  }
+
+  .theme-segment-btn {
+    padding: 0 6px;
+  }
+
+  /* Keep the example-data disclaimer; drop only secondary chrome detail. */
+  .chrome-sub,
+  .chrome-sep,
+  .worker-count {
+    display: none;
+  }
+
+  .chrome-title,
+  .worker-chip {
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 420px) {
+  .topbar-actions .btn-ghost {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
