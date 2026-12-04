@@ -238,12 +238,14 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     assert_eq!(step_array[1]["estimateMin"], 5);
     assert_eq!(step_array[2]["status"], "skipped");
     assert_eq!(step_array[2]["estimateMin"], 2);
-    // The Harness supplied `endedAtMs: 4000`; Myrlet discards it and records the observed
-    // completion instead. A skipped step never ran, so it has no actual completion.
-    let build_end = step_array[0]["endedAtMs"]
-        .as_u64()
-        .expect("the system-populated actual end");
-    assert!(build_end >= 1_000, "actual end follows the actual start");
+    // The Harness owns the actual timestamp; the Worker must preserve it exactly. A skipped
+    // step never ran, so it has no actual completion.
+    assert_eq!(
+        step_array[0]["endedAtMs"], 4_000,
+        "the Harness actual end is preserved"
+    );
+    assert_eq!(step_array[2]["status"], "skipped");
+    assert!(step_array[2].get("endedAtMs").is_none());
     assert!(step_array[2].get("endedAtMs").is_none());
     assert!(
         steps.to_string().find("estimatedRemainingMs").is_none(),

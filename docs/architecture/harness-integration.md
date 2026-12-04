@@ -32,14 +32,19 @@ Activity `seq 0` records the exact assembled startup prompt passed to the Harnes
 The following is the required content of the Progress portion of the prompt:
 
 ```text
-You may report Progress. Write UTF-8 JSON to <progress-path>. After each complete
-write, including an estimate-only update or an empty plan, close the file and run:
+You may report Progress. Write UTF-8 JSON to <progress-path>. The complete file is
+authoritative Progress state. After each complete write, including an estimate-only
+update or an empty plan, close the file and optionally notify the Worker:
   myrlet progress sync <task-id>
+This notification is best-effort. If the Worker is offline, its control socket is
+unavailable, or the command fails, continue your work normally. Do not stop, retry
+indefinitely, or treat Progress as failed; reconnect flushing and periodic polling
+recover the latest complete snapshot.
 
 Write one object with a required progress array. Each write replaces the whole
 report. Include the other steps when one changes. Use {"progress":[]} to report
 an explicitly empty plan. Example:
-{"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1000},{"index":2,"title":"Test","status":"running","estimateMin":5},{"index":3,"title":"Review","status":"pending","estimateMin":2}]}
+{"progress":[{"index":1,"title":"Build","status":"done","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":5},{"index":3,"title":"Review","status":"skipped","estimateMin":2}]}
 
 Each step requires index (unique positive integer, stable across reports), title
 (nonblank string), status: pending (planned), running (in progress), blocked

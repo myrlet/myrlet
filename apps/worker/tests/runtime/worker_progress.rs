@@ -33,6 +33,19 @@ fn write_progress(path: &Path, body: &str) {
     file.sync_all().expect("sync progress");
 }
 
+fn assert_progress_unavailable(home: &MyrletHome) {
+    assert!(
+        myrlet_protocol::send(
+            &home.worker_control_socket(),
+            &LocalCommand::ProgressSync {
+                task_id: TaskId::new("task_one"),
+            },
+        )
+        .is_err(),
+        "a stopped Worker must not accept progress sync"
+    );
+}
+
 /// Send one `progress sync` and return the reply.
 fn sync(home: &MyrletHome, task_id: &str) -> LocalReply {
     myrlet_protocol::send(
@@ -97,6 +110,34 @@ async fn start_worker(
             r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1}]}"#,
         );
     }
+    (worker, shutdown)
+}
+
+/// Start a Worker that already owns a persisted record. It reconnects the record instead
+/// of consuming a fresh wakeup, so this waits for hello/welcome and lets the periodic
+/// Progress poll recover the file.
+async fn restart_worker_with_persisted_task(
+    hub: &mut support::StubHub,
+    home: &MyrletHome,
+) -> (
+    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    watch::Sender<bool>,
+) {
+    write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.expect_authorized().await;
+    loop {
+        let frame = hub.next_frame().await;
+        match frame["kind"].as_str() {
+            Some("worker.hello") => break,
+            Some("worker.heartbeat") => continue,
+            other => panic!("expected worker.hello, got {other:?}"),
+        }
+    }
+    hub.send_frame(support::welcome_frame());
     (worker, shutdown)
 }
 
@@ -538,6 +579,92 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
         "a disconnected sync keeps the durable intent for recovery"
     );
 
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
+    myrlet_worker_daemon::credentials::save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+    )
+    .expect("credentials");
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    hub.send_frame(support::wakeup_frame("task_one"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !home.worker_tasks_dir().join("task_one/task.json").exists() {
+        assert!(Instant::now() < deadline, "Task was never registered");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let path = home.worker_tasks_dir().join("task_one/progress.json");
+    write_progress(
+        &path,
+        r#"{"progress":[{"index":1,"title":"A","status":"running","estimateMin":1,"startedAtMs":1000}]}"#,
+    );
+    let original = std::fs::read(&path).expect("read original progress");
+
+    assert_eq!(sync(&home, "task_one").hub_confirmed, Some(true));
+    assert!(matches!(
+        hub.next_report().await,
+        Report::Progress { ref report, .. }
+            if report.progress[0].status == myrlet_protocol::StepStatus::Running
+    ));
+    support::stop_worker(worker, shutdown).await;
+    assert_progress_unavailable(&home);
+
+    // The Harness owns the file and can complete the work while the Worker is down.
+    let latest = r#"{"progress":[{"index":1,"title":"A","status":"done","estimateMin":1,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"B","status":"pending","estimateMin":2}]}"#;
+    write_progress(&path, latest);
+    let latest_bytes = std::fs::read(&path).expect("read latest progress");
+    assert_ne!(latest_bytes, original);
+
+    // `stop_worker` asks for a clean shutdown, so its final `worker.bye` can still be queued
+    // on the stub. Consume that old-session frame before treating the next hello as recovery.
+    while hub.next_frame().await["kind"] != "worker.bye" {}
+    let (worker, shutdown) = restart_worker_with_persisted_task(&mut hub, &home).await;
+
+    // No sync command is sent while offline, and no manual reconnect call is made here:
+    // periodic polling must discover and flush the complete newer snapshot.
+    let report = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let report = hub.next_report().await;
+            if let Report::Progress { .. } = report {
+                return report;
+            }
+        }
+    })
+    .await
+    .expect("restarted Worker flushed Progress");
+    let Report::Progress { report, .. } = report else {
+        unreachable!("the helper only returns Progress")
+    };
+    assert_eq!(report.progress.len(), 2);
+    assert_eq!(report.progress[0].status, myrlet_protocol::StepStatus::Done);
+    assert_eq!(
+        report.progress[0].ended_at_ms,
+        Some(4_000),
+        "the latest Harness actual end is recovered"
+    );
+    assert_eq!(report.progress[1].title, "B");
+    assert_eq!(
+        report.progress[1].status,
+        myrlet_protocol::StepStatus::Pending
+    );
+    assert_eq!(
+        std::fs::read(&path).expect("read progress after recovery"),
+        latest_bytes,
+        "Worker recovery must leave the Harness-owned file byte-identical"
+    );
     support::stop_worker(worker, shutdown).await;
 }
 
