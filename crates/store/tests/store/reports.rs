@@ -168,11 +168,10 @@ async fn progress_distinguishes_unreported_empty_and_skipped_plans() {
     let plan: ProgressReportRequest = serde_json::from_value(serde_json::json!({
         "observedAtMs": 100,
         "progress": [
-            { "index": 1, "title": "Plan", "status": "pending" },
-            { "index": 2, "title": "Review", "status": "skipped" },
-            { "index": 3, "title": "Ship", "status": "done", "startedAtMs": 10, "endedAtMs": 20 }
-        ],
-        "estimatedRemainingMs": 0
+            { "index": 1, "title": "Plan", "status": "pending", "estimateMin": 5 },
+            { "index": 2, "title": "Review", "status": "skipped", "estimateMin": 5 },
+            { "index": 3, "title": "Ship", "status": "done", "estimateMin": 5, "startedAtMs": 10, "endedAtMs": 20 }
+        ]
     }))
     .unwrap();
     store
@@ -202,11 +201,6 @@ async fn progress_distinguishes_unreported_empty_and_skipped_plans() {
         "done and skipped both resolve"
     );
     assert_eq!(summary.percentage, Some(66));
-    assert_eq!(
-        summary.estimated_remaining_ms,
-        Some(0),
-        "zero is a reported estimate, not unknown"
-    );
 
     // A later explicit empty plan replaces the steps and nulls the percentage.
     let empty: ProgressReportRequest =
@@ -229,37 +223,37 @@ async fn progress_distinguishes_unreported_empty_and_skipped_plans() {
         .expect("an empty plan still has a summary");
     assert_eq!((summary.resolved_steps, summary.total_steps), (0, 0));
     assert_eq!(summary.percentage, None);
-    assert_eq!(summary.estimated_remaining_ms, None);
 }
 
 #[tokio::test]
-async fn progress_estimate_updates_alone_and_leaves_steps_untouched() {
+async fn progress_step_estimate_revision_is_stored_and_steps_stay_untouched() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let record = claimed(&store, definition("estimate"), "estimate").await;
     let first: ProgressReportRequest = serde_json::from_value(serde_json::json!({
         "observedAtMs": 100,
-        "progress": [{ "index": 1, "title": "Work", "status": "running" }],
-        "estimatedRemainingMs": 5000
+        "progress": [{ "index": 1, "title": "Work", "status": "running", "estimateMin": 5 }]
     }))
     .unwrap();
     store
         .record_progress(worker(), record.id.clone(), first, T0)
         .await
         .unwrap();
-    let estimate_only: ProgressReportRequest = serde_json::from_value(serde_json::json!({
+    let revised: ProgressReportRequest = serde_json::from_value(serde_json::json!({
         "observedAtMs": 200,
-        "progress": [{ "index": 1, "title": "Work", "status": "running" }]
+        "progress": [{ "index": 1, "title": "Work", "status": "running", "estimateMin": 9 }]
     }))
     .unwrap();
     let receipt = store
-        .record_progress(worker(), record.id.clone(), estimate_only, T0 + 1)
+        .record_progress(worker(), record.id.clone(), revised, T0 + 1)
         .await
         .unwrap()
         .0;
-    assert!(!receipt.duplicate, "a changed estimate is forwarded");
+    assert!(!receipt.duplicate, "a revised step estimate is forwarded");
     let detail = store.get_task(record.id).await.unwrap();
-    assert_eq!(detail.progress.as_ref().map(Vec::len), Some(1));
+    let steps = detail.progress.expect("accepted report");
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].estimate_min, 9);
     let summary = store.list_tasks(list_limit(10)).await.unwrap().tasks;
     let summary = summary
         .iter()
@@ -268,45 +262,26 @@ async fn progress_estimate_updates_alone_and_leaves_steps_untouched() {
         .progress_summary
         .as_ref()
         .unwrap();
-    assert_eq!(
-        summary.estimated_remaining_ms, None,
-        "a change from a value to unknown is a real change"
-    );
+    assert_eq!(summary.total_steps, 1);
+    assert_eq!(summary.percentage, Some(0));
 }
 
 #[tokio::test]
-async fn progress_estimate_round_trips_the_full_u64_range() {
+async fn progress_step_estimate_round_trips_the_full_u32_range() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let record = claimed(&store, definition("huge"), "huge").await;
-    // The protocol carries the estimate as `u64`; storing it as a signed SQLite integer
-    // would reject or wrap `u64::MAX`, so the canonical document is persisted instead.
     let extreme: ProgressReportRequest = serde_json::from_value(serde_json::json!({
         "observedAtMs": 100,
-        "progress": [{ "index": 1, "title": "Waiting", "status": "blocked" }],
-        "estimatedRemainingMs": u64::MAX
+        "progress": [{ "index": 1, "title": "Waiting", "status": "blocked", "estimateMin": u32::MAX }]
     }))
     .unwrap();
     store
         .record_progress(worker(), record.id.clone(), extreme, T0)
         .await
-        .expect("u64::MAX is a valid estimate");
-    let summary = store
-        .list_tasks(list_limit(10))
-        .await
-        .unwrap()
-        .tasks
-        .into_iter()
-        .find(|task| task.id == record.id)
-        .unwrap()
-        .progress_summary
-        .expect("derived summary");
-    assert_eq!(
-        summary.estimated_remaining_ms,
-        Some(u64::MAX),
-        "the estimate round-trips without narrowing"
-    );
-    assert_eq!(summary.total_steps, 1);
+        .expect("u32::MAX minutes is a valid step estimate");
+    let detail = store.get_task(record.id).await.unwrap();
+    assert_eq!(detail.progress.expect("report")[0].estimate_min, u32::MAX);
 }
 
 #[tokio::test]

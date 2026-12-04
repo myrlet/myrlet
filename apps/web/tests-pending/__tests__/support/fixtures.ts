@@ -12,16 +12,16 @@ import type {
 /** The three-step report from the architecture example, in index order. */
 export function progressSteps(): ProgressStep[] {
   return [
-    { index: 1, title: "Build Worker", status: "done", startedAtMs: 1_000, endedAtMs: 4_000 },
+    { index: 1, title: "Build Worker", status: "done", estimateMin: 10, startedAtMs: 1_000, endedAtMs: 4_000 },
     {
       index: 2,
       title: "Run tests",
       status: "running",
       detail: "Checking reconnect",
       startedAtMs: 4_000,
-      estimatedEndAtMs: 12_000,
+      estimateMin: 5,
     },
-    { index: 3, title: "Review results", status: "pending" },
+    { index: 3, title: "Review results", status: "pending", estimateMin: 2 },
   ];
 }
 
@@ -31,7 +31,6 @@ export function progressSummary(overrides: Partial<ProgressSummary> = {}): Progr
     resolvedSteps: 1,
     totalSteps: 3,
     percentage: 33,
-    estimatedRemainingMs: 15_000,
     ...overrides,
   };
 }

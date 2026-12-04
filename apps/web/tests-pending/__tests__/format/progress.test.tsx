@@ -1,7 +1,6 @@
 /**
- * Progress projections: the Harness's own step statuses and estimate are shown
- * exactly as reported. Nothing predicts remaining time, subtracts elapsed time,
- * or derives an estimate from step counts or step timestamps.
+ * Progress projections: the Harness's own step statuses and counts are shown
+ * exactly as reported. Progress carries no whole-Task estimate or countdown.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -11,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { OutlineRow } from "../../components/taskTree/OutlineRow";
 import type { OutlineRowProps } from "../../components/taskTree/OutlineRow";
-import { formatEstimate, formatProgressCounts } from "../../format";
+import { formatProgressCounts } from "../../format";
 import { buildTaskTreeRows } from "../../model/taskTree";
 import { progressSummary, taskSummary, workerRecord } from "../support/fixtures";
 
@@ -56,28 +55,6 @@ describe("Progress formatting", () => {
     expect(formatProgressCounts(null)).toBe("—");
   });
 
-  it("renders the Harness estimate as reported, including zero", () => {
-    expect(formatEstimate(0)).toBe("0s");
-    expect(formatEstimate(15_000)).toBe("15s");
-    expect(formatEstimate(95_000)).toBe("1m 35s");
-    expect(formatEstimate(3_600_000)).toBe("1h");
-    // Unknown stays unknown and is never counted down or inferred.
-    expect(formatEstimate(null)).toBe("—");
-    expect(formatEstimate(undefined)).toBe("—");
-  });
-});
-
-describe("List Progress column", () => {
-  it("shows resolved counts, the percentage, and the reported estimate", () => {
-    render(<OutlineRow {...rowProps("t4")} />);
-
-    const cell = document.querySelector(".list-cell-progress") as HTMLElement;
-    expect(cell).toHaveAttribute("data-progress", "reported");
-    expect(within(cell).getByText(/1\/3/)).toBeInTheDocument();
-    expect(within(cell).getByText(/33%/)).toBeInTheDocument();
-    expect(within(cell).getByText("15s")).toBeInTheDocument();
-  });
-
   it("keeps an empty plan visible with zero counts and no percentage", () => {
     const props = rowProps("t4");
     const row = {
@@ -88,7 +65,6 @@ describe("List Progress column", () => {
           resolvedSteps: 0,
           totalSteps: 0,
           percentage: null,
-          estimatedRemainingMs: null,
         }),
       },
     };
@@ -98,8 +74,6 @@ describe("List Progress column", () => {
     expect(cell).toHaveAttribute("data-progress", "reported");
     expect(within(cell).getByText(/0\/0/)).toBeInTheDocument();
     expect(within(cell).queryByText(/%/)).toBeNull();
-    // An unknown estimate is a dash, never a fabricated countdown.
-    expect(within(cell).getByText("—")).toBeInTheDocument();
   });
 
   it("states no Progress for a claimed Task that never reported", () => {

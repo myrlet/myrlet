@@ -39,9 +39,9 @@ describe("UnifiedTaskPanel", () => {
 
   it("retains manual disclosure through refresh and uses lifecycle defaults on transition", () => {
     const task = makeTaskRecord("changing", { status: "dispatched", progress: [
-      {index: 1, title: "Compile", status: "done"},
-      {index: 2, title: "Review", status: "blocked"},
-      {index: 3, title: "Publish", status: "pending"},
+      {index: 1, title: "Compile", status: "done", estimateMin: 1},
+      {index: 2, title: "Review", status: "blocked", estimateMin: 1},
+      {index: 3, title: "Publish", status: "pending", estimateMin: 1},
     ] });
     const view = renderPanel(task);
     const disclosure = () => view.container.querySelector<HTMLDetailsElement>(".overview-plan-disclosure")!;

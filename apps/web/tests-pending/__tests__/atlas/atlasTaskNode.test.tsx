@@ -39,19 +39,18 @@ function ruleBody(needle: string): string {
   return nodesCss.slice(open, close);
 }
 
-/** The Hub's derived summary: 1 of 3 resolved, a 15 s reported estimate. */
+/** The Hub's derived summary: 1 of 3 resolved. */
 function progressSummary(overrides: Partial<ProgressSummary> = {}): ProgressSummary {
   return {
     resolvedSteps: 1,
     totalSteps: 3,
     percentage: 33,
-    estimatedRemainingMs: 15_000,
     ...overrides,
   };
 }
 
 /** Exactly what the card states for `progressSummary()`. */
-const PROGRESS_TEXT = "1/3 · 15s left";
+const PROGRESS_TEXT = "1/3";
 
 function summary(
   overrides: Partial<SnapshotTaskSummary> & Pick<SnapshotTaskSummary, "id" | "title">,
@@ -392,7 +391,6 @@ describe("Board Task card signal row", () => {
           resolvedSteps: 0,
           totalSteps: 0,
           percentage: null,
-          estimatedRemainingMs: null,
         }),
       }),
     );
@@ -400,18 +398,6 @@ describe("Board Task card signal row", () => {
     expect(progressbar(node)).toHaveAttribute("data-empty", "true");
     expect(progressbar(node)).toHaveAttribute("aria-valuetext", "Empty plan");
     expect(signal(node)).toBe("0/0 · —");
-  });
-
-  it("keeps an unreported estimate out of the line, never a fabricated countdown", () => {
-    const node = card(
-      summary({
-        id: "d4",
-        title: "No estimate",
-        status: "dispatched",
-        progressSummary: progressSummary({ estimatedRemainingMs: null }),
-      }),
-    );
-    expect(signal(node)).toBe("1/3 · —");
   });
 
   it("states the blocking count while held in an amber callout", () => {

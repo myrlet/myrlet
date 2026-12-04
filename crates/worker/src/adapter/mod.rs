@@ -128,26 +128,25 @@ You may report Progress. Write UTF-8 JSON to {progress}. After each complete\n\
 write, including an estimate-only update or an empty plan, close the file and run:\n  \
 myrlet progress sync {task}\n\
 \n\
-Write one object with a required progress array and optional estimatedRemainingMs.\n\
-Each write replaces the whole report. Include the other steps when one changes.\n\
-Use {{\"progress\":[]}} to report an explicitly empty plan. Example:\n\
-{{\"progress\":[{{\"index\":1,\"title\":\"Build\",\"status\":\"done\",\"startedAtMs\":1000,\"endedAtMs\":4000}},{{\"index\":2,\"title\":\"Test\",\"status\":\"running\"}}],\"estimatedRemainingMs\":8000}}\n\
+Write one object with a required progress array. Each write replaces the whole\n\
+report. Include the other steps when one changes. Use {{\"progress\":[]}} to report\n\
+an explicitly empty plan. Example:\n\
+{{\"progress\":[{{\"index\":1,\"title\":\"Build\",\"status\":\"done\",\"estimateMin\":10,\"startedAtMs\":1000}},{{\"index\":2,\"title\":\"Test\",\"status\":\"running\",\"estimateMin\":5}},{{\"index\":3,\"title\":\"Review\",\"status\":\"pending\",\"estimateMin\":2}}]}}\n\
 \n\
 Each step requires index (unique positive integer, stable across reports), title\n\
-(nonblank string), and status: pending (planned), running (in progress), blocked\n\
-(waiting), done (completed), or skipped (will not be performed). Multiple steps\n\
-may be running. Optional detail is a string. Optional startedAtMs, estimatedEndAtMs,\n\
-and endedAtMs are nonnegative integer Unix milliseconds: actual start, estimated\n\
-end, and actual end of that step. Preserve the actual start; actual end must be\n\
-at or after start when both are known. Omit unknown step times.\n\
-\n\
-Supply your own estimate of remaining time for the whole Task, in nonnegative\n\
-integer milliseconds. Revise estimatedRemainingMs when your estimate changes;\n\
-omit it or use null when unknown. Zero is valid. A local sync receipt alone\n\
-does not confirm Hub storage. Send Progress only through the local Worker.\n\
-Create Progress and Result files with private mode 0600. For atomic replacement,\n\
-create the temporary file with mode 0600 before writing and renaming it.\n\
-Do not change the umask of unrelated workspace operations.\n\
+(nonblank string), status: pending (planned), running (in progress), blocked\n\
+(waiting), done (completed), or skipped (will not be performed), and estimateMin.\n\
+estimateMin is a positive integer number of minutes (minimum 1) estimating the\n\
+step's duration, not a deadline or a timestamp. Every step, including pending and\n\
+done, must provide it; revise it when that step's estimate changes. Multiple steps\n\
+may be running. Optional detail is a string. Optional startedAtMs is an actual\n\
+start observation in nonnegative Unix milliseconds; omit it while unknown. Do not\n\
+write endedAtMs: Myrlet records the actual end when it observes the step become\n\
+done. Actual end is never inferred from estimateMin or a target clock time.\n\
+A local sync receipt alone does not confirm Hub storage. Send Progress only through\n\
+the local Worker. Create Progress and Result files with private mode 0600. For\n\
+atomic replacement, create the temporary file with mode 0600 before writing and\n\
+renaming it. Do not change the umask of unrelated workspace operations.\n\
 \n\
 The Progress file is limited to 64 KiB and the compact report to 16 KiB.\n\
 \n\

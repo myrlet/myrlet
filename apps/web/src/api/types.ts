@@ -114,25 +114,24 @@ export interface ProgressStep {
   status: StepStatus;
   /** Optional Harness free-text note. */
   detail?: string | null;
+  /** Required estimate of this step's duration in minutes; minimum 1. */
+  estimateMin: number;
   /** Actual start in nonnegative Unix milliseconds; absent when unknown. */
   startedAtMs?: number | null;
-  /** Actual end in nonnegative Unix milliseconds; absent when unknown. */
+  /** Myrlet-recorded actual end in nonnegative Unix milliseconds; absent when unknown. */
   endedAtMs?: number | null;
-  /** Harness estimate of this step's end; absent when unknown. */
-  estimatedEndAtMs?: number | null;
 }
 
 /**
  * Derived counts from the latest accepted report (Task lists and the Snapshot).
- * `percentage` is `null` for an accepted empty plan; the estimate is passed
- * through as reported, including zero — never predicted or counted down.
+ * `percentage` is `null` for an accepted empty plan; there is no whole-Task
+ * estimate or countdown.
  */
 export interface ProgressSummary {
   /** Steps whose status is `done` or `skipped`. */
   resolvedSteps: number;
   totalSteps: number;
   percentage: number | null;
-  estimatedRemainingMs: number | null;
 }
 
 /* --------------------------------------------------------------------- */

@@ -2,10 +2,9 @@
 //!
 //! Every report is bound to the Task's claim: only the Worker that claimed the Task may
 //! write it, and a stale report never moves a stored value backwards. The Hub stores one
-//! latest report per Task as the canonical `ProgressFileDocument` JSON — steps plus the
-//! nullable Harness estimate from the same write — and derives every read projection from
-//! it. Storing the canonical document keeps the protocol's `u64` estimate exact instead of
-//! narrowing it through a signed SQLite integer. There is no Progress history.
+//! latest report per Task as the canonical `ProgressFileDocument` JSON — its ordered steps —
+//! and derives every read projection from it. There is no Progress history or whole-Task
+//! estimate.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
@@ -38,7 +37,7 @@ pub fn progress_steps(
     Ok(load_document(conn, task_id)?.map(|document| document.progress))
 }
 
-/// Derived counts and the reported estimate for Task lists and the Snapshot.
+/// Derived counts for Task lists and the Snapshot.
 pub fn progress_summary(
     conn: &Connection,
     task_id: &TaskId,
@@ -94,9 +93,9 @@ pub fn record_progress(
     request
         .validate()
         .map_err(|source| StoreError::invalid(source.to_string()))?;
-    // One canonical encoding of the whole document (steps plus estimate) is stored
-    // verbatim, so no field is re-serialized for comparison and the `u64` estimate stays
-    // exact. It is also the value the canonical-size bound was checked against.
+    // One canonical encoding of the whole document is stored verbatim, so no field is
+    // re-serialized for comparison. It is also the value the canonical-size bound was
+    // checked against.
     let document_json = String::from_utf8(
         request
             .report

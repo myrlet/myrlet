@@ -145,16 +145,13 @@ fn write_progress<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> 
             sanitize_terminal(&step.title),
             label(&step.status)
         )?;
-        if step.started_at_ms.is_some()
-            || step.ended_at_ms.is_some()
-            || step.estimated_end_at_ms.is_some()
-        {
+        writeln!(out, "    EstimateMin: {}", step.estimate_min)?;
+        if step.started_at_ms.is_some() || step.ended_at_ms.is_some() {
             writeln!(
                 out,
-                "    StartedAtMs: {}  EndedAtMs: {}  EstimatedEndAtMs: {}",
+                "    StartedAtMs: {}  EndedAtMs: {}",
                 optional(step.started_at_ms.as_ref()),
-                optional(step.ended_at_ms.as_ref()),
-                optional(step.estimated_end_at_ms.as_ref())
+                optional(step.ended_at_ms.as_ref())
             )?;
         }
     }

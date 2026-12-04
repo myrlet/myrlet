@@ -38,6 +38,7 @@ fn task_record() -> TaskRecord {
                 "index": 1,
                 "title": "step\u{1b}[2K",
                 "status": "running",
+                "estimateMin": 1,
                 "detail": "detail\u{7f}"
             }
         ],

@@ -11,9 +11,10 @@ async fn list_import_workers_show_and_events_watch() {
     let list: Value = serde_json::from_str(&list).unwrap();
     assert_eq!(list["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(list["tasks"][0]["progressSummary"]["resolvedSteps"], 1);
-    // The human list states the reported counts and estimate, never a prediction.
+    // The human list states the reported counts, never a whole-Task prediction.
     let (list, _) = ok(&["tasks", "list"], &url).await;
-    assert!(list.contains("steps 1/3 33% eta 15000ms"), "{list}");
+    assert!(list.contains("steps 1/3 33%"), "{list}");
+    assert!(!list.contains("eta"), "{list}");
 
     let file = temp_json("bundle", r#"{"tasks":[{"title":"A","prompt":"P"}]}"#);
     let (bundle_out, _) = ok(

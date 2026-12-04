@@ -88,7 +88,12 @@ fn prune_waits_for_an_in_flight_update_to_finish_before_removing() {
 #[test]
 fn non_option_fields_are_required_while_option_fields_stay_optional() {
     let value = serde_json::to_value(record("task_shape")).unwrap();
-    for field in ["groupObservedGone", "startupPrompt", "activity"] {
+    for field in [
+        "groupObservedGone",
+        "startupPrompt",
+        "activity",
+        "progressEndedAtMs",
+    ] {
         let mut missing = value.clone();
         missing.as_object_mut().unwrap().remove(field);
         assert!(
@@ -124,7 +129,7 @@ fn non_option_fields_are_required_while_option_fields_stay_optional() {
 #[test]
 fn pending_progress_stores_the_report_instead_of_a_byte_array() {
     let document = ProgressFileDocument::parse_bounded(
-        br#"{"progress":[{"index":1,"title":"Build","status":"running"}]}"#,
+        br#"{"progress":[{"index":1,"title":"Build","status":"running","estimateMin":5}]}"#,
     )
     .unwrap();
     let snapshot = crate::progress_watch::ProgressSnapshot::of(&document).unwrap();

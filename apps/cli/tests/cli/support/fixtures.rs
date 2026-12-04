@@ -39,10 +39,10 @@ pub(crate) fn task(status: &str, claim: Value) -> Value {
         "resultSha256":"abc123",
         "harnessSummary":"wrapped up",
         "progress":[
-            {"index":1,"title":"Build Worker","status":"done","startedAtMs":1000,"endedAtMs":4000},
+            {"index":1,"title":"Build Worker","status":"done","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},
             {"index":2,"title":"Run tests","status":"running","detail":"Checking reconnect",
-             "startedAtMs":4000,"estimatedEndAtMs":12000},
-            {"index":3,"title":"Review results","status":"pending"}
+             "estimateMin":5,"startedAtMs":4000},
+            {"index":3,"title":"Review results","status":"pending","estimateMin":2}
         ],
         "activityCount":3,
         "run":{
@@ -105,8 +105,7 @@ pub(crate) fn task_list() -> Value {
             "title":"Verify the build","status":"held","createdAtMs":10,
             "updatedAtMs":20,"finishedAtMs":null,
             "claimedWorkerId":null,"slotId":null,"executorKind":null,
-            "progressSummary":{"resolvedSteps":1,"totalSteps":3,"percentage":33,
-                               "estimatedRemainingMs":15000},"activityCount":2,
+            "progressSummary":{"resolvedSteps":1,"totalSteps":3,"percentage":33},"activityCount":2,
             "subtree":{"total":1,"held":1,"queued":0,"dispatched":0,"finished":0,"cancelled":0}
         }],
         "totalTasks":1,"truncated":false,"nextCursor":null,"eventCursor":41

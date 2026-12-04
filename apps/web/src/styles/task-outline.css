@@ -421,16 +421,6 @@
   font-size: 11px;
 }
 
-.list-progress-age {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 1.35;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
 .list-worker-chip {
   display: inline-flex;
   align-items: center;

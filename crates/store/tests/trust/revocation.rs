@@ -29,7 +29,7 @@ fn child(parent: &TaskId) -> TaskDefinition {
 fn progress(observed_at_ms: i64) -> ProgressReportRequest {
     serde_json::from_value(serde_json::json!({
         "observedAtMs": observed_at_ms,
-        "progress": [{ "index": 1, "title": "step", "status": "running" }],
+        "progress": [{ "index": 1, "title": "step", "status": "running", "estimateMin": 1 }],
     }))
     .unwrap()
 }

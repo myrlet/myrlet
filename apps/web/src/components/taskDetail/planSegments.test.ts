@@ -4,7 +4,7 @@ import type { ProgressStep } from "../../api/types";
 import { planSegments, planSegmentWidths } from "./planSegments";
 
 function step(overrides: Partial<ProgressStep> & Pick<ProgressStep, "index" | "status">): ProgressStep {
-  return { title: `Step ${overrides.index}`, ...overrides };
+  return { title: `Step ${overrides.index}`, estimateMin: 1, ...overrides };
 }
 
 describe("reported plan segments", () => {

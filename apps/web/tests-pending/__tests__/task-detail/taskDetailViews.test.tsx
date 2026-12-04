@@ -36,16 +36,16 @@ import type { TaskActivityState } from "../../state/useTaskActivity";
 /** The architecture's three-step example, in index order. */
 function progressSteps(): ProgressStep[] {
   return [
-    { index: 1, title: "Build Worker", status: "done", startedAtMs: 1_000, endedAtMs: 4_000 },
+    { index: 1, title: "Build Worker", status: "done", estimateMin: 10, startedAtMs: 1_000, endedAtMs: 4_000 },
     {
       index: 2,
       title: "Run tests",
       status: "running",
       detail: "Checking reconnect",
       startedAtMs: 4_000,
-      estimatedEndAtMs: 12_000,
+      estimateMin: 5,
     },
-    { index: 3, title: "Review results", status: "pending" },
+    { index: 3, title: "Review results", status: "pending", estimateMin: 2 },
   ];
 }
 
@@ -54,7 +54,6 @@ function progressSummary(overrides: Partial<ProgressSummary> = {}): ProgressSumm
     resolvedSteps: 1,
     totalSteps: 3,
     percentage: 33,
-    estimatedRemainingMs: 15_000,
     ...overrides,
   };
 }
@@ -190,7 +189,7 @@ describe("OverviewView mini stepper", () => {
   it("states the Harness-reported duration only when both step times exist", () => {
     const task = record("leaf", {
       progress: [
-        { index: 1, title: "Done step", status: "done", startedAtMs: 1_000, endedAtMs: 4_000 },
+        { index: 1, title: "Done step", status: "done", estimateMin: 1, startedAtMs: 1_000, endedAtMs: 4_000 },
       ],
     });
     render(overview(task));
@@ -200,8 +199,8 @@ describe("OverviewView mini stepper", () => {
   it("marks a blocked step so it reads as amber, not running", () => {
     const task = record("leaf", {
       progress: [
-        { index: 1, title: "Waiting", status: "blocked" },
-        { index: 2, title: "Later", status: "pending" },
+        { index: 1, title: "Waiting", status: "blocked", estimateMin: 1 },
+        { index: 2, title: "Later", status: "pending", estimateMin: 1 },
       ],
     });
     render(overview(task));

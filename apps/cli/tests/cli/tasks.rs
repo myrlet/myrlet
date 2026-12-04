@@ -99,10 +99,14 @@ async fn submit_show_and_update() {
     assert!(human.contains("  2 Run tests [running]"), "{human}");
     assert!(human.contains("  3 Review results [pending]"), "{human}");
     assert!(human.contains("detail: Checking reconnect"), "{human}");
+    assert!(human.contains("EstimateMin: 10"), "{human}");
+    assert!(human.contains("EstimateMin: 5"), "{human}");
+    assert!(human.contains("EstimateMin: 2"), "{human}");
     assert!(
-        human.contains("StartedAtMs: 4000  EndedAtMs: none  EstimatedEndAtMs: 12000"),
+        human.contains("StartedAtMs: 4000  EndedAtMs: none"),
         "{human}"
     );
+    assert!(!human.contains("EstimatedEndAtMs"), "{human}");
     assert!(human.contains("ActivityCount: 3"), "{human}");
     assert!(human.contains("Run:"), "{human}");
     assert!(human.contains("  Model: claude-sonnet"), "{human}");
@@ -114,7 +118,10 @@ async fn submit_show_and_update() {
     assert_eq!(show["task"]["executorKind"], "claude");
     assert_eq!(show["task"]["harnessSummary"], "wrapped up");
     assert_eq!(show["task"]["progress"][1]["status"], "running");
-    assert_eq!(show["task"]["progress"][1]["estimatedEndAtMs"], 12000);
+    assert_eq!(show["task"]["progress"][1]["estimateMin"], 5);
+    assert!(show["task"]["progress"][1]
+        .get("estimatedEndAtMs")
+        .is_none());
     assert_eq!(show["task"]["activityCount"], 3);
     assert_eq!(show["task"]["run"]["executorKind"], "claude");
     assert_eq!(show["task"]["resultSha256"], "abc123");

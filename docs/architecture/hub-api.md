@@ -58,10 +58,10 @@ The authorized full Task detail returns `task.progress` as the ordered [step arr
 Task list and global snapshot entries expose only `progressSummary`, derived from the same latest accepted report. For the three-step example in [Harness integration](harness-integration.md#progress-steps), the summary is:
 
 ```json
-{"resolvedSteps": 1, "totalSteps": 3, "percentage": 33, "estimatedRemainingMs": 15000}
+{"resolvedSteps": 1, "totalSteps": 3, "percentage": 33}
 ```
 
-`totalSteps` counts every step. `resolvedSteps` counts both `done` and `skipped`. `percentage` is the integer floor of `100 × resolvedSteps / totalSteps`. For example, one done step and one skipped step out of two yield 100%. Full detail preserves the two distinct statuses for display. Before the first report, `progressSummary` is `null`. For an accepted empty plan both counts are zero and `percentage` is `null`. The estimate always reflects the Harness value in the latest report, including zero or `null`. The Worker validates and forwards it, the Hub stores and exposes it, and clients display it as reported. These consumers never predict remaining time, subtract elapsed time, or derive an estimate from step counts, prior durations, or step timestamps.
+`totalSteps` counts every step. `resolvedSteps` counts both `done` and `skipped`. `percentage` is the integer floor of `100 × resolvedSteps / totalSteps`. For example, one done step and one skipped step out of two yield 100%. Full detail preserves the two distinct statuses for display. Before the first report, `progressSummary` is `null`. For an accepted empty plan both counts are zero and `percentage` is `null`. Progress carries no whole-Task estimate; consumers never predict remaining time, subtract elapsed time, or derive a whole-Task estimate from step counts, `estimateMin`, prior durations, or step timestamps.
 
 The full Task record adds the run record (`executorKind`, `model`, `sessionId`, `startedAtMs`, `endedAtMs`, `usage`), `activityCount`, and `harnessSummary`. It never carries Activity item bodies; read those through `GET /v1/tasks/{id}/activity`. The model semantics are owned by [Harness integration — Activity capture](harness-integration.md#activity-capture).
 
@@ -200,7 +200,7 @@ Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All r
 ### `POST /v1/worker/tasks/{taskId}/progress`
 
 ```json
-{ "observedAtMs": 1764070000123, "progress": [{ "index": 1, "title": "Run tests", "status": "running" }], "estimatedRemainingMs": 20000 }
+{ "observedAtMs": 1764070000123, "progress": [{ "index": 1, "title": "Run tests", "status": "running", "estimateMin": 5 }] }
 ```
 
 - The Worker forwards the [validated report](harness-integration.md#progress-steps) and adds `observedAtMs` for write ordering. The Hub checks the HTTP body limit, envelope shape and wire types, authenticated claim ownership, current connection and observation stamp. Full step validation runs once at the Worker boundary.

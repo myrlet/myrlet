@@ -36,7 +36,7 @@ executors:
           esac
         done
         umask 077
-        printf '{"progress":[{"index":1,"title":"e2e progress ok","status":"done"}]}' > "$progress"
+        printf '{"progress":[{"index":1,"title":"e2e progress ok","status":"done","estimateMin":1}]}' > "$progress"
         printf '# Findings\n' > "$result"
   - kind: pi
     path: GROUND_SLEEP
