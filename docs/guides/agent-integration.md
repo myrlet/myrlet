@@ -4,8 +4,6 @@ Recommended interaction loop for an external Owner Agent operating Myrlet throug
 
 For command syntax, see the [CLI Reference](../../skills/myrlet/references/cli.md); for the installable Agent Skill, see [Agent Skill](../../skills/myrlet/SKILL.md). To create a local Hub and Worker first, start with the [Developer quickstart](getting-started.md).
 
-> Pre-release: commands follow the [#41 contract](https://github.com/myrlet/myrlet/issues/41); parts of it are still being implemented.
-
 ## Standard loop
 
 1. **Observe**: Read `GET /v1/snapshot` (or `myrlet --json tasks list` / `workers list` / `workers show <id>`) to inspect Tasks, trees, blockers, Workers, capabilities, active claims, and claimable Task IDs. An Owner Agent uses the CLI or the HTTP/SSE API with an `owner`-tier Worker credential; a `worker`-tier credential only reaches its claimed Task and one-hop summaries. The Hub enforces authorization per route, so the Admin token is optional here.

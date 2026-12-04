@@ -163,9 +163,7 @@ async fn a_worker_with_zero_slots_never_claims() {
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_one"));
     let claimed = tokio::time::timeout(Duration::from_millis(500), hub.next_report()).await;
     assert!(claimed.is_err(), "no Slot means no claim: {claimed:?}");
@@ -186,9 +184,7 @@ async fn a_wakeup_with_no_free_slot_claims_nothing() {
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_one"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     // The one Slot is busy, so a second hint is declined locally: no claim is posted and
@@ -215,9 +211,7 @@ async fn two_slots_claim_two_tasks_on_distinct_slots() {
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_one"));
     assert!(
         matches!(hub.next_report().await, Report::Claim { slot_id, .. } if slot_id == "slot-1")
@@ -258,9 +252,7 @@ async fn activity_seq0_is_the_prompt_then_messages_and_tool_calls_before_finish(
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_activity"));
 
     // Collect every upload until the Finish, which must arrive last.
@@ -336,9 +328,7 @@ async fn the_process_executor_uploads_no_activity() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_process"));
     let mut saw_activity = false;
     loop {
@@ -367,9 +357,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_one"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -467,9 +455,7 @@ async fn a_committed_claim_replays_until_local_registration_succeeds() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     // The Hub will commit the claim, but the canonical Task entry is currently a regular file,
     // so preparing the private Task directory fails after the successful Hub response.
@@ -606,9 +592,7 @@ async fn a_mismatched_claim_reply_is_retried_instead_of_stranding_the_claim() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_mismatch"));
 
     let first = hub.next_report().await;

@@ -70,9 +70,7 @@ async fn a_finished_task_releases_its_pinned_adapter_and_slot() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_release"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     wait_for_task(&home, "task_release").await;
@@ -133,9 +131,7 @@ async fn a_committed_claim_runs_the_executor_kind_the_hub_resolved() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_preferred"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     wait_for_task(&home, "task_preferred").await;
@@ -168,9 +164,7 @@ async fn a_refused_claim_drops_its_pending_adapter() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     hub.send_frame(support::wakeup_frame("task_refused"));
     let claim = hub.next_report().await;
@@ -198,9 +192,7 @@ async fn a_cancellation_ack_releases_the_pinned_adapter_on_its_own() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_cancel"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     wait_for_task(&home, "task_cancel").await;
@@ -305,9 +297,7 @@ async fn restart_recovery_leaves_an_unprovable_group_occupied() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     // No Finish is fabricated for an execution the Worker cannot prove ended.
     let finish = wait_for_report(&mut hub, Duration::from_secs(2), |report| {
@@ -392,9 +382,7 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
 
     tokio::time::sleep(Duration::from_millis(1200)).await;
     assert_eq!(
@@ -451,9 +439,7 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_bad_submit"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     wait_for_task(&home, "task_bad_submit").await;
@@ -547,9 +533,7 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame());
+    hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("task_missing_kind"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     // The claim snapshot advertises only `claude`; the Hub then commits `codex`.

@@ -1,7 +1,6 @@
 name: Pages
 
-# Builds the Myrlet landing page and Guide docs from the configured directories
-# (`docs/guides/` and `skills/myrlet/`, defined in `site/docs-config.json`)
+# Builds the Myrlet landing page and public documentation from `docs/guides/`
 # and deploys `site/` to GitHub Pages on pushes to `main`.
 
 on:
@@ -10,14 +9,12 @@ on:
     paths:
       - "site/**"
       - "docs/guides/**"
-      - "skills/myrlet/**"
       - "assets/brand/**"
       - ".github/workflows/pages.yml"
   pull_request:
     paths:
       - "site/**"
       - "docs/guides/**"
-      - "skills/myrlet/**"
       - "assets/brand/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:

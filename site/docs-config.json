@@ -4,30 +4,14 @@
     {
       "title": "Guides",
       "dir": "docs/guides",
-      "recursive": false,
+      "recursive": true,
       "indexFile": "getting-started.md",
       "order": [
         "getting-started.md",
         "deployment.md",
+        "harness-setup.md",
         "agent-integration.md"
       ]
-    },
-    {
-      "title": "Agent & CLI",
-      "dir": "skills/myrlet",
-      "recursive": true,
-      "order": [
-        "SKILL.md",
-        "references/cli.md"
-      ],
-      "slugOverrides": {
-        "SKILL.md": "agent-skill",
-        "references/cli.md": "cli-reference"
-      },
-      "titleOverrides": {
-        "SKILL.md": "Agent Skill",
-        "references/cli.md": "CLI Reference"
-      }
     }
   ],
   "externalLinks": [

@@ -19,7 +19,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
-futures.workspace = true
 myrlet-worker.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true

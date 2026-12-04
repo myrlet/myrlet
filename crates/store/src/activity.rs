@@ -17,16 +17,6 @@ use crate::task_row::load_task;
 
 pub const EVENT_ACTIVITY: &str = "task.activity";
 
-/// Number of stored Activity items for one Task.
-pub fn activity_count(conn: &Connection, task_id: &TaskId) -> Result<u64, StoreError> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM task_activity WHERE task_id = ?1",
-        params![task_id.as_str()],
-        |row| row.get(0),
-    )?;
-    Ok(u64::try_from(count).unwrap_or(0))
-}
-
 fn kind_str(kind: ActivityKind) -> &'static str {
     match kind {
         ActivityKind::Prompt => "prompt",

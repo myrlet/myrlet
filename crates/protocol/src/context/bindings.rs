@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{is_workspace_id, WorkerId, WorkspaceId};
+use crate::id::{WorkerId, WorkspaceId};
 
 use super::validation::{validate_name, ContextValidationError};
 
@@ -80,14 +80,6 @@ pub fn unique_binding_names(names: &[String]) -> Result<(), ContextValidationErr
         }
     }
     Ok(())
-}
-
-/// Validate a binding scope against a concrete Workspace identifier.
-pub fn is_workspace_scope_id(raw: &str) -> Option<WorkspaceId> {
-    parse_binding_scope(raw).ok().and_then(|scope| match scope {
-        BindingScope::Workspace(id) if is_workspace_id(id.as_str()) => Some(id),
-        _ => None,
-    })
 }
 
 #[cfg(test)]

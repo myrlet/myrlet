@@ -1,14 +1,15 @@
 //! Retention: the event log keeps exactly the backfillable window, and expired
 //! bookkeeping rows are removed without disturbing live state.
 
-use myrlet_protocol::{PairWorkerRequest, TaskDefinition, WorkerId};
+use myrlet_protocol::{PairWorkerRequest, WorkerId};
 use myrlet_store::HubStore;
 
-const T0: i64 = 1_764_070_000_000;
+#[path = "common/mod.rs"]
+mod common;
 
-fn definition(title: &str) -> TaskDefinition {
-    serde_json::from_value(serde_json::json!({ "title": title, "prompt": "do the thing" })).unwrap()
-}
+use common::definition;
+
+const T0: i64 = 1_764_070_000_000;
 
 async fn ready_task(store: &HubStore, key: &str) {
     store

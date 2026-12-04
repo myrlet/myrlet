@@ -8,47 +8,25 @@ use myrlet_protocol::{
     Workspace, WorkspaceId, WorkspaceListResponse,
 };
 
-use crate::{workspace, HubStore, StoreError};
+use crate::workspace;
 
-impl HubStore {
-    pub async fn list_workspaces(&self) -> Result<WorkspaceListResponse, StoreError> {
-        self.db.call(|conn| workspace::list_workspaces(conn)).await
+store_facade! {
+    conn,
+    list_workspaces() -> WorkspaceListResponse { workspace::list_workspaces(conn) }
+    get_workspace(id: WorkspaceId) -> Workspace { workspace::get_workspace(conn, &id) }
+    create_workspace(request: CreateWorkspaceRequest, now_ms: i64)
+        -> (Workspace, HubEventEnvelope)
+    {
+        workspace::create_workspace(conn, &request, now_ms)
     }
-
-    pub async fn get_workspace(&self, id: WorkspaceId) -> Result<Workspace, StoreError> {
-        self.db
-            .call(move |conn| workspace::get_workspace(conn, &id))
-            .await
+    update_workspace(id: WorkspaceId, request: UpdateWorkspaceRequest, now_ms: i64)
+        -> (Workspace, HubEventEnvelope)
+    {
+        workspace::update_workspace(conn, &id, &request, now_ms)
     }
-
-    pub async fn create_workspace(
-        &self,
-        request: CreateWorkspaceRequest,
-        now_ms: i64,
-    ) -> Result<(Workspace, HubEventEnvelope), StoreError> {
-        self.db
-            .call(move |conn| workspace::create_workspace(conn, &request, now_ms))
-            .await
-    }
-
-    pub async fn update_workspace(
-        &self,
-        id: WorkspaceId,
-        request: UpdateWorkspaceRequest,
-        now_ms: i64,
-    ) -> Result<(Workspace, HubEventEnvelope), StoreError> {
-        self.db
-            .call(move |conn| workspace::update_workspace(conn, &id, &request, now_ms))
-            .await
-    }
-
-    pub async fn remove_workspace(
-        &self,
-        id: WorkspaceId,
-        now_ms: i64,
-    ) -> Result<(DeleteWorkspaceResponse, HubEventEnvelope), StoreError> {
-        self.db
-            .call(move |conn| workspace::remove_workspace(conn, &id, now_ms))
-            .await
+    remove_workspace(id: WorkspaceId, now_ms: i64)
+        -> (DeleteWorkspaceResponse, HubEventEnvelope)
+    {
+        workspace::remove_workspace(conn, &id, now_ms)
     }
 }

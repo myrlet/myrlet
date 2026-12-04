@@ -6,7 +6,7 @@ channel or response-time commitment.
 
 ## Before asking
 
-1. Check the [documentation index](docs/README.md), especially the [developer quickstart](docs/guides/getting-started.md), [deployment guide](docs/guides/deployment.md), and the contributor [CI](docs/contributing/ci.md) and [E2E](docs/contributing/e2e.md) runbooks.
+1. Check the [documentation index](docs/README.md), especially the [developer quickstart](docs/guides/getting-started.md), [deployment guide](docs/guides/deployment.md), and [CI and verification guide](docs/contributing/ci.md).
 2. Check existing [Issues](https://github.com/myrlet/myrlet/issues) for known limitations and ongoing work.
 3. Open a new [GitHub Issue](https://github.com/myrlet/myrlet/issues/new) with reproduction details or your proposal.
 

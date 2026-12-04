@@ -23,10 +23,6 @@ macro_rules! define_id {
                 &self.0
             }
 
-            pub fn into_inner(self) -> String {
-                self.0
-            }
-
             pub fn is_valid_segment(&self) -> bool {
                 !self.0.is_empty()
                     && self.0.len() <= 128

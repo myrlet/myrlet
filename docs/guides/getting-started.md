@@ -2,20 +2,24 @@
 
 Local source-development setup. For deployment, see [Deployment](deployment.md).
 
-> Pre-release: commands follow the [#41 contract](https://github.com/myrlet/myrlet/issues/41); parts of it are still being implemented.
-
 ## Prerequisites
 
-- Git and stable Rust (`rustfmt`, `clippy`).
+- Git, stable Rust (`rustfmt`, `clippy`), Node.js 22 with npm, `curl`, and `jq`.
+- An isolated Worker environment with a working [Harness](harness-setup.md) for the example Task.
 - A free local port (default Hub port: `4140`).
 - No LLM key is required for workspace checks or Process Executor tests.
 
 ## 1. Verify Workspace
 
+From the repository root, build the Web UI that the Hub embeds, then build the binaries used by the end-to-end tests.
+
 ```bash
+npm --prefix apps/web ci
+npm --prefix apps/web run build
 cargo fmt --all -- --check
 cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
+cargo build --workspace --bins
 cargo test --workspace --all-targets
 ```
 
@@ -61,9 +65,10 @@ The Hub enables the **Worker approval** gate by default, so a freshly paired Wor
 and claims nothing until an Admin approves it (see [Authorization — Worker trust and approval](../architecture/authorization.md#worker-trust-and-approval)). Validate the file, approve the Worker, then run it:
 
 ```bash
+chmod 600 "$MYRLET_HOME/worker/worker.yaml"
 cargo run -p myrlet-worker-daemon -- check-config
 
-worker_id="$(cargo run --quiet -p myrlet-cli -- --json workers list | jq -er '.workers[0].workerId')"
+worker_id="$(jq -er '.workerId' "$MYRLET_HOME/worker/credentials.json")"
 cargo run --quiet -p myrlet-cli -- --json workers approve "$worker_id"
 
 unset MYRLET_ADMIN_TOKEN
@@ -94,8 +99,6 @@ A Harness may optionally write its execution steps to `$MYRLET_HOME/worker/tasks
 
 ## Next Steps
 
-- [Owner Agent integration](agent-integration.md) — recommended CLI/HTTP loop for an external Owner Agent.
-- [Agent Skill](../../skills/myrlet/SKILL.md) · [CLI Reference](../../skills/myrlet/references/cli.md) — installable Agent instructions and exact command syntax.
-- [Deployment](deployment.md) — native binaries, pre-built container images (`ghcr.io/myrlet/{hub,worker,myrlet}`), TLS, and backup/rollback.
-- [Architecture contract](../architecture/README.md) — the normative V1 source of truth.
-- Maintainers: [contributor runbooks](../contributing/README.md) — CI and E2E verification boundaries on GitHub.
+- [Deployment](deployment.md) covers containers, TLS, and backup and restore.
+- [Harness setup](harness-setup.md) explains how to verify an executor inside the Worker environment.
+- [Owner Agent integration](agent-integration.md) walks through submitting work and evaluating the result.

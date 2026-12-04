@@ -154,6 +154,17 @@ impl StubHub {
         );
     }
 
+    /// Answer the Worker's handshake: confirm the bearer credential, require its
+    /// `worker.hello`, and send the default `hub.welcome`.
+    ///
+    /// Tests that assert the hello payload or need a non-default welcome keep the three
+    /// steps explicit; every other test calls this.
+    pub async fn complete_handshake(&mut self) {
+        self.expect_authorized().await;
+        assert_eq!(self.next_frame().await["kind"], "worker.hello");
+        self.send_frame(welcome_frame());
+    }
+
     /// Next frame the Worker sent.
     pub async fn next_frame(&mut self) -> Value {
         self.next_frame_within(Duration::from_secs(5)).await
