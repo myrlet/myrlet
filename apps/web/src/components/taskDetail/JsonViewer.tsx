@@ -10,6 +10,7 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, Copy } from "lucide-react";
 
+import { toggleIn } from "../../model/taskFilters";
 import type { JsonToken } from "./jsonTokens";
 import { tokenizeJson } from "./jsonTokens";
 
@@ -186,15 +187,7 @@ export function JsonViewer({ value, onCopyText }: JsonViewerProps) {
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
 
   const toggle = (path: string): void => {
-    setFolded((current) => {
-      const next = new Set(current);
-      if (next.has(path)) {
-        next.delete(path);
-      } else {
-        next.add(path);
-      }
-      return next;
-    });
+    setFolded((current) => toggleIn(current, path));
   };
 
   const copy = (): void => {

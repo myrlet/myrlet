@@ -3,6 +3,7 @@ import { useMemo } from "react";
 
 import type { TaskRecord } from "../../api/types";
 import { isRelated, taskDeliverables, type TaskDeliverable } from "../../model/taskDeliverables";
+import { hasResult } from "../../model/taskResult";
 
 const presentation = {
   pullRequest: [GitPullRequest, "Pull Request"],
@@ -78,23 +79,23 @@ export function TaskDeliverables({
     () => taskDeliverables(task).filter((item) => !isRelated(item)),
     [task],
   );
-  const hasReport = Boolean(resultMarkdown?.trim());
+  const hasReport = hasResult(task);
 
   return (
     <section className="task-deliverables" aria-label="交付物">
       <div className="task-section-head">
         <h3>交付物</h3>
-        {hasReport && (
+        {hasReport ? (
           <button
             type="button"
             className="task-section-link view-result"
             data-report-trigger="true"
-            onClick={() => onOpenReport(resultMarkdown!, resultRecordedAtMs)}
+            onClick={() => onOpenReport(resultMarkdown ?? "", resultRecordedAtMs)}
           >
             <FileText size={13} aria-hidden="true" />
             查看结果
           </button>
-        )}
+        ) : null}
       </div>
       {outputs.length > 0 ? (
         <ResourceList resources={outputs} ariaLabel="交付物列表" />

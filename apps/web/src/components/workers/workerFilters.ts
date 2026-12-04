@@ -9,7 +9,7 @@
  */
 
 import type { WorkerRecord } from "../../api/types";
-import { workerCapabilities, workerExecutorKinds, workerSlots } from "../../model/workerInventory";
+import { workerSlots } from "../../model/workerInventory";
 import { workerLabel } from "../../model/workerPresence";
 
 export type WorkerFilter = "all" | "pending" | "approved" | "offline" | "revoked";
@@ -35,24 +35,7 @@ export function workerState(worker: WorkerRecord): Exclude<WorkerFilter, "all"> 
   return worker.online ? "approved" : "offline";
 }
 
-export function workerMatchesQuery(worker: WorkerRecord, query: string): boolean {
-  if (query === "") {
-    return true;
-  }
-  const parts: string[] = [
-    worker.workerId,
-    worker.approval,
-    worker.permissionTier,
-    worker.name ?? "",
-    ...worker.roles,
-    ...workerCapabilities(worker),
-    ...worker.unknownCapabilities,
-    ...workerExecutorKinds(worker),
-  ];
-  return parts.join(" ").toLowerCase().includes(query);
-}
-
-export interface WorkerCounts {
+interface WorkerCounts {
   readonly registered: number;
   readonly online: number;
   readonly offline: number;

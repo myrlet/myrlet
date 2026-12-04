@@ -32,14 +32,10 @@ import { workerSlots } from "../../model/workerInventory";
 import { workerLabel } from "../../model/workerPresence";
 import { WorkerStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "./WorkerInventory";
+import { WorkerEditForm } from "./WorkerEditForm";
 import { WorkerFacts } from "./WorkerFacts";
 import { useWorkerActions } from "./useWorkerActions";
 import { useWorkerDetail } from "./useWorkerDetail";
-
-const TIERS: readonly { readonly value: PermissionTier; readonly label: string }[] = [
-  { value: "worker", label: "Worker" },
-  { value: "owner", label: "Owner" },
-];
 
 function tierLabel(tier: PermissionTier): string {
   return tier === "owner" ? "Owner" : "Worker";
@@ -137,16 +133,6 @@ export function WorkerDetailCanvas({
     setDraftTier(worker.permissionTier);
     cancel();
     setEditing((current) => !current);
-  };
-
-  const addRole = (value: string): void => {
-    const role = value.trim();
-    if (role === "" || draftRoles.includes(role)) {
-      setDraftRole("");
-      return;
-    }
-    setDraftRoles((current) => [...current, role]);
-    setDraftRole("");
   };
 
   const saveEdit = async (): Promise<void> => {
@@ -307,104 +293,22 @@ export function WorkerDetailCanvas({
       ) : null}
 
       {editing && canEdit ? (
-        <form
-          id="worker-edit-form"
-          className="worker-edit-form"
-          aria-label={`Edit attributes for ${worker.workerId}`}
-          onSubmit={(event) => {
-            event.preventDefault();
+        <WorkerEditForm
+          workerId={worker.workerId}
+          draftName={draftName}
+          onDraftNameChange={setDraftName}
+          draftRoles={draftRoles}
+          onDraftRolesChange={setDraftRoles}
+          draftRole={draftRole}
+          onDraftRoleChange={setDraftRole}
+          draftTier={draftTier}
+          onDraftTierChange={setDraftTier}
+          busy={busy}
+          onSubmit={() => {
             void saveEdit();
           }}
-        >
-          <label className="field">
-            <span className="field-label">Display name</span>
-            <input
-              className="input"
-              value={draftName}
-              maxLength={64}
-              placeholder={worker.workerId}
-              onChange={(event) => setDraftName(event.target.value)}
-            />
-          </label>
-          <div className="field">
-            <span className="field-label">Permission tier</span>
-            <div className="worker-tier-segment" role="group" aria-label="Permission tier">
-              {TIERS.map((tier) => (
-                <button
-                  key={tier.value}
-                  type="button"
-                  className="worker-tier-option"
-                  data-active={draftTier === tier.value}
-                  aria-pressed={draftTier === tier.value}
-                  onClick={() => setDraftTier(tier.value)}
-                >
-                  {tier.label}
-                </button>
-              ))}
-            </div>
-            <span className="field-hint">
-              The <span className="mono">admin</span> tier is never assigned to a Worker.
-            </span>
-          </div>
-          <div className="field">
-            <span className="field-label">Roles</span>
-            <ul className="worker-role-chips" aria-label="Roles">
-              {draftRoles.map((role) => (
-                <li key={role} className="worker-role-chip">
-                  <span>{role}</span>
-                  <button
-                    type="button"
-                    className="worker-role-remove"
-                    aria-label={`Remove role ${role}`}
-                    onClick={() =>
-                      setDraftRoles((current) => current.filter((item) => item !== role))
-                    }
-                  >
-                    ×
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <input
-              className="input"
-              aria-label="Add role"
-              placeholder={draftRoles.length === 0 ? "coding, build…" : "Add a role…"}
-              value={draftRole}
-              onChange={(event) => setDraftRole(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  addRole(draftRole);
-                } else if (
-                  event.key === "Backspace" &&
-                  draftRole === "" &&
-                  draftRoles.length > 0
-                ) {
-                  event.preventDefault();
-                  setDraftRoles((current) => current.slice(0, -1));
-                }
-              }}
-            />
-          </div>
-          <div className="worker-edit-actions">
-            <button
-              type="submit"
-              className="button button-sm button-primary"
-              aria-busy={busy ? "true" : undefined}
-              disabled={busy}
-            >
-              {busy ? "Saving…" : "Save"}
-            </button>
-            <button
-              type="button"
-              className="button button-sm"
-              disabled={busy}
-              onClick={() => setEditing(false)}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
+          onCancel={() => setEditing(false)}
+        />
       ) : null}
 
       {canEdit && (pending === "rotate" || pending === "revoke") ? (

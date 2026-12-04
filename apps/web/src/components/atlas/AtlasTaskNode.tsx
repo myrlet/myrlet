@@ -36,6 +36,7 @@ import { ArrowRight, GitBranch } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 
 import { shortId } from "../../model/shortId";
+import { taskDisplayTitle } from "../../model/taskDisplay";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import type {
   CancelState,
@@ -292,7 +293,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     const timer = window.setTimeout(() => setChangedStepIndex(null), 650);
     return () => window.clearTimeout(timer);
   }, [progressSignature, task.progressSummary]);
-  const title = task.title || task.id;
+  const title = taskDisplayTitle(task);
   const meta = TASK_STATUS_META[task.status];
   const descendantCount = Math.max(0, task.subtree.total - 1);
   const dependencyCount = task.dependencies.length;

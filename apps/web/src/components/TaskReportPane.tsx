@@ -7,7 +7,8 @@ import { Suspense, lazy, useEffect, useRef } from "react";
 import { ArrowLeft, Copy } from "lucide-react";
 
 import { formatRelativeTime } from "../format";
-import type { SnapshotTaskSummary } from "../api/types";
+import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
+import { useEscapeLayer } from "../state/useEscapeLayer";
 
 const ResultMarkdown = lazy(() => import("./ResultMarkdown"));
 
@@ -25,6 +26,8 @@ interface TaskReportPaneProps {
   readonly onCopyText: (label: string, text: string) => void;
   readonly tasks?: readonly SnapshotTaskSummary[];
   readonly onSelectTask?: (taskId: string) => void;
+  /** The live selection, so an updated Result is shown without reopening. */
+  readonly liveTask?: TaskRecord | null;
 }
 
 export function TaskReportPane({
@@ -33,23 +36,25 @@ export function TaskReportPane({
   onCopyText,
   tasks = [],
   onSelectTask,
+  liveTask = null,
 }: TaskReportPaneProps) {
   const backRef = useRef<HTMLButtonElement | null>(null);
+  const live = liveTask !== null && liveTask.id === report.taskId ? liveTask : null;
+  const markdown =
+    live !== null && live.resultMarkdown !== null ? live.resultMarkdown : report.markdown;
+  const recordedAtMs =
+    live !== null && live.resultMarkdown !== null
+      ? live.resultRecordedAtMs
+      : report.recordedAtMs;
+  const title = live?.task.title || report.title;
 
   useEffect(() => {
     backRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [onClose]);
+  }, []);
+  useEscapeLayer(true, onClose);
 
   return (
-    <section className="task-report-pane" aria-label={`Report — ${report.title}`}>
+    <section className="task-report-pane" aria-label={`Report — ${title}`}>
       <header className="task-report-header">
         <button
           ref={backRef}
@@ -62,10 +67,10 @@ export function TaskReportPane({
         </button>
         <div className="task-report-heading">
           <span className="workspace-context-kicker">REPORT</span>
-          <h2>{report.title}</h2>
-          {report.recordedAtMs === null ? null : (
+          <h2>{title}</h2>
+          {recordedAtMs === null ? null : (
             <span className="task-report-recorded">
-              最后同步 {formatRelativeTime(report.recordedAtMs)}
+              最后同步 {formatRelativeTime(recordedAtMs)}
             </span>
           )}
         </div>
@@ -73,7 +78,7 @@ export function TaskReportPane({
         <button
           type="button"
           className="button button-sm button-ghost"
-          onClick={() => onCopyText("Report", report.markdown)}
+          onClick={() => onCopyText("Report", markdown)}
         >
           <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
           <span>复制全文</span>
@@ -94,8 +99,8 @@ export function TaskReportPane({
           ))}
         </nav>
         <div className="task-report-scroll">
-          <Suspense fallback={<pre className="result-reader-fallback">{report.markdown}</pre>}>
-            <ResultMarkdown markdown={report.markdown} />
+          <Suspense fallback={<pre className="result-reader-fallback">{markdown}</pre>}>
+            <ResultMarkdown markdown={markdown} />
           </Suspense>
         </div>
       </div>

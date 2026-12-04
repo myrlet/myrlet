@@ -7,18 +7,14 @@
  * no formatting, no transport — `format.ts` stays a fact-wording module.
  */
 
-import type { ExecutorKind, TaskRecord, TaskStatus } from "../api/types";
+import type { TaskRecord, TaskStatus } from "../api/types";
 import { taskComparator, type TaskSort } from "./taskFilters";
 import { indexTasks, taskParentId } from "./taskIndex";
 import type { TaskTreeSource } from "./taskIndex";
 
 export interface TaskFilter {
-  /** One exact status (legacy single-select). */
-  readonly status?: TaskStatus | "all" | null;
   /** A multi-select status set; empty or absent means no status narrowing. */
   readonly statuses?: ReadonlySet<TaskStatus>;
-  readonly workerId?: string | "all" | null;
-  readonly executorKind?: ExecutorKind | "all" | null;
 }
 
 export interface TreeRow {
@@ -57,13 +53,10 @@ export function taskTitle(task: TaskTreeSource): string {
   return isTaskRecord(task) ? task.task.title : task.title;
 }
 
-function activeStatus(filter: TaskFilter): TaskStatus | null {
-  const value = filter.status;
-  return value && value !== "all" ? value : null;
-}
-
-function activeString(value: string | "all" | null | undefined): string | null {
-  return value && value !== "all" ? value : null;
+function activeStatuses(filter: TaskFilter): ReadonlySet<TaskStatus> | null {
+  return filter.statuses !== undefined && filter.statuses.size > 0
+    ? filter.statuses
+    : null;
 }
 
 /**
@@ -84,31 +77,13 @@ export function buildTaskTreeRows(
 ): TreeRow[] {
   const { byId, roots, childrenByParent } = indexTasks(tasks, taskComparator(sort));
 
-  const statusFilter = activeStatus(filter);
-  const statusSet = filter.statuses !== undefined && filter.statuses.size > 0
-    ? filter.statuses
-    : null;
-  const workerFilter = activeString(filter.workerId);
-  const executorFilter = activeString(filter.executorKind);
-  const filterActive =
-    statusFilter !== null ||
-    statusSet !== null ||
-    workerFilter !== null ||
-    executorFilter !== null;
+  const statusSet = activeStatuses(filter);
+  const filterActive = statusSet !== null;
 
   const matches = new Set<string>();
   if (filterActive) {
     for (const task of tasks) {
-      if (statusFilter !== null && task.status !== statusFilter) {
-        continue;
-      }
-      if (statusSet !== null && !statusSet.has(task.status)) {
-        continue;
-      }
-      if (workerFilter !== null && task.claimedWorkerId !== workerFilter) {
-        continue;
-      }
-      if (executorFilter !== null && task.executorKind !== executorFilter) {
+      if (!statusSet.has(task.status)) {
         continue;
       }
       matches.add(task.id);

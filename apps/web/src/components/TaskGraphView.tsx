@@ -17,7 +17,7 @@ import { DEFAULT_ATLAS_STORAGE_KEY } from "./atlas/atlasOffsets";
 import { AtlasCanvas } from "./atlas/AtlasCanvas";
 import { AtlasEmptyBoard } from "./atlas/AtlasChrome";
 import { AtlasGroupFrames } from "./atlas/AtlasGroupFrames";
-import { AtlasMinimap } from "./atlas/AtlasMinimap";
+import { AtlasToolbar } from "./atlas/AtlasToolbar";
 import { CompletedDock } from "./atlas/CompletedDock";
 import {
   ZOOM_FACTOR,
@@ -31,9 +31,10 @@ import { revealTaskInView } from "./atlas/atlasViewport";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
 import { useAtlasPointer } from "./atlas/useAtlasPointer";
 import { useAtlasViewport } from "./atlas/useAtlasViewport";
+import { useRelationFocus } from "./atlas/useRelationFocus";
 import { useSpatialModel } from "./atlas/useSpatialModel";
+import { toggleIn } from "../model/taskFilters";
 import { NODE_HEIGHT, NODE_WIDTH } from "./workAtlasLayout";
-import { computeConnectedSubgraph } from "./workAtlasLayout";
 import type { TaskWorkContext } from "../model/taskContext";
 
 export interface TaskGraphControls {
@@ -242,72 +243,15 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   const zoomIn = useCallback(() => zoomTo((scale) => scale * ZOOM_FACTOR), [zoomTo]);
   const zoomOut = useCallback(() => zoomTo((scale) => scale / ZOOM_FACTOR), [zoomTo]);
 
-  /* A grouped Task is undiscoverable while its frame is collapsed, so graph
-     focus expands the group first and then frames on the next layout pass. */
-  const [pendingRelationFocus, setPendingRelationFocus] = useState<string | null>(null);
-
-  const focusRelations = useCallback(
-    (taskId: string) => {
-      const home = spatial.groups.find((group) =>
-        group.tasks.some((task) => task.id === taskId),
-      );
-      if (home?.collapsed) {
-        setCollapsedGroups((current) => {
-          const next = new Set(current);
-          next.delete(home.rootId);
-          return next;
-        });
-        setPendingRelationFocus(taskId);
-        return;
-      }
-      const element = stageRef.current;
-      if (!element) return;
-      const stageWidth = element.clientWidth;
-      const stageHeight = element.clientHeight;
-      if (stageWidth <= 0 || stageHeight <= 0) return;
-      const subgraph = computeConnectedSubgraph(taskId, edges);
-      const points = [...subgraph.nodeIds]
-        .map((id) => positions.get(id))
-        .filter((position): position is { x: number; y: number } => position !== undefined);
-      if (points.length === 0) return;
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const point of points) {
-        minX = Math.min(minX, point.x);
-        minY = Math.min(minY, point.y);
-        maxX = Math.max(maxX, point.x + NODE_WIDTH);
-        maxY = Math.max(maxY, point.y + NODE_HEIGHT);
-      }
-      const width = Math.max(1, maxX - minX);
-      const height = Math.max(1, maxY - minY);
-      const reservedInspector = inspectorOpen && stageWidth >= 1100 ? 482 : 0;
-      const availableWidth = Math.max(340, stageWidth - reservedInspector);
-      const availableHeight = Math.max(220, stageHeight - 156);
-      const scale = Math.max(
-        0.62,
-        Math.min(1.35, (availableWidth - 96) / width, availableHeight / height),
-      );
-      setView({
-        scale,
-        panX: (availableWidth - width * scale) / 2 - minX * scale,
-        panY: 40 + (availableHeight - height * scale) / 2 - minY * scale,
-      });
-    },
-    [edges, inspectorOpen, positions, setView, spatial.groups, stageRef],
-  );
-
-  /* Expand first, frame once the collapsed group's cards exist again. */
-  useEffect(() => {
-    if (pendingRelationFocus === null) return;
-    const home = spatial.groups.find((group) => group.collapsed === false &&
-      group.tasks.some((task) => task.id === pendingRelationFocus));
-    if (home === undefined) return;
-    setPendingRelationFocus(null);
-    const frame = window.requestAnimationFrame(() => focusRelations(pendingRelationFocus));
-    return () => window.cancelAnimationFrame(frame);
-  }, [focusRelations, pendingRelationFocus, spatial.groups]);
+  const { focusRelations } = useRelationFocus({
+    stageRef,
+    groups: spatial.groups,
+    edges,
+    positions,
+    inspectorOpen,
+    setView,
+    setCollapsedGroups,
+  });
 
   /* Selecting a Task opens the Inspector without moving the camera: the board
      stays the map it was. "关联节点" / `Shift+F` stay the explicit focus moves.
@@ -449,12 +393,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   );
 
   const toggleGroup = useCallback((rootId: string) => {
-    setCollapsedGroups((current) => {
-      const next = new Set(current);
-      if (next.has(rootId)) next.delete(rootId);
-      else next.add(rootId);
-      return next;
-    });
+    setCollapsedGroups((current) => toggleIn(current, rootId));
   }, []);
 
   const viewWorld = visibleWorldRect(view, viewport);
@@ -469,8 +408,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
         model={{
           layout: {
             nodes: spatial.nodes,
-            anchors: [],
-            positions: new Map(),
             width: spatial.width,
             height: spatial.height,
           },
@@ -508,100 +445,27 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       >
         {empty ? null : (
           <>
-            <div className="atlas-cluster atlas-cluster-left" role="toolbar" aria-label="Canvas controls">
-              <AtlasMinimap
-                nodes={spatial.nodes}
-                positions={positions}
-                bounds={bounds}
-                nodeCount={spatial.nodes.length}
-                viewWorld={viewWorld}
-                onPanTo={panToWorldPoint}
-              />
-              <div className="atlas-cluster-row">
-                <div className="atlas-zoom" aria-label="Zoom">
-                  <button
-                    type="button"
-                    className="atlas-zoom-btn"
-                    aria-label="Zoom out"
-                    onClick={zoomOut}
-                  >
-                    −
-                  </button>
-                  <button
-                    type="button"
-                    className="atlas-zoom-value tabular"
-                    aria-label="Reset zoom to 100%"
-                    onClick={resetZoom}
-                  >
-                    {zoomPercent}%
-                  </button>
-                  <button
-                    type="button"
-                    className="atlas-zoom-btn"
-                    aria-label="Zoom in"
-                    onClick={zoomIn}
-                  >
-                    +
-                  </button>
-                </div>
-                <button type="button" className="atlas-floating-btn" title="Fit canvas (F)" onClick={onFit}>
-                  Fit
-                </button>
-                <button
-                  type="button"
-                  className="atlas-floating-btn"
-                  data-active={isolated}
-                  aria-pressed={isolated}
-                  disabled={selectedTaskId === null}
-                  title="仅显示当前任务及其直接关联节点"
-                  onClick={isolateSelected}
-                >
-                  关联节点
-                </button>
-                <button
-                  type="button"
-                  className="atlas-floating-btn"
-                  data-active={inspectorOpen}
-                  aria-pressed={inspectorOpen}
-                  title="Toggle Inspector (I)"
-                  onClick={onToggleInspector}
-                >
-                  Inspector
-                </button>
-                <details className="atlas-more-tools">
-                  <summary className="atlas-floating-btn atlas-more-trigger">更多</summary>
-                  <div className="atlas-more-menu">
-                    <button type="button" className="atlas-more-item" onClick={onArrange}>
-                      重新排列
-                    </button>
-                    {restoreSnapshot === null ? null : (
-                      <button type="button" className="atlas-more-item" onClick={onRestore}>
-                        恢复自动布局
-                      </button>
-                    )}
-                  </div>
-                </details>
-                {edges.length === 0 ? null : (
-                  <ul
-                    className="atlas-legend atlas-legend-floating"
-                    aria-label="Relationship line styles"
-                  >
-                    <li className="atlas-legend-item">
-                      <span className="atlas-legend-line" data-kind="parent" aria-hidden="true" />
-                      <span>Parent</span>
-                    </li>
-                    <li className="atlas-legend-item">
-                      <span
-                        className="atlas-legend-line"
-                        data-kind="dependency"
-                        aria-hidden="true"
-                      />
-                      <span>Dep</span>
-                    </li>
-                  </ul>
-                )}
-              </div>
-            </div>
+            <AtlasToolbar
+              nodes={spatial.nodes}
+              positions={positions}
+              bounds={bounds}
+              viewWorld={viewWorld}
+              onPanTo={panToWorldPoint}
+              zoomPercent={zoomPercent}
+              zoomIn={zoomIn}
+              zoomOut={zoomOut}
+              resetZoom={resetZoom}
+              onFit={onFit}
+              isolated={isolated}
+              selectedTaskId={selectedTaskId}
+              onIsolateSelected={isolateSelected}
+              inspectorOpen={inspectorOpen}
+              onToggleInspector={onToggleInspector}
+              restoreSnapshot={restoreSnapshot !== null}
+              onArrange={onArrange}
+              onRestore={onRestore}
+              edges={edges}
+            />
 
             <CompletedDock
               archived={

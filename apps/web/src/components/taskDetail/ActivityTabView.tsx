@@ -16,19 +16,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 
 import type { TaskRecord } from "../../api/types";
+import type { ActivityFilter } from "../../model/activityFilters";
+import { toggleIn } from "../../model/taskFilters";
+import { readActivityUi, writeActivityUi } from "../../state/activityUiCache";
 import type { TaskActivityState } from "../../state/useTaskActivity";
-import { ActivityRow, ActivityToolGroup, groupActivityItems } from "./ActivityRow";
+import { ActivityRow } from "./ActivityRow";
+import { ActivityToolGroup } from "./ActivityToolGroup";
+import { groupActivityItems } from "./activityGrouping";
 import { RunTelemetry } from "./RunTelemetry";
-import type { ActivityFilter } from "./activityFacts";
 import { ACTIVITY_FILTERS, matchesFilter, matchesSearch } from "./activityFacts";
-
-interface ActivityUiState {
-  readonly filter: ActivityFilter;
-  readonly query: string;
-  readonly expanded: ReadonlySet<number>;
-}
-
-const activityUiCache = new Map<string, ActivityUiState>();
 
 export interface ActivityTabViewProps {
   readonly task: TaskRecord;
@@ -59,7 +55,7 @@ export function ActivityTabView({
    */
   const pending =
     activity.loading || (activity.items.length === 0 && activity.awaitingFirstPage);
-  const cachedUi = activityUiCache.get(task.id);
+  const cachedUi = readActivityUi(task.id);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(
     () => cachedUi?.expanded ?? new Set(),
   );
@@ -72,7 +68,7 @@ export function ActivityTabView({
   // from the previous selection.
   const [shownTaskId, setShownTaskId] = useState(task.id);
   if (shownTaskId !== task.id) {
-    const nextCached = activityUiCache.get(task.id);
+    const nextCached = readActivityUi(task.id);
     setShownTaskId(task.id);
     setExpanded(nextCached?.expanded ?? new Set());
     setFilter(nextCached?.filter ?? "all");
@@ -81,19 +77,11 @@ export function ActivityTabView({
   }
 
   useEffect(() => {
-    activityUiCache.set(task.id, { filter, query, expanded });
+    writeActivityUi(task.id, { filter, query, expanded });
   }, [expanded, filter, query, task.id]);
 
   const toggle = useCallback((seq: number) => {
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(seq)) {
-        next.delete(seq);
-      } else {
-        next.add(seq);
-      }
-      return next;
-    });
+    setExpanded((current) => toggleIn(current, seq));
   }, []);
 
   const reportedErrorCount = activity.items.filter((item) => item.isError === true).length;
@@ -163,12 +151,7 @@ export function ActivityTabView({
   useEffect(() => {
     if (focusSeq === null) return;
     if (!activity.items.some((item) => item.seq === focusSeq)) return;
-    setExpanded((current) => {
-      if (current.has(focusSeq)) return current;
-      const next = new Set(current);
-      next.add(focusSeq);
-      return next;
-    });
+    setExpanded((current) => toggleIn(current, focusSeq));
     const scrollToTarget = (): void => {
       listRef.current
         ?.querySelector<HTMLElement>(`[data-seq="${focusSeq}"]`)
@@ -333,8 +316,12 @@ export function ActivityTabView({
                       task.activityCount - activity.items.length,
                     )} 条尚未搜索。`
                   : filter === "errors"
-                    ? "No tool call was reported as an error."
-                    : "No Activity of this kind was captured."}
+                    ? activity.items.length < task.activityCount
+                      ? `No reported errors in the loaded ${activity.items.length} of ${task.activityCount} entries.`
+                      : "No tool call was reported as an error."
+                    : activity.items.length < task.activityCount
+                      ? `No Activity of this kind in the loaded ${activity.items.length} of ${task.activityCount} entries.`
+                      : "No Activity of this kind was captured."}
               </p>
             ) : (
               <ul ref={listRef} className="activity-list" aria-label="Harness Activity timeline">

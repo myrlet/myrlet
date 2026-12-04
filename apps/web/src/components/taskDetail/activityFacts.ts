@@ -9,9 +9,8 @@ import type { LucideIcon } from "lucide-react";
 import { Wrench } from "lucide-react";
 
 import type { ActivityItem } from "../../api/types";
+import type { ActivityFilter } from "../../model/activityFilters";
 import { ACTIVITY_STATUS_LABELS } from "../../format";
-
-export type ActivityFilter = "all" | "errors" | "toolCalls";
 
 export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] = [
   { id: "all", label: "All" },

@@ -14,7 +14,7 @@
 import type { CSSProperties } from "react";
 
 import type { ProgressSummary } from "../api/types";
-import "./ProgressMeter.css";
+import "../styles/ProgressMeter.css";
 
 export interface ProgressMeterProps {
   /** The Hub's derived summary; absent or unusable input renders an empty track. */
@@ -33,7 +33,7 @@ function finite(value: number | null | undefined): number | null {
  * The resolved share of the plan as a width percentage, clamped so a malformed
  * summary can never produce an invalid CSS width.
  */
-export function resolvedPercent(summary: ProgressSummary | null | undefined): number {
+function resolvedPercent(summary: ProgressSummary | null | undefined): number {
   const percentage = finite(summary?.percentage);
   if (percentage !== null) {
     return Math.min(100, Math.max(0, percentage));

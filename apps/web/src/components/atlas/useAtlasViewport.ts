@@ -52,8 +52,6 @@ interface AtlasViewport {
   readonly zoomTo: (resolve: (scale: number) => number) => void;
   /** Smoothly pan/zoom so one world point is centered at `scale`. */
   readonly flyTo: (worldX: number, worldY: number, scale?: number) => void;
-  /** Smoothly pan to a world point at the current zoom. */
-  readonly panTo: (worldX: number, worldY: number) => void;
 }
 
 export function useAtlasViewport({
@@ -146,21 +144,6 @@ export function useAtlasViewport({
           panY: height / 2 - worldY * scale,
         };
       });
-    },
-    [setView, stageRef],
-  );
-
-  const panTo = useCallback(
-    (worldX: number, worldY: number) => {
-      const element = stageRef.current;
-      if (!element) return;
-      const width = element.clientWidth;
-      const height = element.clientHeight;
-      setView((previous) => ({
-        ...previous,
-        panX: width / 2 - worldX * previous.scale,
-        panY: height / 2 - worldY * previous.scale,
-      }));
     },
     [setView, stageRef],
   );
@@ -262,8 +245,7 @@ export function useAtlasViewport({
       resetZoom,
       zoomTo,
       flyTo,
-      panTo,
     }),
-    [fit, flyTo, focusSelected, panTo, resetZoom, setView, view, viewport, zoomPercent, zoomTo],
+    [fit, flyTo, focusSelected, resetZoom, setView, view, viewport, zoomPercent, zoomTo],
   );
 }

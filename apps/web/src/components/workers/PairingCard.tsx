@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse } from "../../api/types";
 import { buildPairCommand, formatTimestamp } from "../../format";
-import { describeIssueError } from "./workerErrors";
+import { describeIssueError } from "../../api/errors";
 
 export interface PairingCardProps {
   readonly baseUrl: string;

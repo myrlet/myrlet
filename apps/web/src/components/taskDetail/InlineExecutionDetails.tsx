@@ -12,7 +12,8 @@ import { ChevronRight } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { TaskRecord } from "../../api/types";
 import type { ActivityHint } from "../../state/useTaskActivity";
-import { useActivityAutoRead, useTaskActivity } from "../../state/useTaskActivity";
+import { useActivityAutoRead } from "../../state/useActivityAutoRead";
+import { useTaskActivity } from "../../state/useTaskActivity";
 import { ActivityTabView } from "./ActivityTabView";
 
 export interface InlineExecutionDetailsProps {

@@ -157,6 +157,30 @@ export function formatTimestamp(ms: number | null | undefined): string {
   );
 }
 
+/**
+ * Compact local timestamp for one-line context: `HH:mm` today, `MM-DD HH:mm`
+ * this year, otherwise `YYYY-MM-DD HH:mm`.
+ */
+export function formatCompactDateTime(ms: number): string {
+  const date = new Date(ms);
+  const now = new Date();
+  if (Number.isNaN(date.getTime())) {
+    return "时间未知";
+  }
+  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  if (
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  ) {
+    return time;
+  }
+  const day = `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${time}`;
+  return date.getFullYear() === now.getFullYear()
+    ? day
+    : `${date.getFullYear()}-${day}`;
+}
+
 /** Grouped integer for counts (`1,248`). */
 export function formatCount(value: number): string {
   if (!Number.isFinite(value)) {

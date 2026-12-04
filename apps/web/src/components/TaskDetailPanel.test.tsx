@@ -54,24 +54,23 @@ describe("TaskDetailPanel unified task view", () => {
     const view = renderPanel();
     expect(view.container.querySelector(".detail-tabs")).toBeNull();
     expect(view.container.querySelectorAll('[role="tab"]')).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "View Result" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看结果" })).toBeTruthy();
   });
 
-  it("opens the complete execution history in place and returns to the task", async () => {
+  it("expands the complete execution history in place and collapses it", () => {
     const view = renderPanel();
-    fireEvent.click(screen.getByRole("button", { name: /执行详情/ }));
-    const back = screen.getByRole("button", { name: "← 返回任务" });
-    expect(back).toBeTruthy();
-    await waitFor(() => expect(document.activeElement).toBe(back));
-    expect(view.container.querySelector('[aria-label="Task execution details"]')).toBeTruthy();
-    expect(screen.getByText("Activity")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "← 返回任务" }));
-    await waitFor(() => expect(document.activeElement?.textContent).toContain("执行详情"));
-    expect(screen.getByRole("button", { name: "View Result" })).toBeTruthy();
-    expect(view.container.querySelector('[aria-label="Task execution details"]')).toBeNull();
+    const toggle = screen.getByRole("button", { name: /执行明细/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(view.container.querySelector('[aria-label="执行明细"]')?.getAttribute("data-expanded")).toBe("true");
+    expect(screen.getByText("已加载 0 / 0")).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("button", { name: "查看结果" })).toBeTruthy();
   });
 
-  it("restores the Task scroll position after the diagnostics view", () => {
+  it("keeps the Task scroll position while the diagnostics expand", () => {
     const view = renderPanel();
     const body = view.container.querySelector<HTMLElement>(".detail-body");
     expect(body).not.toBeNull();
@@ -79,8 +78,8 @@ describe("TaskDetailPanel unified task view", () => {
       body.scrollTop = 120;
       fireEvent.scroll(body);
     }
-    fireEvent.click(screen.getByRole("button", { name: /执行详情/ }));
-    fireEvent.click(screen.getByRole("button", { name: "← 返回任务" }));
+    fireEvent.click(screen.getByRole("button", { name: /执行明细/ }));
+    fireEvent.click(screen.getByRole("button", { name: /执行明细/ }));
     const restored = view.container.querySelector<HTMLElement>(".detail-body");
     expect(restored).not.toBeNull();
     expect(restored?.scrollTop).toBe(120);
@@ -92,37 +91,33 @@ describe("TaskDetailPanel unified task view", () => {
       taskId: "with-events", items: [{seq: 0, kind: "prompt", text: "startup"}], truncated: false,
     });
     renderPanel(makeTaskRecord("with-events", { status: "finished", activityCount: 1 }), client);
-    expect(read).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "执行详情" }));
+    // The compact Recent Activity feed reads only its tail window on mount.
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: /执行明细/ }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   });
 
-  it("opens the exact original prompt in a native dialog from the header action", () => {
+  it("shows the exact original prompt inline and copies it", () => {
     const prompt = "Original request\n\nKeep this text exact.";
     const view = renderPanel(makeTaskRecord("requirements", {
       status: "finished",
       task: { ...makeTaskRecord("template").task, prompt },
     }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    const disclosure = view.container.querySelector<HTMLDetailsElement>(".inline-task-desc");
+    expect(disclosure).not.toBeNull();
+    expect(screen.getByText("任务说明")).toBeTruthy();
+    fireEvent.click(disclosure!.querySelector("summary")!);
+    expect(disclosure!.querySelector("pre")?.textContent).toBe(prompt);
 
-    fireEvent.click(screen.getByRole("button", { name: "原始任务要求" }));
-    const dialog = screen.getByRole("dialog", { name: "原始任务要求" }) as HTMLDialogElement;
-    expect(dialog.tagName).toBe("DIALOG");
-    expect(dialog.open).toBe(true);
-    expect(dialog.querySelector("pre")?.textContent).toBe(prompt);
-
-    fireEvent.click(screen.getByRole("button", { name: "复制原始任务要求" }));
-    expect(view.onCopyText).toHaveBeenCalledWith("Prompt", prompt);
-
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+    expect(view.onCopyText).toHaveBeenCalledWith("任务说明", prompt);
   });
 
-  it("omits the original-prompt action when the prompt is empty", () => {
+  it("omits the description when the prompt is empty", () => {
     renderPanel(makeTaskRecord("no-requirements", {
       task: { ...makeTaskRecord("template").task, prompt: "  \n " },
     }));
-    expect(screen.queryByRole("button", { name: "原始任务要求" })).toBeNull();
+    expect(screen.queryByText("任务说明")).toBeNull();
   });
 
   it("keeps live activity and the timeline out of an ordinary dispatched panel", async () => {
@@ -140,9 +135,10 @@ describe("TaskDetailPanel unified task view", () => {
     expect(screen.queryByLabelText("最近执行活动")).toBeNull();
     expect(view.container.querySelector(".execution-timeline")).toBeNull();
     expect(screen.queryByText("执行时间线")).toBeNull();
-    expect(read).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "执行详情" }));
+    // Only the Recent Activity tail read runs before the user opens details.
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: /执行明细/ }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   });
 });

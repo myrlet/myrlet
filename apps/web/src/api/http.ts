@@ -1,0 +1,116 @@
+/**
+ * Shared HTTP plumbing for the Hub Admin API: URL building, JSON/error parsing,
+ * and the stable `HubApiError` shape used by every call and stream.
+ */
+
+import type { ErrorResponse } from "./types";
+
+/** Stable failure shape for every Hub call (network failures use status `0`). */
+export class HubApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "HubApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export type QueryValue = string | number | boolean | null | undefined;
+export type QueryParams = Record<string, QueryValue>;
+
+/** Normalize a user-entered Hub URL: trim, drop trailing slashes, keep `""`. */
+export function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed === "/") {
+    return "";
+  }
+  return trimmed.replace(/\/+$/, "");
+}
+
+export function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
+export function defaultErrorCode(status: number): string {
+  switch (status) {
+    case 400:
+      return "BadRequest";
+    case 401:
+      return "Unauthorized";
+    case 404:
+      return "NotFound";
+    case 408:
+      return "RequestTimeout";
+    case 409:
+      return "Conflict";
+    case 410:
+      return "CursorExpired";
+    case 413:
+      return "PayloadTooLarge";
+    case 503:
+      return "ServiceUnavailable";
+    default:
+      return `Http${status}`;
+  }
+}
+
+export function parseJson(text: string): unknown {
+  const trimmed = text.trim();
+  if (trimmed === "") {
+    return undefined;
+  }
+  try {
+    return JSON.parse(trimmed) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readErrorFields(value: unknown): { code?: string; message?: string } {
+  if (typeof value !== "object" || value === null) {
+    return {};
+  }
+  const record = value as Partial<ErrorResponse> & Record<string, unknown>;
+  return {
+    code: typeof record.error === "string" ? record.error : undefined,
+    message: typeof record.message === "string" ? record.message : undefined,
+  };
+}
+
+/** One failure body, parsed once so CRUD and stream paths cannot drift. */
+export function errorFromBody(status: number, value: unknown): HubApiError {
+  const fields = readErrorFields(value);
+  return new HubApiError(
+    status,
+    fields.code ?? defaultErrorCode(status),
+    fields.message ?? `The Hub returned status ${status}.`,
+  );
+}
+
+/** The one place the Admin Bearer header is built. */
+export function bearerHeader(token: string): Record<string, string> {
+  return token === "" ? {} : { Authorization: `Bearer ${token}` };
+}
+
+export function buildUrl(baseUrl: string, path: string, query?: QueryParams): string {  const base = `${baseUrl}${path}`;
+  if (!query) {
+    return base;
+  }
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null) {
+      continue;
+    }
+    params.set(key, String(value));
+  }
+  const serialized = params.toString();
+  return serialized === "" ? base : `${base}?${serialized}`;
+}

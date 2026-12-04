@@ -11,7 +11,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 
-import { HubApiError } from "../api/client";
+import { HubApiError } from "../api/http";
+import { describeHubError } from "../api/errors";
 import type { Capability } from "../api/types";
 import { formatRelativeTime, formatTimestamp } from "../format";
 import type { CapabilitiesState } from "../state/useCapabilities";
@@ -33,10 +34,7 @@ function describeCapabilityError(error: unknown, action: "add" | "remove"): stri
   if (error instanceof HubApiError) {
     return error.message;
   }
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return "The capability command could not be completed.";
+  return describeHubError(error, "The capability command could not be completed.");
 }
 
 export function CapabilitiesPanel({ open, onClose, capabilities }: CapabilitiesPanelProps) {

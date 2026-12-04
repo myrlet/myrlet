@@ -23,6 +23,7 @@ import {
   INSPECTOR_MIN_WIDTH,
   useInspectorPanel,
 } from "../state/useInspectorPanel";
+import { useEscapeLayer } from "../state/useEscapeLayer";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import type { TaskReportView } from "./TaskReportPane";
 import { WorkspaceInspector } from "./WorkspaceInspector";
@@ -93,18 +94,13 @@ export function InspectorSlot({
   const readingScrollRef = useRef(0);
   useEffect(() => { readingScrollRef.current = 0; }, [selectedTaskId]);
 
-  useEffect(() => {
-    if (!inspector.expanded) return;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (event.target instanceof Element && event.target.closest('dialog[open], [aria-label="Task execution details"]')) return;
-      event.preventDefault();
-      event.stopPropagation();
-      inspector.collapse();
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [inspector.collapse, inspector.expanded]);
+  useEscapeLayer(inspector.expanded, () => {
+    if (document.activeElement instanceof Element &&
+        document.activeElement.closest('dialog[open], [aria-label="Task execution details"]')) {
+      return;
+    }
+    inspector.collapse();
+  });
 
   if (!inspector.open) {
     return null;

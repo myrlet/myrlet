@@ -1,13 +1,10 @@
 /**
- * Typed Hub Admin API client and fetch-based SSE reader.
- *
- * Why `fetch` and not `EventSource`: a browser `EventSource` cannot attach an
- * `Authorization: Bearer <admin-token>` header, while the Hub requires one on
- * `/v1/events`. We therefore stream `response.body` manually and parse SSE
- * frames ourselves.
+ * Typed Hub Admin API client.
  *
  * The client is created per session and holds the bearer token in memory; the
  * reload-recovery `sessionStorage` entry is owned by `state/authTokenCache`.
+ * SSE framing and the stream loop live in `api/events.ts`; shared URL, JSON,
+ * and error plumbing lives in `api/http.ts`.
  */
 
 import type {
@@ -16,10 +13,8 @@ import type {
   CreateCapabilityResponse,
   CreateEnrollmentCodeRequest,
   CreateEnrollmentCodeResponse,
-  ErrorResponse,
   GlobalSnapshot,
   HealthResponse,
-  HubEventEnvelope,
   RemoveCapabilityResponse,
   RotateWorkerResponse,
   SecurityTrustSettings,
@@ -33,6 +28,18 @@ import type {
   WorkerUpdateResponse,
   WorkspaceListResponse,
 } from "./types";
+import { openEventStream } from "./events";
+import type { EventStreamHandlers, EventStreamOutcome } from "./events";
+import {
+  HubApiError,
+  bearerHeader,
+  buildUrl,
+  errorFromBody,
+  isAbortError,
+  normalizeBaseUrl,
+  parseJson,
+  type QueryParams,
+} from "./http";
 
 export interface HubClientOptions {
   /** Hub origin such as `https://hub.example:4140`; `""` means same-origin. */
@@ -41,44 +48,7 @@ export interface HubClientOptions {
   readonly token: string;
 }
 
-/** Stable failure shape for every Hub call (network failures use status `0`). */
-export class HubApiError extends Error {
-  readonly status: number;
-  readonly code: string;
-
-  constructor(status: number, code: string, message: string) {
-    super(message);
-    this.name = "HubApiError";
-    this.status = status;
-    this.code = code;
-  }
-}
-
-/** Terminal reason an event stream stopped; the caller decides how to retry. */
-export type EventStreamOutcome =
-  | "aborted"
-  | "unauthorized"
-  | "cursor_expired"
-  | "disconnected"
-  | "ended";
-
-export interface EventStreamHandlers {
-  /** The stream is open and authenticated. */
-  onOpen?: () => void;
-  /** One parsed invalidation hint. */
-  onEvent: (event: HubEventEnvelope) => void;
-  /** The token was rejected; the stream is gone. */
-  onUnauthorized?: (error: HubApiError) => void;
-  /** The resume cursor fell outside retention; reload the Snapshot. */
-  onCursorExpired?: (error: HubApiError) => void;
-  /** A transient network/stream failure; retry with backoff. */
-  onDisconnect?: (error?: unknown) => void;
-}
-
 type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
-
-type QueryValue = string | number | boolean | null | undefined;
-type QueryParams = Record<string, QueryValue>;
 
 interface RequestOptions {
   readonly body?: unknown;
@@ -87,15 +57,6 @@ interface RequestOptions {
 }
 
 const NETWORK_ERROR_CODE = "NetworkError";
-
-/** Normalize a user-entered Hub URL: trim, drop trailing slashes, keep `""`. */
-function normalizeBaseUrl(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed === "" || trimmed === "/") {
-    return "";
-  }
-  return trimmed.replace(/\/+$/, "");
-}
 
 /**
  * Public reachability probe for the Auth gate. A successful HTTP response
@@ -133,111 +94,6 @@ export async function probeHubHealth(
   }
 
   return { ok: true };
-}
-
-function isAbortError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "name" in error &&
-    (error as { name?: unknown }).name === "AbortError"
-  );
-}
-
-function defaultErrorCode(status: number): string {
-  switch (status) {
-    case 400:
-      return "BadRequest";
-    case 401:
-      return "Unauthorized";
-    case 404:
-      return "NotFound";
-    case 408:
-      return "RequestTimeout";
-    case 409:
-      return "Conflict";
-    case 410:
-      return "CursorExpired";
-    case 413:
-      return "PayloadTooLarge";
-    case 503:
-      return "ServiceUnavailable";
-    default:
-      return `Http${status}`;
-  }
-}
-
-function parseJson(text: string): unknown {
-  const trimmed = text.trim();
-  if (trimmed === "") {
-    return undefined;
-  }
-  try {
-    return JSON.parse(trimmed) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
-function readErrorFields(value: unknown): { code?: string; message?: string } {
-  if (typeof value !== "object" || value === null) {
-    return {};
-  }
-  const record = value as Partial<ErrorResponse> & Record<string, unknown>;
-  return {
-    code: typeof record.error === "string" ? record.error : undefined,
-    message: typeof record.message === "string" ? record.message : undefined,
-  };
-}
-
-/**
- * Parse one SSE frame into a `HubEventEnvelope`.
- *
- * Frames carry `id:` (the event sequence) and `data:` (the JSON envelope).
- * Comment lines (`:`) and unknown fields (`event:`, `retry:`) are ignored.
- */
-function parseEventFrame(frame: string): HubEventEnvelope | null {
-  let frameId: number | null = null;
-  const dataLines: string[] = [];
-
-  for (const rawLine of frame.split("\n")) {
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    if (line === "" || line.startsWith(":")) {
-      continue;
-    }
-    const colon = line.indexOf(":");
-    const field = colon === -1 ? line : line.slice(0, colon);
-    let value = colon === -1 ? "" : line.slice(colon + 1);
-    if (value.startsWith(" ")) {
-      value = value.slice(1);
-    }
-    if (field === "data") {
-      dataLines.push(value);
-    } else if (field === "id") {
-      const parsed = Number.parseInt(value, 10);
-      if (Number.isFinite(parsed)) {
-        frameId = parsed;
-      }
-    }
-  }
-
-  if (dataLines.length === 0) {
-    return null;
-  }
-
-  const parsed = parseJson(dataLines.join("\n"));
-  if (typeof parsed !== "object" || parsed === null) {
-    return null;
-  }
-
-  const envelope = parsed as HubEventEnvelope;
-  if (typeof envelope.seq !== "number") {
-    if (frameId === null) {
-      return null;
-    }
-    envelope.seq = frameId;
-  }
-  return envelope;
 }
 
 /** Read `HubClient` — construct one per authenticated session. */
@@ -372,12 +228,12 @@ export class HubClient {
     );
   }
 
-  /** Read the two Hub-wide Security & Trust policies. */
+  /** Read the single Hub-wide Security & Trust policy. */
   async getSecurityTrust(): Promise<SecurityTrustSettings> {
     return this.request<SecurityTrustSettings>("GET", "/v1/settings/security-trust");
   }
 
-  /** Update one or both policies; omitted fields keep their stored values. */
+  /** Update the policy; an omitted field keeps its stored value. */
   async updateSecurityTrust(
     request: UpdateSecurityTrustRequest,
   ): Promise<SecurityTrustSettings> {
@@ -388,160 +244,39 @@ export class HubClient {
 
   /* -------------------------------- SSE -------------------------------- */
 
-  /**
-   * Stream Hub invalidation hints until the connection ends or `signal` aborts.
-   *
-   * Resolves with the terminal outcome after invoking the matching handler;
-   * it never throws for expected stream states. `cursor` is sent as
-   * `Last-Event-ID` so Hub can backfill (and answer `410 CursorExpired`).
-   */
+  /** Stream invalidation hints; framing and lifecycle live in `api/events.ts`. */
   async openEvents(
     cursor: number | null | undefined,
     signal: AbortSignal,
     handlers: EventStreamHandlers,
   ): Promise<EventStreamOutcome> {
-    const headers: Record<string, string> = {
-      Accept: "text/event-stream",
-      "Cache-Control": "no-cache",
-    };
-    if (this.token !== "") {
-      headers.Authorization = `Bearer ${this.token}`;
-    }
-    if (typeof cursor === "number" && Number.isFinite(cursor) && cursor > 0) {
-      headers["Last-Event-ID"] = String(cursor);
-    }
-
-    let response: Response;
-    try {
-      response = await fetch(this.buildUrl("/v1/events"), {
-        method: "GET",
-        headers,
-        signal,
-        cache: "no-store",
-      });
-    } catch (error) {
-      if (signal.aborted || isAbortError(error)) {
-        return "aborted";
-      }
-      handlers.onDisconnect?.(error);
-      return "disconnected";
-    }
-
-    if (!response.ok) {
-      const error = await this.readError(response);
-      if (response.status === 401) {
-        handlers.onUnauthorized?.(error);
-        return "unauthorized";
-      }
-      if (response.status === 410) {
-        handlers.onCursorExpired?.(error);
-        return "cursor_expired";
-      }
-      handlers.onDisconnect?.(error);
-      return "disconnected";
-    }
-
-    const body = response.body;
-    if (!body) {
-      handlers.onDisconnect?.(
-        new HubApiError(
-          response.status,
-          "StreamUnavailable",
-          "The Hub returned an event stream without a body.",
-        ),
-      );
-      return "disconnected";
-    }
-
-    handlers.onOpen?.();
-
-    const reader = body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) {
-          break;
-        }
-        buffer += decoder.decode(value, { stream: true });
-        buffer = buffer.replace(/\r\n/g, "\n");
-
-        let boundary = buffer.indexOf("\n\n");
-        while (boundary !== -1) {
-          const frame = buffer.slice(0, boundary);
-          buffer = buffer.slice(boundary + 2);
-          const event = parseEventFrame(frame);
-          if (event) {
-            handlers.onEvent(event);
-          }
-          boundary = buffer.indexOf("\n\n");
-        }
-      }
-
-      buffer += decoder.decode();
-      if (buffer.trim() !== "") {
-        const event = parseEventFrame(buffer);
-        if (event) {
-          handlers.onEvent(event);
-        }
-      }
-      return signal.aborted ? "aborted" : "ended";
-    } catch (error) {
-      if (signal.aborted || isAbortError(error)) {
-        return "aborted";
-      }
-      handlers.onDisconnect?.(error);
-      return "disconnected";
-    } finally {
-      try {
-        reader.releaseLock();
-      } catch {
-        // The reader was already released; nothing to do.
-      }
-      try {
-        await body.cancel();
-      } catch {
-        // The stream is already closed or errored.
-      }
-    }
+    return openEventStream({
+      baseUrl: this.baseUrl,
+      token: this.token,
+      cursor,
+      signal,
+      handlers,
+    });
   }
 
   /* ----------------------------- Internals ----------------------------- */
-
-  private buildUrl(path: string, query?: QueryParams): string {
-    const base = `${this.baseUrl}${path}`;
-    if (!query) {
-      return base;
-    }
-    const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(query)) {
-      if (value === undefined || value === null) {
-        continue;
-      }
-      params.set(key, String(value));
-    }
-    const serialized = params.toString();
-    return serialized === "" ? base : `${base}?${serialized}`;
-  }
 
   private async request<T>(
     method: HttpMethod,
     path: string,
     options: RequestOptions = {},
   ): Promise<T> {
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (this.token !== "") {
-      headers.Authorization = `Bearer ${this.token}`;
-    }
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      ...bearerHeader(this.token),
+    };
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
 
     let response: Response;
     try {
-      response = await fetch(this.buildUrl(path, options.query), {
+      response = await fetch(buildUrl(this.baseUrl, path, options.query), {
         method,
         headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -567,12 +302,7 @@ export class HubClient {
     const parsed = parseJson(text);
 
     if (!response.ok) {
-      const fields = readErrorFields(parsed);
-      throw new HubApiError(
-        response.status,
-        fields.code ?? defaultErrorCode(response.status),
-        fields.message ?? `The Hub returned status ${response.status}.`,
-      );
+      throw errorFromBody(response.status, parsed);
     }
 
     if (parsed === undefined) {
@@ -584,20 +314,5 @@ export class HubClient {
     }
 
     return parsed as T;
-  }
-
-  private async readError(response: Response): Promise<HubApiError> {
-    let text = "";
-    try {
-      text = await response.text();
-    } catch {
-      text = "";
-    }
-    const fields = readErrorFields(parseJson(text));
-    return new HubApiError(
-      response.status,
-      fields.code ?? defaultErrorCode(response.status),
-      fields.message ?? `The Hub returned status ${response.status}.`,
-    );
   }
 }

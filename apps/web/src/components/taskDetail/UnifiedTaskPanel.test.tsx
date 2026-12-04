@@ -22,10 +22,10 @@ describe("UnifiedTaskPanel", () => {
   it("keeps Deliverables immediately before Execution Plan across task states", () => {
     const task = makeTaskRecord("stable-order");
     const view = renderPanel(task);
-    const deliverables = screen.getByRole("region", { name: "Deliverables" });
+    const deliverables = screen.getByRole("region", { name: "交付物" });
     for (const status of ["held", "queued", "dispatched", "finished", "cancelled"] as const) {
       view.refresh({ ...task, status });
-      expect(deliverables.nextElementSibling).toBe(screen.getByRole("region", { name: "Execution Plan" }));
+      expect(deliverables.nextElementSibling).toBe(screen.getByRole("region", { name: "执行计划" }));
     }
   });
 
@@ -38,14 +38,14 @@ describe("UnifiedTaskPanel", () => {
     const view = renderPanel(task);
     expect(screen.queryByRole("heading", { name: "执行摘要" })).toBeNull();
     expect(screen.queryByText("Private report heading")).toBeNull();
-    const resources = screen.getByText("Deliverables");
-    const plan = screen.getByText("Execution Plan");
+    const resources = screen.getByText("交付物");
+    const plan = screen.getByText("执行计划");
     expect(resources.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "View Result" })).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "View Result" }));
+    expect(screen.getAllByRole("button", { name: "查看结果" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "查看结果" }));
     expect(view.onOpenReport).toHaveBeenCalledWith(task.resultMarkdown, 2100);
     view.refresh({ ...task, resultMarkdown: null });
-    expect(screen.queryByRole("button", { name: "View Result" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "查看结果" })).toBeNull();
     expect(screen.queryByText("Assistant's last message")).toBeNull();
   });
 
@@ -71,12 +71,12 @@ describe("UnifiedTaskPanel", () => {
   it("shows waiting and empty states, and exposes a report with no links on its own", () => {
     const task = makeTaskRecord("waiting", { status: "queued" });
     const view = renderPanel(task);
-    expect(screen.getByText("等待 Worker 认领")).toBeTruthy();
-    expect(screen.getByText("暂无交付物或关联资源。")).toBeTruthy();
+    expect(screen.getAllByText("等待 Worker 认领").length).toBeGreaterThan(0);
+    expect(screen.getByText("暂无交付物。")).toBeTruthy();
     expect(screen.queryByRole("progressbar")).toBeNull();
     view.refresh({ ...task, resultMarkdown: "# Report without links" });
-    expect(screen.getAllByRole("button", { name: "View Result" })).toHaveLength(1);
-    expect(screen.queryByText("暂无交付物或关联资源。")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "查看结果" })).toHaveLength(1);
+    expect(screen.queryByText("暂无交付物。")).toBeNull();
     expect(screen.queryByText("Report without links")).toBeNull();
   });
 
@@ -88,7 +88,7 @@ describe("UnifiedTaskPanel", () => {
     });
     const view = renderPanel(task);
     expect(view.container.textContent).toContain("执行结果未确认");
-    expect(view.container.querySelector(".task-runtime-outcome")?.getAttribute("data-tone")).toBeNull();
+    expect(view.container.querySelector(".exec-summary-status")?.getAttribute("data-tone")).toBe("warn");
     expect(view.container.textContent).toContain("Worker did not report a process outcome.");
   });
 });

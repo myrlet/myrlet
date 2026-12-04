@@ -14,6 +14,7 @@ import { Braces, Check, Ellipsis, Copy, Maximize2, Minimize2, X } from "lucide-r
 import type { TaskRecord, TaskTreeResponse, TaskStatus } from "../../api/types";
 import { TaskStatusBadge } from "../StatusBadge";
 import { shortId } from "../../model/shortId";
+import { taskDisplayTitle } from "../../model/taskDisplay";
 import { buildAncestry } from "./projections";
 
 function middleTruncateId(id: string): string {
@@ -103,7 +104,7 @@ function AncestryBreadcrumb({
           <span className="detail-breadcrumb-item" key={ancestor.id}>
             {isLast ? (
               <span className="detail-breadcrumb-current truncate" title={ancestor.id}>
-                {ancestor.task.title || shortId(ancestor.id)}
+                {taskDisplayTitle({ id: ancestor.id, title: ancestor.task.title })}
               </span>
             ) : (
               <>
@@ -113,7 +114,7 @@ function AncestryBreadcrumb({
                   onClick={() => onSelectTask(ancestor.id)}
                   title={`Open ${ancestor.task.title} (${ancestor.id})`}
                 >
-                  {ancestor.task.title || shortId(ancestor.id)}
+                  {taskDisplayTitle({ id: ancestor.id, title: ancestor.task.title })}
                 </button>
                 <span className="detail-breadcrumb-sep" aria-hidden="true">
                   ›

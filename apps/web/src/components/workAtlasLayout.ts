@@ -26,9 +26,6 @@ export interface AtlasTreeAnchor {
 
 export interface AtlasLayout {
   nodes: AtlasNode[];
-  anchors: AtlasTreeAnchor[];
-  /** Deterministic base positions, used for drag snapping. */
-  positions: Map<string, AtlasPosition>;
   width: number;
   height: number;
 }

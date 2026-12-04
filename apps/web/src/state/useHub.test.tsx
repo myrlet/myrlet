@@ -11,7 +11,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { HubApiError } from "../api/client";
+import { HubApiError } from "../api/http";
 import type { GlobalSnapshot, SecurityTrustSettings, Workspace } from "../api/types";
 import { useHub } from "./useHub";
 

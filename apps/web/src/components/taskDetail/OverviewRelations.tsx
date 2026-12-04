@@ -9,6 +9,7 @@
 
 import type { TaskRecord, TaskStatus, TaskTreeResponse } from "../../api/types";
 import { shortId } from "../../model/shortId";
+import { taskDisplayTitle } from "../../model/taskDisplay";
 import { TaskStatusBadge } from "../StatusBadge";
 
 /* --------------------------------------------------------------------- */
@@ -98,7 +99,7 @@ function RelationGroup({
                 title={row.id}
               >
                 <span className="dep-card-title truncate">
-                  {row.title === "" ? shortId(row.id) : row.title}
+                  {taskDisplayTitle(row)}
                 </span>
                 <span className="dep-card-id mono">{shortId(row.id)}</span>
               </button>
