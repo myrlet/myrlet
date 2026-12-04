@@ -1,13 +1,14 @@
 /**
- * Main-column report reader. The header and return control stay fixed while
- * the report body owns the only vertical scroll container.
+ * Centered modal popup for reading a Task's Markdown Result.
+ * Keeps the Canvas, List, and Task Panel intact underneath; Escape, backdrop
+ * click, or the close button dismisses it cleanly.
  */
 
 import { Suspense, lazy, useEffect, useRef } from "react";
-import { ArrowLeft, Copy } from "lucide-react";
+import { Copy, X } from "lucide-react";
 
 import { formatRelativeTime } from "../format";
-import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
+import type { TaskRecord } from "../api/types";
 import { useEscapeLayer } from "../state/useEscapeLayer";
 
 const ResultMarkdown = lazy(() => import("./ResultMarkdown"));
@@ -24,8 +25,6 @@ interface TaskReportPaneProps {
   readonly report: TaskReportView;
   readonly onClose: () => void;
   readonly onCopyText: (label: string, text: string) => void;
-  readonly tasks?: readonly SnapshotTaskSummary[];
-  readonly onSelectTask?: (taskId: string) => void;
   /** The live selection, so an updated Result is shown without reopening. */
   readonly liveTask?: TaskRecord | null;
 }
@@ -34,11 +33,9 @@ export function TaskReportPane({
   report,
   onClose,
   onCopyText,
-  tasks = [],
-  onSelectTask,
   liveTask = null,
 }: TaskReportPaneProps) {
-  const backRef = useRef<HTMLButtonElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
   const live = liveTask !== null && liveTask.id === report.taskId ? liveTask : null;
   const markdown =
     live !== null && live.resultMarkdown !== null ? live.resultMarkdown : report.markdown;
@@ -49,61 +46,58 @@ export function TaskReportPane({
   const title = live?.task.title || report.title;
 
   useEffect(() => {
-    backRef.current?.focus();
+    closeRef.current?.focus();
   }, []);
   useEscapeLayer(true, onClose);
 
   return (
-    <section className="task-report-pane" aria-label={`Report — ${title}`}>
-      <header className="task-report-header">
-        <button
-          ref={backRef}
-          type="button"
-          className="button button-sm button-ghost task-report-back"
-          onClick={onClose}
-        >
-          <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
-          <span>返回任务</span>
-        </button>
-        <div className="task-report-heading">
-          <span className="workspace-context-kicker">REPORT</span>
-          <h2>{title}</h2>
-          {recordedAtMs === null ? null : (
-            <span className="task-report-recorded">
-              最后同步 {formatRelativeTime(recordedAtMs)}
-            </span>
-          )}
-        </div>
-        <span className="header-spacer" />
-        <button
-          type="button"
-          className="button button-sm button-ghost"
-          onClick={() => onCopyText("Report", markdown)}
-        >
-          <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
-          <span>复制全文</span>
-        </button>
-      </header>
-      <div className="task-report-layout">
-        <nav className="task-report-index" aria-label="Task index">
-          {tasks.map((task) => (
-            <button
-              key={task.id}
-              type="button"
-              data-active={task.id === report.taskId}
-              onClick={() => onSelectTask?.(task.id)}
-            >
-              <span>{task.title || task.id}</span>
-              <span>{task.status}</span>
-            </button>
-          ))}
-        </nav>
+    <div
+      className="task-report-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        className="task-report-pane"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`结果报告 — ${title}`}
+      >
+        <header className="task-report-header">
+          <div className="task-report-heading">
+            <h2 title={title}>{title}</h2>
+            {recordedAtMs === null ? null : (
+              <span className="task-report-recorded">
+                最后同步 {formatRelativeTime(recordedAtMs)}
+              </span>
+            )}
+          </div>
+          <span className="header-spacer" />
+          <button
+            type="button"
+            className="button button-sm button-ghost"
+            onClick={() => onCopyText("报告全文", markdown)}
+          >
+            <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>复制全文</span>
+          </button>
+          <button
+            ref={closeRef}
+            type="button"
+            className="icon-button"
+            aria-label="关闭结果弹窗"
+            title="关闭 (Esc)"
+            onClick={onClose}
+          >
+            <X size={16} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </header>
         <div className="task-report-scroll">
           <Suspense fallback={<pre className="result-reader-fallback">{markdown}</pre>}>
             <ResultMarkdown markdown={markdown} />
           </Suspense>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }

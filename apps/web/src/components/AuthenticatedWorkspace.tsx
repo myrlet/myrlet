@@ -379,8 +379,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         mode={mode}
         boardMode={boardMode}
         reportView={reportView}
-        setReportView={setReportView}
-        setPendingReportTaskId={setPendingReportTaskId}
         tasksTruncated={hub.snapshot?.tasksTruncated ?? false}
         workspaceRef={workspaceRef}
         atlasRef={atlasRef}

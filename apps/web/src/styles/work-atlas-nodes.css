@@ -117,6 +117,144 @@
   margin-block: -2px;
 }
 
+/* A+C visual grammar: clean monochrome cards + 2.5px top status/progress edge
+   + spatial depth layering (elevated active, dashed ghost held, recessed history). */
+.atlas-node-top-edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  pointer-events: none;
+  overflow: hidden;
+  background: transparent;
+}
+
+.atlas-node-top-edge[data-status="dispatched"] {
+  background: color-mix(in srgb, var(--status-dispatched-fg) 18%, transparent);
+}
+
+.atlas-node-top-edge[data-status="dispatched"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: var(--edge-progress, 36%);
+  background: var(--status-dispatched-fg);
+  transition: width 260ms var(--atlas-ease);
+}
+
+.atlas-node-top-edge[data-status="dispatched"][data-indeterminate="true"]:not([data-static="true"])::after {
+  width: 34%;
+  animation: atlas-edge-sweep 2.4s ease-in-out infinite;
+}
+
+.atlas-node-top-edge[data-status="dispatched"][data-static="true"] {
+  background: color-mix(in srgb, var(--status-cancelled-fg) 22%, transparent);
+}
+
+.atlas-node-top-edge[data-status="dispatched"][data-static="true"]::after {
+  background: var(--status-cancelled-fg);
+  animation: none;
+}
+
+.atlas-node-top-edge[data-status="queued"] {
+  background: var(--status-queued-fg);
+  opacity: 0.78;
+}
+
+.atlas-node-top-edge[data-status="cancelled"] {
+  background: var(--status-cancelled-fg);
+  opacity: 0.82;
+}
+
+@keyframes atlas-edge-sweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(310%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atlas-node-top-edge[data-status="dispatched"][data-indeterminate="true"]::after {
+    animation: none;
+    width: 100%;
+    opacity: 0.55;
+  }
+}
+
+/* Bare, frameless semantic glyph in top-left corner (no boxed icon clutter). */
+.atlas-node-meta-row .status-badge {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.atlas-node-meta-row .status-badge .status-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.atlas-node-meta-row .status-badge[data-tone="dispatched"] { color: var(--status-dispatched-fg); }
+.atlas-node-meta-row .status-badge[data-tone="queued"] { color: var(--status-queued-fg); }
+.atlas-node-meta-row .status-badge[data-tone="held"] { color: var(--status-held-fg); }
+.atlas-node-meta-row .status-badge[data-tone="cancelled"] { color: var(--status-cancelled-fg); }
+.atlas-node-meta-row .status-badge[data-tone="finished"] { color: var(--text-muted); }
+
+/* Layer 1: Elevated active cards (dispatched / queued) — crisp monochrome, lifted off canvas. */
+.atlas-node[data-status="dispatched"],
+.atlas-node[data-status="queued"] {
+  background: var(--bg-elevated);
+  border-color: var(--border-default);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08), 0 12px 24px -16px rgba(0, 0, 0, 0.34);
+}
+
+/* Layer 2: Dashed ghost cards (held) — clearly gated on prerequisites. */
+.atlas-node[data-status="held"] {
+  background: color-mix(in srgb, var(--bg-canvas) 76%, var(--bg-surface));
+  border-style: dashed;
+  border-color: var(--border-default);
+  box-shadow: none;
+  opacity: 0.82;
+}
+
+.atlas-node[data-status="held"]:hover,
+.atlas-node[data-status="held"][data-hovered="true"],
+.atlas-node[data-status="held"][data-selected="true"] {
+  opacity: 1;
+}
+
+/* Layer 3: Recessed matte history (finished / cancelled) — calm background layer, lifts on hover. */
+.atlas-node[data-status="finished"],
+.atlas-node[data-status="cancelled"] {
+  background: color-mix(in srgb, var(--bg-canvas) 45%, var(--bg-surface));
+  border-color: var(--border-subtle);
+  box-shadow: none;
+}
+
+.atlas-node[data-status="finished"] .atlas-node-title {
+  color: color-mix(in srgb, var(--text-primary) 82%, var(--text-secondary));
+}
+
+.atlas-node[data-status="finished"]:hover,
+.atlas-node[data-status="finished"][data-hovered="true"],
+.atlas-node[data-status="finished"][data-selected="true"],
+.atlas-node[data-status="cancelled"]:hover,
+.atlas-node[data-status="cancelled"][data-hovered="true"],
+.atlas-node[data-status="cancelled"][data-selected="true"] {
+  background: var(--bg-surface);
+  border-color: var(--border-default);
+}
+
+.atlas-node[data-status="finished"]:hover .atlas-node-title,
+.atlas-node[data-status="finished"][data-hovered="true"] .atlas-node-title,
+.atlas-node[data-status="finished"][data-selected="true"] .atlas-node-title {
+  color: var(--text-primary);
+}
+
 .atlas-node-related-context {
   flex: none;
   padding: 1px 5px;
@@ -140,7 +278,8 @@
 /* Compact relation chips: `⑂ n` for a subtree and `dep n` for sibling
    dependencies; both are facts from the Snapshot, never derived. */
 .atlas-node-descendants,
-.atlas-node-deps {
+.atlas-node-deps,
+.atlas-node-retry {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -148,6 +287,10 @@
   color: var(--text-muted);
   font-size: 10.5px;
   font-weight: 550;
+}
+
+.atlas-node-descendants[data-active="true"] {
+  color: var(--status-dispatched-fg);
 }
 
 .atlas-node-time {
@@ -217,6 +360,18 @@
   text-overflow: ellipsis;
   font-size: 11px;
   color: var(--text-secondary);
+}
+
+.atlas-node-offline-pill {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 9.5px;
+  font-weight: 600;
+  background: var(--status-cancelled-bg);
+  color: var(--status-cancelled-fg);
+  border: 1px solid var(--status-cancelled-border);
 }
 
 /* Dispatched: one pill per reported step. Filled = resolved, `next` = the one
@@ -351,6 +506,24 @@
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-secondary);
+}
+
+.atlas-node-slot {
+  flex: none;
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.atlas-node-footer-right {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.atlas-node-activity-count {
+  font-size: 10px;
+  color: var(--text-muted);
 }
 
 .atlas-node-arrow {

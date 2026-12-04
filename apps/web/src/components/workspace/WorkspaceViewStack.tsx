@@ -24,8 +24,6 @@ export function WorkspaceViewStack({
   mode,
   boardMode,
   reportView,
-  setReportView,
-  setPendingReportTaskId,
   tasksTruncated,
   workspaceRef,
   atlasRef,
@@ -44,8 +42,6 @@ export function WorkspaceViewStack({
   readonly mode: WorkspaceMode;
   readonly boardMode: boolean;
   readonly reportView: TaskReportView | null;
-  readonly setReportView: (view: TaskReportView | null) => void;
-  readonly setPendingReportTaskId: (taskId: string | null) => void;
   readonly tasksTruncated: boolean;
   readonly workspaceRef: RefObject<HTMLDivElement | null>;
   readonly atlasRef: RefObject<TaskGraphControls | null>;
@@ -91,7 +87,7 @@ export function WorkspaceViewStack({
     <div className="workspace-split" data-view={mode}>
       <div className="workspace-task-surface">
         <div className="view-body" data-view={mode} ref={workspaceRef}>
-          {!boardMode && focusWorker !== null && reportView === null ? (
+          {!boardMode && focusWorker !== null ? (
             <div className="list-scope-header">
               <div>
                 <span className="workspace-context-kicker">WORKER TASKS</span>
@@ -119,7 +115,7 @@ export function WorkspaceViewStack({
               </div>
             </div>
           ) : null}
-          <div className="workspace-view-layer" hidden={!boardMode || reportView !== null}>
+          <div className="workspace-view-layer" hidden={!boardMode}>
             <TaskGraphView
               tasks={focusFilteredTasks}
               allTasks={
@@ -152,7 +148,7 @@ export function WorkspaceViewStack({
               taskContextById={taskContextById}
             />
           </div>
-          <div className="workspace-view-layer" hidden={boardMode || reportView !== null}>
+          <div className="workspace-view-layer" hidden={boardMode}>
             <TaskTreeTable
               rows={rows}
               workers={workers}
@@ -184,13 +180,7 @@ export function WorkspaceViewStack({
               report={reportView}
               onClose={closeReport}
               onCopyText={copyText}
-              tasks={focusFilteredTasks}
               liveTask={hub.selectedTask}
-              onSelectTask={(taskId) => {
-                setReportView(null);
-                setPendingReportTaskId(taskId);
-                nav.selectTaskFromList(taskId);
-              }}
             />
           )}
         </div>
