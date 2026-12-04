@@ -1,6 +1,6 @@
 # CI and verification
 
-The [Rust and Web workflow](../../.github/workflows/ci.yml) runs on pull requests and pushes to `main` that change files outside its ignored paths. A change confined to documentation, the static site, skills, assets, root Markdown, or the Pages workflow skips this workflow. The [Pages workflow](../../.github/workflows/pages.yml) builds the public site on pull requests that change its inputs.
+The [Rust and Web workflow](../../.github/workflows/ci.yml) runs on every pull request so the `Rust` check required by `main` can report a result. For pushes to `main`, the workflow skips changes confined to its ignored paths. The [Pages workflow](../../.github/workflows/pages.yml) builds the public site on pull requests that change its inputs.
 
 ## Check the application locally
 
