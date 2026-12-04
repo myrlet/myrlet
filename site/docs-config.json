@@ -9,35 +9,14 @@
       "order": [
         "getting-started.md",
         "deployment.md",
+        "hub-worker-management.md",
         "harness-setup.md",
-        "agent-integration.md"
-      ],
-      "titleOverrides": {
-        "getting-started.md": "Quickstart",
-        "deployment.md": "Deployment",
-        "harness-setup.md": "Harness Setup",
-        "agent-integration.md": "Agent Integration"
-      }
-    },
-    {
-      "title": "Architecture",
-      "dir": "docs/architecture",
-      "include": [
-        "README.md",
-        "authorization.md",
+        "tasks.md",
+        "agent-integration.md",
+        "operations.md",
+        "backup-and-recovery.md",
         "security.md"
-      ],
-      "slugOverrides": {
-        "README.md": "architecture",
-        "authorization.md": "authorization",
-        "security.md": "security"
-      },
-      "titleOverrides": {
-        "README.md": "Architecture Contract",
-        "authorization.md": "Authorization Model",
-        "security.md": "Security Boundaries"
-      }
+      ]
     }
-  ],
-  "externalLinks": []
+  ]
 }

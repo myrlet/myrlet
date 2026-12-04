@@ -12,7 +12,7 @@ Use this skill for visual or interaction work in `apps/web/`: new screens, layou
 Read these repository files before changing the UI:
 
 - `docs/design/ui-system.md` — normative visual and interaction system.
-- `docs/architecture/README.md` — canonical product boundaries and V1 non-goals.
+- `docs/architecture/README.md` — canonical product boundaries and non-goals.
 - `apps/web/src/styles/tokens.css` — implemented semantic tokens and theme values.
 - The relevant feature component and styles under `apps/web/src/` — current ownership and cascade are authoritative for implementation details.
 
@@ -35,11 +35,11 @@ Do not assume that a pattern from another frontend framework or component librar
 
 Use the [UI data semantics](../../docs/design/ui-system.md#reading-workflow-facts) and canonical architecture when presenting the agent workflow.
 
-- Keep Task, Delivery, Execution, and Session distinct.
-- A wakeup leaves a Task queued. Only a committed Delivery establishes an assignment, and the Hub's observation may lag the Worker.
+- Keep Task, Claim, Execution, and Session distinct.
+- A wakeup leaves a Task queued. Only a committed Claim establishes an assignment, and the Hub's observation may lag the Worker.
 - Preserve stale, missing, and uncertain states explicitly. Do not turn missing progress into a percentage or `finished` / `cancelled` into a success/failure verdict.
 - Do not infer process termination from Worker connectivity, or Worker health from Hub connectivity.
-- Do not invent Task, Delivery, Execution, Worker, progress, authorization, or lifecycle facts.
+- Do not invent Task, Claim, Execution, Worker, progress, authorization, or lifecycle facts.
 
 ## Review output
 

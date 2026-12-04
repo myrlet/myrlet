@@ -77,7 +77,8 @@ Task coordination (Owner or Admin):
   tasks take <id> [--idempotency-key <k>]     Take ownership of a Task
 
 Admin (Worker and system administration):
-  workers enroll [--ttl-seconds <n>]       Issue a one-time pairing code
+  workers enroll [--ttl-seconds <n>] [--suggested-worker-id <wkr_…>]
+                                           Issue a one-time pairing code
   workers rotate <id>                      Rotate a Worker credential
   workers revoke <id>                      Revoke a Worker credential
   workers approve <id>                     Admit a pending Worker to scheduling
@@ -99,7 +100,7 @@ Admin (Worker and system administration):
                                            Replace both binding lists (Admin);
                                            scope is hub, workspace:<id>, or worker:<id>
   policy show                              Read the Worker approval policy
-  policy set [--auto-approve <bool>]       Enable/disable automatic Worker approval
+  policy set --auto-approve <bool>         Enable/disable automatic Worker approval
 
 Execution-local (no Hub credential; uses the local Worker control socket):
   context show <task-id>                 Read the bounded claim-captured context index

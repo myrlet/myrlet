@@ -16,7 +16,7 @@ The Hub owns catalog content and bindings at exactly three scopes:
 | `workspace:<workspaceId>` | Claims for Tasks in that existing Workspace. |
 | `worker:<workerId>` | Claims made by that existing Worker. |
 
-Each binding has separate ordered `prompts` and `skills` name lists. A binding write replaces both lists at that scope. Updates replace the current catalog content in place. V1 exposes current content only: there is no revision catalog, history browser, retention policy, or user-facing revision identifier.
+Each binding has separate ordered `prompts` and `skills` name lists. A binding write replaces both lists at that scope. Updates replace the current catalog content in place. This release exposes current content only: there is no revision catalog, history browser, retention policy, or user-facing revision identifier.
 
 ## Resolution and duplicate handling
 
@@ -33,7 +33,7 @@ The **first committed claim** resolves the context and stores the complete snaps
 
 A replayed claim for the same Task, Worker, and Slot returns the stored snapshot byte for byte. The captured snapshot is a private claim artifact: it is absent from Task reads, Task lists, the Global Snapshot, Worker inventory, and SSE payloads.
 
-The serialized snapshot is measured with `serde_json` over the complete object, including metadata, paths, JSON encoding overhead, and file contents. The fixed budget is **1 MiB per snapshot** ([Configuration — Fixed Constants](configuration.md#fixed-constants)). The Hub checks the budget before writing any claim field. An oversized snapshot leaves the Task `queued` and unclaimed and returns `409 ContextSnapshotTooLarge` with the measured size and limit in the message, so an Admin can reduce the bindings.
+The serialized snapshot is measured with `serde_json` over the complete object, including metadata, paths, JSON encoding overhead, and file contents. The fixed budget is **1 MiB per snapshot** ([Fixed constants](storage.md#fixed-constants)). The Hub checks the budget before writing any claim field. An oversized snapshot leaves the Task `queued` and unclaimed and returns `409 ContextSnapshotTooLarge` with the measured size and limit in the message, so an Admin can reduce the bindings.
 
 The Worker stages the snapshot under its private Task directory and makes it available atomically only after a complete, validated write. It submits the Task to the Harness only after that durable registration. An interrupted handoff recovers the same snapshot through claim replay, and the existing at-most-once submission rule still applies. The snapshot contains no credentials.
 

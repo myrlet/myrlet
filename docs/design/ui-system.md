@@ -14,13 +14,13 @@ Myrlet is operational infrastructure, not a chatbot or decorative SaaS dashboard
 
 ### Reading workflow facts
 
-Explain `held` with the blocking dependency IDs and statuses, and `queued` with the Slot and capability requirements. Display a Worker assignment only for a committed Delivery. Use the latest Hub Result in Task Detail, refresh it on invalidation, and remove it after a confirmed clear. A disconnected Hub leaves the last observation stale. The Web workspace remains a reader of Task data; dependency edits and submission belong to the Owner CLI.
+Explain `held` with the blocking dependency IDs and statuses, and `queued` with the Slot and capability requirements. Display a Worker assignment only for a committed Claim. Use the latest Hub Result in Task Detail, refresh it on invalidation, and remove it after a confirmed clear. A disconnected Hub leaves the last observation stale. The Web workspace remains a reader of Task data; dependency edits and submission belong to the Owner CLI.
 
 ## 2. Tokens and Shared Controls
 
 - **Appearance**: exactly two visual themes — **light** and **dark** — selected by **System** (default, follows `prefers-color-scheme`), **Light**, or **Dark**. `useAppearance` writes the resolved value to `<html data-theme>` and persists the selected preference in `myrlet.theme`.
 - **Brand**: `BrandMark` (the ant collaboration silhouette) paints with `currentColor`; `public/favicon.svg` mirrors the same path and swaps ink to `prefers-color-scheme`.
-- **Fact wording**: Single formatting source for Task status (`等依赖`, `待认领`, `已认领`, `已结束`, `已取消`), Delivery milestones, and Progress provenance.
+- **Fact wording**: Single formatting source for Task status (`等依赖`, `待认领`, `已认领`, `已结束`, `已取消`), Claim milestones, and Progress provenance.
 - **Spacing scale**: `4px`, `8px`, `12px`, `16px`, `24px`. Compact desktop controls `28–32px`; dense rows `28–38px`.
 - **Typography**: System sans for UI, monospace only for IDs, shortcuts, and aligned numbers.
 - **Motion**: `120ms` / `180ms` for state changes; respect `prefers-reduced-motion`. No ambient animation.
@@ -29,7 +29,7 @@ Explain `held` with the blocking dependency IDs and statuses, and `queued` with 
 
 ## 3. Shared Visual and Interaction Rules
 
-These rules make Quiet Precision actionable across the Canvas, List, Inspector, and Workers surfaces. They complement the V1 layout below; they do not change product semantics or introduce new UI capabilities.
+These rules make Quiet Precision actionable across the Canvas, List, Inspector, and Workers surfaces. They complement the layout below; they do not change product semantics or introduce new UI capabilities.
 
 ### Information hierarchy and density
 
@@ -92,9 +92,9 @@ Design and review every interactive or data-bearing component across the states 
 
 External products are references for interaction and information-design patterns, not visual templates. Borrow useful approaches to task scanning, developer-oriented data presentation, dense detail panels, and operational status communication. Do not copy another product's brand colors, logo, proprietary typography, signature shapes, or page composition. Myrlet's tokens, architecture, and product semantics remain authoritative.
 
-## 4. V1 Workspace Information Architecture
+## 4. Workspace Information Architecture
 
-V1 is a single, full-bleed **spatial canvas** workspace with floating glass islands, plus a dense `List` as the alternate view, a floating Inspector, and a modal Workers surface. The canvas fills the viewport edge to edge; there are no bar rows.
+The workspace is a single, full-bleed **spatial canvas** workspace with floating glass islands, plus a dense `List` as the alternate view, a floating Inspector, and a modal Workers surface. The canvas fills the viewport edge to edge; there are no bar rows.
 
 - **Floating islands (14px inset, translucent, 16px radius, backdrop blur)**: three at the top. Left: brand, live-connection pill, `Canvas`/`List` switch, and Workspace scope (which opens on `All Tasks`). Center: the `All`/`Active` perspective (`All` is the default), the multi-select status menu, and removable tokens for a Worker focus or a lineage isolation. Right: a mini slot strip (online pulse, short name, per-Slot squares, online/total) that reveals a quick fleet popover on hover and opens the Workers overlay on click, plus the settings menu. Bottom-left is the control cluster (collapsible OVERVIEW minimap, zoom, `Fit`, `Isolate`, dynamic `Restore`, `Arrange`, `Inspector`, and the `Parent`/`Dep` legend when edges exist). Bottom-center is the `Completed` dock; bottom-right is the status pill (`on canvas · archived | ?`).
 - **Three spatial zones**: Zone 1 frames each Task tree in a translucent group frame with a title band, a multi-segment aggregate bar (one segment per Task, tinted by state, pulsing while anything is dispatched) and a collapse toggle that shrinks the frame to a summary card without moving other zones; Zone 2 places standalone `dispatched`/`queued`/`held` Tasks in a readable column; Zone 3 tucks terminal Tasks with no active relation into the Completed dock.
@@ -110,7 +110,7 @@ V1 is a single, full-bleed **spatial canvas** workspace with floating glass isla
 - **Workers** opens a fleet overlay with Worker inventory, approval state, and occupied or available Slots. Operators can issue an enrollment code, review a pending Worker, and inspect its Tasks. The [authorization contract](../architecture/authorization.md) defines who can perform each action.
 - **Keyboard**: use the shortcut sheet (`?`) for the bindings available in the current view. Escape dismisses the active overlay.
 
-**Excluded from V1 UI**: Task creation/import/cancel/finish/subtask/retry entry points, graph canvas mutation/workflow editors, Saved Views managers, a raw SSE event browser (the former Events tab), static login topology diagrams, and production-bundled demo fixtures or component galleries (keep fixtures/galleries test-only).
+**Excluded from the UI**: Task creation/import/cancel/finish/subtask/retry entry points, graph canvas mutation/workflow editors, Saved Views managers, a raw SSE event browser (the former Events tab), static login topology diagrams, and production-bundled demo fixtures or component galleries (keep fixtures/galleries test-only).
 
 ## 5. Frontend ownership
 

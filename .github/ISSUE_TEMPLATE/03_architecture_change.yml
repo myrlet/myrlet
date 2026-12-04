@@ -6,11 +6,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        `docs/architecture/` is the single normative contract for Myrlet V1. Filing this Issue is a proposal, not approval. Prefer narrowing boundaries or deleting mechanisms over adding new ones.
+        `docs/architecture/` is the single normative contract for Myrlet. Filing this Issue is a proposal, not approval. Prefer narrowing boundaries or deleting mechanisms over adding new ones.
   - type: textarea
     id: problem
     attributes:
-      label: Concrete problem & why current V1 contract is insufficient
+      label: Concrete problem & why the current contract is insufficient
       description: What real supported use case fails under the current docs/architecture/ contract?
     validations:
       required: true
@@ -32,6 +32,6 @@ body:
     id: invariants
     attributes:
       label: Security & invariant impact
-      description: Confirm V1 core invariants (auth, TLS/file safety, fencing, idempotency, non-invasive Harness, honest uncertainty) remain intact.
+      description: Confirm core invariants (auth, TLS/file safety, fencing, idempotency, non-invasive Harness, honest uncertainty) remain intact.
     validations:
       required: true

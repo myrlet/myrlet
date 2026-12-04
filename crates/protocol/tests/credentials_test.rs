@@ -1,4 +1,4 @@
-//! Fail-closed loading of the shared Worker credential document (`security.md`).
+//! Fail-closed loading of the shared Worker credential document (`authorization.md`).
 
 #![cfg(unix)]
 

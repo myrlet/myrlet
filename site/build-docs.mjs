@@ -2,7 +2,8 @@
 /**
  * Zero-dependency directory-driven static docs builder for Myrlet.
  * Discovers Markdown files from directories configured in site/docs-config.json
- * and compiles them into site/docs/*.html plus site/llms.txt.
+ * (only docs/guides/ is publishable), validates guide links and anchors, and
+ * compiles them into site/docs/*.html plus site/llms.txt.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -113,6 +114,17 @@ const themeControllerScript = `  <script>
       apply();
     })();
   </script>`;
+// The website has exactly one publishable source. Reject any configuration that
+// tries to publish internal documentation.
+const PUBLISH_ROOT = 'docs/guides';
+for (const section of config.sections) {
+  const dir = path.posix.normalize(section.dir.replace(/\\/g, '/'));
+  if (dir !== PUBLISH_ROOT && !dir.startsWith(`${PUBLISH_ROOT}/`)) {
+    throw new Error(
+      `Publication allowlist violation: section "${section.title}" points at "${section.dir}", but only ${PUBLISH_ROOT}/ may be published.`
+    );
+  }
+}
 
 function escapeHtml(str) {
   return str
@@ -152,6 +164,50 @@ function plainTextMarkdown(rawMd) {
     .replace(/[*_~>|]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// GitHub's heading slugger, used for links that resolve to a repository
+// document instead of a generated guide page (GitHub preserves underscores).
+function githubSlugify(text) {
+  return text
+    .toLowerCase()
+    .replace(/<[^>]+>/g, '')
+    .replace(/[`*]/g, '')
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .trim()
+    .replace(/\s+/g, '-');
+}
+
+// Heading ids exactly as renderBlocks assigns them, for anchor validation.
+function headingIds(rawMd, slugFn = slugify) {
+  const lines = stripFrontmatter(rawMd).replace(/\r\n/g, '\n').split('\n');
+  const used = new Map();
+  const ids = new Set();
+  let inFence = false;
+  for (const line of lines) {
+    if (/^```/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const match = line.match(/^(#{1,4})\s+(.+)$/);
+    if (!match) continue;
+    const base = slugFn(match[2].trim());
+    const count = used.get(base) || 0;
+    used.set(base, count + 1);
+    ids.add(count === 0 ? base : `${base}-${count}`);
+  }
+  return ids;
+}
+
+function markdownLinks(rawMd) {
+  const withoutFences = stripFrontmatter(rawMd).replace(/^```[\s\S]*?^```/gm, '');
+  const withoutInlineCode = withoutFences.replace(/`[^`\n]*`/g, '');
+  const links = [];
+  for (const match of withoutInlineCode.matchAll(/\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+    links.push(match[1]);
+  }
+  return links;
 }
 
 function extractTitleAndSummary(rawMd, fallbackName) {
@@ -259,6 +315,59 @@ function publicDocHref(slug) {
   return slug === 'index' ? './docs/' : `./docs/${slug}`;
 }
 
+// Validate every guide link before writing output. A guide may link to another
+// guide, to a repository file, or to a repository document anchor. Missing
+// targets and anchors fail the build instead of producing a silent dead link.
+const anchorCache = new Map();
+async function anchorsFor(relPath, slugFn = slugify) {
+  const key = `${slugFn === githubSlugify ? 'github' : 'site'}:${relPath}`;
+  if (!anchorCache.has(key)) {
+    const raw = await fs.readFile(path.join(repoRoot, relPath), 'utf8');
+    anchorCache.set(key, headingIds(raw, slugFn));
+  }
+  return anchorCache.get(key);
+}
+
+async function validateGuideLinks() {
+  const errors = [];
+  for (const item of allItems) {
+    const ownAnchors = await anchorsFor(item.source);
+    for (const href of markdownLinks(item.rawMd)) {
+      if (/^(https?:|mailto:)/.test(href)) continue;
+      const [rawPath, hash] = href.split('#');
+      const anchor = hash ? decodeURIComponent(hash) : '';
+      if (!rawPath) {
+        if (anchor && !ownAnchors.has(anchor)) {
+          errors.push(`${item.source}: missing anchor #${anchor}`);
+        }
+        continue;
+      }
+      const resolved = path.posix.normalize(
+        path.posix.join(path.posix.dirname(item.source), rawPath)
+      );
+      let stat;
+      try {
+        stat = await fs.stat(path.join(repoRoot, resolved));
+      } catch {
+        errors.push(`${item.source}: missing link target ${rawPath}`);
+        continue;
+      }
+      if (anchor && stat.isFile() && resolved.endsWith('.md')) {
+        const targetAnchors = sourceToOut.has(resolved)
+          ? await anchorsFor(resolved)
+          : await anchorsFor(resolved, githubSlugify);
+        if (!targetAnchors.has(anchor)) {
+          errors.push(`${item.source}: missing anchor #${anchor} in ${resolved}`);
+        }
+      }
+    }
+  }
+  if (errors.length > 0) {
+    throw new Error(`Guide link validation failed:\n${errors.join('\n')}`);
+  }
+}
+await validateGuideLinks();
+
 function resolveLink(href, sourcePath) {
   if (!href || href.startsWith('http://') || href.startsWith('https://') || href.startsWith('#') || href.startsWith('mailto:')) {
     return { href, external: href.startsWith('http') };
@@ -287,10 +396,11 @@ function renderInline(text, sourcePath) {
 
   work = escapeHtml(work);
 
-  work = work.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => {
+  work = work.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;(.*?)&quot;)?\)/g, (_, label, url, title) => {
     const { href, external } = resolveLink(url.trim(), sourcePath);
+    const titleAttr = title ? ` title="${title}"` : '';
     const attrs = external ? ' target="_blank" rel="noopener noreferrer"' : '';
-    return `<a href="${escapeHtml(href)}"${attrs}>${label}</a>`;
+    return `<a href="${escapeHtml(href)}"${titleAttr}${attrs}>${label}</a>`;
   });
 
   work = work.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
@@ -460,7 +570,7 @@ function renderBlocks(lines, sourcePath, toc, usedIds) {
 }
 
 function buildSidebar(currentSlug) {
-  const sectionBlocks = resolvedSections
+  return resolvedSections
     .map((sec) => {
       const links = sec.items
         .map((item) => {
@@ -472,19 +582,6 @@ function buildSidebar(currentSlug) {
       return `<div class="side-group"><div class="side-title">${escapeHtml(sec.title)}</div>${links}</div>`;
     })
     .join('\n');
-
-  const extLinks = (config.externalLinks || [])
-    .map(
-      (link) =>
-        `<a class="side-link side-external" href="${escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.title)} ↗</a>`
-    )
-    .join('\n');
-
-  const externalGroup = extLinks
-    ? `\n<div class="side-group"><div class="side-title">Reference on GitHub</div>${extLinks}</div>`
-    : '';
-
-  return `${sectionBlocks}${externalGroup}`;
 }
 
 function buildPageHtml(item, idx, bodyHtml, toc) {
@@ -663,12 +760,6 @@ await fs.writeFile(
   'utf8'
 );
 
-if ((config.externalLinks || []).length > 0) {
-  llmsLines.push('', '## Reference on GitHub', '');
-  for (const ext of config.externalLinks) {
-    llmsLines.push(`- [${ext.title}](${ext.href})`);
-  }
-}
 llmsLines.push('');
 
 await fs.writeFile(path.join(__dirname, 'llms.txt'), llmsLines.join('\n'), 'utf8');

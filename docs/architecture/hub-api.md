@@ -88,7 +88,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 - `queuedForMs`: elapsed time since the Task was created (`now - createdAtMs`); `null` unless it is `queued`. The Hub stores no separate queue-entry timestamp, so any time the Task spent `held` before it became `queued` is included.
 - A pending approval gate can leave `onlineEligibleWorkerCount` at `0` while Workers are online; the field therefore reflects approval and capability fit, not raw connectivity.
 
-## V1 Endpoint Surface
+## Endpoint Surface
 
 ### Public & Health
 
@@ -143,7 +143,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | `POST /v1/tasks/{id}/owner` | Take ownership of a Task (`Idempotency-Key` required); emits `task.owner_changed`. See [Authorization — Task ownership](authorization.md#task-ownership). |
 | `POST /v1/task-bundles/import` | Atomically submit up to 100 Tasks with local `clientRef` resolution (`Idempotency-Key`). See [Task model — Task Bundle Import](task-model.md#task-bundle-import). |
 
-This tier exposes the Task coordination operations already defined by the V1 Task Model. It does not introduce a separate dispatch or assignment API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference.
+This tier exposes the Task coordination operations already defined by the [Task model](task-model.md). It does not introduce a separate dispatch or assignment API; Workers still claim queued Tasks, and `preferredWorkerId` remains a soft preference.
 
 ### Admin Control Plane (`Authorization: Bearer <admin-token>`)
 
@@ -228,7 +228,7 @@ Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All r
 { "observedAtMs": 1764070000456, "text": "# Findings\n\n- one" }
 ```
 
-- `text` is `Some(bounded Markdown)` (max 64 KiB per [Configuration](configuration.md#fixed-constants), non-blank) to set the value, or `null` to state that a completed local recovery found **no Result** and clear any stored copy.
+- `text` is `Some(bounded Markdown)` (max 64 KiB per [Storage and configuration](storage.md#fixed-constants), non-blank) to set the value, or `null` to state that a completed local recovery found **no Result** and clear any stored copy.
 - Result writes carry `observedAtMs` like Progress; the Hub rejects a value older than the stored one, so a delayed write can never undo a newer value. The Worker keeps the stamp monotonic and persisted.
 - The Hub keeps the latest value plus the SHA-256 of its exact text. An identical digest is a no-op (`duplicate: true`). Different content **replaces** the value — there is no write-once rule and no history.
 - Accepted for a claimed, `finished`, or `cancelled` Task. A `null` clear is only legitimate after the Worker has completed local recovery and confirmed absence or emptiness; an unreadable, unsafe, or partially written file must never be treated as absence. File classification is owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files).
@@ -273,7 +273,7 @@ The Activity model, field sources, token normalization, and the not-collected li
 
 `GET /v1/snapshot` builds a consistent read from Hub SQLite and in-memory Worker connection state without calling Workers synchronously. It returns:
 
-- `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAt`, `eventCursor`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Configuration](configuration.md#fixed-constants));
+- `schemaVersion` (`"myrlet.snapshot/v1"`), `generatedAt`, `eventCursor`, and `tasksTruncated` (boolean + total count when Task summaries exceed the Snapshot page bound of 500 per [Storage and configuration](storage.md#fixed-constants));
 - connected/disconnected Workers with approval status, permission tier, Hub-stored `name` and `roles`, scheduling inventory (`slots`, `capabilities`, `executorKinds`, and the derived `unknownCapabilities` list), and observation timestamps. The Snapshot is a bounded, potentially stale **observation** read model, not a concurrency authority;
 - Task summaries (status, hierarchy, `workspaceId`, `dependencies`, `blockedBy`, claim summary, `progressSummary`, and `activityCount`). Summaries never carry Activity item bodies, the Summary (`harnessSummary`) text, or any claim-captured context.
 
@@ -307,10 +307,10 @@ Hub writes one row per committed event to a single append-only `hub_events(seq I
 - Kinds include Task lifecycle transitions, `task.result`, `task.activity`, `task.owner_changed`, `capability.changed { name, removed }`, `workspace.changed { id, removed }`, and Worker trust changes including `worker.inventory_reported` and `worker.updated` (Admin change to `permissionTier`, display `name`, or `roles`).
 - `task.owner_changed` payload: `{ taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }`. It is written on every takeover. The fixed retention window and the single stored owner make this a bounded record, not a permanent audit trail.
 - SSE frames are **invalidation hints**, not authoritative state. Clients refresh Snapshot or Task detail when needed.
-- Clients reconnect with `Last-Event-ID` (or `?cursor=<seq>`). Hub backfills from `hub_events` up to the fixed retention window of 10,000 events (see [Configuration](configuration.md#fixed-constants)); if the cursor falls behind retention, Hub fails closed with `410 CursorExpired` so the client reloads `GET /v1/snapshot`. A cursor ahead of the latest committed sequence returns `400 BadRequest`.
+- Clients reconnect with `Last-Event-ID` (or `?cursor=<seq>`). Hub backfills from `hub_events` up to the fixed retention window of 10,000 events (see [Storage and configuration](storage.md#fixed-constants)); if the cursor falls behind retention, Hub fails closed with `410 CursorExpired` so the client reloads `GET /v1/snapshot`. A cursor ahead of the latest committed sequence returns `400 BadRequest`.
 
 ## Ingress Bounds and Shutdown
 
 - Authenticated routes verify the bearer token **before** reading/parsing request bodies (`401` on invalid token).
-- Command requests enforce fixed bounds: 2 MiB max body, 1 MiB for Bundle import, 30 s timeout, 128 concurrent requests (over-limit returns `413` / `408` / `503`). `/health`, `/v1/health`, SSE, and WSS are excluded from request timeout and concurrency permits. These are not configurable (see [Configuration](configuration.md#fixed-constants)).
-- On `SIGTERM` / `SIGINT`, Hub stops admitting new mutations, drains in-flight requests up to `shutdownTimeoutMs` in `hub.yaml` (default 30 s per [Configuration — Overridable Defaults](configuration.md#overridable-defaults)), and closes sockets cleanly without fabricating terminal Task outcomes.
+- Command requests enforce fixed bounds: 2 MiB max body, 1 MiB for Bundle import, 30 s timeout, 128 concurrent requests (over-limit returns `413` / `408` / `503`). `/health`, `/v1/health`, SSE, and WSS are excluded from request timeout and concurrency permits. These are not configurable (see [Storage and configuration](storage.md#fixed-constants)).
+- On `SIGTERM` / `SIGINT`, Hub stops admitting new mutations, drains in-flight requests up to `shutdownTimeoutMs` in `hub.yaml` (default 30 s per [Overridable defaults](storage.md#overridable-defaults)), and closes sockets cleanly without fabricating terminal Task outcomes.

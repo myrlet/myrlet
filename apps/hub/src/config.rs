@@ -2,7 +2,7 @@
 //!
 //! Only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs` are configurable, and they come
 //! from `hub/hub.yaml` alone; every other bound is a fixed constant from
-//! `configuration.md#fixed-constants`. Environment variables never override the file.
+//! `storage.md#fixed-constants`. Environment variables never override the file.
 
 use std::net::SocketAddr;
 use std::path::Path;

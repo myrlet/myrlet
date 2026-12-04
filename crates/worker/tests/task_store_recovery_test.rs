@@ -1,7 +1,7 @@
 //! Recovery path safety: `TaskStore::open` and `prune` only ever adopt, write, or remove the
 //! verified canonical `worker/tasks/<taskId>/` directory. A symlinked, mismatched, or
 //! travsersal entry fails closed instead of being silently skipped or repaired
-//! (`security.md#transport-and-filesystem-safety`, `storage.md#worker-per-task-directory-and-taskjson`).
+//! (`authorization.md#transport-and-filesystem-safety`, `storage.md#worker-per-task-directory-and-taskjson`).
 
 #![cfg(unix)]
 

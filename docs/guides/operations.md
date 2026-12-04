@@ -1,0 +1,72 @@
+# Operations
+
+This guide covers day-to-day operation of a deployed Myrlet Hub and its Workers: health checks, fleet observation, log locations, drain and shutdown, and first-line troubleshooting. The underlying state model is owned by the [architecture contract](../architecture/README.md); exact commands by the [CLI reference](../reference/cli.md).
+
+## Health and readiness
+
+`GET /health` and `GET /v1/health` are unauthenticated liveness probes. They answer once the Hub is serving.
+
+Scheduling readiness is a separate fact. A Worker is ready to receive work only when it is online and approved:
+
+```bash
+myrlet --json workers list
+myrlet --json workers show '<worker-id>'
+```
+
+A pending Worker can be healthy and connected while claiming nothing. A disconnected Worker is not evidence that its running Harness stopped.
+
+## Observe the fleet
+
+```bash
+# Read-only operational overview
+myrlet --json stats
+
+# Global observation
+myrlet --json tasks list --status queued
+myrlet --json tasks show '<task-id>'
+myrlet --json tasks eligibility '<task-id>'
+
+# Follow invalidations
+myrlet --json events watch
+```
+
+`stats` reports online/offline/pending Worker counts, Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict.
+
+SSE lines are invalidation hints, not authoritative state. Re-read the Snapshot or Task detail before acting. A `410 CursorExpired` means the requested event cursor fell outside retention; the CLI re-reads the Snapshot and continues from its `eventCursor`.
+
+## Where the data lives
+
+| To inspect | Look on |
+| --- | --- |
+| Tasks, Activity, Progress, latest Result | Hub `hub/hub.sqlite` under `MYRLET_HOME` |
+| Raw Harness stdout/stderr | Claiming Worker, `worker/tasks/<taskId>/events.jsonl` and `stderr.log` |
+| Worker identity and credential | Claiming Worker, `worker/credentials.json` (`0600`) |
+| Configuration | `hub/hub.yaml`, `worker/worker.yaml` |
+
+Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`, Docker). The layout and file permissions are owned by [Storage, configuration, and runtime state](../architecture/storage.md#data-root-myrlet_home).
+
+## Drain and shutdown
+
+**Drain** retires a Worker from rotation without stopping it. Send `SIGUSR1` to the Worker process. In drain the Worker ignores wakeups and admits no new claims, but keeps its WSS session, heartbeats, cancellation handling, and in-flight Tasks until they finish. Drain is in-memory only; a restart clears it. The rule is owned by [Drain mode](../architecture/worker-protocol.md#drain-mode).
+
+**Shutdown** stops the process. On `SIGTERM` or `SIGINT`, the Hub stops admitting mutations and drains in-flight requests up to `shutdownTimeoutMs`; the Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs`, reaps owned process groups, and exits without fabricating `finished` reports. A drain is the gentler step when you only want to stop taking new work.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| A freshly paired Worker never claims | Approval is pending. `workers list`, then `workers approve <id>`; confirm the gate policy with `policy show`. |
+| A Worker is offline | Check the Worker process and its Supervisor logs. The Hub marks a Worker offline after the fixed lease TTL of missing frames; missing heartbeats do not prove execution stopped. |
+| A Task stays `held` | `tasks show <id>` lists `blockedBy`. Finish the prerequisite or edit the dependencies. Cancelling a prerequisite does not release dependents. |
+| A Task stays `queued` | `tasks eligibility <id>` reports missing capabilities, online eligible Worker count, and soft-preference matches. Slot count and capabilities are hard constraints; preferences are not. |
+| No Progress or Result | Both files are optional, and Progress is not a liveness signal. Check the Worker-local `stderr.log`, the run record, and `tasks activity <id>`. |
+| `409 StaleWrite` on Worker reports | The Worker is using a superseded connection token. It reconnects and retries with the current token; see [Current connection](../architecture/worker-protocol.md#current-connection). |
+| `409 StaleObservation` | A Progress or Result write carried an older `observedAtMs` than the stored value. The newer value stays; the Worker advances its stamp. |
+| `410 CursorExpired` | The SSE cursor is older than the retained event window. Restart from the current Snapshot `eventCursor`. |
+| Hub fails to start | Another process holds `hub/hub.lock`. The error names its PID. Do not delete a live lock; stop the other process. |
+| Worker fails to start | Another process holds `worker/worker.lock`, or `MYRLET_HOME`/`worker.yaml` failed a path, symlink, or permission check. Myrlet fails closed rather than changing operator files. |
+| `403 NotTaskOwner` | The Worker is not the effective owner of the Task or an ancestor. Take ownership or act as Admin; see [Task ownership](../architecture/authorization.md#task-ownership). |
+
+## Keep Hub and Workers aligned
+
+Pre-release releases carry no mixed-version wire compatibility. Upgrade Hub and Workers together: stop Workers, stop the Hub, back up state, deploy the new binaries, start the Hub then the Workers, and verify the handshake plus one submitted Task reaching `finished`. See [Backup and recovery](backup-and-recovery.md).

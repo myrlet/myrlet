@@ -19,9 +19,9 @@ type(scope): description
 
 Before adding any new table, state, HTTP route, WSS frame, trait, config option, cache, lock, or retry/recovery path, answer all five questions:
 
-1. Is it listed under **Explicit V1 Non-Goals** in `docs/architecture/README.md`? *(If yes, stop immediately.)*
+1. Is it listed under **Explicit Non-Goals** in `docs/architecture/README.md`? *(If yes, stop immediately.)*
 2. Can an existing table, state, or field represent it without adding a new mechanism?
-3. Does a concrete, supported V1 runtime path require it—not a hypothetical topology or test-only scenario?
+3. Does a concrete, supported runtime path require it—not a hypothetical topology or test-only scenario?
 4. Does a new abstraction or config knob have **at least two** real callers today? *(If not, inline it.)*
 5. Can narrowing a responsibility boundary eliminate the need for coordination machinery altogether?
 
@@ -65,17 +65,15 @@ Review for **correctness, boundary discipline, clean decoupling, and net simplic
 
 ## Local Verification
 
-Run and report only checks that actually executed on the PR head SHA (never claim a skipped check passed):
-
-```bash
-cargo fmt --all -- --check
-cargo check --workspace --all-targets
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --all-targets
-```
+Run and report only checks that actually executed on the PR head SHA (never claim a skipped check passed). The authoritative check sequence, including the Web build and documentation checks, lives in [Development verification](docs/contributing/verification.md#local-checks). Run the Rust checks there before claiming completion.
 
 ## Documentation Rules
 
-- **One home per durable fact**: Define invariants, APIs, and lifecycle rules once in `docs/architecture/` and link to them—never copy-paste across docs.
-- Each concept has one owning section listed in `docs/architecture/README.md` (Concept ownership index); change the rule only there and link to it elsewhere.
+- **One home per durable fact**: The ownership map and governance rules live in [docs/README.md](docs/README.md). Define invariants, APIs, and lifecycle rules once in `docs/architecture/` and link to them—never copy-paste across docs.
+- Each concept has one owning section listed in [docs/architecture/README.md](docs/architecture/README.md#concept-ownership-index); change the rule only there and link to it elsewhere.
+- **Guides vs internal constraints**: `docs/guides/` is the only public documentation source published to the website. It contains task-oriented user procedures. Architecture, design, reference, and contributing documents are internal constraints and are never published.
+- **Do not duplicate**: Guides must not restate normative schemas, permission matrices, DTOs, or complete configuration tables; internal documents must not repeat user installation procedures. Link to the owning document instead.
+- **Update affected docs**: Every PR that changes product behavior or an architectural constraint evaluates the affected Guides and internal documents. A PR that changes neither does not need a documentation edit.
+- **Accepted decisions only**: Record accepted behavior and constraints, not historical discussion or unresolved alternatives. Delete documents that no longer have an owner or duplicate another document.
 - Keep dynamic project status (Issue/PR state, CI results, milestones) in GitHub, not in Markdown docs.
+- Run the documentation checks in [Development verification](docs/contributing/verification.md#documentation-checks) when a change touches documentation, the site builder, or links.

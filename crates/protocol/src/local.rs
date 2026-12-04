@@ -587,8 +587,10 @@ mod tests {
             BufReader::new(stream.try_clone().expect("clone"))
                 .read_line(&mut request)
                 .expect("read request");
-            stream.write_all(&[b'x'; 256]).expect("write reply");
-            stream.write_all(b"\n").expect("write newline");
+            // The client rejects the oversized line and may close before this
+            // fixture finishes writing; the resulting BrokenPipe is expected.
+            let _ = stream.write_all(&[b'x'; 256]);
+            let _ = stream.write_all(b"\n");
         });
         let error = send_with(
             &socket,
