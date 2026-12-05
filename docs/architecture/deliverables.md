@@ -1,19 +1,19 @@
 # Deliverables
 
-A **Deliverable** is the single, Task-owned container for the outputs produced by that Task. Every Task has exactly one logical Deliverable. It is a 1:1 projection of the Task, not a separately identified or independently scheduled resource.
+Every Task has exactly **one logical Deliverable**. A Deliverable is a Task-owned container for the outputs produced by that Task. It is not a Task, execution, status, or separately scheduled resource, and it has no independent ID: the Task ID is its identity.
 
-The Deliverable brings together four independent parts:
+The Deliverable contains four independent parts:
 
 - **Summary** — the last Assistant text passively captured from the Harness's native output.
-- **Result** — the Markdown report written by the Harness to the Task's result file.
-- **Artifacts** — files explicitly registered as outputs and stored by the Hub.
-- **Links** — references to external resources.
+- **Result** — the latest Markdown report written by the Harness to its Task-local result file.
+- **Artifacts** — zero or more files explicitly registered as Task outputs and stored by the Hub.
+- **Links** — zero or more references to external resources.
 
 A file produced for delivery belongs in Artifacts. A resource that already lives elsewhere belongs in Links. Myrlet does not mirror or proxy external resources.
 
-## Ownership and shape
+## Task detail shape
 
-The Task detail response always contains one Deliverable object, including when it has no content:
+The full Task detail response always contains one Deliverable object, even when it has no content:
 
 ~~~json
 {
@@ -57,42 +57,36 @@ A populated example:
 }
 ~~~
 
-- There is no separate Deliverable ID. The Task ID is its identity.
-- Summary and Result are nullable single values. Artifacts and Links are bounded collections.
-- Artifact and Link IDs are opaque, unique within their Task, and independent of filenames or URLs.
-- Task detail exposes the full Deliverable only to principals with full Task read visibility. It includes only confirmed Artifacts; Artifact and Link arrays are ordered by ID. Task lists, Snapshot entries, and one-hop related-Task summaries do not expose Deliverable contents or metadata.
-- The Deliverable is not a Task status, success verdict, verification result, approval, or workflow stage.
+- Summary and Result are nullable single values. Artifacts and Links are collections.
+- Artifact and Link IDs are opaque and unique within their Task. They are independent of filenames and URLs.
+- The Task detail projection, visibility, and list/Snapshot behavior are owned by [Hub API](hub-api.md) and [Authorization](authorization.md).
 
 ## Part semantics
 
 ### Summary
 
-Summary is the last Assistant text emitted by the Harness, captured passively from the structured output already collected for Activity.
+Summary is the last Assistant text emitted by the Harness. It is captured passively from the structured output already collected for Activity.
 
 - It is the Harness's text, not a new LLM-generated summary.
 - Myrlet does not inject a prompt, hook, plugin, MCP server, or extra model call to produce it.
 - It is plain text and remains untrusted output.
-- The Activity timeline remains independent. Intermediate Assistant messages remain Activity items; the latest Assistant text is also projected into Deliverable Summary.
-- An omitted Summary in an Activity report leaves the stored Summary unchanged. A supplied Summary replaces it.
+- Summary and the Activity timeline are separate projections. Intermediate Assistant messages remain Activity items; the latest Assistant text is also stored as the Deliverable Summary.
 
-The Harness-specific source mapping is owned by [Harness integration — Activity capture](harness-integration.md#activity-capture).
+The Harness-specific source mapping and Activity reporting are owned by [Harness integration — Activity capture](harness-integration.md#activity-capture).
 
 ### Result
 
-Result is the latest UTF-8 Markdown content written by the Harness to its Task-local result file, `result.md`.
+Result is the latest Markdown content written by the Harness to its Task-local result file, `result.md`.
 
 - The Worker remains the only component that reads and synchronizes the file; it never creates, writes, or edits it.
-- The existing 64 KiB limit, file-safety checks, content hash, and monotonic observation stamp continue to apply.
-- A confirmed absent or empty file clears only the Result part. An unreadable, unsafe, oversized, non-UTF-8, or partially written file never clears the stored Result.
-- A new Result replaces the previous Result. There is no revision history, version counter, multi-writer conflict resolution, or content CAS.
-- Result synchronization is independent of Progress, Activity, Artifact uploads, and Finish. It never changes Task status.
-- The client displays Result when present; otherwise it may display Summary. Summary never replaces or clears Result.
+- Result is separate from Summary. A client may display Result when present and fall back to Summary otherwise.
+- Result updates never replace or clear Summary, and Summary updates never replace or clear Result.
 
-The file and reconciliation rules are owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files).
+The file-safety, absence/empty handling, hash, observation stamp, and reconciliation rules are owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files).
 
 ### Artifacts
 
-Artifacts are files explicitly registered by the Harness through the Myrlet CLI. The Hub stores the file bytes; it does not depend on S3, MinIO, or another external object store.
+Artifacts are files explicitly registered by the Harness through the Myrlet CLI. The Hub stores the file bytes; no S3, MinIO, or other external object-storage service is required.
 
 Each Artifact exposes:
 
@@ -100,31 +94,17 @@ Each Artifact exposes:
 | --- | --- |
 | id | Opaque Artifact ID generated by the Worker |
 | name | Original filename for display; never used as a storage path |
-| mediaType | Optional, untrusted media-type hint supplied by the Worker; it does not change the download response content type |
+| mediaType | Optional media-type hint supplied by the Worker |
 | sizeBytes | Exact file length |
 | sha256 | SHA-256 of the exact file bytes |
 
 Rules:
 
-- Registration is explicit. The Worker never scans the workspace, repository, or Task directory for files. The stored name is a basename only; path separators are rejected.
-- The CLI resolves the supplied path relative to the Harness's current working directory and passes the absolute path to the Worker. The Worker requires a regular readable file, rejects a symlinked source, and copies the file into private Worker-owned staging before acknowledging local registration.
-- The Worker retains the staged copy until the Hub confirms the upload. A Worker restart resumes from the staged copy; it does not depend on the original source path still existing.
-- The Hub stores the upload in a receiving file that is not visible as a completed Artifact. It verifies exact length and SHA-256 before atomically publishing the final file and exposing its metadata.
-- An Artifact is immutable after confirmation. Replacing a file means removing the old Artifact and registering a new one with a new ID.
-- The Hub does not inspect, execute, transform, preview, or render Artifact bytes. Downloads are attachments, not inline content.
-- Confirmed Artifacts persist with the Task and are independent of raw Task archive expiry and Worker Task-directory cleanup.
-
-The Hub file layout is:
-
-~~~text
-hub/
-└── artifacts/
-    └── {taskId}/
-        ├── {artifactId}
-        └── {artifactId}
-~~~
-
-The physical filename is the opaque Artifact ID. The original filename exists only as metadata. Receiving bytes use a temporary file in the same Task directory and are atomically renamed to the final Artifact ID only after verification. Hub Artifact directories are private (0700) and confirmed files are private (0600); Worker staging directories and files use the same private modes.
+- Registration is explicit. The Worker never scans the workspace, repository, or Task directory for files.
+- An Artifact is immutable after Hub confirmation. Replacing a file means removing the old Artifact and registering a new one with a new ID.
+- Artifact bytes are not part of the Task JSON projection; Task detail contains metadata and the client downloads the file separately.
+- The Worker stages a private local copy and retains it until the Hub confirms the upload. The Worker/CLI boundary and restart behavior are owned by [Worker protocol](worker-protocol.md); the HTTP upload contract is owned by [Hub API](hub-api.md).
+- The Hub filesystem path, metadata tables, file permissions, limits, and retention are owned by [Storage](storage.md).
 
 ### Links
 
@@ -138,7 +118,7 @@ Each Link exposes:
 | title | Optional display title |
 | url | Absolute HTTP or HTTPS URL |
 
-Myrlet stores the URL and optional title only. The URL must be an absolute HTTP(S) URL within the fixed 2048-byte limit; the optional title is limited to 256 characters. It does not fetch, proxy, mirror, cache, or retain the linked resource. Links are untrusted input and clients must render them as escaped text and safe HTTP(S) links.
+Myrlet stores the URL and optional title only. It does not fetch, proxy, mirror, cache, or retain the linked resource. Links are untrusted input and clients must render them as escaped text and safe HTTP(S) links.
 
 ## Independent updates
 
@@ -151,114 +131,26 @@ The four parts are updated independently. There is no whole-Deliverable replacem
 | Artifacts | Explicit local file registration | Worker-mediated Hub upload |
 | Links | Explicit URL registration | Worker-mediated Hub metadata write |
 
-Updating or clearing one part never overwrites another. Deliverable updates never change Task status or Progress. Activity and raw stdout archive retention remain independent.
+Updating or clearing one part never overwrites another. Deliverable updates never change Task status or Progress. Activity and the raw stdout archive remain separate.
 
-A change to any Deliverable part emits the `task.deliverable` SSE invalidation event. Activity timeline changes continue to emit `task.activity`; raw stdout archive confirmation continues to emit `task.archive`. SSE events are hints to refresh Task detail, not authoritative copies of Deliverable data.
-
-## Harness and Worker interaction
+## Harness-facing CLI
 
 Harnesses use the local Myrlet CLI. They never receive Hub credentials and never connect to Hub HTTP or Worker WSS directly.
 
 The execution-local command surface is:
 
-- **myrlet deliverable artifact add <task-id> <path>** — explicitly register and stage one local file.
+- **myrlet deliverable artifact add <task-id> <path>** — explicitly register one local file.
 - **myrlet deliverable artifact remove <task-id> <artifact-id>** — remove a pending or confirmed Artifact.
 - **myrlet deliverable link add <task-id> <url> [--title <title>]** — register an external URL.
 - **myrlet deliverable link remove <task-id> <link-id>** — remove a Link.
 
-These commands use the Worker's existing local control socket and LocalReply convention. They require a Task ID already registered by that Worker and never accept a Hub credential. The Worker persists pending intent before attempting Hub writes. A local receipt means the Worker accepted the operation; `hubConfirmed` becomes true only after the Hub acknowledges the corresponding metadata write or verified upload.
+These commands use the Worker's existing local control socket and LocalReply convention. They require a Task ID already registered by that Worker and never accept a Hub credential. The CLI resolves an Artifact path relative to the Harness's current working directory. The Worker stages the file and reports `hubConfirmed` only after the Hub acknowledges the operation. Exact local transport and recovery behavior are owned by [Worker protocol](worker-protocol.md).
 
-For an Artifact upload:
+## Boundaries
 
-1. The Worker validates the Task and source file, generates an Artifact ID, and copies the source into `worker/tasks/{taskId}/artifacts/{artifactId}` with private file permissions.
-2. The Worker registers the Artifact metadata with the Hub.
-3. The Worker uploads bounded chunks. The Hub owns the acknowledged byte prefix; retries may resend from offset zero and must match the already accepted bytes.
-4. The Worker asks the Hub to finalize. The Hub verifies the complete file length and SHA-256, then atomically publishes it.
-5. Only after Hub confirmation does the Worker remove its staged copy.
-
-A failed or interrupted upload remains pending and is retried after reconnect or Worker restart. The Task directory cannot be pruned while a Deliverable write or staged Artifact remains outstanding.
-
-For Links, the Worker persists the add/remove intent in its existing per-Task record and retries the metadata operation until acknowledged. There is no automatic workspace scan or implicit link discovery.
-
-## Hub API contract
-
-All Worker writes below require the claiming Worker's bearer credential and current connection token. The Admin principal is not accepted on Worker reporting routes. The Hub checks the Task claim at every write boundary.
-
-| Method & Path | Purpose |
-| --- | --- |
-| `PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Register Artifact metadata and begin or resume an upload |
-| `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/chunks` | Append one bounded byte chunk |
-| `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/finalize` | Verify length and SHA-256 and publish the Artifact |
-| `DELETE /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Remove a pending or confirmed Artifact |
-| `PUT /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` | Register the identified Link metadata |
-| `DELETE /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` | Remove a Link |
-| `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Download one confirmed Artifact |
-
-Artifact metadata registration carries `{ name, mediaType?, sizeBytes, sha256 }` and returns `{ taskId, artifactId, receivedBytes, confirmed }`. Repeating the same ID and metadata is idempotent and reports the current acknowledged prefix; reusing an ID with different metadata returns `409 ArtifactConflict`.
-
-Chunk requests carry `{ offset, dataBase64 }`. The Hub accepts only a contiguous prefix. A repeated or overlapping chunk must match the bytes already stored; a gap returns `409 ArtifactOffsetGap`, and conflicting bytes return `409 ArtifactConflict`. Finalization verifies the exact declared length and SHA-256 before atomically publishing the file. A mismatch returns `409 ArtifactVerificationFailed` and discards the receiving bytes. An unconfirmed or absent Artifact is not downloadable. A repeated finalization of an already confirmed Artifact is idempotent.
-
-Link writes carry `{ title?, url }`. Repeating the same Link ID and metadata is idempotent; reusing an ID with different metadata returns `409 LinkConflict`.
-
-The existing Result routes continue to synchronize the Result part. The Activity route carries the optional `summary` field for Summary capture. These existing routes do not replace the other Deliverable parts. Every successful part mutation emits `task.deliverable` with only `{ taskId }`; no Deliverable content is copied into the event payload.
-
-### Stable errors
-
-- `400 InvalidInput` — invalid Artifact filename/media-type metadata or a Link URL/title.
-- `404 NotFound` — missing Task outside the caller's visibility, or an Artifact that is absent or not yet confirmed.
-- `409 ArtifactConflict` — an Artifact ID is reused with different metadata or bytes.
-- `409 ArtifactOffsetGap` — a chunk starts beyond the Hub's acknowledged prefix.
-- `409 ArtifactVerificationFailed` — final byte length or SHA-256 does not match the registration.
-- `409 ArtifactLimitExceeded` — the per-Task Artifact count limit is reached.
-- `409 LinkConflict` — a Link ID is reused with different metadata.
-- `409 LinkLimitExceeded` — the per-Task Link count limit is reached.
-- `413 ArtifactTooLarge` — a file, aggregate Task total, or chunk exceeds its fixed size bound.
-
-## Storage and retention
-
-The Deliverable is a logical 1:1 Task projection; it does not need a separate `task_deliverables` table or a separate ID.
-
-- Summary and Result metadata/content remain on the Task row under Deliverable-owned columns.
-- Artifact metadata and upload checkpoints live in `task_artifacts`.
-- Link metadata lives in `task_links`.
-- Confirmed Artifact bytes live on the Hub filesystem at `hub/artifacts/{taskId}/{artifactId}`.
-- Pending Artifact bytes are staged locally at `worker/tasks/{taskId}/artifacts/{artifactId}` until Hub confirmation.
-
-Confirmed Artifacts, their metadata, Links, Summary, and Result persist with the Task. They do not expire with the 24-hour raw Task archive and are not removed when the Worker prunes its settled Task directory. Abandoned, unconfirmed Hub uploads are removed after the fixed Artifact upload retention period. The exact data-root layout, SQLite columns/tables, file permissions, fixed bounds, and cleanup conditions are owned by [Storage](storage.md).
-
-## Authorization and untrusted content
-
-- A claiming Worker can read and report the Deliverable for its own Task, including after Finish or cancellation while its Task record remains registered locally.
-- Owner and Admin can read Deliverables for any Task.
-- A Worker reading a directly related Task receives only the existing limited coordination summary; it does not receive that Task's Deliverable or Artifact metadata.
-- Artifact downloads use the same full-Task read boundary. An Artifact ID or filesystem path is never an authorization capability.
-- The Hub enforces authorization on every read, upload, finalize, and delete operation. Client-side filtering is not an authorization boundary.
-- Summary, Result, Artifact metadata, Artifact bytes, and Links are untrusted Task output. Myrlet does not redact secrets or infer trust from file extensions or media types.
-- Artifact downloads use `application/octet-stream` and `Content-Disposition: attachment`; the Web UI does not render Artifact bytes inline. Result Markdown remains subject to the existing safe-rendering rules.
-
-## Fixed bounds
-
-These are fixed constants, not operator configuration:
-
-| Constant | Value | Meaning |
-| --- | --- | --- |
-| Artifacts per Task | 32 | Maximum confirmed or receiving Artifact entries |
-| Links per Task | 32 | Maximum Links |
-| Artifact file size | 128 MiB | Maximum size of one Artifact |
-| Artifact bytes per Task | 512 MiB | Maximum aggregate size of confirmed and receiving Artifacts |
-| Artifact upload chunk | 512 KiB | Maximum decoded bytes in one chunk |
-| Artifact filename | 255 UTF-8 bytes | Maximum stored display filename |
-| Link title | 256 characters | Maximum optional display title |
-| Link URL | 2048 UTF-8 bytes | Maximum absolute HTTP(S) URL |
-| Abandoned Artifact upload retention | 24 h | Receiving uploads not finalized within this period are removed; confirmed Artifacts never expire |
-
-## Explicit non-goals
-
-- Multiple Deliverables per Task or a separate Deliverable ID.
-- Deliverable status, approval, acceptance, verification, or success/failure verdicts.
-- Artifact revision history, mutable Artifact contents, global content-addressed storage, or cross-Task deduplication.
-- S3, MinIO, external object-storage adapters, or a generic storage abstraction.
-- Automatic workspace/repository scanning or implicit Artifact/Link discovery.
-- Fetching, proxying, mirroring, or caching external Links.
-- Rendering or executing Artifact bytes in the Hub or Web UI.
-- Changes to Task lifecycle, Progress semantics, Activity capture, raw archive semantics, or Harness configuration.
+- No separate Deliverable ID or multiple Deliverables per Task.
+- No Deliverable status, approval, acceptance, verification, or success/failure verdict.
+- No Artifact revision history, mutable Artifact contents, or cross-Task content deduplication.
+- No automatic workspace/repository scanning or implicit Artifact/Link discovery.
+- No fetching, proxying, mirroring, or caching external Links.
+- No changes to Task lifecycle, Progress semantics, Activity capture, raw archive semantics, or Harness configuration.
