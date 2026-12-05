@@ -3,6 +3,57 @@
 use crate::common::{self, *};
 
 #[tokio::test]
+async fn activity_starts_at_seq_zero_and_the_first_page_paginates_without_a_prompt_row() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "activity-page")
+        .await;
+    let upload = json!({
+        "items": [
+            { "seq": 0, "kind": "message", "text": "one" },
+            { "seq": 1, "kind": "toolCall", "name": "Read", "status": "completed" },
+            { "seq": 2, "kind": "error", "text": "boom" }
+        ]
+    });
+    let posted = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{task_id}/activity"),
+            &credential,
+            &connection,
+            &upload.to_string(),
+        )
+        .await;
+    assert_eq!(posted.0, 200, "{}", posted.1);
+    assert_eq!(posted.1["stored"], 3);
+
+    let first = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/activity?limit=2"))
+        .await;
+    assert_eq!(first.0, 200, "{}", first.1);
+    assert_eq!(first.1["items"][0]["seq"], 0);
+    assert_eq!(first.1["items"][0]["kind"], "message");
+    assert_eq!(first.1["items"].as_array().unwrap().len(), 2);
+    assert_eq!(first.1["truncated"], true);
+    assert_eq!(first.1["nextSeq"], 1);
+
+    let next = hub
+        .get_admin(&format!(
+            "/v1/tasks/{task_id}/activity?after={}&limit=2",
+            first.1["nextSeq"]
+        ))
+        .await;
+    assert_eq!(next.0, 200, "{}", next.1);
+    assert_eq!(next.1["items"][0]["seq"], 2);
+    assert_eq!(next.1["items"][0]["kind"], "error");
+    assert_eq!(next.1["truncated"], false);
+    assert!(next.1["nextSeq"].is_null());
+
+    let detail = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(detail.1["task"]["activityCount"], 3);
+}
+
+#[tokio::test]
 async fn claim_hold_finish_and_progress_drive_the_task_to_finished() {
     let hub = start().await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;

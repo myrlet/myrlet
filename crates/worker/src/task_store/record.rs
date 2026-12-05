@@ -103,7 +103,9 @@ pub struct CancelReport {
 /// content hashes and Activity offset reconciled with the Hub.
 ///
 /// The Worker is the Task's single Progress, Result, and Activity writer, so the record
-/// keeps only "what the Hub last confirmed", never a revision or a history.
+/// keeps only "what the Hub last confirmed", never a revision or a history. Archive upload
+/// progress is not persisted: the Hub owns the acknowledged compressed prefix, and the
+/// Worker just remembers whether the Hub confirmed the archive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalTaskRecord {
@@ -139,9 +141,9 @@ pub struct LocalTaskRecord {
     /// calls, and run facts. Persisted after every accepted upload so a restart resumes
     /// without reusing a `seq` or losing a pending tool completion.
     pub activity: ActivityCheckpoint,
-    /// The exact startup prompt passed to the Harness, so Activity `seq 0` survives a
-    /// restart and remains byte-identical.
-    pub startup_prompt: String,
+    /// Whether the Hub verified and confirmed the exact Harness stdout archive. The local
+    /// directory is retained until this becomes true.
+    pub archive_confirmed: bool,
     /// Complete prompts and skill files captured by the first committed claim. The
     /// execution-local CLI reads this snapshot; it never follows later catalog edits.
     pub claim_context_snapshot: Option<ClaimContextSnapshot>,
@@ -183,7 +185,7 @@ impl LocalTaskRecord {
             last_result_observed_ms: None,
             cancel: None,
             activity: ActivityCheckpoint::fresh(),
-            startup_prompt: String::new(),
+            archive_confirmed: false,
             claim_context_snapshot: None,
             submit_error: None,
             terminal_at_ms: None,
@@ -259,5 +261,16 @@ impl LocalTaskRecord {
             && self.progress_pending.is_none()
             && self.result_pending.is_none()
             && self.cancel.as_ref().is_none_or(|cancel| cancel.acked)
+    }
+
+    /// Whether this Task's Harness stdout must be archived on the Hub.
+    pub fn archive_required(&self) -> bool {
+        self.submit_error.is_none() && crate::HarnessKind::for_kind(self.executor_kind).is_some()
+    }
+
+    /// Whether the archive no longer blocks local pruning. A required archive that was never
+    /// confirmed keeps the directory even after a permanent delivery failure.
+    pub fn archive_settled(&self) -> bool {
+        !self.archive_required() || self.archive_confirmed
     }
 }

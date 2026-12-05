@@ -59,6 +59,7 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `task_deps` | Sibling dependency edges. |
 | `task_progress` | One latest Progress row per Task (Task ID, normalized steps and nullable Harness estimate from the same report, Worker observation stamp, latest and first Hub receipt times). |
 | `task_activity` | One Activity row per `(task_id, seq)` (`task_id`, `seq`, `kind`, `name`, `input`, `output`, `is_error`, `status`, `text`), upserted on `seq`. |
+| `task_archives` | One compressed Harness stdout archive per Task (`task_id`, `compression`, `data`, `raw_length`, `raw_sha256`, receiving/confirmed timestamps, `expires_at_ms`). A row exists while chunks are received and after verification; expiry deletes this row only. |
 | `workers` | Server-controlled `permissionTier` (`worker` or `owner`), Admin-set display `name` and `roles`, approval, revoked state, `inventory_json` (latest `worker.hello` inventory), token hash, last-seen, `created_at_ms`, and `rotated_at_ms`. |
 | `capabilities` | Hub-maintained capability list (`name`, `description`, `created_at_ms`). |
 | `hub_settings` | Singleton row with `require_worker_approval` and `hub_id`. |
@@ -79,12 +80,13 @@ Three tables are swept periodically by the single writer, so their growth is bou
 - `hub_events` keeps the newest `EVENT_RETENTION_WINDOW` rows ([Fixed constants](#fixed-constants)). Trimming only ever removes rows a backfill cursor could no longer replay, so the `410 CursorExpired` boundary is unchanged, and the `AUTOINCREMENT` key never reuses a `seq`.
 - `enrollment_codes` rows that expired or were consumed are deleted after the pairing-code retention period; a live unredeemed code is never touched.
 - `idempotency_keys` rows older than the idempotency retention period are deleted; no caller replays a key that old, so the same key re-applies as a fresh command rather than conflicting.
+- `task_archives` rows are deleted after the fixed archive retention, and abandoned unconfirmed uploads are deleted after the same period. Deleting an archive never deletes or rewrites the Task, its Activity, or its Result.
 
 Retention deletes only rows that can no longer be observed or replayed; it never rewrites Task, Worker, or capability facts.
 
 ## Worker Per-Task Directory and `task.json`
 
-The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, the complete claim-captured prompt/skill context snapshot, pending Progress/Finish/cancel/Result intent, the outstanding Progress stamp and hash, and confirmed content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory.
+The Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` — atomic per-Task JSON, loaded into an in-memory index — for task correlation, the complete claim-captured prompt/skill context snapshot, pending Progress/Finish/cancel/Result intent, the outstanding Progress stamp and hash, and confirmed content hashes, the activity `events.jsonl` read offset, the last uploaded Activity `seq` reconciled with the Hub, and whether the Hub confirmed the Task's compressed stdout archive. Upload progress and compression metadata are not persisted: the Hub owns the acknowledged compressed prefix, and the Worker recompresses the retained stdout deterministically when it retries after a restart. While a delivery is active, the compressed stream may be cached in memory and is released on confirmation. There is no separate state, progress, results, or inventory directory.
 
 The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `task.json`. The Harness writes its own `progress.json` and `result.md`; its stdout is captured into `events.jsonl` and its stderr into `stderr.log`. The file-ownership and size rules are owned by [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files).
 
@@ -92,7 +94,7 @@ The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `tas
 
 ### Worker Task-directory retention
 
-The Worker periodically removes a `worker/tasks/<taskId>/` directory only when **all** of these hold: the Finish (or cancel answer) is acknowledged, no Progress intent or Result revision is outstanding, the in-memory Activity queue is drained, and the `terminalAtMs` stamp is older than the retention period ([Fixed Constants](#fixed-constants)). A Task that is running, re-adopting a recovered process, awaiting an acknowledgement, or still has anything to report is never pruned, so recovery and reporting are never stranded by cleanup.
+The Worker periodically removes a `worker/tasks/<taskId>/` directory only when **all** of these hold: the Finish (or cancel answer) is acknowledged, no Progress intent or Result revision is outstanding, the in-memory Activity queue is drained, any required Harness stdout archive is confirmed by the Hub, and the `terminalAtMs` stamp is older than the retention period ([Fixed Constants](#fixed-constants)). A Task that is running, re-adopting a recovered process, awaiting an acknowledgement, still has anything to report, or still holds an unconfirmed archive is never pruned, so recovery and reporting are never stranded by cleanup and raw output is retained until the Hub has it.
 
 ## `hub.yaml`
 
@@ -177,7 +179,11 @@ These bounds are fixed and are not configurable.
 | Event retention | 10,000 | Retained events for SSE backfill; older rows are swept periodically. |
 | Pairing-code retention | 24 h | Redeemed or expired `enrollment_codes` rows are swept after this age. |
 | Idempotency-key retention | 7 d | `idempotency_keys` rows older than this are swept. |
-| Worker Task-directory retention | 24 h | A settled per-Task directory is pruned this long after its terminal report. |
+| Worker Task-directory retention | 24 h | A settled per-Task directory is pruned this long after its terminal report, and only after any required archive is confirmed. |
+| Task archive chunk | 512 KiB compressed | Maximum decoded compressed bytes in one archive chunk request; the fixed request-body bound still applies. |
+| Task archive compressed size | 32 MiB | Maximum total compressed Harness stdout archive; a chunk that would exceed it returns `413 ArchiveTooLarge`. |
+| Task archive uncompressed size | 128 MiB | Maximum decompressed Harness stdout archive, enforced by the Hub independently of the Worker-declared `rawLength`; a larger declaration returns `413 ArchiveTooLarge`. |
+| Task archive retention | 24 h | A confirmed Harness stdout archive is retained this long; expiry deletes the archive and never the Task. |
 | Snapshot page | 500 Tasks | Maximum Task summaries in one Snapshot. |
 | Progress size | 64 KiB file / 16 KiB compact report | Worker bounds the raw `progress.json` and the compact UTF-8 encoding of its known fields (ordered steps and nullable Task estimate). The HTTP request body has its own bound above. |
 | Result text size | 64 KiB | Maximum `result.md` text. |

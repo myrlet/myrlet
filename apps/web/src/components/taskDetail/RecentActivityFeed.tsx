@@ -45,7 +45,7 @@ function summarizeItem(item: ActivityItem): { primary: string; detail: string | 
   }
   return {
     primary: label,
-    detail: item.kind === "message" ? firstLine(item.text) : null,
+    detail: firstLine(item.text),
   };
 }
 
@@ -94,8 +94,7 @@ export function RecentActivityFeed({
     void client.getTaskActivity(taskId, after, 12).then(
       (res) => {
         if (cancelled || token !== reqRef.current) return;
-        const meaningful = res.items.filter((row) => row.kind !== "prompt" || res.items.length === 1);
-        setItems(meaningful.slice(-MAX_RECENT));
+        setItems(res.items.slice(-MAX_RECENT));
         setFailed(false);
         setLoading(false);
       },

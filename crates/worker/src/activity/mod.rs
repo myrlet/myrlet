@@ -22,6 +22,10 @@ pub enum Activity {
     /// A tool call, emitted as [`ActivityStatus::Running`] at start and again as
     /// [`ActivityStatus::Completed`] when its result arrives.
     ToolCall(ToolCall),
+    /// A Harness error the adapter understands.
+    Error { text: String },
+    /// A Harness notification the adapter understands.
+    Notification { text: String },
     /// The Harness's own final summary, when it declares one.
     Summary { text: String },
 }
@@ -164,6 +168,14 @@ pub(crate) fn message(text: impl Into<String>) -> Activity {
 
 pub(crate) fn summary(text: impl Into<String>) -> Activity {
     Activity::Summary { text: text.into() }
+}
+
+pub(crate) fn error(text: impl Into<String>) -> Activity {
+    Activity::Error { text: text.into() }
+}
+
+pub(crate) fn notification(text: impl Into<String>) -> Activity {
+    Activity::Notification { text: text.into() }
 }
 
 pub(crate) fn running(key: String, name: String, input: Value) -> Activity {

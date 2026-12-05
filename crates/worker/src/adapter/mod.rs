@@ -32,7 +32,7 @@ pub const EXIT_CHANNEL_CAPACITY: usize = 2 * myrlet_protocol::MAX_SLOTS as usize
 pub const MAX_STARTUP_PROMPT_BYTES: usize = 112 * 1024;
 
 /// One claimed Task handed to an Adapter, with its private per-Task directory and the exact
-/// startup prompt the runtime also records as Activity `seq 0`.
+/// startup prompt the adapter passes to the Harness.
 #[derive(Debug, Clone)]
 pub struct SubmitRequest {
     pub task_id: TaskId,
@@ -40,7 +40,7 @@ pub struct SubmitRequest {
     /// `worker/tasks/<taskId>/`; the Harness writes `progress.json` and `result.md` here.
     pub task_dir: PathBuf,
     pub executor_kind: ExecutorKind,
-    /// The exact startup prompt; the adapter passes it and Activity `seq 0` is identical.
+    /// The exact startup prompt passed to the Harness; it is not an Activity item.
     pub startup_prompt: String,
     /// The live Worker connection settings for Myrlet CLI calls in the Harness.
     pub hub_url: Option<String>,
@@ -107,7 +107,7 @@ pub enum AdapterError {
 ///
 /// Prompt and skill bodies are deliberately not inlined. The Harness reads the bounded
 /// index and effective texts through the local `context` commands. The resulting string is
-/// byte-stable and checked against the argv-safe bound so Activity `seq 0` records exactly
+/// byte-stable and checked against the argv-safe bound so the Harness receives exactly
 /// what the Harness received.
 pub fn build_startup_prompt(req: &SubmitRequest) -> Result<String, StartupPromptError> {
     let task = &req.task_id;

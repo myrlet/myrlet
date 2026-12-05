@@ -10,7 +10,10 @@ use std::time::Duration;
 
 use tokio::task::JoinHandle;
 
-use crate::config::{EVENT_RETENTION_WINDOW, IDEMPOTENCY_RETENTION_MS, PAIRING_CODE_RETENTION_MS};
+use crate::config::{
+    ARCHIVE_RETENTION_MS, EVENT_RETENTION_WINDOW, IDEMPOTENCY_RETENTION_MS,
+    PAIRING_CODE_RETENTION_MS,
+};
 use crate::state::{now_ms, HubState};
 
 /// How often the retention sweep runs while the Hub is serving.
@@ -33,6 +36,7 @@ pub fn spawn_maintenance(state: &HubState) -> JoinHandle<()> {
                     EVENT_RETENTION_WINDOW,
                     PAIRING_CODE_RETENTION_MS,
                     IDEMPOTENCY_RETENTION_MS,
+                    ARCHIVE_RETENTION_MS,
                     now_ms(),
                 )
                 .await

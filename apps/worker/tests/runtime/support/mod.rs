@@ -14,10 +14,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use base64::Engine;
 use futures::{SinkExt, StreamExt};
 use myrlet_protocol::{
     ensure_private_dir, write_private_file_atomic, ActivityItem, ActivityUploadReceipt,
-    ActivityUploadRequest, MyrletHome, RunRecord,
+    ActivityUploadRequest, ArchiveChunkReceipt, ArchiveChunkRequest, ArchiveFinalizeReceipt,
+    ArchiveFinalizeRequest, MyrletHome, RunRecord,
 };
 use myrlet_protocol::{
     ClaimTaskRequest, ClaimTaskResponse, FinishReceipt, FinishReportRequest, ProgressFileDocument,
@@ -83,6 +85,13 @@ pub enum Report {
     },
     /// One `GET .../result` comparison read.
     ReadResult { task_id: String },
+    /// One confirmed compressed stdout archive, with the declared uncompressed facts.
+    Archive {
+        task_id: String,
+        compressed: Vec<u8>,
+        raw_length: u64,
+        raw_sha256: String,
+    },
 }
 
 #[derive(Clone)]
@@ -123,6 +132,12 @@ struct HubState {
     result_sha: Arc<std::sync::Mutex<Option<String>>>,
     /// Answer a Result write with `200` and a body that is not a Result receipt.
     malformed_result_reply: bool,
+    /// Compressed archive chunks received per Task, assembled on finalization.
+    archives: Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>>,
+    /// Refuse every archive chunk/finalize request, modelling an interrupted transfer.
+    archive_fails: Arc<AtomicBool>,
+    /// Number of archive chunk requests observed, so a test can wait for an attempt.
+    archive_attempts: Arc<AtomicUsize>,
 }
 
 /// A running stub Hub with channels for observing and driving one Worker.
@@ -135,6 +150,8 @@ pub struct StubHub {
     claim_gate: Option<Arc<tokio::sync::Notify>>,
     claim_held: Arc<AtomicBool>,
     current_connection: Arc<std::sync::Mutex<String>>,
+    archive_fails: Arc<AtomicBool>,
+    archive_attempts: Arc<AtomicUsize>,
     /// Keep at most a small number of stub-Hub scenarios alive at once. The suite spawns many
     /// real Worker runtimes and processes; without a cap, a highly parallel test runner starves
     /// them and unrelated report/claim waits time out.
@@ -168,6 +185,26 @@ impl StubHub {
     /// Next frame the Worker sent.
     pub async fn next_frame(&mut self) -> Value {
         self.next_frame_within(Duration::from_secs(5)).await
+    }
+
+    /// Complete a handshake for a Worker that connected after an earlier one shut down.
+    ///
+    /// Frames such as a late `worker.bye` or heartbeat from the closed connection may still
+    /// be queued; skip them until the new `worker.hello`.
+    pub async fn complete_restart_handshake(&mut self) {
+        self.expect_authorized().await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let frame = tokio::time::timeout(remaining, self.frames.recv())
+                .await
+                .expect("worker never completed the restart handshake")
+                .expect("frame channel closed");
+            if frame["kind"] == "worker.hello" {
+                break;
+            }
+        }
+        self.send_frame(welcome_frame());
     }
 
     pub async fn next_frame_within(&mut self, timeout: Duration) -> Value {
@@ -206,6 +243,16 @@ impl StubHub {
     /// Supersede the live connection token; the old token is now `409 StaleWrite`.
     pub fn rotate_connection(&self, next: &str) {
         *self.current_connection.lock().unwrap() = next.to_owned();
+    }
+
+    /// Fail or allow archive chunk/finalize requests.
+    pub fn set_archive_fails(&self, fails: bool) {
+        self.archive_fails.store(fails, Ordering::SeqCst);
+    }
+
+    /// Number of archive chunk requests the stub has observed.
+    pub fn archive_attempts(&self) -> usize {
+        self.archive_attempts.load(Ordering::SeqCst)
     }
 
     /// Send `hub.welcome` advertising the current token with the given timings.
@@ -553,6 +600,16 @@ pub async fn start_with_result_state(text: &str) -> StubHub {
     .await
 }
 
+/// Start a stub Hub whose archive chunk and finalize requests fail, modelling an interrupted
+/// upload that must converge on a later attempt (including after a Worker restart).
+pub async fn start_with_archive_failure() -> StubHub {
+    launch(Options {
+        archive_fails: true,
+        ..Options::default()
+    })
+    .await
+}
+
 #[derive(Default)]
 struct Options {
     scoped_claim: Option<ScopedClaim>,
@@ -571,6 +628,8 @@ struct Options {
     initial_result: Option<String>,
     /// Answer a Result write with `200` and a body that is not a Result receipt.
     malformed_result_reply: bool,
+    /// Refuse archive chunk/finalize requests.
+    archive_fails: bool,
 }
 
 async fn launch(options: Options) -> StubHub {
@@ -585,6 +644,8 @@ async fn launch(options: Options) -> StubHub {
     let (authorized_tx, authorized) = mpsc::unbounded_channel();
     let claim_held = Arc::new(AtomicBool::new(options.claim_gate.is_some()));
     let current_connection = Arc::new(std::sync::Mutex::new(initial_connection(&options)));
+    let archive_fails = Arc::new(AtomicBool::new(options.archive_fails));
+    let archive_attempts = Arc::new(AtomicUsize::new(0));
     let state = HubState {
         reports: reports_tx,
         frames: frames_tx,
@@ -615,6 +676,9 @@ async fn launch(options: Options) -> StubHub {
                 .map(myrlet_protocol::result_sha256),
         )),
         malformed_result_reply: options.malformed_result_reply,
+        archives: Arc::default(),
+        archive_fails: Arc::clone(&archive_fails),
+        archive_attempts: Arc::clone(&archive_attempts),
     };
     let router = Router::new()
         .route("/v1/workers/connect", get(ws_handler))
@@ -622,6 +686,14 @@ async fn launch(options: Options) -> StubHub {
         .route("/v1/worker/tasks/:task_id/progress", post(progress))
         .route("/v1/worker/tasks/:task_id/finish", post(finish))
         .route("/v1/worker/tasks/:task_id/activity", post(activity))
+        .route(
+            "/v1/worker/tasks/:task_id/archive/chunks",
+            post(archive_chunks),
+        )
+        .route(
+            "/v1/worker/tasks/:task_id/archive/finalize",
+            post(archive_finalize),
+        )
         .route(
             "/v1/worker/tasks/:task_id/result",
             get(read_result).post(result),
@@ -643,6 +715,8 @@ async fn launch(options: Options) -> StubHub {
         claim_gate: options.claim_gate,
         claim_held,
         current_connection,
+        archive_fails,
+        archive_attempts,
         _serial: serial,
     }
 }
@@ -853,6 +927,119 @@ async fn activity(
     (
         StatusCode::OK,
         Json(serde_json::to_value(receipt).expect("activity receipt json")),
+    )
+}
+
+/// Accept one compressed archive chunk, appending a contiguous prefix.
+async fn archive_chunks(
+    State(state): State<HubState>,
+    Path(task_id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<ArchiveChunkRequest>,
+) -> (StatusCode, Json<Value>) {
+    if !bearer_ok(&headers) {
+        return unauthorized();
+    }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
+    }
+    state.archive_attempts.fetch_add(1, Ordering::SeqCst);
+    if state.archive_fails.load(Ordering::SeqCst) {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "Unavailable", "message": "archive interrupted for test" })),
+        );
+    }
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(body.data_base64.as_bytes())
+    else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "InvalidInput", "message": "chunk is not base64" })),
+        );
+    };
+    let received_bytes = {
+        let mut archives = state.archives.lock().unwrap();
+        let entry = archives.entry(task_id.clone()).or_default();
+        let offset = usize::try_from(body.offset).unwrap_or(usize::MAX);
+        let prefix_matches = offset >= entry.len() || {
+            let overlap = entry.len().min(offset.saturating_add(bytes.len())) - offset;
+            entry[offset..offset + overlap] == bytes[..overlap]
+        };
+        if offset == 0 && !entry.is_empty() && !prefix_matches {
+            // Mirror the Hub: an offset-zero chunk replaces a conflicting unconfirmed prefix.
+            *entry = bytes;
+        } else if offset == entry.len() {
+            entry.extend_from_slice(&bytes);
+        } else if offset < entry.len() {
+            let end = offset.saturating_add(bytes.len()).min(entry.len());
+            if entry[offset..end] != bytes[..end - offset] {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({ "error": "ArchiveConflict", "message": "chunk conflicts" })),
+                );
+            }
+            if offset + bytes.len() > entry.len() {
+                entry.extend_from_slice(&bytes[entry.len() - offset..]);
+            }
+        } else {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({ "error": "ArchiveOffsetGap", "message": "chunk gap" })),
+            );
+        }
+        entry.len() as u64
+    };
+    let receipt = ArchiveChunkReceipt {
+        task_id: TaskId::new(task_id),
+        received_bytes,
+        confirmed: false,
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(receipt).expect("archive chunk receipt json")),
+    )
+}
+
+/// Confirm the accumulated archive and surface its bytes to the test.
+async fn archive_finalize(
+    State(state): State<HubState>,
+    Path(task_id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<ArchiveFinalizeRequest>,
+) -> (StatusCode, Json<Value>) {
+    if !bearer_ok(&headers) {
+        return unauthorized();
+    }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
+    }
+    if state.archive_fails.load(Ordering::SeqCst) {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "Unavailable", "message": "archive interrupted for test" })),
+        );
+    }
+    let compressed = state
+        .archives
+        .lock()
+        .unwrap()
+        .get(&task_id)
+        .cloned()
+        .unwrap_or_default();
+    let _ = state.reports.send(Report::Archive {
+        task_id: task_id.clone(),
+        compressed,
+        raw_length: body.raw_length,
+        raw_sha256: body.raw_sha256.clone(),
+    });
+    let receipt = ArchiveFinalizeReceipt {
+        task_id: TaskId::new(task_id),
+        confirmed: true,
+        expires_at_ms: i64::MAX,
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(receipt).expect("archive finalize receipt json")),
     )
 }
 

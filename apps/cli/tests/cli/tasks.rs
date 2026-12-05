@@ -273,7 +273,7 @@ async fn activity_reads_the_task_scoped_timeline() {
     let url = start(hub.clone()).await;
     let (human, _) = ok(&["tasks", "activity", "task_01"], &url).await;
     assert!(human.contains("Task: task_01"), "{human}");
-    assert!(human.contains("[0] prompt do the thing"), "{human}");
+    assert!(human.contains("[0] message do the thing"), "{human}");
     assert!(human.contains("[1] toolCall Read"), "{human}");
     assert!(
         human.contains("[1] toolCall Read status=completed error=unknown"),
@@ -282,6 +282,14 @@ async fn activity_reads_the_task_scoped_timeline() {
     assert!(
         human.contains("[2] toolCall Bash status=completed error=true"),
         "a reported error must stay true: {human}"
+    );
+    assert!(
+        human.contains("[3] error the model call failed"),
+        "a Harness error is its own timeline item: {human}"
+    );
+    assert!(
+        human.contains("[4] notification background task completed"),
+        "a Harness notification is its own timeline item: {human}"
     );
     assert_eq!(hub.all().pop().unwrap().path, "/v1/tasks/task_01/activity");
 
@@ -294,7 +302,7 @@ async fn activity_reads_the_task_scoped_timeline() {
     .await;
     let paged: Value = serde_json::from_str(&paged).unwrap();
     assert_eq!(paged["nextSeq"], 2);
-    assert_eq!(paged["items"][0]["kind"], "prompt");
+    assert_eq!(paged["items"][0]["kind"], "message");
 }
 
 #[tokio::test]

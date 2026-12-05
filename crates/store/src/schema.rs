@@ -135,6 +135,20 @@ CREATE TABLE IF NOT EXISTS task_activity (
     PRIMARY KEY (task_id, seq)
 );
 
+-- One losslessly compressed archive per Task. Rows exist only while bytes are being
+-- received or after final verification; expiry deletes this row and never the Task.
+CREATE TABLE IF NOT EXISTS task_archives (
+    task_id         TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    compression     TEXT NOT NULL,
+    data            BLOB NOT NULL,
+    raw_length      INTEGER,
+    raw_sha256      TEXT,
+    created_at_ms   INTEGER NOT NULL,
+    updated_at_ms   INTEGER NOT NULL,
+    confirmed_at_ms INTEGER,
+    expires_at_ms   INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS workers (
     worker_id        TEXT PRIMARY KEY NOT NULL,
     token_sha256     TEXT NOT NULL,

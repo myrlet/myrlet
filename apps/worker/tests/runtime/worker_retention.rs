@@ -136,6 +136,80 @@ async fn runtime_prunes_only_settled_expired_directories() {
     support::stop_worker(worker, shutdown).await;
 }
 
+/// A settled Harness Task keeps its directory until the Hub confirms the archive; once the
+/// record carries that confirmation, the same retention sweep prunes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
+    let hub = support::start().await;
+
+    let (_unconfirmed_dir, unconfirmed_home) = temp_home();
+    write_private_file_atomic(
+        &unconfirmed_home.worker_config(),
+        support::claude_yaml(&hub.url, 1, "/bin/true").as_bytes(),
+    )
+    .expect("config");
+    {
+        let store = TaskStore::open(tasks_dir(&unconfirmed_home)).expect("store");
+        let dir = tasks_dir(&unconfirmed_home).join("task_unconfirmed");
+        ensure_private_dir(&dir).expect("task dir");
+        let mut task = LocalTaskRecord::new(
+            TaskId::new("task_unconfirmed"),
+            SlotId::new("slot-1"),
+            myrlet_protocol::ExecutorKind::Claude,
+            dir,
+        );
+        task.mark_finish_acked();
+        task.group_observed_gone = true;
+        task.terminal_at_ms = Some(1);
+        store.register_if_absent(task).expect("seed unconfirmed");
+    }
+    let config = WorkerConfig::load(&unconfirmed_home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(unconfirmed_home.clone(), config, support::credentials())
+        .expect("runtime");
+    let (shutdown, rx) = tokio::sync::watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let unconfirmed = tasks_dir(&unconfirmed_home).join("task_unconfirmed");
+    assert!(
+        !eventually(|| !unconfirmed.exists(), Duration::from_secs(2)).await,
+        "an unconfirmed archive keeps the local Harness output"
+    );
+    support::stop_worker(worker, shutdown).await;
+
+    let (_confirmed_dir, confirmed_home) = temp_home();
+    write_private_file_atomic(
+        &confirmed_home.worker_config(),
+        support::claude_yaml(&hub.url, 1, "/bin/true").as_bytes(),
+    )
+    .expect("config");
+    {
+        let store = TaskStore::open(tasks_dir(&confirmed_home)).expect("store");
+        let dir = tasks_dir(&confirmed_home).join("task_confirmed");
+        ensure_private_dir(&dir).expect("task dir");
+        let mut task = LocalTaskRecord::new(
+            TaskId::new("task_confirmed"),
+            SlotId::new("slot-1"),
+            myrlet_protocol::ExecutorKind::Claude,
+            dir,
+        );
+        task.mark_finish_acked();
+        task.group_observed_gone = true;
+        task.terminal_at_ms = Some(1);
+        task.archive_confirmed = true;
+        store.register_if_absent(task).expect("seed confirmed");
+    }
+    let config = WorkerConfig::load(&confirmed_home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(confirmed_home.clone(), config, support::credentials())
+        .expect("runtime");
+    let (shutdown, rx) = tokio::sync::watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let confirmed = tasks_dir(&confirmed_home).join("task_confirmed");
+    assert!(
+        eventually(|| !confirmed.exists(), Duration::from_secs(10)).await,
+        "a Hub-confirmed archive permits pruning after retention"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
 /// A normally completed Task becomes pruneable in the same Worker process: once the Finish is
 /// acknowledged and the final Activity upload converged, the start stamp is released and the
 /// settled directory is pruned after retention. No restart is needed to reach the prune.

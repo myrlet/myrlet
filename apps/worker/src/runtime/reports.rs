@@ -199,6 +199,7 @@ impl RuntimeCore {
             self.post_finish_if_pending(task_id, &connection_id).await;
         }
         self.sync_result(&record, &connection_id).await;
+        self.sync_archive(&entry, &record, &connection_id).await;
         let outcome = self.reconcile_progress_locked(task_id).await;
         outcome.log(task_id);
         self.release_start_if_settled(&entry, task_id);
@@ -222,6 +223,7 @@ impl RuntimeCore {
             self.post_finish_if_pending(task_id, &connection_id).await;
         }
         self.sync_result(&record, &connection_id).await;
+        self.sync_archive(&entry, &record, &connection_id).await;
         self.release_start_if_settled(&entry, task_id);
     }
 

@@ -1,6 +1,6 @@
 /**
  * Activity timeline rows in the compact Raw Logs presentation: one dense row
- * per captured item, the startup prompt and every message collapsed behind a
+ * per captured item, messages, errors, and notifications collapsed behind a
  * one-line summary, and a tool call whose accordion reveals the complete stored
  * input and output with Copy actions.
  *
@@ -148,12 +148,10 @@ export function ActivityRow({
     tool?.kind === "read" && onOpenWide !== undefined && (item.output?.length ?? 0) >= 1200
       ? () => onOpenWide(item.seq)
       : undefined;
-  const messageToggle =
-    !isTool && item.text != null && item.text !== "";
-  // Only a Message gets an inline preview; the startup prompt stays collapsed
-  // with its label alone. Both still expand to the complete stored text.
-  const messagePreview =
-    item.kind === "message" ? firstLine(item.text) : null;
+  const messageToggle = !isTool && item.text != null && item.text !== "";
+  // Text-bearing items (message, error, notification) get an inline preview; all
+  // still expand to the complete stored text.
+  const messagePreview = !isTool ? firstLine(item.text) : null;
   const RowIcon = isTool ? ToolIcon : MessageSquare;
 
   return (
@@ -305,7 +303,9 @@ export function ActivityRow({
       ) : messageToggle && expanded ? (
         <div className="activity-row-body raw-logs-message-body" id={bodyId}>
           <div className="activity-io-head">
-            <span className="activity-io-label">{item.kind === "prompt" ? "startup prompt" : "message"}</span>
+            <span className="activity-io-label">
+              {item.kind === "error" ? "error" : item.kind === "notification" ? "notification" : "message"}
+            </span>
             <button
               type="button"
               className="button button-sm button-ghost activity-io-copy"

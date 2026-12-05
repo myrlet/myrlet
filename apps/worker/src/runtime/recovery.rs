@@ -53,11 +53,7 @@ impl RuntimeCore {
                 // `next_seq`, unresolved tool pairing, and run facts carry over.
                 let mut tailer = ActivityTailer::new(harness, record.activity.clone());
                 tailer.absorb_accepted(&record.events_path());
-                entry.seed_activity(ActivityTracker::new(
-                    tailer,
-                    record.events_path(),
-                    record.startup_prompt.clone(),
-                ));
+                entry.seed_activity(ActivityTracker::new(tailer, record.events_path()));
             }
             let Some(execution_ref) = record.execution_ref.clone() else {
                 // Registered without a durable execution identity. A start failure already
