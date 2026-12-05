@@ -131,7 +131,7 @@ There is exactly one permission mode, and it is unrestricted. Myrlet launches ea
 
 ### Activity Model
 
-The claiming Worker reports one **run record**, one ordered **activity timeline**, and one **raw archive** per Task:
+The claiming Worker maintains one **Deliverable**, reports one **run record**, one ordered **activity timeline**, and one **raw archive** per Task:
 
 ```text
 Task
