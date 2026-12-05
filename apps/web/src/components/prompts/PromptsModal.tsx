@@ -1,38 +1,31 @@
 /**
- * Read-only Prompt Catalog modal organized by the three Hub binding scopes:
+ * Read-only Prompts modal.
  *
- *   1. Hub (`hub`)
- *   2. Workspaces (`workspace:<id>`)
- *   3. Workers (`worker:<id>`)
- *   (+ Unbound catalog prompts when any exist outside loaded scopes)
+ * The left rail separates the two loading models:
+ *   - Base Prompts: one always-loaded prompt per Hub / Workspace / Worker scope.
+ *   - Prompt Catalog: independent prompts loaded on demand.
  *
- * Clicking any prompt previews its Markdown or raw text on the right.
+ * Selecting a scope previews its Base Prompt (or an explicit "not set" state);
+ * selecting a catalog entry previews that reusable prompt.
  */
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
-import {
-  BookText,
-  ChevronRight,
-  Copy,
-  FileText,
-  Folder,
-  Globe,
-  RefreshCw,
-  Search,
-  Server,
-  X,
-} from "lucide-react";
+import { BookText, RefreshCw, Search, X } from "lucide-react";
 
 import type { HubClient } from "../../api/client";
 import type { ContextBinding, PromptRecord, PromptSummary, WorkerRecord } from "../../api/types";
 import { isAbortError } from "../../api/http";
-import { formatRelativeTime } from "../../format";
 import type { TaskWorkspaceSummary } from "../../model/taskWorkspaces";
 import { workerLabel } from "../../model/workerPresence";
+import { PromptPreview } from "./PromptPreview";
+import { PromptScopeTree } from "./PromptScopeTree";
+import type {
+  PromptSelection,
+  PromptWorkspaceScope,
+  ScopeBindings,
+} from "./PromptScopeTree";
 import "./prompts-modal.css";
-
-const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
 
 export interface PromptsModalProps {
   readonly clientRef: RefObject<HubClient | null>;
@@ -43,24 +36,11 @@ export interface PromptsModalProps {
   readonly onCopyText: (label: string, text: string) => void;
 }
 
-interface ScopeBindingsState {
-  readonly hub: readonly string[];
-  readonly workspaces: ReadonlyMap<string, readonly string[]>;
-  readonly workers: ReadonlyMap<string, readonly string[]>;
-}
-
-const EMPTY_BINDINGS: ScopeBindingsState = {
+const EMPTY_BINDINGS: ScopeBindings = {
   hub: [],
   workspaces: new Map(),
   workers: new Map(),
 };
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const kib = bytes / 1024;
-  if (kib < 1024) return `${kib.toFixed(1)} KiB`;
-  return `${(kib / 1024).toFixed(1)} MiB`;
-}
 
 export function PromptsModal({
   clientRef,
@@ -71,24 +51,25 @@ export function PromptsModal({
   onCopyText,
 }: PromptsModalProps) {
   const [prompts, setPrompts] = useState<readonly PromptSummary[]>([]);
-  const [bindings, setBindings] = useState<ScopeBindingsState>(EMPTY_BINDINGS);
+  const [bindings, setBindings] = useState<ScopeBindings>(EMPTY_BINDINGS);
+  const [scopeWorkspaces, setScopeWorkspaces] = useState<readonly PromptWorkspaceScope[]>(
+    () => workspaces.map((workspace) => ({ id: workspace.id })),
+  );
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [selection, setSelection] = useState<PromptSelection | null>(null);
   const [detailCache, setDetailCache] = useState<ReadonlyMap<string, PromptRecord>>(
     () => new Map(),
   );
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<"preview" | "raw">("preview");
+  const [basePromptTexts, setBasePromptTexts] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
 
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
-  const workspaceIds = useMemo(
-    () => workspaces.map((ws) => ws.id).filter((id) => id.trim() !== ""),
-    [workspaces],
-  );
   const workerIds = useMemo(
     () => workers.map((worker) => worker.workerId),
     [workers],
@@ -110,12 +91,23 @@ export function PromptsModal({
             return null;
           });
 
-        const [catalog, hubBinding, wsBindings, workerBindings] = await Promise.all([
+        const [catalog, hubBinding, workspaceList, workerBindings] = await Promise.all([
           client.listPrompts(signal),
           readScope("hub"),
-          Promise.all(workspaceIds.map(async (id) => [id, await readScope(`workspace:${id}`)] as const)),
+          client.listWorkspaces(),
           Promise.all(workerIds.map(async (id) => [id, await readScope(`worker:${id}`)] as const)),
         ]);
+
+        if (signal?.aborted) return;
+
+        // Bindings must be read for every Hub Workspace, not just the ones with
+        // loaded Tasks; otherwise a bound Base Prompt looks like an on-demand one.
+        const workspaceScopes = workspaceList.workspaces
+          .map((workspace) => ({ id: workspace.id }))
+          .filter((workspace) => workspace.id.trim() !== "");
+        const wsBindings = await Promise.all(
+          workspaceScopes.map(async ({ id }) => [id, await readScope(`workspace:${id}`)] as const),
+        );
 
         if (signal?.aborted) return;
 
@@ -128,25 +120,44 @@ export function PromptsModal({
           workerMap.set(id, binding?.prompts ?? []);
         }
 
-        const nextBindings: ScopeBindingsState = {
+        // The catalog must not repeat a Base Prompt. Prompt names differ even
+        // when the text is identical, so compare the actual bodies and hide
+        // any on-demand entry that a scope already loads automatically.
+        const boundNames = new Set<string>([
+          ...(hubBinding?.prompts ?? []),
+          ...Array.from(wsMap.values()).flat(),
+          ...Array.from(workerMap.values()).flat(),
+        ]);
+        const records = await Promise.all(
+          catalog.prompts.map(async (summary) => {
+            try {
+              return await client.getPrompt(summary.name, signal);
+            } catch (error: unknown) {
+              if (isAbortError(error)) throw error;
+              return null;
+            }
+          }),
+        );
+        if (signal?.aborted) return;
+
+        const recordByName = new Map<string, PromptRecord>();
+        for (const record of records) {
+          if (record !== null) recordByName.set(record.name, record);
+        }
+        const baseTexts = new Set<string>();
+        for (const name of boundNames) {
+          const text = recordByName.get(name)?.text.trim();
+          if (text !== undefined) baseTexts.add(text);
+        }
+
+        setDetailCache(recordByName);
+        setBasePromptTexts(baseTexts);
+        setScopeWorkspaces(workspaceScopes);
+        setPrompts(catalog.prompts);
+        setBindings({
           hub: hubBinding?.prompts ?? [],
           workspaces: wsMap,
           workers: workerMap,
-        };
-
-        setPrompts(catalog.prompts);
-        setBindings(nextBindings);
-        setSelectedName((current) => {
-          if (current !== null && catalog.prompts.some((item) => item.name === current)) {
-            return current;
-          }
-          const firstBound =
-            nextBindings.hub[0] ??
-            Array.from(wsMap.values()).find((list) => list.length > 0)?.[0] ??
-            Array.from(workerMap.values()).find((list) => list.length > 0)?.[0] ??
-            catalog.prompts[0]?.name ??
-            null;
-          return firstBound;
         });
       } catch (error: unknown) {
         if (isAbortError(error)) return;
@@ -159,7 +170,7 @@ export function PromptsModal({
         }
       }
     },
-    [clientRef, workerIds, workspaceIds],
+    [clientRef, workerIds],
   );
 
   useEffect(() => {
@@ -167,6 +178,61 @@ export function PromptsModal({
     void loadCatalogAndBindings(controller.signal);
     return () => controller.abort();
   }, [loadCatalogAndBindings]);
+
+  // Pick a sensible first preview once the catalog and bindings arrive: prefer
+  // the Hub Base Prompt, then a configured Workspace or Worker, then the catalog.
+  useEffect(() => {
+    if (selection !== null || listLoading || prompts.length === 0) return;
+    const hubBase = bindings.hub[0];
+    if (hubBase !== undefined) {
+      setSelection({
+        kind: "base",
+        name: hubBase,
+        scope: "hub",
+        scopeLabel: "Hub",
+        scopeKind: "hub",
+      });
+      return;
+    }
+    for (const workspace of scopeWorkspaces) {
+      const base = bindings.workspaces.get(workspace.id)?.[0];
+      if (base !== undefined) {
+        setSelection({
+          kind: "base",
+          name: base,
+          scope: `workspace:${workspace.id}`,
+          scopeLabel: workspace.id,
+          scopeKind: "workspace",
+        });
+        return;
+      }
+    }
+    for (const worker of workers) {
+      const base = bindings.workers.get(worker.workerId)?.[0];
+      if (base !== undefined) {
+        setSelection({
+          kind: "base",
+          name: base,
+          scope: `worker:${worker.workerId}`,
+          scopeLabel: workerLabel(worker),
+          scopeKind: "worker",
+        });
+        return;
+      }
+    }
+    setSelection({ kind: "catalog", name: prompts[0].name });
+  }, [bindings, listLoading, prompts, scopeWorkspaces, selection, workers]);
+
+  // Drop a stale selection after a refresh removed the prompt from the catalog.
+  useEffect(() => {
+    if (selection === null || selection.kind === "unset" || listLoading) return;
+    if (prompts.length > 0 && !prompts.some((item) => item.name === selection.name)) {
+      setSelection(null);
+    }
+  }, [listLoading, prompts, selection]);
+
+  const selectedName =
+    selection !== null && selection.kind !== "unset" ? selection.name : null;
 
   useEffect(() => {
     if (selectedName === null) return;
@@ -225,18 +291,6 @@ export function PromptsModal({
     return map;
   }, [prompts]);
 
-  const workerNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const worker of workers) map.set(worker.workerId, workerLabel(worker));
-    return map;
-  }, [workers]);
-
-  const queryLower = query.trim().toLowerCase();
-  const matchesQuery = useCallback(
-    (name: string) => !queryLower || name.toLowerCase().includes(queryLower),
-    [queryLower],
-  );
-
   const boundSet = useMemo(() => {
     const set = new Set<string>();
     for (const name of bindings.hub) set.add(name);
@@ -249,23 +303,32 @@ export function PromptsModal({
     return set;
   }, [bindings]);
 
-  const unboundNames = useMemo(
-    () => prompts.map((item) => item.name).filter((name) => !boundSet.has(name)),
-    [boundSet, prompts],
+  const catalog = useMemo(
+    () =>
+      prompts.filter((item) => {
+        if (boundSet.has(item.name)) return false;
+        const text = detailCache.get(item.name)?.text.trim();
+        return text === undefined || !basePromptTexts.has(text);
+      }),
+    [basePromptTexts, boundSet, detailCache, prompts],
   );
 
   const selectedScopes = useMemo(() => {
     if (selectedName === null) return [];
     const scopes: string[] = [];
     if (bindings.hub.includes(selectedName)) scopes.push("Hub");
-    for (const [id, list] of bindings.workspaces) {
-      if (list.includes(selectedName)) scopes.push(`workspace:${id}`);
+    for (const workspace of scopeWorkspaces) {
+      if ((bindings.workspaces.get(workspace.id) ?? []).includes(selectedName)) {
+        scopes.push(`Workspace · ${workspace.id}`);
+      }
     }
-    for (const [id, list] of bindings.workers) {
-      if (list.includes(selectedName)) scopes.push(`worker:${workerNameById.get(id) ?? id}`);
+    for (const worker of workers) {
+      if ((bindings.workers.get(worker.workerId) ?? []).includes(selectedName)) {
+        scopes.push(`Worker · ${workerLabel(worker)}`);
+      }
     }
     return scopes;
-  }, [bindings, selectedName, workerNameById]);
+  }, [bindings, scopeWorkspaces, selectedName, workers]);
 
   const selectedSummary = selectedName === null ? null : (summaryByName.get(selectedName) ?? null);
   const selectedRecord = selectedName === null ? null : (detailCache.get(selectedName) ?? null);
@@ -274,32 +337,6 @@ export function PromptsModal({
     setDetailCache(new Map());
     void loadCatalogAndBindings();
   };
-
-  const renderPromptLeaf = (name: string, keyPrefix: string) => {
-    const summary = summaryByName.get(name);
-    const active = name === selectedName;
-    return (
-      <li key={`${keyPrefix}:${name}`}>
-        <button
-          type="button"
-          className="prompts-tree-leaf"
-          data-active={active ? "true" : undefined}
-          aria-current={active ? "true" : undefined}
-          onClick={() => setSelectedName(name)}
-          title={summary ? `${name} (${formatBytes(summary.byteLength)})` : name}
-        >
-          <FileText size={12} strokeWidth={1.75} className="prompts-leaf-icon" aria-hidden="true" />
-          <span className="prompts-item-name mono truncate">{name}</span>
-          {summary ? (
-            <span className="prompts-leaf-size tabular">{formatBytes(summary.byteLength)}</span>
-          ) : null}
-        </button>
-      </li>
-    );
-  };
-
-  const hubItems = bindings.hub.filter(matchesQuery);
-  const filteredUnbound = unboundNames.filter(matchesQuery);
 
   return (
     <div
@@ -313,7 +350,7 @@ export function PromptsModal({
         className="prompts-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Prompt catalog"
+        aria-label="Prompts"
       >
         <header className="prompts-modal-header">
           <div className="prompts-modal-title-group">
@@ -346,14 +383,14 @@ export function PromptsModal({
         </header>
 
         <div className="prompts-modal-body">
-          <aside className="prompts-sidebar" aria-label="Prompt scope tree">
+          <aside className="prompts-sidebar" aria-label="Prompt scopes">
             {prompts.length > 4 ? (
               <label className="prompts-search">
                 <Search size={12} strokeWidth={1.75} aria-hidden="true" />
                 <input
                   type="search"
                   className="prompts-search-input"
-                  placeholder="Filter prompts…"
+                  placeholder="Filter catalog…"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                 />
@@ -367,221 +404,29 @@ export function PromptsModal({
             ) : listLoading && prompts.length === 0 ? (
               <p className="prompts-empty">Loading prompts…</p>
             ) : (
-              <nav className="prompts-tree" aria-label="Binding scopes">
-                {/* 1. Hub (global top-level) */}
-                <details className="prompts-tree-group" open>
-                  <summary className="prompts-tree-section">
-                    <ChevronRight size={12} className="prompts-tree-chevron" aria-hidden="true" />
-                    <Globe size={12} strokeWidth={1.75} aria-hidden="true" />
-                    <span className="prompts-tree-section-label">Hub</span>
-                    <span className="prompts-tree-count tabular">{hubItems.length}</span>
-                  </summary>
-                  {hubItems.length > 0 ? (
-                    <ul className="prompts-tree-list">
-                      {hubItems.map((name) => renderPromptLeaf(name, "hub"))}
-                    </ul>
-                  ) : (
-                    <p className="prompts-tree-none">No bound prompts</p>
-                  )}
-                </details>
-
-                {/* 2. Workspaces */}
-                <details className="prompts-tree-group" open>
-                  <summary className="prompts-tree-section">
-                    <ChevronRight size={12} className="prompts-tree-chevron" aria-hidden="true" />
-                    <Folder size={12} strokeWidth={1.75} aria-hidden="true" />
-                    <span className="prompts-tree-section-label">Workspaces</span>
-                    <span className="prompts-tree-count tabular">{workspaceIds.length}</span>
-                  </summary>
-                  {workspaceIds.length === 0 ? (
-                    <p className="prompts-tree-none">No workspaces</p>
-                  ) : (
-                    <div className="prompts-tree-subgroups">
-                      {workspaceIds.map((wsId) => {
-                        const items = (bindings.workspaces.get(wsId) ?? []).filter(matchesQuery);
-                        return (
-                          <details
-                            key={wsId}
-                            className="prompts-tree-subgroup"
-                            open={items.length > 0}
-                          >
-                            <summary className="prompts-tree-subhead">
-                              <ChevronRight
-                                size={11}
-                                className="prompts-tree-chevron"
-                                aria-hidden="true"
-                              />
-                              <span className="truncate" title={wsId}>
-                                {wsId}
-                              </span>
-                              <span className="prompts-tree-count tabular">{items.length}</span>
-                            </summary>
-                            {items.length > 0 ? (
-                              <ul className="prompts-tree-list prompts-tree-list-nested">
-                                {items.map((name) => renderPromptLeaf(name, `ws:${wsId}`))}
-                              </ul>
-                            ) : (
-                              <p className="prompts-tree-none prompts-tree-none-nested">None</p>
-                            )}
-                          </details>
-                        );
-                      })}
-                    </div>
-                  )}
-                </details>
-
-                {/* 3. Workers */}
-                <details className="prompts-tree-group" open>
-                  <summary className="prompts-tree-section">
-                    <ChevronRight size={12} className="prompts-tree-chevron" aria-hidden="true" />
-                    <Server size={12} strokeWidth={1.75} aria-hidden="true" />
-                    <span className="prompts-tree-section-label">Workers</span>
-                    <span className="prompts-tree-count tabular">{workers.length}</span>
-                  </summary>
-                  {workers.length === 0 ? (
-                    <p className="prompts-tree-none">No workers</p>
-                  ) : (
-                    <div className="prompts-tree-subgroups">
-                      {workers.map((worker) => {
-                        const label = workerLabel(worker);
-                        const items = (bindings.workers.get(worker.workerId) ?? []).filter(
-                          matchesQuery,
-                        );
-                        return (
-                          <details
-                            key={worker.workerId}
-                            className="prompts-tree-subgroup"
-                            open={items.length > 0}
-                          >
-                            <summary className="prompts-tree-subhead">
-                              <ChevronRight
-                                size={11}
-                                className="prompts-tree-chevron"
-                                aria-hidden="true"
-                              />
-                              <span className="truncate" title={`${label} (${worker.workerId})`}>
-                                {label}
-                              </span>
-                              <span className="prompts-tree-count tabular">{items.length}</span>
-                            </summary>
-                            {items.length > 0 ? (
-                              <ul className="prompts-tree-list prompts-tree-list-nested">
-                                {items.map((name) =>
-                                  renderPromptLeaf(name, `worker:${worker.workerId}`),
-                                )}
-                              </ul>
-                            ) : (
-                              <p className="prompts-tree-none prompts-tree-none-nested">None</p>
-                            )}
-                          </details>
-                        );
-                      })}
-                    </div>
-                  )}
-                </details>
-
-                {/* 4. Unbound catalog entries (so no prompt is ever hidden) */}
-                {filteredUnbound.length > 0 ? (
-                  <details className="prompts-tree-group" open>
-                    <summary className="prompts-tree-section">
-                      <ChevronRight size={12} className="prompts-tree-chevron" aria-hidden="true" />
-                      <span className="prompts-tree-section-label">Unbound</span>
-                      <span className="prompts-tree-count tabular">{filteredUnbound.length}</span>
-                    </summary>
-                    <ul className="prompts-tree-list">
-                      {filteredUnbound.map((name) => renderPromptLeaf(name, "unbound"))}
-                    </ul>
-                  </details>
-                ) : null}
-              </nav>
+              <PromptScopeTree
+                workspaces={scopeWorkspaces}
+                workers={workers}
+                bindings={bindings}
+                catalog={catalog}
+                query={query}
+                selection={selection}
+                onSelect={setSelection}
+              />
             )}
           </aside>
 
-          <main className="prompts-preview" aria-label="Prompt preview">
-            {selectedName === null ? (
-              <div className="prompts-preview-empty">
-                {listLoading ? "Loading…" : "Select a prompt to preview."}
-              </div>
-            ) : (
-              <>
-                <div className="prompts-preview-head">
-                  <div className="prompts-preview-identity">
-                    <h3 className="prompts-preview-name mono">{selectedName}</h3>
-                    <div className="prompts-preview-meta-row">
-                      {selectedSummary ? (
-                        <span className="prompts-preview-meta tabular">
-                          {formatBytes(selectedSummary.byteLength)} · Updated{" "}
-                          {formatRelativeTime(selectedSummary.updatedAtMs)}
-                        </span>
-                      ) : null}
-                      {selectedScopes.length > 0 ? (
-                        <span className="prompts-scope-tags">
-                          {selectedScopes.map((scope) => (
-                            <span key={scope} className="prompts-scope-tag">
-                              {scope}
-                            </span>
-                          ))}
-                        </span>
-                      ) : (
-                        <span className="prompts-scope-tag">Unbound</span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="prompts-preview-tools">
-                    <div className="prompts-view-switch" role="group" aria-label="View format">
-                      <button
-                        type="button"
-                        className="prompts-view-btn"
-                        data-active={viewMode === "preview" ? "true" : undefined}
-                        onClick={() => setViewMode("preview")}
-                      >
-                        Preview
-                      </button>
-                      <button
-                        type="button"
-                        className="prompts-view-btn"
-                        data-active={viewMode === "raw" ? "true" : undefined}
-                        onClick={() => setViewMode("raw")}
-                      >
-                        Raw
-                      </button>
-                    </div>
-                    {selectedRecord !== null ? (
-                      <button
-                        type="button"
-                        className="prompts-copy-btn"
-                        onClick={() =>
-                          onCopyText(`Prompt ${selectedRecord.name}`, selectedRecord.text)
-                        }
-                        title="Copy prompt text"
-                      >
-                        <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
-                        <span>Copy</span>
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-
-                <div className="prompts-preview-content">
-                  {detailError ? (
-                    <p className="prompts-empty prompts-error" role="alert">
-                      {detailError}
-                    </p>
-                  ) : detailLoading || selectedRecord === null ? (
-                    <p className="prompts-empty">Loading prompt…</p>
-                  ) : viewMode === "raw" ? (
-                    <pre className="prompts-raw-text">{selectedRecord.text}</pre>
-                  ) : (
-                    <Suspense
-                      fallback={<pre className="prompts-raw-text">{selectedRecord.text}</pre>}
-                    >
-                      <ResultMarkdown markdown={selectedRecord.text} />
-                    </Suspense>
-                  )}
-                </div>
-              </>
-            )}
-          </main>
+          <PromptPreview
+            selection={selection}
+            listLoading={listLoading}
+            name={selectedName}
+            summary={selectedSummary}
+            record={selectedRecord}
+            scopes={selectedScopes}
+            loading={detailLoading}
+            error={detailError}
+            onCopyText={onCopyText}
+          />
         </div>
       </section>
     </div>
