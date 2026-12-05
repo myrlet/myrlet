@@ -135,7 +135,11 @@ The claiming Worker reports one **run record**, one ordered **activity timeline*
 
 ```text
 Task
-├── deliverable.summary?            // last assistant text; absent if none
+├── deliverable
+│   ├── summary?                    // last assistant text; absent if none
+│   ├── result?                     // latest result.md content and digest
+│   ├── artifacts[]                 // explicitly registered files stored by Hub
+│   └── links[]                     // explicitly registered external URLs
 ├── run?
 │   ├── executorKind                // claude | codex | pi
 │   ├── model?                      // read from the Harness output only; null when not emitted
