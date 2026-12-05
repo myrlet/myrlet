@@ -140,11 +140,25 @@ async fn json_usage_errors_are_single_json_objects() {
     let message = error["error"]["message"].as_str().unwrap();
     assert!(message.contains("unknown command"), "{message}");
 
-    // A parse failure that never reached the flag still honours it when present.
+    // `--json` counts only where a flag name is expected. After an unknown command it is
+    // never reached, so the failure stays human-readable.
     let (code, _, err) = run(&["bogus", "--json"], None, None).await;
     assert_eq!(code, ExitCode::from(2u8), "{err}");
-    let error: Value = serde_json::from_str(err.trim()).expect("stderr is valid JSON");
-    assert_eq!(error["error"]["code"], "UsageError");
+    assert!(err.starts_with("error: "), "{err}");
+    assert!(serde_json::from_str::<Value>(err.trim()).is_err(), "{err}");
+
+    // A value flag owns the next token, so a `--json` used as a value never switches the
+    // error format even when a later token fails the parse.
+    let (code, _, err) = run(
+        &[
+            "tasks", "cancel", "task_01", "--reason", "--json", "--bogus",
+        ],
+        Some("http://127.0.0.1:1"),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(err.starts_with("error: "), "{err}");
 }
 
 #[tokio::test]

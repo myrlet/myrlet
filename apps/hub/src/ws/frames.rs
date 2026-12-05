@@ -14,8 +14,8 @@
 
 use axum::extract::ws::{Message, WebSocket};
 use myrlet_protocol::{
-    HubHeartbeatAckPayload, TaskCancelledAckPayload, TaskCancelledPayload, WorkerId,
-    WorkerWireEnvelope, WorkerWireKind, WORKER_PROTOCOL_VERSION,
+    HubHeartbeatAckPayload, TaskCancelledAckPayload, TaskCancelledPayload, WorkerHeartbeatPayload,
+    WorkerId, WorkerWireEnvelope, WorkerWireKind, WORKER_PROTOCOL_VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -127,7 +127,16 @@ pub(super) async fn dispatch(
     now: i64,
 ) -> Dispatched {
     match kind {
-        WorkerWireKind::WorkerHeartbeat => heartbeat(state, worker_id, connection_id, now).await,
+        WorkerWireKind::WorkerHeartbeat => {
+            // The envelope carries `payload` as a generic value, so the typed payload's own
+            // `deny_unknown_fields` only applies once it is decoded here. An unrecognized
+            // heartbeat must not extend the lease.
+            if decode::<WorkerHeartbeatPayload>(payload).is_none() {
+                tracing::warn!(%worker_id, "worker.heartbeat payload is invalid");
+                return Dispatched::ProtocolError("worker.heartbeat payload is invalid");
+            }
+            heartbeat(state, worker_id, connection_id, now).await
+        }
         WorkerWireKind::TaskCancelled => {
             cancelled(state, worker_id, connection_id, payload, now).await
         }

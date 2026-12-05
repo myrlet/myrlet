@@ -248,7 +248,7 @@ pub async fn register_artifact(
         body,
         move |store, worker_id, request: ArtifactRegistrationRequest, now_ms| async move {
             let task_id = ids::task_id(task_id)?;
-            let artifact_id = ids::deliverable_id(&artifact_id)?;
+            let artifact_id = ids::artifact_id(artifact_id.clone())?;
             Ok(store
                 .register_artifact(root, worker_id, task_id, artifact_id, request, now_ms)
                 .await?)
@@ -271,7 +271,7 @@ pub async fn report_artifact_chunk(
         body,
         move |store, worker_id, request: ArtifactChunkRequest, now_ms| async move {
             let task_id = ids::task_id(task_id)?;
-            let artifact_id = ids::deliverable_id(&artifact_id)?;
+            let artifact_id = ids::artifact_id(artifact_id.clone())?;
             Ok(store
                 .record_artifact_chunk(root, worker_id, task_id, artifact_id, request, now_ms)
                 .await
@@ -295,7 +295,7 @@ pub async fn finalize_artifact(
         body,
         move |store, worker_id, _request: ArtifactFinalizeRequest, now_ms| async move {
             let task_id = ids::task_id(task_id)?;
-            let artifact_id = ids::deliverable_id(&artifact_id)?;
+            let artifact_id = ids::artifact_id(artifact_id.clone())?;
             Ok(store
                 .finalize_artifact(root, worker_id, task_id, artifact_id, now_ms)
                 .await?)
@@ -313,7 +313,7 @@ pub async fn delete_artifact(
     let root = state.config.home.hub_artifacts_dir();
     delete_worker_resource(state, headers, move |store, worker_id, now_ms| async move {
         let task_id = ids::task_id(task_id)?;
-        let artifact_id = ids::deliverable_id(&artifact_id)?;
+        let artifact_id = ids::artifact_id(artifact_id.clone())?;
         Ok(store
             .delete_artifact(root, worker_id, task_id, artifact_id, now_ms)
             .await?)
@@ -334,7 +334,7 @@ pub async fn register_link(
         body,
         move |store, worker_id, request: LinkRegistrationRequest, now_ms| async move {
             let task_id = ids::task_id(task_id)?;
-            let link_id = ids::deliverable_id(&link_id)?;
+            let link_id = ids::link_id(link_id.clone())?;
             Ok(store
                 .register_link(worker_id, task_id, link_id, request, now_ms)
                 .await?)
@@ -351,7 +351,7 @@ pub async fn delete_link(
 ) -> Result<Response, ApiError> {
     delete_worker_resource(state, headers, move |store, worker_id, now_ms| async move {
         let task_id = ids::task_id(task_id)?;
-        let link_id = ids::deliverable_id(&link_id)?;
+        let link_id = ids::link_id(link_id.clone())?;
         Ok(store
             .delete_link(worker_id, task_id, link_id, now_ms)
             .await?)

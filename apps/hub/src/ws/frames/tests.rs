@@ -291,6 +291,34 @@ async fn an_invalid_cancelled_payload_is_a_protocol_error() {
     );
 }
 
+/// A heartbeat payload that does not match its typed schema is a protocol error and must
+/// not extend the lease, even though the envelope itself decoded.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invalid_heartbeat_payload_is_a_protocol_error() {
+    let (_home, state, worker_id) = hub_with_worker().await;
+    let _conn = install(&state, &worker_id, "conn_live").await;
+    let before = last_seen(&state, &worker_id).await;
+
+    let outcome = dispatch(
+        &state,
+        &worker_id,
+        "conn_live",
+        WorkerWireKind::WorkerHeartbeat,
+        json!({ "unexpected": true }),
+        i64::MAX,
+    )
+    .await;
+    assert_eq!(
+        outcome,
+        Dispatched::ProtocolError("worker.heartbeat payload is invalid")
+    );
+    assert_eq!(
+        last_seen(&state, &worker_id).await,
+        before,
+        "an invalid heartbeat never refreshes the lease"
+    );
+}
+
 /// A current session's heartbeat still works normally.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_current_session_heartbeats() {

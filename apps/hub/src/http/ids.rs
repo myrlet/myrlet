@@ -46,14 +46,24 @@ pub fn workspace_id(raw: String) -> Result<myrlet_protocol::WorkspaceId, ApiErro
     ))
 }
 
-/// Bound one path segment to an opaque Artifact or Link identifier.
-pub fn deliverable_id(raw: &str) -> Result<String, ApiError> {
-    if is_deliverable_id(raw) {
-        return Ok(raw.to_string());
+/// Bound one path segment to an opaque Artifact identifier.
+pub fn artifact_id(raw: String) -> Result<String, ApiError> {
+    deliverable_id(raw, "artifactId")
+}
+
+/// Bound one path segment to an opaque Link identifier.
+pub fn link_id(raw: String) -> Result<String, ApiError> {
+    deliverable_id(raw, "linkId")
+}
+
+/// Bound one path segment to an Artifact or Link identifier, naming its route parameter.
+fn deliverable_id(raw: String, param: &'static str) -> Result<String, ApiError> {
+    if is_deliverable_id(&raw) {
+        return Ok(raw);
     }
     Err(ApiError::invalid_param(
-        "deliverableId",
-        "the Artifact or Link id is not valid",
+        param,
+        format!("{param} is not a valid Artifact or Link identifier"),
         "ids are 1-64 lowercase letters, digits, '_' or '-', starting with a letter",
     ))
 }

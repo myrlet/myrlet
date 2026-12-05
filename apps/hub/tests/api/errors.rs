@@ -95,6 +95,19 @@ async fn query_parameters_are_validated_on_activity_and_events() {
     let duplicate_cursor = hub.get_admin("/v1/events?cursor=1&cursor=2").await;
     assert_eq!(duplicate_cursor.0, 400, "{}", duplicate_cursor.1);
     assert_eq!(duplicate_cursor.1["param"], "cursor");
+
+    // A present but unreadable Last-Event-ID is rejected, never treated as absent so the
+    // query cursor could silently take over.
+    let invalid_header = reqwest::Client::new()
+        .get(format!("{}/v1/events?cursor=1", hub.base))
+        .bearer_auth(common::ADMIN)
+        .header("last-event-id", "not-a-sequence")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid_header.status().as_u16(), 400);
+    let body: Value = invalid_header.json().await.unwrap();
+    assert_eq!(body["param"], "Last-Event-ID", "{body}");
 }
 
 #[tokio::test]

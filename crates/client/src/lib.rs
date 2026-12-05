@@ -15,7 +15,7 @@ mod wire;
 mod workers;
 mod workspaces;
 
-pub use error::ClientError;
+pub use error::{ClientError, HttpDetail, UnauthorizedDetail};
 pub use ops::{decode_direct, Client};
 pub use sse::{decode_hub_event, SseFrame, SseParser, MAX_FRAME_BYTES};
 pub use stream::{EventStream, EVENT_CHANNEL_CAPACITY};

@@ -256,7 +256,7 @@ pub async fn task_artifact(
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
     let task_id = ids::task_id(task_id)?;
-    let artifact_id = ids::deliverable_id(&artifact_id)?;
+    let artifact_id = ids::artifact_id(artifact_id.clone())?;
     if caller.is_global() {
         return artifact_response(state, task_id, artifact_id).await;
     }

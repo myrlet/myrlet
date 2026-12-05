@@ -158,7 +158,12 @@ async fn hub_errors_map_to_typed_client_errors() {
     let client = Client::new(spawn(app).await, "stale-token").unwrap();
 
     let error = client.snapshot().await.unwrap_err();
-    assert_eq!(error, ClientError::Unauthorized);
+    // The Hub's structured 401 body survives so the caller keeps its message.
+    let ClientError::Unauthorized(Some(detail)) = &error else {
+        panic!("expected a structured unauthorized error: {error:?}");
+    };
+    assert_eq!(detail.code, "Unauthorized");
+    assert_eq!(detail.message, "invalid token");
     assert!(!error.is_retryable());
 
     let error = client.get_task(&TaskId::new("task_01")).await.unwrap_err();
@@ -185,15 +190,10 @@ async fn http_error_details_are_parsed() {
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
 
     let error = client.stats().await.unwrap_err();
-    let ClientError::Http {
-        hint, field, param, ..
-    } = &error
-    else {
-        panic!("expected an HTTP error");
-    };
-    assert_eq!(hint.as_deref(), Some("use 1..=2000"));
-    assert_eq!(field.as_deref(), Some("limit"));
-    assert_eq!(param.as_deref(), Some("limit"));
+    let detail = error.http_detail().expect("expected an HTTP detail");
+    assert_eq!(detail.hint.as_deref(), Some("use 1..=2000"));
+    assert_eq!(detail.field.as_deref(), Some("limit"));
+    assert_eq!(detail.param.as_deref(), Some("limit"));
     assert!(
         error
             .to_string()

@@ -295,21 +295,35 @@ fn resume_cursor(headers: &HeaderMap, query: Option<&str>) -> Result<u64, ApiErr
             }
         }
     }
-    let header = headers
-        .get("last-event-id")
-        .and_then(|value| value.to_str().ok());
-    if let Some(raw) = header {
+    // `Last-Event-ID` wins over `?cursor=<seq>`. A present-but-unreadable header is a bad
+    // request, not an absent header: falling through to the query cursor would silently
+    // resume from a position the client did not ask for.
+    if let Some(value) = headers.get("last-event-id") {
+        let raw = value.to_str().map_err(|_| invalid_event_cursor())?;
         return raw
             .trim()
             .parse::<u64>()
-            .map_err(|_| ApiError::bad_request("Last-Event-ID must be an event sequence"));
+            .map_err(|_| invalid_event_cursor());
     }
     if let Some(raw) = cursor {
-        return raw
-            .parse::<u64>()
-            .map_err(|_| ApiError::bad_request("cursor must be an event sequence"));
+        return raw.parse::<u64>().map_err(|_| {
+            ApiError::invalid_param(
+                "cursor",
+                "cursor must be an event sequence",
+                "pass cursor as a nonnegative integer event sequence",
+            )
+        });
     }
     Ok(0)
+}
+
+/// One rejected `Last-Event-ID` header, whether its bytes or its value are unreadable.
+fn invalid_event_cursor() -> ApiError {
+    ApiError::invalid_param(
+        "Last-Event-ID",
+        "Last-Event-ID must be an event sequence",
+        "send Last-Event-ID as a nonnegative integer event sequence",
+    )
 }
 
 #[cfg(test)]

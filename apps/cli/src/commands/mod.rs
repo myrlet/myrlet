@@ -111,21 +111,38 @@ pub(super) fn runtime(error: ClientError) -> CliError {
 
 /// Render one client failure, appending the Hub's structured remediation fields.
 fn client_error_message(error: &ClientError) -> String {
-    let mut message = error.to_string();
-    if let ClientError::Http {
-        hint, field, param, ..
-    } = error
-    {
-        for (label, value) in [("hint", hint), ("field", field), ("param", param)] {
-            if let Some(value) = value {
+    match error {
+        ClientError::Unauthorized(Some(detail)) => {
+            let mut message = format!("Hub rejected the bearer credential: {}", detail.message);
+            if let Some(hint) = &detail.hint {
                 message.push_str(&format!(
-                    "\n{label}: {}",
-                    crate::output::sanitize_terminal(value)
+                    "\nhint: {}",
+                    crate::output::sanitize_terminal(hint)
                 ));
             }
+            message
         }
+        ClientError::Http { .. } => {
+            let mut message = error.to_string();
+            if let Some(detail) = error.http_detail() {
+                for (label, value) in [
+                    ("hint", &detail.hint),
+                    ("field", &detail.field),
+                    ("param", &detail.param),
+                    ("requestId", &detail.request_id),
+                ] {
+                    if let Some(value) = value {
+                        message.push_str(&format!(
+                            "\n{label}: {}",
+                            crate::output::sanitize_terminal(value)
+                        ));
+                    }
+                }
+            }
+            message
+        }
+        other => other.to_string(),
     }
-    message
 }
 
 /// Map a submit/retry/import failure whose outcome may be unknown.
@@ -153,7 +170,7 @@ fn error_may_have_committed(error: &ClientError) -> bool {
         ClientError::InvalidUrl(_)
         | ClientError::InvalidArgument(_)
         | ClientError::CursorExpired
-        | ClientError::Unauthorized
+        | ClientError::Unauthorized(_)
         | ClientError::StreamOverflow => false,
     }
 }
@@ -197,36 +214,21 @@ mod tests {
 
     #[test]
     fn only_ambiguous_outcomes_keep_the_idempotency_key_hint() {
+        fn http(status: u16, code: &str, message: &str) -> ClientError {
+            ClientError::Http {
+                status,
+                code: code.to_string(),
+                message: message.to_string(),
+                detail: None,
+            }
+        }
+
         let ambiguous = [
             ClientError::Transport("connection reset".to_string()),
             ClientError::Decode("bad response body".to_string()),
-            ClientError::Http {
-                status: 408,
-                code: "RequestTimeout".to_string(),
-                message: "timed out".to_string(),
-                hint: None,
-                field: None,
-                param: None,
-                current_tier: None,
-            },
-            ClientError::Http {
-                status: 429,
-                code: "TooManyRequests".to_string(),
-                message: "slow down".to_string(),
-                hint: None,
-                field: None,
-                param: None,
-                current_tier: None,
-            },
-            ClientError::Http {
-                status: 503,
-                code: "Unavailable".to_string(),
-                message: "draining".to_string(),
-                hint: None,
-                field: None,
-                param: None,
-                current_tier: None,
-            },
+            http(408, "RequestTimeout", "timed out"),
+            http(429, "TooManyRequests", "slow down"),
+            http(503, "Unavailable", "draining"),
         ];
         for error in ambiguous {
             let message = message(error);
@@ -237,16 +239,32 @@ mod tests {
         }
 
         for status in [400, 403, 404, 409, 413] {
-            let message = message(ClientError::Http {
-                status,
-                code: "Rejected".to_string(),
-                message: "rejected".to_string(),
-                hint: None,
-                field: None,
-                param: None,
-                current_tier: None,
-            });
+            let message = message(http(status, "Rejected", "rejected"));
             assert!(!message.contains("--idempotency-key"), "{message}");
         }
+    }
+
+    #[test]
+    fn a_structured_http_error_appends_its_remediation_and_request_id() {
+        let error = ClientError::Http {
+            status: 400,
+            code: "InvalidInput".to_string(),
+            message: "the reason is too long".to_string(),
+            detail: Some(Box::new(myrlet_client::HttpDetail {
+                hint: Some("keep it under 2000 characters".into()),
+                field: Some("reason".into()),
+                param: Some("reason".into()),
+                request_id: Some("req_9".into()),
+                current_tier: None,
+            })),
+        };
+        let rendered = client_error_message(&error);
+        assert!(
+            rendered.contains("hint: keep it under 2000 characters"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("field: reason"), "{rendered}");
+        assert!(rendered.contains("param: reason"), "{rendered}");
+        assert!(rendered.contains("requestId: req_9"), "{rendered}");
     }
 }

@@ -406,10 +406,12 @@ pub fn parse_args(args: &[String]) -> Result<ParsedCli, ParseFailure> {
         // A `--help` in a command's flag position wins over that command's own
         // diagnostics, so `tasks show --help` still prints the reference.
         Err(_) if scanner.help => Command::Help,
+        // `scanner.json` is set only where a flag name is expected, so a value flag whose
+        // value happens to be `--json` never switches the error format.
         Err(error) => {
             return Err(ParseFailure {
                 error,
-                json: scanner.json || args.iter().any(|arg| arg == "--json"),
+                json: scanner.json,
             })
         }
     };
