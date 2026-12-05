@@ -46,6 +46,7 @@ printf '<sample>'
 
 [Next](next.md#details) and [contract](../architecture/context.md).
 [Titled](next.md#details "Guide title").
+[Query](https://example.com/?a=1&b=2).
 `);
   await writeFile(path.join(guides, 'next.md'), '# Next\n\n## Details\n');
   execFileSync(process.execPath, [path.join(site, 'build-docs.mjs')]);
@@ -127,6 +128,11 @@ test('queued and finished use distinct status glyphs', async () => {
 test('a titled Markdown link keeps the title out of its href', () => {
   assert.match(article, /<a href="\.\/next#details" title="Guide title">Titled<\/a>/);
   assert.doesNotMatch(article, /href="[^"]*Guide title[^"]*"/);
+});
+
+test('a URL query string is escaped exactly once', () => {
+  assert.match(article, /href="https:\/\/example\.com\/\?a=1&amp;b=2"/);
+  assert.doesNotMatch(article, /&amp;amp;/);
 });
 
 test('generated guides carry the shared adaptive theme contract', () => {

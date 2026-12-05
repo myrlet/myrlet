@@ -18,12 +18,15 @@ Only configure the Harness types you intend to use. A Worker can expose any none
 Example `worker.yaml`:
 
 ```yaml
+hub: https://hub.example.invalid
 slots: 2
 executors:
   - kind: claude
     path: /usr/local/bin/claude
   - kind: codex
 ```
+
+Replace the placeholder Hub URL with the Worker's real Hub. The example then matches the required `worker.yaml` shape and is ready for `worker check-config` once the named executables exist.
 
 Each kind appears at most once. The `process` kind is for tests, demos, and custom bridges; it captures no Activity and has no session.
 

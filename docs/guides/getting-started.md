@@ -2,7 +2,7 @@
 
 Myrlet is a self-hosted Task Broker. One Hub owns the Task record; enrolled Workers on the machines you control claim ready Tasks, launch the configured coding Harness (Claude Code, Codex, or Pi), and report Progress, a Markdown Result, and Activity back to the Hub. An Owner Agent or operator decides what the work means; the Hub never declares success or failure.
 
-This guide builds a local Hub, pairs one Worker, approves it, and submits a first Task. For containers, TLS, and multi-host deployment, continue with [Deployment](deployment.md). For the full command surface, see the [CLI reference](../reference/cli.md).
+This guide builds a local Hub, pairs one Worker, approves it, and submits a first Task. For containers, TLS, and multi-host deployment, continue with [Deployment](deployment.md). For the full command surface, see the [CLI reference](../../skills/myrlet/references/cli.md).
 
 Choose how you want to start:
 

@@ -39,16 +39,18 @@ The authority order is: this governance file for documentation rules; `docs/arch
 | [Hub API](architecture/hub-api.md) | HTTP/SSE routes, DTOs, errors, SSE mechanics, Snapshot, ingress bounds. |
 | [Storage, configuration, and runtime state](architecture/storage.md) | `MYRLET_HOME` layout, locks, SQLite tables, Worker Task records, YAML configuration, environment variables, and all fixed bounds. |
 | [Platform](architecture/platform.md) | Cargo crates, binaries and images, client surfaces, embedded Web UI, execution-local command surface. |
-| [CLI reference](reference/cli.md) | Exact `myrlet` command syntax, flags, credentials, output and exit behavior. |
+| [CLI reference](../skills/myrlet/references/cli.md) | Exact `myrlet` command syntax, flags, credentials, output and exit behavior. |
 | [UI Design System](design/ui-system.md) | Accepted visual, interaction, accessibility, responsive, and motion constraints for `apps/web`. |
 | [Development verification](contributing/verification.md) | Local check sequence, test-suite map, and cross-process acceptance scenarios. |
 | [Product brief](../PRODUCT.md) | Product positioning, target users, principles, and scope. |
 | [Contributing](../CONTRIBUTING.md) | Engineering conventions, review policy, pre-release policy, and PR workflow. |
 | [Agent instructions](../AGENTS.md) | Repository rules for coding Agents. |
-| [Agent Skills](../skills/) | Agent-facing operating and design instructions; they link to their owning documents instead of restating them. |
+| [Agent Skills](../skills/) | Agent-facing operating instructions and the Skill-local CLI reference; other topics link to their owning documents. |
 | [Security policy](../SECURITY.md) | Private vulnerability reporting and supported-version policy. |
 
 When a rule changes, change it in its owning document and link to it elsewhere. Do not copy the rule into a second document.
+
+An Agent Skill intended for standalone installation keeps every operational reference inside its own directory. Links to other owning documents use absolute repository URLs or are clearly optional background, so a copied Skill and its Hub-managed, claim-captured files remain usable offline.
 
 ## Guides
 

@@ -46,12 +46,7 @@ Progress, Summary, Activity, tool inputs and outputs, and the run record are unt
 
 ## Rotate and revoke credentials
 
-```bash
-myrlet --json workers rotate '<worker-id>'   # invalidate the old credential; keep the tier
-myrlet --json workers revoke '<worker-id>'   # remove trust and disconnect the Worker
-```
-
-Rotation closes active WSS sessions and preserves the permission tier. Revocation disconnects the Worker; re-pairing starts a fresh trust decision and resets the tier to `worker`. See [Pairing and Worker credentials](../architecture/authorization.md#pairing-and-worker-credentials).
+Use the complete rotation lifecycle in [Hub and Worker management — Rotate and revoke credentials](hub-worker-management.md#rotate-and-revoke-credentials). Rotation invalidates the previous credential and preserves the tier; revocation disconnects the Worker. Import the replacement only while the Worker is stopped, and never place a credential in command arguments, shell history, logs, or shared files. The rules are owned by [Pairing and Worker credentials](../architecture/authorization.md#pairing-and-worker-credentials).
 
 ## Secure the Web UI
 

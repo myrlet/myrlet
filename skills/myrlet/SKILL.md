@@ -7,9 +7,8 @@ description: Submit, inspect, claim, and monitor Myrlet Hub Tasks, and report do
 
 Use the `myrlet` CLI (built on `myrlet-client`). Do not build another HTTP client, scheduler, or Worker loop.
 
-- Exact command syntax and exit behavior: [CLI reference](../../docs/reference/cli.md).
-- Normative contract: [Architecture](../../docs/architecture/README.md).
-- User-facing procedures: [Task workflow](../../docs/guides/tasks.md) and [Owner Agent integration](../../docs/guides/agent-integration.md).
+- Exact command syntax and exit behavior: [CLI reference](references/cli.md).
+- Online background (not required for offline operation): [Architecture](https://github.com/myrlet/myrlet/blob/main/docs/architecture/README.md), [Task workflow](https://github.com/myrlet/myrlet/blob/main/docs/guides/tasks.md), and [Owner Agent integration](https://github.com/myrlet/myrlet/blob/main/docs/guides/agent-integration.md).
 
 ## Authenticate
 
@@ -18,11 +17,11 @@ export MYRLET_HUB_URL='http://127.0.0.1:4140'
 export MYRLET_ADMIN_TOKEN='<hub-admin-token>'   # Admin only
 ```
 
-A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` (set `MYRLET_HOME`) and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential. The Admin token is a separate principal for Worker administration and cannot impersonate Worker execution. Never place tokens in command arguments, committed files, Task prompts, or logs. Authority is owned by [Authorization — Principals and permission tiers](../../docs/architecture/authorization.md#principals-and-permission-tiers).
+A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` (set `MYRLET_HOME`) and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential. The Admin token is a separate principal for Worker administration and cannot impersonate Worker execution. Never place tokens in command arguments, committed files, Task prompts, or logs. Authority is owned by [Authorization — Principals and permission tiers](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#principals-and-permission-tiers).
 
 ## Submit and inspect
 
-Submission authorizes execution; there is no separate dispatch step. Readiness and `blockedBy` are owned by [Task model — Submission and readiness](../../docs/architecture/task-model.md#submission-and-readiness).
+Submission authorizes execution; there is no separate dispatch step. Readiness and `blockedBy` are owned by [Task model — Submission and readiness](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#submission-and-readiness).
 
 ```bash
 myrlet --json tasks submit \
@@ -43,11 +42,11 @@ myrlet --json workers show '<worker-id>'
 myrlet --json events watch
 ```
 
-`tasks show` includes `blockedBy`, the claim, latest Progress steps, `resultMarkdown`, `harnessSummary`, the run record, and `activityCount`. Activity item bodies are read separately with `tasks activity`. Progress is an observation, not a countdown. The models are owned by [Harness integration — Activity capture](../../docs/architecture/harness-integration.md#activity-capture).
+`tasks show` includes `blockedBy`, the claim, latest Progress steps, `resultMarkdown`, `harnessSummary`, the run record, and `activityCount`. Activity item bodies are read separately with `tasks activity`. Progress is an observation, not a countdown. The models are owned by [Harness integration — Activity capture](https://github.com/myrlet/myrlet/blob/main/docs/architecture/harness-integration.md#activity-capture).
 
 ## Change pending work and cancel
 
-While a Task is unclaimed you may change its fields or dependencies. Among authorized writers the last write wins; there is no version fence. See [Task model — Edits to an unclaimed Task](../../docs/architecture/task-model.md#edits-to-an-unclaimed-task).
+While a Task is unclaimed you may change its fields or dependencies. Among authorized writers the last write wins; there is no version fence. See [Task model — Edits to an unclaimed Task](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#edits-to-an-unclaimed-task).
 
 ```bash
 myrlet --json tasks update '<task-id>' --depends-on '<other-id>'
@@ -59,11 +58,11 @@ myrlet --json tasks finish '<task-id>'   # coordination-only Task that was never
 myrlet --json tasks retry '<task-id>'    # new Task linked by sourceTaskId
 ```
 
-Cancelling a prerequisite does **not** release dependents; they stay `held` until edited or cancelled. Slot choice and `requiredCapabilities` are hard constraints; `preferredWorkerId`, `preferredRole`, and `preferredExecutorKind` are soft and never block a claim. Ownership authority is owned by [Authorization — Task ownership](../../docs/architecture/authorization.md#task-ownership).
+Cancelling a prerequisite does **not** release dependents; they stay `held` until edited or cancelled. Slot choice and `requiredCapabilities` are hard constraints; `preferredWorkerId`, `preferredRole`, and `preferredExecutorKind` are soft and never block a claim. Ownership authority is owned by [Authorization — Task ownership](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#task-ownership).
 
 ## Worker trust and catalog administration
 
-The Hub enables the `requireWorkerApproval` gate by default: a paired Worker is `pending` and claims nothing until an Admin approves it. The policy is owned by [Authorization — Worker trust and approval](../../docs/architecture/authorization.md#worker-trust-and-approval).
+The Hub enables the `requireWorkerApproval` gate by default: a paired Worker is `pending` and claims nothing until an Admin approves it. The policy is owned by [Authorization — Worker trust and approval](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#worker-trust-and-approval).
 
 ```bash
 myrlet --json workers approve '<worker-id>'
@@ -80,7 +79,7 @@ myrlet --json skills list
 myrlet --json bindings show workspace:release-1
 ```
 
-Catalog and binding models are owned by [Prompt and Skill Context](../../docs/architecture/context.md) and [Workspaces](../../docs/architecture/workspaces.md). Capability names must come from the Hub list.
+Catalog and binding models are owned by [Prompt and Skill Context](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md) and [Workspaces](https://github.com/myrlet/myrlet/blob/main/docs/architecture/workspaces.md). Capability names must come from the Hub list.
 
 ## Report from a Harness
 
@@ -101,7 +100,7 @@ The reply separates local receipt from Hub confirmation; a local receipt alone d
 
 ## Interpret status honestly
 
-Read the current status from `tasks show`. The five states and their legal transitions are owned by [Task model — Lifecycle](../../docs/architecture/task-model.md#lifecycle). `finished` is not a success or failure verdict, and `cancelled` is terminal but not proof that a remote process or side effect stopped.
+Read the current status from `tasks show`. The five states and their legal transitions are owned by [Task model — Lifecycle](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#lifecycle). `finished` is not a success or failure verdict, and `cancelled` is terminal but not proof that a remote process or side effect stopped.
 
 ## Retry safely
 

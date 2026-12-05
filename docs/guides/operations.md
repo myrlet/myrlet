@@ -1,6 +1,6 @@
 # Operations
 
-This guide covers day-to-day operation of a deployed Myrlet Hub and its Workers: health checks, fleet observation, log locations, drain and shutdown, and first-line troubleshooting. The underlying state model is owned by the [architecture contract](../architecture/README.md); exact commands by the [CLI reference](../reference/cli.md).
+This guide covers day-to-day operation of a deployed Myrlet Hub and its Workers: health checks, fleet observation, log locations, drain and shutdown, and first-line troubleshooting. The underlying state model is owned by the [architecture contract](../architecture/README.md); exact commands by the [CLI reference](../../skills/myrlet/references/cli.md).
 
 ## Health and readiness
 

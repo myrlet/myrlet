@@ -98,7 +98,7 @@ For humans and agents looking for exact specs and operational runbooks:
 | Backup, restore, upgrade, rollback | [Backup and Recovery](docs/guides/backup-and-recovery.md) |
 | Operational security | [Security Operations](docs/guides/security.md) |
 | Normative contract (`0.1.0`) | [Architecture Overview](docs/architecture/README.md) |
-| Exact CLI syntax | [CLI Reference](docs/reference/cli.md) |
+| Exact CLI syntax | [CLI Reference](skills/myrlet/references/cli.md) |
 | CLI skill for coding agents | [Myrlet Agent Skill](skills/myrlet/SKILL.md) |
 | Documentation rules and ownership map | [Documentation Governance](docs/README.md) · [Brand Assets](assets/brand/README.md) |
 

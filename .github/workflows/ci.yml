@@ -77,3 +77,22 @@ jobs:
 
       - name: Test workspace
         run: cargo test --workspace --all-targets
+
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # This runs on every pull request, including code-only changes, so a
+      # deleted or moved file cannot silently break a documentation link.
+      - name: Build documentation and validate links
+        run: |
+          node site/build-docs.mjs
+          node --test site/tests/*.test.mjs

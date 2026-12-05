@@ -1,6 +1,6 @@
 # Hub and Worker Management
 
-This guide covers the Admin and Owner operations that keep a Myrlet fleet usable: pairing, approval, permission tiers, credential rotation, capability names, logical Workspaces, and prompt/skill catalogs. Exact command syntax is in the [CLI reference](../reference/cli.md). Authority for each operation is owned by [Authorization](../architecture/authorization.md); the catalog models by [Workspaces](../architecture/workspaces.md) and [Prompt and Skill Context](../architecture/context.md).
+This guide covers the Admin and Owner operations that keep a Myrlet fleet usable: pairing, approval, permission tiers, credential rotation, capability names, logical Workspaces, and prompt/skill catalogs. Exact command syntax is in the [CLI reference](../../skills/myrlet/references/cli.md). Authority for each operation is owned by [Authorization](../architecture/authorization.md); the catalog models by [Workspaces](../architecture/workspaces.md) and [Prompt and Skill Context](../architecture/context.md).
 
 Most write operations require `MYRLET_ADMIN_TOKEN`. Reads of Worker status, Workspaces, and catalogs are available to Owner and Admin unless noted.
 
@@ -46,12 +46,34 @@ myrlet --json workers update '<worker-id>' \
 
 ## Rotate and revoke credentials
 
+Rotation invalidates the previous credential immediately and closes active WSS sessions while preserving the permission tier. Revocation removes trust and disconnects the Worker. Re-pairing a revoked ID starts a fresh trust decision, resets the tier to `worker`, and clears stored inventory. Rules are owned by [Pairing and Worker credentials](../architecture/authorization.md#pairing-and-worker-credentials); server-side revalidation is tracked by [#133](https://github.com/myrlet/myrlet/issues/133) (A3).
+
+### Rotate a credential
+
+1. Stop the Worker service and confirm it is no longer running. `credential-import` fails closed while the Worker holds `worker/worker.lock`.
+2. On the Admin host, write the rotated credential to a private file. The `umask` keeps it owner-only:
+   ```bash
+   umask 077
+   myrlet --json workers rotate '<worker-id>' > /secure/worker-credentials.json
+   ```
+3. Transfer that file to the Worker host over an authenticated private channel.
+4. Import it while the Worker is stopped:
+   ```bash
+   worker credential-import --file /secure/worker-credentials.json
+   rm /secure/worker-credentials.json
+   ```
+   `credential-import --stdin` is also accepted. Never put the credential in command arguments, shell history, logs, Task data, or chat.
+5. Restart the Worker and verify it reconnects:
+   ```bash
+   myrlet --json workers show '<worker-id>'
+   ```
+   Confirm the Worker is online and approved, and that it claims or connects normally.
+
+### Revoke a credential
+
 ```bash
-myrlet --json workers rotate '<worker-id>'
 myrlet --json workers revoke '<worker-id>'
 ```
-
-Rotation invalidates the previous credential immediately and closes active WSS sessions while preserving the permission tier. Revocation removes trust and disconnects the Worker. Re-pairing a revoked ID starts a fresh trust decision, resets the tier to `worker`, and clears stored inventory. Rules are owned by [Pairing and Worker credentials](../architecture/authorization.md#pairing-and-worker-credentials).
 
 ## Manage the capability list
 
