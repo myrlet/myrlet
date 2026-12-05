@@ -15,9 +15,11 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use futures::{SinkExt, StreamExt};
 use myrlet_protocol::{
-    ensure_private_dir, write_private_file_atomic, ActivityItem, ActivityUploadReceipt,
+    ensure_private_dir, sha256_hex, write_private_file_atomic, ActivityItem, ActivityUploadReceipt,
     ActivityUploadRequest, ArchiveChunkReceipt, ArchiveChunkRequest, ArchiveFinalizeReceipt,
     ArchiveFinalizeRequest, MyrletHome, RunRecord,
 };
@@ -95,6 +97,13 @@ pub enum Report {
 }
 
 #[derive(Clone)]
+struct ConfirmedArchive {
+    compressed: Vec<u8>,
+    raw_length: u64,
+    raw_sha256: String,
+}
+
+#[derive(Clone)]
 struct HubState {
     reports: UnboundedSender<Report>,
     frames: UnboundedSender<Value>,
@@ -134,6 +143,8 @@ struct HubState {
     malformed_result_reply: bool,
     /// Compressed archive chunks received per Task, assembled on finalization.
     archives: Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>>,
+    /// An archive the Hub has already confirmed and therefore never accepts new bytes for.
+    initial_archive: Option<Arc<ConfirmedArchive>>,
     /// Refuse every archive chunk/finalize request, modelling an interrupted transfer.
     archive_fails: Arc<AtomicBool>,
     /// Number of archive chunk requests observed, so a test can wait for an attempt.
@@ -610,6 +621,24 @@ pub async fn start_with_archive_failure() -> StubHub {
     .await
 }
 
+/// Start a stub Hub that already holds a confirmed archive for a different stdout stream.
+/// Chunk receipts report the immutable archive as confirmed, and finalization conflicts unless
+/// the Worker's declared uncompressed facts match the confirmed stream.
+pub async fn start_with_confirmed_archive(raw: &[u8]) -> StubHub {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    std::io::Write::write_all(&mut encoder, raw).expect("gzip fixture");
+    let compressed = encoder.finish().expect("gzip fixture");
+    launch(Options {
+        initial_archive: Some(ConfirmedArchive {
+            compressed,
+            raw_length: raw.len() as u64,
+            raw_sha256: sha256_hex(raw),
+        }),
+        ..Options::default()
+    })
+    .await
+}
+
 #[derive(Default)]
 struct Options {
     scoped_claim: Option<ScopedClaim>,
@@ -630,6 +659,8 @@ struct Options {
     malformed_result_reply: bool,
     /// Refuse archive chunk/finalize requests.
     archive_fails: bool,
+    /// An archive the Hub has already confirmed, with the facts it was confirmed under.
+    initial_archive: Option<ConfirmedArchive>,
 }
 
 async fn launch(options: Options) -> StubHub {
@@ -677,6 +708,7 @@ async fn launch(options: Options) -> StubHub {
         )),
         malformed_result_reply: options.malformed_result_reply,
         archives: Arc::default(),
+        initial_archive: options.initial_archive.map(Arc::new),
         archive_fails: Arc::clone(&archive_fails),
         archive_attempts: Arc::clone(&archive_attempts),
     };
@@ -950,6 +982,19 @@ async fn archive_chunks(
             Json(json!({ "error": "Unavailable", "message": "archive interrupted for test" })),
         );
     }
+    if let Some(archive) = &state.initial_archive {
+        // A confirmed archive is immutable; the Hub ignores further chunks but reports the
+        // confirmed state so the Worker still has to finalize against its own local facts.
+        let receipt = ArchiveChunkReceipt {
+            task_id: TaskId::new(task_id),
+            received_bytes: archive.compressed.len() as u64,
+            confirmed: true,
+        };
+        return (
+            StatusCode::OK,
+            Json(serde_json::to_value(receipt).expect("archive chunk receipt json")),
+        );
+    }
     let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(body.data_base64.as_bytes())
     else {
         return (
@@ -1017,6 +1062,32 @@ async fn archive_finalize(
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "error": "Unavailable", "message": "archive interrupted for test" })),
+        );
+    }
+    if let Some(archive) = &state.initial_archive {
+        let _ = state.reports.send(Report::Archive {
+            task_id: task_id.clone(),
+            compressed: archive.compressed.clone(),
+            raw_length: body.raw_length,
+            raw_sha256: body.raw_sha256.clone(),
+        });
+        if body.raw_length == archive.raw_length && body.raw_sha256 == archive.raw_sha256 {
+            let receipt = ArchiveFinalizeReceipt {
+                task_id: TaskId::new(task_id),
+                confirmed: true,
+                expires_at_ms: i64::MAX,
+            };
+            return (
+                StatusCode::OK,
+                Json(serde_json::to_value(receipt).expect("archive finalize receipt json")),
+            );
+        }
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "ArchiveConflict",
+                "message": "the confirmed archive differs from the local stdout"
+            })),
         );
     }
     let compressed = state
