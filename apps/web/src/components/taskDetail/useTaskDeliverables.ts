@@ -65,7 +65,6 @@ export function useTaskDeliverables(task: TaskRecord): TaskDeliverablesState {
       cancelled = true;
     };
     // `task` identity changes on every detail refresh; the parsed inputs do not.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task.id, resultMarkdown, referenceKey, triviallyEmpty]);
 
   if (triviallyEmpty) {
