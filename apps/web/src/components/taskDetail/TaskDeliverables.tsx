@@ -1,8 +1,7 @@
 import { ArrowUpRight, ChevronRight, CircleDot, File, FileText, GitCommitHorizontal, GitPullRequest, Link2 } from "lucide-react";
-import { useMemo } from "react";
 
 import type { TaskRecord } from "../../api/types";
-import { isRelated, taskDeliverables, type TaskDeliverable } from "../../model/taskDeliverables";
+import type { TaskDeliverable } from "../../model/taskDeliverables";
 import { hasResult } from "../../model/taskResult";
 
 const presentation = {
@@ -69,16 +68,16 @@ function ResourceList({
 /** Outputs only: PRs, commits, files, documents, and report Markdown. */
 export function TaskDeliverables({
   task,
+  outputs,
+  loaded,
   onOpenReport,
 }: {
   readonly task: TaskRecord;
+  readonly outputs: readonly TaskDeliverable[];
+  readonly loaded: boolean;
   readonly onOpenReport: (markdown: string, recordedAtMs: number | null) => void;
 }) {
   const { resultMarkdown, resultRecordedAtMs } = task;
-  const outputs = useMemo(
-    () => taskDeliverables(task).filter((item) => !isRelated(item)),
-    [task],
-  );
   const hasReport = hasResult(task);
 
   return (
@@ -99,7 +98,7 @@ export function TaskDeliverables({
       </div>
       {outputs.length > 0 ? (
         <ResourceList resources={outputs} ariaLabel="交付物列表" />
-      ) : !hasReport ? (
+      ) : !hasReport && loaded ? (
         <p className="task-section-empty">暂无交付物。</p>
       ) : null}
     </section>
@@ -107,11 +106,7 @@ export function TaskDeliverables({
 }
 
 /** Related references (e.g. linked Issues), kept cleanly separate from Deliverables. */
-export function TaskRelatedResources({ task }: { readonly task: TaskRecord }) {
-  const related = useMemo(
-    () => taskDeliverables(task).filter((item) => isRelated(item)),
-    [task],
-  );
+export function TaskRelatedResources({ related }: { readonly related: readonly TaskDeliverable[] }) {
   if (related.length === 0) return null;
 
   return (

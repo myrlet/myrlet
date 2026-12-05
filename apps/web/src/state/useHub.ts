@@ -28,7 +28,6 @@ import type {
 } from "../api/types";
 import { clearAuthToken, loadAuthToken, saveAuthToken } from "./authTokenCache";
 import { clearActivityCache } from "./activityRange";
-import { clearActivityUiCache } from "./activityUiCache";
 import { useCapabilities } from "./useCapabilities";
 import { useWorkspaces } from "./useWorkspaces";
 import { useActivityHints } from "./useActivityHints";
@@ -36,6 +35,7 @@ import { runEventLoop } from "./eventStream";
 import { defaultBaseUrl, describeConnectionError } from "./sessionHelpers";
 import { useSecurityTrust } from "./useSecurityTrust";
 import { useSnapshotRefresh } from "./useSnapshotRefresh";
+import type { RefreshOptions, SelectedRefresh } from "./useSnapshotRefresh";
 import { useTaskDetail } from "./useTaskDetail";
 import { useWorkerCommands } from "./useWorkerCommands";
 
@@ -50,6 +50,65 @@ const REFRESH_DEBOUNCE_MS = 150;
 
 const EMPTY_TASKS: readonly SnapshotTaskSummary[] = [];
 const EMPTY_WORKERS: readonly WorkerRecord[] = [];
+
+const NO_REFRESH: Required<RefreshOptions> = { selected: "none", settings: false };
+
+const SELECTED_RANK: Readonly<Record<SelectedRefresh, number>> = {
+  none: 0,
+  detail: 1,
+  full: 2,
+};
+
+/**
+ * What an SSE hint can actually invalidate.
+ *
+ * Frames are invalidation hints, never state. Activity grows without changing
+ * hierarchy, results and progress never change relations, and capabilities,
+ * Workspaces, and Workers are not part of the selected Task tree at all. Only a
+ * lifecycle or ownership change can reshape the tree, so only those ask for a
+ * full selected read.
+ */
+function refreshIntentFor(kind: HubEventEnvelope["kind"]): Required<RefreshOptions> {
+  switch (kind) {
+    case "task.activity":
+    case "task.result":
+    case "task.progress":
+    case "task.updated":
+    case "task.cancel_reported":
+      return { selected: "detail", settings: false };
+    case "task.created":
+    case "task.queued":
+    case "task.dispatched":
+    case "task.finished":
+    case "task.cancelled":
+    case "task.owner_changed":
+      return { selected: "full", settings: false };
+    case "capability.changed":
+    case "workspace.changed":
+    case "worker.paired":
+    case "worker.rotated":
+    case "worker.revoked":
+    case "worker.approved":
+    case "worker.updated":
+    case "worker.inventory_reported":
+      return NO_REFRESH;
+    default:
+      return NO_REFRESH;
+  }
+}
+
+function mergeIntent(
+  current: Required<RefreshOptions>,
+  next: Required<RefreshOptions>,
+): Required<RefreshOptions> {
+  return {
+    selected:
+      SELECTED_RANK[next.selected] > SELECTED_RANK[current.selected]
+        ? next.selected
+        : current.selected,
+    settings: current.settings || next.settings,
+  };
+}
 
 /**
  * Owns the authenticated Hub session, Snapshot, SSE loop, and Worker commands.
@@ -81,6 +140,8 @@ export function useHub() {
   /** Set by `useActivityHints`; session cleanup drops the pending hint. */
   const resetActivityHintsRef = useRef<() => void>(() => undefined);
   const cursorRef = useRef(0);
+  /** Accumulated invalidation scope for the debounced Snapshot refresh. */
+  const refreshIntentRef = useRef<Required<RefreshOptions>>(NO_REFRESH);
   /** Whether the SSE stream is open, so a recovered read can restore `connected`. */
   const streamOpenRef = useRef(false);
   /** Unmount fences the SSE loop, whose `finally` runs after cleanup refs clear. */
@@ -99,15 +160,15 @@ export function useHub() {
     cancelRefreshRetryRef.current();
     streamOpenRef.current = false;
     cursorRef.current = 0;
+    refreshIntentRef.current = NO_REFRESH;
     setSnapshot(null);
     setEventCursor(0);
     clearSettingsRef.current();
     setCapabilityRevision(0);
     setWorkspaceRevision(0);
     resetActivityHintsRef.current();
-    // Bearer-bearing Activity state and its view cache never outlive the session.
+    // Bearer-bearing Activity state never outlives the session.
     clearActivityCache();
-    clearActivityUiCache();
     // Worker commands watch this to drop a stale enrollment code and its owner.
     setViewGeneration((generation) => generation + 1);
   }, []);
@@ -221,12 +282,20 @@ export function useHub() {
 
       // The frame is an invalidation hint: cursor tracking and the debounced
       // Snapshot refresh below are the whole contract, no event log is kept.
+      // The kind decides how much of the selected Task read is worth repeating;
+      // bursts merge into one debounced refresh with the widest scope seen.
+      refreshIntentRef.current = mergeIntent(
+        refreshIntentRef.current,
+        refreshIntentFor(envelope.kind),
+      );
       if (refreshTimerRef.current !== null) {
         window.clearTimeout(refreshTimerRef.current);
       }
       refreshTimerRef.current = window.setTimeout(() => {
         refreshTimerRef.current = null;
-        void refreshAll();
+        const intent = refreshIntentRef.current;
+        refreshIntentRef.current = NO_REFRESH;
+        void refreshAll(intent);
       }, REFRESH_DEBOUNCE_MS);
     },
     [noteActivityHint, refreshAll],
@@ -251,8 +320,9 @@ export function useHub() {
           noteActivityReconnect();
           if (reconnected) {
             // Re-read the Snapshot so a refresh that failed while the stream
-            // was down cannot leave stale state marked connected.
-            void refreshAll();
+            // was down cannot leave stale state marked connected. A reconnect
+            // may also have missed a policy change.
+            void refreshAll({ settings: true });
           }
         },
         onEvent: handleEvent,
@@ -262,7 +332,7 @@ export function useHub() {
           }
         },
         onUnauthorized: () => failSession(client),
-        onCursorExpired: () => reloadSnapshot(client),
+        onCursorExpired: async () => (await reloadSnapshot(client)) === "applied",
         onResynced: () => {
           void refreshSelected();
         },
@@ -373,7 +443,9 @@ export function useHub() {
       const client = getClient();
       try {
         const result = await operation(client);
-        await refreshAll();
+        // A command can change a Task, a Worker, or the policy; refresh both
+        // the Snapshot and the Security & Trust read it may have touched.
+        await refreshAll({ settings: true });
         return result;
       } catch (mutationError) {
         if (mutationError instanceof HubApiError && mutationError.status === 401) {
@@ -439,6 +511,12 @@ export function useHub() {
     [snapshot],
   );
 
+  /** Manual refresh: the operator asked for the whole readable surface. */
+  const refresh = useCallback(
+    () => refreshAll({ selected: "full", settings: true }),
+    [refreshAll],
+  );
+
   useEffect(
     () => () => {
       unmountedRef.current = true;
@@ -468,7 +546,7 @@ export function useHub() {
     tasks,
     workers,
     eventCursor,
-    refresh: refreshAll,
+    refresh,
 
     /** Latest Activity invalidation hint; `null` until the first one arrives. */
     activityHint,

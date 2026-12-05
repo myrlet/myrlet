@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { SnapshotTaskSummary } from "../api/types";
 import "./task-hover-card.css";
 
-const ANCHORS = ".atlas-node[data-task-id]:not([data-filtered=out]), .list-row[data-task-id], .completed-dock-row[data-task-id]";
+const ANCHORS = ".atlas-node[data-task-id]:not([data-filtered=out]), .list-row[data-task-id]";
 const ANCHOR_GAP = 8;
 const VIEWPORT_MARGIN = 10;
 interface CardPosition { left: number; top: number; side: string }

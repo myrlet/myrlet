@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ActivityItem } from "../../api/types";
@@ -140,5 +140,69 @@ describe("ActivityTabView 4-kind support and raw archive download", () => {
     expect(archiveDownloadFilename(task, fixedMs)).toBe(
       "myrlet-wkr_01xyz-task_01abc-codex-20261205T042230Z.jsonl",
     );
+  });
+});
+
+describe("ActivityTabView focus idempotency", () => {
+  const items: readonly ActivityItem[] = [
+    { seq: 0, kind: "message", text: "start" },
+    {
+      seq: 1,
+      kind: "toolCall",
+      name: "Bash",
+      input: JSON.stringify({ command: "cargo test" }),
+      output: "ok",
+      isError: false,
+      status: "completed",
+    },
+  ];
+
+  function expandState(container: HTMLElement): string | null {
+    return (
+      container.querySelector('[data-seq="1"] button[aria-expanded]')?.getAttribute(
+        "aria-expanded",
+      ) ?? null
+    );
+  }
+
+  it("keeps a focused row open and does not re-scroll when the timeline is re-read", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const scroll = Element.prototype.scrollIntoView as unknown as ReturnType<typeof vi.fn>;
+    const task = makeTaskRecord("task-focus", { activityCount: 2 });
+
+    const view = render(
+      <ActivityTabView
+        task={task}
+        activity={makeActivityState(items)}
+        onCopyText={vi.fn()}
+        focusSeq={1}
+        hideTelemetry
+      />,
+    );
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(expandState(view.container)).toBe("true");
+    const scrollsAfterFocus = scroll.mock.calls.length;
+    expect(scrollsAfterFocus).toBeGreaterThan(0);
+
+    // A hint-driven refresh replaces the items array; the same focus target
+    // must stay open and must not scroll the reader again.
+    view.rerender(
+      <ActivityTabView
+        task={task}
+        activity={makeActivityState([...items])}
+        onCopyText={vi.fn()}
+        focusSeq={1}
+        hideTelemetry
+      />,
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+
+    expect(expandState(view.container)).toBe("true");
+    expect(scroll.mock.calls.length).toBe(scrollsAfterFocus);
   });
 });

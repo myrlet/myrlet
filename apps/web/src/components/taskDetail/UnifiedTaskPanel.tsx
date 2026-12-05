@@ -15,6 +15,7 @@ import { InlineTaskDescription } from "./InlineTaskDescription";
 import { Relations } from "./OverviewRelations";
 import { RecentActivityFeed } from "./RecentActivityFeed";
 import { TaskDeliverables, TaskRelatedResources } from "./TaskDeliverables";
+import { useTaskDeliverables } from "./useTaskDeliverables";
 import { IdValue, MetaCell, TimestampValue } from "./fields";
 import "./execution-feedback.css";
 
@@ -205,7 +206,17 @@ export function UnifiedTaskPanel({
   const running = task.status === "dispatched" && task.run?.endedAtMs == null;
   const live = running && task.run?.startedAtMs != null && !task.cancelState && hubConnected && online !== false;
 
-  const deliverablesSection = <TaskDeliverables task={task} onOpenReport={onOpenReport} />;
+  /* Parse deliverables once here, not in both children, and off the initial
+     bundle: the Markdown extractor is loaded on demand. */
+  const deliverables = useTaskDeliverables(task);
+  const deliverablesSection = (
+    <TaskDeliverables
+      task={task}
+      outputs={deliverables.outputs}
+      loaded={deliverables.loaded}
+      onOpenReport={onOpenReport}
+    />
+  );
   const planSection = (
     <PlanSection
       key={`${task.id}:${task.status}`}
@@ -241,7 +252,7 @@ export function UnifiedTaskPanel({
       {recentSection}
 
       <InlineTaskDescription prompt={task.task.prompt} onCopyText={onCopyText} />
-      <TaskRelatedResources task={task} />
+      <TaskRelatedResources related={deliverables.related} />
 
       {task.blockedBy.length > 0 && onExploreRelations ? (
         <button

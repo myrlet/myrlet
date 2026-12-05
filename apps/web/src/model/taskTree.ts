@@ -8,13 +8,15 @@
  */
 
 import type { TaskRecord, TaskStatus } from "../api/types";
-import { taskComparator, type TaskSort } from "./taskFilters";
+import { ACTIVE_STATUSES, taskComparator, type TaskPerspective, type TaskSort } from "./taskFilters";
 import { indexTasks, taskParentId } from "./taskIndex";
 import type { TaskTreeSource } from "./taskIndex";
 
 export interface TaskFilter {
   /** A multi-select status set; empty or absent means no status narrowing. */
   readonly statuses?: ReadonlySet<TaskStatus>;
+  /** The Active perspective additionally excludes terminal states. */
+  readonly perspective?: TaskPerspective;
 }
 
 export interface TreeRow {
@@ -59,6 +61,18 @@ function activeStatuses(filter: TaskFilter): ReadonlySet<TaskStatus> | null {
     : null;
 }
 
+/** Whether one Task satisfies the perspective and status narrowing. */
+function sourceMatches(
+  task: TaskTreeSource,
+  statusSet: ReadonlySet<TaskStatus> | null,
+  perspective: TaskPerspective,
+): boolean {
+  if (perspective === "active" && !ACTIVE_STATUSES.includes(task.status)) {
+    return false;
+  }
+  return statusSet === null || statusSet.has(task.status);
+}
+
 /**
  * Build deterministic collapsible tree rows from a flat Task list.
  *
@@ -78,12 +92,13 @@ export function buildTaskTreeRows(
   const { byId, roots, childrenByParent } = indexTasks(tasks, taskComparator(sort));
 
   const statusSet = activeStatuses(filter);
-  const filterActive = statusSet !== null;
+  const perspective: TaskPerspective = filter.perspective ?? "all";
+  const filterActive = statusSet !== null || perspective === "active";
 
   const matches = new Set<string>();
   if (filterActive) {
     for (const task of tasks) {
-      if (!statusSet.has(task.status)) {
+      if (!sourceMatches(task, statusSet, perspective)) {
         continue;
       }
       matches.add(task.id);

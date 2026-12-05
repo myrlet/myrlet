@@ -18,7 +18,6 @@ import { AtlasCanvas } from "./atlas/AtlasCanvas";
 import { AtlasEmptyBoard } from "./atlas/AtlasChrome";
 import { AtlasGroupFrames } from "./atlas/AtlasGroupFrames";
 import { AtlasToolbar } from "./atlas/AtlasToolbar";
-import { CompletedDock } from "./atlas/CompletedDock";
 import {
   ZOOM_FACTOR,
   centerOnWorldPoint,
@@ -53,7 +52,7 @@ export interface TaskGraphControls {
   isolateSelected: () => void;
 }
 
-/** Camera state plus the canvas/archive split the layout actually produced. */
+/** Camera state plus the canvas/context split the layout actually produced. */
 export interface AtlasBoardMeta {
   zoomPercent: number;
   canRestore: boolean;
@@ -61,19 +60,16 @@ export interface AtlasBoardMeta {
   onCanvas: number;
   /** Non-matching cards retained to explain a relationship. */
   context: number;
-  /** Terminal Tasks the Completed Dock holds instead of a card. */
-  archived: number;
 }
 
 export interface TaskGraphViewProps {
-  /** Matching Tasks: the canvas draws only these in `hide` mode. */
+  /** Matching Tasks: the cards the current narrowing admits. */
   readonly tasks: readonly SnapshotTaskSummary[];
   /**
-   * Every Task in scope. In `dim` mode the layout still uses this set, so a
-   * filtered board keeps every card in place and mutes the non-matches.
+   * Every Task in scope. The layout always uses this set, so a filtered board
+   * keeps every card in place and mutes the non-matches instead of moving them.
    */
   readonly allTasks: readonly SnapshotTaskSummary[];
-  readonly filterMode: "dim" | "hide";
   /** Whether a status/query narrowing is active at all. */
   readonly filterActive: boolean;
   readonly workers: readonly WorkerRecord[];
@@ -107,7 +103,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   const {
     tasks,
     allTasks,
-    filterMode,
     filterActive,
     workers,
     selectedTaskId,
@@ -148,17 +143,19 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   );
   const [isolated, setIsolated] = useState(false);
 
-  /* The standalone grid's columns, measured once from the settled stage.
-     `null` until measured, so the first render uses the single-column default
-     and the measurement only ever widens it. It is frozen after that: a window
-     resize must not reshuffle a board the operator is already reading. */
+  /* The standalone grid's columns, measured from the settled stage for one
+     layout scope and Task count. A window resize within that scope never
+     reshuffles a board the operator is reading, but a new scope or a changed
+     Task set recomputes the grid it actually needs. */
   const [standaloneColumns, setStandaloneColumns] = useState<number | null>(null);
+  const standaloneMeasureKeyRef = useRef<string | null>(null);
 
   /* A zero-result filter must be zero everywhere. Supplemental relationship
-     context is only useful once there is at least one matching Task. */
+     context is only useful once there is at least one matching Task. The full
+     in-scope set is always laid out, so a filter mutes cards in place instead
+     of moving them. */
   const zeroMatch = filterActive && tasks.length === 0;
-  /* Dim keeps the full layout so nothing moves; Hide lays out only matches. */
-  const layoutTasks = zeroMatch ? [] : filterMode === "dim" ? allTasks : tasks;
+  const layoutTasks = zeroMatch ? [] : allTasks;
   const { spatial, positions, edges, workerById, bounds } = useSpatialModel(
     layoutTasks,
     workers,
@@ -169,13 +166,13 @@ export function TaskGraphView(props: TaskGraphViewProps) {
 
   const matchingIds = useMemo(() => new Set(tasks.map((task) => task.id)), [tasks]);
   const filteredOutIds =
-    filterMode === "dim" && filterActive
+    filterActive
       ? new Set(
           layoutTasks.filter((task) => !matchingIds.has(task.id)).map((task) => task.id),
         )
       : null;
   const contextCount =
-    filterActive && filterMode === "dim"
+    filterActive
       ? layoutTasks.filter((task) => !matchingIds.has(task.id)).length
       : 0;
 
@@ -211,19 +208,26 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     [setView],
   );
 
-  /* Measure the settled stage once and freeze the standalone column count. The
-     measurement lands after the stage gets its content height, so the displayed
-     first frame and this recomputed layout are framed by the same camera code.
-     A board the operator is reading is never reshaped by a later resize. */
+  /* Measure the settled stage for one (scope, Task count) key. A pure width
+     change (the Workers rail or a window resize) is deliberately ignored, so a
+     board the operator is reading is never reshaped; a new scope or a changed
+     standalone count measures the grid it needs, including empty→non-empty. */
   useEffect(() => {
-    if (standaloneColumns !== null) return;
-    if (layoutTasks.length === 0) return;
+    if (layoutTasks.length === 0) {
+      // Reset the key so the next non-empty layout measures instead of keeping
+      // a column count that belonged to a vanished board.
+      standaloneMeasureKeyRef.current = null;
+      return;
+    }
     const element = stageRef.current;
     if (!element) return;
     const width = element.clientWidth;
     if (width <= 0) return;
+    const key = `${scopeKey}::${layoutTasks.length}`;
+    if (standaloneMeasureKeyRef.current === key) return;
+    standaloneMeasureKeyRef.current = key;
     setStandaloneColumns(standaloneColumnsFor(layoutTasks.length, width));
-  }, [layoutTasks.length, standaloneColumns]);
+  }, [layoutTasks.length, scopeKey, viewport.width]);
 
   const pointer = useAtlasPointer({
     stageRef,
@@ -287,24 +291,50 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     }
   }, [inspectorOpen, selectedTaskId, positions]);
 
+  /* A flight deferred by a collapsed group or a hidden stage, retried once the
+     card exists and the canvas has geometry. */
+  const pendingFlyToRef = useRef<string | null>(null);
+  /** The one-shot request already consumed, so a parent that has not cleared it
+      yet cannot re-fly it on an unrelated re-render. */
+  const handledFlightRef = useRef<string | null>(null);
+
+  /**
+   * Reveal one Task's card. Returns whether the camera actually moved; a
+   * collapsed group is expanded first, and a hidden or zero-sized stage defers
+   * the flight so the one-shot request is not consumed by a no-op.
+   */
   const flyToTask = useCallback(
-    (taskId: string) => {
-      const position = positions.get(taskId);
-      if (!position) return;
-      // Expand a collapsed group so the card is actually on screen.
+    (taskId: string): boolean => {
       const home = spatial.groups.find((group) =>
         group.tasks.some((task) => task.id === taskId),
       );
       if (home?.collapsed) {
+        // Expanding re-renders the group; the retry effect below flies once the
+        // child's real position exists.
         setCollapsedGroups((current) => {
           const next = new Set(current);
           next.delete(home.rootId);
           return next;
         });
+        pendingFlyToRef.current = taskId;
+        return false;
       }
+      const position = positions.get(taskId);
+      const element = stageRef.current;
+      if (
+        position === undefined ||
+        element === null ||
+        element.clientWidth <= 0 ||
+        element.clientHeight <= 0
+      ) {
+        pendingFlyToRef.current = taskId;
+        return false;
+      }
+      pendingFlyToRef.current = null;
       flyTo(position.x + NODE_WIDTH / 2, position.y + NODE_HEIGHT / 2, Math.max(view.scale, 0.9));
+      return true;
     },
-    [flyTo, positions, spatial.groups, view.scale],
+    [flyTo, positions, spatial.groups, stageRef, view.scale, viewport.height, viewport.width],
   );
 
   const isolateSelected = useCallback(() => {
@@ -321,11 +351,31 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     });
   }, [flyTo, positions, selectedTaskId, view.scale]);
 
-  /* A requested flight is one-shot: consume it so a re-render cannot re-fly. */
+  /* A requested flight is one-shot, but only a flight that actually moved the
+     camera consumes it: a deferred (collapsed/hidden) target stays pending and
+     the retry effect below completes it. */
   useEffect(() => {
-    if (flyToTaskId === null) return;
-    flyToTask(flyToTaskId);
-    onFlightHandled?.();
+    if (flyToTaskId === null) {
+      handledFlightRef.current = null;
+      return;
+    }
+    if (handledFlightRef.current === flyToTaskId) return;
+    if (flyToTask(flyToTaskId)) {
+      handledFlightRef.current = flyToTaskId;
+      onFlightHandled?.();
+    }
+  }, [flyToTask, flyToTaskId, onFlightHandled]);
+
+  /* Complete a flight that was deferred by a collapsed group or a hidden stage
+     once the layout and stage geometry catch up. */
+  useEffect(() => {
+    const pending = pendingFlyToRef.current;
+    if (pending === null) return;
+    if (!flyToTask(pending)) return;
+    if (flyToTaskId === pending) {
+      handledFlightRef.current = pending;
+      onFlightHandled?.();
+    }
   }, [flyToTask, flyToTaskId, onFlightHandled]);
 
   useEffect(() => {
@@ -372,13 +422,11 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       canRestore: restoreSnapshot !== null,
       onCanvas: spatial.nodes.length,
       context: contextCount,
-      archived: spatial.archived.length,
     });
   }, [
     contextCount,
     onBoardMetaChange,
     restoreSnapshot,
-    spatial.archived.length,
     spatial.nodes.length,
     zoomPercent,
   ]);
@@ -465,18 +513,6 @@ export function TaskGraphView(props: TaskGraphViewProps) {
               onArrange={onArrange}
               onRestore={onRestore}
               edges={edges}
-            />
-
-            <CompletedDock
-              archived={
-                zeroMatch
-                  ? []
-                  : spatial.archived.filter(
-                      (task) => !filterActive || matchingIds.has(task.id),
-                    )
-              }
-              selectedTaskId={selectedTaskId}
-              onSelectTask={onSelectTask}
             />
           </>
         )}

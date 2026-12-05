@@ -148,13 +148,19 @@ export function Relations({
       rows: (childrenByParent.get(task.id) ?? []).filter((row) => row.id !== task.id),
     },
   ];
-  if (groups.every((group) => group.rows.length === 0)) {
+  const truncated = tree !== null && (tree.truncated || tree.relatedTruncated);
+  if (groups.every((group) => group.rows.length === 0) && !truncated) {
     return null;
   }
 
   return (
     <section className="detail-section detail-relations" aria-label="Relations">
       <h3 className="detail-section-title">Relations</h3>
+      {truncated ? (
+        <p className="detail-empty relation-truncated" role="status">
+          The Hub returned a bounded relation set; more related Tasks may exist.
+        </p>
+      ) : null}
       {groups.map((group) => (
         <RelationGroup
           key={group.title}

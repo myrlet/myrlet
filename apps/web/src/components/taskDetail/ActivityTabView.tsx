@@ -18,7 +18,7 @@ import { Download, Search } from "lucide-react";
 import type { TaskRecord } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { toggleIn } from "../../model/taskFilters";
-import { readActivityUi, writeActivityUi } from "../../state/activityUiCache";
+import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { ActivityRow } from "./ActivityRow";
 import { ActivityToolGroup } from "./ActivityToolGroup";
@@ -61,7 +61,8 @@ export function ActivityTabView({
    */
   const pending =
     activity.loading || (activity.items.length === 0 && activity.awaitingFirstPage);
-  const cachedUi = readActivityUi(task.id);
+  const uiCache = useActivityUiCache();
+  const cachedUi = uiCache.read(task.id);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(
     () => cachedUi?.expanded ?? new Set(),
   );
@@ -69,22 +70,25 @@ export function ActivityTabView({
   const [query, setQuery] = useState(initialErrors ? "" : cachedUi?.query ?? "");
   const [continueSearch, setContinueSearch] = useState(false);
   const listRef = useRef<HTMLUListElement | null>(null);
+  /** The focus target already expanded and scrolled to, so a refresh is a no-op. */
+  const appliedFocusRef = useRef<number | null>(null);
 
   // A new Task is a new timeline: drop expansion, the filter, and the search
   // from the previous selection.
   const [shownTaskId, setShownTaskId] = useState(task.id);
   if (shownTaskId !== task.id) {
-    const nextCached = readActivityUi(task.id);
+    const nextCached = uiCache.read(task.id);
     setShownTaskId(task.id);
     setExpanded(nextCached?.expanded ?? new Set());
     setFilter(nextCached?.filter ?? "all");
     setQuery(nextCached?.query ?? "");
     setContinueSearch(false);
+    appliedFocusRef.current = null;
   }
 
   useEffect(() => {
-    writeActivityUi(task.id, { filter, query, expanded });
-  }, [expanded, filter, query, task.id]);
+    uiCache.write(task.id, { filter, query, expanded });
+  }, [expanded, filter, query, task.id, uiCache]);
 
   const toggle = useCallback((seq: number) => {
     setExpanded((current) => toggleIn(current, seq));
@@ -155,9 +159,19 @@ export function ActivityTabView({
   }, [activity, focusSeq]);
 
   useEffect(() => {
-    if (focusSeq === null) return;
+    if (focusSeq === null) {
+      appliedFocusRef.current = null;
+      return;
+    }
     if (!activity.items.some((item) => item.seq === focusSeq)) return;
-    setExpanded((current) => toggleIn(current, focusSeq));
+    // The first read or "load more" that delivers the target expands it once.
+    // Later Activity refreshes replace `items` but must not toggle the row
+    // closed, and must not scroll the reader back while it is reading.
+    if (appliedFocusRef.current === focusSeq) return;
+    appliedFocusRef.current = focusSeq;
+    setExpanded((current) =>
+      current.has(focusSeq) ? current : new Set([...current, focusSeq]),
+    );
     const scrollToTarget = (): void => {
       listRef.current
         ?.querySelector<HTMLElement>(`[data-seq="${focusSeq}"]`)

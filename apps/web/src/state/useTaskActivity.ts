@@ -20,6 +20,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { HubClient } from "../api/client";
+import { isAbortError } from "../api/http";
 import type { ActivityItem } from "../api/types";
 import {
   PAGE_SIZE,
@@ -86,11 +87,15 @@ export function useTaskActivity({
   const loadedRef = useRef<LoadedActivity | null>(null);
   /** The mode whose read failed, so Retry repeats exactly that read. */
   const failedModeRef = useRef<LoadMode | null>(null);
+  /** Aborts the previous Activity read when a newer one supersedes it. */
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
     };
   }, []);
 
@@ -127,6 +132,10 @@ export function useTaskActivity({
       }
 
       const token = ++tokenRef.current;
+      // A newer read supersedes the previous one; abort its network work.
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
       const isCurrent = () =>
         mountedRef.current &&
         tokenRef.current === token &&
@@ -150,6 +159,7 @@ export function useTaskActivity({
             requestTaskId,
             usablePrevious.nextAfter,
             PAGE_SIZE,
+            controller.signal,
           );
           next = {
             taskId: requestTaskId,
@@ -159,9 +169,14 @@ export function useTaskActivity({
             hasMore: page.truncated,
           };
         } else if (mode === "refresh") {
-          next = await readLoadedRange(client, requestTaskId, usablePrevious);
+          next = await readLoadedRange(client, requestTaskId, usablePrevious, controller.signal);
         } else {
-          const page = await client.getTaskActivity(requestTaskId, null, PAGE_SIZE);
+          const page = await client.getTaskActivity(
+            requestTaskId,
+            null,
+            PAGE_SIZE,
+            controller.signal,
+          );
           next = {
             taskId: requestTaskId,
             client,
@@ -175,6 +190,9 @@ export function useTaskActivity({
         }
         commit(next);
       } catch (loadError) {
+        if (isAbortError(loadError)) {
+          return;
+        }
         if (!isCurrent()) {
           return;
         }
@@ -209,6 +227,8 @@ export function useTaskActivity({
       return;
     }
     resetForRef.current = taskId;
+    abortRef.current?.abort();
+    abortRef.current = null;
     tokenRef.current += 1;
     failedModeRef.current = null;
     commit(taskId === null ? null : cachedFor(taskId));

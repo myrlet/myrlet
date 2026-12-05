@@ -1,5 +1,7 @@
 /** The workspace footer: connection, Worker presence, and the visible counts. */
 
+import type { RefObject } from "react";
+
 import type { WorkerRecord } from "../../api/types";
 import { isWorkerOnline } from "../../model/workerPresence";
 import type { ConnectionStatus } from "../../state/useHub";
@@ -13,22 +15,36 @@ const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
 };
 
 export function WorkspaceStatusBar({
+  elementRef,
   connection,
   workers,
   boardMode,
   atlasMeta,
   matchedCount,
   loadedCount,
+  totalTasks,
+  tasksTruncated,
 }: {
+  readonly elementRef?: RefObject<HTMLElement | null>;
   readonly connection: ConnectionStatus;
   readonly workers: readonly WorkerRecord[];
   readonly boardMode: boolean;
   readonly atlasMeta: AtlasBoardMeta;
   readonly matchedCount: number;
   readonly loadedCount: number;
+  /** Hub-reported Task total; `null` when the Snapshot has not loaded. */
+  readonly totalTasks?: number | null;
+  /** The Snapshot itself is bounded below the Hub total. */
+  readonly tasksTruncated?: boolean;
 }) {
+  const bounded = tasksTruncated && totalTasks != null;
+  const loadedLabel = bounded ? `${loadedCount} / ${totalTasks} 已加载（快照上限）` : `${loadedCount} 已加载`;
   return (
-    <footer className="workspace-status-bar" aria-label="Workspace status">
+    <footer
+      ref={elementRef}
+      className="workspace-status-bar"
+      aria-label="Workspace status"
+    >
       <div className="workspace-status-left">
         <span
           className="connection-dot"
@@ -45,8 +61,8 @@ export function WorkspaceStatusBar({
         {boardMode
           ? `${Math.max(0, atlasMeta.onCanvas - atlasMeta.context)} 匹配${
               atlasMeta.context ? ` · ${atlasMeta.context} 关联上下文` : ""
-            }${atlasMeta.archived ? ` · ${atlasMeta.archived} 已归档` : ""}`
-          : `${matchedCount} 条匹配 · ${loadedCount} 已加载`}
+            }${bounded ? ` · ${loadedCount} / ${totalTasks} 已加载` : ""}`
+          : `${matchedCount} 条匹配 · ${loadedLabel}`}
       </div>
     </footer>
   );

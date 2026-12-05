@@ -100,6 +100,9 @@ export function useAtlasViewport({
     if (!position) return;
     const width = element.clientWidth;
     const height = element.clientHeight;
+    // A hidden board has no geometry; centering against zero would write a
+    // meaningless camera that is still in effect when the Board is shown.
+    if (width <= 0 || height <= 0) return;
     setView((previous) =>
       centerOnWorldPoint(
         previous,
@@ -136,6 +139,7 @@ export function useAtlasViewport({
       if (!element) return;
       const width = element.clientWidth;
       const height = element.clientHeight;
+      if (width <= 0 || height <= 0) return;
       setView((previous) => {
         const scale = targetScale ?? previous.scale;
         return {

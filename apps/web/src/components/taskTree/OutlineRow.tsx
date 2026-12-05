@@ -314,6 +314,9 @@ export function OutlineRow(props: OutlineRowProps) {
             <span className="list-worker-id mono truncate">
               {workerRecord ? workerLabel(workerRecord) : shortId(claimedWorkerId)}
             </span>
+            {/* Presence is not color-only: the same fact is text for assistive
+                technology and for a glance without color perception. */}
+            <span className="visually-hidden">{online ? "在线" : "离线"}</span>
           </span>
         ) : null}
       </div>

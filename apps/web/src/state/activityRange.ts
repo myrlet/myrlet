@@ -75,9 +75,10 @@ export async function readLoadedRange(
   client: HubClient,
   taskId: string,
   previous: LoadedActivity | null,
+  signal?: AbortSignal,
 ): Promise<LoadedActivity> {
   if (previous === null) {
-    const page = await client.getTaskActivity(taskId, null, PAGE_SIZE);
+    const page = await client.getTaskActivity(taskId, null, PAGE_SIZE, signal);
     return {
       taskId,
       client,
@@ -102,6 +103,7 @@ export async function readLoadedRange(
       taskId,
       after,
       PAGE_SIZE,
+      signal,
     );
     for (const item of page.items) {
       // A partial range is refreshed exactly as loaded; only a complete range

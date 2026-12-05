@@ -81,7 +81,6 @@ export function WorkspaceViewStack({
     tasksStatuses.length === 0
       ? null
       : tasksStatuses.map((status) => TASK_STATUS_META[status].label).join(", ");
-  const boardFilterMode = "dim" as const;
 
   return (
     <div className="workspace-split" data-view={mode}>
@@ -123,13 +122,12 @@ export function WorkspaceViewStack({
                   ? perspectiveTasks
                   : perspectiveTasks.filter((task) => task.claimedWorkerId === focusWorkerId)
               }
-              filterMode={boardFilterMode}
               filterActive={statuses.size > 0 || perspective === "active"}
               workers={workers}
               selectedTaskId={hub.selectedTaskId}
               inspectorOpen={inspector.open && !inspector.expanded}
               activeStatusLabel={activeStatusLabel}
-              scopeKey={`${currentWorkspace ?? "none"}::${perspective}::${boardFilterMode}::${
+              scopeKey={`${currentWorkspace ?? "none"}::${perspective}::${
                 activeStatusLabel ?? "all"
               }::${focusWorkerId ?? "any"}`}
               onToggleInspector={onToggleInspector}

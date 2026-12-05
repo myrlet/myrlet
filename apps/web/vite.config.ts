@@ -32,10 +32,10 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: "jsdom",
       globals: true,
-      /* UI tests are parked while the interface is being reworked. They live
-         under `tests-pending/` and return with `npm run test:pending`. */
+      /* One active suite. The former parked UI tests were recovered into
+         `src/` or removed with the interfaces they targeted; see TESTS.md. */
       include: ["src/**/*.{test,spec}.{ts,tsx}"],
-      exclude: ["node_modules/**", "dist/**", "tests-pending/**"],
+      exclude: ["node_modules/**", "dist/**"],
     },
   };
 });

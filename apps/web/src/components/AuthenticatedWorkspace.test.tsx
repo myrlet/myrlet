@@ -34,9 +34,13 @@ type WorkspaceHub = ComponentProps<typeof AuthenticatedWorkspace>["hub"];
 function Harness({
   calls,
   tasks = [TARGET, OTHER, ENDED],
+  settings = { requireWorkerApproval: false },
+  settingsError = null,
 }: {
   readonly calls: (string | null)[];
   readonly tasks?: readonly SnapshotTaskSummary[];
+  readonly settings?: { requireWorkerApproval: boolean } | null;
+  readonly settingsError?: string | null;
 }) {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const selectTask = useCallback(
@@ -49,6 +53,7 @@ function Harness({
 
   const hub = {
     connection: "connected",
+    session: { baseUrl: "" },
     eventCursor: 0,
     snapshot: null,
     tasks,
@@ -78,7 +83,8 @@ function Harness({
     }),
     fetchWorkerDetail: async (workerId: string) => workerDetail(makeWorker(workerId)),
     capabilities: [],
-    settings: { requireWorkerApproval: false },
+    settings,
+    settingsError,
     updateSecurityTrust: async () => undefined,
     clientRef: { current: null },
     activityHint: null,
@@ -185,5 +191,21 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
 
     // The hidden-selection effect must not retract what the jump just opened.
     expect(calls.slice(calls.indexOf(TARGET.id) + 1)).not.toContain(null);
+  });
+});
+
+describe("AuthenticatedWorkspace Worker administration", () => {
+  it("keeps Worker management available when the Security & Trust read failed", async () => {
+    render(<Harness calls={[]} settings={null} settingsError="settings are unavailable" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Workers" }));
+    const panel = document.querySelector(".workers-panel") as HTMLElement;
+    expect(panel).not.toBeNull();
+
+    // The optional policy read is a separate fact; it must not turn the
+    // Workers surface read-only.
+    expect(await within(panel).findByRole("button", { name: /Pair worker/i })).toBeTruthy();
+    // The policy error stays scoped to the Security & Trust control.
+    expect(panel.textContent).not.toContain("settings are unavailable");
   });
 });

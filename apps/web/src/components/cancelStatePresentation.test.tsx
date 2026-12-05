@@ -11,12 +11,11 @@
 
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { SnapshotTaskSummary } from "../api/types";
 import { AtlasTaskNode } from "./atlas/AtlasTaskNode";
-import { CompletedDock } from "./atlas/CompletedDock";
 import { OutlineRow } from "./taskTree/OutlineRow";
 import { buildTaskTreeRows } from "../model/taskTree";
 
@@ -135,36 +134,5 @@ describe("terminal Task markers use the neutral icon set", () => {
     expect(
       node.querySelector('svg.status-icon[data-status="cancelled"]'),
     ).not.toBeNull();
-  });
-
-  it("keeps the Completed Dock markers icon-only for both terminal states", () => {
-    const { container } = render(
-      <CompletedDock
-        archived={[
-          summary({ id: "d1", title: "Ended", status: "finished", cancelState: null }),
-          summary({ id: "d2", title: "Cancelled", status: "cancelled", cancelState: "unsupported" }),
-        ]}
-        selectedTaskId={null}
-        onSelectTask={() => undefined}
-      />,
-    );
-    fireEvent.click(container.querySelector(".completed-dock-pill") as HTMLElement);
-    const statuses = Array.from(
-      container.querySelectorAll(".completed-dock-status .status-badge"),
-    ) as HTMLElement[];
-
-    expect(statuses.map((status) => status.getAttribute("aria-label"))).toEqual([
-      "已结束",
-      "已取消",
-    ]);
-    expect(statuses.map((status) => status.getAttribute("data-tone"))).toEqual([
-      "finished",
-      "cancelled",
-    ]);
-    for (const status of statuses) {
-      expect(status.getAttribute("data-variant")).toBe("icon");
-      expect(status.textContent).toBe("");
-      expect(status.querySelector("svg.status-icon")).not.toBeNull();
-    }
   });
 });

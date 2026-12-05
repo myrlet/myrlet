@@ -8,10 +8,12 @@
  * credentials, and Task selection stay with `useHub` and `useTaskDetail`.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { workerLabel } from "../model/workerPresence";
-import { hasResultMarkdown } from "../model/taskResult";import type { Theme } from "../state/useAppearance";
+import { hasResultMarkdown } from "../model/taskResult";
+import { ActivityUiCacheProvider } from "../state/ActivityUiCacheContext";
+import type { Theme } from "../state/useAppearance";
 import { useInspectorPanel } from "../state/useInspectorPanel";
 import type { WorkspaceHub } from "../state/workspaceHub";
 import { useWorkspaceModel } from "../state/useWorkspaceModel";
@@ -37,7 +39,6 @@ const INITIAL_ATLAS_META: AtlasBoardMeta = {
   canRestore: false,
   onCanvas: 0,
   context: 0,
-  archived: 0,
 };
 
 interface AuthenticatedWorkspaceProps {
@@ -69,17 +70,28 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     if (client === hub.clientRef.current) hub.disconnect();
   }, [hub.clientRef, hub.disconnect]);
   const workspaceRef = useRef<HTMLDivElement>(null);
+  /** Chrome and status bar join the inert background while the workbench is modal. */
+  const chromeRef = useRef<HTMLElement | null>(null);
+  const statusBarRef = useRef<HTMLElement | null>(null);
+  const extraBackgroundRefs = useMemo(
+    () => [chromeRef, statusBarRef],
+    [],
+  );
   const atlasRef = useRef<TaskGraphControls | null>(null);
   /* The real Workers trigger, so a drawer opened from the Inspector still
      returns focus to a mounted control rather than a vanished row. */
   const workersTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const inspector = useInspectorPanel({ backgroundRef: workspaceRef });
+  const inspector = useInspectorPanel({
+    backgroundRef: workspaceRef,
+    extraBackgroundRefs,
+  });
 
   const model = useWorkspaceModel({
     tasks,
     workers,
     catalog: hub.workspaces,
     selectedTaskId: hub.selectedTaskId,
+    selectedTask: hub.selectedTask,
     clientRef: hub.clientRef,
     connection: hub.connection,
   });
@@ -281,8 +293,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     ) {
       return;
     }
-    const markdown =
-      hub.selectedTask.resultMarkdown ?? hub.selectedTask.harnessSummary;
+    // The reader shows an actual Result only. A Harness Summary is a different
+    // fact and is labelled as such in Execution Details; it is never substituted
+    // here with the Result's reader, timestamp, or copy semantics.
+    const markdown = hub.selectedTask.resultMarkdown;
     if (!hasResultMarkdown(markdown)) {
       setPendingReportTaskId(null);
       return;
@@ -301,7 +315,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   const workersPanel = workersOpen ? (
     <WorkersDrawer
-      canManage={hub.settings !== null}
+      /* Administration is a property of the authenticated Admin session this
+         workspace is mounted for, not of an optional policy read. A failed
+         Security & Trust fetch belongs to its own control, not here. */
+      canManage={hub.session != null}
       returnFocusRef={workersTriggerRef}
       baseUrl={baseUrl}
       workers={workers}
@@ -333,9 +350,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       : `${workerLabel(focusWorker)} · ${focusWorkerTaskCount}`;
 
   return (
-    <div className="workspace-root" data-report-open={reportView === null ? undefined : "true"}>
-      <WorkspaceChrome
-        baseUrl={baseUrl}
+    <ActivityUiCacheProvider>
+      <div className="workspace-root" data-report-open={reportView === null ? undefined : "true"}>
+        <WorkspaceChrome
+          elementRef={chromeRef}
+          baseUrl={baseUrl}
         connection={hub.connection}
         eventCursor={hub.eventCursor}
         onRefresh={refresh}
@@ -453,12 +472,15 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       {workersPanel}
 
       <WorkspaceStatusBar
+        elementRef={statusBarRef}
         connection={hub.connection}
         workers={workers}
         boardMode={boardMode}
         atlasMeta={atlasMeta}
         matchedCount={focusFilteredTasks.length}
         loadedCount={allTasksCount}
+        totalTasks={hub.snapshot?.totalTasks ?? null}
+        tasksTruncated={hub.snapshot?.tasksTruncated ?? false}
       />
 
       <CapabilitiesPanel
@@ -468,6 +490,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-    </div>
+      </div>
+    </ActivityUiCacheProvider>
   );
 }

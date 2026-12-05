@@ -10,8 +10,9 @@
  * - **Standalone Tasks** (Zone 2): matching Tasks of any status
  *   Tasks that own no tree and connect to nothing visible are laid out in a
  *   readable column beside Zone 1.
- * - The Completed Dock is an index only. Every matched Task, including terminal
- *   history, remains locatable on the canvas.
+ *
+ * Every matched Task, including terminal history, remains locatable on the
+ * canvas. There is no separate archive projection.
  *
  * Pure functions only: the same Task list and collapse set always produce the
  * same positions.
@@ -56,8 +57,6 @@ export interface SpatialLayout {
   readonly nodes: AtlasNode[];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly groups: readonly SpatialGroup[];
-  /** Terminal Tasks whose cards live in the Completed Dock instead. */
-  readonly archived: readonly SnapshotTaskSummary[];
   /** Standalone Tasks, in display order. */
   readonly standalone: readonly SnapshotTaskSummary[];
   readonly width: number;
@@ -198,7 +197,7 @@ export function buildSpatialLayout(
        standalone card (no relations) or a lone node that keeps its edge, but
        neither earns a frame around it. */
     /* A real parent-child pair inside this block is what earns a frame; an
-       orphaned child whose root is archived does not. */
+       orphaned child whose root is absent from the loaded set does not. */
     const memberIds = new Set(members.map((task) => task.id));
     const hasChildren = members.some(
       (task) =>
@@ -273,7 +272,6 @@ export function buildSpatialLayout(
     nodes,
     positions,
     groups,
-    archived: [],
     standalone,
     width: Math.max(leftWidth, standaloneX + standaloneWidth, NODE_WIDTH),
     height: Math.max(

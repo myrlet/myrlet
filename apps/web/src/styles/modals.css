@@ -239,3 +239,16 @@
   color: var(--text-secondary);
   font-size: 10.5px;
 }
+
+/* Top-level render boundary: a calm panel, never a blank page. */
+.error-boundary {
+  width: min(560px, calc(100vw - 32px));
+  margin: max(10vh, 48px) auto;
+}
+
+.error-boundary-detail,
+.error-boundary-origin {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}

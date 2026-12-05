@@ -19,8 +19,5 @@
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.tsbuildinfo",
     "types": ["vitest/globals"]
   },
-  "include": ["src", "vite.config.ts"],
-  /* UI tests are parked while the interface is being reworked; they are kept
-     under `tests-pending/` and brought back once the structure settles. */
-  "exclude": ["tests-pending"]
+  "include": ["src", "vite.config.ts"]
 }

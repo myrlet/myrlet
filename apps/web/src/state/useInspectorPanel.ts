@@ -27,9 +27,18 @@ const desktopPreview = () => window.matchMedia?.("(hover: hover) and (pointer: f
 interface UseInspectorPanelOptions {
   /** The workspace body that goes inert behind the narrow sheet. */
   readonly backgroundRef: RefObject<HTMLElement | null>;
+  /**
+   * The rest of the workspace shell (chrome, status bar) that must also be inert
+   * while the expanded workbench is a modal. Without these, keyboard focus can
+   * leave the advertised `aria-modal` dialog for the header controls.
+   */
+  readonly extraBackgroundRefs?: readonly RefObject<HTMLElement | null>[];
 }
 
-export function useInspectorPanel({ backgroundRef }: UseInspectorPanelOptions) {
+export function useInspectorPanel({
+  backgroundRef,
+  extraBackgroundRefs = [],
+}: UseInspectorPanelOptions) {
   const [open, setOpen] = useState(false);
   const [width, setWidth] = useState(DEFAULT_INSPECTOR_WIDTH);
   const [narrow, setNarrow] = useState(false);
@@ -74,8 +83,10 @@ export function useInspectorPanel({ backgroundRef }: UseInspectorPanelOptions) {
   }, []);
 
   useEffect(() => {
-    const background = backgroundRef.current;
-    if (!background) {
+    const backgrounds = [backgroundRef, ...extraBackgroundRefs]
+      .map((ref) => ref.current)
+      .filter((element): element is HTMLElement => element !== null);
+    if (backgrounds.length === 0) {
       return;
     }
     if (open && (expanded || narrow)) {
@@ -91,9 +102,11 @@ export function useInspectorPanel({ backgroundRef }: UseInspectorPanelOptions) {
           returnFocusRef.current = opener;
         }
       }
-      background.setAttribute("inert", "");
+      for (const background of backgrounds) background.setAttribute("inert", "");
       panelRef.current?.focus();
-      return () => background.removeAttribute("inert");
+      return () => {
+        for (const background of backgrounds) background.removeAttribute("inert");
+      };
     }
     if (open) {
       // Still open, just wide: keep the opener without stealing focus back.
@@ -106,7 +119,7 @@ export function useInspectorPanel({ backgroundRef }: UseInspectorPanelOptions) {
     if (target?.isConnected) {
       target.focus();
     }
-  }, [backgroundRef, expanded, narrow, open]);
+  }, [backgroundRef, expanded, extraBackgroundRefs, narrow, open]);
 
   const endResize = useCallback(() => {
     stopResizeRef.current?.();

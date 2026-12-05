@@ -11,6 +11,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { HubClient } from "../api/client";
+import { HubApiError } from "../api/http";
 import type { TaskReadResponse, TaskRecord, TaskTreeResponse } from "../api/types";
 import { useTaskDetail } from "./useTaskDetail";
 
@@ -129,5 +130,221 @@ describe("useTaskDetail background refresh ordering", () => {
     });
 
     expect(result.current.selectedTask?.task.title).toBe("newer");
+  });
+});
+
+describe("useTaskDetail read path", () => {
+  it("reads the selected task and then its root tree at depth 5 with a 200-task limit", async () => {
+    const child = makeTask("child", "child");
+    Object.assign(child, { rootTaskId: "root" });
+    const getTask = vi.fn(async () => readOf(child));
+    const getTree = vi.fn(async () => treeOf(child));
+    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const clientRef = { current: client };
+
+    const { result } = renderHook(() =>
+      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
+    );
+    await act(async () => {
+      await result.current.selectTask("child");
+    });
+
+    expect(getTask).toHaveBeenCalledWith("child", expect.any(AbortSignal));
+    expect(getTree).toHaveBeenCalledWith(
+      "root",
+      "descendants",
+      5,
+      200,
+      expect.any(AbortSignal),
+    );
+    expect(result.current.selectedTask?.id).toBe("child");
+    expect(result.current.selectedTree?.rootTaskId).toBe("root");
+    expect(result.current.detailLoading).toBe(false);
+    expect(result.current.detailError).toBeNull();
+  });
+
+  it("skips the tree read for an invalidation that cannot change hierarchy", async () => {
+    const task = makeTask("record");
+    const getTask = vi.fn(async () => readOf(task));
+    const getTree = vi.fn(async () => treeOf(task));
+    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const clientRef = { current: client };
+
+    const { result } = renderHook(() =>
+      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
+    );
+    await act(async () => {
+      await result.current.selectTask(task.id);
+    });
+    getTask.mockClear();
+    getTree.mockClear();
+
+    await act(async () => {
+      await result.current.refreshSelected(false);
+    });
+
+    expect(getTask).toHaveBeenCalledTimes(1);
+    expect(getTree).not.toHaveBeenCalled();
+    expect(result.current.selectedTree).not.toBeNull();
+  });
+
+  it.each(["current", "replaced"])(
+    "handles a late tree 401 from a %s Hub session",
+    async (session) => {
+      const task = makeTask("child", "child");
+      const getTask = vi.fn(async () => readOf(task));
+      const getTree = vi.fn(async () => treeOf(task));
+      const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+      const clientRef: { current: HubClient | null } = { current: client };
+      const onAuthFailure = vi.fn();
+
+      const { result } = renderHook(() => useTaskDetail({ clientRef, onAuthFailure }));
+
+      let rejectTree!: (error: Error) => void;
+      getTree.mockImplementationOnce(
+        () => new Promise<TaskTreeResponse>((_resolve, reject) => { rejectTree = reject; }),
+      );
+      let read!: Promise<void>;
+      await act(async () => {
+        read = result.current.selectTask("child");
+      });
+      expect(result.current.selectedTask?.id).toBe("child");
+      expect(result.current.detailLoading).toBe(true);
+
+      if (session === "replaced") {
+        clientRef.current = { getTask, getTaskTree: getTree } as unknown as HubClient;
+      }
+      await act(async () => {
+        rejectTree(new HubApiError(401, "Unauthorized", "Expired"));
+        await read;
+      });
+
+      if (session === "current") {
+        expect(onAuthFailure).toHaveBeenCalledWith(client);
+        expect(result.current.selectedTask).toBeNull();
+        expect(result.current.detailLoading).toBe(false);
+      } else {
+        expect(onAuthFailure).not.toHaveBeenCalled();
+      }
+      expect(result.current.detailError).toBeNull();
+    },
+  );
+
+  it("drops a Task read that resolves after another Task is selected", async () => {
+    const pending = new Map<string, (task: TaskReadResponse) => void>();
+    const getTask = vi.fn(
+      (taskId: string) =>
+        new Promise<TaskReadResponse>((resolve) => {
+          pending.set(taskId, resolve);
+        }),
+    );
+    const getTree = vi.fn(async () => treeOf(makeTask("root")));
+    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const clientRef = { current: client };
+
+    const { result } = renderHook(() =>
+      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
+    );
+
+    let first!: Promise<void>;
+    act(() => { first = result.current.selectTask("t1"); });
+    let second!: Promise<void>;
+    act(() => { second = result.current.selectTask("t2"); });
+
+    await act(async () => {
+      pending.get("t2")?.(readOf(makeTask("t2","t2")));
+      await second;
+    });
+    await act(async () => {
+      pending.get("t1")?.(readOf(makeTask("t1","t1")));
+      await first;
+    });
+    expect(result.current.selectedTaskId).toBe("t2");
+    expect(result.current.selectedTask?.id).toBe("t2");
+  });
+
+  it("never shows a stale error from an abandoned selection", async () => {
+    let rejectFirst!: (error: Error) => void;
+    const getTask = vi
+      .fn()
+      .mockImplementationOnce(
+        () => new Promise<TaskReadResponse>((_resolve, reject) => { rejectFirst = reject; }),
+      )
+      .mockResolvedValueOnce(readOf(makeTask("t2","t2")));
+    const getTree = vi.fn(async () => treeOf(makeTask("root")));
+    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const clientRef = { current: client };
+
+    const { result } = renderHook(() =>
+      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
+    );
+
+    let first!: Promise<void>;
+    act(() => { first = result.current.selectTask("t1"); });
+    let second!: Promise<void>;
+    act(() => { second = result.current.selectTask("t2"); });
+    await act(async () => { await second; });
+
+    await act(async () => {
+      rejectFirst(new Error("stale failure"));
+      await first;
+    });
+    expect(result.current.selectedTask?.id).toBe("t2");
+    expect(result.current.detailError).toBeNull();
+  });
+
+  it("drops a Task read that resolves after the Hub session is replaced", async () => {
+    let resolveTask!: (task: TaskReadResponse) => void;
+    const getTask = vi.fn(
+      () => new Promise<TaskReadResponse>((resolve) => { resolveTask = resolve; }),
+    );
+    const getTree = vi.fn(async () => treeOf(makeTask("root")));
+    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const clientRef: { current: HubClient | null } = { current: client };
+    const onAuthFailure = vi.fn();
+
+    const { result } = renderHook(() => useTaskDetail({ clientRef, onAuthFailure }));
+
+    let read!: Promise<void>;
+    act(() => { read = result.current.selectTask("t1"); });
+    clientRef.current = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    await act(async () => {
+      resolveTask(readOf(makeTask("t1","t1")));
+      await read;
+    });
+
+    expect(result.current.selectedTask).toBeNull();
+    expect(result.current.selectedTree).toBeNull();
+    expect(onAuthFailure).not.toHaveBeenCalled();
+  });
+
+  it("keeps the foreground spinner off while a background read is in flight", async () => {
+    const task = makeTask("t1","t1");
+    const getTask = vi.fn(async () => readOf(task));
+    const getTree = vi.fn(async () => treeOf(task));
+    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const clientRef = { current: client };
+
+    const { result } = renderHook(() =>
+      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
+    );
+    await act(async () => {
+      await result.current.selectTask("t1");
+    });
+
+    let release!: (task: TaskReadResponse) => void;
+    getTask.mockImplementationOnce(
+      () => new Promise<TaskReadResponse>((resolve) => { release = resolve; }),
+    );
+    let refresh!: Promise<void>;
+    act(() => { refresh = result.current.refreshSelected(); });
+    expect(result.current.detailLoading).toBe(false);
+
+    await act(async () => {
+      release(readOf(task));
+      await refresh;
+    });
+    expect(result.current.detailLoading).toBe(false);
+    expect(result.current.selectedTask?.id).toBe("t1");
   });
 });
