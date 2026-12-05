@@ -111,7 +111,7 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
 ## Worker Local State, Control Socket, and Shutdown
 
 - Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` (atomic per-Task JSON, loaded into an in-memory index) for task correlation, the complete claim-captured prompt/skill context snapshot, pending Progress/Finish/cancel/Result/Deliverable intent, staged Artifact references, and the last content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory. See [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
-- **Local control socket** (`worker/control.sock`, mode `0600`): the `myrlet context show`, `myrlet context prompts read`, `myrlet context skills read`, `myrlet progress sync`, `myrlet done`, `myrlet result check/sync/status`, `myrlet deliverable artifact add/remove`, and `myrlet deliverable link add/remove` commands write one JSON request line here and read one `LocalReply`. Every such operation names its actual Task ID; the Worker resolves its own recorded Task and files and rejects an ID it never registered. The context commands return the bounded index or a UTF-8-bounded page of the prompt/skill snapshot captured by the first committed claim; they never reread the mutable Hub catalog. The snapshot survives Worker restart and the commands keep working while the Hub is unreachable. A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot. The index/page rules are owned by [Prompt and Skill Context](context.md#local-reads-and-paging).
+- **Local control socket** (`worker/control.sock`, mode `0600`): execution-local CLI commands write one JSON request line here and read one `LocalReply`. Every operation names its actual Task ID; the Worker resolves its own recorded Task and rejects an ID it never registered. Context commands return the bounded index or a UTF-8-bounded page of the prompt/skill snapshot captured by the first committed claim; they never reread the mutable Hub catalog. The snapshot survives Worker restart and remains readable while the Hub is unreachable. Deliverable CLI operations use this same socket and LocalReply boundary; their command surface is owned by [Deliverables](deliverables.md). A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot. The index/page rules are owned by [Prompt and Skill Context](context.md#local-reads-and-paging).
 - On `SIGTERM` / `SIGINT`, Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs` in `worker.yaml` (default 30 s per [Overridable defaults](storage.md#overridable-defaults)), reaps owned Unix process groups where applicable, and exits without fabricating `finished` reports.
 
 ### Drain mode
@@ -132,21 +132,8 @@ The existing `LocalReply` separates three observations. `localReceipt` records l
 
 Repeated notifications for the same snapshot coalesce. Persist pending sync intent and the observation stamp and hash for an outstanding write in the existing per-Task record before sending. Advance the confirmed hash only after acknowledgement. On transport failure, reconnect or Worker restart, reread the local file. Replay the same pending snapshot with the same stamp to recover a lost acknowledgement; send a newer valid value with a newer stamp, even if it matches an older confirmed hash. Defer on missing or invalid input, preserving pending intent and the last accepted Hub value. A valid explicit empty plan follows the same write and retry rules as any other snapshot.
 
-### Deliverable registration and upload
+### Deliverable local operations
 
-The Harness registers output explicitly through the local CLI; the Worker does not scan a workspace or repository. The local operations are:
+The execution-local Artifact and Link commands are defined by [Deliverables](deliverables.md). They use the existing control socket and LocalReply boundary, name the registered Task ID, and never expose Hub credentials to the Harness.
 
-- `myrlet deliverable artifact add <task-id> <path>`
-- `myrlet deliverable artifact remove <task-id> <artifact-id>`
-- `myrlet deliverable link add <task-id> <url> [--title <title>]`
-- `myrlet deliverable link remove <task-id> <link-id>`
-
-Each operation names the Task ID and is accepted only for a Task this Worker registered. It uses the same local control socket and LocalReply boundary as the existing execution-local commands; the Harness receives no Hub credential.
-
-For Artifact registration, the CLI resolves the supplied path relative to the Harness's current working directory and sends the absolute path through the local socket. The Worker validates the source as a readable regular file and rejects a symlinked source. It generates an opaque Artifact ID, copies the bytes to the private `worker/tasks/<taskId>/artifacts/<artifactId>` staging path, and durably records the pending upload before returning the local receipt. The original source path is not needed after staging.
-
-The Worker registers the Artifact metadata with Hub, uploads bounded chunks, and finalizes the upload. Hub owns the acknowledged byte prefix; retries may resend from offset zero and must match the prefix already stored. Hub confirms an Artifact only after verifying the declared byte length and SHA-256 and atomically publishing the final file. The Worker retains the staged copy until that confirmation, then removes it. An interrupted upload resumes from the staged copy after reconnect or Worker restart.
-
-Link add/remove intent is persisted in the same per-Task record and retried until Hub acknowledgement. Replaying a pending operation uses the same opaque ID and metadata, so it cannot create a duplicate. Removing a pending Artifact cancels its upload; removing a confirmed Artifact deletes its Hub metadata and file.
-
-The existing per-Task cleanup gate also requires that no Deliverable operation is pending and no staged Artifact remains. The full Deliverable and Hub upload contract is owned by [Deliverables](deliverables.md).
+The Worker persists pending Deliverable intent in the existing per-Task record and stages Artifact bytes locally before returning a local receipt. Hub upload, chunk acknowledgement, integrity verification, and Link retry semantics are owned by [Hub API](hub-api.md) and [Deliverables](deliverables.md). Storage owns the exact staging path and the cleanup gate; a Task directory remains until no Deliverable operation or staged Artifact is outstanding.
