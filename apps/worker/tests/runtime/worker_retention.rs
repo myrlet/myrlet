@@ -1,11 +1,14 @@
-//! Local retention: a Task directory is pruned only once its handling is fully settled,
-//! and a running, recovering, or still-reporting Task is never removed.
+//! Local retention: only a Task the Hub archived 72 hours ago and whose handling is fully
+//! settled has its runtime directory removed; a running, recovering, or still-reporting Task
+//! is never removed.
 use crate::support;
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
+use myrlet_protocol::{
+    ensure_private_dir, write_private_file_atomic, MyrletHome, TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS,
+};
 use myrlet_protocol::{SlotId, TaskId};
 use myrlet_worker::{LocalTaskRecord, PendingProgress, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
@@ -15,6 +18,16 @@ use support::{eventually, temp_home, Report};
 
 fn tasks_dir(home: &MyrletHome) -> PathBuf {
     home.worker_tasks_dir()
+}
+
+fn now_ms() -> i64 {
+    i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_millis(),
+    )
+    .expect("milliseconds fit i64")
 }
 
 fn record(home: &MyrletHome, task_id: &str) -> LocalTaskRecord {
@@ -109,9 +122,11 @@ async fn runtime_prunes_only_settled_expired_directories() {
     settled.mark_finish_acked();
     settled.group_observed_gone = true;
     settled.terminal_at_ms = Some(1);
+    settled.archived_at_ms = Some(1);
     store.register_if_absent(settled).expect("seed settled");
     let mut running = record(&home, "task_running");
     running.terminal_at_ms = Some(1); // terminal stamp, but Finish never acknowledged
+    running.archived_at_ms = Some(1);
     store.register_if_absent(running).expect("seed running");
     drop(store);
 
@@ -161,6 +176,7 @@ async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
         task.mark_finish_acked();
         task.group_observed_gone = true;
         task.terminal_at_ms = Some(1);
+        task.archived_at_ms = Some(1);
         store.register_if_absent(task).expect("seed unconfirmed");
     }
     let config = WorkerConfig::load(&unconfirmed_home.worker_config()).expect("config");
@@ -194,6 +210,7 @@ async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
         task.mark_finish_acked();
         task.group_observed_gone = true;
         task.terminal_at_ms = Some(1);
+        task.archived_at_ms = Some(1);
         task.archive_confirmed = true;
         store.register_if_absent(task).expect("seed confirmed");
     }
@@ -278,5 +295,291 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
         "the record is still retained inside the window"
     );
 
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// Start one runtime for `home`; the Worker keeps running until the returned signal fires.
+fn spawn_runtime(
+    home: &MyrletHome,
+) -> (
+    tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
+    tokio::sync::watch::Sender<bool>,
+) {
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = tokio::sync::watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    (worker, shutdown)
+}
+
+/// A settled record that has not learned a Hub archive stamp is never pruned.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settled_task_is_retained_until_the_hub_archives_it() {
+    let hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml(&hub.url, 1, &["sleep 5"]).as_bytes(),
+    )
+    .expect("config");
+
+    let store = TaskStore::open(tasks_dir(&home)).expect("store");
+    let mut task = record(&home, "task_not_archived");
+    task.mark_finish_acked();
+    task.group_observed_gone = true;
+    task.terminal_at_ms = Some(1);
+    store.register_if_absent(task).expect("seed settled");
+    drop(store);
+
+    let (worker, shutdown) = spawn_runtime(&home);
+    let dir = tasks_dir(&home).join("task_not_archived");
+    assert!(
+        !eventually(|| !dir.exists(), Duration::from_secs(2)).await,
+        "a settled Task without a Hub archive stamp is never pruned"
+    );
+    let stored = TaskStore::open(tasks_dir(&home))
+        .expect("store")
+        .get(&TaskId::new("task_not_archived"))
+        .expect("record");
+    assert_eq!(
+        stored.archived_at_ms, None,
+        "the Worker never invents an archive stamp"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// Before 72 hours from the Hub stamp, a settled Task directory stays even if fully settled.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_is_retained_inside_the_72_hour_archive_window() {
+    let hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml(&hub.url, 1, &["sleep 5"]).as_bytes(),
+    )
+    .expect("config");
+
+    let store = TaskStore::open(tasks_dir(&home)).expect("store");
+    let mut task = record(&home, "task_archived_recently");
+    task.mark_finish_acked();
+    task.group_observed_gone = true;
+    task.terminal_at_ms = Some(1);
+    task.archived_at_ms = Some(now_ms() - TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS + 60_000);
+    store.register_if_absent(task).expect("seed settled");
+    drop(store);
+
+    let (worker, shutdown) = spawn_runtime(&home);
+    let dir = tasks_dir(&home).join("task_archived_recently");
+    assert!(
+        !eventually(|| !dir.exists(), Duration::from_secs(2)).await,
+        "cleanup waits the full 72 hours after the Hub archive stamp"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// The Worker learns the Hub's stamp through the existing Task read and prunes at the boundary.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_worker_reads_the_hub_archive_stamp_and_prunes_when_due() {
+    let hub = support::start().await;
+    hub.set_archived_at_ms("task_hub_archived", 1);
+    let (_directory, home) = temp_home();
+    write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml(&hub.url, 1, &["sleep 5"]).as_bytes(),
+    )
+    .expect("config");
+
+    let store = TaskStore::open(tasks_dir(&home)).expect("store");
+    let mut task = record(&home, "task_hub_archived");
+    task.mark_finish_acked();
+    task.group_observed_gone = true;
+    task.terminal_at_ms = Some(1);
+    store.register_if_absent(task).expect("seed settled");
+    drop(store);
+
+    let (worker, shutdown) = spawn_runtime(&home);
+    let dir = tasks_dir(&home).join("task_hub_archived");
+    assert!(
+        eventually(|| !dir.exists(), Duration::from_secs(10)).await,
+        "a Hub-archived Task past the cleanup window is pruned"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// A stamp learned from the Hub is persisted, so a later restart does not need the Hub again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hub_archive_stamp_survives_a_worker_restart() {
+    let hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml(&hub.url, 1, &["sleep 5"]).as_bytes(),
+    )
+    .expect("config");
+
+    // A record that already persisted the Hub stamp (as a previous process would have).
+    let store = TaskStore::open(tasks_dir(&home)).expect("store");
+    let mut task = record(&home, "task_restart_due");
+    task.mark_finish_acked();
+    task.group_observed_gone = true;
+    task.terminal_at_ms = Some(1);
+    task.archived_at_ms = Some(1);
+    store.register_if_absent(task).expect("seed settled");
+    drop(store);
+
+    let (worker, shutdown) = spawn_runtime(&home);
+    let dir = tasks_dir(&home).join("task_restart_due");
+    assert!(
+        eventually(|| !dir.exists(), Duration::from_secs(10)).await,
+        "a persisted archive stamp survives the restart and permits cleanup"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// If the Worker was offline while the Hub archived the Task, the stamp arrives after it
+/// comes back; cleanup is deferred until then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_offline_during_archival_receives_the_stamp_after_reconnecting() {
+    let hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml(&hub.url, 1, &["sleep 5"]).as_bytes(),
+    )
+    .expect("config");
+
+    let store = TaskStore::open(tasks_dir(&home)).expect("store");
+    let mut task = record(&home, "task_offline_archived");
+    task.mark_finish_acked();
+    task.group_observed_gone = true;
+    task.terminal_at_ms = Some(1);
+    store.register_if_absent(task).expect("seed settled");
+    drop(store);
+
+    // First run: the Hub has not archived it yet, so the directory stays.
+    let (worker, shutdown) = spawn_runtime(&home);
+    let dir = tasks_dir(&home).join("task_offline_archived");
+    assert!(
+        !eventually(|| !dir.exists(), Duration::from_secs(2)).await,
+        "cleanup waits for the Hub archive stamp"
+    );
+    support::stop_worker(worker, shutdown).await;
+
+    // Later the Hub has archived it and the Worker is running again.
+    hub.set_archived_at_ms("task_offline_archived", 1);
+    let (worker, shutdown) = spawn_runtime(&home);
+    assert!(
+        eventually(|| !dir.exists(), Duration::from_secs(10)).await,
+        "the reconnected Worker reads the authoritative stamp and prunes"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// An outstanding Progress intent keeps an archived Task directory, even past 72 hours.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pending_reconciliation_defers_archived_cleanup() {
+    let hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml(&hub.url, 1, &["sleep 5"]).as_bytes(),
+    )
+    .expect("config");
+
+    let store = TaskStore::open(tasks_dir(&home)).expect("store");
+    let mut task = record(&home, "task_pending_intent");
+    task.mark_finish_acked();
+    task.group_observed_gone = true;
+    task.terminal_at_ms = Some(1);
+    task.archived_at_ms = Some(1);
+    task.progress_pending = Some(PendingProgress {
+        observed_at_ms: 1,
+        sha256: "00".repeat(32),
+        report: Default::default(),
+    });
+    store.register_if_absent(task).expect("seed settled");
+    drop(store);
+
+    let (worker, shutdown) = spawn_runtime(&home);
+    let dir = tasks_dir(&home).join("task_pending_intent");
+    assert!(
+        !eventually(|| !dir.exists(), Duration::from_secs(2)).await,
+        "an outstanding Progress intent keeps the directory"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// Cleanup removes only the Worker runtime directory; storage outside it survives.
+#[tokio::test(flavor = "multi_thread")]
+async fn local_cleanup_never_removes_storage_outside_the_task_directory() {
+    let hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml(&hub.url, 1, &["sleep 5"]).as_bytes(),
+    )
+    .expect("config");
+
+    let store = TaskStore::open(tasks_dir(&home)).expect("store");
+    let mut task = record(&home, "task_with_artifact");
+    task.mark_finish_acked();
+    task.group_observed_gone = true;
+    task.terminal_at_ms = Some(1);
+    task.archived_at_ms = Some(1);
+    store.register_if_absent(task).expect("seed settled");
+    drop(store);
+
+    // Confirmed Deliverables/Artifacts are Hub-owned; any Worker storage outside the
+    // disposable per-Task runtime directory must survive cleanup.
+    let artifact_root = home.worker_dir().join("artifacts");
+    ensure_private_dir(&artifact_root).expect("artifact root");
+    let artifacts = artifact_root.join("task_with_artifact");
+    ensure_private_dir(&artifacts).expect("artifact dir");
+    write_private_file_atomic(&artifacts.join("report.md"), b"deliverable").expect("artifact");
+
+    let (worker, shutdown) = spawn_runtime(&home);
+    let task_dir = tasks_dir(&home).join("task_with_artifact");
+    assert!(
+        eventually(|| !task_dir.exists(), Duration::from_secs(10)).await,
+        "the runtime directory is pruned"
+    );
+    assert!(
+        artifacts.join("report.md").exists(),
+        "cleanup never removes Artifact storage outside the Task runtime directory"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// Pending Deliverable Artifact staging inside the Task directory blocks cleanup.
+#[tokio::test(flavor = "multi_thread")]
+async fn staged_artifacts_inside_the_task_directory_defer_cleanup() {
+    let hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml(&hub.url, 1, &["sleep 5"]).as_bytes(),
+    )
+    .expect("config");
+
+    let store = TaskStore::open(tasks_dir(&home)).expect("store");
+    let mut task = record(&home, "task_staged_artifact");
+    task.mark_finish_acked();
+    task.group_observed_gone = true;
+    task.terminal_at_ms = Some(1);
+    task.archived_at_ms = Some(1);
+    let staging = task.task_dir.join("artifacts");
+    ensure_private_dir(&staging).expect("staging dir");
+    write_private_file_atomic(&staging.join("artifact_1"), b"pending upload").expect("staged");
+    store.register_if_absent(task).expect("seed settled");
+    drop(store);
+
+    let (worker, shutdown) = spawn_runtime(&home);
+    let task_dir = tasks_dir(&home).join("task_staged_artifact");
+    assert!(
+        !eventually(|| !task_dir.exists(), Duration::from_secs(2)).await,
+        "a pending Artifact upload keeps the runtime directory"
+    );
+    assert!(task_dir.join("artifacts/artifact_1").exists());
     support::stop_worker(worker, shutdown).await;
 }

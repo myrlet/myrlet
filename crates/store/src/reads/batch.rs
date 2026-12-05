@@ -82,6 +82,8 @@ impl Derived {
             owner_worker_id: row.owner_worker_id.clone(),
             created_at_ms: row.created_at_ms,
             updated_at_ms: row.updated_at_ms,
+            terminal_at_ms: row.terminal_at_ms,
+            archived_at_ms: row.archived_at_ms,
             finished_at_ms: row.finished_at_ms,
             task: row.definition()?,
             blocked_by: self.blocked_by.remove(id).unwrap_or_default(),

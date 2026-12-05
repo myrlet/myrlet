@@ -56,6 +56,15 @@ Every Task has one Hub-owned `status` from five values:
 - `finished` and `cancelled` are terminal. **`cancelled` is never overwritten by a later finish report.**
 - Progress, Deliverable, and Activity updates never change Task status. A pending-only snapshot records that the Harness reported. Step start and end come from the [Harness-authored steps](harness-integration.md#progress-steps). Even when every step is done, the Task stays `dispatched` until Finish or cancellation. Deliverable parts are owned by [Deliverables](deliverables.md).
 
+### Archival
+
+Archived is a lifecycle attribute, not a sixth status; the five `status` values never change.
+
+- On the first transition into `finished` or `cancelled`, the Hub persists `terminalAtMs`. It is never derived from `updatedAtMs`, and `finishedAtMs` keeps its existing meaning (set only for `finished`).
+- After the fixed [archive delay](storage.md#fixed-constants), the Hub maintenance sweep sets `archivedAtMs` once. Repeated sweeps keep the original stamp, and a Task without `terminalAtMs` (legacy data) is never archived.
+- The Hub never physically deletes Task data through this lifecycle; the archive attribute is exposed through the ordinary Task read.
+- A Worker may remove its own `worker/tasks/<taskId>/` runtime directory only after the fixed [Worker retention period](storage.md#fixed-constants) from the Hub's `archivedAtMs`, under the safety conditions in [Storage — Worker Task-directory retention](storage.md#worker-task-directory-retention).
+
 ## Task Definition
 
 Client-supplied fields may be changed only by the pending edits above. `parentTaskId`, `sourceTaskId`, and `clientRef` are always immutable.
@@ -66,7 +75,7 @@ Client-supplied fields may be changed only by the pending edits above. `parentTa
 - **Routing**: `requiredCapabilities` (each must name a Hub-listed capability, see [Authorization — Capability list](authorization.md#capability-list)) and Slot choice are **hard** constraints; `preferredWorkerId`, `preferredRole`, `preferredExecutorKind` are **soft** preferences the Hub never uses to block a claim.
 - **Execution**: optional `preferredModel` (soft pass-through only; omitted if Harness lacks a native flag), optional `timeoutSeconds`, opaque `parameters`.
 
-Hub generates and owns: `id`, `rootTaskId`, `depth`, `status`, `ownerWorkerId`, `createdAtMs`, `updatedAtMs`, `finishedAtMs`, the claim fields (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, `cancelState`, `cancelReason`), `blockedBy`, the latest Progress, the Task's one Deliverable, `activityCount`, the run record (`executorKind`, `model`, `sessionId`, `startedAtMs`, `endedAtMs`, `usage`), and derived subtree counts. The full Deliverable projection and its fields are owned by [Deliverables](deliverables.md). The Activity and run-record model is owned by [Harness integration — Activity capture](harness-integration.md#activity-capture). There is no Task `version`.
+Hub generates and owns: `id`, `rootTaskId`, `depth`, `status`, `ownerWorkerId`, `createdAtMs`, `updatedAtMs`, `finishedAtMs`, the lifecycle stamps `terminalAtMs` and `archivedAtMs`, the claim fields (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, `cancelState`, `cancelReason`), `blockedBy`, the latest Progress, the Task's one Deliverable, `activityCount`, the run record (`executorKind`, `model`, `sessionId`, `startedAtMs`, `endedAtMs`, `usage`), and derived subtree counts. The full Deliverable projection and its fields are owned by [Deliverables](deliverables.md). The Activity and run-record model is owned by [Harness integration — Activity capture](harness-integration.md#activity-capture). There is no Task `version`.
 
 ### Concurrency
 

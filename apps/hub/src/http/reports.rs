@@ -21,7 +21,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::auth;
-use crate::config::{ARCHIVE_RETENTION_MS, MAX_BODY_BYTES};
+use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::{connection_id, fenced_write, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
@@ -212,7 +212,7 @@ pub async fn report_archive_finalize(
         body,
         move |store, worker_id, request, now_ms| async move {
             store
-                .finalize_archive(worker_id, task_id, request, now_ms, ARCHIVE_RETENTION_MS)
+                .finalize_archive(worker_id, task_id, request, now_ms)
                 .await
                 .map(|(receipt, event)| (receipt, event.into_iter().collect()))
         },

@@ -6,7 +6,7 @@
 //! replaces it, so a changed or corrupted partial transfer converges instead of retrying
 //! forever. Finalization decompresses the stored bytes within fixed size bounds and checks
 //! the declared uncompressed length and SHA-256 before the archive becomes downloadable.
-//! Expiry removes the archive row only; the Task row is untouched.
+//! The Hub never expires or deletes Task-associated archive data.
 
 use std::io::Read;
 
@@ -39,12 +39,11 @@ struct StoredArchive {
     raw_length: Option<i64>,
     raw_sha256: Option<String>,
     confirmed_at_ms: Option<i64>,
-    expires_at_ms: Option<i64>,
 }
 
 fn load_archive(conn: &Connection, task_id: &TaskId) -> Result<Option<StoredArchive>, StoreError> {
     conn.query_row(
-        "SELECT data, raw_length, raw_sha256, confirmed_at_ms, expires_at_ms \
+        "SELECT data, raw_length, raw_sha256, confirmed_at_ms \
          FROM task_archives WHERE task_id = ?1",
         params![task_id.as_str()],
         |row| {
@@ -53,7 +52,6 @@ fn load_archive(conn: &Connection, task_id: &TaskId) -> Result<Option<StoredArch
                 raw_length: row.get(1)?,
                 raw_sha256: row.get(2)?,
                 confirmed_at_ms: row.get(3)?,
-                expires_at_ms: row.get(4)?,
             })
         },
     )
@@ -233,7 +231,6 @@ pub fn finalize_archive(
     task_id: &TaskId,
     request: &ArchiveFinalizeRequest,
     now_ms: i64,
-    retention_ms: i64,
 ) -> Result<(ArchiveFinalizeReceipt, Option<HubEventEnvelope>), StoreError> {
     if !is_lowercase_sha256(&request.raw_sha256) {
         return Err(StoreError::invalid(
@@ -252,11 +249,8 @@ pub fn finalize_archive(
     }
 
     if stored.confirmed_at_ms.is_some() {
-        let (Some(raw_length), Some(raw_sha256), Some(expires_at_ms)) = (
-            stored.raw_length,
-            stored.raw_sha256.clone(),
-            stored.expires_at_ms,
-        ) else {
+        let (Some(raw_length), Some(raw_sha256)) = (stored.raw_length, stored.raw_sha256.clone())
+        else {
             return Err(StoreError::corrupt(
                 "a confirmed archive is missing its verified metadata",
             ));
@@ -271,7 +265,6 @@ pub fn finalize_archive(
             ArchiveFinalizeReceipt {
                 task_id: task_id.clone(),
                 confirmed: true,
-                expires_at_ms,
             },
             None,
         ));
@@ -287,16 +280,14 @@ pub fn finalize_archive(
         tx.commit()?;
         return Err(error);
     }
-    let expires_at_ms = now_ms.saturating_add(retention_ms);
     tx.execute(
         "UPDATE task_archives SET raw_length = ?1, raw_sha256 = ?2, confirmed_at_ms = ?3, \
-         expires_at_ms = ?4, updated_at_ms = ?3 WHERE task_id = ?5",
+         updated_at_ms = ?3 WHERE task_id = ?4",
         params![
             i64::try_from(request.raw_length)
                 .map_err(|_| StoreError::invalid("archive raw length is out of range"))?,
             request.raw_sha256,
             now_ms,
-            expires_at_ms,
             task_id.as_str()
         ],
     )?;
@@ -311,7 +302,6 @@ pub fn finalize_archive(
         ArchiveFinalizeReceipt {
             task_id: task_id.clone(),
             confirmed: true,
-            expires_at_ms,
         },
         Some(event),
     ))
@@ -352,22 +342,6 @@ pub fn read_archive(
         raw_sha256,
         bytes,
     }))
-}
-
-/// Delete expired confirmed archives and abandoned partial uploads; never touches Tasks.
-pub fn prune_archives(
-    conn: &Connection,
-    now_ms: i64,
-    retention_ms: i64,
-) -> Result<usize, StoreError> {
-    let abandoned_before = now_ms.saturating_sub(retention_ms);
-    let deleted = conn.execute(
-        "DELETE FROM task_archives WHERE \
-         (confirmed_at_ms IS NOT NULL AND expires_at_ms IS NOT NULL AND expires_at_ms <= ?1) \
-         OR (confirmed_at_ms IS NULL AND updated_at_ms <= ?2)",
-        params![now_ms, abandoned_before],
-    )?;
-    Ok(deleted)
 }
 
 #[cfg(test)]

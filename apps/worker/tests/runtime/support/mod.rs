@@ -149,6 +149,8 @@ struct HubState {
     archive_fails: Arc<AtomicBool>,
     /// Number of archive chunk requests observed, so a test can wait for an attempt.
     archive_attempts: Arc<AtomicUsize>,
+    /// Hub-authoritative archive stamps returned by `GET /v1/tasks/{id}`.
+    archived_at_ms: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
 }
 
 /// A running stub Hub with channels for observing and driving one Worker.
@@ -163,6 +165,8 @@ pub struct StubHub {
     current_connection: Arc<std::sync::Mutex<String>>,
     archive_fails: Arc<AtomicBool>,
     archive_attempts: Arc<AtomicUsize>,
+    /// Hub-authoritative archive stamps returned to the Worker's Task read.
+    archived_at_ms: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
     /// Keep at most a small number of stub-Hub scenarios alive at once. The suite spawns many
     /// real Worker runtimes and processes; without a cap, a highly parallel test runner starves
     /// them and unrelated report/claim waits time out.
@@ -264,6 +268,14 @@ impl StubHub {
     /// Number of archive chunk requests the stub has observed.
     pub fn archive_attempts(&self) -> usize {
         self.archive_attempts.load(Ordering::SeqCst)
+    }
+
+    /// Make the stub report this Task as Archived at `archived_at_ms`.
+    pub fn set_archived_at_ms(&self, task_id: &str, archived_at_ms: i64) {
+        self.archived_at_ms
+            .lock()
+            .unwrap()
+            .insert(task_id.to_owned(), archived_at_ms);
     }
 
     /// Send `hub.welcome` advertising the current token with the given timings.
@@ -677,6 +689,7 @@ async fn launch(options: Options) -> StubHub {
     let current_connection = Arc::new(std::sync::Mutex::new(initial_connection(&options)));
     let archive_fails = Arc::new(AtomicBool::new(options.archive_fails));
     let archive_attempts = Arc::new(AtomicUsize::new(0));
+    let archived_at_ms = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
     let state = HubState {
         reports: reports_tx,
         frames: frames_tx,
@@ -711,6 +724,7 @@ async fn launch(options: Options) -> StubHub {
         initial_archive: options.initial_archive.map(Arc::new),
         archive_fails: Arc::clone(&archive_fails),
         archive_attempts: Arc::clone(&archive_attempts),
+        archived_at_ms: Arc::clone(&archived_at_ms),
     };
     let router = Router::new()
         .route("/v1/workers/connect", get(ws_handler))
@@ -730,6 +744,7 @@ async fn launch(options: Options) -> StubHub {
             "/v1/worker/tasks/:task_id/result",
             get(read_result).post(result),
         )
+        .route("/v1/tasks/:task_id", get(task_read))
         .with_state(state);
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -749,6 +764,7 @@ async fn launch(options: Options) -> StubHub {
         current_connection,
         archive_fails,
         archive_attempts,
+        archived_at_ms,
         _serial: serial,
     }
 }
@@ -1075,7 +1091,6 @@ async fn archive_finalize(
             let receipt = ArchiveFinalizeReceipt {
                 task_id: TaskId::new(task_id),
                 confirmed: true,
-                expires_at_ms: i64::MAX,
             };
             return (
                 StatusCode::OK,
@@ -1106,7 +1121,6 @@ async fn archive_finalize(
     let receipt = ArchiveFinalizeReceipt {
         task_id: TaskId::new(task_id),
         confirmed: true,
-        expires_at_ms: i64::MAX,
     };
     (
         StatusCode::OK,
@@ -1297,6 +1311,35 @@ async fn read_result(
     )
 }
 
+/// `GET /v1/tasks/{id}`: the Worker-scoped Task read carrying the Hub's archive stamp.
+async fn task_read(
+    State(state): State<HubState>,
+    Path(task_id): Path<String>,
+    headers: HeaderMap,
+) -> (StatusCode, Json<Value>) {
+    if !bearer_ok(&headers) {
+        return unauthorized();
+    }
+    let archived_at_ms = state.archived_at_ms.lock().unwrap().get(&task_id).copied();
+    let mut task = state.committed.lock().await.clone().unwrap_or_else(|| {
+        stub_task(
+            &TaskId::new(&task_id),
+            &SlotId::new("slot-1"),
+            myrlet_protocol::ExecutorKind::Process,
+        )
+    });
+    task.archived_at_ms = archived_at_ms;
+    let response = myrlet_protocol::TaskReadResponse::Full {
+        task,
+        related: Vec::new(),
+        related_truncated: false,
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(response).expect("task read json")),
+    )
+}
+
 fn stub_task(
     task_id: &TaskId,
     slot_id: &SlotId,
@@ -1315,6 +1358,8 @@ fn stub_task(
         owner_worker_id: None,
         created_at_ms: 1,
         updated_at_ms: 1,
+        terminal_at_ms: Some(1),
+        archived_at_ms: None,
         finished_at_ms: None,
         task: definition,
         blocked_by: Vec::new(),

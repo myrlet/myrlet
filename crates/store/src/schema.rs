@@ -20,7 +20,32 @@ pub fn initialize(conn: &Connection) -> Result<(), rusqlite::Error> {
     }
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(SCHEMA)?;
+    reject_previous_schema(&tx)?;
     tx.commit()
+}
+
+/// Fail closed when an existing `tasks` table predates the current lifecycle columns.
+///
+/// `CREATE TABLE IF NOT EXISTS` never alters an existing table, so the immediately previous
+/// schema would otherwise open successfully and fail later on every Task read. The
+/// documented no-migration policy stays in force: the operator must start from a fresh
+/// `hub.sqlite`.
+fn reject_previous_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let mut stmt = conn.prepare("PRAGMA table_info(tasks)")?;
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<_, _>>()?;
+    for required in ["terminal_at_ms", "archived_at_ms"] {
+        if !columns.iter().any(|column| column == required) {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+                Some(format!(
+                    "existing tasks table lacks {required}; start the Hub from a fresh hub.sqlite"
+                )),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Execute one statement and drain any result rows, since pragmas differ in what they report.
@@ -105,7 +130,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     usage_reasoning_tokens INTEGER,
     created_at_ms          INTEGER NOT NULL,
     updated_at_ms          INTEGER NOT NULL,
-    finished_at_ms         INTEGER
+    finished_at_ms         INTEGER,
+    terminal_at_ms         INTEGER,
+    archived_at_ms         INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS task_deps (
@@ -136,7 +163,8 @@ CREATE TABLE IF NOT EXISTS task_activity (
 );
 
 -- One losslessly compressed archive per Task. Rows exist only while bytes are being
--- received or after final verification; expiry deletes this row and never the Task.
+-- received or after final verification. The Hub never deletes Task-associated archive
+-- data through Task retention; the archive lives as long as its Task row.
 CREATE TABLE IF NOT EXISTS task_archives (
     task_id         TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     compression     TEXT NOT NULL,
@@ -145,8 +173,7 @@ CREATE TABLE IF NOT EXISTS task_archives (
     raw_sha256      TEXT,
     created_at_ms   INTEGER NOT NULL,
     updated_at_ms   INTEGER NOT NULL,
-    confirmed_at_ms INTEGER,
-    expires_at_ms   INTEGER
+    confirmed_at_ms INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS workers (
@@ -265,6 +292,32 @@ mod tests {
             .collect();
         assert!(columns.contains(&"category".to_string()));
         assert!(!columns.contains(&"workspace_id".to_string()));
+    }
+
+    #[test]
+    fn the_immediately_previous_schema_is_rejected_at_startup() {
+        let conn = Connection::open_in_memory().unwrap();
+        // The previous V1 `tasks` table has every column the DDL indexes reference, but not
+        // the new lifecycle stamps, so `CREATE TABLE IF NOT EXISTS` would silently keep it.
+        conn.execute_batch(
+            "CREATE TABLE tasks (
+                 id TEXT PRIMARY KEY,
+                 parent_task_id TEXT,
+                 root_task_id TEXT,
+                 workspace_id TEXT,
+                 claimed_worker_id TEXT,
+                 status TEXT,
+                 created_at_ms INTEGER,
+                 updated_at_ms INTEGER,
+                 finished_at_ms INTEGER
+             );",
+        )
+        .unwrap();
+
+        let error = initialize(&conn).expect_err("the previous schema must fail closed");
+        assert!(error.to_string().contains("terminal_at_ms"), "{error}");
+        // The whole initialization rolled back: no partial catalog or seed rows.
+        assert!(!table_names(&conn).contains(&"workspaces".to_string()));
     }
 
     #[test]

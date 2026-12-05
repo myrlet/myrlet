@@ -20,13 +20,14 @@ use crate::{
     CancellationOutcome, HubStore, StoreError, TaskMutation,
 };
 
-/// Rows deleted by one [`HubStore::prune_retained`] sweep.
+/// Rows changed by one [`HubStore::prune_retained`] sweep.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RetentionSweep {
     pub events: usize,
     pub pairing_codes: usize,
     pub idempotency_keys: usize,
-    pub archives: usize,
+    /// Terminal Tasks marked Archived by this sweep.
+    pub archived_tasks: usize,
 }
 
 store_facade! {
@@ -143,9 +144,8 @@ store_facade! {
         task_id: TaskId,
         request: ArchiveFinalizeRequest,
         now_ms: i64,
-        retention_ms: i64,
     ) -> (ArchiveFinalizeReceipt, Option<HubEventEnvelope>) {
-        archive::finalize_archive(conn, &worker_id, &task_id, &request, now_ms, retention_ms)
+        archive::finalize_archive(conn, &worker_id, &task_id, &request, now_ms)
     }
     read_archive(task_id: TaskId) -> Option<ArchiveDownload> {
         archive::read_archive(conn, &task_id)
@@ -166,13 +166,13 @@ store_facade! {
 }
 
 impl HubStore {
-    /// Trim the event log and expired bookkeeping rows; returns the per-table counts.
+    /// Run the periodic Hub sweep: trim the event log, expired bookkeeping rows, and mark
+    /// terminal Tasks Archived. Never deletes Task-associated data.
     pub async fn prune_retained(
         &self,
         event_window: usize,
         pairing_retention_ms: i64,
         idempotency_retention_ms: i64,
-        archive_retention_ms: i64,
         now_ms: i64,
     ) -> Result<RetentionSweep, StoreError> {
         self.db
@@ -185,12 +185,12 @@ impl HubStore {
                     now_ms,
                     idempotency_retention_ms,
                 )?;
-                let archives = archive::prune_archives(conn, now_ms, archive_retention_ms)?;
+                let archived_tasks = crate::tasks::archive_terminal_tasks(conn, now_ms)?;
                 Ok(RetentionSweep {
                     events,
                     pairing_codes,
                     idempotency_keys,
-                    archives,
+                    archived_tasks,
                 })
             })
             .await

@@ -228,7 +228,7 @@ fn task_ids_and_len_do_not_clone_full_records() {
 }
 
 /// The poll loops must not keep cloning and re-reading a Task that is only retained for the
-/// 24 h window. `settled` implies no pending Progress/Result intent and an acknowledged
+/// archive lifecycle. `settled` implies no pending Progress/Result intent and an acknowledged
 /// Finish, so excluding it loses no owed report.
 #[test]
 fn settled_tasks_are_excluded_from_the_poll_set() {
@@ -255,4 +255,70 @@ fn settled_tasks_are_excluded_from_the_poll_set() {
         vec![TaskId::new("task_running")],
         "a settled retained Task is not returned for per-poll reconciliation"
     );
+}
+
+/// Cleanup needs the Hub archive stamp and the full fixed window; local terminal time alone
+/// never makes a directory due.
+#[test]
+fn cleanup_needs_the_hub_archive_stamp_and_the_exact_72_hour_boundary() {
+    let mut task = record("task_cleanup_boundary");
+    task.mark_finish_acked();
+    task.group_observed_gone = true;
+    task.terminal_at_ms = Some(1);
+
+    assert!(
+        !task.cleanup_due(i64::MAX),
+        "a Task without the Hub archive stamp is never due"
+    );
+
+    task.archived_at_ms = Some(1_000);
+    let boundary = 1_000 + myrlet_protocol::TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS;
+    assert!(!task.cleanup_due(boundary - 1), "one millisecond early");
+    assert!(task.cleanup_due(boundary), "the exact boundary is due");
+    assert!(task.cleanup_due(boundary + 1));
+}
+
+/// Staged Artifact bytes inside the Task directory keep the whole directory; only an empty
+/// staging area permits the recursive removal.
+#[test]
+fn prune_defers_while_staged_artifacts_remain() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_id, dir) = store(&temp);
+    let staging = dir.join("artifacts");
+    ensure_private_dir(&staging).unwrap();
+    let staged = staging.join("artifact_1");
+    std::fs::write(&staged, b"pending bytes").unwrap();
+
+    assert!(
+        !store.prune(&task_id).unwrap(),
+        "a non-empty Artifact staging directory defers cleanup"
+    );
+    assert!(dir.exists(), "the Task directory and staged bytes remain");
+    assert!(store.get(&task_id).is_some(), "the record is not dropped");
+
+    std::fs::remove_file(&staged).unwrap();
+    assert!(
+        store.prune(&task_id).unwrap(),
+        "an empty staging directory permits cleanup"
+    );
+    assert!(!dir.exists());
+}
+
+/// A symlinked or widened Artifact staging entry fails closed instead of being traversed.
+#[test]
+fn prune_refuses_a_symlinked_artifact_staging_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_id, dir) = store(&temp);
+    let external = temp.path().join("artifact_target");
+    ensure_private_dir(&external).unwrap();
+    std::os::unix::fs::symlink(&external, dir.join("artifacts")).unwrap();
+
+    let error = store
+        .prune(&task_id)
+        .expect_err("a symlinked staging directory must fail closed");
+    assert!(
+        matches!(error, StoreError::UnsafeTaskDir { .. }),
+        "{error:?}"
+    );
+    assert!(dir.exists(), "nothing is removed");
 }

@@ -1,5 +1,5 @@
 //! Store-level archive tests: retry-safe chunks, verification, bounds, conflict recovery,
-//! expiry, and byte-exact reads.
+//! retention, and byte-exact reads.
 
 use super::*;
 use flate2::write::GzEncoder;
@@ -117,36 +117,20 @@ fn a_retried_and_interrupted_transfer_confirms_one_byte_exact_archive() {
         3,
     )
     .unwrap();
-    let receipt = finalize_archive(
-        &mut conn,
-        &worker_id,
-        &task_id,
-        &finalize_request(raw),
-        4,
-        1000,
-    )
-    .unwrap()
-    .0;
+    let receipt = finalize_archive(&mut conn, &worker_id, &task_id, &finalize_request(raw), 4)
+        .unwrap()
+        .0;
     assert!(receipt.confirmed);
-    assert_eq!(receipt.expires_at_ms, 1004);
 
     let download = read_archive(&conn, &task_id).unwrap().expect("archive");
     assert_eq!(download.bytes, raw);
     assert_eq!(download.raw_sha256, sha256_hex(raw));
 
     // A repeated finalization is an idempotent duplicate.
-    let again = finalize_archive(
-        &mut conn,
-        &worker_id,
-        &task_id,
-        &finalize_request(raw),
-        5,
-        1000,
-    )
-    .unwrap()
-    .0;
+    let again = finalize_archive(&mut conn, &worker_id, &task_id, &finalize_request(raw), 5)
+        .unwrap()
+        .0;
     assert!(again.confirmed);
-    assert_eq!(again.expires_at_ms, receipt.expires_at_ms);
 }
 
 #[test]
@@ -186,17 +170,10 @@ fn a_fresh_attempt_discovers_the_acknowledged_prefix_from_offset_zero() {
     )
     .unwrap();
     assert!(
-        finalize_archive(
-            &mut conn,
-            &worker_id,
-            &task_id,
-            &finalize_request(raw),
-            4,
-            1000,
-        )
-        .unwrap()
-        .0
-        .confirmed
+        finalize_archive(&mut conn, &worker_id, &task_id, &finalize_request(raw), 4,)
+            .unwrap()
+            .0
+            .confirmed
     );
 }
 
@@ -215,7 +192,6 @@ fn a_checksum_mismatch_rejects_and_discards_the_receiving_archive() {
             raw_sha256: "0".repeat(64),
         },
         2,
-        1000,
     )
     .unwrap_err();
     assert!(matches!(error, StoreError::ArchiveVerificationFailed));
@@ -236,7 +212,6 @@ fn an_empty_stdout_round_trips_as_zero_bytes() {
             raw_sha256: sha256_hex(b""),
         },
         2,
-        1000,
     )
     .unwrap()
     .0;
@@ -247,8 +222,9 @@ fn an_empty_stdout_round_trips_as_zero_bytes() {
 }
 
 #[test]
-fn expiry_removes_the_archive_but_not_the_task() {
-    let (mut conn, task_id) = setup();
+fn a_confirmed_or_partial_archive_is_never_deleted_by_hub_retention() {
+    let (conn, task_id) = setup();
+    let mut conn = conn;
     let worker_id = worker();
     record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &gzip(b"x")), 1).unwrap();
     finalize_archive(
@@ -260,11 +236,49 @@ fn expiry_removes_the_archive_but_not_the_task() {
             raw_sha256: sha256_hex(b"x"),
         },
         2,
-        1000,
     )
     .unwrap();
-    assert_eq!(prune_archives(&conn, 1002, 1000).unwrap(), 1);
-    assert!(read_archive(&conn, &task_id).unwrap().is_none());
+
+    // The Hub sweep marks terminal Tasks Archived but never deletes archive rows, whether
+    // confirmed or a partial upload, no matter how far in the future it runs.
+    let far_future = 10 * 365 * 24 * 60 * 60 * 1_000;
+    crate::tasks::archive_terminal_tasks(&conn, far_future).unwrap();
+    assert!(
+        read_archive(&conn, &task_id).unwrap().is_some(),
+        "a confirmed archive survives Hub retention"
+    );
+
+    let partial_task = TaskId::new("task_partial");
+    conn.execute(
+        "INSERT INTO tasks (id, root_task_id, depth, workspace_id, title, definition_json, \
+         status, claimed_worker_id, slot_id, executor_kind, claimed_at_ms, created_at_ms, \
+         updated_at_ms) VALUES (?1, ?1, 1, 'general', 't', '{}', 'dispatched', ?2, 'slot-1', \
+         'claude', 1, 1, 1)",
+        params![partial_task.as_str(), worker_id.as_str()],
+    )
+    .unwrap();
+    record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &partial_task,
+        &chunk(0, &gzip(b"partial")),
+        1,
+    )
+    .unwrap();
+    crate::tasks::archive_terminal_tasks(&conn, far_future).unwrap();
+    assert!(
+        read_archive(&conn, &partial_task).unwrap().is_none(),
+        "a partial upload is never exposed as a confirmed archive"
+    );
+    let rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM task_archives WHERE task_id = ?1",
+            params![partial_task.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 1, "a partial upload row survives Hub retention");
+
     let tasks: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM tasks WHERE id = ?1",
@@ -272,7 +286,7 @@ fn expiry_removes_the_archive_but_not_the_task() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(tasks, 1, "archive expiry preserves the Task");
+    assert_eq!(tasks, 1, "task retention never deletes the Task");
 }
 
 #[test]
@@ -334,17 +348,10 @@ fn a_conflicting_overlap_that_extends_the_prefix_is_rejected_without_changing_it
     )
     .unwrap();
     assert!(
-        finalize_archive(
-            &mut conn,
-            &worker_id,
-            &task_id,
-            &finalize_request(raw),
-            4,
-            1000,
-        )
-        .unwrap()
-        .0
-        .confirmed
+        finalize_archive(&mut conn, &worker_id, &task_id, &finalize_request(raw), 4,)
+            .unwrap()
+            .0
+            .confirmed
     );
     assert_eq!(
         read_archive(&conn, &task_id)
@@ -377,7 +384,6 @@ fn a_conflicting_offset_zero_chunk_replaces_the_unconfirmed_prefix() {
         &task_id,
         &finalize_request(second),
         3,
-        1000,
     )
     .unwrap()
     .0;
@@ -392,10 +398,10 @@ fn a_conflicting_offset_zero_chunk_replaces_the_unconfirmed_prefix() {
 }
 
 #[test]
-fn an_expired_partial_upload_can_be_uploaded_again() {
+fn an_abandoned_partial_upload_is_retained_and_can_be_completed() {
     let (mut conn, task_id) = setup();
     let worker_id = worker();
-    let raw = b"after expiry";
+    let raw = b"after a long pause";
     let compressed = gzip(raw);
     let split = compressed.len() / 2;
     record_archive_chunk(
@@ -407,8 +413,8 @@ fn an_expired_partial_upload_can_be_uploaded_again() {
     )
     .unwrap();
 
-    // Abandoned unconfirmed uploads expire; a fresh attempt then starts from zero.
-    assert_eq!(prune_archives(&conn, 1002, 1000).unwrap(), 1);
+    // Hub retention never deletes a partial upload; a fresh attempt still finds and extends it.
+    crate::tasks::archive_terminal_tasks(&conn, i64::MAX / 2).unwrap();
     let uploaded = record_archive_chunk(
         &mut conn,
         &worker_id,
@@ -425,7 +431,6 @@ fn an_expired_partial_upload_can_be_uploaded_again() {
             &task_id,
             &finalize_request(raw),
             1004,
-            1000,
         )
         .unwrap()
         .0
@@ -454,7 +459,6 @@ fn an_oversized_declared_length_is_rejected_without_confirmation() {
             raw_sha256: sha256_hex(b"small"),
         },
         2,
-        1000,
     )
     .unwrap_err();
     assert!(matches!(error, StoreError::ArchiveTooLarge));

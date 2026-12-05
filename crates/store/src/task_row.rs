@@ -19,7 +19,7 @@ pub(crate) const TASK_COLUMNS: &str =
      result_observed_at_ms, result_recorded_at_ms, harness_summary, run_executor_kind, run_model, \
      run_session_id, run_started_at_ms, run_ended_at_ms, usage_input_tokens, usage_output_tokens, \
      usage_cache_read_tokens, usage_cache_write_tokens, usage_reasoning_tokens, created_at_ms, \
-     updated_at_ms, finished_at_ms";
+     updated_at_ms, finished_at_ms, terminal_at_ms, archived_at_ms";
 
 /// The Task's one run record as stored across the Task row's run columns.
 #[derive(Debug, Clone, Default)]
@@ -96,6 +96,10 @@ pub struct TaskRow {
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub finished_at_ms: Option<i64>,
+    /// First observation of a terminal status; `None` for legacy rows and live Tasks.
+    pub terminal_at_ms: Option<i64>,
+    /// Set once the Hub marks the terminal Task Archived; never cleared.
+    pub archived_at_ms: Option<i64>,
 }
 
 impl TaskRow {
@@ -191,6 +195,8 @@ pub(crate) fn task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
         created_at_ms: row.get("created_at_ms")?,
         updated_at_ms: row.get("updated_at_ms")?,
         finished_at_ms: row.get("finished_at_ms")?,
+        terminal_at_ms: row.get("terminal_at_ms")?,
+        archived_at_ms: row.get("archived_at_ms")?,
     })
 }
 

@@ -110,6 +110,8 @@ mod tests {
             owner_worker_id: None,
             created_at_ms: 1,
             updated_at_ms: 1,
+            terminal_at_ms: None,
+            archived_at_ms: None,
             finished_at_ms: None,
             task: TaskDefinition {
                 client_ref: None,

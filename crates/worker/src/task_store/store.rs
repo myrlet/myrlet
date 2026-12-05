@@ -7,7 +7,7 @@ use myrlet_protocol::{
 };
 use myrlet_protocol::{ExecutionRef, SlotId, TaskId};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock};
 
 /// Per-Task store rooted at `worker/tasks/`: an in-memory index loaded once at startup,
@@ -58,7 +58,7 @@ impl TaskStore {
 
     /// Task IDs that still owe a Hub report: every retained Task except a fully settled one.
     ///
-    /// The poll loops use this so a settled record retained for the 24 h window is neither
+    /// The poll loops use this so a settled record retained for the archive lifecycle is neither
     /// cloned nor made to re-read `result.md`/`progress.json` on every tick. A settled record
     /// by definition has an acknowledged Finish, no pending Progress/Result intent, and no
     /// unacknowledged cancel, so nothing can still be owed for it.
@@ -155,6 +155,7 @@ impl TaskStore {
     /// Forget one fully settled Task: remove its in-memory record and its per-Task
     /// directory. The caller must have proven the Task is terminal and that nothing is
     /// still pending (Finish acknowledged, no outstanding Progress/Result/Activity intent).
+    /// A non-empty `artifacts/` staging directory defers the removal and keeps the record.
     /// Missing files are not an error; the record is dropped last so a failure leaves a
     /// retryable state.
     pub fn prune(&self, task_id: &TaskId) -> Result<bool, StoreError> {
@@ -163,6 +164,8 @@ impl TaskStore {
         }
         // Serialize the filesystem removal with every register/update. A concurrent `update`
         // must either finish before the directory disappears or observe the removed index.
+        // Only this canonical runtime directory is removed; confirmed Deliverables/Artifacts
+        // are Hub-owned, and the local `artifacts/` staging area is already proven empty.
         let mut index = self.write_guard();
         let dir = self.tasks_dir.join(task_id.as_str());
         // Re-verify the exact canonical entry immediately before removal: a symlinked,
@@ -186,6 +189,12 @@ impl TaskStore {
             })?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(source) => return Err(StoreError::Io { path: dir, source }),
+        }
+        // Staged Artifact bytes live under `<task_dir>/artifacts/` until the Hub confirms
+        // them. Removing the directory would discard a pending upload, so defer cleanup
+        // (without dropping the record) while any staged entry remains.
+        if !artifact_staging_is_empty(&dir)? {
+            return Ok(false);
         }
         match std::fs::remove_dir_all(&dir) {
             Ok(()) => {}
@@ -235,6 +244,49 @@ impl TaskStore {
         })?;
         write_private_file_atomic(&path, &bytes)?;
         Ok(())
+    }
+}
+
+/// Whether the Task's Artifact staging directory is absent or empty.
+///
+/// Staged bytes stay under the Task directory until the Hub confirms them, so a non-empty
+/// staging directory means a pending upload and cleanup must be deferred. The staging entry
+/// is validated like any other private directory: a symlink, a non-directory, or a widened
+/// mode fails closed instead of being traversed.
+fn artifact_staging_is_empty(task_dir: &Path) -> Result<bool, StoreError> {
+    let staging = task_dir.join("artifacts");
+    match std::fs::symlink_metadata(&staging) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(StoreError::UnsafeTaskDir {
+            path: staging,
+            reason: "refusing to traverse a symlinked Artifact staging directory".to_string(),
+        }),
+        Ok(metadata) if !metadata.is_dir() => Err(StoreError::UnsafeTaskDir {
+            path: staging,
+            reason: "Artifact staging path is not a directory".to_string(),
+        }),
+        Ok(_) => {
+            verify_private_dir(&staging).map_err(|error| StoreError::UnsafeTaskDir {
+                path: staging.clone(),
+                reason: error.to_string(),
+            })?;
+            let mut entries = std::fs::read_dir(&staging).map_err(|source| StoreError::Io {
+                path: staging.clone(),
+                source,
+            })?;
+            match entries.next() {
+                None => Ok(true),
+                Some(Ok(_)) => Ok(false),
+                Some(Err(source)) => Err(StoreError::Io {
+                    path: staging,
+                    source,
+                }),
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(source) => Err(StoreError::Io {
+            path: staging,
+            source,
+        }),
     }
 }
 
