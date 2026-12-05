@@ -59,6 +59,18 @@ fn summary(text: &str) -> Activity {
     }
 }
 
+fn error(text: &str) -> Activity {
+    Activity::Error {
+        text: text.to_owned(),
+    }
+}
+
+fn notification(text: &str) -> Activity {
+    Activity::Notification {
+        text: text.to_owned(),
+    }
+}
+
 fn usage(
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
@@ -335,4 +347,91 @@ fn facts_accumulate_incrementally() {
         parser.facts().usage,
         usage(Some(3), Some(4), Some(5), Some(6), None)
     );
+}
+
+#[test]
+fn claude_notifications_and_error_results_become_items_without_a_summary_verdict() {
+    let stream = [
+        json!({"type":"system","subtype":"task_notification","summary":"background finished","status":"completed"}),
+        json!({"type":"assistant","message":{"content":[{"type":"text","text":"working"}]},"parent_tool_use_id":null}),
+        json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"x"}}]},"parent_tool_use_id":null}),
+        json!({"type":"tool_progress","tool_use_id":"t1","tool_name":"Bash","heartbeat":true,"elapsed_time_seconds":3}),
+        json!({"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom","usage":{"input_tokens":3,"output_tokens":1}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (activities, facts) = parse(HarnessKind::Claude, &stream);
+    assert_eq!(
+        activities,
+        vec![
+            notification("background finished"),
+            message("working"),
+            running("t1", "Bash", json!({"command": "x"})),
+            error("boom"),
+        ],
+        "tool_progress is coalesced into the running tool row, not a row per heartbeat"
+    );
+    assert_eq!(facts.usage, usage(Some(3), Some(1), None, None, None));
+}
+
+#[test]
+fn codex_error_items_and_failed_turns_become_errors_and_keep_usage() {
+    let stream = [
+        json!({"type":"thread.started","thread_id":"th"}),
+        json!({"type":"item.completed","item":{"id":"e1","type":"error","message":"bad tool"}}),
+        json!({"type":"turn.failed","error":{"message":"turn broke"}}),
+        json!({"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":2,"reasoning_output_tokens":1}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (activities, facts) = parse(HarnessKind::Codex, &stream);
+    assert_eq!(
+        activities,
+        vec![error("bad tool"), error("turn broke")],
+        "errors are projected and never become a summary or verdict"
+    );
+    assert_eq!(facts.session_id.as_deref(), Some("th"));
+    assert_eq!(facts.usage, usage(Some(6), Some(2), Some(4), None, Some(1)));
+}
+
+#[test]
+fn pi_streaming_deltas_and_tool_progress_coalesce_into_one_message_and_call() {
+    let mut lines = vec![
+        json!({"type":"session","id":"s1"}).to_string(),
+        json!({"type":"message_start","message":{"role":"assistant","content":[]}}).to_string(),
+    ];
+    // A burst of deltas must not create one row per chunk.
+    for index in 0..200 {
+        lines.push(
+            json!({
+                "type":"message_update",
+                "assistantMessageEvent": {"type":"text_delta","delta": format!("{index}")}
+            })
+            .to_string(),
+        );
+    }
+    lines.extend([
+        json!({"type":"message_end","message":{"role":"assistant","model":"m1","stopReason":"stop","content":[{"type":"text","text":"hello"}],"usage":{"input":5,"output":2}}}).to_string(),
+        json!({"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{"command":"x"}}).to_string(),
+        json!({"type":"tool_execution_update","toolCallId":"c1","toolName":"bash","args":{"command":"x"},"partialResult":{"content":"partial"}}).to_string(),
+        json!({"type":"tool_execution_end","toolCallId":"c1","toolName":"bash","result":{"content":"done"},"isError":false}).to_string(),
+        json!({"type":"message_end","message":{"role":"assistant","model":"m1","stopReason":"error","rawStopReason":"overloaded","content":[]}}).to_string(),
+    ]);
+    let (activities, facts) = parse(HarnessKind::Pi, &lines.join("\n"));
+    assert_eq!(
+        activities,
+        vec![
+            message("hello"),
+            running("c1", "bash", json!({"command": "x"})),
+            completed("c1", "bash", json!({"command": "x"}), "done", Some(false)),
+            error("overloaded"),
+            summary("hello"),
+        ],
+        "deltas and tool progress are coalesced; errors retain their own item"
+    );
+    assert_eq!(facts.usage, usage(Some(5), Some(2), None, None, None));
 }

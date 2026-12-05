@@ -88,7 +88,7 @@ fn human_activity_output_neutralizes_untrusted_controls() {
     let page: ActivityPage = serde_json::from_value(json!({
         "taskId": "task_01",
         "items": [
-            { "seq": 0, "kind": "prompt", "text": "hello\u{1b}[31m\u{7f}" },
+            { "seq": 0, "kind": "message", "text": "hello\u{1b}[31m\u{7f}" },
             { "seq": 1, "kind": "toolCall", "name": "Read\u{9b}", "status": "completed" }
         ],
         "nextSeq": null,

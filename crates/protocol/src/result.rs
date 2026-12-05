@@ -13,15 +13,20 @@ use thiserror::Error;
 /// Maximum accepted result text length in bytes (64 KiB).
 pub const MAX_RESULT_BYTES: usize = 64 * 1024;
 
-/// Lowercase hex SHA-256 of the exact bytes.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut hex = String::with_capacity(digest.len() * 2);
-    for byte in digest {
+/// Lowercase hexadecimal encoding of arbitrary bytes.
+pub fn hex_lower(bytes: impl AsRef<[u8]>) -> String {
+    let bytes = bytes.as_ref();
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
         use std::fmt::Write;
         let _ = write!(hex, "{byte:02x}");
     }
     hex
+}
+
+/// Lowercase hex SHA-256 of the exact bytes.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex_lower(Sha256::digest(bytes))
 }
 
 /// Lowercase hex SHA-256 of the exact UTF-8 result bytes.

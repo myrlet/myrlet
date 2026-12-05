@@ -23,6 +23,7 @@
 //! and the shared pending-intent/stamp rules in `intent`.
 
 mod activity;
+mod archive_sync;
 mod blocking;
 mod cancel;
 mod claims;

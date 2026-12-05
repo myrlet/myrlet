@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
@@ -259,6 +259,54 @@ fn concealed<T: Serialize>(value: Option<T>) -> Result<Response, ApiError> {
     value
         .map(|value| Json(value).into_response())
         .ok_or_else(ApiError::not_found)
+}
+
+/// `GET /v1/tasks/{id}/archive`: the exact uncompressed Harness stdout bytes.
+///
+/// Owner/Admin may read any Task; a Worker only its own claimed Task. A directly related
+/// Task never exposes the archive, and an absent, partial, expired, or corrupt archive is
+/// concealed as `404`.
+pub async fn task_archive(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+) -> Result<Response, ApiError> {
+    let caller = authenticate(&state, &headers).await?;
+    let task_id = TaskId::new(task_id);
+    if caller.is_global() {
+        return archive_response(state, task_id).await;
+    }
+    let worker_id = caller.worker_scope()?;
+    match state
+        .store
+        .worker_task_read(worker_id, task_id.clone())
+        .await?
+    {
+        Some(TaskReadResponse::Full { .. }) => archive_response(state, task_id).await,
+        _ => Err(ApiError::not_found()),
+    }
+}
+
+async fn archive_response(state: HubState, task_id: TaskId) -> Result<Response, ApiError> {
+    let Some(archive) = state.store.read_archive(task_id).await? else {
+        return Err(ApiError::not_found());
+    };
+    let mut response = Response::new(Body::from(archive.bytes));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    headers.insert(
+        header::CONTENT_LENGTH,
+        HeaderValue::from_str(&archive.raw_length.to_string()).map_err(|_| ApiError::internal())?,
+    );
+    headers.insert(
+        header::ETAG,
+        HeaderValue::from_str(&format!("\"{}\"", archive.raw_sha256))
+            .map_err(|_| ApiError::internal())?,
+    );
+    Ok(response)
 }
 
 fn bounded(raw: &str, name: &str) -> Result<usize, ApiError> {

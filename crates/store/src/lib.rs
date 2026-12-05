@@ -38,6 +38,7 @@ pub mod access;
 pub mod activity;
 pub mod api_tasks;
 pub mod api_workers;
+pub mod archive;
 pub mod blocking;
 pub mod bundle;
 pub mod capability;
@@ -67,6 +68,7 @@ pub mod workspace;
 pub mod workspace_api;
 
 pub use api_tasks::RetentionSweep;
+pub use archive::ArchiveDownload;
 pub use enrollment::AuthenticatedWorker;
 pub use error::StoreError;
 

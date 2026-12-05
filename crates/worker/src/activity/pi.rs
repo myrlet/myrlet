@@ -2,12 +2,14 @@
 //!
 //! Tool starts/ends pair `tool_execution_start` and `tool_execution_end` by `toolCallId`.
 //! Assistant text arrives on `message_end`; the last assistant text is the Summary, emitted
-//! once the stream ends. Usage is summed over assistant `message_end` events.
+//! once the stream ends. Usage is summed over assistant `message_end` events. Streaming
+//! `message_update` deltas and `tool_execution_update` progress are coalesced into the final
+//! message and tool-call rows instead of creating one Activity row per chunk.
 
 use serde_json::{Map, Value};
 
 use super::{
-    completed, file_input, message, running, string_field, summary, text_content, u64_field,
+    completed, error, file_input, message, running, string_field, summary, text_content, u64_field,
     Activity, Pending, RunFacts, Usage,
 };
 
@@ -32,6 +34,9 @@ impl PiParser {
             Some("message_end") => self.push_message_end(obj, facts, out),
             Some("tool_execution_start") => self.push_start(obj, out),
             Some("tool_execution_end") => self.push_end(obj, out),
+            // Streaming deltas and partial tool progress belong to the final message and
+            // tool-call rows; they never create one Activity row per chunk.
+            Some("message_update") | Some("tool_execution_update") => {}
             _ => {}
         }
     }
@@ -54,6 +59,11 @@ impl PiParser {
         if let Some(usage) = event.get("usage").and_then(Value::as_object) {
             absorb_usage(&mut self.usage, usage);
             facts.usage = self.usage;
+        }
+        if string_field(event, "stopReason") == Some("error") {
+            let detail =
+                string_field(event, "rawStopReason").unwrap_or("the Harness reported an error");
+            out.push(error(detail));
         }
         let Some(blocks) = event.get("content").and_then(Value::as_array) else {
             return;

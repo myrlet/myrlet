@@ -50,7 +50,7 @@ fn result_line(summary: &str) -> String {
 fn seed_finished_claude_task(
     home: &MyrletHome,
     task_id: &str,
-    startup_prompt: &str,
+    _startup_prompt: &str,
     events: &[String],
 ) {
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
@@ -65,7 +65,6 @@ fn seed_finished_claude_task(
         myrlet_protocol::ExecutorKind::Claude,
         dir,
     );
-    record.startup_prompt = startup_prompt.to_owned();
     record.started_at_ms = Some(OBSERVED_START_MS);
     record.mark_finish_pending_at(OBSERVED_END_MS);
     record.group_observed_gone = true;
@@ -181,8 +180,8 @@ async fn an_oversized_backlog_is_uploaded_as_ordered_bounded_batches_then_finish
     assert!(batches >= 2, "the backlog is split into multiple uploads");
     assert_eq!(
         every_seq,
-        vec![0, 1, 2, 3, 4, 5],
-        "the startup prompt and all messages arrive exactly once, in order"
+        vec![0, 1, 2, 3, 4],
+        "all messages arrive exactly once, in order"
     );
     support::stop_worker(worker, shutdown).await;
 }
@@ -314,7 +313,7 @@ async fn an_individually_oversized_record_becomes_a_placeholder_and_later_items_
     }
     let placeholder = items
         .iter()
-        .find(|item| item.seq == 1)
+        .find(|item| item.seq == 0)
         .expect("the oversized record's seq is still represented");
     assert_eq!(placeholder.kind, ActivityKind::Message);
     let marked = placeholder.text.as_deref().expect("placeholder text");
@@ -326,7 +325,7 @@ async fn an_individually_oversized_record_becomes_a_placeholder_and_later_items_
     assert!(
         items
             .iter()
-            .any(|item| item.seq == 2 && item.text.as_deref() == Some("later item")),
+            .any(|item| item.seq == 1 && item.text.as_deref() == Some("later item")),
         "records after the oversized one are still delivered"
     );
     let run = reports.iter().find_map(|report| match report {
@@ -484,14 +483,14 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
         .collect();
     assert_eq!(
         items.iter().map(|item| item.seq).collect::<Vec<_>>(),
-        vec![0, 1, 2]
+        vec![0, 1]
     );
-    assert!(items[1]
+    assert!(items[0]
         .text
         .as_deref()
         .unwrap()
         .contains("exceeds the 4 MiB event read limit"));
-    assert_eq!(items[2].text.as_deref(), Some("later"));
+    assert_eq!(items[1].text.as_deref(), Some("later"));
     assert!(reports.iter().any(|report| matches!(
         report,
         Report::Activity { harness_summary: Some(summary), .. } if summary == "final summary"

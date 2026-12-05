@@ -193,6 +193,26 @@ impl From<StoreError> for ApiError {
                     ),
                 );
             }
+            StoreError::ArchiveOffsetGap => (
+                StatusCode::CONFLICT,
+                "ArchiveOffsetGap",
+                "the archive chunk offset leaves a gap; resume from the acknowledged offset",
+            ),
+            StoreError::ArchiveConflict => (
+                StatusCode::CONFLICT,
+                "ArchiveConflict",
+                "the archive chunk conflicts with already accepted bytes",
+            ),
+            StoreError::ArchiveTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "ArchiveTooLarge",
+                "the archive exceeds the fixed compressed or uncompressed size bound",
+            ),
+            StoreError::ArchiveVerificationFailed => (
+                StatusCode::CONFLICT,
+                "ArchiveVerificationFailed",
+                "the declared archive length or checksum does not match the uploaded stream",
+            ),
             StoreError::InvalidInput(_) => (
                 StatusCode::BAD_REQUEST,
                 "InvalidInput",

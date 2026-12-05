@@ -23,6 +23,8 @@ pub(crate) const EVENT_RETENTION_WINDOW: usize = 10_000;
 pub(crate) const PAIRING_CODE_RETENTION_MS: i64 = 24 * 60 * 60 * 1_000;
 /// `Idempotency-Key` rows are kept this long; no caller replays one this old.
 pub(crate) const IDEMPOTENCY_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+/// A confirmed Harness stdout archive is retained this long; expiry never deletes the Task.
+pub(crate) const ARCHIVE_RETENTION_MS: i64 = 24 * 60 * 60 * 1_000;
 pub(crate) const SNAPSHOT_MAX_TASKS: usize = 500;
 pub(crate) const HEARTBEAT_INTERVAL_MS: u64 = 5_000;
 

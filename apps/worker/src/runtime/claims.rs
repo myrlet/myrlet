@@ -229,7 +229,7 @@ impl RuntimeCore {
             hub_url: Some(hub_url),
             hub_ca_file,
         };
-        // Build the prompt once, so Activity `seq 0` is byte-identical to what the Harness
+        // Build the prompt once, so the Harness receives exactly what the Worker composed.
         // receives.
         let startup_prompt = match build_startup_prompt(&request) {
             Ok(prompt) => prompt,
@@ -245,25 +245,20 @@ impl RuntimeCore {
         };
         let started_at_ms = crate::now_ms();
         if let Err(error) = blocking::update_record(Arc::clone(&self.store), task.id.clone(), {
-            let startup_prompt = startup_prompt.clone();
-            move |record| {
-                record.startup_prompt = startup_prompt;
-                record.started_at_ms = Some(started_at_ms);
-            }
+            move |record| record.started_at_ms = Some(started_at_ms)
         })
         .await
         {
             tracing::warn!(
                 task = %task.id,
                 %error,
-                "startup prompt and observed start time were not saved"
+                "observed start time was not saved"
             );
         }
         if let Some(harness) = HarnessKind::for_kind(kind) {
             entry.seed_activity(ActivityTracker::new(
                 ActivityTailer::new(harness, ActivityCheckpoint::fresh()),
                 events_path,
-                startup_prompt,
             ));
         }
         entry.set_started_at(started_at_ms);
@@ -306,8 +301,8 @@ impl RuntimeCore {
     /// Persist a post-registration start failure and drop any seeded Activity.
     ///
     /// The local observation is kept for diagnosis and the Task converges through the
-    /// ordinary Finish path. No Harness received the startup prompt, so nothing is uploaded
-    /// as Activity `seq 0`, and the Slot is released once observing the group gone or the
+    /// ordinary Finish path. No Harness received the startup prompt, so no Activity or
+    /// archive is uploaded, and the Slot is released once observing the group gone or the
     /// Finish acknowledgement lands.
     async fn record_start_failure(&self, task_id: &TaskId, message: String) {
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {

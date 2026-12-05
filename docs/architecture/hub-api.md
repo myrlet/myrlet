@@ -118,6 +118,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its claimed Task and returns only one-hop related-Task summaries. Optional `?direction=ancestors|descendants` (default `descendants`), `?maxDepth=<1..5>` (default `5`), and `?limit=<1..500>` (default `200`) bound the walk; an unknown direction is `400 BadRequest` and `truncated` reports whether the bound clipped the tree. |
 | `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. Returns read-only claimability diagnostics: `claimable`, `blockedBy`, and the `diagnostics` hints below. |
 | `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated Activity timeline ordered by `seq`. |
+| `GET /v1/tasks/{id}/archive` | Owner/Admin for any Task; the claiming Worker for its own Task. The exact uncompressed Harness stdout bytes; `404` when absent, unconfirmed, or expired. Never included in summaries or related reads. |
 | `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`). Worker credentials do not receive the global event stream. A Worker stream is revalidated against its original credential before it emits: once before replay, on each trust signal for its Worker, and on a 60-second safety tick that runs throughout the stream — replay included. Demotion, revocation, or rotation ends it without emitting a later protected event. Termination is not atomic: frames already written to the transport are delivered data, so the guarantee covers events not yet emitted. The revalidation rule is owned by [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). |
 | `GET /v1/workers` | Owner/Admin. Owner receives operational status, scheduling-relevant inventory (`slots`, `capabilities`, `executorKinds`), the derived `unknownCapabilities` list, and the Worker `name` and `roles`; Admin additionally receives administration-only fields. |
 | `GET /v1/workers/{id}` | Owner/Admin. Owner receives Worker status, scheduling inventory (with derived `unknownCapabilities`), Hub-stored `name` and `roles`, and reported Agent runtime observations; Admin receives the full administrative view. |
@@ -175,6 +176,8 @@ This tier exposes the Task coordination operations already defined by the [Task 
 | `GET /v1/worker/tasks/{taskId}/result` | Read the current Hub Result copy for this Worker's own Task (`result status` comparison; no write). |
 | `POST /v1/worker/tasks/{taskId}/finish` | Report Worker end of handling for a Task claimed by this Worker. |
 | `POST /v1/worker/tasks/{taskId}/activity` | Upload Harness Activity items, the optional run record, and the optional Summary for a Task claimed by this Worker. |
+| `POST /v1/worker/tasks/{taskId}/archive/chunks` | Append one bounded chunk of the compressed Harness stdout archive. |
+| `POST /v1/worker/tasks/{taskId}/archive/finalize` | Verify the declared uncompressed length and SHA-256 and confirm the one archive. |
 
 The Admin principal is not accepted on Worker Control & Reporting routes.
 
@@ -193,9 +196,9 @@ The Admin principal is not accepted on Worker Control & Reporting routes.
 - Replaying the claim for a Task still `dispatched` and claimed by the same Worker and Slot returns the existing Task. Terminal Tasks return `409 AlreadyClaimed`. A different Worker or Slot cannot recover that claim.
 - Returns `ClaimTaskResponse { task, context }`. The **first committed claim** resolves the Hub, Workspace, and claiming Worker bindings and captures the complete ordered prompt texts and bound skill files on the Task row in the claim transaction. A repeated prompt name appears once at its most specific scope; repeated skills list every source. The fixed 1 MiB serialized budget is checked before the claim commits. A replayed claim returns the stored snapshot byte for byte even if catalog content has since changed. It is delivered only here, to the claiming Worker; the captured snapshot never appears on Task reads, Task lists, the Snapshot, Worker inventory, or SSE payloads. See [Prompt and Skill Context](context.md).
 
-## Worker Progress, Result, Finish, and Activity Reporting (HTTP)
+## Worker Progress, Result, Finish, Activity, and Archive Reporting (HTTP)
 
-Progress, Result, Finish, and Activity are **HTTP-only** (not WSS frames). All require the Worker's bearer token matching the Task's `claimedWorkerId` plus the current `Myrlet-Connection-Id` token; a different or revoked credential returns `401` / `403`, and a superseded connection token returns `409 StaleWrite` (see [Worker protocol — Current Connection](worker-protocol.md#current-connection)). An older Progress or Result observation stamp returns `409 StaleObservation`; it does not invalidate the current connection. The Hub keeps **one latest value per Task** for each of Progress and Result, and one row per `(taskId, seq)` for Activity; there is no history and no revision counter. The convergence rules are owned by [Harness integration — Result, Progress, and activity convergence](harness-integration.md#result-progress-and-activity-convergence).
+Progress, Result, Finish, Activity, and the raw archive are **HTTP-only** (not WSS frames). All require the Worker's bearer token matching the Task's `claimedWorkerId` plus the current `Myrlet-Connection-Id` token; a different or revoked credential returns `401` / `403`, and a superseded connection token returns `409 StaleWrite` (see [Worker protocol — Current Connection](worker-protocol.md#current-connection)). An older Progress or Result observation stamp returns `409 StaleObservation`; it does not invalidate the current connection. The Hub keeps **one latest value per Task** for each of Progress and Result, and one row per `(taskId, seq)` for Activity; there is no history and no revision counter. The convergence rules are owned by [Harness integration — Result, Progress, and activity convergence](harness-integration.md#result-progress-and-activity-convergence).
 
 ### `POST /v1/worker/tasks/{taskId}/progress`
 
@@ -252,20 +255,53 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
     "usage": { "inputTokens": 1200, "outputTokens": 340, "cacheReadTokens": 0, "cacheWriteTokens": 0, "reasoningTokens": null }
   },
   "items": [
-    { "seq": 0, "kind": "prompt", "text": "…the exact startup prompt…" },
-    { "seq": 1, "kind": "message", "text": "…intermediate assistant text…" },
-    { "seq": 2, "kind": "toolCall", "name": "Read", "input": "{\"path\":\"src/lib.rs\"}", "output": "…", "isError": false, "status": "completed" }
+    { "seq": 0, "kind": "message", "text": "…intermediate assistant text…" },
+    { "seq": 1, "kind": "toolCall", "name": "Read", "input": "{\"path\":\"src/lib.rs\"}", "output": "…", "isError": false, "status": "completed" },
+    { "seq": 2, "kind": "error", "text": "…an error the Harness emitted…" },
+    { "seq": 3, "kind": "notification", "text": "…a Harness notification…" }
   ],
   "harnessSummary": "Optional latest Summary text"
 }
 ```
 
-- **Upsert by `(taskId, seq)`**: every `items` entry replaces the row with that `seq`, so a replay is not duplicated and a `toolCall` first uploaded as `running` is replaced when it ends. A call left `running` when handling ends is uploaded once more as `unknown`.
+- **Upsert by `(taskId, seq)`**: every `items` entry replaces the row with that `seq`, so a replay is not duplicated and a `toolCall` first uploaded as `running` is replaced when it ends. A call left `running` when handling ends is uploaded once more as `unknown`. Items start at `seq 0`; there is no synthetic startup-prompt item or count.
 - **`run` is merged field by field** as it becomes known. `model` and each `usage` token stay `null` when the Harness never emitted them; `executorKind` is `claude`, `codex`, or `pi`.
 - `harnessSummary`, when present, replaces the Task's stored `harnessSummary`; omitting it leaves the stored value unchanged.
 - Activity never changes Task status and is **not** a verdict. It emits one `task.activity` invalidation event when it changes anything.
 - There is **no size limit on activity content for now** beyond the fixed request-body limit; retention is not yet implemented.
 - Finish is posted after the final activity flush.
+
+### Raw Task archive
+
+The exact Harness stdout bytes are preserved separately from the Activity projection. Wire shapes:
+
+```json
+// POST /v1/worker/tasks/{taskId}/archive/chunks
+{ "offset": 0, "dataBase64": "H4sI…" }
+```
+
+```json
+// 200 receipt
+{ "taskId": "task_…", "receivedBytes": 524288, "confirmed": false }
+```
+
+- `offset` is a byte offset in the gzip stream. A chunk at or overlapping the acknowledged prefix must match its stored bytes; it then extends the prefix or is an idempotent duplicate. An offset-zero chunk that conflicts with an unconfirmed prefix replaces it, so a changed or corrupt partial transfer converges. A gap returns `409 ArchiveOffsetGap`; a conflict above offset zero returns `409 ArchiveConflict`. A chunk may not exceed `MAX_ARCHIVE_CHUNK_BYTES`, and the total compressed stream may not exceed `MAX_ARCHIVE_COMPRESSED_BYTES` (see [Storage and configuration](storage.md#fixed-constants)); a larger decoded chunk is `400 InvalidInput` and an over-bound stream is `413 ArchiveTooLarge`.
+- Once confirmed, later chunks are ignored and the archive is immutable.
+
+```json
+// POST /v1/worker/tasks/{taskId}/archive/finalize
+{ "rawLength": 1048576, "rawSha256": "…64 lowercase hex…" }
+```
+
+```json
+// 200 receipt
+{ "taskId": "task_…", "confirmed": true, "expiresAtMs": 1764156400000 }
+```
+
+- The Hub rejects a declared `rawLength` above `MAX_ARCHIVE_UNCOMPRESSED_BYTES` with `413 ArchiveTooLarge`, then decompresses its stored stream within the fixed bounds and verifies both the uncompressed length and SHA-256 **before** confirming. A mismatch is `409 ArchiveVerificationFailed` and discards the receiving bytes. A repeated finalization with the same declaration is an idempotent duplicate; a different declaration is `409 ArchiveConflict`.
+- Confirmation emits one `task.archive` invalidation event.
+- `GET /v1/tasks/{taskId}/archive` returns the exact uncompressed bytes (`application/octet-stream`) with the full Task read boundary. An absent, unconfirmed, or expired archive is `404 NotFound`. The bytes are never embedded in Task detail, a Task summary, the Snapshot, or a related summary.
+- A confirmed archive expires after the fixed [archive retention](storage.md#fixed-constants); expiry deletes the archive only and preserves the Task and its other facts.
 
 The Activity model, field sources, token normalization, and the not-collected list are owned by [Harness integration — Activity capture](harness-integration.md#activity-capture).
 
@@ -304,7 +340,7 @@ Snapshot is purely observational and never reserves capacity.
 
 Hub writes one row per committed event to a single append-only `hub_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind, payload_json, created_at_ms)` table inside each state-transition transaction, then immediately publishes **every** event that transaction committed — zero, one, or several, in durable sequence order — to an in-process `broadcast` channel after commit. A transaction that rolls back publishes nothing. There is no separate multi-table polling Outbox worker.
 
-- Kinds include Task lifecycle transitions, `task.result`, `task.activity`, `task.owner_changed`, `capability.changed { name, removed }`, `workspace.changed { id, removed }`, and Worker trust changes including `worker.inventory_reported` and `worker.updated` (Admin change to `permissionTier`, display `name`, or `roles`).
+- Kinds include Task lifecycle transitions, `task.result`, `task.activity`, `task.archive`, `task.owner_changed`, `capability.changed { name, removed }`, `workspace.changed { id, removed }`, and Worker trust changes including `worker.inventory_reported` and `worker.updated` (Admin change to `permissionTier`, display `name`, or `roles`).
 - `task.owner_changed` payload: `{ taskId, previousOwnerWorkerId, ownerWorkerId, byAdmin }`. It is written on every takeover. The fixed retention window and the single stored owner make this a bounded record, not a permanent audit trail.
 - SSE frames are **invalidation hints**, not authoritative state. Clients refresh Snapshot or Task detail when needed.
 - Clients reconnect with `Last-Event-ID` (or `?cursor=<seq>`). Hub backfills from `hub_events` up to the fixed retention window of 10,000 events (see [Storage and configuration](storage.md#fixed-constants)); if the cursor falls behind retention, Hub fails closed with `410 CursorExpired` so the client reloads `GET /v1/snapshot`. A cursor ahead of the latest committed sequence returns `400 BadRequest`.

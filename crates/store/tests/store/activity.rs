@@ -85,7 +85,7 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
 
     let page = store.task_activity(record.id, None, 100).await.unwrap();
     assert_eq!(page.items.len(), 2);
-    assert_eq!(page.items[0].kind, ActivityKind::Prompt);
+    assert_eq!(page.items[0].kind, ActivityKind::Message);
     assert_eq!(page.items[1].status, Some(ActivityStatus::Completed));
     assert_eq!(page.items[1].output.as_deref(), Some("hello"));
 }

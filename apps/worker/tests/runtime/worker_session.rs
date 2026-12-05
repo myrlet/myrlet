@@ -224,10 +224,11 @@ async fn two_slots_claim_two_tasks_on_distinct_slots() {
     support::stop_worker(worker, shutdown).await;
 }
 
-/// A Harness Executor's stdout is tailed into an ordered Activity timeline: `seq 0` is the
-/// exact startup prompt, then messages and tool calls, uploaded before the Finish.
+/// A Harness Executor's stdout is tailed into an ordered Activity timeline: messages and
+/// tool calls start at `seq 0`, with no synthetic startup-prompt row, and are uploaded
+/// before the Finish.
 #[tokio::test(flavor = "multi_thread")]
-async fn activity_seq0_is_the_prompt_then_messages_and_tool_calls_before_finish() {
+async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
     use std::os::unix::fs::PermissionsExt;
     let mut hub = support::start_with_claude_executor().await;
     let (directory, home) = temp_home();
@@ -274,10 +275,13 @@ async fn activity_seq0_is_the_prompt_then_messages_and_tool_calls_before_finish(
             _ => Vec::new(),
         })
         .collect();
-    let prompt = items.iter().find(|item| item.seq == 0).expect("seq 0");
-    assert_eq!(prompt.kind, myrlet_protocol::ActivityKind::Prompt);
-    let prompt_text = prompt.text.as_deref().expect("prompt text");
-    assert!(prompt_text.contains("Task ID: task_activity"));
+    let first = items.iter().find(|item| item.seq == 0).expect("seq 0");
+    assert_eq!(first.kind, myrlet_protocol::ActivityKind::Message);
+    assert_eq!(
+        first.text.as_deref(),
+        Some("working"),
+        "the first emitted message is seq 0; there is no synthetic prompt row"
+    );
     let messages: Vec<_> = items
         .iter()
         .filter(|item| item.kind == myrlet_protocol::ActivityKind::Message)

@@ -1,13 +1,14 @@
 //! Codex `exec --json` events.
 //!
 //! Tool starts/ends pair `item.started` and `item.completed` by `item.id`. `agent_message`
-//! items are Messages, and the last one is also the Summary. Codex never emits a model name.
+//! items are Messages, and the last one is also the Summary. An `error` item and a failed
+//! turn become error items. Codex never emits a model name.
 
 use serde_json::{Map, Value};
 
 use super::{
-    completed, file_input, message, running, string_field, summary, u64_field, Activity, Pending,
-    RunFacts, Usage,
+    completed, error, file_input, message, running, string_field, summary, u64_field, Activity,
+    Pending, RunFacts, Usage,
 };
 
 #[derive(Default)]
@@ -30,6 +31,9 @@ impl CodexParser {
             Some("item.started") => self.push_started(obj, out),
             Some("item.completed") => self.push_completed(obj, out),
             Some("turn.completed") => self.push_usage(obj, facts),
+            Some("turn.failed") | Some("error") | Some("stream_error") => {
+                push_error(obj, out);
+            }
             _ => {}
         }
     }
@@ -60,6 +64,12 @@ impl CodexParser {
             if let Some(text) = string_field(item, "text") {
                 self.last_message = Some(text.to_owned());
                 out.push(message(text));
+            }
+            return;
+        }
+        if kind == "error" {
+            if let Some(text) = string_field(item, "message") {
+                out.push(error(text));
             }
             return;
         }
@@ -96,6 +106,19 @@ impl CodexParser {
             out.push(summary(text));
         }
     }
+}
+
+/// Emit one error item from a failed turn or stream error.
+fn push_error(obj: &Map<String, Value>, out: &mut Vec<Activity>) {
+    let text = string_field(obj, "message")
+        .or_else(|| obj.get("error").and_then(Value::as_str))
+        .or_else(|| {
+            obj.get("error")
+                .and_then(Value::as_object)
+                .and_then(|error| string_field(error, "message"))
+        })
+        .unwrap_or("the Harness reported an error");
+    out.push(error(text));
 }
 
 /// Tool input for a Codex item: the raw command, or file paths plus change kind.

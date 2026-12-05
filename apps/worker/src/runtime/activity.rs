@@ -11,12 +11,13 @@
 //! in memory only, so a restart re-parses from the last accepted offset and re-upserts the
 //! already-uploaded `seq`s idempotently.
 //!
-//! `seq 0` is always the exact startup prompt the Worker passed, seeded before the first
-//! poll, so message and tool-call items follow it in emission order.
+//! Items start at `seq 0` in emission order. The synthetic startup prompt is not an Activity
+//! item: the submitted Task prompt lives on the Task and the exact raw stdout lives in the
+//! Task archive.
 
 use std::path::PathBuf;
 
-use myrlet_protocol::{ActivityItem, ActivityKind, ActivityUploadRequest, RunRecord};
+use myrlet_protocol::{ActivityItem, ActivityUploadRequest, RunRecord};
 use myrlet_worker::ActivityCheckpoint;
 use myrlet_worker::ActivityTailer;
 use myrlet_worker::LocalTaskRecord;
@@ -47,26 +48,12 @@ pub(crate) struct ActivityTracker {
 }
 
 impl ActivityTracker {
-    /// Seed the timeline with `seq 0`: the exact startup prompt the Worker passed.
-    pub(crate) fn new(
-        tailer: ActivityTailer,
-        events_path: PathBuf,
-        startup_prompt: String,
-    ) -> Self {
-        let prompt = ActivityItem {
-            seq: 0,
-            kind: ActivityKind::Prompt,
-            text: Some(startup_prompt),
-            name: None,
-            input: None,
-            output: None,
-            is_error: None,
-            status: None,
-        };
+    /// Seed an empty timeline; parsing assigns `seq` from zero in emission order.
+    pub(crate) fn new(tailer: ActivityTailer, events_path: PathBuf) -> Self {
         Self {
             tailer,
             events_path,
-            queue: vec![prompt],
+            queue: Vec::new(),
             summary: None,
             finalized: false,
             final_payload_acked: false,
@@ -305,6 +292,7 @@ fn fit_placeholder(item: &ActivityItem, bytes: usize, budget: usize) -> Activity
 #[cfg(test)]
 mod tests {
     use super::*;
+    use myrlet_protocol::ActivityKind;
 
     fn message(seq: u64, text: String) -> ActivityItem {
         ActivityItem {
@@ -326,7 +314,6 @@ mod tests {
                 ActivityCheckpoint::fresh(),
             ),
             std::path::PathBuf::from("/tmp/nonexistent-events.jsonl"),
-            "startup prompt".to_owned(),
         )
     }
 
@@ -359,7 +346,8 @@ mod tests {
     #[test]
     fn an_empty_item_queue_does_not_prove_the_final_payload_was_acknowledged() {
         let mut tracker = tracker();
-        // A non-final acknowledgement drains the prompt but must not settle the final run.
+        tracker.queue = vec![message(0, "one".to_owned())];
+        // A non-final acknowledgement drains the item but must not settle the final run.
         tracker.acknowledged(1, false);
         assert!(tracker.queue.is_empty());
         assert!(!tracker.is_drained());

@@ -223,10 +223,12 @@ export function firstLine(text: string | null | undefined): string | null {  if 
 
 export function activityLabel(item: ActivityItem): string {
   switch (item.kind) {
-    case "prompt":
-      return "启动提示词";
     case "message":
       return "消息";
+    case "error":
+      return "错误";
+    case "notification":
+      return "通知";
     case "toolCall":
       return toolDisplayName(item);
   }
@@ -255,7 +257,7 @@ export function toolStatusLabel(item: ActivityItem): string | null {
 }
 
 export function reportedError(item: ActivityItem): boolean {
-  return item.kind === "toolCall" && item.isError === true;
+  return item.kind === "error" || (item.kind === "toolCall" && item.isError === true);
 }
 
 /** Case-insensitive match over the captured text and tool name only. */

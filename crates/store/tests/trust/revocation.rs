@@ -48,7 +48,7 @@ fn activity() -> ActivityUploadRequest {
         run: None,
         items: vec![ActivityItem {
             seq: 0,
-            kind: myrlet_protocol::ActivityKind::Prompt,
+            kind: myrlet_protocol::ActivityKind::Message,
             text: Some("prompt".into()),
             name: None,
             input: None,

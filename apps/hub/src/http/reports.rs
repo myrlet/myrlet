@@ -21,7 +21,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::auth;
-use crate::config::MAX_BODY_BYTES;
+use crate::config::{ARCHIVE_RETENTION_MS, MAX_BODY_BYTES};
 use crate::error::ApiError;
 use crate::http::{connection_id, fenced_write, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
@@ -169,6 +169,50 @@ pub async fn report_activity(
         move |store, worker_id, request, now_ms| async move {
             store
                 .record_activity(worker_id, task_id, request, now_ms)
+                .await
+                .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+        },
+    )
+    .await
+}
+
+/// `POST /v1/worker/tasks/{taskId}/archive/chunks`: append one compressed stdout chunk.
+pub async fn report_archive_chunk(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let task_id = TaskId::new(task_id);
+    worker_write(
+        state,
+        headers,
+        body,
+        move |store, worker_id, request, now_ms| async move {
+            store
+                .record_archive_chunk(worker_id, task_id, request, now_ms)
+                .await
+                .map(|receipt| (receipt, Vec::new()))
+        },
+    )
+    .await
+}
+
+/// `POST /v1/worker/tasks/{taskId}/archive/finalize`: verify and confirm the one archive.
+pub async fn report_archive_finalize(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let task_id = TaskId::new(task_id);
+    worker_write(
+        state,
+        headers,
+        body,
+        move |store, worker_id, request, now_ms| async move {
+            store
+                .finalize_archive(worker_id, task_id, request, now_ms, ARCHIVE_RETENTION_MS)
                 .await
                 .map(|(receipt, event)| (receipt, event.into_iter().collect()))
         },

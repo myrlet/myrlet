@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use myrlet_protocol::TaskId;
-use myrlet_worker::ExecutorAdapter;
+use myrlet_worker::{CompressedArchive, ExecutorAdapter};
 
 use super::activity::ActivityTracker;
 
@@ -31,6 +31,10 @@ pub(super) struct TaskEntry {
     /// Harness spawn time used for the run record. Released on a normal Finish once the final
     /// Activity/run-record upload has converged.
     started_at: Mutex<Option<i64>>,
+    /// Transient compressed stdout archive, computed once per delivery episode so a large
+    /// archive is not recompressed on every poll while its upload is retried. Never persisted;
+    /// released on Hub confirmation or when the Task entry is pruned.
+    archive: Mutex<Option<Arc<CompressedArchive>>>,
     /// The one independent async lock serializing all reconciliation of this Task.
     pub(super) reconcile: tokio::sync::Mutex<()>,
 }
@@ -41,6 +45,7 @@ impl TaskEntry {
             adapter: Mutex::new(None),
             activity: Mutex::new(None),
             started_at: Mutex::new(None),
+            archive: Mutex::new(None),
             reconcile: tokio::sync::Mutex::new(()),
         }
     }
@@ -103,6 +108,24 @@ impl TaskEntry {
             .started_at
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// The transient compressed archive for this Task, if one was already built.
+    pub(super) fn archive(&self) -> Option<Arc<CompressedArchive>> {
+        self.archive
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Cache the compressed archive for retries within this process.
+    pub(super) fn seed_archive(&self, archive: Arc<CompressedArchive>) {
+        *self.archive.lock().unwrap_or_else(PoisonError::into_inner) = Some(archive);
+    }
+
+    /// Release the cached archive once it no longer needs delivery.
+    pub(super) fn clear_archive(&self) {
+        *self.archive.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// Whether a Task has nothing left that a still-running report or a still-unresolved
@@ -222,19 +245,47 @@ mod tests {
     async fn a_task_with_pending_activity_is_not_ready_to_prune() {
         let registry = ActiveTaskRegistry::default();
         let entry = registry.entry(&TaskId::new("task_a"));
-        // `ActivityTracker::new` seeds the un-uploaded `seq 0` prompt, so it is not drained.
-        entry.seed_activity(ActivityTracker::new(
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        std::fs::write(
+            &path,
+            "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\n",
+        )
+        .unwrap();
+        let mut tracker = ActivityTracker::new(
             myrlet_worker::ActivityTailer::new(
                 myrlet_worker::HarnessKind::Claude,
                 myrlet_worker::ActivityCheckpoint::fresh(),
             ),
-            std::path::PathBuf::from("/tmp/events.jsonl"),
-            "startup prompt".to_owned(),
-        ));
+            path,
+        );
+        tracker.refresh(false);
+        entry.seed_activity(tracker);
         assert!(!entry.activity_drained());
         assert!(
             !entry.has_no_pending_work(),
             "pending Activity blocks pruning"
         );
+    }
+
+    /// The transient archive cache is per Task and can be released once delivery no longer
+    /// needs it, so unrelated Tasks never share or retain each other's compressed stdout.
+    #[tokio::test]
+    async fn the_archive_cache_is_per_task_and_clearable() {
+        let registry = ActiveTaskRegistry::default();
+        let first = registry.entry(&TaskId::new("task_a"));
+        let second = registry.entry(&TaskId::new("task_b"));
+        let archive = Arc::new(myrlet_worker::CompressedArchive {
+            raw_length: 1,
+            raw_sha256: "00".repeat(32),
+            compressed: vec![1, 2, 3],
+        });
+
+        first.seed_archive(Arc::clone(&archive));
+        assert_eq!(first.archive().unwrap().compressed, vec![1, 2, 3]);
+        assert!(second.archive().is_none());
+
+        first.clear_archive();
+        assert!(first.archive().is_none());
     }
 }

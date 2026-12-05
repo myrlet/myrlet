@@ -29,7 +29,7 @@ async fn event_log_is_trimmed_to_the_retained_window() {
     let latest = store.latest_seq().await.unwrap();
     assert_eq!(latest, 20);
 
-    let sweep = store.prune_retained(5, 0, 0, T0).await.unwrap();
+    let sweep = store.prune_retained(5, 0, 0, 0, T0).await.unwrap();
     assert_eq!(sweep.events, 15, "twenty events, five retained");
 
     // Inside the window, backfill still replays from the oldest retained sequence.
@@ -49,7 +49,7 @@ async fn event_log_is_trimmed_to_the_retained_window() {
     ));
 
     // A second sweep at the same window deletes nothing more.
-    let again = store.prune_retained(5, 0, 0, T0).await.unwrap();
+    let again = store.prune_retained(5, 0, 0, 0, T0).await.unwrap();
     assert_eq!(again.events, 0);
     assert_eq!(store.latest_seq().await.unwrap(), latest);
 }
@@ -62,7 +62,7 @@ async fn trimmed_events_keep_monotonic_sequences() {
         ready_task(&store, &format!("t{index}")).await;
     }
     let before = store.latest_seq().await.unwrap();
-    store.prune_retained(1, 0, 0, T0).await.unwrap();
+    store.prune_retained(1, 0, 0, 0, T0).await.unwrap();
     ready_task(&store, "next").await;
     let after = store.latest_seq().await.unwrap();
     assert_eq!(
@@ -102,7 +102,7 @@ async fn expired_and_consumed_pairing_codes_are_pruned() {
         .create_enrollment_code(Some(600), Some(live_worker.clone()), later)
         .await
         .unwrap();
-    let sweep = store.prune_retained(0, 1_000, 0, later).await.unwrap();
+    let sweep = store.prune_retained(0, 1_000, 0, 0, later).await.unwrap();
     assert_eq!(sweep.pairing_codes, 2);
 
     // The live code is still redeemable after the sweep and produces the expected Worker.
@@ -146,7 +146,7 @@ async fn old_idempotency_keys_are_pruned_and_recent_ones_replay() {
     // After retention elapses the key is swept, so the same key re-applies as a new Task.
     let later = T0 + 8 * 24 * 60 * 60 * 1_000;
     let sweep = store
-        .prune_retained(0, 0, 7 * 24 * 60 * 60 * 1_000, later)
+        .prune_retained(0, 0, 7 * 24 * 60 * 60 * 1_000, 0, later)
         .await
         .unwrap();
     assert_eq!(sweep.idempotency_keys, 1);
