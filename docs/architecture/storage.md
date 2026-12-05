@@ -29,6 +29,8 @@ MYRLET_HOME/
         └── artifacts/       # pending Artifact staging copies, keyed by artifactId
 ```
 
+Hub Artifact directories and Worker staging directories are created with mode `0700`; confirmed Hub files and staged Worker files use mode `0600`. The Hub stores only confirmed Artifact bytes at `hub/artifacts/<taskId>/<artifactId>`; receiving bytes remain temporary until verification.
+
 - Harness binaries, configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator.
 - Default logs write to `stdout`/`stderr` for external supervisors (`systemd`, `launchd`, Docker).
 - Hub configuration is YAML at `hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`; every other bound is a fixed constant. Configuration lives only in YAML; environment variables never override it. See [`hub.yaml`](#hubyaml).
@@ -98,7 +100,7 @@ The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `tas
 
 ### Worker Task-directory retention
 
-The Worker periodically removes a `worker/tasks/<taskId>/` directory only when **all** of these hold: the Finish (or cancel answer) is acknowledged, no Progress intent or Result revision is outstanding, no Deliverable write or Artifact upload is pending, the `artifacts/` staging directory is empty, the in-memory Activity queue is drained, any required Harness stdout archive is confirmed by the Hub, and the `terminalAtMs` stamp is older than the retention period ([Fixed Constants](#fixed-constants)). A Task that is running, re-adopting a recovered process, awaiting an acknowledgement, still has anything to report, or still holds an unconfirmed archive is never pruned, so recovery and reporting are never stranded by cleanup and raw output is retained until the Hub has it.
+The Worker periodically removes a `worker/tasks/<taskId>/` directory only when **all** of these hold: the Finish (or cancel answer) is acknowledged, no Progress intent or Result revision is outstanding, no Deliverable write or Artifact upload is pending, the `artifacts/` staging directory is empty, the in-memory Activity queue is drained, any required Harness stdout archive is confirmed by the Hub, and the `terminalAtMs` stamp is older than the retention period ([Fixed Constants](#fixed-constants)). A Task that is running, re-adopting a recovered process, awaiting an acknowledgement, still has anything to report, still has a staged Artifact, or still holds an unconfirmed archive is never pruned, so recovery and reporting are never stranded by cleanup and raw output is retained until the Hub has it.
 
 ## `hub.yaml`
 
