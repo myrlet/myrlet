@@ -251,60 +251,42 @@ fn split_prefix(
             limit = max_bytes,
             "Activity record does not fit the upload budget; uploading a deterministic placeholder"
         );
-        let placeholder = fit_placeholder(item, size, max_bytes.saturating_sub(used));
+        let placeholder = oversized_placeholder(item, size);
         used = used.saturating_add(item_wire_len(&placeholder));
         batch.push(placeholder);
     }
     (items.len(), batch)
 }
 
-/// The durable record that replaces one individually oversized item: same `seq` and kind,
-/// the same `name`/`status` (the name may be dropped only when it itself cannot fit), and
-/// exactly one short note where its content was.
+/// The durable record that replaces one individually oversized item: the same `seq` and
+/// `kind`, its source provenance, and the documented `omittedBytes` placeholder in place of
+/// the ordinary `data`.
 fn oversized_placeholder(item: &ActivityItem, bytes: usize) -> ActivityItem {
-    let note = bounded_note("record", bytes);
-    ActivityItem {
-        seq: item.seq,
-        kind: item.kind,
-        text: Some(note.clone()),
-        name: item.name.clone(),
-        input: Some(note.clone()),
-        output: Some(note),
-        is_error: None,
-        status: item.status,
-    }
-}
-
-/// A placeholder that fits `budget`, shrinking its optional free-form fields if needed.
-fn fit_placeholder(item: &ActivityItem, bytes: usize, budget: usize) -> ActivityItem {
-    let mut placeholder = oversized_placeholder(item, bytes);
-    if item_wire_len(&placeholder) > budget {
-        placeholder.name = None;
-    }
-    if item_wire_len(&placeholder) > budget {
-        placeholder.text = Some(bounded_note("record", bytes));
-        placeholder.input = None;
-        placeholder.output = None;
-    }
+    let mut placeholder = ActivityItem::omitted(item.seq, item.kind, bytes as u64);
+    placeholder.source_type = item.source_type.clone();
+    placeholder.source_subtype = item.source_subtype.clone();
+    placeholder.source_id = item.source_id.clone();
+    placeholder.parent_seq = item.parent_seq;
+    placeholder.timestamp_ms = item.timestamp_ms;
     placeholder
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myrlet_protocol::ActivityKind;
+    use myrlet_protocol::{ActivityData, ActivityKind, ActivityStatus, MessageData, MessageRole};
 
     fn message(seq: u64, text: String) -> ActivityItem {
-        ActivityItem {
+        ActivityItem::new(
             seq,
-            kind: ActivityKind::Message,
-            text: Some(text),
-            name: None,
-            input: None,
-            output: None,
-            is_error: None,
-            status: None,
-        }
+            ActivityKind::Message,
+            ActivityData::Message(MessageData {
+                role: MessageRole::Assistant,
+                status: ActivityStatus::Completed,
+                text,
+                is_synthetic: None,
+            }),
+        )
     }
 
     fn tracker() -> ActivityTracker {
@@ -392,8 +374,14 @@ mod tests {
         assert!(count >= 1, "the oversized record still advances the queue");
         assert_eq!(batch[0].seq, 7, "the placeholder keeps the record's seq");
         assert_eq!(batch[0].kind, ActivityKind::Message);
-        let text = batch[0].text.as_deref().expect("placeholder note");
-        assert!(text.contains("exceeds the 2 MiB upload limit"), "{text}");
+        assert!(
+            batch[0].is_omitted(),
+            "the payload is replaced by the documented placeholder"
+        );
+        assert!(matches!(
+            &batch[0].data,
+            ActivityData::Omitted(omitted) if omitted.omitted_bytes >= 4096
+        ));
         assert!(
             item_wire_len(&batch[0]) < 512,
             "the placeholder itself fits the budget"

@@ -8,11 +8,12 @@ pub(crate) use std::collections::HashSet;
 pub(crate) use std::sync::Arc;
 
 pub(crate) use myrlet_protocol::{
-    ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest, CancelTaskRequest,
-    ClaimTaskRequest, FinishReportRequest, FinishTaskRequest, PairWorkerRequest, PendingTaskUpdate,
-    PermissionTier, ProgressReportRequest, ResultReportRequest, RunRecord, TaskBundleImportRequest,
-    TaskCancelledPayload, TaskDefinition, TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus,
-    TaskTreeDirection, Usage, WorkerId, WorkerInventory,
+    ActivityData, ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest,
+    CancelTaskRequest, ClaimTaskRequest, FinishReportRequest, FinishTaskRequest, MessageData,
+    MessageRole, PairWorkerRequest, PendingTaskUpdate, PermissionTier, ProgressReportRequest,
+    ResultReportRequest, RunRecord, TaskBundleImportRequest, TaskCancelledPayload, TaskDefinition,
+    TaskId, TaskOwnerChangedPayload, TaskRecord, TaskStatus, TaskTreeDirection, ToolCallData,
+    Usage, WorkerId, WorkerInventory,
 };
 pub(crate) use myrlet_store::access::CoordinationCredential;
 pub(crate) use myrlet_store::{HubStore, StoreError};
@@ -235,27 +236,30 @@ pub(crate) fn activity(items: Vec<ActivityItem>) -> ActivityUploadRequest {
 }
 
 pub(crate) fn prompt(seq: u64, text: &str) -> ActivityItem {
-    ActivityItem {
+    ActivityItem::new(
         seq,
-        kind: ActivityKind::Message,
-        text: Some(text.into()),
-        name: None,
-        input: None,
-        output: None,
-        is_error: None,
-        status: None,
-    }
+        ActivityKind::Message,
+        ActivityData::Message(MessageData {
+            role: MessageRole::Assistant,
+            status: ActivityStatus::Completed,
+            text: text.into(),
+            is_synthetic: None,
+        }),
+    )
 }
 
 pub(crate) fn tool_call(seq: u64, status: ActivityStatus) -> ActivityItem {
-    ActivityItem {
+    ActivityItem::new(
         seq,
-        kind: ActivityKind::ToolCall,
-        text: None,
-        name: Some("Read".into()),
-        input: Some(r#"{"path":"src/lib.rs"}"#.into()),
-        output: None,
-        is_error: None,
-        status: Some(status),
-    }
+        ActivityKind::ToolCall,
+        ActivityData::ToolCall(ToolCallData {
+            status,
+            duration_ms: None,
+            is_error: None,
+            progress: None,
+            name: "Read".into(),
+            input: Some(serde_json::json!({ "path": "src/lib.rs" })),
+            output: None,
+        }),
+    )
 }

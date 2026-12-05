@@ -581,8 +581,10 @@ async fn ownership_and_activity_use_the_task_scoped_routes() {
                     Json(json!({
                         "taskId": "task_01",
                         "items": [
-                            { "seq": 0, "kind": "message", "text": "do it" },
-                            { "seq": 1, "kind": "toolCall", "name": "Read", "status": "completed" }
+                            { "seq": 0, "kind": "message",
+                              "data": { "role": "assistant", "status": "completed", "text": "do it" } },
+                            { "seq": 1, "kind": "toolCall",
+                              "data": { "status": "completed", "name": "Read" } }
                         ],
                         "nextSeq": 2,
                         "truncated": true

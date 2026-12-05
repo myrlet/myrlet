@@ -7,5 +7,8 @@
 {"type":"item.completed","item":{"id":"item_2","type":"file_change","changes":[{"path":"/work/notes.txt","kind":"update"}],"status":"completed"}}
 {"type":"item.started","item":{"id":"item_3","type":"command_execution","command":"/bin/sh -lc 'cat /work/missing.txt'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
 {"type":"item.completed","item":{"id":"item_3","type":"command_execution","command":"/bin/sh -lc 'cat /work/missing.txt'","aggregated_output":"cat: /work/missing.txt: No such file or directory\n","exit_code":1,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_r1","type":"reasoning","text":"RAW-REASONING-MUST-NOT-PROJECT"}}
+{"type":"item.completed","item":{"id":"item_5","type":"file_change","changes":[{"path":"/work/a.txt","kind":"update"},{"path":"/work/b.txt","kind":"add"}],"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_u","type":"mystery_item","payload":1}}
 {"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"Updated notes.txt."}}
 {"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":20,"output_tokens":50,"reasoning_output_tokens":10}}

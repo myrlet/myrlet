@@ -46,16 +46,16 @@ fn finish() -> FinishReportRequest {
 fn activity() -> ActivityUploadRequest {
     ActivityUploadRequest {
         run: None,
-        items: vec![ActivityItem {
-            seq: 0,
-            kind: myrlet_protocol::ActivityKind::Message,
-            text: Some("prompt".into()),
-            name: None,
-            input: None,
-            output: None,
-            is_error: None,
-            status: None,
-        }],
+        items: vec![ActivityItem::new(
+            0,
+            myrlet_protocol::ActivityKind::Message,
+            myrlet_protocol::ActivityData::Message(myrlet_protocol::MessageData {
+                role: myrlet_protocol::MessageRole::User,
+                status: myrlet_protocol::ActivityStatus::Completed,
+                text: "prompt".into(),
+                is_synthetic: None,
+            }),
+        )],
         summary: None,
     }
 }

@@ -324,33 +324,114 @@ pub fn task_activity<W: Write>(out: &mut W, page: &ActivityPage) -> io::Result<(
 }
 
 fn activity_item<W: Write>(out: &mut W, item: &ActivityItem) -> io::Result<()> {
-    let kind = label(&item.kind);
-    match &item.kind {
-        myrlet_protocol::ActivityKind::ToolCall => {
-            let status = item
-                .status
-                .as_ref()
-                .map_or_else(|| "unknown".to_string(), label);
-            let error = item
-                .is_error
-                .map_or_else(|| "unknown".to_string(), |is_error| is_error.to_string());
-            let name = item
-                .name
+    use myrlet_protocol::ActivityData;
+    let seq = item.seq;
+    let error = |value: Option<bool>| match value {
+        Some(true) => "true".to_owned(),
+        Some(false) => "false".to_owned(),
+        None => "unknown".to_owned(),
+    };
+    match &item.data {
+        ActivityData::Lifecycle(data) => writeln!(
+            out,
+            "  [{seq}] lifecycle {} {} stop={}",
+            label(&data.scope),
+            label(&data.phase),
+            data.stop_reason
                 .as_deref()
-                .map_or_else(|| "none".to_string(), sanitize_terminal);
+                .map_or("unknown".to_owned(), |reason| { sanitize_terminal(reason) })
+        ),
+        ActivityData::Message(data) => writeln!(
+            out,
+            "  [{seq}] message {} {} {}",
+            label(&data.role),
+            label(&data.status),
+            sanitize_terminal(&data.text)
+        ),
+        ActivityData::Reasoning(data) => writeln!(
+            out,
+            "  [{seq}] reasoning {} summary={}",
+            label(&data.status),
+            sanitize_terminal(data.display_summary.as_deref().unwrap_or("none"))
+        ),
+        ActivityData::Command(data) => writeln!(
+            out,
+            "  [{seq}] command {} exit={} error={} {}",
+            label(&data.status),
+            data.exit_code
+                .map_or("unknown".to_owned(), |code| code.to_string()),
+            error(data.is_error),
+            sanitize_terminal(&data.command)
+        ),
+        ActivityData::FileRead(data) => writeln!(
+            out,
+            "  [{seq}] fileRead {} error={} {}",
+            label(&data.status),
+            error(data.is_error),
+            sanitize_terminal(data.path.as_deref().unwrap_or("unknown"))
+        ),
+        ActivityData::FileChange(data) => {
+            let files = data
+                .files
+                .iter()
+                .map(|file| {
+                    let counts = match (file.added_lines, file.deleted_lines) {
+                        (Some(added), Some(deleted)) => format!(" +{added} -{deleted}"),
+                        _ => String::new(),
+                    };
+                    format!("{}{counts}", sanitize_terminal(&file.path))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
             writeln!(
                 out,
-                "  [{}] {} {} status={status} error={error}",
-                item.seq, kind, name
-            )?;
+                "  [{seq}] fileChange {} error={} {files}",
+                label(&data.status),
+                error(data.is_error)
+            )
         }
-        _ => writeln!(
+        ActivityData::ToolCall(data) => writeln!(
             out,
-            "  [{}] {} {}",
-            item.seq,
-            kind,
-            sanitize_terminal(item.text.as_deref().unwrap_or_default())
-        )?,
+            "  [{seq}] toolCall {} {} error={} progress={}",
+            label(&data.status),
+            sanitize_terminal(&data.name),
+            error(data.is_error),
+            data.progress.is_some()
+        ),
+        ActivityData::BackgroundTask(data) => writeln!(
+            out,
+            "  [{seq}] backgroundTask {} {} status={}",
+            sanitize_terminal(&data.task_id),
+            label(&data.status),
+            data.reported_status.as_deref().unwrap_or("unknown")
+        ),
+        ActivityData::Notification(data) => match data.url.as_deref() {
+            Some(url) => writeln!(
+                out,
+                "  [{seq}] notification {} {}",
+                sanitize_terminal(&data.text),
+                sanitize_terminal(url)
+            ),
+            None => writeln!(
+                out,
+                "  [{seq}] notification {}",
+                sanitize_terminal(&data.text)
+            ),
+        },
+        ActivityData::Error(data) => {
+            writeln!(out, "  [{seq}] error {}", sanitize_terminal(&data.text))
+        }
+        ActivityData::Unknown(data) => writeln!(
+            out,
+            "  [{seq}] unknown {} count={}",
+            sanitize_terminal(item.source_type.as_deref().unwrap_or("unknown")),
+            data.count
+        ),
+        ActivityData::Omitted(data) => writeln!(
+            out,
+            "  [{seq}] {} omittedBytes={}",
+            item.kind.as_str(),
+            data.omitted_bytes
+        ),
     }
-    Ok(())
 }

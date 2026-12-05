@@ -8,9 +8,10 @@ use crate::support;
 use std::time::Duration;
 
 use myrlet_protocol::ensure_private_dir;
+use myrlet_protocol::ActivityKind;
 use myrlet_protocol::{SlotId, TaskId};
 use myrlet_worker::RunFacts;
-use myrlet_worker::{ActivityCheckpoint, LocalTaskRecord, PendingToolCall, TaskStore};
+use myrlet_worker::{ActivityCheckpoint, LocalTaskRecord, PendingCorrelation, TaskStore};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
 use support::{temp_home, write_config, write_script, Report};
@@ -245,6 +246,22 @@ const REST_OF_STREAM: &str = concat!(
     r#"{"type":"result","subtype":"success","is_error":false,"result":"final","session_id":"session-a"}"#,
     "\n",
 );
+/// The lifecycle status of a typed Activity item, for compact test assertions.
+fn status_label(item: &myrlet_protocol::ActivityItem) -> String {
+    use myrlet_protocol::ActivityData;
+    let status = match &item.data {
+        ActivityData::Message(data) => Some(data.status),
+        ActivityData::Reasoning(data) => Some(data.status),
+        ActivityData::Command(data) => Some(data.status),
+        ActivityData::FileRead(data) => Some(data.status),
+        ActivityData::FileChange(data) => Some(data.status),
+        ActivityData::ToolCall(data) => Some(data.status),
+        ActivityData::BackgroundTask(data) => Some(data.status),
+        _ => None,
+    };
+    status.map_or_else(|| "None".to_owned(), |status| format!("{status:?}"))
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     let mut hub = support::start().await;
@@ -281,12 +298,11 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     record.execution_ref = None;
     record.activity = ActivityCheckpoint {
         offset: accepted.len() as u64,
-        next_seq: 3,
-        pending: vec![PendingToolCall {
-            key: "t1".to_owned(),
-            seq: 2,
-            name: "Read".to_owned(),
-            input: Some(r#"{"file_path":"a"}"#.to_owned()),
+        next_seq: 2,
+        pending: vec![PendingCorrelation {
+            key: "tool:t1".to_owned(),
+            seq: 1,
+            kind: ActivityKind::FileRead,
         }],
         facts: RunFacts {
             model: Some("model-a".to_owned()),
@@ -326,11 +342,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
             Ok(Report::Activity {
                 items, run: facts, ..
             }) => {
-                seqs.extend(
-                    items
-                        .iter()
-                        .map(|item| (item.seq, format!("{:?}", item.status))),
-                );
+                seqs.extend(items.iter().map(|item| (item.seq, status_label(item))));
                 run = facts.or(run);
             }
             Ok(_) => {}
@@ -342,24 +354,24 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     }
     support::stop_worker(worker, shutdown).await;
 
-    // The start of `t1` was accepted at seq 2 before the restart, so its completion must
+    // The start of `t1` was accepted at seq 1 before the restart, so its completion must
     // update that same row (`Running` → `Completed`) rather than take a new sequence.
     assert!(
         seqs.iter()
-            .any(|(seq, status)| *seq == 2 && status.contains("Completed")),
-        "the post-restart completion reuses seq 2 and marks it Completed: {seqs:?}"
+            .any(|(seq, status)| *seq == 1 && status.contains("Completed")),
+        "the post-restart completion reuses seq 1 and marks it Completed: {seqs:?}"
     );
     // Everything else parsed after the restart takes a fresh sequence (the checkpoint's
     // `nextSeq`), never one the accepted prefix already spent.
     assert!(
         seqs.iter()
-            .any(|(seq, status)| *seq >= 3 && status.contains("None")),
+            .any(|(seq, status)| *seq >= 2 && status.contains("None")),
         "the rest of the stream is parsed from the checkpoint, not replayed: {seqs:?}"
     );
     // The accepted prefix is never re-parsed: only the paired completion at its accepted
     // sequence and genuinely new items may be uploaded.
     assert!(
-        seqs.iter().all(|(seq, _)| *seq >= 2),
+        seqs.iter().all(|(seq, _)| *seq >= 1),
         "no accepted sequence is reused: {seqs:?}"
     );
     let run = run.expect("run facts survive the restart");

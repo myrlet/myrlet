@@ -22,41 +22,86 @@ function makeActivityState(items: readonly ActivityItem[]): TaskActivityState {
   };
 }
 
-describe("ActivityTabView 4-kind support and raw archive download", () => {
-  const allKinds: readonly ActivityItem[] = [
-    { seq: 0, kind: "message", text: "Planning the patch" },
-    {
-      seq: 1,
-      kind: "toolCall",
-      name: "Read",
-      input: JSON.stringify({ file_path: "src/main.rs" }),
-      output: "fn main() {}",
-      isError: false,
+/** One item per Activity kind, exercising every typed payload the UI must render. */
+const allKinds: readonly ActivityItem[] = [
+  {
+    seq: 0,
+    kind: "message",
+    data: { role: "assistant", status: "completed", text: "Planning the patch" },
+  },
+  {
+    seq: 1,
+    kind: "command",
+    data: {
       status: "completed",
-    },
-    {
-      seq: 2,
-      kind: "toolCall",
-      name: "Bash",
-      input: JSON.stringify({ command: "cargo test" }),
+      command: "cargo test",
       output: "test failed: exit 101",
+      exitCode: 101,
       isError: true,
+    },
+  },
+  {
+    seq: 2,
+    kind: "error",
+    data: { text: "Model rate limit exceeded\nRetry after 30s" },
+  },
+  {
+    seq: 3,
+    kind: "notification",
+    data: {
+      text: "Published code change",
+      provider: "github",
+      identifier: "pr-1",
+      url: "https://example.com/pr/1",
+    },
+  },
+  {
+    seq: 4,
+    kind: "reasoning",
+    data: { status: "completed", durationMs: 1200 },
+  },
+  {
+    seq: 5,
+    kind: "fileRead",
+    data: { status: "completed", path: "src/main.rs", startLine: 10, lineLimit: 20 },
+  },
+  {
+    seq: 6,
+    kind: "fileChange",
+    data: {
       status: "completed",
+      files: [
+        { path: "src/config.rs", action: "modify", addedLines: 12, deletedLines: 3 },
+        { path: "src/main.rs", action: "modify", addedLines: null, deletedLines: null },
+      ],
     },
-    {
-      seq: 3,
-      kind: "error",
-      text: "Model rate limit exceeded\nRetry after 30s",
-    },
-    {
-      seq: 4,
-      kind: "notification",
-      text: "Background worker heartbeat restored",
-    },
-  ];
+  },
+  {
+    seq: 7,
+    kind: "toolCall",
+    data: { status: "completed", name: "WebFetch", output: "ok" },
+  },
+  {
+    seq: 8,
+    kind: "backgroundTask",
+    data: { taskId: "task-1", status: "running", description: "Building" },
+  },
+  {
+    seq: 9,
+    kind: "lifecycle",
+    data: { scope: "session", phase: "start" },
+  },
+  {
+    seq: 10,
+    kind: "unknown",
+    sourceType: "new_event",
+    data: { count: 2 },
+  },
+];
 
-  it("renders all 4 activity kinds, counts both Harness and tool errors, and filters every kind", () => {
-    const task = makeTaskRecord("task-4kinds", {
+describe("ActivityTabView typed-kind support and raw archive download", () => {
+  it("renders every Activity kind, counts Harness and tool errors, and filters the shared buckets", () => {
+    const task = makeTaskRecord("task-kinds", {
       status: "finished",
       activityCount: allKinds.length,
     });
@@ -69,43 +114,145 @@ describe("ActivityTabView 4-kind support and raw archive download", () => {
       />,
     );
 
-    // Error count includes both toolCall(isError: true) and kind: "error".
+    // Error count includes the failed command (seq 1) and the Harness error (seq 2).
     expect(container.querySelector(".activity-count")?.textContent).toContain("2 条含错误");
 
-    // Collapsed Harness error row shows first line of item.text (not "未记录输出") and has error styling.
-    const harnessErrorRow = container.querySelector<HTMLElement>('li[data-seq="3"]');
-    expect(harnessErrorRow?.getAttribute("data-kind")).toBe("error");
+    for (const item of allKinds) {
+      const row = container.querySelector<HTMLElement>(`li[data-seq="${item.seq}"]`);
+      expect(row, `row for seq ${item.seq}`).not.toBeNull();
+      expect(row?.getAttribute("data-kind")).toBe(item.kind);
+    }
+
+    // Collapsed Harness error row shows the first line of its text, not a generic missing-output note.
+    const harnessErrorRow = container.querySelector<HTMLElement>('li[data-seq="2"]');
     expect(harnessErrorRow?.getAttribute("data-error")).toBe("true");
     expect(harnessErrorRow?.textContent).toContain("Harness 错误");
     expect(harnessErrorRow?.textContent).toContain("Model rate limit exceeded");
     expect(harnessErrorRow?.textContent).not.toContain("未记录输出");
 
-    // Notification row carries its own kind attribute and preview text.
-    const notificationRow = container.querySelector<HTMLElement>('li[data-seq="4"]');
-    expect(notificationRow?.getAttribute("data-kind")).toBe("notification");
-    expect(notificationRow?.textContent).toContain("通知");
-    expect(notificationRow?.textContent).toContain("Background worker heartbeat restored");
+    // A non-zero exit stays on its command row.
+    const commandRow = container.querySelector<HTMLElement>('li[data-seq="1"]');
+    expect(commandRow?.getAttribute("data-error")).toBe("true");
+    expect(commandRow?.textContent).toContain("工具报告错误");
 
     const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
+    const shownSeqs = (): string[] =>
+      Array.from(
+        container.querySelectorAll("li.activity-row"),
+        (element) => element.getAttribute("data-seq") ?? "",
+      );
 
-    // Errors filter keeps both seq 2 (tool error) and seq 3 (Harness error).
+    // Errors keeps the failed command and the Harness error.
     fireEvent.click(filters.getByRole("button", { name: /^错误/ }));
-    expect(Array.from(container.querySelectorAll("li.activity-row"), (el) => el.getAttribute("data-seq"))).toEqual([
-      "2",
-      "3",
-    ]);
+    expect(shownSeqs()).toEqual(["1", "2"]);
 
-    // Messages filter keeps only seq 0.
+    // Tools is the shared command/fileRead/fileChange/toolCall bucket.
+    fireEvent.click(filters.getByRole("button", { name: "工具" }));
+    expect(shownSeqs()).toEqual(["1", "5", "6", "7"]);
+
+    // Messages keeps only actual message content.
     fireEvent.click(filters.getByRole("button", { name: "消息" }));
-    expect(Array.from(container.querySelectorAll("li.activity-row"), (el) => el.getAttribute("data-seq"))).toEqual([
-      "0",
-    ]);
+    expect(shownSeqs()).toEqual(["0"]);
 
-    // Notifications filter keeps only seq 4.
+    // Notifications keeps only standalone notices.
     fireEvent.click(filters.getByRole("button", { name: "通知" }));
-    expect(Array.from(container.querySelectorAll("li.activity-row"), (el) => el.getAttribute("data-seq"))).toEqual([
-      "4",
-    ]);
+    expect(shownSeqs()).toEqual(["3"]);
+  });
+
+  it("searches typed fields such as command text, file paths, and background task names", () => {
+    const task = makeTaskRecord("task-search", {
+      status: "finished",
+      activityCount: allKinds.length,
+    });
+    const { container } = render(
+      <ActivityTabView
+        task={task}
+        activity={makeActivityState(allKinds)}
+        onCopyText={vi.fn()}
+        hideTelemetry
+      />,
+    );
+    const search = screen.getByRole("searchbox", { name: "搜索活动" });
+    const shownSeqs = (): string[] =>
+      Array.from(
+        container.querySelectorAll("li.activity-row"),
+        (element) => element.getAttribute("data-seq") ?? "",
+      );
+
+    fireEvent.change(search, { target: { value: "cargo" } });
+    expect(shownSeqs()).toEqual(["1"]);
+
+    fireEvent.change(search, { target: { value: "src/config.rs" } });
+    expect(shownSeqs()).toEqual(["6"]);
+
+    fireEvent.change(search, { target: { value: "Building" } });
+    expect(shownSeqs()).toEqual(["8"]);
+  });
+
+  it("shows evidence-based file counts and distinguishes zero from unknown", () => {
+    const items: ActivityItem[] = [
+      {
+        seq: 0,
+        kind: "fileChange",
+        data: {
+          status: "completed",
+          files: [
+            { path: "empty.txt", action: "create", addedLines: 0, deletedLines: 0 },
+            { path: "src/config.rs", action: "modify", addedLines: 12, deletedLines: 3 },
+            { path: "binary.bin", action: "modify", addedLines: null, deletedLines: null },
+          ],
+        },
+      },
+    ];
+    const task = makeTaskRecord("task-counts", {
+      status: "finished",
+      activityCount: 1,
+    });
+    const { container } = render(
+      <ActivityTabView
+        task={task}
+        activity={makeActivityState(items)}
+        onCopyText={vi.fn()}
+        hideTelemetry
+      />,
+    );
+    const row = container.querySelector<HTMLElement>('li[data-seq="0"]');
+    expect(row).not.toBeNull();
+    fireEvent.click(within(row as HTMLElement).getByRole("button"));
+    expect(row?.textContent).toContain("0");
+    expect(row?.textContent).toContain("+12");
+    expect(row?.textContent).toContain("−3");
+    expect(row?.textContent).toContain("行数未知");
+  });
+
+  it("groups adjacent reasoning blocks without changing the API order", () => {
+    const items: ActivityItem[] = [
+      { seq: 0, kind: "reasoning", data: { status: "completed" } },
+      { seq: 1, kind: "reasoning", data: { status: "completed" } },
+      { seq: 2, kind: "command", data: { status: "completed", command: "ls" } },
+    ];
+    const task = makeTaskRecord("task-reasoning", {
+      status: "finished",
+      activityCount: 3,
+    });
+    const { container } = render(
+      <ActivityTabView
+        task={task}
+        activity={makeActivityState(items)}
+        onCopyText={vi.fn()}
+        hideTelemetry
+      />,
+    );
+    const topLevel = container.querySelectorAll(".activity-list > li");
+    // The two reasoning blocks render as one group row, plus the command row.
+    expect(topLevel).toHaveLength(2);
+    const group = container.querySelector(".activity-group-item");
+    expect(group?.textContent).toContain("2 段思考");
+    expect(
+      Array.from(container.querySelectorAll<HTMLElement>("li[data-seq]"), (element) =>
+        element.getAttribute("data-seq"),
+      ),
+    ).toEqual(["0", "1", "2"]);
   });
 
   it("triggers raw archive download and displays archive status notice", () => {
@@ -145,15 +292,21 @@ describe("ActivityTabView 4-kind support and raw archive download", () => {
 
 describe("ActivityTabView focus idempotency", () => {
   const items: readonly ActivityItem[] = [
-    { seq: 0, kind: "message", text: "start" },
+    {
+      seq: 0,
+      kind: "message",
+      data: { role: "assistant", status: "completed", text: "start" },
+    },
     {
       seq: 1,
       kind: "toolCall",
-      name: "Bash",
-      input: JSON.stringify({ command: "cargo test" }),
-      output: "ok",
-      isError: false,
-      status: "completed",
+      data: {
+        name: "Bash",
+        input: { command: "cargo test" },
+        output: "ok",
+        isError: false,
+        status: "completed",
+      },
     },
   ];
 

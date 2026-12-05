@@ -273,14 +273,16 @@ async fn activity_reads_the_task_scoped_timeline() {
     let url = start(hub.clone()).await;
     let (human, _) = ok(&["tasks", "activity", "task_01"], &url).await;
     assert!(human.contains("Task: task_01"), "{human}");
-    assert!(human.contains("[0] message do the thing"), "{human}");
-    assert!(human.contains("[1] toolCall Read"), "{human}");
     assert!(
-        human.contains("[1] toolCall Read status=completed error=unknown"),
+        human.contains("[0] message assistant completed do the thing"),
+        "{human}"
+    );
+    assert!(
+        human.contains("[1] toolCall completed Read error=unknown"),
         "a missing isError must not render as false: {human}"
     );
     assert!(
-        human.contains("[2] toolCall Bash status=completed error=true"),
+        human.contains("[2] command completed exit=1 error=true cargo test"),
         "a reported error must stay true: {human}"
     );
     assert!(

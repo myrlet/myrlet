@@ -7,9 +7,9 @@
 use std::collections::HashSet;
 
 use myrlet_protocol::{
-    ActivityItem, ActivityKind, ActivityUploadRequest, ClaimTaskRequest, ProgressReportRequest,
-    ResultReportRequest, TaskDefinition, TaskId, TaskListQuery, TaskStatus, TaskTreeDirection,
-    WorkerId, WorkerInventory,
+    ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest, ClaimTaskRequest,
+    ProgressReportRequest, ResultReportRequest, TaskDefinition, TaskId, TaskListQuery, TaskStatus,
+    TaskTreeDirection, WorkerId, WorkerInventory,
 };
 use myrlet_store::{HubStore, StoreError};
 
@@ -117,16 +117,16 @@ fn activity(items: Vec<ActivityItem>) -> ActivityUploadRequest {
 }
 
 fn prompt(seq: u64, text: &str) -> ActivityItem {
-    ActivityItem {
+    ActivityItem::new(
         seq,
-        kind: ActivityKind::Message,
-        text: Some(text.into()),
-        name: None,
-        input: None,
-        output: None,
-        is_error: None,
-        status: None,
-    }
+        ActivityKind::Message,
+        myrlet_protocol::ActivityData::Message(myrlet_protocol::MessageData {
+            role: myrlet_protocol::MessageRole::Assistant,
+            status: ActivityStatus::Completed,
+            text: text.into(),
+            is_synthetic: None,
+        }),
+    )
 }
 
 fn list_limit(limit: usize) -> TaskListQuery {

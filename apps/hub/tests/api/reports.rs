@@ -11,9 +11,11 @@ async fn activity_starts_at_seq_zero_and_the_first_page_paginates_without_a_prom
         .await;
     let upload = json!({
         "items": [
-            { "seq": 0, "kind": "message", "text": "one" },
-            { "seq": 1, "kind": "toolCall", "name": "Read", "status": "completed" },
-            { "seq": 2, "kind": "error", "text": "boom" }
+            { "seq": 0, "kind": "message",
+              "data": { "role": "user", "status": "completed", "text": "one" } },
+            { "seq": 1, "kind": "toolCall",
+              "data": { "status": "completed", "name": "Read" } },
+            { "seq": 2, "kind": "error", "data": { "text": "boom" } }
         ]
     });
     let posted = hub

@@ -8,19 +8,17 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, Bell, MessageSquare, Terminal } from "lucide-react";
 
 import type { HubClient } from "../../api/client";
 import type { ActivityItem } from "../../api/types";
 import type { ActivityHint } from "../../state/useTaskActivity";
 import {
+  activityIcon,
   activityLabel,
-  compactCommandPreview,
-  firstLine,
+  activityPreview,
+  isToolKind,
+  itemStatus,
   reportedError,
-  toolInputSummary,
-  toolPresentation,
-  targetSummary,
 } from "./activityFacts";
 
 const MAX_RECENT = 5;
@@ -30,22 +28,11 @@ function formatSeq(seq: number): string {
 }
 
 function summarizeItem(item: ActivityItem): { primary: string; detail: string | null } {
-  const label = activityLabel(item);
-  if (item.kind === "toolCall") {
-    const tool = toolPresentation(item);
-    const preview =
-      tool.description ??
-      (tool.kind === "bash" ? compactCommandPreview(tool.command) : null) ??
-      (tool.kind !== "unknown" && tool.target !== null ? targetSummary(tool.target) : null) ??
-      toolInputSummary(item);
-    return {
-      primary: label,
-      detail: preview !== null && preview !== label ? preview : null,
-    };
-  }
+  const primary = activityLabel(item);
+  const preview = activityPreview(item);
   return {
-    primary: label,
-    detail: firstLine(item.text),
+    primary,
+    detail: preview !== null && preview !== primary ? preview : null,
   };
 }
 
@@ -137,7 +124,8 @@ export function RecentActivityFeed({
           {items.map((item) => {
             const { primary, detail } = summarizeItem(item);
             const isErr = reportedError(item);
-            const isRunningTool = live && item.kind === "toolCall" && item.status === "running";
+            const isRunningTool = live && isToolKind(item.kind) && itemStatus(item) === "running";
+            const Icon = activityIcon(item);
             return (
               <li
                 key={item.seq}
@@ -153,15 +141,7 @@ export function RecentActivityFeed({
                   title={`展开执行明细查看 ${formatSeq(item.seq)}`}
                 >
                   <span className="recent-activity-icon" aria-hidden="true">
-                    {isErr ? (
-                      <AlertCircle size={12} strokeWidth={2} />
-                    ) : item.kind === "notification" ? (
-                      <Bell size={12} strokeWidth={1.75} />
-                    ) : item.kind === "toolCall" ? (
-                      <Terminal size={12} strokeWidth={1.75} />
-                    ) : (
-                      <MessageSquare size={12} strokeWidth={1.75} />
-                    )}
+                    <Icon size={12} strokeWidth={isErr ? 2 : 1.75} />
                   </span>
                   <span className="recent-activity-seq mono tabular">{formatSeq(item.seq)}</span>
                   <span className="recent-activity-kind">{primary}</span>
