@@ -99,6 +99,9 @@ pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply) -> io::Result<()> 
     if let Some(confirmed) = reply.hub_confirmed {
         writeln!(out, "HubConfirmed: {confirmed}")?;
     }
+    if let Some(outcome) = reply.deliverable_outcome {
+        writeln!(out, "DeliverableOutcome: {}", label(&outcome))?;
+    }
     writeln!(out, "Outcome: {}", reply.outcome)?;
     if let Some(artifact_id) = &reply.artifact_id {
         writeln!(out, "ArtifactId: {artifact_id}")?;

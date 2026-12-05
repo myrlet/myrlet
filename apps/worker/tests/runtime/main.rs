@@ -9,6 +9,7 @@ mod worker_adapter_lifecycle;
 mod worker_archive;
 mod worker_config_reload;
 mod worker_daemon;
+mod worker_deliverable_commands;
 mod worker_drain;
 mod worker_progress;
 mod worker_recovery;

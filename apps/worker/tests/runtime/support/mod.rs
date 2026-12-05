@@ -12,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use base64::Engine;
 use flate2::write::GzEncoder;
@@ -21,7 +21,8 @@ use futures::{SinkExt, StreamExt};
 use myrlet_protocol::{
     ensure_private_dir, sha256_hex, write_private_file_atomic, ActivityItem, ActivityUploadReceipt,
     ActivityUploadRequest, ArchiveChunkReceipt, ArchiveChunkRequest, ArchiveFinalizeReceipt,
-    ArchiveFinalizeRequest, MyrletHome, RunRecord,
+    ArchiveFinalizeRequest, ArtifactChunkRequest, ArtifactRegistrationRequest,
+    ArtifactUploadReceipt, LinkRegistrationReceipt, LinkRegistrationRequest, MyrletHome, RunRecord,
 };
 use myrlet_protocol::{
     ClaimTaskRequest, ClaimTaskResponse, FinishReceipt, FinishReportRequest, ProgressFileDocument,
@@ -96,6 +97,18 @@ pub enum Report {
     },
 }
 
+/// How the stub answers Deliverable Artifact/Link routes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DeliverableMode {
+    /// Accept and acknowledge every operation.
+    #[default]
+    Success,
+    /// Answer every operation with a retryable server error.
+    Transient,
+    /// Reject every operation permanently with a conflict.
+    Reject,
+}
+
 #[derive(Clone)]
 struct ConfirmedArchive {
     compressed: Vec<u8>,
@@ -151,6 +164,10 @@ struct HubState {
     archive_attempts: Arc<AtomicUsize>,
     /// Hub-authoritative archive stamps returned by `GET /v1/tasks/{id}`.
     archived_at_ms: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
+    /// How Deliverable Artifact/Link writes are answered.
+    deliverable_mode: DeliverableMode,
+    /// Declared size and acknowledged prefix per stub Artifact.
+    deliverable_artifacts: Arc<std::sync::Mutex<std::collections::HashMap<String, (u64, u64)>>>,
 }
 
 /// A running stub Hub with channels for observing and driving one Worker.
@@ -425,6 +442,15 @@ pub async fn start() -> StubHub {
     launch(Options::default()).await
 }
 
+/// A stub Hub that accepts, retries, or permanently rejects Deliverable writes.
+pub async fn start_with_deliverable_mode(mode: DeliverableMode) -> StubHub {
+    launch(Options {
+        deliverable_mode: mode,
+        ..Options::default()
+    })
+    .await
+}
+
 /// A stub Hub whose first welcome advertises a stale connection token, so the first Progress
 /// write is rejected and the Worker must reconnect and retry with the new one.
 pub async fn start_with_stale_first_connection() -> StubHub {
@@ -673,6 +699,8 @@ struct Options {
     archive_fails: bool,
     /// An archive the Hub has already confirmed, with the facts it was confirmed under.
     initial_archive: Option<ConfirmedArchive>,
+    /// How Deliverable Artifact/Link writes are answered.
+    deliverable_mode: DeliverableMode,
 }
 
 async fn launch(options: Options) -> StubHub {
@@ -725,6 +753,8 @@ async fn launch(options: Options) -> StubHub {
         archive_fails: Arc::clone(&archive_fails),
         archive_attempts: Arc::clone(&archive_attempts),
         archived_at_ms: Arc::clone(&archived_at_ms),
+        deliverable_mode: options.deliverable_mode,
+        deliverable_artifacts: Arc::default(),
     };
     let router = Router::new()
         .route("/v1/workers/connect", get(ws_handler))
@@ -743,6 +773,22 @@ async fn launch(options: Options) -> StubHub {
         .route(
             "/v1/worker/tasks/:task_id/result",
             get(read_result).post(result),
+        )
+        .route(
+            "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id",
+            put(artifact_put).delete(artifact_delete),
+        )
+        .route(
+            "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/chunks",
+            post(artifact_chunk),
+        )
+        .route(
+            "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/finalize",
+            post(artifact_finalize),
+        )
+        .route(
+            "/v1/worker/tasks/:task_id/deliverable/links/:link_id",
+            put(link_put).delete(link_delete),
         )
         .route("/v1/tasks/:task_id", get(task_read))
         .with_state(state);
@@ -1126,6 +1172,194 @@ async fn archive_finalize(
         StatusCode::OK,
         Json(serde_json::to_value(receipt).expect("archive finalize receipt json")),
     )
+}
+
+/// The stub response for a Deliverable write under the active mode.
+fn deliverable_rejection(mode: DeliverableMode, code: &str) -> Option<(StatusCode, Json<Value>)> {
+    match mode {
+        DeliverableMode::Success => None,
+        DeliverableMode::Transient => Some((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "error": "Unavailable",
+                "message": "deliverable write interrupted for test"
+            })),
+        )),
+        DeliverableMode::Reject => Some((
+            StatusCode::CONFLICT,
+            Json(json!({ "error": code, "message": "stub rejection" })),
+        )),
+    }
+}
+
+async fn artifact_put(
+    State(state): State<HubState>,
+    Path((task_id, artifact_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<ArtifactRegistrationRequest>,
+) -> (StatusCode, Json<Value>) {
+    if !bearer_ok(&headers) {
+        return unauthorized();
+    }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
+    }
+    if let Some(rejection) = deliverable_rejection(state.deliverable_mode, "ArtifactConflict") {
+        return rejection;
+    }
+    state
+        .deliverable_artifacts
+        .lock()
+        .unwrap()
+        .insert(artifact_id.clone(), (body.size_bytes, 0));
+    let receipt = ArtifactUploadReceipt {
+        task_id: TaskId::new(task_id),
+        artifact_id,
+        received_bytes: 0,
+        confirmed: false,
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(receipt).expect("artifact receipt json")),
+    )
+}
+
+async fn artifact_chunk(
+    State(state): State<HubState>,
+    Path((task_id, artifact_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<ArtifactChunkRequest>,
+) -> (StatusCode, Json<Value>) {
+    if !bearer_ok(&headers) {
+        return unauthorized();
+    }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
+    }
+    if let Some(rejection) = deliverable_rejection(state.deliverable_mode, "ArtifactConflict") {
+        return rejection;
+    }
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(body.data_base64.as_bytes())
+    else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "InvalidInput", "message": "chunk is not base64" })),
+        );
+    };
+    let received_bytes = {
+        let mut artifacts = state.deliverable_artifacts.lock().unwrap();
+        let entry = artifacts.entry(artifact_id.clone()).or_insert((0, 0));
+        entry.1 = body.offset.saturating_add(bytes.len() as u64);
+        entry.1
+    };
+    let receipt = ArtifactUploadReceipt {
+        task_id: TaskId::new(task_id),
+        artifact_id,
+        received_bytes,
+        confirmed: false,
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(receipt).expect("artifact chunk receipt json")),
+    )
+}
+
+async fn artifact_finalize(
+    State(state): State<HubState>,
+    Path((task_id, artifact_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> (StatusCode, Json<Value>) {
+    if !bearer_ok(&headers) {
+        return unauthorized();
+    }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
+    }
+    if let Some(rejection) =
+        deliverable_rejection(state.deliverable_mode, "ArtifactVerificationFailed")
+    {
+        return rejection;
+    }
+    let size_bytes = state
+        .deliverable_artifacts
+        .lock()
+        .unwrap()
+        .get(&artifact_id)
+        .map_or(0, |(size, _)| *size);
+    let receipt = ArtifactUploadReceipt {
+        task_id: TaskId::new(task_id),
+        artifact_id,
+        received_bytes: size_bytes,
+        confirmed: true,
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(receipt).expect("artifact finalize receipt json")),
+    )
+}
+
+async fn artifact_delete(
+    State(state): State<HubState>,
+    Path((_task_id, artifact_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> (StatusCode, Json<Value>) {
+    if !bearer_ok(&headers) {
+        return unauthorized();
+    }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
+    }
+    if let Some(rejection) = deliverable_rejection(state.deliverable_mode, "ArtifactConflict") {
+        return rejection;
+    }
+    state
+        .deliverable_artifacts
+        .lock()
+        .unwrap()
+        .remove(&artifact_id);
+    (StatusCode::NO_CONTENT, Json(Value::Null))
+}
+
+async fn link_put(
+    State(state): State<HubState>,
+    Path((task_id, link_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(_body): Json<LinkRegistrationRequest>,
+) -> (StatusCode, Json<Value>) {
+    if !bearer_ok(&headers) {
+        return unauthorized();
+    }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
+    }
+    if let Some(rejection) = deliverable_rejection(state.deliverable_mode, "LinkConflict") {
+        return rejection;
+    }
+    let receipt = LinkRegistrationReceipt {
+        task_id: TaskId::new(task_id),
+        link_id,
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(receipt).expect("link receipt json")),
+    )
+}
+
+async fn link_delete(
+    State(state): State<HubState>,
+    Path((_task_id, _link_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> (StatusCode, Json<Value>) {
+    if !bearer_ok(&headers) {
+        return unauthorized();
+    }
+    if !connection_ok(&state, &headers) {
+        return stale_write();
+    }
+    if let Some(rejection) = deliverable_rejection(state.deliverable_mode, "LinkConflict") {
+        return rejection;
+    }
+    (StatusCode::NO_CONTENT, Json(Value::Null))
 }
 
 async fn result(

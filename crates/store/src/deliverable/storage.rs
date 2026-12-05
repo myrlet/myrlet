@@ -144,6 +144,26 @@ pub(super) fn receipt(
     }
 }
 
+/// Ensure the receiving file for a zero-byte Artifact exists and is empty.
+///
+/// The upload protocol sends no chunk for an empty file, but verification still reads a
+/// real (empty) file before the atomic publish. Creating the private empty receiver here
+/// keeps that one path uniform for every size.
+pub(super) fn ensure_empty_receiving(
+    root: &Path,
+    task_id: &TaskId,
+    artifact_id: &str,
+) -> Result<(), StoreError> {
+    let temp = receiving_path(root, task_id, artifact_id)?;
+    if fs::symlink_metadata(&temp).is_ok() {
+        myrlet_protocol::verify_private_file(&temp)?;
+        return Ok(());
+    }
+    ensure_task_dir(root, task_id)?;
+    myrlet_protocol::write_private_file_atomic(&temp, b"")?;
+    Ok(())
+}
+
 /// Decode and bound one Artifact chunk.
 pub(super) fn decode_chunk(request: &ArtifactChunkRequest) -> Result<Vec<u8>, StoreError> {
     let bytes = base64::engine::general_purpose::STANDARD

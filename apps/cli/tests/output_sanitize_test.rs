@@ -125,3 +125,27 @@ fn human_activity_output_neutralizes_untrusted_controls() {
         myrlet_protocol::ActivityData::ToolCall(data) if data.name == "Read\u{9b}"
     ));
 }
+
+#[test]
+fn local_reply_prints_the_deliverable_outcome_and_never_implies_confirmation() {
+    use myrlet_protocol::{DeliverableOutcome, LocalCommand, LocalReply, TaskId};
+
+    let command = LocalCommand::DeliverableArtifactRemove {
+        task_id: TaskId::new("task_1"),
+        artifact_id: "art_1".into(),
+    };
+    let mut reply = LocalReply::accepted(&command, "the Hub permanently rejected the removal");
+    reply.hub_confirmed = Some(false);
+    reply.deliverable_outcome = Some(DeliverableOutcome::Rejected);
+    reply.artifact_id = Some("art_1".into());
+
+    let mut human = Vec::new();
+    output::local_reply(&mut human, &reply).unwrap();
+    let human = String::from_utf8(human).unwrap();
+    assert!(human.contains("HubConfirmed: false"), "{human}");
+    assert!(human.contains("DeliverableOutcome: rejected"), "{human}");
+
+    let encoded = serde_json::to_value(&reply).unwrap();
+    assert_eq!(encoded["hubConfirmed"], false);
+    assert_eq!(encoded["deliverableOutcome"], "rejected");
+}

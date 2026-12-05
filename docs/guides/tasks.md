@@ -122,7 +122,7 @@ myrlet deliverable artifact remove '<task-id>' '<artifact-id>'
 myrlet deliverable link remove '<task-id>' '<link-id>'
 ```
 
-The Worker validates and stages the file, then uploads it in bounded chunks; the Hub verifies its exact length and SHA-256 before the Artifact becomes visible or downloadable. `hubConfirmed: true` means the Hub verified and stored it; a staged file awaiting upload reports pending. The Worker retains its staged copy until the Hub confirms, so a restart resumes the upload. Artifacts persist with the Task and are independent of raw-log archive expiry. A Harness never receives Hub credentials and never writes Hub storage directly.
+The Worker validates and stages the file, then uploads it in bounded chunks; the Hub verifies its exact length and SHA-256 before the Artifact becomes visible or downloadable. `hubConfirmed: true` means the Hub verified and stored it; a staged file awaiting upload reports pending. `deliverableOutcome` distinguishes `confirmed`, `pending` (retryable, including while disconnected), and `rejected` (the Hub permanently refused it and the local intent was discarded); `hubConfirmed` is true only for `confirmed`. The Worker retains its staged copy until the Hub confirms, so a restart resumes the upload. Artifacts persist with the Task and are independent of raw-log archive expiry. A Harness never receives Hub credentials and never writes Hub storage directly.
 
 Read the metadata through `tasks show`; download a confirmed Artifact from `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}` with the same full-Task read authorization as other private Task content. The Hub never fetches, proxies, or caches a Link.
 

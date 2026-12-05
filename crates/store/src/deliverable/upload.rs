@@ -14,8 +14,8 @@ use myrlet_protocol::{
 };
 
 use super::storage::{
-    decode_chunk, ensure_task_dir, final_path, io_error, load_artifact, receipt, receiving_path,
-    sync_dir, verifies,
+    decode_chunk, ensure_empty_receiving, ensure_task_dir, final_path, io_error, load_artifact,
+    receipt, receiving_path, sync_dir, verifies,
 };
 use super::{ArtifactDownload, EVENT_DELIVERABLE};
 use crate::error::StoreError;
@@ -56,6 +56,9 @@ pub fn register_artifact(
             || stored.sha256 != request.sha256
         {
             return Err(StoreError::ArtifactConflict);
+        }
+        if stored.size_bytes == 0 && !stored.confirmed {
+            ensure_empty_receiving(root, task_id, artifact_id)?;
         }
         tx.commit()?;
         return Ok((
@@ -104,6 +107,10 @@ pub fn register_artifact(
             now_ms
         ],
     )?;
+    if request.size_bytes == 0 {
+        // No chunk will follow, so the verifier needs the real empty receiver now.
+        ensure_empty_receiving(root, task_id, artifact_id)?;
+    }
     let event = insert_event(
         &tx,
         EVENT_DELIVERABLE,
@@ -251,6 +258,10 @@ pub fn finalize_artifact(
     }
 
     let temp = receiving_path(root, task_id, artifact_id)?;
+    if stored.size_bytes == 0 {
+        // A zero-byte upload sends no chunk; ensure the verifier has an empty receiver.
+        ensure_empty_receiving(root, task_id, artifact_id)?;
+    }
     let verified = stored.received_bytes == stored.size_bytes
         && verifies(&temp, stored.size_bytes, &stored.sha256)?;
     if !verified {
@@ -295,19 +306,16 @@ pub fn delete_artifact(
     artifact_id: &str,
     now_ms: i64,
 ) -> Result<Option<HubEventEnvelope>, StoreError> {
+    let receiving = receiving_path(root, task_id, artifact_id)?;
+    let published = final_path(root, task_id, artifact_id)?;
     let tx = conn.transaction()?;
     let task = load_task(&tx, task_id)?;
     crate::access::require_claimant(&tx, &task, worker_id)?;
     if load_artifact(&tx, task_id, artifact_id)?.is_none() {
         return Err(StoreError::NotFound);
     }
-    let _ = fs::remove_file(receiving_path(root, task_id, artifact_id)?);
-    let published = final_path(root, task_id, artifact_id)?;
-    match fs::remove_file(&published) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(source) => return Err(io_error(&published, source)),
-    }
+    // Commit the metadata deletion first. A database failure must not have removed the
+    // file, and a later filesystem failure must not restore the deleted metadata.
     tx.execute(
         "DELETE FROM task_artifacts WHERE task_id = ?1 AND artifact_id = ?2",
         params![task_id.as_str(), artifact_id],
@@ -319,6 +327,11 @@ pub fn delete_artifact(
         now_ms,
     )?;
     tx.commit()?;
+
+    // The row is gone, so these files are unreferenced. Cleanup is best effort; startup
+    // reconciliation removes any orphan left by a failure here.
+    let _ = fs::remove_file(&receiving);
+    let _ = fs::remove_file(&published);
     Ok(Some(event))
 }
 

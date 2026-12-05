@@ -25,7 +25,9 @@ uuid.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+libc.workspace = true
 myrlet-store = { path = ".", features = ["test-support"] }
+rusqlite.workspace = true
 tempfile.workspace = true
 
 [lints]

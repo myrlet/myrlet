@@ -961,6 +961,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
+ "libc",
  "myrlet-protocol",
  "myrlet-store",
  "rand 0.8.8",

@@ -284,8 +284,10 @@ async fn harness_cli_registers_an_artifact_and_link() {
          artifact=\"$(mktemp)\"\n\
          printf 'delivered artifact bytes\\n' > \"$artifact\"\n\
          '{cli}' --json deliverable artifact add \"$task\" \"$artifact\" >/dev/null\n\
+         empty=\"$(mktemp)\"\n\
+         '{cli}' --json deliverable artifact add \"$task\" \"$empty\" >/dev/null\n\
          '{cli}' --json deliverable link add \"$task\" 'https://example.com/report' --title 'Hosted report' >/dev/null\n\
-         rm -f \"$artifact\"\n",
+         rm -f \"$artifact\" \"$empty\"\n",
         cli = cli_bin.display()
     );
     let script_path = write_script(directory.path(), "deliver.sh", &script);
@@ -321,19 +323,30 @@ async fn harness_cli_registers_an_artifact_and_link() {
         (show_status(&shown) == "finished"
             && deliverable["artifacts"]
                 .as_array()
-                .is_some_and(|items| items.len() == 1)
+                .is_some_and(|items| items.len() == 2)
             && deliverable["links"]
                 .as_array()
                 .is_some_and(|items| items.len() == 1))
         .then_some(shown)
     });
     let deliverable = &shown["task"]["deliverable"];
-    assert!(deliverable["artifacts"][0]["name"]
+    let artifacts = deliverable["artifacts"]
+        .as_array()
+        .expect("artifact metadata");
+    assert!(artifacts.iter().all(|artifact| artifact["name"]
         .as_str()
-        .is_some_and(|name| name.starts_with("tmp.")));
+        .is_some_and(|name| name.starts_with("tmp."))));
+    let empty = artifacts
+        .iter()
+        .find(|artifact| artifact["sizeBytes"] == 0)
+        .expect("an empty Artifact");
+    assert_eq!(empty["sha256"], myrlet_protocol::sha256_hex(b""));
     assert_eq!(
-        deliverable["artifacts"][0]["mediaType"],
-        serde_json::Value::Null
+        artifacts
+            .iter()
+            .find(|artifact| artifact["sizeBytes"] != 0)
+            .expect("a non-empty Artifact")["sizeBytes"],
+        b"delivered artifact bytes\n".len()
     );
     assert_eq!(deliverable["links"][0]["url"], "https://example.com/report");
     assert_eq!(deliverable["links"][0]["title"], "Hosted report");

@@ -251,6 +251,19 @@ mod tests {
     }
 
     #[test]
+    fn stages_an_empty_file_with_the_empty_digest() {
+        let dir = task_dir();
+        let source = dir.path().join("empty.txt");
+        std::fs::write(&source, b"").unwrap();
+        let staged =
+            stage_artifact(&source, &dir.path().join("task_1"), "art_empty").expect("stage");
+        assert_eq!(staged.name, "empty.txt");
+        assert_eq!(staged.size_bytes, 0);
+        assert_eq!(staged.sha256, myrlet_protocol::sha256_hex(b""));
+        assert_eq!(std::fs::read(&staged.staged_path).unwrap(), b"");
+    }
+
+    #[test]
     fn rejects_invalid_ids_names_and_directories() {
         let dir = task_dir();
         let source = dir.path().join("x.bin");

@@ -985,3 +985,205 @@ async fn links_validate_are_bounded_and_only_the_claimant_writes() {
         .iter()
         .all(|link| link.id != "lnk_one"));
 }
+
+#[tokio::test]
+async fn zero_byte_artifact_finalizes_and_downloads_empty_bytes() {
+    let store = HubStore::open_in_memory().unwrap();
+    let record = claimed_task(&store, "zero-byte").await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = root(&dir);
+    let empty = b"";
+    let expected_sha = myrlet_protocol::sha256_hex(empty);
+
+    let (registered, _) = store
+        .register_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_empty".into(),
+            registration("empty.txt", empty),
+            T0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(registered.received_bytes, 0);
+    assert!(!registered.confirmed);
+
+    // No chunk is sent for an empty file; finalization still verifies it.
+    let (confirmed, _) = store
+        .finalize_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_empty".into(),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert!(confirmed.confirmed);
+    assert_eq!(confirmed.received_bytes, 0);
+
+    let detail = store.get_task(record.id.clone()).await.unwrap();
+    let artifact = &detail.deliverable.artifacts[0];
+    assert_eq!(artifact.name, "empty.txt");
+    assert_eq!(artifact.size_bytes, 0);
+    assert_eq!(artifact.sha256, expected_sha);
+
+    let download = store
+        .read_artifact(root, record.id, "art_empty".into())
+        .await
+        .unwrap()
+        .expect("an empty confirmed Artifact downloads");
+    assert_eq!(download.size_bytes, 0);
+    assert_eq!(download.sha256, expected_sha);
+    assert!(download.bytes.is_empty());
+}
+
+/// Seed one confirmed Artifact for deletion tests and return its published path.
+async fn confirmed_artifact_file(
+    store: &HubStore,
+    record: &TaskRecord,
+    root: &std::path::Path,
+    artifact_id: &str,
+    bytes: &[u8],
+) -> std::path::PathBuf {
+    store
+        .register_artifact(
+            root.to_path_buf(),
+            worker(),
+            record.id.clone(),
+            artifact_id.into(),
+            registration("keep.txt", bytes),
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .record_artifact_chunk(
+            root.to_path_buf(),
+            worker(),
+            record.id.clone(),
+            artifact_id.into(),
+            chunk(0, bytes),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    store
+        .finalize_artifact(
+            root.to_path_buf(),
+            worker(),
+            record.id.clone(),
+            artifact_id.into(),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    root.join(record.id.as_str()).join(artifact_id)
+}
+
+#[tokio::test]
+async fn a_database_failure_before_commit_keeps_the_artifact_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    myrlet_protocol::ensure_private_dir(&data).unwrap();
+    let db = data.join("hub.sqlite");
+    let root = root(&dir);
+    let store = HubStore::open(&db).unwrap();
+    let record = claimed_task(&store, "delete-db-failure").await;
+    let bytes = payload();
+    let published = confirmed_artifact_file(&store, &record, &root, "art_keep", &bytes).await;
+    assert!(published.exists());
+
+    // Inject a failure into the metadata transaction on a second connection.
+    let other = rusqlite::Connection::open(&db).unwrap();
+    other
+        .execute_batch(
+            "CREATE TRIGGER reject_artifact_delete BEFORE DELETE ON task_artifacts \
+             BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+        )
+        .unwrap();
+    let failure = store
+        .delete_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_keep".into(),
+            T0 + 3,
+        )
+        .await;
+    assert!(failure.is_err(), "the injected database failure propagates");
+    assert!(
+        published.exists(),
+        "a failed metadata transaction never deletes the file"
+    );
+    assert_eq!(
+        store
+            .get_task(record.id)
+            .await
+            .unwrap()
+            .deliverable
+            .artifacts
+            .len(),
+        1,
+        "the Artifact metadata is unchanged"
+    );
+    drop(other);
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn a_filesystem_cleanup_failure_after_commit_never_restores_metadata() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Root can unlink inside a read-only directory; the failure cannot be produced there.
+    // SAFETY: geteuid takes no arguments and only reads the process credential.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+
+    let store = HubStore::open_in_memory().unwrap();
+    let record = claimed_task(&store, "delete-fs-failure").await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = root(&dir);
+    let bytes = payload();
+    let published = confirmed_artifact_file(&store, &record, &root, "art_orphan", &bytes).await;
+    let task_dir = root.join(record.id.as_str());
+    std::fs::set_permissions(&task_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+    let removed = store
+        .delete_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_orphan".into(),
+            T0 + 3,
+        )
+        .await;
+    std::fs::set_permissions(&task_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(
+        removed.is_ok(),
+        "committed metadata deletion is not rolled back by filesystem cleanup"
+    );
+    assert!(
+        published.exists(),
+        "the undeletable file remains until reconciliation"
+    );
+    assert!(
+        store
+            .get_task(record.id.clone())
+            .await
+            .unwrap()
+            .deliverable
+            .artifacts
+            .is_empty(),
+        "the deleted metadata stays deleted"
+    );
+
+    store.reconcile_artifacts(root, T0 + 4).await.unwrap();
+    assert!(
+        !published.exists(),
+        "startup reconciliation removes the orphan file"
+    );
+}

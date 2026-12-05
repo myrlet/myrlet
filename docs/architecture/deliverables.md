@@ -144,7 +144,7 @@ The execution-local command surface is:
 - **myrlet deliverable link add <task-id> <url> [--title <title>]** — register an external URL.
 - **myrlet deliverable link remove <task-id> <link-id>** — remove a Link.
 
-These commands use the Worker's existing local control socket and LocalReply convention. They require a Task ID already registered by that Worker and never accept a Hub credential. The CLI resolves an Artifact path relative to the Harness's current working directory. The Worker stages the file and reports `hubConfirmed` only after the Hub acknowledges the operation. Exact local transport and recovery behavior are owned by [Worker protocol](worker-protocol.md).
+These commands use the Worker's existing local control socket and LocalReply convention. They require a Task ID already registered by that Worker and never accept a Hub credential. The CLI resolves an Artifact path relative to the Harness's current working directory. The Worker stages the file and reports `hubConfirmed` only after the Hub acknowledges the operation. The same reply carries `deliverableOutcome`: `confirmed` for an acknowledged operation, `pending` for one that is not yet acknowledged but remains retryable (including while disconnected), and `rejected` when the Hub permanently refused it and the Worker discarded the local intent. `hubConfirmed` is true only for `confirmed`. Exact local transport and recovery behavior are owned by [Worker protocol](worker-protocol.md).
 
 ## Boundaries
 
