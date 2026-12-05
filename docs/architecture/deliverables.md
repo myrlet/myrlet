@@ -106,7 +106,7 @@ Each Artifact exposes:
 
 Rules:
 
-- Registration is explicit. The Worker never scans the workspace, repository, or Task directory for files.
+- Registration is explicit. The Worker never scans the workspace, repository, or Task directory for files. The stored name is a basename only; path separators are rejected.
 - The CLI resolves the supplied path relative to the Harness's current working directory and passes the absolute path to the Worker. The Worker requires a regular readable file, rejects a symlinked source, and copies the file into private Worker-owned staging before acknowledging local registration.
 - The Worker retains the staged copy until the Hub confirms the upload. A Worker restart resumes from the staged copy; it does not depend on the original source path still existing.
 - The Hub stores the upload in a receiving file that is not visible as a completed Artifact. It verifies exact length and SHA-256 before atomically publishing the final file and exposing its metadata.
@@ -138,7 +138,7 @@ Each Link exposes:
 | title | Optional display title |
 | url | Absolute HTTP or HTTPS URL |
 
-Myrlet stores the URL and optional title only. It does not fetch, proxy, mirror, cache, or retain the linked resource. Links are untrusted input and clients must render them as escaped text and safe HTTP(S) links.
+Myrlet stores the URL and optional title only. The URL must be an absolute HTTP(S) URL within the fixed 2048-byte limit; the optional title is limited to 256 characters. It does not fetch, proxy, mirror, cache, or retain the linked resource. Links are untrusted input and clients must render them as escaped text and safe HTTP(S) links.
 
 ## Independent updates
 
