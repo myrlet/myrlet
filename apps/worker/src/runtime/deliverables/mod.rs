@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use base64::Engine;
 use myrlet_protocol::{
-    ArtifactChunkRequest, ArtifactRegistrationRequest, LinkRegistrationRequest, TaskId,
-    MAX_ARTIFACT_CHUNK_BYTES,
+    ArtifactChunkRequest, ArtifactRegistrationRequest, DeliverableOutcome, LinkRegistrationRequest,
+    TaskId, MAX_ARTIFACT_CHUNK_BYTES,
 };
 use myrlet_worker::{LocalTaskRecord, PendingArtifact, PendingLink};
 
@@ -29,8 +29,13 @@ const MAX_ARTIFACT_CHUNKS_PER_SYNC: usize = 16;
 
 /// Whether a failed write should keep the intent for a later poll or discard it.
 enum Flow {
+    /// The Hub acknowledged the requested operation.
+    Confirmed,
+    /// Retryable: the intent stays for a later poll.
     Retry,
+    /// Permanent: the intent and any staged copy were discarded.
     Discard,
+    /// The connection token was superseded; stop this pass and reconnect.
     Stale,
 }
 
@@ -70,7 +75,12 @@ impl RuntimeCore {
             {
                 Ok(()) => {
                     self.drop_artifact(task_id, &artifact.artifact_id).await;
-                    Flow::Retry
+                    Flow::Confirmed
+                }
+                Err(error) if is_not_found(&error) => {
+                    // The Hub holds no such Artifact, so the removal is satisfied.
+                    self.drop_artifact(task_id, &artifact.artifact_id).await;
+                    Flow::Confirmed
                 }
                 Err(error) => {
                     let flow = self.failure_flow(task_id, &error);
@@ -109,13 +119,13 @@ impl RuntimeCore {
         if receipt.confirmed {
             self.confirm_artifact(task_id, &artifact.artifact_id, staged)
                 .await;
-            return Flow::Retry;
+            return Flow::Confirmed;
         }
         if !staged.is_file() {
             // The staged copy is gone, so this intent can never be completed. Drop it unless
             // the Hub already confirmed the bytes (handled above).
             self.drop_artifact(task_id, &artifact.artifact_id).await;
-            return Flow::Retry;
+            return Flow::Discard;
         }
 
         let mut offset = receipt.received_bytes;
@@ -130,11 +140,11 @@ impl RuntimeCore {
                 Ok(chunk) if !chunk.is_empty() => chunk,
                 Ok(_) => {
                     self.drop_artifact(task_id, &artifact.artifact_id).await;
-                    return Flow::Retry;
+                    return Flow::Discard;
                 }
                 Err(_) => {
                     self.drop_artifact(task_id, &artifact.artifact_id).await;
-                    return Flow::Retry;
+                    return Flow::Discard;
                 }
             };
             let request = ArtifactChunkRequest {
@@ -150,7 +160,7 @@ impl RuntimeCore {
                     if next.confirmed {
                         self.confirm_artifact(task_id, &artifact.artifact_id, staged)
                             .await;
-                        return Flow::Retry;
+                        return Flow::Confirmed;
                     }
                     if next.received_bytes <= offset {
                         return Flow::Retry;
@@ -179,7 +189,7 @@ impl RuntimeCore {
             Ok(receipt) if receipt.confirmed => {
                 self.confirm_artifact(task_id, &artifact.artifact_id, staged)
                     .await;
-                Flow::Retry
+                Flow::Confirmed
             }
             Ok(_) => Flow::Retry,
             Err(error) => {
@@ -201,7 +211,12 @@ impl RuntimeCore {
             {
                 Ok(()) => {
                     self.drop_link(task_id, &link.link_id).await;
-                    Flow::Retry
+                    Flow::Confirmed
+                }
+                Err(error) if is_not_found(&error) => {
+                    // The Hub holds no such Link, so the removal is satisfied.
+                    self.drop_link(task_id, &link.link_id).await;
+                    Flow::Confirmed
                 }
                 Err(error) => {
                     let flow = self.failure_flow(task_id, &error);
@@ -236,7 +251,7 @@ impl RuntimeCore {
                     }
                 })
                 .await;
-                Flow::Retry
+                Flow::Confirmed
             }
             Err(error) => {
                 let flow = self.failure_flow(task_id, &error);
@@ -334,19 +349,70 @@ impl RuntimeCore {
         }
     }
 
-    /// Force one reconciliation pass and report whether the Hub now holds the change.
-    async fn sync_deliverables_now(&self, task_id: &TaskId) -> bool {
+    /// Reconcile one Artifact operation and report its exact Hub outcome.
+    ///
+    /// The caller holds the Task's reconciliation lock, so the intent it just persisted
+    /// cannot be processed by the report loop before this operation's outcome is known.
+    pub(super) async fn sync_artifact_locked(
+        &self,
+        task_id: &TaskId,
+        artifact_id: &str,
+    ) -> DeliverableOutcome {
         let Some(connection_id) = self.session.connection_id() else {
-            return false;
+            return DeliverableOutcome::Pending;
         };
-        let entry = self.registry.entry(task_id);
-        let _guard = entry.reconcile.lock().await;
         let Some(record) = self.store.get(task_id) else {
-            return false;
+            return DeliverableOutcome::Pending;
         };
-        self.sync_deliverables(&record, &connection_id).await;
-        true
+        let Some(artifact) = record
+            .deliverable_artifacts
+            .iter()
+            .find(|artifact| artifact.artifact_id == artifact_id)
+            .cloned()
+        else {
+            return DeliverableOutcome::Pending;
+        };
+        sync_result(self.sync_artifact(task_id, &artifact, &connection_id).await)
     }
+
+    /// Reconcile one Link operation and report its exact Hub outcome.
+    ///
+    /// The caller holds the Task's reconciliation lock.
+    pub(super) async fn sync_link_locked(
+        &self,
+        task_id: &TaskId,
+        link_id: &str,
+    ) -> DeliverableOutcome {
+        let Some(connection_id) = self.session.connection_id() else {
+            return DeliverableOutcome::Pending;
+        };
+        let Some(record) = self.store.get(task_id) else {
+            return DeliverableOutcome::Pending;
+        };
+        let Some(link) = record
+            .deliverable_links
+            .iter()
+            .find(|link| link.link_id == link_id)
+            .cloned()
+        else {
+            return DeliverableOutcome::Pending;
+        };
+        sync_result(self.sync_link(task_id, &link, &connection_id).await)
+    }
+}
+
+/// Whether one Flow is a Hub acknowledgement, a retryable wait, or a permanent rejection.
+fn sync_result(flow: Flow) -> DeliverableOutcome {
+    match flow {
+        Flow::Confirmed => DeliverableOutcome::Confirmed,
+        Flow::Retry | Flow::Stale => DeliverableOutcome::Pending,
+        Flow::Discard => DeliverableOutcome::Rejected,
+    }
+}
+
+/// Whether the Hub reported that the target is absent.
+fn is_not_found(error: &ReportError) -> bool {
+    matches!(error, ReportError::Response { status: 404, .. })
 }
 
 /// Read one bounded Artifact chunk on the blocking pool.

@@ -108,6 +108,18 @@ impl LocalCommand {
     }
 }
 
+/// Stable result of one explicitly registered Deliverable operation.
+///
+/// `Pending` is retryable; `Rejected` means the Hub permanently refused the operation and
+/// the Worker discarded the local intent. It is carried only by Deliverable commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliverableOutcome {
+    Confirmed,
+    Pending,
+    Rejected,
+}
+
 /// One local reply. Exit status and `hubConfirmed` are kept separate on purpose so a
 /// Harness can tell "the Worker received this" from "the Hub stored this".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +133,9 @@ pub struct LocalReply {
     pub hub_confirmed: Option<bool>,
     /// Human summary; for `result status` this names the comparison.
     pub outcome: String,
+    /// Precise Deliverable operation outcome; present only for Deliverable commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliverable_outcome: Option<DeliverableOutcome>,
     /// Advisory warnings from `result check`; empty for other operations.
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -152,6 +167,7 @@ impl LocalReply {
             local_receipt: true,
             hub_confirmed: None,
             outcome: outcome.into(),
+            deliverable_outcome: None,
             warnings: Vec::new(),
             hub_sha256: None,
             local_sha256: None,
@@ -177,6 +193,7 @@ impl LocalReply {
             local_receipt: false,
             hub_confirmed: None,
             outcome: outcome.into(),
+            deliverable_outcome: None,
             warnings: Vec::new(),
             hub_sha256: None,
             local_sha256: None,

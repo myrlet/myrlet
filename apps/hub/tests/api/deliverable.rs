@@ -316,3 +316,48 @@ async fn links_register_and_remove_through_the_worker_surface() {
     let (_, task) = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(task["task"]["deliverable"]["links"], serde_json::json!([]));
 }
+
+#[tokio::test]
+async fn zero_byte_artifact_finalizes_and_downloads_empty_bytes() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "empty-artifact")
+        .await;
+
+    let registered = put_artifact(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        "art_empty",
+        &metadata("empty.txt", b""),
+    )
+    .await;
+    assert_eq!(registered.0, 200, "{}", registered.1);
+    assert_eq!(registered.1["receivedBytes"], 0);
+    assert_eq!(registered.1["confirmed"], false);
+
+    // The Worker sends no chunk for an empty file; finalization must still verify it.
+    let confirmed = finalize(&hub, &credential, &connection, &task_id, "art_empty").await;
+    assert_eq!(confirmed.0, 200, "{}", confirmed.1);
+    assert_eq!(confirmed.1["confirmed"], true);
+    assert_eq!(confirmed.1["receivedBytes"], 0);
+
+    let (status, bytes) = download(&hub, &task_id, "art_empty", ADMIN).await;
+    assert_eq!(status, 200);
+    assert!(
+        bytes.is_empty(),
+        "the empty Artifact has no bytes: {bytes:?}"
+    );
+
+    let (_, task) = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    let artifact = &task["task"]["deliverable"]["artifacts"][0];
+    assert_eq!(artifact["name"], "empty.txt");
+    assert_eq!(artifact["sizeBytes"], 0);
+    assert_eq!(
+        artifact["sha256"],
+        myrlet_protocol::sha256_hex(b""),
+        "the empty byte sequence is verified"
+    );
+}
