@@ -332,7 +332,7 @@ mod tests {
         serde_json::json!({
             "slots": 1,
             "capabilities": [],
-            "executorKinds": ["claude"],
+            "executors": [{"kind": "claude", "models": []}],
         })
     }
 
@@ -383,7 +383,7 @@ mod tests {
                     serde_json::json!({
                         "slots": 1,
                         "capabilities": ["not a capability"],
-                        "executorKinds": ["claude"],
+                        "executors": [{"kind": "claude", "models": []}],
                     }),
                 ),
                 "worker.hello inventory is invalid",

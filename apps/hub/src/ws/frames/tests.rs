@@ -50,7 +50,7 @@ async fn hub_with_worker() -> (tempfile::TempDir, HubState, WorkerId) {
             WorkerInventory {
                 slots: 1,
                 capabilities: vec!["shell".to_string()],
-                executor_kinds: vec![ExecutorKind::Claude],
+                executors: vec![ExecutorKind::Claude.into()],
             },
             now_ms(),
         )

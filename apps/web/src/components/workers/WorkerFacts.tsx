@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
 
 import type { WorkerApprovalStatus, WorkerDetail, WorkerRecord } from "../../api/types";
 import { EXECUTOR_KIND_LABELS, formatRelativeTime, formatTimestamp, isUnknownCapability } from "../../format";
-import { workerCapabilities, workerExecutorKinds } from "../../model/workerInventory";
+import { workerCapabilities, workerExecutors } from "../../model/workerInventory";
 import type { WorkerDetailStatus } from "./useWorkerDetail";
 
 const APPROVAL_LABELS: Record<WorkerApprovalStatus, string> = {
@@ -56,7 +56,7 @@ export function WorkerFacts({
   detailError,
   onRetryDetail,
 }: WorkerFactsProps) {
-  const executorKinds = workerExecutorKinds(worker);
+  const executors = workerExecutors(worker);
   const labels = [
     ...new Set([...workerCapabilities(worker), ...worker.unknownCapabilities]),
   ].sort();
@@ -87,20 +87,30 @@ export function WorkerFacts({
       )}
 
       <dl className="worker-runtime-list">
-        <dt>Executor kinds</dt>
+        <dt>Executors</dt>
         <dd>
-          {executorKinds.length === 0 ? (
+          {executors.length === 0 ? (
             <span className="cell-empty">—</span>
           ) : (
             <span className="capability-list">
-              {executorKinds.map((kind, index) => (
+              {executors.map((executor, index) => (
                 <span
                   className="capability-chip"
-                  key={kind}
-                  title={index === 0 ? `${EXECUTOR_KIND_LABELS[kind]} (default)` : EXECUTOR_KIND_LABELS[kind]}
+                  key={executor.kind}
+                  title={
+                    index === 0
+                      ? `${EXECUTOR_KIND_LABELS[executor.kind]} (default)`
+                      : EXECUTOR_KIND_LABELS[executor.kind]
+                  }
                 >
-                  {EXECUTOR_KIND_LABELS[kind]}
+                  {EXECUTOR_KIND_LABELS[executor.kind]}
                   {index === 0 ? <span className="cell-muted"> · default</span> : null}
+                  <span className="cell-muted">
+                    {" · "}
+                    {executor.models.length === 0
+                      ? "Harness default model"
+                      : executor.models.join(", ")}
+                  </span>
                 </span>
               ))}
             </span>

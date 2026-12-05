@@ -1,8 +1,9 @@
 //! Worker-reported scheduling inventory presented in `worker.hello` (`worker-protocol.md`).
 //!
 //! The inventory is flat and latest-only: a Slot count, capability names chosen from the
-//! Hub [capability list](crate::capability), and the Worker's ordered Executor kinds. It
-//! carries no revision, host telemetry, availability state, or advisory capacity.
+//! Hub [capability list](crate::capability), and the Worker's ordered Executors, each
+//! carrying the operator-maintained model strings for that Harness. It carries no
+//! revision, host telemetry, availability state, or advisory capacity.
 
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +49,25 @@ impl ExecutorKind {
     }
 }
 
+/// One reported Executor: its kind and the operator-declared native model strings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExecutorInventory {
+    pub kind: ExecutorKind,
+    /// Advisory model names exactly as configured; empty means "Harness default".
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+
+impl From<ExecutorKind> for ExecutorInventory {
+    fn from(kind: ExecutorKind) -> Self {
+        Self {
+            kind,
+            models: Vec::new(),
+        }
+    }
+}
+
 /// A Worker's reported scheduling inventory: its flat, latest-only scheduling facts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -57,12 +77,12 @@ pub struct WorkerInventory {
     /// Capability names chosen from the Hub list, each `[a-z0-9][a-z0-9-]*` (≤ 32 chars).
     #[serde(default)]
     pub capabilities: Vec<String>,
-    /// Ordered Executor kinds; the first configured kind is the default. Ordered, unique.
-    pub executor_kinds: Vec<ExecutorKind>,
+    /// Ordered Executors; the first configured kind is the default. Ordered, unique kinds.
+    pub executors: Vec<ExecutorInventory>,
 }
 
 impl WorkerInventory {
-    /// Enforce the flat inventory bounds and reject a duplicated kind list.
+    /// Enforce the flat inventory bounds and reject duplicated Executor kinds.
     pub fn validate(&self) -> Result<(), InventoryValidationError> {
         if self.slots > MAX_SLOTS {
             return Err(InventoryValidationError::TooManySlots {
@@ -83,19 +103,62 @@ impl WorkerInventory {
                 invalid.clone(),
             ));
         }
-        if self.executor_kinds.is_empty() && self.slots > 0 {
+        if self.executors.is_empty() && self.slots > 0 {
             return Err(InventoryValidationError::NoExecutorKind);
         }
-        if self.executor_kinds.len() > MAX_EXECUTOR_KINDS {
+        if self.executors.len() > MAX_EXECUTOR_KINDS {
             return Err(InventoryValidationError::TooManyExecutorKinds {
-                reported: self.executor_kinds.len(),
+                reported: self.executors.len(),
             });
         }
-        let mut seen = std::collections::HashSet::with_capacity(self.executor_kinds.len());
-        if self.executor_kinds.iter().any(|kind| !seen.insert(*kind)) {
+        let mut seen = std::collections::HashSet::with_capacity(self.executors.len());
+        if self
+            .executors
+            .iter()
+            .any(|executor| !seen.insert(executor.kind))
+        {
             return Err(InventoryValidationError::DuplicateExecutorKind);
         }
+        for executor in &self.executors {
+            let mut models = std::collections::HashSet::with_capacity(executor.models.len());
+            for model in &executor.models {
+                if model.trim().is_empty() {
+                    return Err(InventoryValidationError::EmptyModelName {
+                        kind: executor.kind.as_str(),
+                    });
+                }
+                if !models.insert(model) {
+                    return Err(InventoryValidationError::DuplicateModelName {
+                        kind: executor.kind.as_str(),
+                        model: model.clone(),
+                    });
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// Ordered Executor kinds; the first is the default.
+    pub fn executor_kinds(&self) -> impl Iterator<Item = ExecutorKind> + '_ {
+        self.executors.iter().map(|executor| executor.kind)
+    }
+
+    /// Whether this inventory configures `kind`.
+    pub fn has_executor(&self, kind: ExecutorKind) -> bool {
+        self.executors.iter().any(|executor| executor.kind == kind)
+    }
+
+    /// The first configured Executor kind, which is the default.
+    pub fn default_executor_kind(&self) -> Option<ExecutorKind> {
+        self.executors.first().map(|executor| executor.kind)
+    }
+
+    /// Operator-declared model strings for `kind`; empty when absent.
+    pub fn models_for(&self, kind: ExecutorKind) -> &[String] {
+        self.executors
+            .iter()
+            .find(|executor| executor.kind == kind)
+            .map_or(&[], |executor| executor.models.as_slice())
     }
 
     /// Parse a reported inventory, applying the 256 KiB byte cap and structural bounds.
@@ -139,6 +202,10 @@ pub enum InventoryValidationError {
     TooManyExecutorKinds { reported: usize },
     #[error("inventory reports a duplicate Executor kind")]
     DuplicateExecutorKind,
+    #[error("inventory Executor {kind:?} declares an empty model name")]
+    EmptyModelName { kind: &'static str },
+    #[error("inventory Executor {kind:?} declares the model {model:?} more than once")]
+    DuplicateModelName { kind: &'static str, model: String },
     #[error("inventory is {reported} bytes, maximum is {MAX_INVENTORY_BYTES}")]
     TooLarge { reported: usize },
     #[error("inventory is not valid JSON")]
@@ -154,7 +221,20 @@ mod tests {
         WorkerInventory {
             slots: 4,
             capabilities: vec!["docker".into(), "homelab-net".into()],
-            executor_kinds: vec![ExecutorKind::Claude, ExecutorKind::Process],
+            executors: vec![
+                ExecutorInventory {
+                    kind: ExecutorKind::Claude,
+                    models: vec!["claude-sonnet-5-5".into(), "claude-opus-5-5".into()],
+                },
+                ExecutorInventory {
+                    kind: ExecutorKind::Codex,
+                    models: Vec::new(),
+                },
+                ExecutorInventory {
+                    kind: ExecutorKind::Process,
+                    models: Vec::new(),
+                },
+            ],
         }
     }
 
@@ -163,8 +243,10 @@ mod tests {
         let value = serde_json::to_value(inventory()).unwrap();
         assert_eq!(value["slots"], 4);
         assert_eq!(value["capabilities"][1], "homelab-net");
-        assert_eq!(value["executorKinds"][0], "claude");
-        assert_eq!(value["executorKinds"][1], "process");
+        assert_eq!(value["executors"][0]["kind"], "claude");
+        assert_eq!(value["executors"][0]["models"][0], "claude-sonnet-5-5");
+        assert_eq!(value["executors"][1]["kind"], "codex");
+        assert_eq!(value["executors"][1]["models"], json!([]));
         assert_eq!(
             serde_json::from_value::<WorkerInventory>(value).unwrap(),
             inventory()
@@ -176,8 +258,34 @@ mod tests {
 
     #[test]
     fn unknown_inventory_fields_are_rejected() {
-        let raw = r#"{"slots":1,"executorKinds":["claude"],"unknownField":true}"#;
+        let raw = r#"{"slots":1,"executors":[{"kind":"claude"}],"unknownField":true}"#;
         assert!(serde_json::from_str::<WorkerInventory>(raw).is_err());
+        let raw = r#"{"slots":1,"executors":[{"kind":"claude","unknownModel":[]}]}"#;
+        assert!(serde_json::from_str::<WorkerInventory>(raw).is_err());
+    }
+
+    #[test]
+    fn executor_helpers_preserve_order_and_association() {
+        let inventory = inventory();
+        assert_eq!(
+            inventory.executor_kinds().collect::<Vec<_>>(),
+            vec![
+                ExecutorKind::Claude,
+                ExecutorKind::Codex,
+                ExecutorKind::Process
+            ]
+        );
+        assert_eq!(
+            inventory.default_executor_kind(),
+            Some(ExecutorKind::Claude)
+        );
+        assert!(inventory.has_executor(ExecutorKind::Codex));
+        assert!(!inventory.has_executor(ExecutorKind::Pi));
+        assert_eq!(
+            inventory.models_for(ExecutorKind::Claude),
+            ["claude-sonnet-5-5", "claude-opus-5-5"]
+        );
+        assert!(inventory.models_for(ExecutorKind::Pi).is_empty());
     }
 
     #[test]
@@ -187,17 +295,41 @@ mod tests {
         too_many.slots = 257;
         assert!(too_many.validate().is_err());
         let mut no_executor = inventory();
-        no_executor.executor_kinds.clear();
+        no_executor.executors.clear();
         assert!(no_executor.validate().is_err());
         let mut duplicate = inventory();
-        duplicate.executor_kinds = vec![ExecutorKind::Pi, ExecutorKind::Pi];
+        duplicate.executors = vec![
+            ExecutorInventory {
+                kind: ExecutorKind::Pi,
+                models: Vec::new(),
+            },
+            ExecutorInventory {
+                kind: ExecutorKind::Pi,
+                models: Vec::new(),
+            },
+        ];
         assert!(duplicate.validate().is_err());
         let empty = WorkerInventory {
             slots: 0,
             capabilities: Vec::new(),
-            executor_kinds: Vec::new(),
+            executors: Vec::new(),
         };
         assert!(empty.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_empty_and_duplicate_model_names() {
+        for bad in ["", "   "] {
+            let mut invalid = inventory();
+            invalid.executors[0].models = vec![bad.into()];
+            assert!(invalid.validate().is_err(), "{bad:?} must be rejected");
+        }
+        let mut duplicate = inventory();
+        duplicate.executors[0].models = vec!["same".into(), "same".into()];
+        assert!(duplicate.validate().is_err());
+        let mut empty_models = inventory();
+        empty_models.executors[0].models.clear();
+        assert!(empty_models.validate().is_ok());
     }
 
     #[test]
@@ -225,7 +357,8 @@ mod tests {
             Err(InventoryValidationError::TooLarge { .. })
         ));
         assert!(
-            WorkerInventory::parse_bounded(br#"{"slots":257,"executorKinds":["pi"]}"#).is_err()
+            WorkerInventory::parse_bounded(br#"{"slots":257,"executors":[{"kind":"pi"}]}"#)
+                .is_err()
         );
     }
 }

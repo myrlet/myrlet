@@ -21,8 +21,10 @@ slots: 4
 capabilities: [docker, homelab-net]
 executors:
   - kind: claude
+    models: [claude-sonnet-5-5, claude-opus-5-5]
   - kind: codex
     path: /usr/local/bin/codex
+    models: [gpt-5-codex]
   - kind: process
     path: /bin/sh
     args: ["-c", "true"]
@@ -49,9 +51,21 @@ fn flat_worker_yaml_derives_slots_and_inventory() {
     let inventory = config.inventory();
     assert_eq!(inventory.slots, 4);
     assert_eq!(inventory.capabilities, ["docker", "homelab-net"]);
-    assert_eq!(inventory.executor_kinds.len(), 3);
-    assert_eq!(inventory.executor_kinds[0].as_str(), "claude");
-    assert_eq!(inventory.executor_kinds[2].as_str(), "process");
+    let kinds: Vec<_> = inventory.executor_kinds().collect();
+    assert_eq!(kinds.len(), 3);
+    assert_eq!(kinds[0].as_str(), "claude");
+    assert_eq!(kinds[2].as_str(), "process");
+    assert_eq!(
+        inventory.models_for(myrlet_protocol::ExecutorKind::Claude),
+        ["claude-sonnet-5-5", "claude-opus-5-5"]
+    );
+    assert_eq!(
+        inventory.models_for(myrlet_protocol::ExecutorKind::Codex),
+        ["gpt-5-codex"]
+    );
+    assert!(inventory
+        .models_for(myrlet_protocol::ExecutorKind::Process)
+        .is_empty());
     assert_eq!(config.build_adapters().len(), 3);
 }
 

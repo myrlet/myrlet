@@ -40,9 +40,9 @@ fn resolve_executor_kind(
             definition
                 .routing
                 .preferred_executor_kind
-                .filter(|kind| inventory.executor_kinds.contains(kind))
+                .filter(|kind| inventory.has_executor(*kind))
         })
-        .or_else(|| inventory.executor_kinds.first().copied())
+        .or_else(|| inventory.default_executor_kind())
 }
 
 /// Whether `slot_id` names one of the Worker's latest reported `slot-1` … `slot-N`.
@@ -98,7 +98,7 @@ pub fn claim_task(
     // eligibility, not malformed input, so the Hub reports `409 InvalidTransition`.
     if !slot_in_range(&request.slot_id, &inventory)
         || !supports(&definition.routing, &inventory)
-        || !inventory.executor_kinds.contains(&executor_kind)
+        || !inventory.has_executor(executor_kind)
     {
         return Err(StoreError::InvalidTransition);
     }

@@ -70,6 +70,43 @@ async fn an_in_flight_claim_survives_a_later_inventory_change() {
 }
 
 #[tokio::test]
+async fn executor_model_lists_round_trip_through_worker_reads() {
+    let store = HubStore::open_in_memory().unwrap();
+    pair(&store).await;
+    let reported: myrlet_protocol::WorkerInventory = serde_json::from_value(serde_json::json!({
+        "slots": 2,
+        "capabilities": [],
+        "executors": [
+            {"kind": "claude", "models": ["claude-sonnet-5-5", "claude-opus-5-5"]},
+            {"kind": "codex", "models": []},
+        ],
+    }))
+    .unwrap();
+    connect(&store, reported).await;
+
+    let snapshot = store.list_workers(HashSet::new()).await.unwrap();
+    let inventory = snapshot[0].inventory.as_ref().unwrap();
+    assert_eq!(inventory.executors[0].kind.as_str(), "claude");
+    assert_eq!(
+        inventory.executors[0].models,
+        ["claude-sonnet-5-5", "claude-opus-5-5"]
+    );
+    assert_eq!(inventory.executors[1].kind.as_str(), "codex");
+    assert!(inventory.executors[1].models.is_empty());
+
+    let detail = store
+        .worker_detail(worker(), HashSet::new(), None, 10)
+        .await
+        .unwrap();
+    let inventory = detail.worker.inventory.as_ref().unwrap();
+    assert_eq!(
+        inventory.executors[0].models,
+        ["claude-sonnet-5-5", "claude-opus-5-5"]
+    );
+    assert_eq!(inventory.executors[1].kind.as_str(), "codex");
+}
+
+#[tokio::test]
 async fn unknown_reported_capabilities_are_derived_and_never_stored() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
@@ -78,7 +115,7 @@ async fn unknown_reported_capabilities_are_derived_and_never_stored() {
     let reported: myrlet_protocol::WorkerInventory = serde_json::from_value(serde_json::json!({
         "slots": 1,
         "capabilities": ["shell", "gone"],
-        "executorKinds": ["claude"],
+        "executors": [{"kind": "claude", "models": []}],
     }))
     .unwrap();
     connect(&store, reported).await;

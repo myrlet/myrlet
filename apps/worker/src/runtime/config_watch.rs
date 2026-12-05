@@ -1,10 +1,11 @@
 //! Live `worker.yaml` watching: validate a replacement before activating it.
 //!
 //! An invalid edit keeps the last valid runtime configuration and logs a local diagnosis.
-//! A **scheduling-relevant** change (Slots, capabilities, Executor kinds) reconnects so the
-//! next `worker.hello` carries the new inventory; there is no separate inventory frame, no
-//! acknowledgement, and no revision. A **local-only** change (`shutdownTimeoutMs`, Executor
-//! `path` / `args`) applies without reconnecting. `hub` and `hubCaFile` take effect only
+//! A **scheduling-relevant** change (Slots, capabilities, Executor kinds, or an
+//! Executor's advisory `models` list) reconnects so the next `worker.hello` carries the
+//! new inventory; there is no separate inventory frame, no acknowledgement, and no
+//! revision. A **local-only** change (`shutdownTimeoutMs`, Executor `path` / `args`)
+//! applies without reconnecting. `hub` and `hubCaFile` take effect only
 //! after a restart, so the live connection target never moves.
 
 use std::path::Path;

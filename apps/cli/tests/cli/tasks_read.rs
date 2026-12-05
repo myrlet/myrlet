@@ -46,9 +46,20 @@ async fn list_import_workers_show_and_events_watch() {
     assert!(detail.contains("Roles: gpu"), "{detail}");
     assert!(detail.contains("UnknownCapabilities: gone"), "{detail}");
     assert!(
-        detail.contains("Inventory: slots=4 capabilities=docker executorKinds=claude"),
+        detail.contains(
+            "Inventory: slots=4 capabilities=docker executors=claude(models: claude-sonnet-5-5); codex(default)"
+        ),
         "{detail}"
     );
+
+    // `--json` exposes the same ordered Executor-to-model association unchanged.
+    let (detail_json, _) = ok(&["--json", "workers", "show", "wkr_000000000000"], &url).await;
+    let detail_json: Value = serde_json::from_str(&detail_json).unwrap();
+    let executors = &detail_json["worker"]["inventory"]["executors"];
+    assert_eq!(executors[0]["kind"], "claude");
+    assert_eq!(executors[0]["models"][0], "claude-sonnet-5-5");
+    assert_eq!(executors[1]["kind"], "codex");
+    assert_eq!(executors[1]["models"], serde_json::json!([]));
 
     let _ = ok(&["workers", "approve", "wkr_000000000000"], &url).await;
     let approve = hub.all().pop().unwrap();

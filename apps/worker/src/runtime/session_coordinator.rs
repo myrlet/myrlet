@@ -297,6 +297,7 @@ mod tests {
                         kind,
                         path: Some("/bin/true".into()),
                         args: None,
+                        models: Vec::new(),
                     })
                     .collect(),
             }

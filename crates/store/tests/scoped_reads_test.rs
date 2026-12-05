@@ -13,7 +13,7 @@ fn inventory() -> WorkerInventory {
     serde_json::from_value(serde_json::json!({
         "slots": 1,
         "capabilities": [],
-        "executorKinds": ["claude"],
+        "executors": [{"kind": "claude", "models": []}],
     }))
     .unwrap()
 }

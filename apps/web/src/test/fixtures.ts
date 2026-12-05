@@ -119,7 +119,7 @@ export function makeWorker(workerId: string, overrides: Partial<WorkerRecord> = 
     activeTasks: 0,
     name: null,
     roles: [],
-    inventory: { slots: 2, capabilities: [], executorKinds: ["claude"] },
+    inventory: { slots: 2, capabilities: [], executors: [{ kind: "claude", models: [] }] },
     unknownCapabilities: [],
     lastSeenAtMs: 1,
     ...overrides,

@@ -49,7 +49,9 @@ export interface TaskRoutingHints {
 
 /**
  * Execution hints (`TaskExecution` on the wire) passed through to the Harness
- * without Hub interpretation. Omitted when the Harness has no native flag.
+ * without Hub interpretation. `preferredModel` is absent for the Harness
+ * default; an explicit value is passed to Claude Code, Codex, or Pi as
+ * `--model`.
  */
 export interface TaskExecutionHints {
   preferredModel?: string | null;
@@ -457,13 +459,22 @@ export type WorkerApprovalStatus = "pending" | "approved" | "revoked";
 export type PermissionTier = "worker" | "owner";
 
 /**
+ * One reported Executor: its kind and the operator-declared native model
+ * strings. An empty `models` list means the Harness default.
+ */
+export interface ExecutorInventory {
+  kind: ExecutorKind;
+  models: string[];
+}
+
+/**
  * The reported scheduling inventory exactly as `worker.hello` reported it:
- * Slot count, capability names, and ordered executor kinds (first is default).
+ * Slot count, capability names, and ordered Executors (first is default).
  */
 export interface WorkerInventory {
   slots: number;
   capabilities: string[];
-  executorKinds: ExecutorKind[];
+  executors: ExecutorInventory[];
 }
 
 /**

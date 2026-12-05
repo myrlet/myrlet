@@ -361,7 +361,7 @@ fn inventory() -> Value {
     json!({
         "slots": 1,
         "capabilities": ["shell"],
-        "executorKinds": ["claude"],
+        "executors": [{"kind": "claude", "models": []}],
     })
 }
 

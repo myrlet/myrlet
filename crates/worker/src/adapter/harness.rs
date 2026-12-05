@@ -68,11 +68,10 @@ impl HarnessKind {
         }
     }
 
-    /// Model-selection flag this CLI documents, if it has one.
+    /// Model-selection flag this CLI documents.
     fn model_flag(self) -> Option<&'static str> {
         match self {
-            Self::Claude | Self::Codex => Some("--model"),
-            Self::Pi => None,
+            Self::Claude | Self::Codex | Self::Pi => Some("--model"),
         }
     }
 
@@ -201,21 +200,26 @@ mod tests {
 
     #[test]
     fn a_model_is_passed_only_through_the_supported_flag_before_the_prompt() {
-        for (kind, expected_model) in [
-            (HarnessKind::Claude, Some("model-x")),
-            (HarnessKind::Codex, Some("model-x")),
-            (HarnessKind::Pi, None),
-        ] {
+        for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
             let mut expected = owned(documented_launch_args(kind));
-            if let Some(model) = expected_model {
-                expected.push("--model".to_owned());
-                expected.push(model.to_owned());
-            }
+            expected.push("--model".to_owned());
+            expected.push("model-x".to_owned());
             expected.push("assembled prompt".to_owned());
             assert_eq!(
                 kind.command_args("assembled prompt", Some("model-x")),
                 expected,
                 "{kind:?} must accept a model only through its documented flag"
+            );
+        }
+    }
+
+    #[test]
+    fn an_absent_model_omits_the_flag_for_every_harness() {
+        for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
+            let args = kind.command_args("assembled prompt", None);
+            assert!(
+                !args.iter().any(|arg| arg == "--model"),
+                "{kind:?} must omit --model when the Task supplies none"
             );
         }
     }

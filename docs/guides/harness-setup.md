@@ -15,6 +15,8 @@ Use this checklist when you want a Harness to be available to a Worker. The adap
 
 Only configure the Harness types you intend to use. A Worker can expose any nonempty subset of the supported Executor kinds. The first configured Executor is the default.
 
+An Executor may also declare `models`: an advisory list of native CLI model strings that Task submitters can choose from. The list is operator-maintained; Myrlet never probes, installs, or verifies it, the Harness default applies when it is absent or empty, and a Task may still request any value. See [`worker.yaml`](../architecture/storage.md#workeryaml).
+
 Example `worker.yaml`:
 
 ```yaml
@@ -23,7 +25,9 @@ slots: 2
 executors:
   - kind: claude
     path: /usr/local/bin/claude
+    models: [claude-sonnet-5-5, claude-opus-5-5]
   - kind: codex
+    models: [gpt-5-codex]
 ```
 
 Replace the placeholder Hub URL with the Worker's real Hub. The example then matches the required `worker.yaml` shape and is ready for `worker check-config` once the named executables exist.
