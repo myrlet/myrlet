@@ -13,11 +13,15 @@ import { useCancelReasons } from "./useCancelReasons";
 
 afterEach(cleanup);
 
-function cancelled(id: string): SnapshotTaskSummary {
+function cancelled(
+  id: string,
+  overrides: Partial<SnapshotTaskSummary> = {},
+): SnapshotTaskSummary {
   return makeSnapshot(id, {
     status: "cancelled",
     title: "Nightly retry",
     sourceTaskId: "origin",
+    ...overrides,
   });
 }
 
@@ -208,5 +212,79 @@ describe("useCancelReasons negative caching", () => {
       useCancelReasons([cancelled("t1")], clientRef, "connected", selected),
     );
     expect(getTask).not.toHaveBeenCalled();
+  });
+});
+
+describe("useCancelReasons cancellation-answer invalidation", () => {
+  it("re-reads a Task whose answer arrives after an empty reason was cached", async () => {
+    const getTask = vi
+      .fn()
+      .mockResolvedValueOnce(readOf(null))
+      .mockResolvedValueOnce(readOf("Harness confirmed the cancellation"));
+    const client = { getTask } as unknown as HubClient;
+    const clientRef = { current: client };
+
+    const { result, rerender } = renderHook(
+      ({ current }: { current: SnapshotTaskSummary[] }) =>
+        useCancelReasons(current, clientRef, "connected"),
+      { initialProps: { current: [cancelled("t1")] } },
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getTask).toHaveBeenCalledTimes(1);
+    expect(result.current.get("t1")).toBeUndefined();
+
+    // `task.cancel_reported` refreshes the Snapshot; the Task's cancellation
+    // answer changes even though its ID and ambiguity do not.
+    rerender({ current: [cancelled("t1", { cancelState: "confirmed" })] });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getTask).toHaveBeenCalledTimes(2);
+    expect(result.current.get("t1")).toBe("Harness confirmed the cancellation");
+  });
+
+  it("invalidates only a negative result whose answer changed", async () => {
+    const getTask = vi.fn((taskId: string) =>
+      Promise.resolve(readOf(taskId === "t1" ? "already known" : null)),
+    );
+    const client = { getTask } as unknown as HubClient;
+    const clientRef = { current: client };
+
+    const { rerender } = renderHook(
+      ({ current }: { current: SnapshotTaskSummary[] }) =>
+        useCancelReasons(current, clientRef, "connected"),
+      {
+        initialProps: {
+          current: [cancelled("t1"), cancelled("t2"), cancelled("t3")],
+        },
+      },
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getTask).toHaveBeenCalledTimes(3);
+    getTask.mockClear();
+
+    rerender({
+      current: [
+        // Positive cache: its answer changed but the reason is already known.
+        cancelled("t1", { cancelState: "confirmed" }),
+        // Negative cache: its answer changed, so it must be read again.
+        cancelled("t2", { cancelState: "confirmed" }),
+        // Unrelated Task: neither its answer nor its cache changed.
+        cancelled("t3"),
+      ],
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(getTask.mock.calls.map(([taskId]) => taskId)).toEqual(["t2"]);
   });
 });

@@ -137,6 +137,12 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
 
         // Root-scoped descendants give the Context Mini-Tree the parent,
         // siblings, the current Task, and its children in one read.
+        //
+        // While this Tree read is in flight the committed marker is cleared: if
+        // the read fails, the previously displayed Tree stays on screen, but the
+        // next detail-only invalidation sees the Tree as missing and escalates to
+        // a full read instead of skipping it forever.
+        treeLoadedForRef.current = null;
         const tree = await client.getTaskTree(
           task.rootTaskId,
           "descendants",

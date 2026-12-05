@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { HubClient } from "../api/client";
-import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
+import type { CancelState, SnapshotTaskSummary, TaskRecord } from "../api/types";
 import type { ConnectionStatus } from "./useHub";
 
 /** Read cap: enough to fill a screen of ambiguous rows without a burst. */
@@ -38,6 +38,10 @@ export function useCancelReasons(
   const activeRef = useRef(0);
   const mountedRef = useRef(true);
   const pumpRef = useRef<() => void>(() => undefined);
+  /** Last cancellation answer the Snapshot reported for each ambiguous Task. */
+  const cancelStatesRef = useRef(new Map<string, CancelState | null>());
+  /** Tasks whose cached reason is non-empty; a positive result is never re-read. */
+  const hasReasonRef = useRef(new Set<string>());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -46,7 +50,7 @@ export function useCancelReasons(
     };
   }, []);
 
-  const ambiguousIds = useMemo(() => {
+  const ambiguousTasks = useMemo(() => {
     const titleCounts = new Map<string, number>();
     for (const task of tasks) {
       titleCounts.set(task.title, (titleCounts.get(task.title) ?? 0) + 1);
@@ -57,7 +61,7 @@ export function useCancelReasons(
           task.status === "cancelled" &&
           ((titleCounts.get(task.title) ?? 0) > 1 || task.sourceTaskId !== null),
       )
-      .map((task) => task.id);
+      .map((task) => ({ id: task.id, cancelState: task.cancelState }));
   }, [tasks]);
 
   /* Start queued reads up to the cap; each completion pumps the next. */
@@ -72,16 +76,28 @@ export function useCancelReasons(
       }
       inFlightRef.current.add(taskId);
       activeRef.current += 1;
+      const cancelStateAtStart = cancelStatesRef.current.get(taskId) ?? null;
       void client
         .getTask(taskId)
         .then((response) => {
           if (!mountedRef.current || clientRef.current !== client) return;
-          // A successful authoritative read is final for this Task, including
-          // "no reason": negative results must not be re-fetched on every
-          // Snapshot update.
-          loadedRef.current.add(taskId);
           const reason = response.task?.cancelReason;
-          if (reason == null || reason === "") return;
+          if (reason == null || reason === "") {
+            // A successful authoritative read is final for this Task, including
+            // "no reason": negative results must not be re-fetched on every
+            // Snapshot update. If the Worker reported a cancellation answer while
+            // the read was in flight, this empty answer is already stale, so the
+            // Task stays unloaded and is read again for the new answer.
+            if (cancelStatesRef.current.get(taskId) === cancelStateAtStart) {
+              loadedRef.current.add(taskId);
+            } else {
+              queueRef.current.push(taskId);
+              queuedRef.current.add(taskId);
+            }
+            return;
+          }
+          loadedRef.current.add(taskId);
+          hasReasonRef.current.add(taskId);
           setReasons((previous) => {
             if (previous.get(taskId) === reason) return previous;
             const next = new Map(previous);
@@ -113,6 +129,7 @@ export function useCancelReasons(
     loadedRef.current.add(selectedTask.id);
     const reason = selectedTask.cancelReason;
     if (reason == null || reason === "") return;
+    hasReasonRef.current.add(selectedTask.id);
     setReasons((previous) => {
       if (previous.get(selectedTask.id) === reason) return previous;
       const next = new Map(previous);
@@ -123,25 +140,34 @@ export function useCancelReasons(
 
   // Retried when the session reconnects (`connection` changes) so a read that
   // failed while the Hub was unreachable is not cached as permanently absent.
+  // A changed cancellation answer invalidates only a negative cache entry: the
+  // Worker's report arrives through the same Snapshot refresh, so the Task is
+  // queued again and the UI receives the new reason.
   useEffect(() => {
     if (clientRef.current === null) return;
     let added = false;
-    for (const taskId of ambiguousIds) {
+    for (const task of ambiguousTasks) {
+      const known = cancelStatesRef.current.has(task.id);
+      const stateChanged = known && cancelStatesRef.current.get(task.id) !== task.cancelState;
+      cancelStatesRef.current.set(task.id, task.cancelState);
+      if (stateChanged && !hasReasonRef.current.has(task.id)) {
+        loadedRef.current.delete(task.id);
+      }
       if (
-        loadedRef.current.has(taskId) ||
-        queuedRef.current.has(taskId) ||
-        inFlightRef.current.has(taskId)
+        loadedRef.current.has(task.id) ||
+        queuedRef.current.has(task.id) ||
+        inFlightRef.current.has(task.id)
       ) {
         continue;
       }
-      queueRef.current.push(taskId);
-      queuedRef.current.add(taskId);
+      queueRef.current.push(task.id);
+      queuedRef.current.add(task.id);
       added = true;
     }
     if (added) {
       pumpRef.current();
     }
-  }, [ambiguousIds, clientRef, connection]);
+  }, [ambiguousTasks, clientRef, connection]);
 
   return reasons;
 }
