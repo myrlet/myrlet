@@ -107,7 +107,7 @@ Each Artifact exposes:
 Rules:
 
 - Registration is explicit. The Worker never scans the workspace, repository, or Task directory for files.
-- The Worker reads the path supplied to the CLI, requires a regular readable file, and rejects a symlinked source. It copies the file into private Worker-owned staging before acknowledging local registration.
+- The CLI resolves the supplied path relative to the Harness's current working directory and passes the absolute path to the Worker. The Worker requires a regular readable file, rejects a symlinked source, and copies the file into private Worker-owned staging before acknowledging local registration.
 - The Worker retains the staged copy until the Hub confirms the upload. A Worker restart resumes from the staged copy; it does not depend on the original source path still existing.
 - The Hub stores the upload in a receiving file that is not visible as a completed Artifact. It verifies exact length and SHA-256 before atomically publishing the final file and exposing its metadata.
 - An Artifact is immutable after confirmation. Replacing a file means removing the old Artifact and registering a new one with a new ID.
@@ -124,7 +124,7 @@ hub/
         └── {artifactId}
 ~~~
 
-The physical filename is the opaque Artifact ID. The original filename exists only as metadata. Receiving bytes use a temporary file in the same Task directory and are atomically renamed to the final Artifact ID only after verification.
+The physical filename is the opaque Artifact ID. The original filename exists only as metadata. Receiving bytes use a temporary file in the same Task directory and are atomically renamed to the final Artifact ID only after verification. Hub Artifact directories are private (0700) and confirmed files are private (0600); Worker staging directories and files use the same private modes.
 
 ### Links
 
@@ -190,7 +190,7 @@ All Worker writes below require the claiming Worker's bearer credential and curr
 | `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/chunks` | Append one bounded byte chunk |
 | `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/finalize` | Verify length and SHA-256 and publish the Artifact |
 | `DELETE /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Remove a pending or confirmed Artifact |
-| `PUT /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` | Add or replace the identified Link metadata |
+| `PUT /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` | Register the identified Link metadata |
 | `DELETE /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` | Remove a Link |
 | `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Download one confirmed Artifact |
 
