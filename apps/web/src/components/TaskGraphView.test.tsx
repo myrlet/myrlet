@@ -7,7 +7,7 @@
 
 import { act, cleanup, render } from "@testing-library/react";
 import type { MutableRefObject } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SnapshotTaskSummary } from "../api/types";
 import { makeSnapshot } from "../test/fixtures";
@@ -51,7 +51,6 @@ function renderGraphElement(
     <TaskGraphView
       tasks={tasks}
       allTasks={tasks}
-      filterMode="dim"
       filterActive={false}
       workers={[]}
       selectedTaskId={selectedTaskId}
@@ -125,7 +124,6 @@ describe("TaskGraphView relation framing", () => {
       <TaskGraphView
         tasks={ended}
         allTasks={ended}
-        filterMode="dim"
         filterActive={false}
         workers={[]}
         selectedTaskId="task-a"
@@ -174,5 +172,124 @@ describe("TaskGraphView relation framing", () => {
     await settle(140);
 
     expect(transformOf(view.container)).toBe(panned);
+  });
+});
+
+function nodeXs(container: HTMLElement): number[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(".atlas-node")).map((node) => {
+    const match = /translate3d\((-?[\d.]+)px/.exec(node.style.transform);
+    return match === null ? Number.NaN : Number(match[1]);
+  });
+}
+
+const PARENT = makeSnapshot("task-root", { title: "Root", status: "dispatched" });
+const CHILD = makeSnapshot("task-child", {
+  title: "Child",
+  status: "queued",
+  parentTaskId: "task-root",
+  rootTaskId: "task-root",
+  depth: 1,
+});
+
+describe("TaskGraphView fly-to", () => {
+  it("expands a collapsed group before centering its child", async () => {
+    const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
+    const view = renderGraph([PARENT, CHILD], controlsRef, {
+      selectedTaskId: null,
+      inspectorOpen: false,
+    });
+    const stage = view.container.querySelector<HTMLElement>(".atlas-stage") as HTMLElement;
+    stageSize(stage);
+    await settle(30);
+
+    act(() => {
+      (view.container.querySelector('button[aria-label^="Collapse"]') as HTMLButtonElement).click();
+    });
+    expect(view.container.querySelector('.atlas-node[data-task-id="task-child"]')).toBeNull();
+
+    const cameraBefore = transformOf(view.container);
+    act(() => controlsRef.current?.flyToTask("task-child"));
+    await settle(60);
+
+    expect(
+      view.container.querySelector('button[aria-label^="Collapse"]'),
+    ).not.toBeNull();
+    expect(view.container.querySelector('.atlas-node[data-task-id="task-child"]')).not.toBeNull();
+    expect(transformOf(view.container)).not.toBe(cameraBefore);
+  });
+
+  it("defers a flight until the canvas has usable dimensions and only then consumes it", async () => {
+    const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
+    const onFlightHandled = vi.fn();
+    const view = render(
+      <TaskGraphView
+        tasks={TASKS}
+        allTasks={TASKS}
+        filterActive={false}
+        workers={[]}
+        selectedTaskId={null}
+        inspectorOpen={false}
+        activeStatusLabel={null}
+        scopeKey="all"
+        flyToTaskId="task-a"
+        onFlightHandled={onFlightHandled}
+        onToggleInspector={NOOP}
+        onClearFilter={NOOP}
+        onFit={NOOP}
+        onArrange={NOOP}
+        onRestore={NOOP}
+        onSelectTask={NOOP}
+        onClearSelection={NOOP}
+        onBoardMetaChange={NOOP}
+        controlsRef={controlsRef}
+        taskContextById={new Map()}
+      />,
+    );
+    await settle(30);
+    // Hidden Board: no geometry, so the one-shot request stays pending.
+    expect(onFlightHandled).not.toHaveBeenCalled();
+
+    const stage = view.container.querySelector<HTMLElement>(".atlas-stage") as HTMLElement;
+    stageSize(stage);
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    await settle(60);
+
+    expect(onFlightHandled).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("TaskGraphView standalone columns", () => {
+  it("recomputes the grid for a changed Task count and keeps it across a resize", async () => {
+    const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
+    const many = TASKS.concat(
+      Array.from({ length: 10 }, (_value, index) =>
+        makeSnapshot(`task-extra-${index}`, { status: "queued", createdAtMs: index + 10 }),
+      ),
+    );
+    const view = renderGraph([TASKS[0]], controlsRef, {
+      selectedTaskId: null,
+      inspectorOpen: false,
+    });
+    const stage = view.container.querySelector<HTMLElement>(".atlas-stage") as HTMLElement;
+    stageSize(stage);
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    await settle(30);
+    expect(new Set(nodeXs(view.container)).size).toBe(1);
+
+    view.rerender(renderGraphElement(many, controlsRef, { selectedTaskId: null, inspectorOpen: false }));
+    await settle(30);
+    expect(new Set(nodeXs(view.container)).size).toBeGreaterThan(1);
+
+    const beforeResize = nodeXs(view.container).join(",");
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    await settle(30);
+    // A pure resize within the same scope must not reshuffle the board.
+    expect(nodeXs(view.container).join(",")).toBe(beforeResize);
   });
 });

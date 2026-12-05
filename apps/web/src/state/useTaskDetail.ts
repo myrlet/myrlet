@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import { HubApiError } from "../api/http";
+import { HubApiError, isAbortError } from "../api/http";
 import type { HubClient } from "../api/client";
 import type { TaskRecord, TaskTreeResponse } from "../api/types";
 
@@ -42,8 +42,12 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
   const readSeqRef = useRef(0);
   /** Highest read start order that has committed; older responses are discarded. */
   const committedSeqRef = useRef(0);
+  /** Aborts the previous detail read when a newer one supersedes it. */
+  const abortRef = useRef<AbortController | null>(null);
 
   const resetDetail = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
     selectedIdRef.current = null;
     selectTokenRef.current += 1;
     setSelectedTaskId(null);
@@ -54,10 +58,16 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
   }, []);
 
   const loadDetail = useCallback(
-    async (mode: "foreground" | "background"): Promise<void> => {
+    async (mode: "foreground" | "background", includeTree = true): Promise<void> => {
       const client = clientRef.current;
       const taskId = selectedIdRef.current;
       if (!client || taskId === null) return;
+
+      // A newer read supersedes the previous one; its network work is aborted
+      // instead of being allowed to finish against stale state.
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
 
       const foreground = mode === "foreground";
       // A background refresh observes the selection. Only an explicit read
@@ -73,7 +83,7 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
         setDetailLoading(true);
       }
       try {
-        const read = await client.getTask(taskId);
+        const read = await client.getTask(taskId, controller.signal);
         if (!canCommit()) {
           return;
         }
@@ -84,10 +94,21 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
         }
         committedSeqRef.current = readSeq;
         setSelectedTask(task);
+        setDetailError(null);
+        // An invalidation that cannot change hierarchy only needs the record.
+        if (!includeTree) {
+          return;
+        }
 
         // Root-scoped descendants give the Context Mini-Tree the parent,
         // siblings, the current Task, and its children in one read.
-        const tree = await client.getTaskTree(task.rootTaskId, "descendants", 5, 200);
+        const tree = await client.getTaskTree(
+          task.rootTaskId,
+          "descendants",
+          5,
+          200,
+          controller.signal,
+        );
         if (!canCommit()) {
           return;
         }
@@ -95,6 +116,10 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
         setSelectedTree(tree);
         setDetailError(null);
       } catch (loadError) {
+        // A superseded read that was aborted must not surface as a failure.
+        if (isAbortError(loadError)) {
+          return;
+        }
         if (!isCurrent()) {
           return;
         }
@@ -151,12 +176,17 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
     setDetailError(null);
     await loadDetail("foreground");
   }, [loadDetail]);
-  const refreshSelected = useCallback(() => loadDetail("background"), [loadDetail]);
+  const refreshSelected = useCallback(
+    (includeTree = true) => loadDetail("background", includeTree),
+    [loadDetail],
+  );
   const clearDetailError = useCallback(() => setDetailError(null), []);
 
   useEffect(
     () => () => {
-      // Fence every in-flight read on unmount.
+      // Fence and abort every in-flight read on unmount.
+      abortRef.current?.abort();
+      abortRef.current = null;
       selectedIdRef.current = null;
       selectTokenRef.current += 1;
     },

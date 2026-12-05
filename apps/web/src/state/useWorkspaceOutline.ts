@@ -63,7 +63,10 @@ export function useWorkspaceOutline(
   }, [parentIds, scopeKey, tasks]);
 
   const filter = useMemo<TaskFilter>(
-    () => (selection === undefined ? {} : { statuses: selection.statuses }),
+    () =>
+      selection === undefined
+        ? {}
+        : { statuses: selection.statuses, perspective: selection.perspective },
     [selection],
   );
 

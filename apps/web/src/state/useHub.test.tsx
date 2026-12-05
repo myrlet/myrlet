@@ -12,15 +12,33 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HubApiError } from "../api/http";
-import type { GlobalSnapshot, SecurityTrustSettings, Workspace } from "../api/types";
+import type {
+  GlobalSnapshot,
+  HubEventEnvelope,
+  SecurityTrustSettings,
+  TaskReadResponse,
+  TaskTreeResponse,
+  Workspace,
+} from "../api/types";
+import { makeTaskRecord } from "../test/fixtures";
 import { useHub } from "./useHub";
 
 const control = vi.hoisted(() => ({
   snapshot: vi.fn(),
   settings: vi.fn(),
   workspaces: vi.fn(),
+  task: vi.fn(),
+  tree: vi.fn(),
   openEvents: vi.fn(),
 }));
+
+interface StreamHandlers {
+  onOpen?: (reconnected?: boolean) => void;
+  onEvent: (event: HubEventEnvelope) => void;
+}
+
+let streamHandlers: StreamHandlers | null = null;
+let resolveOpenOutcome: (outcome: string) => void = () => undefined;
 
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
@@ -36,6 +54,20 @@ vi.mock("../api/client", async (importOriginal) => {
       return control.snapshot(this);
     }
 
+    getTask(taskId: string, signal?: AbortSignal): Promise<TaskReadResponse> {
+      return control.task(this, taskId, signal);
+    }
+
+    getTaskTree(
+      taskId: string,
+      direction: string,
+      maxDepth: number,
+      limit: number,
+      signal?: AbortSignal,
+    ): Promise<TaskTreeResponse> {
+      return control.tree(this, taskId, direction, maxDepth, limit, signal);
+    }
+
     getSecurityTrust(): Promise<SecurityTrustSettings> {
       return control.settings(this);
     }
@@ -47,10 +79,7 @@ vi.mock("../api/client", async (importOriginal) => {
     openEvents(
       cursor: number | null,
       signal: AbortSignal,
-      handlers: {
-        onOpen?: () => void;
-        onEvent: (event: { seq: number }) => void;
-      },
+      handlers: StreamHandlers,
     ): Promise<string> {
       return control.openEvents(this, cursor, signal, handlers);
     }
@@ -89,21 +118,39 @@ beforeEach(() => {
   control.snapshot.mockReset();
   control.settings.mockReset();
   control.workspaces.mockReset();
+  control.task.mockReset();
+  control.tree.mockReset();
   control.openEvents.mockReset();
+  streamHandlers = null;
 
   control.settings.mockResolvedValue({ requireWorkerApproval: false });
   control.workspaces.mockResolvedValue({
     workspaces: [workspace("general", "General")],
   });
+  control.task.mockImplementation(async (_client: unknown, taskId: string) => ({
+    task: makeTaskRecord(taskId),
+    summary: null,
+    related: [],
+    relatedTruncated: false,
+  }));
+  control.tree.mockImplementation(async (_client: unknown, rootTaskId: string) => ({
+    rootTaskId,
+    tasks: [],
+    related: [],
+    relatedTruncated: false,
+    truncated: false,
+  }));
   control.openEvents.mockImplementation(
     (
       _client: unknown,
       _cursor: number | null,
       signal: AbortSignal,
-      handlers: { onOpen?: () => void },
+      handlers: StreamHandlers,
     ) =>
       new Promise<string>((resolve) => {
-        handlers.onOpen?.();
+        streamHandlers = handlers;
+        resolveOpenOutcome = resolve;
+        handlers.onOpen?.(false);
         if (signal.aborted) {
           resolve("aborted");
           return;
@@ -395,5 +442,147 @@ describe("useHub Snapshot refresh recovery", () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
     expect(control.snapshot.mock.calls.length).toBe(reads);
+  });
+});
+
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve: (value: T) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+function envelope(seq: number, kind: HubEventEnvelope["kind"]): HubEventEnvelope {
+  return { seq, kind, createdAtMs: seq, payload: { taskId: "task-1" } };
+}
+
+async function emitEvent(event: HubEventEnvelope): Promise<void> {
+  act(() => {
+    streamHandlers?.onEvent(event);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(150);
+  });
+}
+
+describe("useHub Snapshot freshness", () => {
+  it("does not let a late, older Snapshot overwrite a newer committed one", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+
+    // A manual refresh starts a Snapshot read that will resolve last.
+    const older = deferred<GlobalSnapshot>();
+    control.snapshot.mockImplementationOnce(() => older.promise);
+    control.snapshot.mockResolvedValue(snapshot(9));
+
+    let refreshDone: Promise<void> = Promise.resolve();
+    act(() => {
+      refreshDone = result.current.refresh();
+    });
+    expect(control.snapshot).toHaveBeenCalledTimes(2);
+
+    // The stream reports an expired cursor: that path re-reads the Snapshot
+    // directly, concurrently with the in-flight manual refresh.
+    await act(async () => {
+      resolveOpenOutcome("cursor_expired");
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.snapshot?.eventCursor).toBe(9);
+
+    // The older read resolves last; it describes older content and must lose.
+    await act(async () => {
+      older.resolve(snapshot(2));
+      await refreshDone;
+    });
+    expect(result.current.snapshot?.eventCursor).toBe(9);
+    expect(result.current.connection).toBe("connected");
+  });
+});
+
+describe("useHub SSE invalidation scope", () => {
+  it("reads the selected record but not the tree for an Activity-only hint", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    await act(async () => {
+      await result.current.selectTask("task-1");
+    });
+    control.snapshot.mockResolvedValue(snapshot(10));
+    control.snapshot.mockClear();
+    control.task.mockClear();
+    control.tree.mockClear();
+    control.settings.mockClear();
+
+    await emitEvent(envelope(2, "task.activity"));
+
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.task).toHaveBeenCalledTimes(1);
+    expect(control.tree).not.toHaveBeenCalled();
+    // Settings are not part of every Snapshot refresh.
+    expect(control.settings).not.toHaveBeenCalled();
+  });
+
+  it("does not read the selected Task for a Worker-only invalidation", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    await act(async () => {
+      await result.current.selectTask("task-1");
+    });
+    control.snapshot.mockResolvedValue(snapshot(10));
+    control.snapshot.mockClear();
+    control.task.mockClear();
+    control.tree.mockClear();
+
+    await emitEvent(envelope(3, "worker.updated"));
+
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.task).not.toHaveBeenCalled();
+    expect(control.tree).not.toHaveBeenCalled();
+  });
+
+  it("coalesces a burst of hints into one Snapshot and one selected read", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    await act(async () => {
+      await result.current.selectTask("task-1");
+    });
+    control.snapshot.mockResolvedValue(snapshot(10));
+    control.snapshot.mockClear();
+    control.task.mockClear();
+    control.tree.mockClear();
+
+    act(() => {
+      streamHandlers?.onEvent(envelope(4, "task.activity"));
+      streamHandlers?.onEvent(envelope(5, "task.activity"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.task).toHaveBeenCalledTimes(1);
+    expect(control.tree).not.toHaveBeenCalled();
+  });
+
+  it("asks for the full selected read when a lifecycle hint arrives", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    await act(async () => {
+      await result.current.selectTask("task-1");
+    });
+    control.snapshot.mockResolvedValue(snapshot(10));
+        control.task.mockClear();
+    control.tree.mockClear();
+
+    await emitEvent(envelope(6, "task.created"));
+
+    expect(control.task).toHaveBeenCalledTimes(1);
+    expect(control.tree).toHaveBeenCalledTimes(1);
   });
 });

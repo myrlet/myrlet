@@ -3,12 +3,14 @@ import {afterEach, expect, it, vi} from 'vitest';
 import {makeTaskRecord} from '../../test/fixtures';
 import {PlanSection} from './ExecutionPlan';
 import {TaskDeliverables, TaskRelatedResources} from './TaskDeliverables';
+import {isRelated, taskDeliverables} from '../../model/taskDeliverables';
 import type {ProgressStep} from '../../api/types';
 
 afterEach(cleanup);
 it('attributes a reported status to its resource without applying it to issues or other URLs',()=>{
   const task=makeTaskRecord('artifacts',{resultMarkdown:'| Resource | State |\n|---|---|\n| [Patch](https://github.com/acme/demo/pull/42) | Draft |\n| [Guide](https://example.com/guide.pdf) | Published |',task:{...makeTaskRecord('t').task,externalReferences:['https://github.com/acme/demo/issues/2']}});
-  render(<><TaskDeliverables task={task} onOpenReport={vi.fn()}/><TaskRelatedResources task={task}/></>);
+  const all=taskDeliverables(task);
+  render(<><TaskDeliverables task={task} outputs={all.filter(item=>!isRelated(item))} loaded onOpenReport={vi.fn()}/><TaskRelatedResources related={all.filter(isRelated)}/></>);
   const outputs=screen.getByRole('list',{name:'交付物列表'});
   expect(within(outputs).getByRole('link',{name:/Patch/}).textContent).toContain('Draft');
   expect(within(outputs).getByText('文档 · example.com')).toBeTruthy();

@@ -9,7 +9,7 @@ import { useCallback, useMemo, useState } from "react";
 import type { RefObject } from "react";
 
 import type { HubClient } from "../api/client";
-import type { SnapshotTaskSummary, WorkerRecord, Workspace } from "../api/types";
+import type { SnapshotTaskSummary, TaskRecord, WorkerRecord, Workspace } from "../api/types";
 import { buildTaskContextIndex } from "../model/taskContext";
 import { taskDisplayTitle } from "../model/taskDisplay";
 import { isWorkerOnline } from "../model/workerPresence";
@@ -24,6 +24,7 @@ export function useWorkspaceModel({
   workers,
   catalog,
   selectedTaskId,
+  selectedTask,
   clientRef,
   connection,
 }: {
@@ -31,6 +32,7 @@ export function useWorkspaceModel({
   readonly workers: readonly WorkerRecord[];
   readonly catalog: readonly Workspace[] | null;
   readonly selectedTaskId: string | null;
+  readonly selectedTask?: TaskRecord | null;
   readonly clientRef: RefObject<HubClient | null>;
   readonly connection: ConnectionStatus;
 }) {
@@ -61,6 +63,7 @@ export function useWorkspaceModel({
 
   const filterActive = statuses.size > 0 || perspective === "active";
   const [focusWorkerId, setFocusWorkerId] = useState<string | null>(null);
+  /** Matching Tasks (status narrowed): Board dimming, counts, and selection. */
   const focusFilteredTasks = useMemo(
     () =>
       focusWorkerId === null
@@ -68,8 +71,20 @@ export function useWorkspaceModel({
         : visibleTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
     [focusWorkerId, visibleTasks],
   );
+  /**
+   * The full scoped set (Worker focus applied, no perspective/status pruning).
+   * The List projects this and applies both narrowings itself, so a matching
+   * child keeps its ancestors and tree depth instead of becoming a root.
+   */
+  const focusOutlineTasks = useMemo(
+    () =>
+      focusWorkerId === null
+        ? scopedTasks
+        : scopedTasks.filter((task) => task.claimedWorkerId === focusWorkerId),
+    [focusWorkerId, scopedTasks],
+  );
   const { rows, allExpanded, hasTreeRows, toggleExpand, toggleExpandAll } =
-    useWorkspaceOutline(focusFilteredTasks, currentWorkspace, selection, sort);
+    useWorkspaceOutline(focusOutlineTasks, currentWorkspace, selection, sort);
 
   /* Switching scope clears the status narrowing: the new set is a fresh view,
      not the old workspace's filter applied to unfamiliar Tasks. */
@@ -115,7 +130,7 @@ export function useWorkspaceModel({
     () => new Map(workers.map((worker) => [worker.workerId, isWorkerOnline(worker)] as const)),
     [workers],
   );
-  const cancelReasonById = useCancelReasons(tasks, clientRef, connection);
+  const cancelReasonById = useCancelReasons(tasks, clientRef, connection, selectedTask ?? null);
   const taskContextById = useMemo(
     () => buildTaskContextIndex(tasks, cancelReasonById),
     [cancelReasonById, tasks],

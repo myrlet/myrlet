@@ -278,3 +278,30 @@ describe("OutlineRow active progress", () => {
     expect(progressCell(container).textContent?.trim()).toBe("");
   });
 });
+
+describe("OutlineRow Worker presence", () => {
+  it("states online/offline as text, not only as dot color or tooltip", () => {
+    const claimed = snapshotRow({
+      status: "dispatched",
+      claimedWorkerId: WORKER_ID,
+      slotId: "slot-1",
+    });
+
+    const online = renderRow(
+      claimed,
+      new Map([[WORKER_ID, makeWorker(WORKER_ID, { online: true })]]),
+    );
+    expect(
+      online.container.querySelector(".list-worker-chip .visually-hidden")?.textContent,
+    ).toBe("在线");
+    online.unmount();
+
+    const offline = renderRow(
+      claimed,
+      new Map([[WORKER_ID, makeWorker(WORKER_ID, { online: false })]]),
+    );
+    expect(
+      offline.container.querySelector(".list-worker-chip .visually-hidden")?.textContent,
+    ).toBe("离线");
+  });
+});

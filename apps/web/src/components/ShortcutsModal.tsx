@@ -5,8 +5,11 @@
  * entry points to list because this UI never creates or mutates Tasks.
  */
 
-import { useEffect, useId, useRef } from "react";
+import { useId, useRef } from "react";
 import { X } from "lucide-react";
+
+import { useEscapeLayer } from "../state/useEscapeLayer";
+import { useModalFocus } from "../state/useModalFocus";
 
 const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = [
   { keys: "F", label: "Fit the Board to the current workspace" },
@@ -25,16 +28,13 @@ export interface ShortcutsModalProps {
 export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const frame = window.setTimeout(() => {
-      closeRef.current?.focus();
-    }, 0);
-    return () => window.clearTimeout(frame);
-  }, [open]);
+  /* One shared modal contract: focus enters the sheet, Tab stays inside it,
+     Escape closes only this layer, and focus returns to the opener. */
+  const { panelRef, onKeyDown } = useModalFocus<HTMLDivElement>({
+    open,
+    initialFocusRef: closeRef,
+  });
+  useEscapeLayer(open, onClose);
 
   if (!open) {
     return null;
@@ -49,7 +49,15 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         }
       }}
     >
-      <div className="dialog-panel" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div
+        ref={panelRef}
+        className="dialog-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+      >
         <div className="dialog-header">
           <div className="dialog-heading">
             <h2 className="dialog-title" id={titleId}>

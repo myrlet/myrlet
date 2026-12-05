@@ -116,8 +116,12 @@ export class HubClient {
   }
 
   /** Authoritative Task record, its claim, latest Progress, and run record. */
-  async getTask(taskId: string): Promise<TaskReadResponse> {
-    return this.request<TaskReadResponse>("GET", `/v1/tasks/${encodeURIComponent(taskId)}`);
+  async getTask(taskId: string, signal?: AbortSignal): Promise<TaskReadResponse> {
+    return this.request<TaskReadResponse>(
+      "GET",
+      `/v1/tasks/${encodeURIComponent(taskId)}`,
+      { signal },
+    );
   }
 
   /**
@@ -128,11 +132,12 @@ export class HubClient {
     taskId: string,
     after?: number | null,
     limit = 100,
+    signal?: AbortSignal,
   ): Promise<TaskActivityResponse> {
     return this.request<TaskActivityResponse>(
       "GET",
       `/v1/tasks/${encodeURIComponent(taskId)}/activity`,
-      { query: { after, limit } },
+      { query: { after, limit }, signal },
     );
   }
 
@@ -180,11 +185,12 @@ export class HubClient {
     direction: TaskTreeDirection = "descendants",
     maxDepth = 5,
     limit = 200,
+    signal?: AbortSignal,
   ): Promise<TaskTreeResponse> {
     return this.request<TaskTreeResponse>(
       "GET",
       `/v1/tasks/${encodeURIComponent(taskId)}/tree`,
-      { query: { direction, maxDepth, limit } },
+      { query: { direction, maxDepth, limit }, signal },
     );
   }
 

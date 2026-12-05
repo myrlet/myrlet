@@ -79,7 +79,7 @@ export function useAtlasPointer({
     const target = event.target as HTMLElement;
     if (
       target.closest(
-        "button, .atlas-cluster, .atlas-group-head, .completed-dock, .status-pill-layer, .atlas-minimap, .atlas-zoom",
+        "button, .atlas-cluster, .atlas-group-head, .status-pill-layer, .atlas-minimap, .atlas-zoom",
       )
     ) {
       return;

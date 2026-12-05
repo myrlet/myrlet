@@ -3,26 +3,48 @@
  * otherwise ambiguous.
  *
  * The Snapshot carries `cancelState` but not the free-text reason, so the List
- * and Canvas ask for it lazily, once per Task, and only when a repeated title or
- * a retry source makes the reason part of disambiguating the row. A Session
- * change starts with an empty map; a transient read failure is retried on the
- * next invalidation rather than shown as missing.
+ * and Canvas ask for it lazily, only when a repeated title or a retry source
+ * makes the reason part of disambiguating the row. The reader is deliberately
+ * bounded and idempotent:
+ *
+ * - A Task is requested once; a concurrent read for the same Task is reused.
+ * - At most `MAX_CONCURRENT` reads run at a time, with the rest queued.
+ * - A selected Task's already-read detail supplies its reason without a read.
+ * - A response for a replaced session (or after unmount) is discarded.
+ * - A failed read stays unloaded, so the next invalidation retries it.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { HubClient } from "../api/client";
-import type { SnapshotTaskSummary } from "../api/types";
+import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
 import type { ConnectionStatus } from "./useHub";
+
+/** Read cap: enough to fill a screen of ambiguous rows without a burst. */
+const MAX_CONCURRENT = 6;
 
 export function useCancelReasons(
   tasks: readonly SnapshotTaskSummary[],
   clientRef: RefObject<HubClient | null>,
   connection: ConnectionStatus,
+  selectedTask: TaskRecord | null = null,
 ): ReadonlyMap<string, string> {
   const [reasons, setReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
   const loadedRef = useRef(new Set<string>());
+  const queuedRef = useRef(new Set<string>());
+  const inFlightRef = useRef(new Set<string>());
+  const queueRef = useRef<string[]>([]);
+  const activeRef = useRef(0);
+  const mountedRef = useRef(true);
+  const pumpRef = useRef<() => void>(() => undefined);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const ambiguousIds = useMemo(() => {
     const titleCounts = new Map<string, number>();
@@ -38,32 +60,83 @@ export function useCancelReasons(
       .map((task) => task.id);
   }, [tasks]);
 
-  // Retried when the session reconnects (`connection` changes) so a read that
-  // failed while the Hub was unreachable is not cached as permanently absent.
-  useEffect(() => {
+  /* Start queued reads up to the cap; each completion pumps the next. */
+  const pump = useCallback(() => {
     const client = clientRef.current;
-    if (client === null) return;
-    const ids = ambiguousIds.filter((taskId) => !loadedRef.current.has(taskId));
-    if (ids.length === 0) return;
-    let current = true;
-    for (const taskId of ids) {
+    if (!client) return;
+    while (activeRef.current < MAX_CONCURRENT && queueRef.current.length > 0) {
+      const taskId = queueRef.current.shift()!;
+      queuedRef.current.delete(taskId);
+      if (loadedRef.current.has(taskId) || inFlightRef.current.has(taskId)) {
+        continue;
+      }
+      inFlightRef.current.add(taskId);
+      activeRef.current += 1;
       void client
         .getTask(taskId)
         .then((response) => {
-          loadedRef.current.add(taskId);
+          if (!mountedRef.current || clientRef.current !== client) return;
           const reason = response.task?.cancelReason;
-          if (!current || reason == null || reason === "") return;
+          if (reason == null || reason === "") return;
+          loadedRef.current.add(taskId);
           setReasons((previous) => {
+            if (previous.get(taskId) === reason) return previous;
             const next = new Map(previous);
             next.set(taskId, reason);
             return next;
           });
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // Left unloaded: the next Snapshot invalidation retries it.
+        })
+        .finally(() => {
+          inFlightRef.current.delete(taskId);
+          activeRef.current -= 1;
+          if (mountedRef.current && clientRef.current === client) {
+            pumpRef.current();
+          }
+        });
     }
-    return () => {
-      current = false;
-    };
+  }, [clientRef]);
+
+  useEffect(() => {
+    pumpRef.current = pump;
+  }, [pump]);
+
+  /* Reuse the selected Task's authoritative detail when it already arrived. */
+  useEffect(() => {
+    if (selectedTask === null) return;
+    const reason = selectedTask.cancelReason;
+    if (reason == null || reason === "") return;
+    loadedRef.current.add(selectedTask.id);
+    setReasons((previous) => {
+      if (previous.get(selectedTask.id) === reason) return previous;
+      const next = new Map(previous);
+      next.set(selectedTask.id, reason);
+      return next;
+    });
+  }, [selectedTask]);
+
+  // Retried when the session reconnects (`connection` changes) so a read that
+  // failed while the Hub was unreachable is not cached as permanently absent.
+  useEffect(() => {
+    if (clientRef.current === null) return;
+    let added = false;
+    for (const taskId of ambiguousIds) {
+      if (
+        loadedRef.current.has(taskId) ||
+        queuedRef.current.has(taskId) ||
+        inFlightRef.current.has(taskId)
+      ) {
+        continue;
+      }
+      queueRef.current.push(taskId);
+      queuedRef.current.add(taskId);
+      added = true;
+    }
+    if (added) {
+      pumpRef.current();
+    }
   }, [ambiguousIds, clientRef, connection]);
 
   return reasons;

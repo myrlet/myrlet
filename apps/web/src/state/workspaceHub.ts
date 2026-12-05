@@ -5,6 +5,7 @@ import type { useHub } from "./useHub";
 export type WorkspaceHub = Pick<
   ReturnType<typeof useHub>,
   | "connection"
+  | "session"
   | "eventCursor"
   | "snapshot"
   | "tasks"

@@ -68,7 +68,7 @@ export function TaskReportPane({
             <h2 title={title}>{title}</h2>
             {recordedAtMs === null ? null : (
               <span className="task-report-recorded">
-                最后同步 {formatRelativeTime(recordedAtMs)}
+                结果记录于 {formatRelativeTime(recordedAtMs)}
               </span>
             )}
           </div>
@@ -76,10 +76,10 @@ export function TaskReportPane({
           <button
             type="button"
             className="button button-sm button-ghost"
-            onClick={() => onCopyText("报告全文", markdown)}
+            onClick={() => onCopyText("结果全文", markdown)}
           >
             <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>复制全文</span>
+            <span>复制结果</span>
           </button>
           <button
             ref={closeRef}

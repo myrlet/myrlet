@@ -13,6 +13,7 @@ import { CenterIsland, LeftIsland, RightIsland } from "../CanvasIslands";
 import { WorkspacePicker } from "../WorkspacePicker";
 
 export interface WorkspaceChromeProps {
+  readonly elementRef?: RefObject<HTMLElement | null>;
   readonly baseUrl: string;
   readonly connection: ConnectionStatus;
   readonly eventCursor: number;
@@ -50,6 +51,7 @@ export interface WorkspaceChromeProps {
 }
 
 export function WorkspaceChrome({
+  elementRef,
   baseUrl,
   connection,
   eventCursor,
@@ -86,7 +88,7 @@ export function WorkspaceChrome({
   onSelectMode,
 }: WorkspaceChromeProps) {
   return (
-    <header className="workspace-chrome" aria-label="Workspace navigation">
+    <header ref={elementRef} className="workspace-chrome" aria-label="Workspace navigation">
       <div className="workspace-nav workspace-nav-primary">
         <LeftIsland
           baseUrl={baseUrl}
