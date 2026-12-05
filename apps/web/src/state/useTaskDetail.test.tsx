@@ -348,3 +348,179 @@ describe("useTaskDetail read path", () => {
     expect(result.current.selectedTask?.id).toBe("t1");
   });
 });
+
+describe("useTaskDetail full read and detail-only invalidation", () => {
+  it("keeps loading until the delayed Tree arrives on the initial full read", async () => {
+    const task = makeTask("child", "child");
+    Object.assign(task, { rootTaskId: "root" });
+    const getTask = vi.fn(async () => readOf(task));
+    const tree = deferred<TaskTreeResponse>();
+    const getTree = vi.fn(() => tree.promise);
+    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const clientRef = { current: client };
+
+    const { result } = renderHook(() =>
+      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
+    );
+
+    let select!: Promise<void>;
+    act(() => { select = result.current.selectTask("child"); });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(result.current.selectedTask?.id).toBe("child");
+    expect(result.current.selectedTree).toBeNull();
+    expect(result.current.detailLoading).toBe(true);
+
+    await act(async () => {
+      tree.resolve(treeOf(task));
+      await select;
+    });
+    expect(result.current.selectedTree).not.toBeNull();
+    expect(result.current.detailLoading).toBe(false);
+  });
+
+  it("does not let a detail-only invalidation cancel a pending Tree read", async () => {
+    const task = makeTask("child", "child");
+    Object.assign(task, { rootTaskId: "root" });
+    const getTask = vi.fn(async () => readOf(task));
+    const tree = deferred<TaskTreeResponse>();
+    const signals: (AbortSignal | undefined)[] = [];
+    const getTree = vi.fn(
+      (
+        _root: string,
+        _direction: string,
+        _depth: number,
+        _limit: number,
+        signal?: AbortSignal,
+      ) => {
+        signals.push(signal);
+        return tree.promise;
+      },
+    );
+    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const clientRef = { current: client };
+
+    const { result } = renderHook(() =>
+      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
+    );
+
+    let select!: Promise<void>;
+    act(() => { select = result.current.selectTask("child"); });
+    await act(async () => { await Promise.resolve(); });
+    expect(signals).toHaveLength(1);
+
+    // An Activity-only invalidation asks for the record only while the full
+    // read is still fetching the Tree. It must not abort that Tree request.
+    await act(async () => {
+      await result.current.refreshSelected(false);
+    });
+    expect(signals[0]?.aborted).toBe(false);
+    expect(getTask).toHaveBeenCalledTimes(1);
+    expect(result.current.selectedTree).toBeNull();
+
+    await act(async () => {
+      tree.resolve(treeOf(task));
+      await select;
+    });
+    await vi.waitFor(() => expect(getTask).toHaveBeenCalledTimes(2));
+
+    // The Tree commits, and the deferred detail-only refresh runs afterwards.
+    expect(result.current.selectedTree).not.toBeNull();
+    expect(getTree).toHaveBeenCalledTimes(1);
+    expect(result.current.selectedTask?.id).toBe("child");
+  });
+
+  it("defers a detail-only invalidation during a background full read too", async () => {
+    const task = makeTask("task-1");
+    const getTask = vi.fn(async () => readOf(task));
+    const getTree = vi.fn(
+      (
+        _root: string,
+        _direction: string,
+        _depth: number,
+        _limit: number,
+        _signal?: AbortSignal,
+      ): Promise<TaskTreeResponse> => Promise.resolve(treeOf(task)),
+    );
+    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const clientRef = { current: client };
+
+    const { result } = renderHook(() =>
+      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
+    );
+    await act(async () => {
+      await result.current.selectTask("task-1");
+    });
+
+    // The background full read now delays its Tree; a detail-only event follows.
+    const tree = deferred<TaskTreeResponse>();
+    const signals: (AbortSignal | undefined)[] = [];
+    getTree.mockImplementation(
+      (
+        _root: string,
+        _direction: string,
+        _depth: number,
+        _limit: number,
+        signal?: AbortSignal,
+      ) => {
+        signals.push(signal);
+        return tree.promise;
+      },
+    );
+    const getTreeCalls = getTree.mock.calls.length;
+    const full = result.current.refreshSelected(true);
+    await act(async () => { await Promise.resolve(); });
+    expect(signals).toHaveLength(1);
+
+    await act(async () => {
+      await result.current.refreshSelected(false);
+    });
+    expect(signals[0]?.aborted).toBe(false);
+
+    await act(async () => {
+      tree.resolve(treeOf(task));
+      await full;
+    });
+    await vi.waitFor(() => expect(getTask).toHaveBeenCalledTimes(3));
+    expect(getTree).toHaveBeenCalledTimes(getTreeCalls + 1);
+    expect(result.current.selectedTree).not.toBeNull();
+  });
+
+  it("keeps the newest full read when two resolve out of order", async () => {
+    const task = makeTask("task-1");
+    const initialTree = treeOf(task);
+    const getTask = vi.fn(async () => readOf(task));
+    const getTree = vi.fn(async () => initialTree);
+    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const clientRef = { current: client };
+
+    const { result } = renderHook(() =>
+      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
+    );
+    await act(async () => {
+      await result.current.selectTask("task-1");
+    });
+
+    const older = deferred<TaskReadResponse>();
+    const newer = deferred<TaskReadResponse>();
+    getTask
+      .mockImplementationOnce(() => older.promise)
+      .mockImplementationOnce(() => newer.promise);
+
+    let olderDone!: Promise<void>;
+    let newerDone!: Promise<void>;
+    act(() => { olderDone = result.current.refreshSelected(true); });
+    act(() => { newerDone = result.current.refreshSelected(true); });
+
+    await act(async () => {
+      newer.resolve(readOf(makeTask("newer", "task-1")));
+      await newerDone;
+    });
+    await act(async () => {
+      older.resolve(readOf(makeTask("older", "task-1")));
+      await olderDone;
+    });
+
+    expect(result.current.selectedTask?.task.title).toBe("newer");
+  });
+});

@@ -76,9 +76,12 @@ export function useCancelReasons(
         .getTask(taskId)
         .then((response) => {
           if (!mountedRef.current || clientRef.current !== client) return;
+          // A successful authoritative read is final for this Task, including
+          // "no reason": negative results must not be re-fetched on every
+          // Snapshot update.
+          loadedRef.current.add(taskId);
           const reason = response.task?.cancelReason;
           if (reason == null || reason === "") return;
-          loadedRef.current.add(taskId);
           setReasons((previous) => {
             if (previous.get(taskId) === reason) return previous;
             const next = new Map(previous);
@@ -103,12 +106,13 @@ export function useCancelReasons(
     pumpRef.current = pump;
   }, [pump]);
 
-  /* Reuse the selected Task's authoritative detail when it already arrived. */
+  /* Reuse the selected Task's authoritative detail when it already arrived.
+     The read is final whether or not it carries a reason. */
   useEffect(() => {
     if (selectedTask === null) return;
+    loadedRef.current.add(selectedTask.id);
     const reason = selectedTask.cancelReason;
     if (reason == null || reason === "") return;
-    loadedRef.current.add(selectedTask.id);
     setReasons((previous) => {
       if (previous.get(selectedTask.id) === reason) return previous;
       const next = new Map(previous);
