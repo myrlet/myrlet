@@ -74,7 +74,15 @@ export function parseJson(text: string): unknown {
   }
 }
 
-export function readErrorFields(value: unknown): { code?: string; message?: string } {
+export interface ErrorFields {
+  code?: string;
+  message?: string;
+  hint?: string;
+  field?: string;
+  param?: string;
+}
+
+export function readErrorFields(value: unknown): ErrorFields {
   if (typeof value !== "object" || value === null) {
     return {};
   }
@@ -82,6 +90,9 @@ export function readErrorFields(value: unknown): { code?: string; message?: stri
   return {
     code: typeof record.error === "string" ? record.error : undefined,
     message: typeof record.message === "string" ? record.message : undefined,
+    hint: typeof record.hint === "string" ? record.hint : undefined,
+    field: typeof record.field === "string" ? record.field : undefined,
+    param: typeof record.param === "string" ? record.param : undefined,
   };
 }
 

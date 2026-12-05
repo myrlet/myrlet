@@ -48,6 +48,8 @@ pub(crate) enum CancelReply {
     Ok,
     /// A permission-tier denial.
     Forbidden,
+    /// A validation failure carrying structured error details.
+    InvalidInput,
 }
 
 #[derive(Clone, Default)]
@@ -338,6 +340,17 @@ pub(crate) fn router(hub: Hub) -> Router {
                                 "message": "the owner or admin tier is required for coordination",
                                 "requiredTier": "owner",
                                 "currentTier": "worker",
+                            })),
+                        )
+                            .into_response(),
+                        CancelReply::InvalidInput => (
+                            StatusCode::BAD_REQUEST,
+                            Json(json!({
+                                "error": "InvalidInput",
+                                "message": "the reason is too long",
+                                "hint": "keep it under 2000 characters",
+                                "field": "reason",
+                                "param": "reason",
                             })),
                         )
                             .into_response(),

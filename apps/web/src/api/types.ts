@@ -667,6 +667,14 @@ export interface RotateWorkerResponse {
 export interface ErrorResponse {
   error: string;
   message: string;
+  /** Suggested remediation, when the Hub can name one. */
+  hint?: string;
+  /** The request field the Hub rejected, when it names one. */
+  field?: string;
+  /** The query or path parameter the Hub rejected, when it names one. */
+  param?: string;
+  /** Correlation id, present only on Hub 5xx responses. */
+  requestId?: string;
   /** Present only on a permission-tier denial. */
   requiredTier?: PermissionTier | "admin";
   currentTier?: PermissionTier | "admin";

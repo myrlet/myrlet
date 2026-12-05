@@ -88,14 +88,83 @@ async fn global_flags_parse_only_in_flag_position() {
     }
     assert_eq!(hub.all().len(), 4, "help never reaches the Hub");
 
-    // An unknown flag name is still a usage error, never a value.
+    // An unknown flag name is a usage error in flag position, and it never consumes the
+    // token that follows it.
     let (code, _, err) = ok_err(&["tasks", "list", "--nope"], &url).await;
     assert_eq!(code, ExitCode::from(2u8));
-    assert!(err.contains("--nope requires a value"), "{err}");
+    assert!(
+        err.contains("unknown flag \"--nope\" for tasks list"),
+        "{err}"
+    );
     let (code, _, err) = ok_err(&["tasks", "list", "--nope", "value"], &url).await;
     assert_eq!(code, ExitCode::from(2u8));
-    assert!(err.contains("unexpected argument \"--nope\""), "{err}");
+    assert!(
+        err.contains("unknown flag \"--nope\" for tasks list"),
+        "{err}"
+    );
     assert_eq!(hub.all().len(), 4, "unknown flags never reach the Hub");
+}
+
+#[tokio::test]
+async fn unknown_flags_and_commands_suggest_the_closest_name() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    let (code, _, err) = ok_err(&["tasks", "list", "--stat", "queued"], &url).await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(
+        err.contains("unknown flag \"--stat\" for tasks list"),
+        "{err}"
+    );
+    assert!(err.contains("hint: did you mean \"--status\"?"), "{err}");
+    assert!(
+        err.contains("run `myrlet tasks list --help` for the accepted flags"),
+        "{err}"
+    );
+
+    let (code, _, err) = ok_err(&["task", "list"], &url).await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("unknown command \"task\""), "{err}");
+    assert!(err.contains("hint: did you mean \"tasks\"?"), "{err}");
+
+    assert!(hub.all().is_empty(), "usage errors never reach the Hub");
+}
+
+#[tokio::test]
+async fn json_usage_errors_are_single_json_objects() {
+    let (code, _, err) = run(&["--json", "bogus"], None, None).await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    let error: Value = serde_json::from_str(err.trim()).expect("stderr is valid JSON");
+    assert_eq!(error["error"]["code"], "UsageError");
+    assert_eq!(error["error"]["exitCode"], 2);
+    let message = error["error"]["message"].as_str().unwrap();
+    assert!(message.contains("unknown command"), "{message}");
+
+    // A parse failure that never reached the flag still honours it when present.
+    let (code, _, err) = run(&["bogus", "--json"], None, None).await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    let error: Value = serde_json::from_str(err.trim()).expect("stderr is valid JSON");
+    assert_eq!(error["error"]["code"], "UsageError");
+}
+
+#[tokio::test]
+async fn route_identifiers_are_validated_with_the_right_kind_of_error() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    // A Task ID that is not one path segment is a runtime argument error, not a bad URL.
+    let (code, _, err) = ok_err(&["tasks", "show", "a/b"], &url).await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("invalid argument"), "{err}");
+    assert!(!err.contains("Hub URL"), "{err}");
+
+    // Non-canonical Worker IDs fail as a usage error before any network call.
+    let (code, _, err) = ok_err(&["workers", "show", "foo"], &url).await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(err.contains("wkr_"), "{err}");
+    assert!(err.contains("Crockford Base32"), "{err}");
+
+    assert!(hub.all().is_empty(), "validation never reaches the Hub");
 }
 
 #[tokio::test]

@@ -165,6 +165,43 @@ async fn hub_errors_map_to_typed_client_errors() {
     assert_eq!(error, ClientError::CursorExpired);
 }
 
+#[tokio::test]
+async fn http_error_details_are_parsed() {
+    let app = Router::new().route(
+        "/v1/stats",
+        get(|| async {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": "InvalidInput",
+                    "message": "limit must be between 1 and 2000, got 0",
+                    "hint": "use 1..=2000",
+                    "field": "limit",
+                    "param": "limit",
+                })),
+            )
+        }),
+    );
+    let client = Client::new(spawn(app).await, "admin-token").unwrap();
+
+    let error = client.stats().await.unwrap_err();
+    let ClientError::Http {
+        hint, field, param, ..
+    } = &error
+    else {
+        panic!("expected an HTTP error");
+    };
+    assert_eq!(hint.as_deref(), Some("use 1..=2000"));
+    assert_eq!(field.as_deref(), Some("limit"));
+    assert_eq!(param.as_deref(), Some("limit"));
+    assert!(
+        error
+            .to_string()
+            .contains("limit must be between 1 and 2000"),
+        "{error}"
+    );
+}
+
 #[test]
 fn debug_output_redacts_the_bearer() {
     let client = Client::new("http://127.0.0.1:1", "super-secret-token").unwrap();
@@ -298,7 +335,12 @@ async fn path_segments_that_could_escape_the_route_are_rejected_client_side() {
     bad.push("a".repeat(129));
 
     for raw in bad {
-        let rejected = || Err(ClientError::InvalidUrl("invalid path segment".to_string()));
+        let rejected = || {
+            Err(ClientError::InvalidArgument(
+                "the value must be a single identifier with no '/', '?', '#', whitespace, or dot segments"
+                    .to_string(),
+            ))
+        };
         assert_eq!(
             client
                 .get_task(&TaskId::new(raw.as_str()))
@@ -354,7 +396,12 @@ async fn context_names_and_binding_scopes_are_validated_before_any_request() {
         .route("/v1/bindings/:scope", any(record_context_request))
         .with_state(seen.clone());
     let client = Client::new(spawn(app).await, "admin-token").unwrap();
-    let invalid = || Err(ClientError::InvalidUrl("invalid path segment".to_string()));
+    let invalid = || {
+        Err(ClientError::InvalidArgument(
+            "the value must be a single identifier with no '/', '?', '#', whitespace, or dot segments"
+                .to_string(),
+        ))
+    };
 
     for name in ["review?x", "review#fragment", "a/b", "..", "%2e%2e"] {
         assert_eq!(

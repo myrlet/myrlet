@@ -328,9 +328,12 @@ pub fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, ClientError>
 /// Every ID and capability route interpolates its argument into the URL path, so each
 /// value is checked against the protocol rule for its kind before that happens.
 /// Percent-encoded dot segments (`%2e`, `%2e%2e`) fail every rule because `%` is never a
-/// legal ID or capability character. The message never echoes the rejected value.
+/// legal ID or capability character. The rejected value itself is never echoed.
 pub(crate) fn invalid_segment() -> ClientError {
-    ClientError::InvalidUrl("invalid path segment".to_string())
+    ClientError::InvalidArgument(
+        "the value must be a single identifier with no '/', '?', '#', whitespace, or dot segments"
+            .to_string(),
+    )
 }
 
 /// Require an absolute `http(s)` Hub URL with no query or fragment; trailing `/` is trimmed.

@@ -106,7 +106,26 @@ pub(super) fn new_key() -> String {
 }
 
 pub(super) fn runtime(error: ClientError) -> CliError {
-    CliError::Runtime(error.to_string())
+    CliError::Runtime(client_error_message(&error))
+}
+
+/// Render one client failure, appending the Hub's structured remediation fields.
+fn client_error_message(error: &ClientError) -> String {
+    let mut message = error.to_string();
+    if let ClientError::Http {
+        hint, field, param, ..
+    } = error
+    {
+        for (label, value) in [("hint", hint), ("field", field), ("param", param)] {
+            if let Some(value) = value {
+                message.push_str(&format!(
+                    "\n{label}: {}",
+                    crate::output::sanitize_terminal(value)
+                ));
+            }
+        }
+    }
+    message
 }
 
 /// Map a submit/retry/import failure whose outcome may be unknown.
@@ -119,10 +138,11 @@ pub(super) fn runtime(error: ClientError) -> CliError {
 pub(super) fn runtime_idempotent(error: ClientError, key: &str) -> CliError {
     if error_may_have_committed(&error) {
         CliError::Runtime(format!(
-            "{error}\nthe outcome is uncertain; retry with --idempotency-key {key}"
+            "{}\nthe outcome is uncertain; retry with --idempotency-key {key}",
+            client_error_message(&error)
         ))
     } else {
-        CliError::Runtime(error.to_string())
+        CliError::Runtime(client_error_message(&error))
     }
 }
 
@@ -131,6 +151,7 @@ fn error_may_have_committed(error: &ClientError) -> bool {
         ClientError::Transport(_) | ClientError::Decode(_) => true,
         ClientError::Http { status, .. } => matches!(*status, 408 | 429) || *status >= 500,
         ClientError::InvalidUrl(_)
+        | ClientError::InvalidArgument(_)
         | ClientError::CursorExpired
         | ClientError::Unauthorized
         | ClientError::StreamOverflow => false,
@@ -183,18 +204,27 @@ mod tests {
                 status: 408,
                 code: "RequestTimeout".to_string(),
                 message: "timed out".to_string(),
+                hint: None,
+                field: None,
+                param: None,
                 current_tier: None,
             },
             ClientError::Http {
                 status: 429,
                 code: "TooManyRequests".to_string(),
                 message: "slow down".to_string(),
+                hint: None,
+                field: None,
+                param: None,
                 current_tier: None,
             },
             ClientError::Http {
                 status: 503,
                 code: "Unavailable".to_string(),
                 message: "draining".to_string(),
+                hint: None,
+                field: None,
+                param: None,
                 current_tier: None,
             },
         ];
@@ -211,6 +241,9 @@ mod tests {
                 status,
                 code: "Rejected".to_string(),
                 message: "rejected".to_string(),
+                hint: None,
+                field: None,
+                param: None,
                 current_tier: None,
             });
             assert!(!message.contains("--idempotency-key"), "{message}");

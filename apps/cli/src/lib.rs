@@ -133,24 +133,50 @@ pub async fn run_with_io<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> ExitCode {
-    match dispatch(args, &env, stdout).await {
+    let parsed = match args::parse_args(args) {
+        Ok(parsed) => parsed,
+        Err(failure) => return report(failure.error, failure.json, stderr),
+    };
+    let json = parsed.json;
+    match dispatch(parsed, &env, stdout).await {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            let message = match &error {
-                CliError::Usage(message) | CliError::Runtime(message) => message,
-            };
-            let _ = writeln!(stderr, "error: {}", output::sanitize_terminal(message));
-            ExitCode::from(error.exit_code())
-        }
+        Err(error) => report(error, json, stderr),
     }
 }
 
+/// Write one failure: a single JSON object under `--json`, the human line otherwise.
+fn report<E: Write>(error: CliError, json: bool, stderr: &mut E) -> ExitCode {
+    let exit_code = error.exit_code();
+    let message = match &error {
+        CliError::Usage(message) | CliError::Runtime(message) => message,
+    };
+    let message = output::sanitize_terminal(message);
+    if json {
+        let code = if exit_code == 2 {
+            "UsageError"
+        } else {
+            "RuntimeError"
+        };
+        let payload = serde_json::json!({
+            "error": {
+                "code": code,
+                "message": message,
+                "exitCode": exit_code,
+            }
+        });
+        let _ = serde_json::to_writer(&mut *stderr, &payload);
+        let _ = writeln!(stderr);
+    } else {
+        let _ = writeln!(stderr, "error: {message}");
+    }
+    ExitCode::from(exit_code)
+}
+
 async fn dispatch<W: Write, F: Fn(&str) -> Option<String>>(
-    args: &[String],
+    parsed: args::ParsedCli,
     env: &F,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let parsed = args::parse_args(args)?;
     if matches!(&parsed.command, args::Command::Help) {
         return stdout
             .write_all(HELP.as_bytes())

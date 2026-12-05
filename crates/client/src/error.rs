@@ -8,13 +8,21 @@ use thiserror::Error;
 pub enum ClientError {
     #[error("invalid Hub URL: {0}")]
     InvalidUrl(String),
+    #[error("invalid argument: {0}")]
+    InvalidArgument(String),
     #[error("Hub returned {status} ({code}): {message}")]
     Http {
         status: u16,
         code: String,
         message: String,
+        /// Hub-supplied remediation hint, when the Hub included one.
+        hint: Option<Box<str>>,
+        /// Hub-supplied offending request field, when the Hub named one.
+        field: Option<Box<str>>,
+        /// Hub-supplied offending request parameter, when the Hub named one.
+        param: Option<Box<str>>,
         /// The caller's tier when the Hub rejected a tier-gated request.
-        current_tier: Option<String>,
+        current_tier: Option<Box<str>>,
     },
     #[error("event cursor is older than the retained window; reload the snapshot")]
     CursorExpired,
@@ -48,8 +56,7 @@ impl ClientError {
         }
         match serde_json::from_slice::<ErrorResponse>(body) {
             Ok(error) => {
-                let current_tier = error.current_tier;
-                let message = match &current_tier {
+                let message = match &error.current_tier {
                     Some(tier) => format!("{} (current tier: {tier})", error.message),
                     None => error.message,
                 };
@@ -57,13 +64,19 @@ impl ClientError {
                     status,
                     code: error.error,
                     message,
-                    current_tier,
+                    hint: error.hint.map(String::into_boxed_str),
+                    field: error.field.map(String::into_boxed_str),
+                    param: error.param.map(String::into_boxed_str),
+                    current_tier: error.current_tier.map(String::into_boxed_str),
                 }
             }
             Err(_) => Self::Http {
                 status,
                 code: status_code(status).to_string(),
                 message: format!("Hub returned HTTP {status}"),
+                hint: None,
+                field: None,
+                param: None,
                 current_tier: None,
             },
         }
@@ -111,5 +124,23 @@ mod tests {
         assert_eq!(current_tier.as_deref(), Some("worker"));
         assert!(message.contains("owner tier required"), "{message}");
         assert!(message.contains("current tier: worker"), "{message}");
+    }
+
+    #[test]
+    fn structured_error_fields_are_parsed() {
+        let error = ClientError::from_http_response(
+            400,
+            br#"{"error":"InvalidInput","message":"limit must be between 1 and 2000, got 0",
+                 "hint":"use 1..=2000","field":"limit","param":"limit"}"#,
+        );
+        let ClientError::Http {
+            hint, field, param, ..
+        } = &error
+        else {
+            panic!("expected an HTTP error");
+        };
+        assert_eq!(hint.as_deref(), Some("use 1..=2000"));
+        assert_eq!(field.as_deref(), Some("limit"));
+        assert_eq!(param.as_deref(), Some("limit"));
     }
 }
