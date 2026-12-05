@@ -159,7 +159,7 @@ fn first_choice(eligible: &[&SnapshotWorker], definition: &TaskDefinition) -> us
             worker
                 .inventory
                 .as_ref()
-                .is_some_and(|inventory| inventory.executor_kinds.contains(&kind))
+                .is_some_and(|inventory| inventory.has_executor(kind))
         }) {
             return index;
         }
@@ -289,7 +289,7 @@ mod tests {
             inventory: Some(WorkerInventory {
                 slots: 1,
                 capabilities: Vec::new(),
-                executor_kinds: vec![ExecutorKind::Process],
+                executors: vec![ExecutorKind::Process.into()],
             }),
             unknown_capabilities: Vec::new(),
             name: None,
@@ -314,7 +314,7 @@ mod tests {
         b.inventory = Some(WorkerInventory {
             slots: 1,
             capabilities: Vec::new(),
-            executor_kinds: vec![ExecutorKind::Claude],
+            executors: vec![ExecutorKind::Claude.into()],
         });
         let eligible = [&a, &b];
         let mut def = definition();
@@ -334,7 +334,7 @@ mod tests {
         c.inventory = Some(WorkerInventory {
             slots: 1,
             capabilities: Vec::new(),
-            executor_kinds: vec![ExecutorKind::Claude],
+            executors: vec![ExecutorKind::Claude.into()],
         });
         let eligible = [&a, &b, &c];
         let mut def = definition();
@@ -351,7 +351,7 @@ mod tests {
         b.inventory = Some(WorkerInventory {
             slots: 1,
             capabilities: Vec::new(),
-            executor_kinds: vec![ExecutorKind::Claude],
+            executors: vec![ExecutorKind::Claude.into()],
         });
         let eligible = [&a, &b];
         let mut def = definition();

@@ -13,19 +13,19 @@ The HTTP request/response shapes for claims and reporting live in [Hub API](hub-
 
 - **One Worker per `MYRLET_HOME`**: Each Worker deployment has one stable `workerId` (`wkr_` + 12 Crockford Base32 chars, cryptographically random, never derived from hardware/MAC). Slots are internal concurrency targets inside one Worker—do not create multiple Workers merely for multiple Harnesses or concurrent Tasks. The Worker holds an exclusive `MYRLET_HOME/worker/worker.lock` for its process lifetime, so a second Worker cannot run on the same home (see [Storage — Single-instance locks](storage.md#single-instance-locks)).
 - **Shared Agent authority**: Every Agent/Harness started within a Worker uses that Worker's Myrlet identity and credential, with its Hub-assigned `worker` or `owner` tier. Agent IDs and Harness/session identifiers are observational metadata only; they cannot authenticate or narrow the Worker's authority. Owner may read Agent runtime state only to the extent the Worker reports it. Myrlet does not define a separate Agent-state WSS frame or introspect Harness-private subagents/Sessions; richer Agent telemetry requires a separate approved protocol contract. See [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers).
-- **No environment probing**: The Worker reports only its configured inventory (`slots`, `capabilities`, `executorKinds`); it sends no host facts. Worker Core **never** probes, installs, upgrades, or manages toolchains, SDKs, or Harness binaries/profiles.
+- **No environment probing**: The Worker reports only its configured inventory (`slots`, `capabilities`, and ordered `executors` with their kinds and advisory `models` lists); it sends no host facts. Worker Core **never** probes, installs, upgrades, or manages toolchains, SDKs, or Harness binaries/profiles.
 - **Single-step pairing**:
   1. Admin issues a short-lived one-time code via `POST /v1/enrollment-codes`.
   2. Worker redeems it via `POST /v1/pair` and receives `{ hubId, workerId, credential }` in one step.
   3. Hub stores only the credential's SHA-256 verifier; Worker writes `worker/credentials.json` atomically (`0600`).
-  4. Worker connects over WSS and presents its inventory (`slots`, `capabilities`, `executorKinds`) in `worker.hello`.
+  4. Worker connects over WSS and presents its inventory (`slots`, `capabilities`, ordered `executors` with their kinds and advisory `models` lists) in `worker.hello`.
 - Credential rotation (`rotate`) and revocation (`revoke`) close the Worker's active WSS session.
 
 Pairing, credential, and trust-gate rules live in [Authorization — Pairing and Worker credentials](authorization.md#pairing-and-worker-credentials) and [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval).
 
 ## Scheduling-Change Reload
 
-The Worker watches its local `worker.yaml` and validates a replacement before activating it. An invalid edit keeps the last valid runtime configuration and reports a local diagnostic. For a valid scheduling change the Worker reconnects its WSS session; the new `worker.hello` carries the new inventory, which the Hub stores as the latest report before sending `hub.welcome`, and it takes effect immediately. In-flight work is unaffected. An edit that changes no reported fact requires no reconnect: an updated `shutdownTimeoutMs` applies to the next Worker shutdown, and updated Executor `path` / `args` apply to newly started Tasks. `hub` and `hubCaFile` take effect only after the Worker restarts. A reload never writes `worker.yaml`, installs a Harness, or restarts one, and never strands a running execution.
+The Worker watches its local `worker.yaml` and validates a replacement before activating it. An invalid edit keeps the last valid runtime configuration and reports a local diagnostic. For a valid scheduling change (Slots, capabilities, Executor kinds, or an Executor's `models` list) the Worker reconnects its WSS session; the new `worker.hello` carries the new inventory, which the Hub stores as the latest report before sending `hub.welcome`, and it takes effect immediately. In-flight work is unaffected. An edit that changes no reported fact requires no reconnect: an updated `shutdownTimeoutMs` applies to the next Worker shutdown, and updated Executor `path` / `args` apply to newly started Tasks. `hub` and `hubCaFile` take effect only after the Worker restarts. A reload never writes `worker.yaml`, installs a Harness, or restarts one, and never strands a running execution.
 
 Configuration changes arrive only by reconnect. There is no separate inventory frame or exchange, no pause-until-ack, and no revision number. The approval gate itself is owned by [Authorization](authorization.md#worker-trust-and-approval).
 
@@ -55,7 +55,7 @@ Frames are capped at 512 KiB; inventory payloads are capped at 256 KiB with at m
 
 | Kind | Direction | Purpose |
 | --- | --- | --- |
-| `worker.hello` | Worker → Hub | Present `workerId`, current inventory (`slots`, `capabilities`, `executorKinds`), and locally retained non-terminal Task IDs. |
+| `worker.hello` | Worker → Hub | Present `workerId`, current inventory (`slots`, `capabilities`, ordered `executors` with kinds and advisory `models`), and locally retained non-terminal Task IDs. |
 | `hub.welcome` | Hub → Worker | Provide `hubId`, `workerId`, the in-memory `connectionId`, and heartbeat/lease timings (fixed 5 s / 15 s). |
 | `worker.heartbeat` / `hub.heartbeat_ack` | Bidirectional | Connection liveness keepalive (does not resend full inventory). |
 | `hub.wakeup` | Hub → Worker | Hint that one `queued` Task may be claimable (`taskId`); reserves nothing and creates no claim. |

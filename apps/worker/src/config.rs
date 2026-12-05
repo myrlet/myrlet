@@ -3,7 +3,8 @@
 //!
 //! YAML only: environment variables never override it. `hub`, `hubCaFile`,
 //! `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never reported;
-//! only the derived inventory (`slots`, `capabilities`, `executorKinds`) leaves the Worker.
+//! only the derived inventory (`slots`, `capabilities`, ordered `executors` with their
+//! advisory model lists) leaves the Worker.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ use std::sync::Arc;
 
 use myrlet_protocol::open_private_read;
 use myrlet_protocol::{
-    is_capability_name, ExecutorKind, InventoryValidationError, WorkerInventory,
+    is_capability_name, ExecutorInventory, ExecutorKind, InventoryValidationError, WorkerInventory,
     MAX_EXECUTOR_KINDS, MAX_WORKER_CAPABILITIES,
 };
 use myrlet_protocol::{SlotId, MAX_SLOTS};
@@ -42,8 +43,9 @@ pub struct WorkerConfig {
     pub executors: Vec<ExecutorConfig>,
 }
 
-/// One configured Harness adapter: `kind`, an optional local `path`, and `args` only for
-/// the plain `process` Executor. There is no Executor `id` and no Executor timeout.
+/// One configured Harness adapter: `kind`, an optional local `path`, `args` only for
+/// the plain `process` Executor, and an optional operator-maintained `models` list.
+/// There is no Executor `id` and no Executor timeout.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExecutorConfig {
@@ -55,6 +57,10 @@ pub struct ExecutorConfig {
     /// Only `process` accepts `args`; any other kind naming `args` is rejected.
     #[serde(default)]
     pub args: Option<Vec<String>>,
+    /// Advisory native CLI model strings for this Executor. Missing or empty means the
+    /// Harness default; Myrlet never probes, installs, or validates a Task value against it.
+    #[serde(default)]
+    pub models: Vec<String>,
 }
 
 impl WorkerConfig {
@@ -116,6 +122,20 @@ impl WorkerConfig {
                     kind: executor.kind.as_str(),
                 });
             }
+            let mut models = HashSet::with_capacity(executor.models.len());
+            for model in &executor.models {
+                if model.trim().is_empty() {
+                    return Err(ConfigError::EmptyModelName {
+                        kind: executor.kind.as_str(),
+                    });
+                }
+                if !models.insert(model) {
+                    return Err(ConfigError::DuplicateModelName {
+                        kind: executor.kind.as_str(),
+                        model: model.clone(),
+                    });
+                }
+            }
         }
         if self.slots > 0 && self.executors.is_empty() {
             return Err(ConfigError::NoExecutor);
@@ -143,10 +163,13 @@ impl WorkerConfig {
         WorkerInventory {
             slots: self.slots,
             capabilities: self.capabilities.clone(),
-            executor_kinds: self
+            executors: self
                 .executors
                 .iter()
-                .map(|executor| executor.kind)
+                .map(|executor| ExecutorInventory {
+                    kind: executor.kind,
+                    models: executor.models.clone(),
+                })
                 .collect(),
         }
     }
@@ -223,6 +246,10 @@ pub enum ConfigError {
     UnexpectedArgs { kind: &'static str },
     #[error("executor kind {kind:?} has an empty path")]
     EmptyPath { kind: &'static str },
+    #[error("executor kind {kind:?} declares an empty model name")]
+    EmptyModelName { kind: &'static str },
+    #[error("executor kind {kind:?} declares the model {model:?} more than once")]
+    DuplicateModelName { kind: &'static str, model: String },
     #[error("worker.yaml has slots but configures no executor")]
     NoExecutor,
     #[error("capability name {name:?} is not a valid capability name")]
@@ -249,6 +276,7 @@ mod tests {
                 kind: ExecutorKind::Claude,
                 path: Some("/bin/true".into()),
                 args: None,
+                models: vec!["claude-sonnet-5-5".into()],
             }],
         }
     }
@@ -263,8 +291,53 @@ mod tests {
             serde_json::json!({
                 "slots": 1,
                 "capabilities": [],
-                "executorKinds": ["claude"],
+                "executors": [
+                    {"kind": "claude", "models": ["claude-sonnet-5-5"]}
+                ],
             })
         );
+    }
+
+    #[test]
+    fn inventory_preserves_each_executors_models_and_default_order() {
+        let mut config = config();
+        config.executors = vec![
+            ExecutorConfig {
+                kind: ExecutorKind::Claude,
+                path: None,
+                args: None,
+                models: vec!["claude-sonnet-5-5".into(), "claude-opus-5-5".into()],
+            },
+            ExecutorConfig {
+                kind: ExecutorKind::Codex,
+                path: None,
+                args: None,
+                models: Vec::new(),
+            },
+        ];
+        let inventory = config.inventory();
+        assert_eq!(
+            inventory.default_executor_kind(),
+            Some(ExecutorKind::Claude)
+        );
+        assert_eq!(
+            inventory.models_for(ExecutorKind::Claude),
+            ["claude-sonnet-5-5", "claude-opus-5-5"]
+        );
+        assert!(inventory.models_for(ExecutorKind::Codex).is_empty());
+        assert_eq!(
+            inventory.executor_kinds().collect::<Vec<_>>(),
+            vec![ExecutorKind::Claude, ExecutorKind::Codex]
+        );
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_blank_and_duplicate_models() {
+        let mut config = config();
+        config.executors[0].models = vec!["  ".into()];
+        assert!(config.validate().is_err());
+        config.executors[0].models = vec!["same".into(), "same".into()];
+        assert!(config.validate().is_err());
     }
 }

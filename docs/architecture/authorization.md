@@ -49,7 +49,7 @@ It may not list or inspect unrelated Tasks, read global events or other Workers,
 An `owner` principal includes all Worker permissions and may:
 - Read all Tasks, Task relationships, blockers, claims, executions, Progress, Deliverables, Activity, and run records.
 - Use Task coordination operations subject to **Task ownership**: create a Root Task; manage a Task it effectively owns or whose ancestor it effectively owns (edit, cancel, coordination-finish, create children); take ownership via `POST /v1/tasks/{id}/owner`.
-- Read all Worker operational status and scheduling-relevant inventory, including connectivity, health/availability, Slots, capabilities, Executor kinds, and the Worker's `name` and `roles`.
+- Read all Worker operational status and scheduling-relevant inventory, including connectivity, health/availability, Slots, capabilities, Executor kinds and their advisory model lists, and the Worker's `name` and `roles`.
 - Read the [Workspace](workspaces.md) catalog and the current [prompt/skill catalogs and bindings](context.md).
 - Read internal Agent runtime state when it is reported by the Worker.
 
@@ -130,7 +130,7 @@ A settings write takes effect for subsequent decisions and leaves existing decis
 
 - A pending Worker can connect, send heartbeats, report its inventory, and perform ordinary reads, but it **claims nothing**. Admin may approve or revoke it.
 - **Inventory is latest-only**: the Hub stores only the Worker's latest reported inventory from `worker.hello`. A `worker.yaml` change takes effect as soon as the Worker reconnects and reports it; the Hub schedules against that latest report. The Worker `name` and `roles` are Hub-stored attributes set by Admin through `PATCH /v1/workers/{id}` and are never sent to the Worker. `name` is an optional display name (at most 64 characters, not unique) and is never used for identity, authorization, or routing; readers show `workerId` when it is absent. An Admin can set or change `name`, but omitting it preserves the stored value and there is no way to clear it back to absent. `roles` feeds only the soft `preferredRole` match.
-- **Scheduling**: the Hub offers new work, and accepts a claim, only when the Worker is approved. It reads the Worker's `capabilities`, `slots`, and Executor kinds from the latest reported inventory, and `roles` from the Hub-stored Worker attribute.
+- **Scheduling**: the Hub offers new work, and accepts a claim, only when the Worker is approved. It reads the Worker's `capabilities`, `slots`, and Executor kinds (with each Executor's advisory model list, never used for routing) from the latest reported inventory, and `roles` from the Hub-stored Worker attribute.
 - **Re-pairing** a revoked Worker ID clears its stored inventory.
 - Configuration changes arrive only by reconnect. There is no separate inventory frame or exchange, no pause-until-ack, and no revision number.
 

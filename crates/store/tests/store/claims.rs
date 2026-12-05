@@ -347,7 +347,7 @@ async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match()
         let inv: WorkerInventory = serde_json::from_value(serde_json::json!({
             "slots": 1,
             "capabilities": [capability],
-            "executorKinds": ["claude"],
+            "executors": [{"kind": "claude", "models": []}],
         }))
         .unwrap();
         store

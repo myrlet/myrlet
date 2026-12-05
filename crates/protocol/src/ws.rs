@@ -222,7 +222,7 @@ mod tests {
             inventory: WorkerInventory {
                 slots: 2,
                 capabilities: vec!["docker".into()],
-                executor_kinds: vec![ExecutorKind::Claude],
+                executors: vec![ExecutorKind::Claude.into()],
             },
             retained_task_ids: vec![TaskId::new("task_1")],
         };
@@ -234,7 +234,7 @@ mod tests {
             hello
         );
         assert!(serde_json::from_str::<WorkerHelloPayload>(
-            r#"{"inventory":{"slots":1,"executorKinds":["claude"]},"unknownField":true}"#
+            r#"{"inventory":{"slots":1,"executors":[{"kind":"claude","models":[]}]},"unknownField":true}"#
         )
         .is_err());
     }

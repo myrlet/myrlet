@@ -64,6 +64,43 @@ async fn a_scheduling_change_reconnects_with_the_new_inventory() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_model_list_change_reconnects_with_the_new_inventory() {
+    let mut hub = support::start().await;
+    let (_directory, home) = temp_home();
+    let hub_url = hub.url.clone();
+    let yaml = |models: &str| {
+        format!(
+            "hub: {hub_url}\nslots: 1\nexecutors:\n  - kind: claude\n    path: /bin/true\n    models: [{models}]\n"
+        )
+    };
+    write_config(&home, &yaml("model-a"));
+    save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
+    let config = WorkerConfig::load(&home.worker_config()).unwrap();
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.expect_authorized().await;
+    let hello = hub.next_frame().await;
+    assert_eq!(hello["kind"], "worker.hello");
+    assert_eq!(
+        hello["payload"]["inventory"]["executors"][0]["models"],
+        serde_json::json!(["model-a"])
+    );
+    hub.send_frame(support::welcome_frame());
+
+    write_config(&home, &yaml("model-b"));
+    hub.expect_authorized().await;
+    let hello = next_frame_of(&mut hub, "worker.hello").await;
+    assert_eq!(
+        hello["payload"]["inventory"]["executors"][0]["models"],
+        serde_json::json!(["model-b"])
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_scheduling_change_between_hello_and_welcome_reconnects_with_the_new_inventory() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();

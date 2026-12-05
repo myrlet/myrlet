@@ -135,4 +135,4 @@ The first committed claim resolves Hub, Workspace, then Worker and stores an imm
 
 ## Worker configuration
 
-Scheduling inventory (`slots`, `capabilities`, `executors`) lives in `worker.yaml`, not in the Hub. Validate changes with `worker check-config`; a valid scheduling change reconnects the Worker and applies immediately. See [`worker.yaml`](../architecture/storage.md#workeryaml) and [Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload).
+Scheduling inventory (`slots`, `capabilities`, `executors`, and each Executor's advisory `models`) lives in `worker.yaml`, not in the Hub. Validate changes with `worker check-config`; a valid scheduling change reconnects the Worker and applies immediately. See [`worker.yaml`](../architecture/storage.md#workeryaml) and [Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload).

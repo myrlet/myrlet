@@ -42,6 +42,8 @@ myrlet --json workers show '<worker-id>'
 myrlet --json events watch
 ```
 
+`workers show` lists the ordered Executors and each Harness's advisory model names. Choose one with `tasks submit --preferred-model '<model>'`, or omit the flag for the Harness default; the Hub accepts any explicit string and never routes on it.
+
 `tasks show` includes `blockedBy`, the claim, latest Progress steps, the one `deliverable` object (Summary, Result Markdown, Artifact metadata, and Links), the run record, and `activityCount`. Activity item bodies are read separately with `tasks activity`. Delivery outputs are registered explicitly with `deliverable artifact add` and `deliverable link add`. Progress is an observation, not a countdown. The models are owned by [Harness integration — Activity capture](https://github.com/myrlet/myrlet/blob/main/docs/architecture/harness-integration.md#activity-capture) and [Deliverables](https://github.com/myrlet/myrlet/blob/main/docs/architecture/deliverables.md).
 
 ## Change pending work and cancel
