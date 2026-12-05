@@ -119,6 +119,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. Returns read-only claimability diagnostics: `claimable`, `blockedBy`, and the `diagnostics` hints below. |
 | `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated Activity timeline ordered by `seq`. |
 | `GET /v1/tasks/{id}/archive` | Owner/Admin for any Task; the claiming Worker for its own Task. The exact uncompressed Harness stdout bytes; `404` when absent, unconfirmed, or expired. Never included in summaries or related reads. |
+| `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Owner/Admin for any Task; the claiming Worker for its own Task. Downloads one confirmed Artifact as an attachment. |
 | `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`). Worker credentials do not receive the global event stream. A Worker stream is revalidated against its original credential before it emits: once before replay, on each trust signal for its Worker, and on a 60-second safety tick that runs throughout the stream — replay included. Demotion, revocation, or rotation ends it without emitting a later protected event. Termination is not atomic: frames already written to the transport are delivered data, so the guarantee covers events not yet emitted. The revalidation rule is owned by [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). |
 | `GET /v1/workers` | Owner/Admin. Owner receives operational status, scheduling-relevant inventory (`slots`, `capabilities`, `executorKinds`), the derived `unknownCapabilities` list, and the Worker `name` and `roles`; Admin additionally receives administration-only fields. |
 | `GET /v1/workers/{id}` | Owner/Admin. Owner receives Worker status, scheduling inventory (with derived `unknownCapabilities`), Hub-stored `name` and `roles`, and reported Agent runtime observations; Admin receives the full administrative view. |
@@ -182,9 +183,8 @@ This tier exposes the Task coordination operations already defined by the [Task 
 | `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/chunks` | Append one bounded Artifact byte chunk. |
 | `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/finalize` | Verify Artifact length and SHA-256 and publish it. |
 | `DELETE /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Remove a pending or confirmed Artifact. |
-| `PUT /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` | Add or replace the identified Link metadata. |
+| `PUT /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` | Register the identified Link metadata. |
 | `DELETE /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` | Remove a Link. |
-| `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Download one confirmed Artifact under full Task read authorization. |
 
 The Admin principal is not accepted on Worker Control & Reporting routes.
 
