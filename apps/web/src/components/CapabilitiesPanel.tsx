@@ -2,10 +2,11 @@
  * Admin Capabilities settings page (a modal over the workspace).
  *
  * Capabilities are Admin-managed Hub data: a name for an environment constraint a
- * Harness cannot remove by itself. Here an Admin lists them, adds one (name plus a
- * description of what an operator can verify), and removes one. A removal the Hub
- * refuses because an unfinished Task still requires the name is stated plainly; the
- * list is never edited locally, only re-read from the Hub.
+ * Harness cannot remove by itself. An Admin lists them, adds one (name plus a
+ * description of what an operator can verify), and removes one. A non-Admin
+ * session (for example an Owner) keeps the readable list but sees no writes. A
+ * removal the Hub refuses because an unfinished Task still requires the name is
+ * stated plainly; the list is never edited locally, only re-read from the Hub.
  */
 
 import { useEffect, useId, useRef, useState } from "react";
