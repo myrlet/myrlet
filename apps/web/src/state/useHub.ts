@@ -63,17 +63,17 @@ const SELECTED_RANK: Readonly<Record<SelectedRefresh, number>> = {
  * What an SSE hint can actually invalidate.
  *
  * Frames are invalidation hints, never state. Activity grows without changing
- * hierarchy, results and progress never change relations, and capabilities,
- * Workspaces, and Workers are not part of the selected Task tree at all. Only a
- * lifecycle or ownership change can reshape the tree, so only those ask for a
- * full selected read.
+ * hierarchy, results and progress never change relations. `task.updated` can
+ * change Task Definition fields the Tree projects (dependencies, workspaceId,
+ * title), so it must refresh the selected Tree as well as the record.
+ * Capabilities, Workspaces, and Workers are not part of the selected Task tree
+ * at all.
  */
 function refreshIntentFor(kind: HubEventEnvelope["kind"]): Required<RefreshOptions> {
   switch (kind) {
     case "task.activity":
     case "task.deliverable":
     case "task.progress":
-    case "task.updated":
     case "task.cancel_reported":
       return { selected: "detail", settings: false };
     case "task.created":
@@ -81,6 +81,7 @@ function refreshIntentFor(kind: HubEventEnvelope["kind"]): Required<RefreshOptio
     case "task.dispatched":
     case "task.finished":
     case "task.cancelled":
+    case "task.updated":
     case "task.owner_changed":
       return { selected: "full", settings: false };
     case "capability.changed":
@@ -245,6 +246,7 @@ export function useHub() {
   const {
     settings,
     settingsError,
+    adminAuthorization,
     setSettings,
     setSettingsError,
     loadSettings,
@@ -567,6 +569,8 @@ export function useHub() {
     workspacesError: workspaceState.error,
     settings,
     settingsError,
+    /** Authoritative Admin authority; never infer it from `session != null`. */
+    adminAuthorization,
     updateSecurityTrust,
   };
 }

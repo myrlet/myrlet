@@ -315,10 +315,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   const workersPanel = workersOpen ? (
     <WorkersDrawer
-      /* Administration is a property of the authenticated Admin session this
-         workspace is mounted for, not of an optional policy read. A failed
-         Security & Trust fetch belongs to its own control, not here. */
-      canManage={hub.session != null}
+      /* Administration belongs to the Admin principal only. An Owner-tier
+         credential can hold a read-only session, and a transient policy-read
+         failure proves nothing: fail closed until the Admin-only read succeeds. */
+      canManage={hub.adminAuthorization === "confirmed"}
       returnFocusRef={workersTriggerRef}
       baseUrl={baseUrl}
       workers={workers}
@@ -487,6 +487,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         open={capabilitiesOpen}
         onClose={() => setCapabilitiesOpen(false)}
         capabilities={hub.capabilities}
+        canManage={hub.adminAuthorization === "confirmed"}
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

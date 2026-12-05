@@ -43,6 +43,10 @@ const SELECTED_RANK: Readonly<Record<SelectedRefresh, number>> = {
   full: 2,
 };
 
+/** The neutral intent when no request is pending: change nothing. */
+const NEUTRAL_INTENT: Required<RefreshOptions> = { selected: "none", settings: false };
+
+/** Default an actual refresh request; a missing scope means "full". */
 function normalizeOptions(options: RefreshOptions): Required<RefreshOptions> {
   return {
     selected: options.selected ?? "full",
@@ -54,7 +58,9 @@ function mergeOptions(
   current: RefreshOptions | null,
   next: RefreshOptions,
 ): RefreshOptions {
-  const left = normalizeOptions(current ?? {});
+  // A missing pending intent is neutral, not a full refresh. Normalizing
+  // `null` through `{}` would silently escalate every merge to `full`.
+  const left = current === null ? NEUTRAL_INTENT : normalizeOptions(current);
   const right = normalizeOptions(next);
   return {
     selected:
@@ -173,7 +179,7 @@ export function useSnapshotRefresh({
         if (clientRef.current !== client) {
           return;
         }
-        void refreshAllRef.current(retryOptionsRef.current ?? {});
+        void refreshAllRef.current(retryOptionsRef.current ?? NEUTRAL_INTENT);
       }, delay);
     },
     [clientRef, setConnection],
@@ -200,7 +206,7 @@ export function useSnapshotRefresh({
             if (clientRef.current === client) {
               // Include anything that queued while this read was failing.
               retryOptionsRef.current = normalizeOptions(
-                mergeOptions(current, pendingOptionsRef.current ?? {}),
+                mergeOptions(current, pendingOptionsRef.current ?? NEUTRAL_INTENT),
               );
               pendingOptionsRef.current = null;
               scheduleRefreshRetry(client);
