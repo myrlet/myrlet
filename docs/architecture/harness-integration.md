@@ -143,33 +143,32 @@ Task
 │   ├── startedAtMs / endedAtMs     // Harness process spawn and exit, Worker clock
 │   └── usage? { inputTokens?, outputTokens?, cacheReadTokens?, cacheWriteTokens?, reasoningTokens? }
 ├── activityCount
-├── activity[] ordered by seq
-│   ├── { kind: "message",      text }    // intermediate assistant text (the last one is also deliverable.summary)
-│   ├── { kind: "toolCall", name, input, output?, isError?, status: running | completed | unknown }
-│   ├── { kind: "error",        text }    // an error the Harness emitted and the adapter understands
-│   └── { kind: "notification", text }    // a notification the Harness emitted
+├── activity[] ordered by seq       // Worker-projected ActivityItem records
 └── archive                         // exact compressed stdout, downloaded separately
 ```
 
-- **`seq`** is assigned in order of first appearance, starting at `0`; `message`, `toolCall`, `error`, and `notification` items interleave in one timeline in emission order. There is **no synthetic startup-prompt row**: the submitted Task prompt lives on the Task and the exact stdout bytes live in the archive.
-- **A `toolCall` is upserted by `(taskId, seq)`**: it is written as `running` at start and replaced at end. Any call still unpaired when handling ends becomes `unknown`.
-- **No per-event timestamps**: pairing is best-effort, and unparsable lines are skipped. Every raw line, parsed or not, remains in the archive.
-- **Deltas are coalesced; tool progress is archive-only**: streaming assistant deltas become one final `message` row. Tool progress events do not update the existing `toolCall` row; they remain only in the raw archive. A burst of deltas never creates a row per chunk, and the original chunks remain in the archive.
-- **Errors and notifications** the adapters understand are projected as their own items; they never become a Task success/failure verdict.
-- **File-modifying tools** (claude `Edit` / `Write` / `MultiEdit`, codex `file_change`, pi `edit` / `write`) keep only the file path(s) and the change kind in `input`, never content or diffs.
-- **`sessionId` is observational**: Myrlet never reuses it to resume a Task's Harness session.
+The Worker interprets Harness stdout. It assigns `seq` from zero in order of first observation and emits the [typed Activity item](hub-api.md#activity-item) for each logical action. The first genuine input or output event is eligible. Empty stdout produces zero items. The Task definition already carries the submitted prompt. Raw capture proceeds independently of parsing, including malformed or unknown records.
 
-### Field Sources
+Pair starts, updates and completions using native identifiers scoped to the run and parent. Where a provider only supplies a content index, scope it to its enclosing message or turn. Preserve the item's original `seq` when its payload changes. A completion observed alone may carry its reported outcome. Leave its parent or elapsed time absent if the evidence is ambiguous. End an open item as incomplete when handling ends without a matching completion. Persist the correlation state needed to continue pending items after restart. Re-reading an acknowledged prefix must preserve item identities and usage totals.
+
+Coalesce streamed text, tool arguments and tool progress on the owning item before upload. A matching final snapshot supersedes accumulated partial content. Preserve available bounded partial text or tool output on interruption. A repeated transcript snapshot at turn or agent end must not append the same calls, messages or usage twice. Project a previously unseen event or nested subtype as `unknown`, counted by native type and subtype within an identifiable turn (otherwise within the run), at the first occurrence's `seq`.
+
+### Source mapping
+
+| Source | Projection rules |
+| --- | --- |
+| Claude Code | `system/init` supplies session and model. Project assistant text and thinking blocks separately. Match `tool_use`, `tool_result` and `tool_progress` by tool ID and preserve reported parent attribution. Native `Bash`, `Read` and file edits select their specialized kinds. Genuine input text retains its role and any source-reported synthetic flag. Pair `system/task_started` and `system/task_notification` by background task ID. Keep an orphan completion visible. `system/code_change_published` is a standalone notification. `thinking_tokens` provides estimates only where attributable. An error result emits `error`. |
+| Codex | `thread.started` identifies the session. `turn.started` and `turn.completed` mark turn boundaries. Correlate item observations by `item.id`. Project `agent_message`, `reasoning`, `command_execution`, `file_change` and `error` from their typed items. A nonzero exit belongs to the command. A failed turn or stream emits an error observation. |
+| Pi | Project session, agent and turn boundaries. Merge text, thinking and tool-argument start/delta/end observations with the matching final content block. Correlate `tool_execution_start/update/end` by `toolCallId`, including partial output and reported duration. Reconcile duplicate representations in tool-result messages and turn or agent snapshots. Assistant `stopReason=error` emits an error observation. |
+
+Treat the explicit native operation as evidence: a dedicated read yields `fileRead`, while `cat README.md` in a shell yields `command`. For file changes, derive per-file statistics before discarding edit bodies from the timeline. Count added and removed lines inside successful patch hunks, excluding headers, context and newline markers. A replacement contributes to both counts. Alternatively, diff two complete texts, or count logical lines of a confirmed creation/deletion with its complete content (empty file: zero; a final unterminated line counts). Path-only changes, unknown binary statistics and failed edits have no count. Counts describe a single operation. Never infer changes from shell syntax.
+
+Separate measured duration, reported estimates and observed order. Run-level model, session and usage stay on the run. A reasoning item identifies an emitted block and can carry a provider-designated display summary. Verbatim reasoning, signatures, file contents, patches and raw deltas stay in the Task archive. For stderr see [Progress and Result files](#progress-and-result-files). `sessionId` remains observational.
+
+### Run and Summary sources
 
 | Field | Claude Code | Codex | Pi |
 | --- | --- | --- | --- |
-| Tool start / end | `tool_use` / `tool_result` by `tool_use_id` | `item.started` / `item.completed` by `item.id` | `tool_execution_start` / `_end` by `toolCallId` |
-| name / input | `name` / `input` | `item.type` / `command` or `changes[].path` | `toolName` / `args` |
-| output / isError | `tool_result` text / `is_error` | `aggregated_output` / `exit_code != 0` | `result.content` text / `isError` |
-| message | assistant `text` blocks | `agent_message` | assistant `message_end` text |
-| error | error `result` (`is_error: true`) | `item.completed` type `error`, `turn.failed`, `error` | assistant `message_end` with `stopReason: "error"` |
-| notification | `system/task_notification` (`summary` / `status`) | not emitted | not emitted |
-| deltas coalesced; tool progress archive-only | `system/thinking_tokens`, `tool_progress` | `reasoning`, streaming items | `message_update`, `tool_execution_update` |
 | Deliverable Summary | `result.result` | last `agent_message` | last assistant message |
 | model | `system/init.model` | not emitted → `null` | assistant `message.model` |
 | sessionId | `session_id` | `thread.started.thread_id` | `session.id` |
@@ -183,25 +182,11 @@ Task
 - **`reasoningTokens`**: Codex only.
 - Any value a Harness does not emit stays `null`.
 
-### Not Collected as Activity Rows
-
-These remain in the raw archive but are not separate Activity rows:
-
-- thinking content;
-- streaming deltas (`stream_event`, `message_update`, `thinking_tokens`), which are coalesced into the final message row, and partial tool output/progress, which remains only in the archive;
-- diffs and file contents of edits;
-- Claude-only structured `tool_use_result`;
-- cost (unreliable across all three);
-- the Harness's self-reported success or failure as a verdict;
-- subagent events (top level only);
-- system prompts, hook, init, and `permission_denied` events;
-- stderr (kept only in the Worker-local `stderr.log`).
-
 ### Upload and Reads
 
 - **Activity upload**: `POST /v1/worker/tasks/{taskId}/activity` with `{ run?, items: [{ seq, kind, … }], summary? }`. `items` are upserted by `(taskId, seq)`, `run` fields are merged as they become known, and a supplied `summary` replaces `deliverable.summary`. The wire shapes live in [Hub API — Worker reporting](hub-api.md#worker-progress-result-finish-activity-deliverable-and-archive-reporting-http).
-- **Bounded batches**: The Worker sends an ordered prefix of pending items whose exact encoded request stays below the Hub's fixed 2 MiB request-body bound; successive polls drain the rest in order, so a large backlog never blocks Finish behind a permanently rejected oversized POST. The same bound applies to the request's optional `run` and `summary` fields: a Summary or run identifier too large for the request is replaced by an explicit deterministic note stating its encoded size, and the envelope always leaves room for at least one record. The durable Activity checkpoint advances only once the queue is fully drained; a partially acknowledged backlog is re-parsed from the last accepted offset after a restart and re-upserted by `seq`, which is safe because every item is an idempotent upsert. A single item that cannot fit the bound is uploaded as one deterministic placeholder for its `seq` (same kind and status, and the same `name` when it fits, with a note stating its encoded size), so the omission is explicit and the timeline keeps its identity; a record is never silently truncated or retried forever.
-- **Activity storage**: the Hub table `task_activity(task_id, seq, kind, name, input, output, is_error, status, text)` holds the timeline; the Task carries `deliverable_summary` and the run fields. See [Storage — Tables](storage.md#tables).
+- **Bounded batches**: The Worker sends an ordered prefix of pending items whose exact encoded request stays below the Hub's fixed 2 MiB request-body bound; successive polls drain the rest in order, so a large backlog never blocks Finish behind a permanently rejected oversized POST. The same bound applies to the request's optional `run` and `summary` fields: a Summary or run identifier too large for the request is replaced by an explicit deterministic note stating its encoded size, and the envelope always leaves room for at least one record. The durable Activity checkpoint advances only once the queue is fully drained; a partially acknowledged backlog is re-parsed from the last accepted offset after a restart and re-upserted by `seq`, which is safe because every item is an idempotent upsert. A single item that cannot fit the bound is uploaded as one deterministic placeholder for its `seq` (same `seq` and `kind`, with `omittedBytes` giving the encoded item size in place of its ordinary `data`), so the omission is explicit and the timeline keeps its identity; a record is never silently truncated or retried forever.
+- **Activity storage**: [Storage — Tables](storage.md#tables) owns the stored projection. The Task carries its run fields and Deliverable Summary.
 - **No per-item size limit** on the Hub beyond the fixed request-body bound; the Worker applies the batching rule above.
 - **Activity reads**: Task detail exposes `deliverable.summary` alongside the `run` record and `activityCount`; `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` is paginated by `seq`; the event is `task.activity`; the Snapshot carries only the count. The full Deliverable shape is owned by [Deliverables](deliverables.md).
 
@@ -230,7 +215,7 @@ The plain `process` Executor is kept for tests, demos (including the all-in-one 
 ### Accepted Limitations
 
 - **Session resume is not supported**: `sessionId` is captured but never reused to continue a Task's Harness session.
-- A Harness inherits the operator's global agent instructions and may spawn nested Harnesses, which are not captured.
+- A Harness inherits the operator's global agent instructions and may spawn nested Harnesses. Projection uses only observations emitted in the captured stdout of the claimed execution.
 - Harnesses persist their own session files in the user's home.
 - Harness output still needs human review.
 

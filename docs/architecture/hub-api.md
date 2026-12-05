@@ -262,21 +262,42 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
     "usage": { "inputTokens": 1200, "outputTokens": 340, "cacheReadTokens": 0, "cacheWriteTokens": 0, "reasoningTokens": null }
   },
   "items": [
-    { "seq": 0, "kind": "message", "text": "…intermediate assistant text…" },
-    { "seq": 1, "kind": "toolCall", "name": "Read", "input": "{\"path\":\"src/lib.rs\"}", "output": "…", "isError": false, "status": "completed" },
-    { "seq": 2, "kind": "error", "text": "…an error the Harness emitted…" },
-    { "seq": 3, "kind": "notification", "text": "…a Harness notification…" }
+    { "seq": 0, "kind": "message", "data": { "role": "assistant", "status": "completed", "text": "I will update the config." } },
+    { "seq": 1, "kind": "fileChange", "data": { "status": "completed", "files": [
+      { "path": "src/config.rs", "action": "modify", "addedLines": 12, "deletedLines": 3 },
+      { "path": "src/main.rs", "action": "modify", "addedLines": null, "deletedLines": null }
+    ] } }
   ],
   "summary": "Optional latest Summary text"
 }
 ```
 
-- **Upsert by `(taskId, seq)`**: every `items` entry replaces the row with that `seq`, so a replay is not duplicated and a `toolCall` first uploaded as `running` is replaced when it ends. A call left `running` when handling ends is uploaded once more as `unknown`. Items start at `seq 0`; there is no synthetic startup-prompt item or count.
+- **Upsert by `(taskId, seq)`**: store the complete latest [Activity item](#activity-item) at its sequence number. Worker projection and restart semantics belong to [Activity capture](harness-integration.md#activity-capture).
 - **`run` is merged field by field** as it becomes known. `model` and each `usage` token stay `null` when the Harness never emitted them; `executorKind` is `claude`, `codex`, or `pi`.
 - `summary`, when present, replaces `task.deliverable.summary`; omitting it leaves the stored Summary unchanged. The Activity report still owns the ordered Activity items independently.
 - Activity never changes Task status and is **not** a verdict. It emits `task.activity` when Activity items change and `task.deliverable` when the supplied Summary changes.
 - There is **no size limit on activity content for now** beyond the fixed request-body limit; retention is not yet implemented.
 - Finish is posted after the final activity flush.
+
+#### Activity item
+
+Worker uploads and Hub reads share one `ActivityItem`: `seq` (nonnegative integer), `kind` (one of the eleven values below) and `data` (the payload for that kind). The request path identifies the Task. Optional common fields are `sourceType`, `sourceSubtype`, `sourceId` (native strings), `parentSeq` (a known logical parent in this Task) and `timestampMs` (source time in Unix milliseconds). The Hub validates the DTO, existing reporting authority and request bounds. It persists and returns this shape without interpreting any Harness format.
+
+In the table, `?` marks an optional field; readers treat absent and null optional values as unknown. Identifiers, labels and text are strings. Milliseconds, line numbers and counts are integers. A tool payload includes `status` and may include `durationMs`, `isError`, and `progress` (bounded text describing the latest observed progress). Tool status is `running`, `completed` or `incomplete`; `completed` can carry an error. Message and reasoning `status` use the same values to distinguish partial content from a completed block. Only the oversized-item placeholder replaces `data` with the single positive integer field `omittedBytes`, as specified in [bounded uploads](harness-integration.md#upload-and-reads).
+
+| `kind` | `data` fields and meaning |
+| --- | --- |
+| `lifecycle` | `scope` (`session`, `agent`, `turn`), `phase` (`start`, `end`, `settled`), `stopReason?`, `willRetry?`, `aborted?`. Boolean flags carry source observations. |
+| `message` | `role` (`assistant`, `user`, `system`), `status`, `text`, `isSynthetic?` (source-reported boolean). Tool results update the owning call. |
+| `reasoning` | `status`, `displaySummary?`, `durationMs?`, `estimatedTokens?`. The phase can be represented without text. |
+| `command` | Tool fields, `command` (original invocation), `stdout?`, `stderr?`, `output?` (combined output when separate streams are unavailable), `exitCode?`. |
+| `fileRead` | Tool fields, `path?`, `startLine?` (one-based), `lineLimit?` (requested maximum). |
+| `fileChange` | Tool fields, `files[]` in source order. Each entry has `path`, `action` (`create`, `modify`, `delete`, `rename`, `unknown`), `oldPath?`, `addedLines?` and `deletedLines?`. |
+| `toolCall` | Tool fields, `name`, `input?` (structured JSON), `output?` (bounded text). Covers named tools without a specialized kind. |
+| `backgroundTask` | `taskId` (Harness task ID scoped to this run), `status` (`running`, `completed`, `incomplete`), `description?`, `reportedStatus?`, `summary?`, `durationMs?`. A completion does not imply success. |
+| `notification` | `text`, `action?`, `provider?`, `identifier?`, `url?` for standalone notices such as a published change. |
+| `error` | `text`, `code?` when an explicit Harness, stream or turn error carries one. |
+| `unknown` | `count` (positive integer). `sourceType` is required on this envelope; `sourceSubtype` identifies an unrecognized nested variant when available. |
 
 ### Deliverable Artifact and Link reporting
 
