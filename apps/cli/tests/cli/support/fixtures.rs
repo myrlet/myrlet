@@ -35,9 +35,12 @@ pub(crate) fn task(status: &str, claim: Value) -> Value {
             "routing": routing_value(),
         },
         "blockedBy":[],
-        "resultMarkdown":"# Findings\n\n- one","resultRecordedAtMs":45,
-        "resultSha256":"abc123",
-        "harnessSummary":"wrapped up",
+        "deliverable":{
+            "summary":"wrapped up",
+            "result":{"markdown":"# Findings\n\n- one","recordedAtMs":45,"sha256":"abc123"},
+            "artifacts":[],
+            "links":[]
+        },
         "progress":[
             {"index":1,"title":"Build Worker","status":"done","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},
             {"index":2,"title":"Run tests","status":"running","detail":"Checking reconnect",

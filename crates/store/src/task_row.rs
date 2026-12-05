@@ -15,9 +15,10 @@ use crate::error::StoreError;
 pub(crate) const TASK_COLUMNS: &str =
     "id, parent_task_id, root_task_id, depth, source_task_id, workspace_id, \
      title, definition_json, status, owner_worker_id, claimed_worker_id, slot_id, executor_kind, \
-     claimed_at_ms, cancel_state, cancel_reason, result_markdown, result_sha256, \
-     result_observed_at_ms, result_recorded_at_ms, harness_summary, run_executor_kind, run_model, \
-     run_session_id, run_started_at_ms, run_ended_at_ms, usage_input_tokens, usage_output_tokens, \
+     claimed_at_ms, cancel_state, cancel_reason, deliverable_summary, \
+     deliverable_result_markdown, deliverable_result_sha256, deliverable_result_observed_at_ms, \
+     deliverable_result_recorded_at_ms, run_executor_kind, run_model, run_session_id, \
+     run_started_at_ms, run_ended_at_ms, usage_input_tokens, usage_output_tokens, \
      usage_cache_read_tokens, usage_cache_write_tokens, usage_reasoning_tokens, created_at_ms, \
      updated_at_ms, finished_at_ms, terminal_at_ms, archived_at_ms";
 
@@ -86,12 +87,12 @@ pub struct TaskRow {
     pub claimed_at_ms: Option<i64>,
     pub cancel_state: Option<CancelState>,
     pub cancel_reason: Option<String>,
-    pub result_markdown: Option<String>,
-    pub result_sha256: Option<String>,
+    pub deliverable_result_markdown: Option<String>,
+    pub deliverable_result_sha256: Option<String>,
     /// The Worker stamp ordering Result writes; never exposed on the wire.
-    pub result_observed_at_ms: Option<i64>,
-    pub result_recorded_at_ms: Option<i64>,
-    pub harness_summary: Option<String>,
+    pub deliverable_result_observed_at_ms: Option<i64>,
+    pub deliverable_result_recorded_at_ms: Option<i64>,
+    pub deliverable_summary: Option<String>,
     pub run: RunRow,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
@@ -163,11 +164,11 @@ pub(crate) fn task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
         claimed_at_ms: row.get("claimed_at_ms")?,
         cancel_state,
         cancel_reason: row.get("cancel_reason")?,
-        result_markdown: row.get("result_markdown")?,
-        result_sha256: row.get("result_sha256")?,
-        result_observed_at_ms: row.get("result_observed_at_ms")?,
-        result_recorded_at_ms: row.get("result_recorded_at_ms")?,
-        harness_summary: row.get("harness_summary")?,
+        deliverable_result_markdown: row.get("deliverable_result_markdown")?,
+        deliverable_result_sha256: row.get("deliverable_result_sha256")?,
+        deliverable_result_observed_at_ms: row.get("deliverable_result_observed_at_ms")?,
+        deliverable_result_recorded_at_ms: row.get("deliverable_result_recorded_at_ms")?,
+        deliverable_summary: row.get("deliverable_summary")?,
         run: RunRow {
             executor_kind: run_executor_kind,
             model: row.get("run_model")?,

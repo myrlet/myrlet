@@ -28,6 +28,7 @@ mod blocking;
 mod cancel;
 mod claims;
 mod config_watch;
+mod deliverables;
 mod intent;
 mod local;
 mod maintenance;
@@ -124,6 +125,7 @@ impl WorkerRuntime {
         let lock = InstanceLock::acquire(&home.worker_lock())?;
         ensure_private_dir(&home.worker_dir())?;
         let store = TaskStore::open(home.worker_tasks_dir())?;
+        store.reconcile_deliverables()?;
         let inventory = config.inventory();
         let adapters = config.build_adapters().into_iter().collect();
         tls::warn_plaintext_hub(&config.hub);

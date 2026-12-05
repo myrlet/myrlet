@@ -102,6 +102,41 @@ pub struct CancelReport {
     pub acked: bool,
 }
 
+/// One explicitly registered Artifact staged locally until the Hub confirms it.
+///
+/// The staged copy is a private snapshot of the Harness file, so restart recovery never
+/// depends on the original source path. It is released only after Hub confirmation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingArtifact {
+    pub artifact_id: String,
+    /// Original display filename; never a path.
+    pub name: String,
+    pub media_type: Option<String>,
+    pub size_bytes: u64,
+    /// Lowercase hex SHA-256 of the staged bytes.
+    pub sha256: String,
+    /// `worker/tasks/<taskId>/artifacts/<artifactId>`.
+    pub staged_path: PathBuf,
+    /// The Hub verified and published the Artifact; the staged copy may be released.
+    pub confirmed: bool,
+    /// A removal was requested and still owes a Hub DELETE.
+    pub remove_pending: bool,
+}
+
+/// One explicitly registered Link, retained until the Hub acknowledges its metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingLink {
+    pub link_id: String,
+    pub title: Option<String>,
+    pub url: String,
+    /// The Hub stored this Link.
+    pub registered: bool,
+    /// A removal was requested and still owes a Hub DELETE.
+    pub remove_pending: bool,
+}
+
 /// One locally retained Task: durable correlation, pending report intent, and the last
 /// content hashes and Activity offset reconciled with the Hub.
 ///
@@ -147,6 +182,12 @@ pub struct LocalTaskRecord {
     /// Whether the Hub verified and confirmed the exact Harness stdout archive. The local
     /// directory is retained until this becomes true.
     pub archive_confirmed: bool,
+    /// Explicitly registered Artifacts still owed to the Hub.
+    #[serde(default)]
+    pub deliverable_artifacts: Vec<PendingArtifact>,
+    /// Explicitly registered Links still owed to the Hub.
+    #[serde(default)]
+    pub deliverable_links: Vec<PendingLink>,
     /// Complete prompts and skill files captured by the first committed claim. The
     /// execution-local CLI reads this snapshot; it never follows later catalog edits.
     pub claim_context_snapshot: Option<ClaimContextSnapshot>,
@@ -196,6 +237,8 @@ impl LocalTaskRecord {
             cancel: None,
             activity: ActivityCheckpoint::fresh(),
             archive_confirmed: false,
+            deliverable_artifacts: Vec::new(),
+            deliverable_links: Vec::new(),
             claim_context_snapshot: None,
             submit_error: None,
             terminal_at_ms: None,
@@ -264,14 +307,29 @@ impl LocalTaskRecord {
     }
 
     /// Whether nothing is still owed to the Hub for this Task: the Finish is acknowledged
-    /// and no Progress intent, Result intent, or unacked cancel remains. Only a settled Task
-    /// may be pruned, so a running, recovering, or still-reporting Task directory is never
-    /// removed.
+    /// and no Progress intent, Result intent, Deliverable operation, or unacked cancel
+    /// remains. Only a settled Task may be pruned, so a running, recovering, or
+    /// still-reporting Task directory is never removed.
     pub fn settled(&self) -> bool {
         self.finish_acked()
             && self.progress_pending.is_none()
             && self.result_pending.is_none()
             && self.cancel.as_ref().is_none_or(|cancel| cancel.acked)
+            && self.deliverable_settled()
+    }
+
+    /// Whether every Deliverable operation is acknowledged and no staged copy remains owed.
+    ///
+    /// An unconfirmed Artifact or unregistered Link blocks pruning, and so does a pending
+    /// removal: the Hub has not yet confirmed that the entry is gone.
+    pub fn deliverable_settled(&self) -> bool {
+        self.deliverable_artifacts
+            .iter()
+            .all(|artifact| artifact.confirmed && !artifact.remove_pending)
+            && self
+                .deliverable_links
+                .iter()
+                .all(|link| link.registered && !link.remove_pending)
     }
 
     /// Whether this Task's Harness stdout must be archived on the Hub.

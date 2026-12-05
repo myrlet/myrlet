@@ -1,6 +1,6 @@
 import { ArrowUpRight, ChevronRight, CircleDot, File, FileText, GitCommitHorizontal, GitPullRequest, Link2 } from "lucide-react";
 
-import type { TaskRecord } from "../../api/types";
+import type { ArtifactMetadata, TaskRecord } from "../../api/types";
 import type { TaskDeliverable } from "../../model/taskDeliverables";
 import { hasResult } from "../../model/taskResult";
 
@@ -12,6 +12,14 @@ const presentation = {
   document: [FileText, "文档"],
   link: [Link2, "链接"],
 } as const;
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kib = bytes / 1024;
+  if (kib < 1024) return `${kib.toFixed(1)} KiB`;
+  const mib = kib / 1024;
+  return `${mib.toFixed(1)} MiB`;
+}
 
 function ResourceList({
   resources,
@@ -65,20 +73,61 @@ function ResourceList({
   );
 }
 
-/** Outputs only: PRs, commits, files, documents, and report Markdown. */
+function ArtifactList({
+  artifacts,
+  onDownload,
+}: {
+  readonly artifacts: readonly ArtifactMetadata[];
+  readonly onDownload?: (artifact: ArtifactMetadata) => void;
+}) {
+  if (artifacts.length === 0) return null;
+  return (
+    <ul className="task-deliverable-list" aria-label="Artifacts">
+      {artifacts.map((artifact) => (
+        <li key={artifact.id}>
+          <a
+            className="task-deliverable"
+            href="#"
+            title={`下载 ${artifact.name}`}
+            onClick={(event) => {
+              event.preventDefault();
+              onDownload?.(artifact);
+            }}
+          >
+            <File className="task-deliverable-icon" size={15} aria-hidden="true" />
+            <span className="task-deliverable-copy">
+              <strong>{artifact.name}</strong>
+              <span>
+                {formatBytes(artifact.sizeBytes)}
+                {artifact.mediaType ? ` · ${artifact.mediaType}` : ""}
+              </span>
+            </span>
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Outputs only: Summary, Artifacts, Links, and the Result Markdown. */
 export function TaskDeliverables({
   task,
   outputs,
   loaded,
   onOpenReport,
+  onDownloadArtifact,
 }: {
   readonly task: TaskRecord;
   readonly outputs: readonly TaskDeliverable[];
   readonly loaded: boolean;
   readonly onOpenReport: (markdown: string, recordedAtMs: number | null) => void;
+  readonly onDownloadArtifact?: (artifact: ArtifactMetadata) => void;
 }) {
-  const { resultMarkdown, resultRecordedAtMs } = task;
+  const result = task.deliverable.result;
+  const summary = task.deliverable.summary?.trim() ? task.deliverable.summary : null;
   const hasReport = hasResult(task);
+  const isEmpty = outputs.length === 0 && task.deliverable.artifacts.length === 0 && !hasReport && !summary;
 
   return (
     <section className="task-deliverables" aria-label="交付物">
@@ -89,16 +138,18 @@ export function TaskDeliverables({
             type="button"
             className="task-section-link view-result"
             data-report-trigger="true"
-            onClick={() => onOpenReport(resultMarkdown ?? "", resultRecordedAtMs)}
+            onClick={() => onOpenReport(result?.markdown ?? "", result?.recordedAtMs ?? null)}
           >
             <FileText size={13} aria-hidden="true" />
             查看结果
           </button>
         ) : null}
       </div>
+      {summary ? <p className="task-section-summary">{summary}</p> : null}
+      <ArtifactList artifacts={task.deliverable.artifacts} onDownload={onDownloadArtifact} />
       {outputs.length > 0 ? (
         <ResourceList resources={outputs} ariaLabel="交付物列表" />
-      ) : !hasReport && loaded ? (
+      ) : isEmpty && loaded ? (
         <p className="task-section-empty">暂无交付物。</p>
       ) : null}
     </section>

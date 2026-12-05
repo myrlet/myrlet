@@ -12,10 +12,13 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use myrlet_protocol::{HubEventEnvelope, TaskId, WorkerId};
+use myrlet_protocol::{
+    ArtifactChunkRequest, ArtifactFinalizeRequest, ArtifactRegistrationRequest, HubEventEnvelope,
+    LinkRegistrationRequest, TaskId, WorkerId,
+};
 use myrlet_store::{HubStore, StoreError};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -234,4 +237,156 @@ pub async fn read_result(
         .worker_result(worker.worker_id, TaskId::new(task_id))
         .await?;
     Ok(Json(view).into_response())
+}
+
+/// `PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}`.
+pub async fn register_artifact(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path((task_id, artifact_id)): Path<(String, String)>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let root = state.config.home.hub_artifacts_dir();
+    worker_write(
+        state,
+        headers,
+        body,
+        move |store, worker_id, request: ArtifactRegistrationRequest, now_ms| async move {
+            store
+                .register_artifact(
+                    root,
+                    worker_id,
+                    TaskId::new(task_id),
+                    artifact_id,
+                    request,
+                    now_ms,
+                )
+                .await
+        },
+    )
+    .await
+}
+
+/// `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/chunks`.
+pub async fn report_artifact_chunk(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path((task_id, artifact_id)): Path<(String, String)>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let root = state.config.home.hub_artifacts_dir();
+    worker_write(
+        state,
+        headers,
+        body,
+        move |store, worker_id, request: ArtifactChunkRequest, now_ms| async move {
+            store
+                .record_artifact_chunk(
+                    root,
+                    worker_id,
+                    TaskId::new(task_id),
+                    artifact_id,
+                    request,
+                    now_ms,
+                )
+                .await
+                .map(|receipt| (receipt, Vec::new()))
+        },
+    )
+    .await
+}
+
+/// `POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/finalize`.
+pub async fn finalize_artifact(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path((task_id, artifact_id)): Path<(String, String)>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let root = state.config.home.hub_artifacts_dir();
+    worker_write(
+        state,
+        headers,
+        body,
+        move |store, worker_id, _request: ArtifactFinalizeRequest, now_ms| async move {
+            store
+                .finalize_artifact(root, worker_id, TaskId::new(task_id), artifact_id, now_ms)
+                .await
+        },
+    )
+    .await
+}
+
+/// `DELETE /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}`.
+pub async fn delete_artifact(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path((task_id, artifact_id)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let root = state.config.home.hub_artifacts_dir();
+    delete_worker_resource(state, headers, move |store, worker_id, now_ms| async move {
+        store
+            .delete_artifact(root, worker_id, TaskId::new(task_id), artifact_id, now_ms)
+            .await
+    })
+    .await
+}
+
+/// `PUT /v1/worker/tasks/{taskId}/deliverable/links/{linkId}`.
+pub async fn register_link(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path((task_id, link_id)): Path<(String, String)>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    worker_write(
+        state,
+        headers,
+        body,
+        move |store, worker_id, request: LinkRegistrationRequest, now_ms| async move {
+            store
+                .register_link(worker_id, TaskId::new(task_id), link_id, request, now_ms)
+                .await
+        },
+    )
+    .await
+}
+
+/// `DELETE /v1/worker/tasks/{taskId}/deliverable/links/{linkId}`.
+pub async fn delete_link(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path((task_id, link_id)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    delete_worker_resource(state, headers, move |store, worker_id, now_ms| async move {
+        store
+            .delete_link(worker_id, TaskId::new(task_id), link_id, now_ms)
+            .await
+    })
+    .await
+}
+
+/// Authenticate, fence, and run one Worker DELETE that returns no body.
+async fn delete_worker_resource<F, Fut>(
+    state: HubState,
+    headers: HeaderMap,
+    op: F,
+) -> Result<Response, ApiError>
+where
+    F: FnOnce(Arc<HubStore>, WorkerId, i64) -> Fut,
+    Fut: Future<Output = Result<Vec<HubEventEnvelope>, StoreError>>,
+{
+    let worker = auth::require_worker(&state, &headers).await?;
+    let presented = connection_id(&headers)?;
+    run_bounded(state.clone(), async move {
+        let events = fenced_write(&state, &worker.worker_id, &presented, || {
+            let store = state.store.clone();
+            let worker_id = worker.worker_id.clone();
+            async move { op(store, worker_id, now_ms()).await.map_err(ApiError::from) }
+        })
+        .await?;
+        state.publish_events(events);
+        Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
 }

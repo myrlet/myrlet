@@ -54,7 +54,12 @@ export function taskDeliverables(task: TaskRecord): readonly TaskDeliverable[] {
     });
   };
 
-  const result = task.resultMarkdown;
+  // Explicit Deliverable Links are outputs the Harness registered, so they are added
+  // first and win the dedupe against a link that merely appears in the Result text.
+  for (const link of task.deliverable.links) {
+    add(link.url, link.title ?? "", "Deliverable Link");
+  }
+  const result = task.deliverable.result?.markdown ?? null;
   if (result !== null && hasResultMarkdown(result)) {
     for (const link of readReportLinks(result)) add(link.url, link.label, "Harness Result", link.status);
   }
@@ -84,5 +89,7 @@ export function taskDeliverables(task: TaskRecord): readonly TaskDeliverable[] {
 }
 
 export function isRelated(item: TaskDeliverable): boolean {
+  // An explicitly registered Deliverable Link is an output, never a related reference.
+  if (item.source === "Deliverable Link") return false;
   return item.kind === "issue" || item.source === "Task reference" || item.kind === "link";
 }

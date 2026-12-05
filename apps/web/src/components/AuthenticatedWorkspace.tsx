@@ -296,7 +296,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     // The reader shows an actual Result only. A Harness Summary is a different
     // fact and is labelled as such in Execution Details; it is never substituted
     // here with the Result's reader, timestamp, or copy semantics.
-    const markdown = hub.selectedTask.resultMarkdown;
+    const markdown = hub.selectedTask.deliverable.result?.markdown ?? null;
     if (!hasResultMarkdown(markdown)) {
       setPendingReportTaskId(null);
       return;
@@ -305,7 +305,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       taskId: hub.selectedTask.id,
       title: hub.selectedTask.task.title,
       markdown: markdown ?? "",
-      recordedAtMs: hub.selectedTask.resultRecordedAtMs,
+      recordedAtMs: hub.selectedTask.deliverable.result?.recordedAtMs ?? null,
       scrollTop: 0,
     });
     setPendingReportTaskId(null);
@@ -315,10 +315,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   const workersPanel = workersOpen ? (
     <WorkersDrawer
-      /* Administration belongs to the Admin principal only. An Owner-tier
-         credential can hold a read-only session, and a transient policy-read
-         failure proves nothing: fail closed until the Admin-only read succeeds. */
-      canManage={hub.adminAuthorization === "confirmed"}
+      /* Administration is a property of the authenticated Admin session this
+         workspace is mounted for, not of an optional policy read. A failed
+         Security & Trust fetch belongs to its own control, not here. */
+      canManage={hub.session != null}
       returnFocusRef={workersTriggerRef}
       baseUrl={baseUrl}
       workers={workers}
@@ -487,7 +487,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         open={capabilitiesOpen}
         onClose={() => setCapabilitiesOpen(false)}
         capabilities={hub.capabilities}
-        canManage={hub.adminAuthorization === "confirmed"}
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

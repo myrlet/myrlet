@@ -263,7 +263,9 @@ async fn result_reconciles_latest_content_and_clears_when_absent() {
 
     assert_eq!(hub.post_admin(&path, None, Some("{}")).await.0, 401);
     let task_path = format!("/v1/tasks/{task_id}");
-    assert!(hub.get_admin(&task_path).await.1["task"]["resultMarkdown"].is_null());
+    assert!(
+        hub.get_admin(&task_path).await.1["task"]["deliverable"]["result"]["markdown"].is_null()
+    );
 
     let report = json!({ "observedAtMs": 10, "text": "# Findings\n\n- one" });
     let recorded = hub
@@ -285,7 +287,7 @@ async fn result_reconciles_latest_content_and_clears_when_absent() {
         .await;
     assert_eq!(replaced.0, 200, "{}", replaced.1);
     assert_eq!(
-        hub.get_admin(&task_path).await.1["task"]["resultMarkdown"],
+        hub.get_admin(&task_path).await.1["task"]["deliverable"]["result"]["markdown"],
         "# Different"
     );
 
@@ -318,7 +320,9 @@ async fn result_reconciles_latest_content_and_clears_when_absent() {
         .await;
     assert_eq!(cleared.0, 200, "{}", cleared.1);
     assert_eq!(cleared.1["cleared"], true);
-    assert!(hub.get_admin(&task_path).await.1["task"]["resultMarkdown"].is_null());
+    assert!(
+        hub.get_admin(&task_path).await.1["task"]["deliverable"]["result"]["markdown"].is_null()
+    );
     let repeat = hub
         .post_worker(
             &path,

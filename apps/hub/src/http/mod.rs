@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::HeaderMap;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 use futures::StreamExt;
 use myrlet_protocol::{WorkerId, CONNECTION_ID_HEADER};
@@ -51,6 +51,10 @@ pub fn build_router(state: HubState) -> Router {
         .route("/v1/tasks/:id/eligibility", get(tasks::task_eligibility))
         .route("/v1/tasks/:id/activity", get(tasks::task_activity))
         .route("/v1/tasks/:id/archive", get(tasks::task_archive))
+        .route(
+            "/v1/tasks/:id/deliverable/artifacts/:artifact_id",
+            get(tasks::task_artifact),
+        )
         .route("/v1/task-bundles/import", post(tasks::import_bundle))
         .route(
             "/v1/capabilities",
@@ -125,6 +129,22 @@ pub fn build_router(state: HubState) -> Router {
         .route(
             "/v1/worker/tasks/:task_id/archive/finalize",
             post(reports::report_archive_finalize),
+        )
+        .route(
+            "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id",
+            put(reports::register_artifact).delete(reports::delete_artifact),
+        )
+        .route(
+            "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/chunks",
+            post(reports::report_artifact_chunk),
+        )
+        .route(
+            "/v1/worker/tasks/:task_id/deliverable/artifacts/:artifact_id/finalize",
+            post(reports::finalize_artifact),
+        )
+        .route(
+            "/v1/worker/tasks/:task_id/deliverable/links/:link_id",
+            put(reports::register_link).delete(reports::delete_link),
         )
         .method_not_allowed_fallback(|| async { ApiError::method_not_allowed() })
         .fallback(ui::serve_ui)

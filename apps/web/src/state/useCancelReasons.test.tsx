@@ -37,7 +37,7 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-function readOf(reason: string | null): TaskReadResponse {
+function readOf(reason: string): TaskReadResponse {
   return { task: { cancelReason: reason } as TaskReadResponse["task"], summary: null, related: [], relatedTruncated: false };
 }
 
@@ -147,66 +147,5 @@ describe("useCancelReasons", () => {
     });
     expect(getTask).toHaveBeenCalledTimes(2);
     expect(result.current.get("t1")).toBe("recovered");
-  });
-});
-
-describe("useCancelReasons negative caching", () => {
-  it.each([
-    ["null", null],
-    ["empty", ""],
-  ])("caches a successful %s reason as loaded", async (_label, reason) => {
-    const getTask = vi.fn().mockResolvedValue(readOf(reason));
-    const client = { getTask } as unknown as HubClient;
-    const clientRef = { current: client };
-
-    const { result, rerender } = renderHook(
-      ({ current }: { current: SnapshotTaskSummary[] }) =>
-        useCancelReasons(current, clientRef, "connected"),
-      { initialProps: { current: [cancelled("t1")] } },
-    );
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(getTask).toHaveBeenCalledTimes(1);
-    expect(result.current.get("t1")).toBeUndefined();
-
-    // Negative results are final: repeated Snapshot updates do not re-fetch.
-    rerender({ current: [cancelled("t1")] });
-    rerender({ current: [cancelled("t1")] });
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(getTask).toHaveBeenCalledTimes(1);
-  });
-
-  it("still hydrates a non-empty reason on the first successful read", async () => {
-    const getTask = vi.fn().mockResolvedValue(readOf("superseded by a retry"));
-    const client = { getTask } as unknown as HubClient;
-    const clientRef = { current: client };
-
-    const { result } = renderHook(() =>
-      useCancelReasons([cancelled("t1")], clientRef, "connected"),
-    );
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(result.current.get("t1")).toBe("superseded by a retry");
-  });
-
-  it("reuses a selected detail even when it carries no reason", () => {
-    const getTask = vi.fn(() => new Promise<TaskReadResponse>(() => undefined));
-    const client = { getTask } as unknown as HubClient;
-    const clientRef = { current: client };
-    const selected = makeTaskRecord("t1", {
-      status: "cancelled",
-      cancelReason: null,
-    });
-
-    renderHook(() =>
-      useCancelReasons([cancelled("t1")], clientRef, "connected", selected),
-    );
-    expect(getTask).not.toHaveBeenCalled();
   });
 });

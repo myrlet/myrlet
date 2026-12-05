@@ -56,7 +56,7 @@ fn activity() -> ActivityUploadRequest {
             is_error: None,
             status: None,
         }],
-        harness_summary: None,
+        summary: None,
     }
 }
 

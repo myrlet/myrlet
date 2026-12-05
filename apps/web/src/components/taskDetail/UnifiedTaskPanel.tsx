@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
-import type { ProgressSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
+import type { ArtifactMetadata, ProgressSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
 import { formatDuration } from "../../format";
 import { shortId } from "../../model/shortId";
 import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
@@ -206,6 +206,27 @@ export function UnifiedTaskPanel({
   const running = task.status === "dispatched" && task.run?.endedAtMs == null;
   const live = running && task.run?.startedAtMs != null && !task.cancelState && hubConnected && online !== false;
 
+  const downloadArtifact = useCallback(
+    (artifact: ArtifactMetadata) => {
+      const client = effectiveClientRef.current;
+      if (client === null) return;
+      void client
+        .getTaskArtifact(task.id, artifact.id)
+        .then((blob) => {
+          const url = URL.createObjectURL(blob);
+          const anchor = document.createElement("a");
+          anchor.href = url;
+          anchor.download = artifact.name;
+          document.body.appendChild(anchor);
+          anchor.click();
+          anchor.remove();
+          URL.revokeObjectURL(url);
+        })
+        .catch(() => undefined);
+    },
+    [effectiveClientRef, task.id],
+  );
+
   /* Parse deliverables once here, not in both children, and off the initial
      bundle: the Markdown extractor is loaded on demand. */
   const deliverables = useTaskDeliverables(task);
@@ -215,6 +236,7 @@ export function UnifiedTaskPanel({
       outputs={deliverables.outputs}
       loaded={deliverables.loaded}
       onOpenReport={onOpenReport}
+      onDownloadArtifact={downloadArtifact}
     />
   );
   const planSection = (

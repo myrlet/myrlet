@@ -86,7 +86,11 @@ async fn an_unreadable_result_file_never_clears_the_hub_copy() {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let shown = show(&client, &task);
-        let stored = record(&shown).and_then(|task| task.get("resultMarkdown"));
+        let stored = record(&shown).and_then(|task| {
+            task.get("deliverable")
+                .and_then(|d| d.get("result"))
+                .and_then(|r| r.get("markdown"))
+        });
         assert_ne!(
             stored,
             Some(&serde_json::Value::String("# Second result\n".to_owned())),

@@ -103,3 +103,65 @@ pub(super) fn parse_result(scanner: &mut Scanner) -> Result<LocalCommand, CliErr
         other => Err(usage(format!("unknown result command {other:?}"))),
     }
 }
+
+/// `deliverable artifact add|remove` or `deliverable link add|remove`.
+pub(super) fn parse_deliverable(scanner: &mut Scanner) -> Result<LocalCommand, CliError> {
+    match scanner.take_token().as_deref() {
+        Some("artifact") => match scanner.take_token().as_deref() {
+            Some("add") => {
+                let mut raw = RawArgs::parse(scanner)?;
+                let task_id = raw.positional("deliverable artifact add <task-id> <path>")?;
+                let path = raw.positional("deliverable artifact add <task-id> <path>")?;
+                raw.finish("deliverable artifact add")?;
+                Ok(LocalCommand::DeliverableArtifactAdd {
+                    task_id: TaskId::new(task_id),
+                    path,
+                })
+            }
+            Some("remove") => {
+                let mut raw = RawArgs::parse(scanner)?;
+                let task_id =
+                    raw.positional("deliverable artifact remove <task-id> <artifact-id>")?;
+                let artifact_id =
+                    raw.positional("deliverable artifact remove <task-id> <artifact-id>")?;
+                raw.finish("deliverable artifact remove")?;
+                Ok(LocalCommand::DeliverableArtifactRemove {
+                    task_id: TaskId::new(task_id),
+                    artifact_id,
+                })
+            }
+            Some(other) => Err(usage(format!(
+                "unknown deliverable artifact command {other:?}"
+            ))),
+            None => Err(usage("deliverable artifact requires add or remove")),
+        },
+        Some("link") => match scanner.take_token().as_deref() {
+            Some("add") => {
+                let mut raw = RawArgs::parse(scanner)?;
+                let task_id = raw.positional("deliverable link add <task-id> <url> [--title]")?;
+                let url = raw.positional("deliverable link add <task-id> <url> [--title]")?;
+                let title = raw.single("--title")?;
+                raw.finish("deliverable link add")?;
+                Ok(LocalCommand::DeliverableLinkAdd {
+                    task_id: TaskId::new(task_id),
+                    url,
+                    title,
+                })
+            }
+            Some("remove") => {
+                let mut raw = RawArgs::parse(scanner)?;
+                let task_id = raw.positional("deliverable link remove <task-id> <link-id>")?;
+                let link_id = raw.positional("deliverable link remove <task-id> <link-id>")?;
+                raw.finish("deliverable link remove")?;
+                Ok(LocalCommand::DeliverableLinkRemove {
+                    task_id: TaskId::new(task_id),
+                    link_id,
+                })
+            }
+            Some(other) => Err(usage(format!("unknown deliverable link command {other:?}"))),
+            None => Err(usage("deliverable link requires add or remove")),
+        },
+        Some(other) => Err(usage(format!("unknown deliverable command {other:?}"))),
+        None => Err(usage("deliverable requires artifact or link")),
+    }
+}

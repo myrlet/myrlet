@@ -5,6 +5,7 @@
  */
 
 import type {
+  Deliverable,
   SnapshotTaskSummary,
   TaskDefinition,
   TaskRecord,
@@ -12,6 +13,10 @@ import type {
   WorkerDetail,
   WorkerRecord,
 } from "../api/types";
+
+export function makeDeliverable(overrides: Partial<Deliverable> = {}): Deliverable {
+  return { summary: null, result: null, artifacts: [], links: [], ...overrides };
+}
 
 function definition(overrides: Partial<TaskDefinition> = {}): TaskDefinition {
   return {
@@ -81,10 +86,7 @@ export function makeTaskRecord(id: string, overrides: Partial<TaskRecord> = {}):
     cancelReason: null,
     progress: null,
     blockedBy: [],
-    resultMarkdown: null,
-    resultSha256: null,
-    resultRecordedAtMs: null,
-    harnessSummary: null,
+    deliverable: makeDeliverable(),
     activityCount: 0,
     run: null,
     subtree: { total: 1, held: 0, queued: 1, dispatched: 0, finished: 0, cancelled: 0 },

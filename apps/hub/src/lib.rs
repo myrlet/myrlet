@@ -41,6 +41,11 @@ pub enum HubError {
 pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     let _lock = myrlet_protocol::InstanceLock::acquire(&config.home.hub_lock())?;
     let store = HubStore::open(&config.home.hub_database())?;
+    // Reconcile interrupted Artifact uploads/finalization before any read can observe a
+    // confirmed row with a missing or unverified file.
+    store
+        .reconcile_artifacts(config.home.hub_artifacts_dir(), state::now_ms())
+        .await?;
     let hub_id = store.hub_id().await?;
     let state = HubState::new(config.clone(), Arc::new(store), hub_id);
     let listener = TcpListener::bind(config.bind_addr).await?;

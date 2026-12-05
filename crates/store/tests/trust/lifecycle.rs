@@ -60,7 +60,13 @@ async fn an_in_flight_claim_survives_a_later_inventory_change() {
     let view = store.get_task(first.id).await.unwrap();
     assert_eq!(view.claimed_worker_id, Some(worker()));
     assert_eq!(view.slot_id.as_ref().unwrap().as_str(), "slot-1");
-    assert_eq!(view.result_markdown.as_deref(), Some("# Findings"));
+    assert_eq!(
+        view.deliverable
+            .result
+            .as_ref()
+            .map(|r| r.markdown.as_str()),
+        Some("# Findings")
+    );
 }
 
 #[tokio::test]

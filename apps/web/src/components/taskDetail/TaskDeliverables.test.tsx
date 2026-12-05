@@ -1,15 +1,15 @@
 /**
  * Result vs Summary semantics on the Task surface.
  *
- * `harnessSummary` is the Harness's last assistant text, explicitly not a
+ * A Deliverable Summary is the Harness's last assistant text, explicitly not a
  * Result. The Result reader and its "view result" trigger must be driven only
- * by `resultMarkdown`; a Summary never masquerades as one.
+ * by `deliverable.result`; a Summary never masquerades as one.
  */
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { makeTaskRecord } from "../../test/fixtures";
+import { makeDeliverable, makeTaskRecord } from "../../test/fixtures";
 import { TaskDeliverables } from "./TaskDeliverables";
 
 afterEach(cleanup);
@@ -20,32 +20,45 @@ function renderDeliverables(task: ReturnType<typeof makeTaskRecord>) {
   );
 }
 
+function withResult(markdown: string) {
+  return makeDeliverable({
+    result: { markdown, sha256: "a".repeat(64), recordedAtMs: 1 },
+  });
+}
+
 describe("TaskDeliverables Result presence", () => {
   it("offers the reader for a Result-only Task", () => {
-    renderDeliverables(makeTaskRecord("result-only", { resultMarkdown: "# Result" }));
+    renderDeliverables(
+      makeTaskRecord("result-only", { deliverable: withResult("# Result") }),
+    );
     expect(screen.getByRole("button", { name: "查看结果" })).toBeTruthy();
     expect(screen.queryByText("暂无交付物。")).toBeNull();
   });
 
-  it("does not treat a Summary-only Task as having a Result", () => {
+  it("shows a Summary-only Task without treating it as a Result", () => {
     renderDeliverables(
-      makeTaskRecord("summary-only", { harnessSummary: "Interim assistant message" }),
+      makeTaskRecord("summary-only", {
+        deliverable: makeDeliverable({ summary: "Interim assistant message" }),
+      }),
     );
     expect(screen.queryByRole("button", { name: "查看结果" })).toBeNull();
-    expect(screen.getByText("暂无交付物。")).toBeTruthy();
+    expect(screen.getByText("Interim assistant message")).toBeTruthy();
+    expect(screen.queryByText("暂无交付物。")).toBeNull();
   });
 
   it("offers the reader when both are present, without confusing the sources", () => {
     renderDeliverables(
       makeTaskRecord("both", {
-        resultMarkdown: "# Result",
-        harnessSummary: "Interim assistant message",
+        deliverable: makeDeliverable({
+          summary: "Interim assistant message",
+          result: { markdown: "# Result", sha256: "a".repeat(64), recordedAtMs: 1 },
+        }),
       }),
     );
     expect(screen.getByRole("button", { name: "查看结果" })).toBeTruthy();
   });
 
-  it("states the empty case when neither is present", () => {
+  it("states the empty case when no part is present", () => {
     renderDeliverables(makeTaskRecord("neither"));
     expect(screen.queryByRole("button", { name: "查看结果" })).toBeNull();
     expect(screen.getByText("暂无交付物。")).toBeTruthy();

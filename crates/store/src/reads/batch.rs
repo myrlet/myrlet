@@ -12,8 +12,8 @@ use std::fmt::Write as _;
 use rusqlite::{params_from_iter, Connection};
 
 use myrlet_protocol::{
-    BlockingDependency, ProgressFileDocument, SnapshotTaskSummary, SubtreeCounts, TaskId,
-    TaskRecord, TaskStatus,
+    ArtifactMetadata, BlockingDependency, Deliverable, DeliverableResult, LinkMetadata,
+    ProgressFileDocument, SnapshotTaskSummary, SubtreeCounts, TaskId, TaskRecord, TaskStatus,
 };
 
 use crate::error::StoreError;
@@ -28,11 +28,20 @@ pub(crate) struct Derived {
     documents: HashMap<TaskId, ProgressFileDocument>,
     activity_counts: HashMap<TaskId, u64>,
     subtrees: HashMap<TaskId, SubtreeCounts>,
+    artifacts: HashMap<TaskId, Vec<ArtifactMetadata>>,
+    links: HashMap<TaskId, Vec<LinkMetadata>>,
 }
 
 impl Derived {
     /// Fetch every derived field for the unique IDs of `rows`.
-    pub(crate) fn load(conn: &Connection, rows: &[TaskRow]) -> Result<Self, StoreError> {
+    ///
+    /// Deliverable metadata is loaded only for full Task records; a Snapshot or list summary
+    /// never carries it, so those reads skip the two extra queries.
+    pub(crate) fn load(
+        conn: &Connection,
+        rows: &[TaskRow],
+        include_deliverable: bool,
+    ) -> Result<Self, StoreError> {
         let ids = unique_task_ids(rows);
         if ids.is_empty() {
             return Ok(Self::default());
@@ -43,6 +52,16 @@ impl Derived {
             documents: load_progress_documents(conn, &ids)?,
             activity_counts: load_activity_counts(conn, &ids)?,
             subtrees: load_subtree_counts(conn, &ids)?,
+            artifacts: if include_deliverable {
+                load_artifacts(conn, &ids)?
+            } else {
+                HashMap::new()
+            },
+            links: if include_deliverable {
+                load_links(conn, &ids)?
+            } else {
+                HashMap::new()
+            },
         })
     }
 
@@ -93,10 +112,12 @@ impl Derived {
             claimed_at_ms: row.claimed_at_ms,
             cancel_state: row.cancel_state,
             cancel_reason: row.cancel_reason.clone(),
-            result_markdown: row.result_markdown.clone(),
-            result_sha256: row.result_sha256.clone(),
-            result_recorded_at_ms: row.result_recorded_at_ms,
-            harness_summary: row.harness_summary.clone(),
+            deliverable: Deliverable {
+                summary: row.deliverable_summary.clone(),
+                result: result_projection(row)?,
+                artifacts: self.artifacts.remove(id).unwrap_or_default(),
+                links: self.links.remove(id).unwrap_or_default(),
+            },
             progress: self.documents.remove(id).map(|document| document.progress),
             activity_count: self.activity_counts.remove(id).unwrap_or(0),
             run: row.run.run_record(),
@@ -110,19 +131,19 @@ pub(crate) fn summaries(
     conn: &Connection,
     rows: &[TaskRow],
 ) -> Result<Vec<SnapshotTaskSummary>, StoreError> {
-    let mut derived = Derived::load(conn, rows)?;
+    let mut derived = Derived::load(conn, rows, false)?;
     Ok(rows.iter().map(|row| derived.summary(row)).collect())
 }
 
 /// Authoritative Task records for one bounded page of rows, in row order.
 pub(crate) fn records(conn: &Connection, rows: &[TaskRow]) -> Result<Vec<TaskRecord>, StoreError> {
-    let mut derived = Derived::load(conn, rows)?;
+    let mut derived = Derived::load(conn, rows, true)?;
     rows.iter().map(|row| derived.record(row)).collect()
 }
 
 /// One Task record assembled from batched derived data.
 pub(crate) fn record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, StoreError> {
-    let mut derived = Derived::load(conn, std::slice::from_ref(row))?;
+    let mut derived = Derived::load(conn, std::slice::from_ref(row), true)?;
     derived.record(row)
 }
 
@@ -285,6 +306,102 @@ fn load_activity_counts(
         for row in rows {
             let (task_id, count) = row?;
             map.insert(TaskId::new(task_id), u64::try_from(count).unwrap_or(0));
+        }
+    }
+    Ok(map)
+}
+
+/// Build the Deliverable Result part, or `None` when the Task has no Result.
+///
+/// A stored Markdown body without its digest or observation time is a corrupt row, never a
+/// half-populated wire value.
+fn result_projection(row: &TaskRow) -> Result<Option<DeliverableResult>, StoreError> {
+    let Some(markdown) = &row.deliverable_result_markdown else {
+        return Ok(None);
+    };
+    let (Some(sha256), Some(recorded_at_ms)) = (
+        row.deliverable_result_sha256.clone(),
+        row.deliverable_result_recorded_at_ms,
+    ) else {
+        return Err(StoreError::corrupt(
+            "a stored Result is missing its digest or observation time",
+        ));
+    };
+    Ok(Some(DeliverableResult {
+        markdown: markdown.clone(),
+        sha256,
+        recorded_at_ms,
+    }))
+}
+
+/// Confirmed Artifact metadata per Task, ordered by `artifact_id`.
+fn load_artifacts(
+    conn: &Connection,
+    ids: &[TaskId],
+) -> Result<HashMap<TaskId, Vec<ArtifactMetadata>>, StoreError> {
+    let mut map: HashMap<TaskId, Vec<ArtifactMetadata>> = HashMap::new();
+    for chunk in ids.chunks(PARAM_CHUNK) {
+        let sql = format!(
+            "SELECT task_id, artifact_id, name, media_type, size_bytes, sha256 \
+             FROM task_artifacts WHERE task_id IN ({}) AND confirmed_at_ms IS NOT NULL \
+             ORDER BY task_id ASC, artifact_id ASC",
+            placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })?;
+        for row in rows {
+            let (task_id, id, name, media_type, size_bytes, sha256) = row?;
+            let size_bytes = u64::try_from(size_bytes)
+                .map_err(|_| StoreError::corrupt("stored Artifact size is negative"))?;
+            map.entry(TaskId::new(task_id))
+                .or_default()
+                .push(ArtifactMetadata {
+                    id,
+                    name,
+                    media_type,
+                    size_bytes,
+                    sha256,
+                });
+        }
+    }
+    Ok(map)
+}
+
+/// Link metadata per Task, ordered by `link_id`.
+fn load_links(
+    conn: &Connection,
+    ids: &[TaskId],
+) -> Result<HashMap<TaskId, Vec<LinkMetadata>>, StoreError> {
+    let mut map: HashMap<TaskId, Vec<LinkMetadata>> = HashMap::new();
+    for chunk in ids.chunks(PARAM_CHUNK) {
+        let sql = format!(
+            "SELECT task_id, link_id, title, url FROM task_links WHERE task_id IN ({}) \
+             ORDER BY task_id ASC, link_id ASC",
+            placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (task_id, id, title, url) = row?;
+            map.entry(TaskId::new(task_id))
+                .or_default()
+                .push(LinkMetadata { id, title, url });
         }
     }
     Ok(map)

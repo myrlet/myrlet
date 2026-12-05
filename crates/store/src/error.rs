@@ -39,6 +39,20 @@ pub enum StoreError {
     ArchiveTooLarge,
     #[error("archive verification failed: the declared length or checksum does not match")]
     ArchiveVerificationFailed,
+    #[error("the Artifact ID was reused with different metadata or bytes")]
+    ArtifactConflict,
+    #[error("Artifact chunk offset does not continue the accepted prefix")]
+    ArtifactOffsetGap,
+    #[error("Artifact verification failed: the length or checksum does not match")]
+    ArtifactVerificationFailed,
+    #[error("the Task already has the maximum number of Artifacts")]
+    ArtifactLimitExceeded,
+    #[error("the Artifact exceeds a fixed size bound")]
+    ArtifactTooLarge,
+    #[error("the Link ID was reused with different metadata")]
+    LinkConflict,
+    #[error("the Task already has the maximum number of Links")]
+    LinkLimitExceeded,
     #[error("invalid input: {0}")]
     InvalidInput(String),
     #[error("event cursor is older than the retained window")]

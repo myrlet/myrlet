@@ -120,10 +120,10 @@ export function InlineExecutionDetails({
 
       {expanded ? (
         <div className="inline-exec-details-body raw-logs">
-          {task.harnessSummary?.trim() ? (
+          {task.deliverable.summary?.trim() ? (
             <details className="raw-logs-dialog-summary">
               <summary>Harness 最后消息</summary>
-              <p>{task.harnessSummary}</p>
+              <p>{task.deliverable.summary}</p>
             </details>
           ) : null}
           <ActivityTabView

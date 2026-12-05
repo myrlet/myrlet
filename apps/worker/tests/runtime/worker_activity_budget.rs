@@ -356,11 +356,7 @@ async fn a_final_summary_and_run_record_are_uploaded_before_finish() {
         .iter()
         .rev()
         .find_map(|report| match report {
-            Report::Activity {
-                harness_summary,
-                run,
-                ..
-            } => Some((harness_summary.clone(), run.clone())),
+            Report::Activity { summary, run, .. } => Some((summary.clone(), run.clone())),
             _ => None,
         })
         .expect("an Activity upload");
@@ -437,7 +433,7 @@ async fn an_oversized_summary_is_bounded_and_finish_still_converges() {
     for report in &reports {
         if let Report::Activity {
             body_bytes,
-            harness_summary,
+            summary,
             ..
         } = report
         {
@@ -445,7 +441,7 @@ async fn an_oversized_summary_is_bounded_and_finish_still_converges() {
                 *body_bytes <= support::MAX_BODY_BYTES,
                 "every Activity request stays within the Hub bound: {body_bytes}"
             );
-            if harness_summary
+            if summary
                 .as_deref()
                 .is_some_and(|summary| summary.contains("summary omitted by Worker"))
             {
@@ -493,7 +489,7 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
     assert_eq!(items[1].text.as_deref(), Some("later"));
     assert!(reports.iter().any(|report| matches!(
         report,
-        Report::Activity { harness_summary: Some(summary), .. } if summary == "final summary"
+        Report::Activity { summary: Some(summary), .. } if summary == "final summary"
     )));
     support::stop_worker(worker, shutdown).await;
 }

@@ -23,6 +23,9 @@ pub(crate) const EVENT_RETENTION_WINDOW: usize = 10_000;
 pub(crate) const PAIRING_CODE_RETENTION_MS: i64 = 24 * 60 * 60 * 1_000;
 /// `Idempotency-Key` rows are kept this long; no caller replays one this old.
 pub(crate) const IDEMPOTENCY_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+/// Abandoned, unconfirmed Artifact uploads are swept after this age; confirmed Artifacts
+/// never expire.
+pub(crate) const ARTIFACT_UPLOAD_RETENTION_MS: i64 = myrlet_protocol::ARTIFACT_UPLOAD_RETENTION_MS;
 pub(crate) const SNAPSHOT_MAX_TASKS: usize = 500;
 pub(crate) const HEARTBEAT_INTERVAL_MS: u64 = 5_000;
 

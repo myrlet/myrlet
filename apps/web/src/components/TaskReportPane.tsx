@@ -37,12 +37,9 @@ export function TaskReportPane({
 }: TaskReportPaneProps) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const live = liveTask !== null && liveTask.id === report.taskId ? liveTask : null;
-  const markdown =
-    live !== null && live.resultMarkdown !== null ? live.resultMarkdown : report.markdown;
-  const recordedAtMs =
-    live !== null && live.resultMarkdown !== null
-      ? live.resultRecordedAtMs
-      : report.recordedAtMs;
+  const liveResult = live?.deliverable.result ?? null;
+  const markdown = liveResult !== null ? liveResult.markdown : report.markdown;
+  const recordedAtMs = liveResult !== null ? liveResult.recordedAtMs : report.recordedAtMs;
   const title = live?.task.title || report.title;
 
   useEffect(() => {

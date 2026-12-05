@@ -348,7 +348,14 @@ async fn progress_and_result_are_independent_latest_values() {
     );
     assert_eq!(progress_summary.percentage, Some(0));
     let detail = store.get_task(record.id.clone()).await.unwrap();
-    assert_eq!(detail.result_markdown.as_deref(), Some("# Draft"));
+    assert_eq!(
+        detail
+            .deliverable
+            .result
+            .as_ref()
+            .map(|r| r.markdown.as_str()),
+        Some("# Draft")
+    );
     assert_eq!(detail.status, TaskStatus::Dispatched);
 
     store
@@ -362,7 +369,11 @@ async fn progress_and_result_are_independent_latest_values() {
         .unwrap();
     let detail = store.get_task(record.id).await.unwrap();
     assert_eq!(
-        detail.result_markdown.as_deref(),
+        detail
+            .deliverable
+            .result
+            .as_ref()
+            .map(|r| r.markdown.as_str()),
         Some("# Revised"),
         "a new Result leaves Progress untouched"
     );

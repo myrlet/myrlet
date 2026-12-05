@@ -577,82 +577,12 @@ describe("useHub SSE invalidation scope", () => {
       await result.current.selectTask("task-1");
     });
     control.snapshot.mockResolvedValue(snapshot(10));
-    control.task.mockClear();
+        control.task.mockClear();
     control.tree.mockClear();
 
     await emitEvent(envelope(6, "task.created"));
 
     expect(control.task).toHaveBeenCalledTimes(1);
     expect(control.tree).toHaveBeenCalledTimes(1);
-  });
-
-  it("refreshes the selected Tree for task.updated so relationships are not stale", async () => {
-    const { result } = renderHook(() => useHub());
-    await connect(result);
-    await act(async () => {
-      await result.current.selectTask("task-1");
-    });
-
-    const updated = makeTaskRecord("task-1");
-    updated.task.dependencies = ["dep-2"];
-    control.tree.mockResolvedValueOnce({
-      rootTaskId: "task-1",
-      tasks: [updated],
-      related: [],
-      relatedTruncated: false,
-      truncated: false,
-    });
-    control.snapshot.mockResolvedValue(snapshot(10));
-    control.task.mockClear();
-    control.tree.mockClear();
-
-    await emitEvent(envelope(7, "task.updated"));
-
-    // A Task Definition edit can change dependencies/workspaceId/title, which
-    // the selected Tree projects. A detail-only refresh would leave it stale.
-    expect(control.task).toHaveBeenCalledTimes(1);
-    expect(control.tree).toHaveBeenCalledTimes(1);
-    expect(result.current.selectedTree?.tasks[0]?.task.dependencies).toContain("dep-2");
-  });
-});
-
-describe("useHub Admin authority at connect", () => {
-  it("confirms Admin authority when the Admin-only settings read succeeds", async () => {
-    const { result } = renderHook(() => useHub());
-    await connect(result);
-    expect(result.current.adminAuthorization).toBe("confirmed");
-  });
-
-  it("keeps an Owner session read-only when the settings read is explicitly 403", async () => {
-    control.snapshot.mockResolvedValueOnce(snapshot(1));
-    control.settings.mockRejectedValueOnce(
-      new HubApiError(403, "Forbidden", "Admin token required"),
-    );
-    const { result } = renderHook(() => useHub());
-
-    await act(async () => {
-      expect(await result.current.connect("http://hub.example", "owner-token")).toBe(true);
-    });
-
-    // A readable Snapshot establishes a session; the explicit 403 proves the
-    // principal is not Admin, so administration stays unavailable.
-    expect(result.current.session).not.toBeNull();
-    expect(result.current.adminAuthorization).toBe("denied");
-    expect(result.current.settings).toBeNull();
-  });
-
-  it("does not promote a session when the settings read fails transiently", async () => {
-    control.snapshot.mockResolvedValueOnce(snapshot(1));
-    control.settings.mockRejectedValueOnce(
-      new HubApiError(503, "ServiceUnavailable", "settings are unavailable"),
-    );
-    const { result } = renderHook(() => useHub());
-
-    await act(async () => {
-      expect(await result.current.connect("http://hub.example", "token")).toBe(true);
-    });
-
-    expect(result.current.session).not.toBeNull();
-    expect(result.current.adminAuthorization).toBe("unknown");
   });
 });

@@ -21,7 +21,7 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
         .await
         .unwrap();
     assert!(first.0.changed);
-    assert_eq!(first.1.as_ref().unwrap().kind, "task.activity");
+    assert_eq!(first.1[0].kind, "task.activity");
 
     // Replace the running tool call with its completed form, and add a run record.
     let mut completed = tool_call(1, ActivityStatus::Completed);
@@ -47,7 +47,7 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
             ActivityUploadRequest {
                 run: Some(run.clone()),
                 items: vec![completed],
-                harness_summary: Some("done".into()),
+                summary: Some("done".into()),
             },
             T0 + 1,
         )
@@ -68,7 +68,7 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
             ActivityUploadRequest {
                 run: Some(partial),
                 items: Vec::new(),
-                harness_summary: None,
+                summary: None,
             },
             T0 + 2,
         )
@@ -77,7 +77,7 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
 
     let detail = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(detail.activity_count, 2);
-    assert_eq!(detail.harness_summary.as_deref(), Some("done"));
+    assert_eq!(detail.deliverable.summary.as_deref(), Some("done"));
     let run = detail.run.expect("run record");
     assert_eq!(run.model.as_deref(), Some("claude-test"));
     assert_eq!(run.ended_at_ms, Some(T0 + 5));
@@ -172,7 +172,7 @@ async fn activity_rejects_out_of_range_sequence_and_usage_without_partial_writes
             ActivityUploadRequest {
                 run: Some(run),
                 items: vec![prompt(1, "stored")],
-                harness_summary: None,
+                summary: None,
             },
             T0 + 1,
         )

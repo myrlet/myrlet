@@ -8,6 +8,7 @@ mod auth;
 #[path = "../common/mod.rs"]
 mod common;
 mod context;
+mod deliverable;
 mod dispatch;
 mod events;
 mod reads;

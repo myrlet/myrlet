@@ -41,8 +41,11 @@ pub(crate) fn finished(cli: &Cli<'_>, id: &str) -> Option<()> {
 pub(crate) fn finished_with_result(cli: &Cli<'_>, id: &str, expected: &str) -> Option<()> {
     let shown = show(cli, id);
     let complete = show_status(&shown) == "finished"
-        && crate::harness::record(&shown).and_then(|task| task.get("resultMarkdown"))
-            == Some(&serde_json::Value::String(expected.to_owned()));
+        && crate::harness::record(&shown).and_then(|task| {
+            task.get("deliverable")
+                .and_then(|d| d.get("result"))
+                .and_then(|r| r.get("markdown"))
+        }) == Some(&serde_json::Value::String(expected.to_owned()));
     complete.then_some(())
 }
 

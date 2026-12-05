@@ -116,7 +116,7 @@ async fn submit_show_and_update() {
     assert_eq!(show["task"]["claimedWorkerId"], "wkr_000000000000");
     assert_eq!(show["task"]["slotId"], "slot-1");
     assert_eq!(show["task"]["executorKind"], "claude");
-    assert_eq!(show["task"]["harnessSummary"], "wrapped up");
+    assert_eq!(show["task"]["deliverable"]["summary"], "wrapped up");
     assert_eq!(show["task"]["progress"][1]["status"], "running");
     assert_eq!(show["task"]["progress"][1]["estimateMin"], 5);
     assert!(show["task"]["progress"][1]
@@ -124,7 +124,7 @@ async fn submit_show_and_update() {
         .is_none());
     assert_eq!(show["task"]["activityCount"], 3);
     assert_eq!(show["task"]["run"]["executorKind"], "claude");
-    assert_eq!(show["task"]["resultSha256"], "abc123");
+    assert_eq!(show["task"]["deliverable"]["result"]["sha256"], "abc123");
 
     let _ = ok(
         &[

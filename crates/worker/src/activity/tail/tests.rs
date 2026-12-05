@@ -110,7 +110,7 @@ fn partial_lines_are_deferred_and_a_persisted_offset_resumes() {
     let upload = ActivityUploadRequest {
         run: None,
         items: next.items,
-        harness_summary: next.summary,
+        summary: next.summary,
     };
     assert!(serde_json::to_value(upload).unwrap()["items"].is_array());
 }

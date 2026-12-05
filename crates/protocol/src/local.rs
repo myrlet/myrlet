@@ -53,6 +53,21 @@ pub enum LocalCommand {
     ResultSync { task_id: TaskId },
     /// Compare local and Hub content without writing either side.
     ResultStatus { task_id: TaskId },
+    /// Explicitly register one local file as an Artifact of this Task.
+    DeliverableArtifactAdd { task_id: TaskId, path: String },
+    /// Remove a pending or confirmed Artifact from this Task's Deliverable.
+    DeliverableArtifactRemove {
+        task_id: TaskId,
+        artifact_id: String,
+    },
+    /// Register one external URL as a Link of this Task's Deliverable.
+    DeliverableLinkAdd {
+        task_id: TaskId,
+        url: String,
+        title: Option<String>,
+    },
+    /// Remove one Link from this Task's Deliverable.
+    DeliverableLinkRemove { task_id: TaskId, link_id: String },
 }
 
 impl LocalCommand {
@@ -67,6 +82,10 @@ impl LocalCommand {
             | Self::ResultCheck { task_id }
             | Self::ResultSync { task_id }
             | Self::ResultStatus { task_id } => task_id,
+            Self::DeliverableArtifactAdd { task_id, .. }
+            | Self::DeliverableArtifactRemove { task_id, .. }
+            | Self::DeliverableLinkAdd { task_id, .. }
+            | Self::DeliverableLinkRemove { task_id, .. } => task_id,
         }
     }
 
@@ -81,6 +100,10 @@ impl LocalCommand {
             Self::ResultCheck { .. } => "result_check",
             Self::ResultSync { .. } => "result_sync",
             Self::ResultStatus { .. } => "result_status",
+            Self::DeliverableArtifactAdd { .. } => "deliverable_artifact_add",
+            Self::DeliverableArtifactRemove { .. } => "deliverable_artifact_remove",
+            Self::DeliverableLinkAdd { .. } => "deliverable_link_add",
+            Self::DeliverableLinkRemove { .. } => "deliverable_link_remove",
         }
     }
 }
@@ -107,6 +130,12 @@ pub struct LocalReply {
     /// SHA-256 of the local content, when present.
     #[serde(default)]
     pub local_sha256: Option<String>,
+    /// Opaque Artifact ID created or addressed by a Deliverable Artifact operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_id: Option<String>,
+    /// Opaque Link ID created or addressed by a Deliverable Link operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_id: Option<String>,
     /// Bounded claim-captured context index, present only for context show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ContextIndex>,
@@ -126,6 +155,8 @@ impl LocalReply {
             warnings: Vec::new(),
             hub_sha256: None,
             local_sha256: None,
+            artifact_id: None,
+            link_id: None,
             context: None,
             page: None,
         }
@@ -149,6 +180,8 @@ impl LocalReply {
             warnings: Vec::new(),
             hub_sha256: None,
             local_sha256: None,
+            artifact_id: None,
+            link_id: None,
             context: None,
             page: None,
         }

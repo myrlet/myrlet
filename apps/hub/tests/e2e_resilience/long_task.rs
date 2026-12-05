@@ -63,7 +63,7 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
         "no Progress was ever written: {listed}"
     );
     assert_eq!(
-        record(&shown).expect("task record")["resultMarkdown"],
+        record(&shown).expect("task record")["deliverable"]["result"]["markdown"],
         "# Long task result\n\nNo progress was ever written.\n"
     );
     assert_eq!(
@@ -127,7 +127,7 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
     let shown = show(&cli, &task);
     assert_eq!(record(&shown).expect("task record")["status"], "finished");
     assert_eq!(
-        record(&shown).expect("task record")["resultMarkdown"],
+        record(&shown).expect("task record")["deliverable"]["result"]["markdown"],
         "# Long task result\n\nNo progress was ever written.\n"
     );
     assert_eq!(line_count(&launches), 1, "exactly one launch");
@@ -187,7 +187,7 @@ async fn a_real_duration_long_task_runs_and_finishes_once() {
         "the harness really ran for its full duration"
     );
     assert_eq!(
-        record(&shown).expect("task record")["resultMarkdown"],
+        record(&shown).expect("task record")["deliverable"]["result"]["markdown"],
         "# Long task result\n\nNo progress was ever written.\n"
     );
     assert!(record(&shown).expect("task record")["status"] == "finished");
@@ -252,7 +252,7 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
     );
     let shown = show(&cli, &task);
     assert_eq!(
-        record(&shown).expect("task record")["resultMarkdown"],
+        record(&shown).expect("task record")["deliverable"]["result"]["markdown"],
         "# Long task result\n\nNo progress was ever written.\n",
         "the new epoch replayed the Result: {shown}"
     );

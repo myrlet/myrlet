@@ -90,14 +90,14 @@ pub struct Usage {
 
 /// `POST /v1/worker/tasks/{taskId}/activity` request: the run record, Activity items, and
 /// the optional Summary. `items` are upserted by `(taskId, seq)`; `run` merges field by
-/// field; `harnessSummary` replaces the stored Summary when present.
+/// field; `summary` replaces the stored Summary when present.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityUploadRequest {
     pub run: Option<RunRecord>,
     #[serde(default)]
     pub items: Vec<ActivityItem>,
-    pub harness_summary: Option<String>,
+    pub summary: Option<String>,
 }
 
 /// Acknowledgement of one Activity upload.
@@ -250,11 +250,10 @@ mod tests {
 
     #[test]
     fn upload_body_defaults_items_and_round_trips() {
-        let upload: ActivityUploadRequest =
-            serde_json::from_str(r#"{"harnessSummary":"done"}"#).unwrap();
+        let upload: ActivityUploadRequest = serde_json::from_str(r#"{"summary":"done"}"#).unwrap();
         assert!(upload.items.is_empty());
         assert!(upload.run.is_none());
-        assert_eq!(upload.harness_summary.as_deref(), Some("done"));
+        assert_eq!(upload.summary.as_deref(), Some("done"));
         assert!(serde_json::from_str::<ActivityUploadRequest>(r#"{"unknownField":"d"}"#).is_err());
     }
 

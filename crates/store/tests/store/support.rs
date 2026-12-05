@@ -230,7 +230,7 @@ pub(crate) fn activity(items: Vec<ActivityItem>) -> ActivityUploadRequest {
     ActivityUploadRequest {
         run: None,
         items,
-        harness_summary: None,
+        summary: None,
     }
 }
 
