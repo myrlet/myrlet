@@ -106,6 +106,7 @@ The full tier table, authentication rules, and per-tier authority live in [Autho
 - **Capability** — an Admin-listed name for an environment constraint a Harness cannot remove by itself (container/VM support, hardware, network reachability, host access, or a platform such as `xcode`); a Task may require one and a Worker may report it. Owned by [Authorization — Capability list](authorization.md#capability-list).
 - **Progress** — the latest optional [step snapshot](harness-integration.md#progress-steps) written by the Harness.
 - **Deliverable** — the one Task-owned container for the last Assistant Summary, latest Markdown Result, explicitly registered Hub-managed Artifacts, and external Links. Its contract is owned by [Deliverables](deliverables.md).
+- **Summary** — the last Assistant text captured passively from native Harness output and stored as one part of the Deliverable; it is not a generated report or verdict.
 - **Result** — the optional latest-value Markdown report written by the Harness and reconciled to the Hub by the claiming Worker; it is one part of the Deliverable.
 - **Artifact** — a file explicitly registered by the Harness and stored by the Hub under the Task's Artifact directory.
 - **Link** — an external HTTP(S) URL and optional title stored as Deliverable metadata.
