@@ -16,8 +16,8 @@ interface AtlasEmptyBoardProps {
 
 /**
  * Board with no cards: either nothing was submitted or the filter excludes all.
- * Each escape appears only when it can actually change the result — `查看全部任务`
- * only from the Active perspective, `清除状态筛选` only with a status set.
+ * Each escape appears only when it can actually change the result — `View all Tasks`
+ * only from the Active perspective, `Clear status filters` only with a status set.
  */
 export function AtlasEmptyBoard({
   activeStatusLabel,
@@ -31,22 +31,22 @@ export function AtlasEmptyBoard({
       {activeStatusLabel !== null || filterActive ? (
         <>
           <span className="pane-empty-title">
-            没有任务符合当前筛选
+            No Tasks match the current filters
           </span>
           {onShowAll === undefined ? null : (
             <button type="button" className="button button-sm" onClick={onShowAll}>
-              查看全部任务
+              View all Tasks
             </button>
           )}
           {activeStatusLabel === null ? null : (
             <button type="button" className="button button-sm button-ghost" onClick={onClearFilter}>
-              清除状态筛选
+              Clear status filters
             </button>
           )}
         </>
       ) : (
         <>
-          <span className="pane-empty-title">此工作区没有任务</span>
+          <span className="pane-empty-title">No Tasks in this workspace</span>
           <span>
             Choose another workspace, or submit Tasks from the Myrlet CLI or an
             enrolled agent.

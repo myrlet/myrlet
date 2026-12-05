@@ -8,10 +8,10 @@ import type { ConnectionStatus } from "../../state/useHub";
 import type { AtlasBoardMeta } from "../TaskGraphView";
 
 const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
-  connected: "已连接",
-  reconnecting: "重连中",
-  connecting: "连接中",
-  disconnected: "已断开",
+  connected: "Connected",
+  reconnecting: "Reconnecting",
+  connecting: "Connecting",
+  disconnected: "Disconnected",
 };
 
 export function WorkspaceStatusBar({
@@ -38,7 +38,7 @@ export function WorkspaceStatusBar({
   readonly tasksTruncated?: boolean;
 }) {
   const bounded = tasksTruncated && totalTasks != null;
-  const loadedLabel = bounded ? `${loadedCount} / ${totalTasks} 已加载（快照上限）` : `${loadedCount} 已加载`;
+  const loadedLabel = bounded ? `${loadedCount} / ${totalTasks} loaded (snapshot limit)` : `${loadedCount} loaded`;
   return (
     <footer
       ref={elementRef}
@@ -54,15 +54,15 @@ export function WorkspaceStatusBar({
         <span className="workspace-status-label">Hub {CONNECTION_LABELS[connection]}</span>
         <span className="workspace-status-divider" aria-hidden="true" />
         <span className="workspace-status-label">
-          Workers {workers.filter((worker) => isWorkerOnline(worker)).length}/{workers.length} 在线
+          Workers {workers.filter((worker) => isWorkerOnline(worker)).length}/{workers.length} online
         </span>
       </div>
       <div className="workspace-status-right tabular">
         {boardMode
-          ? `${Math.max(0, atlasMeta.onCanvas - atlasMeta.context)} 匹配${
-              atlasMeta.context ? ` · ${atlasMeta.context} 关联上下文` : ""
-            }${bounded ? ` · ${loadedCount} / ${totalTasks} 已加载` : ""}`
-          : `${matchedCount} 条匹配 · ${loadedLabel}`}
+          ? `${Math.max(0, atlasMeta.onCanvas - atlasMeta.context)} matching${
+              atlasMeta.context ? ` · ${atlasMeta.context} related context` : ""
+            }${bounded ? ` · ${loadedCount} / ${totalTasks} loaded` : ""}`
+          : `${matchedCount} ${matchedCount === 1 ? "match" : "matches"} · ${loadedLabel}`}
       </div>
     </footer>
   );

@@ -259,7 +259,7 @@ export function WorkspacePicker({
           }
         }}
       >
-        <span className="workspace-picker-kicker">工作区</span>
+        <span className="workspace-picker-kicker">Workspace</span>
         <span className="workspace-picker-value truncate">
           {current?.name ?? "None"}
         </span>

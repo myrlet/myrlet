@@ -58,14 +58,14 @@ export function TaskReportPane({
         className="task-report-pane"
         role="dialog"
         aria-modal="true"
-        aria-label={`结果报告 — ${title}`}
+        aria-label={`Result report — ${title}`}
       >
         <header className="task-report-header">
           <div className="task-report-heading">
             <h2 title={title}>{title}</h2>
             {recordedAtMs === null ? null : (
               <span className="task-report-recorded">
-                结果记录于 {formatRelativeTime(recordedAtMs)}
+                Result recorded {formatRelativeTime(recordedAtMs)}
               </span>
             )}
           </div>
@@ -73,17 +73,17 @@ export function TaskReportPane({
           <button
             type="button"
             className="button button-sm button-ghost"
-            onClick={() => onCopyText("结果全文", markdown)}
+            onClick={() => onCopyText("Full result", markdown)}
           >
             <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>复制结果</span>
+            <span>Copy result</span>
           </button>
           <button
             ref={closeRef}
             type="button"
             className="icon-button"
-            aria-label="关闭结果弹窗"
-            title="关闭 (Esc)"
+            aria-label="Close result dialog"
+            title="Close (Esc)"
             onClick={onClose}
           >
             <X size={16} strokeWidth={1.75} aria-hidden="true" />

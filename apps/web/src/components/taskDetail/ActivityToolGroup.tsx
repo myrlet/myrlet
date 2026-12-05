@@ -38,7 +38,7 @@ export function ActivityToolGroup({
   const last = items[items.length - 1].seq;
   const Icon = activityIcon(items[0]);
   const countLabel =
-    kind === "reasoning" ? `${items.length} 段思考` : `${items.length} 次读取`;
+    kind === "reasoning" ? `${items.length} reasoning blocks` : `${items.length} reads`;
 
   return (
     <li className="raw-logs activity-group-item">

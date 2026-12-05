@@ -110,29 +110,21 @@ describe("terminal Task markers use the neutral icon set", () => {
     const node = renderCard(
       summary({ id: "f1", title: "Ended", status: "finished", cancelState: null }),
     );
-    const badge = node.querySelector(".atlas-node-meta-row .status-badge");
-    const icon = node.querySelector('svg.status-icon[data-status="finished"]');
+    const icon = node.querySelector(".atlas-archive-icon[data-status=\"finished\"]");
 
-    expect(badge?.getAttribute("data-variant")).toBe("icon");
-    expect(badge?.getAttribute("data-tone")).toBe("finished");
-    expect(badge?.getAttribute("aria-label")).toBe("已结束");
-    expect(badge?.textContent).toBe("");
-    expect(icon).not.toBeNull();
-    expect(icon?.querySelector("rect")).not.toBeNull();
+    expect(node.getAttribute("data-compact-card")).toBe("true");
+    expect(icon?.getAttribute("aria-label")).toBe("Finished");
+    expect(icon?.querySelector("svg")).not.toBeNull();
   });
 
-  it("renders cancelled as a diagonal cross without a verdict-shaped check", () => {
+  it("renders cancelled as a compact card with neutral ban icon and accessible label", () => {
     const node = renderCard(
       summary({ id: "c1", title: "Cancelled", status: "cancelled", cancelState: "confirmed" }),
     );
-    const badge = node.querySelector(".atlas-node-meta-row .status-badge");
+    const icon = node.querySelector(".atlas-archive-icon[data-status=\"cancelled\"]");
 
-    expect(badge?.getAttribute("data-variant")).toBe("icon");
-    expect(badge?.getAttribute("data-tone")).toBe("cancelled");
-    expect(badge?.getAttribute("aria-label")).toBe("已取消");
-    expect(badge?.textContent).toBe("");
-    expect(
-      node.querySelector('svg.status-icon[data-status="cancelled"]'),
-    ).not.toBeNull();
+    expect(node.getAttribute("data-compact-card")).toBe("true");
+    expect(icon?.getAttribute("aria-label")).toBe("Cancelled");
+    expect(icon?.querySelector("svg")).not.toBeNull();
   });
 });

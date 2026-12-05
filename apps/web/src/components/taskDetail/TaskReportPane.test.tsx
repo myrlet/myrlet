@@ -37,8 +37,8 @@ describe("TaskReportPane source semantics", () => {
 
     expect(await screen.findByText(/Recorded result/)).toBeTruthy();
     expect(screen.queryByText("Interim assistant message")).toBeNull();
-    expect(screen.getByText("复制结果")).toBeTruthy();
-    expect(screen.getByText(/结果记录于/)).toBeTruthy();
+    expect(screen.getByText("Copy result")).toBeTruthy();
+    expect(screen.getByText(/Result recorded/)).toBeTruthy();
   });
 
   it("uses a live Result when the Hub updates it", async () => {

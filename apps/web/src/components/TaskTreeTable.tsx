@@ -162,8 +162,11 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
         <div className="list-inline-controls">
           <div className="list-inline-scope">
             <span className="list-inline-counts tabular">
-              {matchedCount} {hasActiveFilter ? "条匹配" : "个任务"}
-              {collapsedTaskCount > 0 && ` · ${collapsedTaskCount} 条已折叠`}
+              {matchedCount}{" "}
+              {hasActiveFilter
+                ? matchedCount === 1 ? "match" : "matches"
+                : matchedCount === 1 ? "Task" : "Tasks"}
+              {collapsedTaskCount > 0 && ` · ${collapsedTaskCount} collapsed`}
             </span>
           </div>
           <div className="list-inline-actions">
@@ -211,7 +214,7 @@ export function TaskTreeTable(props: TaskTreeTableProps) {
                     className="button button-sm button-primary"
                     onClick={onShowTerminalTasks}
                   >
-                    显示此分类的已结束任务
+                    Show Finished Tasks in this category
                   </button>
                 ) : null}
               </>

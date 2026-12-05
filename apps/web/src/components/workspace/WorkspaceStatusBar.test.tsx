@@ -21,7 +21,7 @@ describe("WorkspaceStatusBar completeness", () => {
         tasksTruncated
       />,
     );
-    expect(container.textContent).toContain("500 / 1200 已加载");
+    expect(container.textContent).toContain("500 / 1200 loaded");
   });
 
   it("does not claim a bound when the Snapshot is complete", () => {
@@ -37,7 +37,7 @@ describe("WorkspaceStatusBar completeness", () => {
         tasksTruncated={false}
       />,
     );
-    expect(container.textContent).toContain("12 已加载");
-    expect(container.textContent).not.toContain("快照上限");
+    expect(container.textContent).toContain("12 loaded");
+    expect(container.textContent).not.toContain("snapshot limit");
   });
 });

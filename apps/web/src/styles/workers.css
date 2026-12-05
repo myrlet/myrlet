@@ -82,10 +82,19 @@
   border-radius: var(--radius-pill);
   background: var(--status-pending-bg);
   color: var(--status-pending-fg);
+  font: inherit;
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: var(--transition-control);
+}
+
+.workers-pending-chip:hover,
+.workers-pending-chip[data-active="true"] {
+  filter: brightness(0.95);
+  box-shadow: 0 0 0 1px var(--status-pending-border);
 }
 
 .workers-telemetry .filter-pills {
@@ -101,39 +110,75 @@
   margin-inline-start: 2px;
 }
 
-/* --- Master–detail body ---------------------------------------------- */
+/* --- Overview-first stage + on-demand right-side Drawer -------------- */
 
-.workers-master-detail {
-  display: grid;
-  grid-template-columns: 276px minmax(0, 1fr);
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-.workers-master {
+.workers-overview-stage {
+  position: relative;
   display: flex;
-  flex-direction: column;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
-  border-inline-end: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
+  overflow: hidden;
+  background: var(--bg-surface);
 }
 
-.workers-master-list {
+.workers-overview-main {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workers-overview-head {
+  display: grid;
+  grid-template-columns: minmax(210px, 1.1fr) minmax(156px, 0.85fr) minmax(168px, 0.8fr) minmax(220px, 1.25fr);
+  align-items: center;
+  gap: 20px;
+  flex: none;
+  padding: 9px 22px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.workers-overview-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.workers-overview-list {
+  display: flex;
+  flex-direction: column;
   margin: 0;
-  padding: 6px;
+  padding: 0;
   list-style: none;
 }
 
-.workers-detail {
-  min-width: 0;
+.workers-detail-drawer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 468px;
+  max-width: min(468px, 88vw);
   min-height: 0;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  border-inline-start: 1px solid var(--border-default);
   background: var(--bg-surface);
+  box-shadow: -14px 0 36px color-mix(in srgb, #000 22%, transparent);
+  z-index: 4;
+}
+
+@media (max-width: 780px) {
+  .workers-overview-head {
+    display: none;
+  }
 }
 
 .workers-empty {

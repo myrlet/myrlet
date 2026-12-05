@@ -21,12 +21,18 @@ import {
   fileActionLabel,
   fileCounts,
   formatDuration,
+  itemStatus,
   lineRange,
   safeHttpUrl,
   structuredInput,
-  targetSummary,
 } from "../activityFacts";
 import { IoBlock, MetaLine } from "./rowParts";
+
+function activeStatusLabel(item: ActivityItem): string | null {
+  const status = itemStatus(item);
+  if (status === "completed") return null;
+  return activityStatusLabel(item);
+}
 
 export interface ActivityBodyProps {
   readonly item: ActivityItem;
@@ -43,7 +49,7 @@ function OmittedBody({ bytes }: { readonly bytes: number }) {
   return (
     <div className="activity-row-body">
       <p className="activity-io-missing">
-        此事件过大，Worker 未上传其内容（{bytes} 字节）。完整原始日志仍在归档中。
+        This event is too large, so the Worker did not upload its content ({bytes} bytes). The full raw log remains in the archive.
       </p>
     </div>
   );
@@ -77,11 +83,11 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
           <div className="activity-io-head">
             <span className="activity-io-label">
               {data.role === "assistant"
-                ? "助手消息"
+                ? "Assistant message"
                 : data.role === "user"
-                  ? "用户消息"
-                  : "系统消息"}
-              {data.isSynthetic === true ? " · 合成输入" : ""}
+                  ? "User message"
+                  : "System message"}
+              {data.isSynthetic === true ? " · Synthetic input" : ""}
             </span>
             <button
               type="button"
@@ -95,7 +101,7 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
           <pre className="raw-logs-message-text" tabIndex={0}>
             {data.text}
           </pre>
-          <MetaLine parts={[activityStatusLabel(item)]} />
+          <MetaLine parts={[activeStatusLabel(item)]} />
         </div>
       );
     }
@@ -105,14 +111,14 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
         <div className="activity-row-body">
           <MetaLine
             parts={[
-              activityStatusLabel(item),
+              activeStatusLabel(item),
               formatDuration(data.durationMs),
               data.estimatedTokens == null ? null : `~${data.estimatedTokens} tokens`,
             ]}
           />
           {data.displaySummary == null ? (
             <p className="activity-io-missing">
-              该 Harness 未提供可展示的思考摘要；原始推理内容保留在授权原始日志中。
+              No reasoning summary emitted by this Harness; raw thinking is preserved in the raw log archive.
             </p>
           ) : (
             <p className="activity-reasoning-summary">{data.displaySummary}</p>
@@ -131,19 +137,24 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
             copyName="command"
             onCopy={() => onCopyText("Command", data.command)}
           />
-          <MetaLine
-            parts={[
-              activityStatusLabel(item),
-              data.exitCode == null ? "exit unknown" : `exit ${data.exitCode}`,
-              formatDuration(data.durationMs),
-              data.progress,
-            ]}
-          />
+          <div className="activity-meta-badges mono tabular">
+            {data.exitCode != null ? (
+              <span
+                className="activity-exit-badge"
+                data-ok={data.exitCode === 0 ? "true" : "false"}
+              >
+                exit {data.exitCode}
+              </span>
+            ) : null}
+            {activeStatusLabel(item) ? <span>{activeStatusLabel(item)}</span> : null}
+            {formatDuration(data.durationMs) ? <span>{formatDuration(data.durationMs)}</span> : null}
+            {data.progress ? <span>{data.progress}</span> : null}
+          </div>
           {output == null ? (
             <p className="activity-io-missing">
               {data.status === "running"
-                ? "尚未产生输出：执行器仍在进行此调用。"
-                : "执行器未记录此命令的输出。"}
+                ? "No output yet: the executor is still running this call."
+                : "The executor did not record output for this command."}
             </p>
           ) : (
             <IoBlock
@@ -159,16 +170,21 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
     }
     case "fileRead": {
       const data = dataAs<FileReadData>(item.data);
+      const range = lineRange(data.startLine, data.lineLimit);
       return (
         <div className="activity-row-body">
-          <p className="activity-tool-target">
-            <span>file</span>
-            <span className="mono">{data.path ?? "路径未记录"}</span>
-          </p>
+          <div className="activity-file-entry">
+            <span className="activity-file-action" data-action="read">
+              Read
+            </span>
+            <span className="mono activity-file-path" title={data.path ?? undefined}>
+              {data.path ?? "Path not recorded"}
+            </span>
+            {range ? <span className="activity-line-range mono tabular">{range}</span> : null}
+          </div>
           <MetaLine
             parts={[
-              activityStatusLabel(item),
-              lineRange(data.startLine, data.lineLimit),
+              activeStatusLabel(item),
               formatDuration(data.durationMs),
               data.progress,
             ]}
@@ -181,24 +197,57 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
       return (
         <div className="activity-row-body">
           <MetaLine
-            parts={[activityStatusLabel(item), formatDuration(data.durationMs), data.progress]}
+            parts={[activeStatusLabel(item), formatDuration(data.durationMs), data.progress]}
           />
           {data.files.length === 0 ? (
-            <p className="activity-io-missing">此调用未报告文件路径。</p>
+            <p className="activity-io-missing">This call did not report any file paths.</p>
           ) : (
             <ul className="activity-file-list">
               {data.files.map((file, index) => {
-                const counts = fileCounts(file);
+                const added = file.addedLines ?? null;
+                const removed = file.deletedLines ?? null;
+                const hasCounts = added !== null || removed !== null;
+                const total = (added ?? 0) + (removed ?? 0);
+                const addBlocks = total > 0 ? Math.round(((added ?? 0) / total) * 5) : 0;
+                const delBlocks = total > 0 ? 5 - addBlocks : 0;
+                const fallbackCounts = fileCounts(file);
                 return (
                   <li key={`${file.path}:${index}`} className="activity-file-entry">
-                    <span className="activity-file-action">{fileActionLabel(file)}</span>
+                    <span className="activity-file-action" data-action={file.action ?? "edit"}>
+                      {fileActionLabel(file)}
+                    </span>
                     <span className="mono activity-file-path" title={file.path}>
-                      {targetSummary(file.path)}
-                      {file.oldPath == null ? "" : ` ← ${targetSummary(file.oldPath)}`}
+                      {file.path}
+                      {file.oldPath == null ? "" : ` ← ${file.oldPath}`}
                     </span>
-                    <span className="activity-file-counts mono tabular">
-                      {counts ?? "行数未知"}
-                    </span>
+                    {hasCounts ? (
+                      <span
+                        className="activity-file-counts mono tabular"
+                        title={fallbackCounts ?? undefined}
+                      >
+                        {added !== null && added > 0 ? (
+                          <span className="activity-diff-add">+{added}</span>
+                        ) : null}
+                        {removed !== null && removed > 0 ? (
+                          <span className="activity-diff-del">-{removed}</span>
+                        ) : null}
+                        {total === 0 ? <span className="activity-diff-zero">0</span> : null}
+                        {total > 0 ? (
+                          <span className="activity-diff-blocks" aria-hidden="true">
+                            {Array.from({ length: addBlocks }, (_u, i) => (
+                              <span key={`a${i}`} className="activity-diff-block" data-kind="add" />
+                            ))}
+                            {Array.from({ length: delBlocks }, (_u, i) => (
+                              <span key={`d${i}`} className="activity-diff-block" data-kind="del" />
+                            ))}
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : (
+                      <span className="activity-file-counts mono tabular">
+                        {fallbackCounts ?? "—"}
+                      </span>
+                    )}
                   </li>
                 );
               })}
@@ -215,13 +264,13 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
           <MetaLine
             parts={[
               data.name,
-              activityStatusLabel(item),
+              activeStatusLabel(item),
               formatDuration(data.durationMs),
               data.progress,
             ]}
           />
           {input == null ? (
-            <p className="activity-io-missing">未记录此调用的输入。</p>
+            <p className="activity-io-missing">No input recorded for this call.</p>
           ) : (
             <IoBlock
               label="input"
@@ -233,8 +282,8 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
           {data.output == null ? (
             <p className="activity-io-missing">
               {data.status === "running"
-                ? "尚未产生输出：执行器仍在进行此调用。"
-                : "执行器未记录此调用的输出。"}
+                ? "No output yet: the executor is still running this call."
+                : "The executor did not record output for this call."}
             </p>
           ) : (
             <IoBlock
@@ -254,7 +303,7 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
           <MetaLine
             parts={[
               `task ${data.taskId}`,
-              activityStatusLabel(item),
+              activeStatusLabel(item),
               data.reportedStatus,
               formatDuration(data.durationMs),
             ]}
@@ -318,7 +367,7 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
             ]}
           />
           <p className="activity-io-missing">
-            Myrlet 尚未识别此原生事件；它的全部原始内容仍在原始日志中。
+            Myrlet does not recognize this native event yet; its full raw content remains in the raw log.
           </p>
         </div>
       );

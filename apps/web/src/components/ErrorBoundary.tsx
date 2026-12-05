@@ -50,7 +50,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <div className="dialog-header">
             <div className="dialog-heading">
               <h2 className="dialog-title" id="error-boundary-title">
-                界面遇到意外错误
+                Something went wrong in the interface
               </h2>
               <p className="dialog-description">
                 The {surface} stopped rendering. The Hub is not affected; reloading the page

@@ -13,7 +13,7 @@ export interface TaskWorkContext {
 
 export function displayCancelReason(reason: string): string {
   return reason === "Attempt superseded by a later retry of the same Task"
-    ? "被后续重试取代"
+    ? "Superseded by a later retry"
     : reason;
 }
 
@@ -62,17 +62,17 @@ export function buildTaskContextIndex(
     if (blocker !== undefined) {
       kind = "blocked";
       const blockerTask = byId.get(blocker.taskId);
-      text = `等待 → ${blockerTask === undefined ? shortId(blocker.taskId) : taskDisplayTitle(blockerTask)}`;
-      if (task.blockedBy.length > 1) text += ` 等 ${task.blockedBy.length} 条`;
+      text = `Waiting → ${blockerTask === undefined ? shortId(blocker.taskId) : taskDisplayTitle(blockerTask)}`;
+      if (task.blockedBy.length > 1) text += ` and ${task.blockedBy.length} more`;
     } else if (parent !== null) {
       kind = "parent";
-      text = `属于 ${taskDisplayTitle(parent)}`;
+      text = `Part of ${taskDisplayTitle(parent)}`;
     } else if (dependent !== undefined) {
       kind = "impact";
-      text = `${taskDisplayTitle(dependent)} 正在等待`;
+      text = `${taskDisplayTitle(dependent)} is waiting`;
     } else if (ambiguous) {
       kind = "duplicate";
-      text = "同名任务";
+      text = "Same-title Task";
     } else if (cancelReason !== null) {
       kind = "duplicate";
       text = cancelReason;

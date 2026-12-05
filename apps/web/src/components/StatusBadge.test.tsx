@@ -1,9 +1,9 @@
 /**
  * Shared Task status presentation.
  *
- * The Canvas and List render the icon alone, so the Chinese name and the honest
+ * The Canvas and List render the icon alone, so the status name and the honest
  * description must survive in `aria-label` and `title`. The Inspector and the
- * status filter menu render the same icon beside the visible Chinese label.
+ * status filter menu render the same icon beside the visible status label.
  * `finished` stays neutral and uses a hollow endpoint, never a success check.
  */
 
@@ -17,17 +17,17 @@ import { TaskStatusBadge } from "./StatusBadge";
 afterEach(cleanup);
 
 const LABELS: Readonly<Record<TaskStatus, string>> = {
-  held: "等依赖",
-  queued: "待认领",
-  dispatched: "已认领",
-  finished: "已结束",
-  cancelled: "已取消",
+  held: "Held",
+  queued: "Queued",
+  dispatched: "Dispatched",
+  finished: "Finished",
+  cancelled: "Cancelled",
 };
 
 const STATUSES = Object.keys(LABELS) as TaskStatus[];
 
 describe("TaskStatusBadge labeled variant", () => {
-  it("pairs each 16px icon with its visible Chinese label", () => {
+  it("pairs each 15px icon with its visible status label", () => {
     for (const status of STATUSES) {
       const { container, unmount } = render(<TaskStatusBadge status={status} />);
       const badge = container.querySelector(".status-badge");
@@ -35,17 +35,17 @@ describe("TaskStatusBadge labeled variant", () => {
 
       expect(badge?.getAttribute("data-variant")).toBe("labeled");
       expect(badge?.querySelector(".status-label")?.textContent).toBe(LABELS[status]);
-      expect(icon?.getAttribute("width")).toBe("16");
-      expect(icon?.getAttribute("height")).toBe("16");
+      expect(icon?.getAttribute("width")).toBe("15");
+      expect(icon?.getAttribute("height")).toBe("15");
       unmount();
     }
   });
 
-  it("keeps the Chinese label visible in compact relation badges", () => {
+  it("keeps the status label visible in compact relation badges", () => {
     const { container } = render(<TaskStatusBadge status="dispatched" compact />);
     const badge = container.querySelector(".status-badge");
 
-    expect(badge?.textContent).toBe("已认领");
+    expect(badge?.textContent).toBe("Dispatched");
     expect(badge?.getAttribute("data-variant")).toBe("labeled");
     expect(badge?.getAttribute("data-compact")).toBe("true");
     expect(container.querySelector(".status-icon")).not.toBeNull();
@@ -53,7 +53,7 @@ describe("TaskStatusBadge labeled variant", () => {
 });
 
 describe("TaskStatusBadge icon variant", () => {
-  it("exposes the Chinese name and description without visible text", () => {
+  it("exposes the status name and description without visible text", () => {
     for (const status of STATUSES) {
       const { container, unmount } = render(
         <TaskStatusBadge status={status} variant="icon" />,
@@ -72,7 +72,7 @@ describe("TaskStatusBadge icon variant", () => {
     }
   });
 
-  it("renders finished with its neutral endpoint mark, not a success check", () => {
+  it("renders finished with its circular check icon and terminal metadata", () => {
     const { container } = render(<TaskStatusBadge status="finished" variant="icon" />);
     const badge = container.querySelector(".status-badge");
     const icon = container.querySelector('svg.status-icon[data-status="finished"]');
@@ -80,7 +80,8 @@ describe("TaskStatusBadge icon variant", () => {
     expect(badge?.getAttribute("data-tone")).toBe("finished");
     expect(badge?.getAttribute("data-terminal")).toBe("true");
     expect(icon).not.toBeNull();
-    expect(icon?.querySelector("rect")).not.toBeNull();
+    expect(icon?.querySelector("circle")).not.toBeNull();
+    expect(icon?.querySelector("path")).not.toBeNull();
   });
 
   it("keeps the protocol enum values unchanged", () => {

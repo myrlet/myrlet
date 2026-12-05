@@ -24,7 +24,7 @@ export function useActivityAutoRead(
     count: -1,
     revision: 0,
   });
-  const { retry, items, loading, loadingMore } = state;
+  const { retry, items, loading, loadingMore, awaitingFirstPage } = state;
   const { taskId, activityCount, active, hint } = options;
 
   useEffect(() => {
@@ -44,7 +44,7 @@ export function useActivityAutoRead(
       seenRef.current = { taskId, count: activityCount, revision: seen.revision };
       return;
     }
-    if (!taskChanged && !countChanged && !revisionChanged) {
+    if (!taskChanged && !countChanged && !revisionChanged && !awaitingFirstPage) {
       return;
     }
     seenRef.current = {
@@ -56,6 +56,7 @@ export function useActivityAutoRead(
   }, [
     active,
     activityCount,
+    awaitingFirstPage,
     hint,
     items.length,
     loading,

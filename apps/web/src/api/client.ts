@@ -9,12 +9,15 @@
 
 import type {
   CapabilityListResponse,
+  ContextBinding,
   CreateCapabilityRequest,
   CreateCapabilityResponse,
   CreateEnrollmentCodeRequest,
   CreateEnrollmentCodeResponse,
   GlobalSnapshot,
   HealthResponse,
+  PromptListResponse,
+  PromptRecord,
   RemoveCapabilityResponse,
   RotateWorkerResponse,
   SecurityTrustSettings,
@@ -210,6 +213,31 @@ export class HubClient {
       "GET",
       `/v1/tasks/${encodeURIComponent(taskId)}/tree`,
       { query: { direction, maxDepth, limit }, signal },
+    );
+  }
+
+  /* ------------------------------- Prompts ----------------------------- */
+
+  /** Current Hub-managed prompt catalog (metadata only, name-ordered). */
+  async listPrompts(signal?: AbortSignal): Promise<PromptListResponse> {
+    return this.request<PromptListResponse>("GET", "/v1/prompts", { signal });
+  }
+
+  /** One Hub-managed prompt's full instruction text. */
+  async getPrompt(name: string, signal?: AbortSignal): Promise<PromptRecord> {
+    return this.request<PromptRecord>(
+      "GET",
+      `/v1/prompts/${encodeURIComponent(name)}`,
+      { signal },
+    );
+  }
+
+  /** Prompt and skill bindings for one canonical scope (`hub`, `workspace:<id>`, `worker:<id>`). */
+  async getBindings(scope: string, signal?: AbortSignal): Promise<ContextBinding> {
+    return this.request<ContextBinding>(
+      "GET",
+      `/v1/bindings/${encodeURIComponent(scope)}`,
+      { signal },
     );
   }
 

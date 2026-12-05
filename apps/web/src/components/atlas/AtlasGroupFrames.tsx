@@ -9,10 +9,10 @@
  * and the child cards stop rendering. Nothing about the Tasks changes.
  */
 
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Layers } from "lucide-react";
 
 import type { TaskStatus } from "../../api/types";
-import type { SpatialGroup } from "../spatialLayout";
+import type { SpatialGroup, StandaloneZone } from "../spatialLayout";
 
 /** One segment colour per state, keyed to the shared status tokens. */
 const SEGMENT_ORDER: readonly TaskStatus[] = [
@@ -41,10 +41,15 @@ function summaryText(group: SpatialGroup): string {
 
 export interface AtlasGroupFramesProps {
   readonly groups: readonly SpatialGroup[];
+  readonly standaloneZone?: StandaloneZone | null;
   readonly onToggleCollapse: (rootId: string) => void;
 }
 
-export function AtlasGroupFrames({ groups, onToggleCollapse }: AtlasGroupFramesProps) {
+export function AtlasGroupFrames({
+  groups,
+  standaloneZone = null,
+  onToggleCollapse,
+}: AtlasGroupFramesProps) {
   return (
     <>
       {groups.map((group) => {
@@ -110,6 +115,44 @@ export function AtlasGroupFrames({ groups, onToggleCollapse }: AtlasGroupFramesP
           </div>
         );
       })}
+
+      {standaloneZone !== null ? (
+        <div
+          className="atlas-standalone-zone"
+          style={{
+            left: standaloneZone.x,
+            top: standaloneZone.y,
+            width: standaloneZone.width,
+            height: standaloneZone.height,
+          }}
+        >
+          <div className="atlas-standalone-head">
+            <span className="atlas-standalone-badge">
+              <Layers size={11} strokeWidth={1.85} aria-hidden="true" />
+              <span>Standalone</span>
+            </span>
+            <span className="atlas-group-count tabular">
+              {standaloneZone.count} {standaloneZone.count === 1 ? "task" : "tasks"}
+            </span>
+            <span className="header-spacer" />
+            <span className="atlas-group-summary tabular">
+              {[
+                standaloneZone.counts.dispatched > 0
+                  ? `${standaloneZone.counts.dispatched} active`
+                  : null,
+                standaloneZone.counts.queued > 0
+                  ? `${standaloneZone.counts.queued} queued`
+                  : null,
+                standaloneZone.counts.finished > 0
+                  ? `${standaloneZone.counts.finished} ended`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }

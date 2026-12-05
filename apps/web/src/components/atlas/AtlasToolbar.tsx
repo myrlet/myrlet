@@ -40,8 +40,6 @@ export function AtlasToolbar({
   isolated,
   selectedTaskId,
   onIsolateSelected,
-  inspectorOpen,
-  onToggleInspector,
   restoreSnapshot,
   onArrange,
   onRestore,
@@ -87,40 +85,36 @@ export function AtlasToolbar({
         <button type="button" className="atlas-floating-btn" title="Fit canvas (F)" onClick={onFit}>
           Fit
         </button>
+        {selectedTaskId !== null || isolated ? (
+          <button
+            type="button"
+            className="atlas-floating-btn"
+            data-active={isolated}
+            aria-pressed={isolated}
+            title="Show only the current Task and its directly related nodes"
+            onClick={onIsolateSelected}
+          >
+            Related nodes
+          </button>
+        ) : null}
         <button
           type="button"
           className="atlas-floating-btn"
-          data-active={isolated}
-          aria-pressed={isolated}
-          disabled={selectedTaskId === null}
-          title="仅显示当前任务及其直接关联节点"
-          onClick={onIsolateSelected}
+          title="Reset manual card positions to auto layout"
+          onClick={onArrange}
         >
-          关联节点
+          Rearrange
         </button>
-        <button
-          type="button"
-          className="atlas-floating-btn"
-          data-active={inspectorOpen}
-          aria-pressed={inspectorOpen}
-          title="Toggle Inspector (I)"
-          onClick={onToggleInspector}
-        >
-          Inspector
-        </button>
-        <details className="atlas-more-tools">
-          <summary className="atlas-floating-btn atlas-more-trigger">更多</summary>
-          <div className="atlas-more-menu">
-            <button type="button" className="atlas-more-item" onClick={onArrange}>
-              重新排列
-            </button>
-            {restoreSnapshot ? (
-              <button type="button" className="atlas-more-item" onClick={onRestore}>
-                恢复自动布局
-              </button>
-            ) : null}
-          </div>
-        </details>
+        {restoreSnapshot ? (
+          <button
+            type="button"
+            className="atlas-floating-btn"
+            title="Restore previous manual layout"
+            onClick={onRestore}
+          >
+            Restore
+          </button>
+        ) : null}
         {edges.length === 0 ? null : (
           <ul
             className="atlas-legend atlas-legend-floating"

@@ -94,8 +94,12 @@ export function useTaskActivity({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      abortRef.current?.abort();
-      abortRef.current = null;
+      if (abortRef.current !== null) {
+        abortRef.current.abort();
+        abortRef.current = null;
+        setLoading(false);
+        setLoadingMore(false);
+      }
     };
   }, []);
 

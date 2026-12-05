@@ -25,7 +25,7 @@ describe("ErrorBoundary", () => {
     );
 
     expect(screen.getByRole("alert")).toBeTruthy();
-    expect(screen.getByText("界面遇到意外错误")).toBeTruthy();
+    expect(screen.getByText("Something went wrong in the interface")).toBeTruthy();
     expect(screen.getByText("boom during render")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
     expect(consoleError).toHaveBeenCalled();

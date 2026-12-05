@@ -48,8 +48,8 @@ function textOf(container: HTMLElement, selector: string): string {
 
 function statusName(container: HTMLElement): string {
   return (
-    container.querySelector(".atlas-node-meta-row .status-badge .status-label")?.textContent ??
-    container.querySelector(".atlas-node-meta-row .status-badge")?.getAttribute("aria-label") ??
+    container.querySelector(".atlas-status-pill")?.getAttribute("aria-label") ??
+    container.querySelector(".atlas-archive-icon")?.getAttribute("aria-label") ??
     ""
   );
 }
@@ -63,24 +63,22 @@ function visibleFacts(container: HTMLElement): readonly string[] {
 }
 
 describe("Atlas Task card information allocation", () => {
-  it("renders the Canvas status as an icon-only semantic marker with a Chinese accessible name", () => {
+  it("renders dispatched cards with an avatar pulse, explicit status pill, and accessible label", () => {
     const task = makeSnapshot("task-status", {
       title: "Status marker",
       status: "dispatched",
     });
     const { container } = renderCard(task);
-    const badge = container.querySelector(".atlas-node-meta-row .status-badge");
+    const pill = container.querySelector(".atlas-status-pill");
     const node = container.querySelector(".atlas-node");
 
-    expect(badge?.getAttribute("data-variant")).toBe("icon");
-    expect(badge?.getAttribute("data-tone")).toBe("dispatched");
-    expect(badge?.getAttribute("aria-label")).toBe("已认领");
-    expect(container.querySelector(".status-label")).toBeNull();
-    expect(container.querySelector('svg.status-icon[data-status="dispatched"]')).not.toBeNull();
-    expect(node?.getAttribute("aria-label")).toContain("已认领");
+    expect(pill?.getAttribute("data-status")).toBe("dispatched");
+    expect(pill?.getAttribute("aria-label")).toBe("Dispatched");
+    expect(container.querySelector(".atlas-avatar-pulse")).not.toBeNull();
+    expect(node?.getAttribute("aria-label")).toContain("Dispatched");
   });
 
-  it("keeps the same facts and footprint when selected", () => {
+  it("keeps the same facts and compact archive footprint when selected", () => {
     const task = makeSnapshot("task-stable", {
       title: "Stable card",
       status: "finished",
@@ -93,9 +91,9 @@ describe("Atlas Task card information allocation", () => {
     const unselected = renderCard(task, false);
     const unselectedNode = unselected.container.querySelector<HTMLElement>(".atlas-node");
     const facts = visibleFacts(unselected.container);
-    expect(facts).toEqual(["已结束", "Stable card", "历时 2m 05s"]);
+    expect(facts).toEqual(["Finished", "Stable card", "Finished · 2m 05s"]);
     expect(unselectedNode?.style.width).toBe("264px");
-    expect(unselectedNode?.style.height).toBe("140px");
+    expect(unselectedNode?.style.height).toBe("66px");
     unselected.unmount();
 
     const selected = renderCard(task, true);
@@ -103,10 +101,10 @@ describe("Atlas Task card information allocation", () => {
     expect(selectedNode?.getAttribute("data-selected")).toBe("true");
     expect(visibleFacts(selected.container)).toEqual(facts);
     expect(selectedNode?.style.width).toBe("264px");
-    expect(selectedNode?.style.height).toBe("140px");
+    expect(selectedNode?.style.height).toBe("66px");
   });
 
-  it("moves from Progress counts to elapsed time when the Snapshot finishes", () => {
+  it("moves from Progress counts to compact elapsed archive when the Snapshot finishes", () => {
     const dispatched = makeSnapshot("task-running", {
       title: "Long running",
       status: "dispatched",
@@ -120,7 +118,7 @@ describe("Atlas Task card information allocation", () => {
     });
 
     const view = renderCard(dispatched, true);
-    expect(visibleFacts(view.container)[2]).toBe("3/5 步");
+    expect(visibleFacts(view.container)[2]).toBe("3/5 steps");
     // The Harness ETA and any step title stay in the Inspector.
     expect(textOf(view.container, ".atlas-node-signal-text")).not.toContain("15m");
     expect(view.container.querySelector(".atlas-node-document")).toBeNull();
@@ -134,11 +132,11 @@ describe("Atlas Task card information allocation", () => {
     view.rerender(cardElement(finished, true));
 
     const node = view.container.querySelector<HTMLElement>(".atlas-node");
-    expect(node?.getAttribute("data-terminal")).toBeNull();
+    expect(node?.getAttribute("data-compact-card")).toBe("true");
     expect(visibleFacts(view.container)).toEqual([
-      "已结束",
+      "Finished",
       "Long running",
-      "3/5 步 · 历时 3m 05s",
+      "Finished · 3/5 steps · 3m 05s",
     ]);
     // No Result excerpt or StepSegments leak back onto the card.
     expect(view.container.querySelector(".atlas-node-document")).toBeNull();
@@ -180,7 +178,7 @@ describe("Atlas Task card information allocation", () => {
     expect(textOf(container, ".atlas-node-retry")).toBe("retry");
     expect(container.querySelector(".atlas-node-slot")).toBeNull();
     expect(container.querySelector(".atlas-node-claim")?.getAttribute("title")).toContain("slot-2");
-    expect(textOf(container, ".atlas-node-activity-count")).toBe("113 条");
-    expect(textOf(container, ".atlas-node-offline-pill")).toBe("Worker 离线");
+    expect(container.querySelector(".atlas-node-activity-count")).toBeNull();
+    expect(textOf(container, ".atlas-node-offline-pill")).toBe("Worker offline");
   });
 });

@@ -9,10 +9,13 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Braces, Check, Ellipsis, Copy, Maximize2, Minimize2, X } from "lucide-react";
+import { Braces, Check, Clock3, Copy, Server, X } from "lucide-react";
 
-import type { TaskRecord, TaskTreeResponse, TaskStatus } from "../../api/types";
+import type { TaskRecord, TaskTreeResponse, TaskStatus, WorkerRecord } from "../../api/types";
+import { formatDuration, formatRelativeTime } from "../../format";
+import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
 import { TaskStatusBadge } from "../StatusBadge";
+import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { shortId } from "../../model/shortId";
 import { taskDisplayTitle } from "../../model/taskDisplay";
 import { buildAncestry } from "./projections";
@@ -190,105 +193,9 @@ export interface LoadedDetailHeaderProps {
   readonly returnTask?: { readonly id: string; readonly title: string } | null;
   readonly onReturnTask?: () => void;
   readonly onLocateInList?: (taskId: string) => void;
-}
-
-interface CliCommand {
-  readonly key: string;
-  readonly label: string;
-  readonly ariaLabel: string;
-  readonly command: string;
-  readonly title: string;
-}
-
-/**
- * The CLI verb that fits the Task's state. Every entry only copies text: the Web
- * UI is a reader, so this row never cancels, releases, finishes, or retries a
- * Task itself.
- *
- * Dependency release is an edit (`myrlet tasks update ... --depends-on ...`), and
- * that flag always takes at least one sibling ID; `--dependencies ''` does not
- * exist. A `held` Task therefore offers Cancel plus an explicit "Inspect in CLI"
- * hint that copies `myrlet tasks show` instead of pretending to release.
- */
-function cliCommands(taskId: string, status: TaskStatus): CliCommand[] {
-  const short = shortId(taskId);
-  const cancel: CliCommand = {
-    key: "cancel",
-    label: "Cancel",
-    ariaLabel: `Copy cancel command for ${short}`,
-    command: `myrlet tasks cancel ${taskId}`,
-    title: "Copy the CLI command that cancels this Task; nothing is written from here",
-  };
-
-  switch (status) {
-    case "queued":
-    case "dispatched":
-      return [cancel];
-    case "held":
-      return [
-        cancel,
-        {
-          key: "inspect",
-          label: "Inspect in CLI",
-          ariaLabel: `Copy inspect command for ${short}`,
-          command: `myrlet tasks show ${taskId}`,
-          title:
-            "Releasing a dependency is an edit; copy the CLI command that inspects this Task instead",
-        },
-      ];
-    case "cancelled":
-    case "finished":
-      return [
-        {
-          key: "retry",
-          label: "Retry",
-          ariaLabel: `Copy retry command for ${short}`,
-          command: `myrlet tasks retry ${taskId}`,
-          title: "Copy the CLI command that repeats this Task as a new one",
-        },
-      ];
-  }
-}
-
-/** Secondary task utilities, with the primary view and close controls alongside. */
-function TaskTools({ task, onLocate, onCopyText, onToggleJson, jsonMode }: {
-  task: TaskRecord;
-  onLocate?: (id: string) => void;
-  onCopyText: LoadedDetailHeaderProps["onCopyText"];
-  onToggleJson: () => void;
-  jsonMode: boolean;
-}) {
-  const menu = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    const dismiss = (event: PointerEvent) => {
-      if (menu.current?.open && !menu.current.contains(event.target as Node)) menu.current.open = false;
-    };
-    document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
-  }, []);
-  return (
-    <details className="detail-cli-menu" ref={menu} onKeyDown={event => {
-      if (event.key === "Escape" && menu.current?.open) {
-        event.stopPropagation();
-        menu.current.open = false;
-        menu.current.querySelector("summary")?.focus();
-      }
-    }}>
-      <summary className="icon-button detail-tools-trigger" aria-label="任务工具" title="任务工具"><Ellipsis size={16} /></summary>
-      <div className="detail-cli-menu-list" role="group" aria-label="任务工具" onClick={() => {
-        if (menu.current) menu.current.open = false;
-      }}>
-        {onLocate && <button className="detail-cli-menu-item" type="button" onClick={() => onLocate(task.id)}>在列表中定位</button>}
-        {!jsonMode && <button className="detail-cli-menu-item" type="button" onClick={onToggleJson} aria-label="Show Task JSON">
-          <Braces size={13} /> 查看任务 JSON
-        </button>}
-        {cliCommands(task.id, task.status).map(entry => (
-          <button key={entry.key} className="detail-cli-menu-item" type="button" aria-label={entry.ariaLabel} title={entry.title}
-            onClick={() => onCopyText("CLI command", entry.command)}>复制 {entry.label} 命令</button>
-        ))}
-      </div>
-    </details>
-  );
+  readonly workers?: readonly WorkerRecord[];
+  readonly workerOnline?: ReadonlyMap<string, boolean>;
+  readonly onOpenWorker?: (workerId: string) => void;
 }
 
 /** Header for the authoritative Task record. */
@@ -297,72 +204,144 @@ export function LoadedDetailHeader({
   tree,
   loading,
   copyId,
-  onCopyText,
   onSelectTask,
   onClose,
   jsonMode,
   onToggleJson,
-  expanded,
-  onToggleExpanded,
   returnTask = null,
   onReturnTask,
-  onLocateInList,
+  workers = [],
+  workerOnline,
+  onOpenWorker,
 }: LoadedDetailHeaderProps) {
   const ancestry = useMemo(() => buildAncestry(task, tree), [task, tree]);
   const { id: taskId, status } = task;
-  const ExpandIcon = expanded ? Minimize2 : Maximize2;
+  const executorKind = task.run?.executorKind ?? task.executorKind;
+  const worker =
+    task.claimedWorkerId === null
+      ? null
+      : (workers.find((item) => item.workerId === task.claimedWorkerId) ?? null);
+  const online =
+    task.claimedWorkerId === null
+      ? undefined
+      : (workerOnline?.get(task.claimedWorkerId) ??
+        (worker === null ? undefined : isWorkerOnline(worker)));
+  const duration = formatDuration(task.run?.startedAtMs, task.run?.endedAtMs);
+  const startedAt = task.run?.startedAtMs;
+  const updatedText = formatRelativeTime(task.updatedAtMs);
+
+  const hasTopBar = returnTask !== null || ancestry.length > 1;
 
   return (
     <header className="detail-header">
       <div className="detail-heading">
-        <div className="detail-header-top">
-          {returnTask === null ? null : (
-            <button
-              type="button"
-              className="detail-return-task"
-              onClick={onReturnTask}
-              title={`返回 ${returnTask.title}`}
-            >
-              ← 返回原任务
-            </button>
-          )}
-          {ancestry.length > 1 && <nav className="detail-breadcrumb" aria-label="Task ancestry">
-            <AncestryBreadcrumb ancestry={ancestry} onSelectTask={onSelectTask} />
-          </nav>}
-          <div className="detail-header-actions" role="group" aria-label="Task detail view">
-            {jsonMode && <button type="button" className="detail-return-peek" aria-label="Hide Task JSON" onClick={onToggleJson}>返回详情</button>}
-            <TaskTools key={taskId} task={task} onCopyText={onCopyText} onLocate={onLocateInList} onToggleJson={onToggleJson} jsonMode={jsonMode} />
-            {expanded ? (
-              <button
-                type="button"
-                className="detail-return-peek"
-                onClick={onToggleExpanded}
-              >
-                ← 返回速览
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="icon-button"
-                aria-pressed={false}
-                onClick={onToggleExpanded}
-                aria-label="Expand task detail"
-                title="Expand into the workbench"
-              >
-                <ExpandIcon size={15} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            )}
-            <CloseButton onClose={onClose} />
+        {hasTopBar ? (
+          <>
+            <div className="detail-header-top">
+              {returnTask === null ? null : (
+                <button
+                  type="button"
+                  className="detail-return-task"
+                  onClick={onReturnTask}
+                  title={`Back to ${returnTask.title}`}
+                >
+                  ← Back to original Task
+                </button>
+              )}
+              {ancestry.length > 1 && (
+                <nav className="detail-breadcrumb" aria-label="Task ancestry">
+                  <AncestryBreadcrumb ancestry={ancestry} onSelectTask={onSelectTask} />
+                </nav>
+              )}
+              <div className="detail-header-actions" role="group" aria-label="Task detail view">
+                <CloseButton onClose={onClose} />
+              </div>
+            </div>
+            <h2 className="detail-title detail-title-clamp" title={task.task.title}>
+              {task.task.title}
+            </h2>
+          </>
+        ) : (
+          <div className="detail-title-row">
+            <h2 className="detail-title detail-title-clamp" title={task.task.title}>
+              {task.task.title}
+            </h2>
+            <div className="detail-header-actions" role="group" aria-label="Task detail view">
+              <CloseButton onClose={onClose} />
+            </div>
           </div>
-        </div>
-        <h2 className="detail-title detail-title-clamp" title={task.task.title}>
-          {task.task.title}
-        </h2>
+        )}
         <div className="detail-subtitle">
           <TaskStatusBadge status={status} />
-          <CopyIdChip key={taskId} taskId={taskId} copyId={copyId} />
-          {task.task.workspaceId && <span className="detail-header-workspace" title="工作区">{task.task.workspaceId}</span>}
-          {loading && <span className="detail-refreshing" role="status">更新中…</span>}
+          {task.task.workspaceId ? (
+            <span className="detail-header-workspace" title="Workspace">
+              {task.task.workspaceId}
+            </span>
+          ) : null}
+          {executorKind !== null ? (
+            <span className="detail-header-fact" title="Executor">
+              <HarnessGlyph kind={executorKind} />
+              <span>{harnessName(executorKind)}</span>
+            </span>
+          ) : null}
+          {task.claimedWorkerId !== null ? (
+            <span
+              className="detail-header-fact"
+              title={
+                worker === null
+                  ? task.claimedWorkerId
+                  : `${workerLabel(worker)} · ${online ? "online" : "offline"}${task.slotId ? ` · ${task.slotId}` : ""}`
+              }
+            >
+              <Server size={11} strokeWidth={1.75} aria-hidden="true" />
+              {worker !== null && onOpenWorker ? (
+                <button
+                  type="button"
+                  className="detail-header-worker-btn"
+                  onClick={() => onOpenWorker(worker.workerId)}
+                >
+                  {workerLabel(worker)}
+                </button>
+              ) : (
+                <span>{worker ? workerLabel(worker) : shortId(task.claimedWorkerId)}</span>
+              )}
+            </span>
+          ) : null}
+          {duration !== "—" || startedAt != null ? (
+            <span
+              className="detail-header-fact tabular"
+              title={duration === "—" ? "Execution start time" : "Execution duration"}
+            >
+              <Clock3 size={11} strokeWidth={1.75} aria-hidden="true" />
+              <span>
+                {duration === "—" && startedAt != null
+                  ? `Started ${new Date(startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                  : duration}
+              </span>
+            </span>
+          ) : null}
+          <span
+            className="detail-header-fact detail-header-updated tabular"
+            title={`Updated ${new Date(task.updatedAtMs).toLocaleString()}`}
+          >
+            {updatedText}
+          </span>
+          {loading && <span className="detail-refreshing" role="status">Updating…</span>}
+
+          <span className="detail-header-inline-tools" role="group" aria-label="Task tools">
+            <CopyIdChip key={taskId} taskId={taskId} copyId={copyId} />
+            <button
+              type="button"
+              className="detail-header-tool-btn"
+              data-active={jsonMode ? "true" : undefined}
+              aria-label={jsonMode ? "Hide Task JSON" : "Show Task JSON"}
+              title={jsonMode ? "Back to Task details" : "View raw Task JSON"}
+              onClick={onToggleJson}
+            >
+              <Braces size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>{jsonMode ? "Details" : "JSON"}</span>
+            </button>
+          </span>
         </div>
       </div>
     </header>

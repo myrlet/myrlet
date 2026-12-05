@@ -1,0 +1,290 @@
+/**
+ * Floating Task List Panel — a lightweight, collapsible outline panel that sits
+ * alongside the live Canvas without replacing it. Clicking any Task selects it
+ * and smoothly flies the Canvas camera to focus that Task's card.
+ */
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, ChevronsUpDown, Search, X } from "lucide-react";
+
+import type { WorkerRecord } from "../../api/types";
+import { formatProgressCounts, formatRelativeTime } from "../../format";
+import { shortId } from "../../model/shortId";
+import type { TreeRow } from "../../model/taskTree";
+import { workerLabel } from "../../model/workerPresence";
+import { TaskStatusBadge } from "../StatusBadge";
+import { HarnessGlyph } from "../workers/WorkerInventory";
+
+export interface TaskListPanelProps {
+  readonly rows: readonly TreeRow[];
+  readonly workers: readonly WorkerRecord[];
+  readonly selectedTaskId: string | null;
+  readonly allExpanded: boolean;
+  readonly hasTreeRows: boolean;
+  readonly filterActive: boolean;
+  readonly focusWorkerName?: string | null;
+  readonly onClearWorkerFilter?: () => void;
+  readonly onSelectTask: (taskId: string) => void;
+  readonly onToggleExpand: (taskId: string) => void;
+  readonly onToggleExpandAll: () => void;
+  readonly onClearFilters: () => void;
+  readonly onClose: () => void;
+}
+
+export function TaskListPanel({
+  rows,
+  workers,
+  selectedTaskId,
+  allExpanded,
+  hasTreeRows,
+  filterActive,
+  focusWorkerName = null,
+  onClearWorkerFilter,
+  onSelectTask,
+  onToggleExpand,
+  onToggleExpandAll,
+  onClearFilters,
+  onClose,
+}: TaskListPanelProps) {
+  const [query, setQuery] = useState("");
+  const [focusedTaskId, setFocusedTaskId] = useState<string | null>(selectedTaskId);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const workerById = useMemo(() => {
+    const map = new Map<string, WorkerRecord>();
+    for (const worker of workers) map.set(worker.workerId, worker);
+    return map;
+  }, [workers]);
+
+  const trimmed = query.trim().toLowerCase();
+  const visibleRows = useMemo(() => {
+    if (trimmed === "") return rows;
+    return rows.filter((row) => {
+      const worker = row.task.claimedWorkerId ? workerById.get(row.task.claimedWorkerId) : undefined;
+      const haystack = [
+        row.title,
+        row.id,
+        row.status,
+        worker ? workerLabel(worker) : "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(trimmed);
+    });
+  }, [rows, trimmed, workerById]);
+
+  useEffect(() => {
+    searchInputRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [onClose]);
+
+  return (
+    <div
+      className="workspace-list-backdrop"
+      role="presentation"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        className="workspace-list-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Task list"
+      >
+      <header className="list-panel-head">
+        <div className="list-panel-title-group">
+          <h2 className="list-panel-title">Tasks</h2>
+          <span className="list-panel-count tabular">{visibleRows.length}</span>
+        </div>
+        <div className="list-panel-actions">
+          {hasTreeRows ? (
+            <button
+              type="button"
+              className="icon-button"
+              title={allExpanded ? "Collapse all subtasks" : "Expand all subtasks"}
+              aria-label={allExpanded ? "Collapse all subtasks" : "Expand all subtasks"}
+              onClick={onToggleExpandAll}
+            >
+              <ChevronsUpDown size={14} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="icon-button"
+            title="Close list panel"
+            aria-label="Close list panel"
+            onClick={onClose}
+          >
+            <X size={14} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+
+      {focusWorkerName ? (
+        <div className="list-panel-scope">
+          <span className="truncate">Worker: {focusWorkerName}</span>
+          {onClearWorkerFilter ? (
+            <button
+              type="button"
+              className="list-panel-scope-clear"
+              onClick={onClearWorkerFilter}
+            >
+              Clear
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="list-panel-search-wrap">
+        <label className="list-panel-search">
+          <Search size={12} strokeWidth={1.75} aria-hidden="true" />
+          <input
+            ref={searchInputRef}
+            type="search"
+            className="list-panel-search-input"
+            placeholder="Filter tasks…"
+            aria-label="Filter tasks in list"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (visibleRows.length === 0) return;
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const current = visibleRows.findIndex(
+                  (row) => row.id === (focusedTaskId ?? selectedTaskId),
+                );
+                const delta = event.key === "ArrowDown" ? 1 : -1;
+                const nextIndex =
+                  current < 0
+                    ? delta === 1
+                      ? 0
+                      : visibleRows.length - 1
+                    : Math.min(visibleRows.length - 1, Math.max(0, current + delta));
+                const nextRow = visibleRows[nextIndex];
+                if (nextRow) {
+                  setFocusedTaskId(nextRow.id);
+                  document
+                    .querySelector<HTMLElement>(`.list-panel-row[data-task-id="${nextRow.id}"]`)
+                    ?.scrollIntoView({ block: "nearest" });
+                }
+              } else if (event.key === "Enter") {
+                const targetId = focusedTaskId ?? visibleRows[0]?.id;
+                if (targetId) {
+                  event.preventDefault();
+                  onSelectTask(targetId);
+                }
+              }
+            }}
+          />
+        </label>
+      </div>
+
+      <div className="list-panel-body">
+        {visibleRows.length === 0 ? (
+          <div className="list-panel-empty">
+            <p>{trimmed !== "" ? "No matching Tasks." : "No Tasks in current scope."}</p>
+            {trimmed !== "" ? (
+              <button type="button" className="button button-sm" onClick={() => setQuery("")}>
+                Clear search
+              </button>
+            ) : filterActive ? (
+              <button type="button" className="button button-sm" onClick={onClearFilters}>
+                Clear filters
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <ul className="list-panel-rows" role="listbox" aria-label="Task list">
+            {visibleRows.map((row) => {
+              const selected = row.id === (focusedTaskId ?? selectedTaskId);
+              const progressSummary =
+                "progressSummary" in row.task ? row.task.progressSummary : null;
+              const progress =
+                progressSummary !== null ? formatProgressCounts(progressSummary) : null;
+              const executorKind = row.task.executorKind;
+              const indent = trimmed !== "" ? 0 : Math.min(row.depth, 5) * 14;
+              const focusRow = (): void => {
+                setFocusedTaskId(row.id);
+                onSelectTask(row.id);
+              };
+              return (
+                <li key={row.id} role="presentation">
+                  <div
+                    role="option"
+                    aria-selected={selected}
+                    data-task-id={row.id}
+                    data-selected={selected ? "true" : undefined}
+                    data-muted={filterActive && !row.matchesFilter ? "true" : undefined}
+                    className="list-panel-row"
+                    style={{ paddingInlineStart: `${10 + indent}px` }}
+                    tabIndex={0}
+                    onClick={focusRow}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return;
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        focusRow();
+                      }
+                    }}
+                  >
+                    {trimmed === "" && row.hasChildren ? (
+                      <button
+                        type="button"
+                        className="list-panel-expand"
+                        aria-expanded={row.expanded}
+                        aria-label={row.expanded ? "Collapse subtasks" : "Expand subtasks"}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onToggleExpand(row.id);
+                        }}
+                      >
+                        <ChevronRight
+                          size={12}
+                          className="list-panel-chevron"
+                          data-expanded={row.expanded ? "true" : undefined}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    ) : (
+                      <span className="list-panel-expand-spacer" aria-hidden="true" />
+                    )}
+
+                    <TaskStatusBadge status={row.status} variant="icon" />
+
+                    <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>
+                      {row.title}
+                    </span>
+
+                    <span className="list-panel-row-meta tabular">
+                      {executorKind ? (
+                        <span className="worker-harness-pill-icon" data-kind={executorKind} aria-hidden="true">
+                          <HarnessGlyph kind={executorKind} />
+                        </span>
+                      ) : null}
+                      {progress !== null ? (
+                        <span>{progress}</span>
+                      ) : (
+                        <span>{formatRelativeTime(row.task.updatedAtMs)}</span>
+                      )}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+      </section>
+    </div>
+  );
+}

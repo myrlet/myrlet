@@ -128,7 +128,18 @@
   --atlas-card-selected-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent),
     0 8px 22px -14px rgba(17, 24, 39, 0.24);
   --atlas-dim-detail-opacity: 0.72;
-  --atlas-edge-dependency: #566276;
+  --atlas-edge-dependency: #b45309;
+  --atlas-running-blue: #2563eb;
+  --atlas-running-blue-soft: rgba(37, 99, 235, 0.08);
+  --atlas-running-blue-border: rgba(37, 99, 235, 0.38);
+  --atlas-running-blue-glow: 0 0 0 1px rgba(37, 99, 235, 0.08), 0 8px 24px -10px rgba(37, 99, 235, 0.28);
+  --atlas-queued-amber: #b45309;
+  --atlas-queued-amber-soft: rgba(217, 119, 6, 0.07);
+  --atlas-queued-amber-border: rgba(217, 119, 6, 0.36);
+  --atlas-finished-green: #16a34a;
+  --atlas-finished-green-bg: rgba(22, 163, 74, 0.12);
+  --atlas-hatch-stripe: rgba(17, 24, 39, 0.06);
+  --atlas-held-border: #9aa4b4;
 
   /* Task status: held — neutral slate */
   --status-held-fg: #4b5563;
@@ -145,7 +156,7 @@
   --status-dispatched-bg: #eaf2fb;
   --status-dispatched-border: #c9ddf2;
 
-  /* Task status: finished — neutral ("已结束", never a verdict) */
+  /* Task status: finished — neutral ("Finished", never a verdict) */
   --status-finished-fg: #4b5563;
   --status-finished-bg: #f2f4f7;
   --status-finished-border: #dde2e9;
@@ -219,7 +230,18 @@
     --atlas-card-selected-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent),
       var(--shadow-popover);
     --atlas-dim-detail-opacity: 0.62;
-    --atlas-edge-dependency: #9aa6b7;
+    --atlas-edge-dependency: #f59e0b;
+    --atlas-running-blue: #3b82f6;
+    --atlas-running-blue-soft: rgba(59, 130, 246, 0.12);
+    --atlas-running-blue-border: rgba(96, 165, 250, 0.45);
+    --atlas-running-blue-glow: 0 0 0 1px rgba(59, 130, 246, 0.14), 0 10px 28px -10px rgba(59, 130, 246, 0.36);
+    --atlas-queued-amber: #f59e0b;
+    --atlas-queued-amber-soft: rgba(245, 158, 11, 0.09);
+    --atlas-queued-amber-border: rgba(245, 158, 11, 0.42);
+    --atlas-finished-green: #4ade80;
+    --atlas-finished-green-bg: rgba(74, 222, 128, 0.14);
+    --atlas-hatch-stripe: rgba(255, 255, 255, 0.08);
+    --atlas-held-border: #64748b;
 
     --status-held-fg: #aeb8c6;
     --status-held-bg: #171b23;
@@ -300,7 +322,18 @@
   --atlas-card-selected-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent),
     var(--shadow-popover);
   --atlas-dim-detail-opacity: 0.62;
-  --atlas-edge-dependency: #9aa6b7;
+  --atlas-edge-dependency: #f59e0b;
+  --atlas-running-blue: #3b82f6;
+  --atlas-running-blue-soft: rgba(59, 130, 246, 0.12);
+  --atlas-running-blue-border: rgba(96, 165, 250, 0.45);
+  --atlas-running-blue-glow: 0 0 0 1px rgba(59, 130, 246, 0.14), 0 10px 28px -10px rgba(59, 130, 246, 0.36);
+  --atlas-queued-amber: #f59e0b;
+  --atlas-queued-amber-soft: rgba(245, 158, 11, 0.09);
+  --atlas-queued-amber-border: rgba(245, 158, 11, 0.42);
+  --atlas-finished-green: #4ade80;
+  --atlas-finished-green-bg: rgba(74, 222, 128, 0.14);
+  --atlas-hatch-stripe: rgba(255, 255, 255, 0.08);
+  --atlas-held-border: #64748b;
 
   --status-held-fg: #aeb8c6;
   --status-held-bg: #171b23;

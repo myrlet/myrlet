@@ -46,8 +46,8 @@ export interface TaskGraphControls {
   restore: () => void;
   /** Frame one Task and its directly connected nodes in the Inspector-free area. */
   focusRelations: (taskId: string) => void;
-  /** Smoothly center one Task's card (used by slots and relations). */
-  flyToTask: (taskId: string) => void;
+  /** Smoothly center (and optionally zoom in on) one Task's card. */
+  flyToTask: (taskId: string, minScale?: number) => void;
   /** Toggle the panned-lineage isolation for the selected Task. */
   isolateSelected: () => void;
 }
@@ -258,7 +258,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   });
 
   /* Selecting a Task opens the Inspector without moving the camera: the board
-     stays the map it was. "关联节点" / `Shift+F` stay the explicit focus moves.
+     stays the map it was. "Related nodes" / `Shift+F` stay the explicit focus moves.
      Reveal once per (selection, open) transition — never again just because a
      drag or a live update recomputed positions. */
   const lastRevealKeyRef = useRef<string | null>(null);
@@ -304,7 +304,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
    * the flight so the one-shot request is not consumed by a no-op.
    */
   const flyToTask = useCallback(
-    (taskId: string): boolean => {
+    (taskId: string, minScale = 0.9): boolean => {
       const home = spatial.groups.find((group) =>
         group.tasks.some((task) => task.id === taskId),
       );
@@ -331,7 +331,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
         return false;
       }
       pendingFlyToRef.current = null;
-      flyTo(position.x + NODE_WIDTH / 2, position.y + NODE_HEIGHT / 2, Math.max(view.scale, 0.9));
+      flyTo(position.x + NODE_WIDTH / 2, position.y + NODE_HEIGHT / 2, Math.max(view.scale, minScale));
       return true;
     },
     [flyTo, positions, spatial.groups, stageRef, view.scale, viewport.height, viewport.width],
@@ -489,7 +489,13 @@ export function TaskGraphView(props: TaskGraphViewProps) {
             />
           ) : null
         }
-        overlays={<AtlasGroupFrames groups={spatial.groups} onToggleCollapse={toggleGroup} />}
+        overlays={
+          <AtlasGroupFrames
+            groups={spatial.groups}
+            standaloneZone={spatial.standaloneZone}
+            onToggleCollapse={toggleGroup}
+          />
+        }
       >
         {empty ? null : (
           <>

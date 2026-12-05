@@ -16,7 +16,7 @@ it('allocates the entire rail to seven completed one-minute steps without timest
   expect(weights(meter)).toEqual(Array(7).fill(1));
   expect(meter.getAttribute('aria-valuenow')).toBe('7');
   expect(Array.from(meter.children, el => el.getAttribute('data-status'))).toEqual(Array(7).fill('done'));
-  expect(screen.queryByText(/估时不完整/)).toBeNull();
+  expect(screen.queryByText(/estimates incomplete/i)).toBeNull();
 });
 
 it('uses estimates from pending onward and changes width only when the estimate is revised', () => {
@@ -32,6 +32,7 @@ it('uses estimates from pending onward and changes width only when the estimate 
 
 it('uses a labeled count-based rail when estimate data is incomplete', () => {
   render(panel([step(0,0), step(6,1)]));
-  expect(weights(screen.getByRole('progressbar'))).toEqual([1,1]);
-  expect(screen.getByText('步骤估时不完整，按步骤数显示')).toBeTruthy();
+  const meter = screen.getByRole('progressbar');
+  expect(weights(meter)).toEqual([1,1]);
+  expect(meter.getAttribute('aria-valuetext')).toContain('Step estimates incomplete; sized by step count');
 });
