@@ -67,7 +67,7 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Activity capture (timeline, run record, upload) and the raw Task archive | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
 | Summary source mapping and passive capture | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
 | Deliverable Task-detail projection and HTTP Artifact/Link routes, request/response DTOs, stable errors, invalidation event | [Hub API](hub-api.md) |
-| Artifact and Link read/write authorization | [Authorization — Task read visibility](authorization.md#task-read-visibility) and [Hub API](hub-api.md) |
+| Artifact and Link read/write authorization | [Authorization — Task ownership](authorization.md#task-ownership) and [Authorization — Task read visibility](authorization.md#task-read-visibility) |
 | Hub Artifact filesystem layout, SQLite metadata, size bounds and retention | [Storage, configuration, and runtime state](storage.md) |
 | Worker-local Artifact staging, local control-socket operations and retry after restart | [Worker protocol — Deliverable local operations](worker-protocol.md#deliverable-local-operations) |
 | Result, Progress, and activity convergence | [Harness integration — Convergence](harness-integration.md#result-progress-and-activity-convergence) |
