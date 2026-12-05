@@ -4,7 +4,8 @@
 //! resends from offset zero; the Hub's receipt reports the compressed prefix it already
 //! owns, and the upload resumes there. The Worker persists only the Hub's confirmation.
 //! Each reconciliation uploads a bounded number of chunks, so one large archive cannot
-//! monopolize the report loop; the regular report poll continues the transfer.
+//! monopolize the report loop; the regular report poll continues the transfer. Bounded work
+//! still shares that loop, so other Task reports may be delayed but are not starved.
 
 use std::sync::Arc;
 
@@ -16,8 +17,9 @@ use super::{blocking, RuntimeCore};
 use crate::reporting::ReportError;
 
 /// Maximum archive chunks uploaded by one reconciliation pass (8 MiB compressed at the fixed
-/// chunk size). The regular report poll resumes the transfer, so a large archive never
-/// delays another Task's Progress, Result, Activity, or Finish report.
+/// chunk size). The regular report poll resumes the transfer, so a large archive cannot
+/// monopolize the report loop. The bounded upload still shares that loop, so other Task
+/// reports may be delayed by the bounded work but are not starved by an unbounded transfer.
 const MAX_ARCHIVE_CHUNKS_PER_SYNC: usize = 16;
 
 impl RuntimeCore {
@@ -95,7 +97,10 @@ impl RuntimeCore {
             {
                 Ok(receipt) => {
                     if receipt.confirmed {
-                        return ArchiveOutcome::Confirmed;
+                        // The Hub already holds a confirmed archive, so it ignores further
+                        // chunks. A receipt is not proof that this local stream matches it;
+                        // finalize below re-checks the current uncompressed length and SHA-256.
+                        break;
                     }
                     if receipt.received_bytes <= offset {
                         // No forward progress; leave the rest to a later poll.

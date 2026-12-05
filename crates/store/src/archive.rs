@@ -204,7 +204,11 @@ pub fn record_archive_chunk(
         tx.commit()?;
         return Ok(chunk_receipt(task_id, accepted_bytes as u64, false));
     }
-    // The retry overlaps the accepted prefix and extends it; the overlap must match.
+    // The retry overlaps the accepted prefix and extends it; the overlap must match before
+    // any new bytes are appended, or a conflicting chunk could corrupt the stored prefix.
+    if !prefix_matches {
+        return Err(StoreError::ArchiveConflict);
+    }
     let overlap = accepted_bytes - offset;
     let mut combined = stored.data;
     combined.extend_from_slice(&chunk[overlap..]);

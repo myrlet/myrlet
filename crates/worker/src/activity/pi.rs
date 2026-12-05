@@ -3,8 +3,8 @@
 //! Tool starts/ends pair `tool_execution_start` and `tool_execution_end` by `toolCallId`.
 //! Assistant text arrives on `message_end`; the last assistant text is the Summary, emitted
 //! once the stream ends. Usage is summed over assistant `message_end` events. Streaming
-//! `message_update` deltas and `tool_execution_update` progress are coalesced into the final
-//! message and tool-call rows instead of creating one Activity row per chunk.
+//! `message_update` deltas are coalesced into the final message row; `tool_execution_update`
+//! progress remains only in the raw archive and never creates or updates an Activity row.
 
 use serde_json::{Map, Value};
 
@@ -34,8 +34,8 @@ impl PiParser {
             Some("message_end") => self.push_message_end(obj, facts, out),
             Some("tool_execution_start") => self.push_start(obj, out),
             Some("tool_execution_end") => self.push_end(obj, out),
-            // Streaming deltas and partial tool progress belong to the final message and
-            // tool-call rows; they never create one Activity row per chunk.
+            // Streaming deltas are coalesced into the final message row. Tool progress
+            // remains only in the raw archive; neither creates one Activity row per chunk.
             Some("message_update") | Some("tool_execution_update") => {}
             _ => {}
         }

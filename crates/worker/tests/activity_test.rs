@@ -371,7 +371,7 @@ fn claude_notifications_and_error_results_become_items_without_a_summary_verdict
             running("t1", "Bash", json!({"command": "x"})),
             error("boom"),
         ],
-        "tool_progress is coalesced into the running tool row, not a row per heartbeat"
+        "tool_progress remains only in the archive; it does not add or update an Activity row"
     );
     assert_eq!(facts.usage, usage(Some(3), Some(1), None, None, None));
 }
@@ -399,7 +399,7 @@ fn codex_error_items_and_failed_turns_become_errors_and_keep_usage() {
 }
 
 #[test]
-fn pi_streaming_deltas_and_tool_progress_coalesce_into_one_message_and_call() {
+fn pi_streaming_deltas_coalesce_and_tool_progress_stays_out_of_activity() {
     let mut lines = vec![
         json!({"type":"session","id":"s1"}).to_string(),
         json!({"type":"message_start","message":{"role":"assistant","content":[]}}).to_string(),
@@ -431,7 +431,7 @@ fn pi_streaming_deltas_and_tool_progress_coalesce_into_one_message_and_call() {
             error("overloaded"),
             summary("hello"),
         ],
-        "deltas and tool progress are coalesced; errors retain their own item"
+        "deltas are coalesced into the final message; tool progress remains archive-only"
     );
     assert_eq!(facts.usage, usage(Some(5), Some(2), None, None, None));
 }
