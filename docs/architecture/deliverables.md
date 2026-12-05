@@ -118,7 +118,7 @@ Each Link exposes:
 | title | Optional display title |
 | url | Absolute HTTP or HTTPS URL |
 
-Myrlet stores the URL and optional title only. It does not fetch, proxy, mirror, cache, or retain the linked resource. Links are untrusted input and clients must render them as escaped text and safe HTTP(S) links.
+Myrlet stores the URL and optional title only. It does not fetch, proxy, mirror, cache, or retain the linked resource. Links are untrusted input and clients must render them as escaped text and safe HTTP(S) links. Deliverable Links are output references; they do not replace `TaskDefinition.externalReferences`, which remain input/context references.
 
 ## Independent updates
 
