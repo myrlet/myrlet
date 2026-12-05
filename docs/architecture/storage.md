@@ -29,7 +29,7 @@ MYRLET_HOME/
         └── artifacts/       # pending Artifact staging copies, keyed by artifactId
 ```
 
-Hub Artifact directories and Worker staging directories are created with mode `0700`; confirmed Hub files and staged Worker files use mode `0600`. The Hub stores only confirmed Artifact bytes at `hub/artifacts/<taskId>/<artifactId>`; receiving bytes remain temporary until verification.
+Hub Artifact directories and Worker staging directories are created with mode `0700`; confirmed Hub files and staged Worker files use mode `0600`. The Hub stores only confirmed Artifact bytes at `hub/artifacts/<taskId>/<artifactId>`. Receiving bytes use a temporary file in the same Task directory and are atomically renamed to the final Artifact ID only after length and SHA-256 verification; temporary files are never exposed for download.
 
 - Harness binaries, configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator.
 - Default logs write to `stdout`/`stderr` for external supervisors (`systemd`, `launchd`, Docker).
