@@ -11,8 +11,8 @@ mod progress_watch;
 mod result_watch;
 mod task_store;
 
-pub use activity::tail::{ActivityBatch, ActivityCheckpoint, ActivityTailer, PendingToolCall};
-pub use activity::{Activity, ActivityParser, ActivityStatus, RunFacts, ToolCall, Usage};
+pub use activity::tail::{ActivityBatch, ActivityCheckpoint, ActivityTailer, PendingCorrelation};
+pub use activity::{ActivityEvent, ActivityParser, ActivityStatus, Projected, RunFacts, Usage};
 pub use adapter::harness::{HarnessCliAdapter, HarnessKind};
 pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::ProcessRunner;

@@ -1,0 +1,134 @@
+/** Shared chrome for one Activity timeline row: head, toggle, status/error badges, IO blocks. */
+
+import type { ReactNode } from "react";
+import { ChevronRight, Copy } from "lucide-react";
+
+interface RowHeaderProps {
+  readonly seq: number;
+  readonly label: string;
+  readonly preview: string | null;
+  readonly statusLabel: string | null;
+  readonly status: string | null;
+  readonly errorKind: "harness" | "tool" | null;
+  readonly expandable: boolean;
+  readonly expanded: boolean;
+  readonly bodyId: string;
+  readonly icon: ReactNode;
+  readonly onToggle: () => void;
+}
+
+export function RowHeader({
+  seq,
+  label,
+  preview,
+  statusLabel,
+  status,
+  errorKind,
+  expandable,
+  expanded,
+  bodyId,
+  icon,
+  onToggle,
+}: RowHeaderProps) {
+  const showStatus =
+    statusLabel !== null && (expanded || status === "running" || status === "incomplete");
+  return (
+    <div className="activity-row-head">
+      {icon}
+      <span className="activity-seq mono tabular" title={`Sequence ${seq}`}>
+        #{String(seq).padStart(3, "0")}
+      </span>
+      {expandable ? (
+        <button
+          type="button"
+          className="activity-toggle"
+          aria-expanded={expanded}
+          aria-controls={bodyId}
+          onClick={onToggle}
+          title={expanded ? "收起此项" : "展开此项"}
+        >
+          <ChevronRight size={12} aria-hidden="true" className="activity-chevron" />
+          <span className="activity-kind">{label}</span>
+          {!expanded && preview !== null ? (
+            <span className="activity-row-preview" title={preview}>
+              {preview}
+            </span>
+          ) : null}
+          <span className="visually-hidden">
+            {expanded ? " — collapse" : " — expand"}
+          </span>
+        </button>
+      ) : (
+        <>
+          <span className="activity-kind">{label}</span>
+          {preview !== null ? (
+            <span className="activity-row-preview" title={preview}>
+              {preview}
+            </span>
+          ) : null}
+        </>
+      )}
+      {showStatus ? (
+        <span className="activity-status" data-status={status ?? undefined}>
+          {statusLabel}
+        </span>
+      ) : null}
+      {errorKind !== null ? (
+        <span
+          className="activity-status"
+          data-status="error"
+          title="Harness 上报的错误；Activity 不代表任务最终结论。"
+        >
+          {errorKind === "harness" ? "Harness 错误" : "工具报告错误"}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+interface IoBlockProps {
+  readonly label: string;
+  readonly text: string;
+  readonly copyName: string;
+  readonly onCopy: () => void;
+  readonly onOpenWide?: () => void;
+}
+
+/** One complete stored value, wrapped for narrow panes and scrollable when tall. */
+export function IoBlock({ label, text, copyName, onCopy, onOpenWide }: IoBlockProps) {
+  return (
+    <div className="activity-io">
+      <div className="activity-io-head">
+        <span className="activity-io-label">{label}</span>
+        <button
+          type="button"
+          className="button button-sm button-ghost activity-io-copy"
+          onClick={onCopy}
+          title={`Copy ${copyName}`}
+        >
+          <Copy size={11} strokeWidth={1.75} aria-hidden="true" />
+          <span>Copy</span>
+        </button>
+        {onOpenWide === undefined ? null : (
+          <button
+            type="button"
+            className="button button-sm button-ghost activity-io-wide"
+            onClick={onOpenWide}
+          >
+            宽栏阅读
+          </button>
+        )}
+      </div>
+      <pre className="activity-io-value" tabIndex={0}>
+        {text}
+      </pre>
+    </div>
+  );
+}
+
+/** A compact metadata line such as `exit 0 · 1.2s`. */
+export function MetaLine({ parts }: { readonly parts: (string | null | undefined)[] }) {
+  const shown = parts.filter((part): part is string => part != null && part !== "");
+  if (shown.length === 0) return null;
+  return <p className="activity-meta-line mono">{shown.join(" · ")}</p>;
+}

@@ -17,7 +17,11 @@ import { useTaskActivity } from "./useTaskActivity";
 afterEach(cleanup);
 
 function item(seq: number): ActivityItem {
-  return { seq, kind: "message", text: `message ${seq}` };
+  return {
+    seq,
+    kind: "message",
+    data: { role: "assistant", status: "completed", text: `message ${seq}` },
+  };
 }
 
 function fakeClient(items: ActivityItem[]): HubClient {

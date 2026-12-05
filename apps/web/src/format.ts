@@ -94,7 +94,7 @@ export const EXECUTOR_KIND_LABELS: Readonly<Record<ExecutorKind, string>> = {
 export const ACTIVITY_STATUS_LABELS: Readonly<Record<ActivityStatus, string>> = {
   running: "Running",
   completed: "Completed",
-  unknown: "Unknown",
+  incomplete: "Incomplete",
 };
 
 /**

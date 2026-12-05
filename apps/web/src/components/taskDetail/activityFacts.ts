@@ -1,14 +1,33 @@
 /**
- * Shared Activity facts: filtering buckets, tool icons, previews, and the labels
- * that keep the timeline honest about what the Harness actually reported.
+ * Shared Activity facts: filtering buckets, labels, previews, and the small typed
+ * accessors that keep each kind's renderer honest about what the Harness actually reported.
  *
- * Pure helpers only, so the views stay small and each rule is stated once.
+ * Pure helpers only. Activity is never a verdict: a missing field stays unknown, an `isError`
+ * report stays on its call, and nothing is inferred from the Task's final status.
  */
 
 import type { LucideIcon } from "lucide-react";
-import { Wrench } from "lucide-react";
+import {
+  AlertCircle,
+  Bell,
+  Brain,
+  FileDiff,
+  FileText,
+  Info,
+  MessagesSquare,
+  SquareTerminal,
+  Timer,
+  Wrench,
+} from "lucide-react";
 
-import type { ActivityItem, TaskRecord } from "../../api/types";
+import type {
+  ActivityItem,
+  ActivityKind,
+  ActivityStatus,
+  CommandData,
+  FileChange,
+} from "../../api/types";
+import { isOmitted } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { ACTIVITY_STATUS_LABELS } from "../../format";
 
@@ -20,15 +39,60 @@ export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] 
   { id: "notifications", label: "通知" },
 ];
 
+/** The four tool-shaped kinds share the `tools` filter bucket. */
+export function isToolKind(kind: ActivityKind): boolean {
+  return (
+    kind === "command" ||
+    kind === "fileRead" ||
+    kind === "fileChange" ||
+    kind === "toolCall"
+  );
+}
+
+/** The lifecycle status of an item, if its kind carries one. */
+export function itemStatus(item: ActivityItem): ActivityStatus | null {
+  if (isOmitted(item.data)) return null;
+  switch (item.kind) {
+    case "message":
+    case "reasoning":
+    case "command":
+    case "fileRead":
+    case "fileChange":
+    case "toolCall":
+    case "backgroundTask":
+      return item.data.status;
+    default:
+      return null;
+  }
+}
+
+/** Whether a tool-shaped item explicitly reported an error. */
+export function isToolError(item: ActivityItem): boolean {
+  if (isOmitted(item.data)) return false;
+  switch (item.kind) {
+    case "command":
+    case "fileRead":
+    case "fileChange":
+    case "toolCall":
+      return item.data.isError === true;
+    default:
+      return false;
+  }
+}
+
+/** A Harness-level error or a tool-shaped item whose call reported an error. */
+export function reportedError(item: ActivityItem): boolean {
+  return item.kind === "error" || isToolError(item);
+}
+
 export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boolean {
   switch (filter) {
     case "all":
       return true;
     case "errors":
-      // Both Harness-level `error` items and tool calls reported with `isError`.
       return reportedError(item);
     case "toolCalls":
-      return item.kind === "toolCall";
+      return isToolKind(item.kind);
     case "messages":
       return item.kind === "message";
     case "notifications":
@@ -36,50 +100,29 @@ export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boole
   }
 }
 
-/** Every tool keeps one neutral glyph: Activity never guesses what a call did. */
-export function toolIcon(): LucideIcon {
-  return Wrench;
+/** Longest single-line preview kept for a collapsed row. */
+export const ROW_PREVIEW_CHARS = 90;
+/** Longest inline message preview. */
+const PREVIEW_CHARS = 400;
+
+export function firstLine(text: string | null | undefined): string | null {
+  if (text == null) return null;
+  const line = text
+    .split(/\r?\n/)
+    .map((part) => part.trim())
+    .find((part) => part !== "");
+  if (line === undefined) return null;
+  return line.length > ROW_PREVIEW_CHARS ? `${line.slice(0, ROW_PREVIEW_CHARS)}…` : line;
 }
 
-export interface ToolPresentation {
-  readonly kind: "bash" | "read" | "edit" | "write" | "unknown";
-  readonly label: string;
-  readonly target: string | null;
-  readonly description: string | null;
-  readonly command: string | null;
-}
-
-function parsedJson(text: string | null | undefined): unknown {
-  if (text == null || text.trim() === "") return null;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return null;
-  }
-}
-
-function parsedRecord(text: string | null | undefined): Record<string, unknown> | null {
-  const parsed = parsedJson(text);
-  return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-    ? (parsed as Record<string, unknown>)
-    : null;
-}
-
-function stringValue(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-/** The captured tool name, shortening verbose Codex `command_execution` for compact rows. */
-export function toolDisplayName(item: ActivityItem): string {
-  const name = item.name?.trim();
-  if (name === undefined || name === "") return "工具调用";
-  if (name.toLowerCase() === "command_execution") return "bash";
-  return name;
+export function preview(text: string | null | undefined): string | null {
+  if (text == null || text === "") return null;
+  return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS)}…` : text;
 }
 
 /**
- * Strip common shell wrapper prefixes (e.g. `/usr/bin/bash -c "..."`) for
- * single-line collapsed previews only; expanded views still show the full command.
+ * Strip common shell wrapper prefixes (e.g. `/usr/bin/bash -c "..."`) for single-line
+ * collapsed previews only; expanded views still show the full command.
  */
 export function compactCommandPreview(command: string | null | undefined): string | null {
   if (command == null) return null;
@@ -98,39 +141,6 @@ export function compactCommandPreview(command: string | null | undefined): strin
   return firstLine(text);
 }
 
-/** Only an explicitly supplied string `description`, reduced to one line. */
-function descriptionValue(record: Record<string, unknown> | null): string | null {
-  return firstLine(stringValue(record?.description));
-}
-
-/**
- * A compact preview of the fields the protocol actually captures: a JSON string
- * input (Codex `command_execution`), an object `command`, a file path, or the
- * first `paths` entry. Anything else has no usable summary — the name stands alone.
- */
-export function toolInputSummary(item: ActivityItem): string | null {
-  const parsed = parsedJson(item.input);
-  if (typeof parsed === "string") {
-    return firstLine(parsed);
-  }
-  const record =
-    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  if (record === null) {
-    return null;
-  }
-  const paths = Array.isArray(record.paths)
-    ? record.paths.filter((value): value is string => stringValue(value) !== null)
-    : [];
-  return (
-    firstLine(stringValue(record.command)) ??
-    firstLine(stringValue(record.file_path)) ??
-    firstLine(stringValue(record.path)) ??
-    firstLine(paths[0])
-  );
-}
-
 export function targetSummary(path: string | null): string | null {
   if (path === null) return null;
   const slash = path.lastIndexOf("/");
@@ -142,145 +152,249 @@ export function targetSummary(path: string | null): string | null {
   return parentTail === "" ? file : `${file} · ${parentTail}`;
 }
 
-export function toolPresentation(item: ActivityItem): ToolPresentation {
-  const name = (item.name ?? "").toLowerCase();
-  const record = parsedRecord(item.input);
-  if (name === "bash" || name === "shell" || name === "exec_command" || name === "command_execution") {
-    const parsed = parsedJson(item.input);
-    const rawCommand =
-      (typeof parsed === "string" ? stringValue(parsed) : null) ??
-      stringValue(record?.command) ??
-      stringValue(record?.cmd);
-    return {
-      kind: "bash",
-      label: toolDisplayName(item),
-      target: rawCommand,
-      description: descriptionValue(record),
-      command: rawCommand,
-    };
-  }
-  if (name === "read") {
-    return {
-      kind: "read",
-      label: toolDisplayName(item),
-      target: stringValue(record?.file_path) ?? stringValue(record?.path),
-      description: descriptionValue(record),
-      command: null,
-    };
-  }
-  if (name === "edit" || name === "multiedit") {
-    const paths = Array.isArray(record?.paths)
-      ? record.paths.filter((value): value is string => typeof value === "string")
-      : [];
-    return {
-      kind: "edit",
-      label: toolDisplayName(item),
-      target: stringValue(record?.file_path) ?? stringValue(record?.path) ?? paths[0] ?? null,
-      description: descriptionValue(record),
-      command: null,
-    };
-  }
-  if (name === "write") {
-    const paths = Array.isArray(record?.paths)
-      ? record.paths.filter((value): value is string => typeof value === "string")
-      : [];
-    return {
-      kind: "write",
-      label: toolDisplayName(item),
-      target: stringValue(record?.file_path) ?? stringValue(record?.path) ?? paths[0] ?? null,
-      description: descriptionValue(record),
-      command: null,
-    };
-  }
-  return {
-    kind: "unknown",
-    label: toolDisplayName(item),
-    target: null,
-    description: descriptionValue(record),
-    command: null,
-  };
+export function basename(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash >= 0 ? path.slice(slash + 1) : path;
 }
 
-/** Longest prompt/message preview kept inline; the full value is in the title. */
-const PREVIEW_CHARS = 400;
-/** Longest single-line preview kept for a collapsed tool-call row. */
-export const ROW_PREVIEW_CHARS = 90;
-
-export function preview(text: string | null | undefined): string | null {
-  if (text == null || text === "") {
-    return null;
-  }
-  return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS)}…` : text;
+/** A one-based requested line range, e.g. `L10–29` or `L10+`. */
+export function lineRange(
+  startLine: number | null | undefined,
+  lineLimit: number | null | undefined,
+): string | null {
+  if (startLine == null && lineLimit == null) return null;
+  const start = startLine ?? 1;
+  if (lineLimit == null) return `L${start}`;
+  if (lineLimit <= 0) return `L${start}`;
+  return `L${start}–${start + lineLimit - 1}`;
 }
 
-/** First non-empty line of a tool input/output, trimmed for the compact row. */
-export function firstLine(text: string | null | undefined): string | null {  if (text == null) {
-    return null;
-  }
-  const line = text
-    .split(/\r?\n/)
-    .map((part) => part.trim())
-    .find((part) => part !== "");
-  if (line === undefined) {
-    return null;
-  }
-  return line.length > ROW_PREVIEW_CHARS ? `${line.slice(0, ROW_PREVIEW_CHARS)}…` : line;
+export function formatDuration(durationMs: number | null | undefined): string | null {
+  if (durationMs == null) return null;
+  if (durationMs < 1000) return `${durationMs}ms`;
+  const seconds = durationMs / 1000;
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return `${minutes}m ${rest}s`;
 }
+
+/** Added/deleted counts, or `null` when the evidence was not available. */
+export function fileCounts(file: FileChange): string | null {
+  if (file.addedLines == null && file.deletedLines == null) return null;
+  const added = file.addedLines == null ? "?" : `+${file.addedLines}`;
+  const deleted = file.deletedLines == null ? "?" : `−${file.deletedLines}`;
+  if (file.addedLines === 0 && file.deletedLines === 0) return "0";
+  return `${added} ${deleted}`;
+}
+
+export function fileActionLabel(file: FileChange): string {
+  switch (file.action) {
+    case "create":
+      return "新建";
+    case "delete":
+      return "删除";
+    case "rename":
+      return "重命名";
+    case "modify":
+      return "修改";
+    default:
+      return "变更";
+  }
+}
+
+/** Combined command output, whichever stream(s) the Harness reported. */
+export function commandOutput(data: CommandData): string | null {
+  const parts: string[] = [];
+  if (data.stdout != null && data.stdout !== "") parts.push(data.stdout);
+  if (data.stderr != null && data.stderr !== "") parts.push(data.stderr);
+  if (parts.length === 0 && data.output != null && data.output !== "") {
+    return data.output;
+  }
+  return parts.length === 0 ? null : parts.join("\n");
+}
+
+/** Reserved tool input for a generic call, pretty-printed when it is structured JSON. */
+export function structuredInput(input: unknown): string | null {
+  if (input == null) return null;
+  if (typeof input === "string") return input;
+  try {
+    return JSON.stringify(input, null, 2);
+  } catch {
+    return String(input);
+  }
+}
+
+/** Absolute HTTP(S) destination only; anything else is refused rather than linked. */
+export function safeHttpUrl(url: string | null | undefined): string | null {
+  if (url == null) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+const KIND_LABELS: Readonly<Record<ActivityKind, string>> = {
+  lifecycle: "生命周期",
+  message: "消息",
+  reasoning: "思考",
+  command: "命令",
+  fileRead: "读取",
+  fileChange: "文件修改",
+  toolCall: "工具",
+  backgroundTask: "后台任务",
+  notification: "通知",
+  error: "错误",
+  unknown: "未知事件",
+};
 
 export function activityLabel(item: ActivityItem): string {
+  if (item.kind === "toolCall" && !isOmitted(item.data)) {
+    return item.data.name.trim() || KIND_LABELS.toolCall;
+  }
+  return KIND_LABELS[item.kind];
+}
+
+export function activityStatusLabel(item: ActivityItem): string | null {
+  const status = itemStatus(item);
+  return status === null ? null : ACTIVITY_STATUS_LABELS[status];
+}
+
+/** One-line, kind-aware preview used by the collapsed row and the Recent Activity feed. */
+export function activityPreview(item: ActivityItem): string | null {
+  if (isOmitted(item.data)) {
+    return `内容过大，已省略 ${item.data.omittedBytes} 字节`;
+  }
+  switch (item.kind) {
+    case "lifecycle":
+      return `${item.data.scope} ${item.data.phase}${
+        item.data.stopReason == null ? "" : ` · ${item.data.stopReason}`
+      }`;
+    case "message":
+      return firstLine(item.data.text);
+    case "reasoning":
+      return firstLine(item.data.displaySummary);
+    case "command":
+      return compactCommandPreview(item.data.command);
+    case "fileRead": {
+      const range = lineRange(item.data.startLine, item.data.lineLimit);
+      return item.data.path == null
+        ? range
+        : `${targetSummary(item.data.path)}${range === null ? "" : ` · ${range}`}`;
+    }
+    case "fileChange": {
+      if (item.data.files.length === 0) return null;
+      const first = item.data.files[0];
+      const counts = fileCounts(first);
+      const more = item.data.files.length > 1 ? ` +${item.data.files.length - 1}` : "";
+      return `${targetSummary(first.path)}${counts === null ? "" : ` ${counts}`}${more}`;
+    }
+    case "toolCall":
+      return firstLine(
+        item.data.input == null ? item.data.output : structuredInput(item.data.input),
+      );
+    case "backgroundTask":
+      return firstLine(item.data.description ?? item.data.summary ?? item.data.reportedStatus);
+    case "notification":
+      return firstLine(item.data.text);
+    case "error":
+      return firstLine(item.data.text);
+    case "unknown":
+      return firstLine(item.sourceType ?? null);
+  }
+}
+
+/** A stable icon per kind; tool-shaped rows keep one neutral glyph. */
+export function activityIcon(item: ActivityItem): LucideIcon {
   switch (item.kind) {
     case "message":
-      return "消息";
-    case "error":
-      return "错误";
-    case "notification":
-      return "通知";
+      return MessagesSquare;
+    case "reasoning":
+      return Brain;
+    case "command":
+      return SquareTerminal;
+    case "fileRead":
+      return FileText;
+    case "fileChange":
+      return FileDiff;
     case "toolCall":
-      return toolDisplayName(item);
-  }
-}
-
-/** What the compact row says about a call whose output is not there. */
-export function missingOutputNote(item: ActivityItem): string | null {
-  if (item.kind !== "toolCall" || item.output != null) {
-    return null;
-  }
-  switch (item.status) {
-    case "running":
-      return "尚未产生输出：执行器仍在进行此调用。";
-    case "completed":
-      return "执行器报告此调用已结束，未产生输出。";
+      return Wrench;
+    case "backgroundTask":
+      return Timer;
+    case "notification":
+      return Bell;
+    case "error":
+      return AlertCircle;
+    case "unknown":
+      return Info;
     default:
-      return "未记录此调用的输出。";
+      return Info;
   }
 }
 
-export function toolStatusLabel(item: ActivityItem): string | null {
-  if (item.kind !== "toolCall" || item.status == null) {
-    return null;
-  }
-  return ACTIVITY_STATUS_LABELS[item.status];
-}
-
-export function reportedError(item: ActivityItem): boolean {
-  return item.kind === "error" || (item.kind === "toolCall" && item.isError === true);
-}
-
-/** First-line error preview for collapsed error rows (Harness `error` uses `text`, tools use `output`). */
-export function activityErrorSummary(item: ActivityItem): string {
-  if (item.kind === "error") {
-    return firstLine(item.text) ?? "未记录错误内容";
-  }
-  return firstLine(item.output) ?? "未记录输出";
-}
-
-/** Case-insensitive match over the captured text and tool name only. */
+/** Case-insensitive search over every typed field the UI acts on, plus provenance. */
 export function matchesSearch(item: ActivityItem, query: string): boolean {
-  if (query === "") {
-    return true;
-  }
+  if (query === "") return true;
   const needle = query.toLowerCase();
-  return [item.name, item.text, item.input, item.output].some(
+  const fields: (string | null | undefined)[] = [
+    item.sourceType,
+    item.sourceSubtype,
+    item.sourceId,
+  ];
+  if (!isOmitted(item.data)) {
+    switch (item.kind) {
+      case "lifecycle":
+        fields.push(item.data.scope, item.data.phase, item.data.stopReason);
+        break;
+      case "message":
+        fields.push(item.data.text);
+        break;
+      case "reasoning":
+        fields.push(item.data.displaySummary);
+        break;
+      case "command":
+        fields.push(item.data.command, commandOutput(item.data));
+        break;
+      case "fileRead":
+        fields.push(item.data.path);
+        break;
+      case "fileChange":
+        for (const file of item.data.files) {
+          fields.push(file.path, file.oldPath, file.action);
+        }
+        break;
+      case "toolCall":
+        fields.push(item.data.name, item.data.output, structuredInput(item.data.input));
+        break;
+      case "backgroundTask":
+        fields.push(
+          item.data.taskId,
+          item.data.description,
+          item.data.reportedStatus,
+          item.data.summary,
+        );
+        break;
+      case "notification":
+        fields.push(
+          item.data.text,
+          item.data.provider,
+          item.data.identifier,
+          item.data.url,
+        );
+        break;
+      case "error":
+        fields.push(item.data.text, item.data.code);
+        break;
+      case "unknown":
+        break;
+    }
+  }
+  return fields.some(
     (value) => typeof value === "string" && value.toLowerCase().includes(needle),
   );
 }
@@ -297,7 +411,10 @@ function sanitizeFilenameSegment(value: string): string {
  * Deterministic, filesystem-safe download filename for a Task's raw stdout archive:
  * `myrlet-<workerId>-<taskId>-<harnessKind>-<UTC timestamp>.jsonl`.
  */
-export function archiveDownloadFilename(task: TaskRecord, nowMs = Date.now()): string {
+export function archiveDownloadFilename(
+  task: { id: string; claimedWorkerId: string | null; run?: { executorKind: string } | null; executorKind?: string | null },
+  nowMs = Date.now(),
+): string {
   const workerId = sanitizeFilenameSegment(task.claimedWorkerId ?? "unclaimed");
   const taskId = sanitizeFilenameSegment(task.id);
   const harnessKind = sanitizeFilenameSegment(

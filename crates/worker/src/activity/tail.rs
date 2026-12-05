@@ -2,11 +2,11 @@
 //!
 //! The adapter captures the Harness's stdout into the Task directory, so a Worker crash
 //! never breaks the Harness. This tailer reads only complete new lines past the **persisted**
-//! byte offset and turns them into an ordered Activity timeline: `seq` is assigned in order
-//! of first appearance starting at `0`, then `message`, `toolCall`, `error`, and
-//! `notification` items. A `toolCall` is upserted by `seq` (`running` at start, replaced at
-//! end), and any call still unpaired when handling ends becomes `unknown`. The exact raw
-//! bytes, including an unterminated final line, are preserved separately in the Task archive.
+//! byte offset and turns them into an ordered Activity timeline: `seq` is assigned in order of
+//! first observation starting at `0`. An event with a correlation key updates one logical item,
+//! so a start, a progress heartbeat and a completion keep the same `seq`; an item still open
+//! when handling ends is re-emitted as `incomplete`. The exact raw bytes, including an
+//! unterminated final line, are preserved separately in the Task archive.
 //!
 //! The tailer keeps parser state and never re-uploads. Reading advances the in-memory offset as
 //! soon as complete lines are seen; that offset is only a candidate checkpoint. Persist it only
@@ -18,7 +18,7 @@ use std::path::Path;
 
 use myrlet_protocol::{ActivityItem, ActivityKind, ActivityStatus};
 
-use super::{Activity, ActivityParser, RunFacts};
+use super::{message_event, ActivityEvent, ActivityParser, Projected, RunFacts};
 use crate::HarnessKind;
 
 /// One poll's worth of newly observed Activity plus the state to persist after upload.
@@ -34,7 +34,7 @@ pub struct ActivityBatch {
     pub offset: u64,
     /// Next `seq` to assign.
     pub next_seq: u64,
-    /// Whether handling ended and the Summary / unpaired calls were finalized.
+    /// Whether handling ended and the Summary / open items were finalized.
     pub ended: bool,
 }
 
@@ -48,9 +48,11 @@ impl ActivityBatch {
 /// upload.
 ///
 /// The byte offset alone is not enough to resume: sequence numbers must never be reused (the
-/// Hub upserts by `(taskId, seq)`), a tool call whose start was acknowledged still needs its
-/// later completion paired to the same seq, and the run facts already uploaded must not be
-/// lost when the file prefix is never re-read. All three are therefore checkpointed here.
+/// Hub upserts by `(taskId, seq)`), a logical item whose start was acknowledged still needs its
+/// later completion paired to the same seq, and the run facts already uploaded must not be lost
+/// when the file prefix is never re-read. Correlation state is rebuilt deterministically by
+/// replaying the accepted prefix; `pending` records the open keys and their sequence numbers as
+/// a fallback.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityCheckpoint {
@@ -58,20 +60,19 @@ pub struct ActivityCheckpoint {
     pub offset: u64,
     /// The next free sequence number (monotonic; never reused).
     pub next_seq: u64,
-    /// Tool calls started but not yet completed: `key`, `seq`, `name`, `input`.
-    pub pending: Vec<PendingToolCall>,
+    /// Logical items started but not yet completed, with the seq they already hold.
+    pub pending: Vec<PendingCorrelation>,
     /// Run facts observed so far (model, session, usage).
     pub facts: RunFacts,
 }
 
-/// One started-but-unpaired tool call, so a completion after a restart lands on its seq.
+/// One started-but-unpaired logical item, so a completion after a restart lands on its seq.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PendingToolCall {
+pub struct PendingCorrelation {
     pub key: String,
     pub seq: u64,
-    pub name: String,
-    pub input: Option<String>,
+    pub kind: ActivityKind,
 }
 
 impl ActivityCheckpoint {
@@ -86,12 +87,17 @@ impl ActivityCheckpoint {
     }
 }
 
-/// Stateful tailer for one Task's `events.jsonl`, seeded from `task.json` so a restarted
-/// Worker resumes exactly where the Hub left off.
+struct OpenItem {
+    seq: u64,
+    event: ActivityEvent,
+}
+
 pub struct ActivityTailer {
     parser: ActivityParser,
-    /// `key` → `(seq, name, input)` for tool calls started but not yet paired.
-    pending: HashMap<String, (u64, String, Option<String>)>,
+    /// Correlation key → the `seq` first assigned to it.
+    seq_by_key: HashMap<String, u64>,
+    /// Logical items started but not yet completed, keyed by their correlation key.
+    open: HashMap<String, OpenItem>,
     offset: u64,
     // Scan past an oversized record without checkpointing a partial line.
     oversized_scan: Option<u64>,
@@ -101,13 +107,15 @@ pub struct ActivityTailer {
 
 impl ActivityTailer {
     pub fn new(kind: HarnessKind, checkpoint: ActivityCheckpoint) -> Self {
+        let seq_by_key = checkpoint
+            .pending
+            .iter()
+            .map(|pending| (pending.key.clone(), pending.seq))
+            .collect();
         Self {
             parser: ActivityParser::with_facts(kind, checkpoint.facts),
-            pending: checkpoint
-                .pending
-                .into_iter()
-                .map(|call| (call.key, (call.seq, call.name, call.input)))
-                .collect(),
+            seq_by_key,
+            open: HashMap::new(),
             offset: checkpoint.offset,
             oversized_scan: None,
             next_seq: checkpoint.next_seq,
@@ -118,27 +126,28 @@ impl ActivityTailer {
     /// Candidate checkpoint covering everything read so far; persist only after all read entries
     /// have been accepted.
     pub fn checkpoint(&self) -> ActivityCheckpoint {
+        let mut pending: Vec<_> = self
+            .open
+            .iter()
+            .map(|(key, item)| PendingCorrelation {
+                key: key.clone(),
+                seq: item.seq,
+                kind: item.event.kind,
+            })
+            .collect();
+        pending.sort_by_key(|entry| entry.seq);
         ActivityCheckpoint {
             offset: self.offset,
             next_seq: self.next_seq,
-            pending: self
-                .pending
-                .iter()
-                .map(|(key, (seq, name, input))| PendingToolCall {
-                    key: key.clone(),
-                    seq: *seq,
-                    name: name.clone(),
-                    input: input.clone(),
-                })
-                .collect(),
+            pending,
             facts: self.parser.facts().clone(),
         }
     }
 
-    /// Fold lines the Hub already accepted into the parser without emitting them, so the
-    /// checkpoint works for a stream that was partially uploaded before this process started.
-    /// Re-reading them rebuilds the parser's incremental state (e.g. Claude usage totals)
-    /// without ever re-uploading: the checkpoint keeps their sequence numbers.
+    /// Fold lines the Hub already accepted into the parser without emitting them, rebuilding
+    /// the correlation state for a stream that was partially uploaded before this process
+    /// started. Re-reading them recreates the same `seq → key` mapping deterministically, so a
+    /// later completion updates the accepted row instead of creating a duplicate.
     pub fn absorb_accepted(&mut self, events_path: &Path) {
         if self.offset == 0 {
             return;
@@ -155,8 +164,10 @@ impl ActivityTailer {
                         path = %events_path.display(),
                         accepted = self.offset,
                         read,
-                        "events.jsonl is shorter than the accepted offset; parser state is partial"
+                        "events.jsonl is shorter than the accepted offset; correlation state \
+                         is only partially rebuilt"
                     );
+                    return;
                 }
             }
             Err(error) => {
@@ -164,8 +175,8 @@ impl ActivityTailer {
                     %error,
                     path = %events_path.display(),
                     accepted = self.offset,
-                    "accepted prefix could not be re-read; continuing without the parser state \
-                     it would rebuild (cumulative usage and earlier tool pairing may be lost)"
+                    "accepted prefix could not be re-read; correlation state and cumulative \
+                     usage may be lost"
                 );
                 return;
             }
@@ -174,13 +185,24 @@ impl ActivityTailer {
             .iter()
             .rposition(|byte| *byte == b'\n')
             .map_or(0, |i| i + 1);
+        let mut events = Vec::new();
         for line in bytes[..complete].split_inclusive(|byte| *byte == b'\n') {
-            // Oversized raw records were omitted, not parsed, during live capture.
-            if line.len() as u64 <= POLL_READ_LIMIT {
-                let text = String::from_utf8_lossy(line);
-                let _ = self.parser.push_line(text.trim_end_matches(['\r', '\n']));
+            if line.len() as u64 > POLL_READ_LIMIT {
+                events.push(Projected::Item(omitted_record_event()));
+                continue;
             }
+            let text = String::from_utf8_lossy(line);
+            events.extend(self.parser.push_line(text.trim_end_matches(['\r', '\n'])));
         }
+        // Replay assigns sequence numbers from zero, exactly as the live run did, so the
+        // rebuilt mapping matches what the Hub already stored.
+        let persisted_next = self.next_seq;
+        self.seq_by_key.clear();
+        self.open.clear();
+        self.next_seq = 0;
+        let mut scratch = ActivityBatch::default();
+        self.assign(events, &mut scratch, false);
+        self.next_seq = self.next_seq.max(persisted_next);
     }
 
     /// Run-time facts observed so far (model, session, usage).
@@ -198,26 +220,21 @@ impl ActivityTailer {
         let mut batch = ActivityBatch::default();
         let more = match read_new_lines(events_path, &mut self.offset, &mut self.oversized_scan) {
             Ok(chunk) => {
+                let mut events = Vec::new();
                 if chunk.omitted {
                     tracing::warn!(
                         path = %events_path.display(),
                         offset = self.offset,
                         "oversized events.jsonl record omitted"
                     );
-                    self.absorb(
-                        vec![Activity::Message {
-                            text: "[record omitted by Worker: exceeds the 4 MiB event read limit]"
-                                .to_owned(),
-                        }],
-                        &mut batch,
-                    );
+                    events.push(Projected::Item(omitted_record_event()));
                 }
                 if let Some(text) = chunk.text {
                     for line in text.lines() {
-                        let activities = self.parser.push_line(line);
-                        self.absorb(activities, &mut batch);
+                        events.extend(self.parser.push_line(line));
                     }
                 }
+                self.assign(events, &mut batch, true);
                 chunk.more
             }
             Err(error) => {
@@ -232,8 +249,8 @@ impl ActivityTailer {
         (self.fill_state(batch), more)
     }
 
-    /// Drain one chunk of the ended stream. Finalize the Summary and unpaired calls only
-    /// once there are no more complete events to read. Call again while `ended` is false.
+    /// Drain one chunk of the ended stream. Finalize the Summary and open items only once
+    /// there are no more complete events to read. Call again while `ended` is false.
     pub fn finish(&mut self, events_path: &Path) -> ActivityBatch {
         if self.finalized {
             return self.fill_state(ActivityBatch {
@@ -247,78 +264,107 @@ impl ActivityTailer {
         }
         self.finalized = true;
         let tail = self.parser.finish();
-        self.absorb(tail, &mut batch);
-        let pending: Vec<_> = self.pending.drain().map(|(_, value)| value).collect();
-        for (seq, name, input) in pending {
-            batch.items.push(tool_item(
-                seq,
-                name,
-                input,
-                None,
-                None,
-                ActivityStatus::Unknown,
-            ));
-            batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
-        }
+        self.assign(tail, &mut batch, true);
+        self.finalize_open(&mut batch);
         batch.ended = true;
         self.fill_state(batch)
     }
 
-    fn absorb(&mut self, activities: Vec<Activity>, batch: &mut ActivityBatch) {
-        for activity in activities {
-            match activity {
-                Activity::Summary { text } => batch.summary = Some(text),
-                Activity::Message { text } => {
-                    let seq = self.take_seq();
-                    batch.items.push(ActivityItem {
-                        seq,
-                        kind: ActivityKind::Message,
-                        text: Some(text),
-                        name: None,
-                        input: None,
-                        output: None,
-                        is_error: None,
-                        status: None,
-                    });
-                    batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
+    /// Re-emit every still-open item as `incomplete`, preserving its seq, payload and order.
+    fn finalize_open(&mut self, batch: &mut ActivityBatch) {
+        let mut open: Vec<(u64, ActivityEvent)> = self
+            .open
+            .drain()
+            .map(|(_, item)| (item.seq, item.event))
+            .collect();
+        open.sort_by_key(|(seq, _)| *seq);
+        for (seq, event) in open {
+            self.emit(event.into_incomplete(), seq, batch);
+        }
+    }
+
+    /// Assign `seq` values and update correlation state for a batch of parsed events.
+    ///
+    /// With `emit == false` the events are only folded into the correlation maps, which is how
+    /// an accepted prefix is replayed on restart.
+    fn assign(&mut self, events: Vec<Projected>, batch: &mut ActivityBatch, emit: bool) {
+        let mut positions: HashMap<u64, usize> = HashMap::new();
+        for projected in events {
+            match projected {
+                Projected::Summary(text) => {
+                    if emit {
+                        batch.summary = Some(text);
+                    }
                 }
-                Activity::Error { text } => {
-                    let seq = self.take_seq();
-                    batch.items.push(text_item(seq, ActivityKind::Error, text));
-                    batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
-                }
-                Activity::Notification { text } => {
-                    let seq = self.take_seq();
-                    batch
-                        .items
-                        .push(text_item(seq, ActivityKind::Notification, text));
-                    batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
-                }
-                Activity::ToolCall(call) => {
-                    let input = tool_input(&call.input);
-                    let status = call.status;
-                    let seq = match self.pending.remove(&call.key) {
-                        Some((seq, _, _)) => seq,
-                        None => {
-                            let seq = self.take_seq();
-                            if call.status == ActivityStatus::Running {
-                                self.pending
-                                    .insert(call.key, (seq, call.name.clone(), input.clone()));
+                Projected::Item(event) => {
+                    let seq = match &event.key {
+                        Some(key) => match self.seq_by_key.get(key) {
+                            Some(seq) => *seq,
+                            None => {
+                                let seq = self.take_seq();
+                                self.seq_by_key.insert(key.clone(), seq);
+                                seq
                             }
-                            seq
-                        }
+                        },
+                        None => self.take_seq(),
                     };
-                    batch.items.push(tool_item(
-                        seq,
-                        call.name,
-                        input,
-                        call.output,
-                        call.is_error,
-                        status,
-                    ));
-                    batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
+                    self.track_open(&event, seq);
+                    if emit {
+                        let item = to_item(event, seq, &self.seq_by_key);
+                        match positions.get(&seq) {
+                            Some(index) => batch.items[*index] = item,
+                            None => {
+                                positions.insert(seq, batch.items.len());
+                                batch.items.push(item);
+                            }
+                        }
+                        batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
+                    }
                 }
             }
+        }
+    }
+
+    fn track_open(&mut self, event: &ActivityEvent, seq: u64) {
+        let Some(key) = event.key.clone() else {
+            // A keyless running item cannot be paired later; finalize it under a synthetic key
+            // so an interrupted one-shot still becomes incomplete.
+            if event.status == Some(ActivityStatus::Running) {
+                self.open.insert(
+                    format!("@seq:{seq}"),
+                    OpenItem {
+                        seq,
+                        event: event.clone(),
+                    },
+                );
+            }
+            return;
+        };
+        match event.status {
+            Some(ActivityStatus::Running) => {
+                self.open.insert(
+                    key,
+                    OpenItem {
+                        seq,
+                        event: event.clone(),
+                    },
+                );
+            }
+            Some(ActivityStatus::Completed) | Some(ActivityStatus::Incomplete) => {
+                self.open.remove(&key);
+            }
+            None => {}
+        }
+    }
+
+    /// Emit one already-numbered item, coalescing a repeated `seq` within this batch.
+    fn emit(&self, event: ActivityEvent, seq: u64, batch: &mut ActivityBatch) {
+        let item = to_item(event, seq, &self.seq_by_key);
+        if let Some(existing) = batch.items.iter_mut().find(|item| item.seq == seq) {
+            *existing = item;
+        } else {
+            batch.items.push(item);
+            batch.last_seq = Some(batch.last_seq.map_or(seq, |stored| stored.max(seq)));
         }
     }
 
@@ -335,43 +381,34 @@ impl ActivityTailer {
     }
 }
 
-fn tool_item(
-    seq: u64,
-    name: String,
-    input: Option<String>,
-    output: Option<String>,
-    is_error: Option<bool>,
-    status: ActivityStatus,
-) -> ActivityItem {
+/// Convert a parsed event and its assigned sequence into the canonical wire item.
+fn to_item(event: ActivityEvent, seq: u64, seq_by_key: &HashMap<String, u64>) -> ActivityItem {
+    let parent_seq = event
+        .parent_key
+        .as_ref()
+        .and_then(|key| seq_by_key.get(key).copied());
     ActivityItem {
         seq,
-        kind: ActivityKind::ToolCall,
-        text: None,
-        name: Some(name),
-        input,
-        output,
-        is_error,
-        status: Some(status),
+        kind: event.kind,
+        data: event.data,
+        source_type: event.source_type,
+        source_subtype: event.source_subtype,
+        source_id: event.source_id,
+        parent_seq,
+        timestamp_ms: event.timestamp_ms,
     }
 }
 
-/// A text-only `message`, `error`, or `notification` item.
-fn text_item(seq: u64, kind: ActivityKind, text: String) -> ActivityItem {
-    ActivityItem {
-        seq,
-        kind,
-        text: Some(text),
-        name: None,
-        input: None,
-        output: None,
-        is_error: None,
-        status: None,
-    }
-}
-
-/// Serialize a tool input value for the wire; a JSON `null` stays absent.
-fn tool_input(value: &serde_json::Value) -> Option<String> {
-    (!value.is_null()).then(|| value.to_string())
+/// The explicit, diagnosable item replacing a stream record larger than the read chunk.
+fn omitted_record_event() -> ActivityEvent {
+    let mut event = message_event(
+        None,
+        myrlet_protocol::MessageRole::System,
+        "[record omitted by Worker: exceeds the 4 MiB event read limit]".to_owned(),
+    );
+    event.source_type = Some("worker".to_owned());
+    event.source_subtype = Some("oversized_record".to_owned());
+    event
 }
 
 /// Maximum bytes one poll may read, so a large or continuously growing file never turns a

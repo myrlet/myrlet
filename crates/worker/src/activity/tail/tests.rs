@@ -1,10 +1,7 @@
 //! Unit tests for the Activity tailer.
-//!
-//! Kept out of the production module so `tail.rs` stays focused on the tailer itself; the
-//! tests use only the public tailer API and the same fixtures as before.
 
 use super::*;
-use myrlet_protocol::ActivityUploadRequest;
+use myrlet_protocol::{ActivityData, ActivityStatus, ActivityUploadRequest};
 use serde_json::json;
 
 fn append(path: &Path, value: &serde_json::Value) {
@@ -17,8 +14,36 @@ fn append(path: &Path, value: &serde_json::Value) {
     writeln!(file, "{value}").unwrap();
 }
 
+fn status(item: &ActivityItem) -> Option<ActivityStatus> {
+    match &item.data {
+        ActivityData::Message(data) => Some(data.status),
+        ActivityData::Reasoning(data) => Some(data.status),
+        ActivityData::Command(data) => Some(data.status),
+        ActivityData::FileRead(data) => Some(data.status),
+        ActivityData::FileChange(data) => Some(data.status),
+        ActivityData::ToolCall(data) => Some(data.status),
+        ActivityData::BackgroundTask(data) => Some(data.status),
+        _ => None,
+    }
+}
+
+fn assert_message(item: &ActivityItem, text: &str) {
+    assert!(matches!(&item.data, ActivityData::Message(data) if data.text == text));
+}
+
+fn assert_command(item: &ActivityItem, output: Option<&str>) {
+    assert!(matches!(
+        &item.data,
+        ActivityData::Command(data) if data.output.as_deref() == output
+    ));
+}
+
+fn assert_file_read(item: &ActivityItem) {
+    assert!(matches!(&item.data, ActivityData::FileRead(_)));
+}
+
 #[test]
-fn tool_calls_upsert_by_seq_and_unpaired_become_unknown() {
+fn a_tool_start_progress_and_completion_keep_one_seq() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
     let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
@@ -26,53 +51,80 @@ fn tool_calls_upsert_by_seq_and_unpaired_become_unknown() {
         &events,
         &json!({"type":"assistant","message":{"content":[
             {"type":"text","text":"looking"},
-            {"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a"}}
+            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep 5"}}
         ]},"parent_tool_use_id":null}),
     );
     let first = tailer.poll(&events);
     assert_eq!(first.items.len(), 2);
-    assert_eq!(first.items[0].seq, 0);
-    assert_eq!(first.items[0].kind, ActivityKind::Message);
+    assert_message(&first.items[0], "looking");
     assert_eq!(first.items[1].seq, 1);
-    assert_eq!(first.items[1].status, Some(ActivityStatus::Running));
+    assert_eq!(status(&first.items[1]), Some(ActivityStatus::Running));
+
+    append(
+        &events,
+        &json!({"type":"tool_progress","tool_use_id":"t1","tool_name":"Bash","elapsed_time_seconds":3}),
+    );
+    let progress = tailer.poll(&events);
+    assert_eq!(progress.items.len(), 1);
+    assert_eq!(progress.items[0].seq, 1, "progress updates the same row");
+    assert_eq!(status(&progress.items[0]), Some(ActivityStatus::Running));
 
     append(
         &events,
         &json!({"type":"user","message":{"content":[
-            {"type":"tool_result","tool_use_id":"t1","content":"body","is_error":false}
+            {"type":"tool_result","tool_use_id":"t1","content":"done","is_error":false}
         ]},"parent_tool_use_id":null}),
     );
-    let second = tailer.poll(&events);
-    assert_eq!(second.items.len(), 1);
-    assert_eq!(second.items[0].seq, 1, "the end replaces the running row");
-    assert_eq!(second.items[0].status, Some(ActivityStatus::Completed));
-    assert_eq!(second.items[0].output.as_deref(), Some("body"));
+    let done = tailer.poll(&events);
+    assert_eq!(done.items.len(), 1);
+    assert_eq!(
+        done.items[0].seq, 1,
+        "the completion reuses the start's seq"
+    );
+    assert_eq!(status(&done.items[0]), Some(ActivityStatus::Completed));
+    assert_command(&done.items[0], Some("done"));
 
-    let third = tailer.finish(&events);
-    assert!(third.items.is_empty(), "nothing is left unpaired");
-    assert!(third.ended);
+    let end = tailer.finish(&events);
+    assert!(end.items.is_empty(), "nothing is left open");
+    assert!(end.ended);
 }
 
 #[test]
-fn an_unpaired_call_is_uploaded_once_as_unknown_when_handling_ends() {
+fn an_unpaired_start_is_re_emitted_once_as_incomplete_when_handling_ends() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
     let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
     append(
         &events,
         &json!({"type":"assistant","message":{"content":[
-            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep"}}
+            {"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a"}}
         ]},"parent_tool_use_id":null}),
     );
     assert_eq!(tailer.poll(&events).items.len(), 1);
     let end = tailer.finish(&events);
     assert_eq!(end.items.len(), 1);
     assert_eq!(end.items[0].seq, 0, "the same seq is upserted");
-    assert_eq!(end.items[0].status, Some(ActivityStatus::Unknown));
+    assert_eq!(status(&end.items[0]), Some(ActivityStatus::Incomplete));
+    assert_file_read(&end.items[0]);
     assert!(
         tailer.finish(&events).items.is_empty(),
         "finish is idempotent"
     );
+}
+
+#[test]
+fn duplicate_events_do_not_create_duplicate_rows() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    let completion = json!({"type":"user","message":{"content":[
+        {"type":"tool_result","tool_use_id":"t1","tool_name":"Read","content":"body","is_error":false}
+    ]},"parent_tool_use_id":null});
+    append(&events, &completion);
+    append(&events, &completion);
+    let batch = tailer.poll(&events);
+    assert_eq!(batch.items.len(), 1, "the duplicate updates the same row");
+    assert_eq!(batch.items[0].seq, 0);
 }
 
 #[test]
@@ -87,7 +139,7 @@ fn partial_lines_are_deferred_and_a_persisted_offset_resumes() {
     let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
     let batch = tailer.poll(&events);
     assert_eq!(batch.items.len(), 1);
-    assert_eq!(batch.items[0].text.as_deref(), Some("one"));
+    assert_message(&batch.items[0], "one");
     let offset = batch.offset;
 
     std::fs::write(
@@ -95,17 +147,17 @@ fn partial_lines_are_deferred_and_a_persisted_offset_resumes() {
         "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"one\"}]},\"parent_tool_use_id\":null}\n{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"two\"}]},\"parent_tool_use_id\":null}\n",
     )
     .unwrap();
-    // The durable checkpoint after the first accepted upload: offset and next seq.
     let checkpoint = ActivityCheckpoint {
         offset,
         next_seq: 1,
         ..ActivityCheckpoint::fresh()
     };
     let mut resumed = ActivityTailer::new(HarnessKind::Claude, checkpoint);
+    resumed.absorb_accepted(&events);
     let next = resumed.poll(&events);
     assert_eq!(next.items.len(), 1);
     assert_eq!(next.items[0].seq, 1);
-    assert_eq!(next.items[0].text.as_deref(), Some("two"));
+    assert_message(&next.items[0], "two");
 
     let upload = ActivityUploadRequest {
         run: None,
@@ -127,34 +179,42 @@ fn line(text: &str) -> String {
 }
 
 #[test]
-fn absorb_reads_only_the_accepted_prefix() {
+fn absorb_reads_only_the_accepted_prefix_and_rebuilds_correlation() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    let accepted = line("accepted");
+    let accepted = format!(
+        "{}{}",
+        line("accepted"),
+        json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"long"}}
+        ]},"parent_tool_use_id":null})
+    ) + "\n";
     // The file already holds much more than what the Hub accepted.
     std::fs::write(&events, format!("{accepted}{}", line("unaccepted"))).unwrap();
     let checkpoint = ActivityCheckpoint {
         offset: accepted.len() as u64,
-        next_seq: 1,
+        next_seq: 2,
         ..ActivityCheckpoint::fresh()
     };
     let mut tailer = ActivityTailer::new(HarnessKind::Claude, checkpoint);
     tailer.absorb_accepted(&events);
-    // The accepted line rebuilt parser state without being emitted; the unaccepted line
-    // past the offset is still the tailer's to parse.
     assert_eq!(tailer.checkpoint().offset, accepted.len() as u64);
     assert_eq!(tailer.facts(), &RunFacts::default());
+    // The accepted tool start is reconstructed as an open item at seq 1.
+    let pending = tailer.checkpoint().pending;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].key, "tool:t1");
+    assert_eq!(pending[0].seq, 1);
     let next = tailer.poll(&events);
     assert_eq!(next.items.len(), 1);
-    assert_eq!(next.items[0].text.as_deref(), Some("unaccepted"));
-    assert_eq!(next.items[0].seq, 1);
+    assert_message(&next.items[0], "unaccepted");
+    assert_eq!(next.items[0].seq, 2);
 }
 
 #[test]
 fn absorb_survives_a_truncated_file_and_warns() {
     let temp = tempfile::tempdir().unwrap();
     let events = temp.path().join("events.jsonl");
-    // The accepted offset points past the file (e.g. truncated or replaced).
     std::fs::write(&events, line("only")).unwrap();
     let checkpoint = ActivityCheckpoint {
         offset: 4096,
@@ -162,7 +222,6 @@ fn absorb_survives_a_truncated_file_and_warns() {
     };
     let mut tailer = ActivityTailer::new(HarnessKind::Claude, checkpoint);
     tailer.absorb_accepted(&events);
-    // Recovery must not panic or invent state; the tailer is still usable.
     assert_eq!(tailer.checkpoint().offset, 4096);
     let next = tailer.poll(&events);
     assert!(next.items.is_empty(), "nothing new past a vanished prefix");
@@ -177,7 +236,7 @@ fn absorb_is_a_no_op_for_a_fresh_checkpoint() {
     tailer.absorb_accepted(&events);
     let next = tailer.poll(&events);
     assert_eq!(next.items.len(), 1);
-    assert_eq!(next.items[0].text.as_deref(), Some("one"));
+    assert_message(&next.items[0], "one");
 }
 
 #[test]
@@ -254,11 +313,10 @@ fn oversized_partial_line_keeps_its_checkpoint_until_the_newline_arrives() {
 
     let omitted = tailer.poll(&events);
     assert_eq!(omitted.items.len(), 1);
-    assert!(omitted.items[0]
-        .text
-        .as_deref()
-        .unwrap()
-        .contains("exceeds the 4 MiB event read limit"));
+    assert_message(
+        &omitted.items[0],
+        "[record omitted by Worker: exceeds the 4 MiB event read limit]",
+    );
     let checkpoint = tailer.checkpoint();
     assert_eq!(checkpoint.offset, POLL_READ_LIMIT + 2);
 
@@ -267,5 +325,254 @@ fn oversized_partial_line_keeps_its_checkpoint_until_the_newline_arrives() {
     let next = resumed.poll(&events);
     assert_eq!(next.items.len(), 1);
     assert_eq!(next.items[0].seq, 1);
-    assert_eq!(next.items[0].text.as_deref(), Some("later"));
+    assert_message(&next.items[0], "later");
+}
+
+#[test]
+fn a_checkpoint_keeps_the_open_keys_and_next_seq() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep"}}
+        ]},"parent_tool_use_id":null}),
+    );
+    let batch = tailer.poll(&events);
+    assert_eq!(batch.next_seq, 1);
+    let checkpoint = tailer.checkpoint();
+    assert_eq!(checkpoint.next_seq, 1);
+    assert_eq!(checkpoint.pending.len(), 1);
+    assert_eq!(checkpoint.pending[0].key, "tool:t1");
+    assert_eq!(checkpoint.pending[0].seq, 0);
+    assert_eq!(
+        checkpoint.pending[0].kind,
+        myrlet_protocol::ActivityKind::Command
+    );
+}
+
+#[test]
+fn a_file_change_start_and_completion_keep_identity_and_evidence() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":"e1","name":"Edit","input":{
+                "file_path":"/work/a.txt","old_string":"old","new_string":"new\nline"
+            }}
+        ]},"parent_tool_use_id":null}),
+    );
+    let start = tailer.poll(&events);
+    assert_eq!(start.items.len(), 1);
+    assert_eq!(start.items[0].seq, 0);
+    assert!(matches!(
+        &start.items[0].data,
+        ActivityData::FileChange(data)
+            if data.files[0].added_lines.is_none() && data.files[0].deleted_lines.is_none()
+    ));
+
+    append(
+        &events,
+        &json!({"type":"user","message":{"content":[
+            {"type":"tool_result","tool_use_id":"e1","content":"ok","is_error":false}
+        ]},"parent_tool_use_id":null}),
+    );
+    let done = tailer.poll(&events);
+    assert_eq!(done.items[0].seq, 0);
+    assert!(matches!(
+        &done.items[0].data,
+        ActivityData::FileChange(data)
+            if data.files[0].added_lines == Some(2) && data.files[0].deleted_lines == Some(1)
+    ));
+}
+
+#[test]
+fn a_failed_edit_keeps_unknown_counts() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":"e1","name":"Edit","input":{
+                "file_path":"/work/a.txt","old_string":"old","new_string":"new"
+            }}
+        ]},"parent_tool_use_id":null}),
+    );
+    tailer.poll(&events);
+    append(
+        &events,
+        &json!({"type":"user","message":{"content":[
+            {"type":"tool_result","tool_use_id":"e1","content":"no match","is_error":true}
+        ]},"parent_tool_use_id":null}),
+    );
+    let done = tailer.poll(&events);
+    assert!(matches!(
+        &done.items[0].data,
+        ActivityData::FileChange(data)
+            if data.is_error == Some(true)
+                && data.files[0].added_lines.is_none()
+                && data.files[0].deleted_lines.is_none()
+    ));
+}
+
+#[test]
+fn pi_streaming_deltas_coalesce_and_an_interrupted_message_stays_incomplete() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    append(&events, &json!({"type":"session","id":"s"}));
+    append(
+        &events,
+        &json!({"type":"message_start","message":{"role":"assistant"}}),
+    );
+    append(
+        &events,
+        &json!({"type":"message_update","message":{"role":"assistant","content":[{"type":"text","text":"partial "}]}}),
+    );
+    append(
+        &events,
+        &json!({"type":"message_update","message":{"role":"assistant","content":[{"type":"text","text":"partial text"}]}}),
+    );
+    let batch = tailer.poll(&events);
+    let message_rows: Vec<_> = batch
+        .items
+        .iter()
+        .filter(|item| item.kind == myrlet_protocol::ActivityKind::Message)
+        .collect();
+    assert_eq!(message_rows.len(), 1, "one row for many deltas");
+    assert_message(message_rows[0], "partial text");
+    assert_eq!(status(message_rows[0]), Some(ActivityStatus::Running));
+    let seq = message_rows[0].seq;
+
+    let end = tailer.finish(&events);
+    let final_message = end
+        .items
+        .iter()
+        .find(|item| item.seq == seq)
+        .expect("the interrupted message is re-emitted");
+    assert_message(final_message, "partial text");
+    assert_eq!(status(final_message), Some(ActivityStatus::Incomplete));
+}
+
+#[test]
+fn pi_repeated_snapshots_do_not_append_messages_or_double_count_usage() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    append(&events, &json!({"type":"session","id":"s"}));
+    append(
+        &events,
+        &json!({"type":"message_end","message":{
+            "role":"assistant",
+            "content":[{"type":"text","text":"done"}],
+            "model":"m",
+            "usage":{"input":10,"output":2}
+        }}),
+    );
+    // A transcript snapshot repeats the same message; it must not append it or its usage.
+    append(
+        &events,
+        &json!({"type":"agent_end","messages":[{
+            "role":"assistant",
+            "content":[{"type":"text","text":"done"}],
+            "usage":{"input":10,"output":2}
+        }]}),
+    );
+    let batch = tailer.poll(&events);
+    let messages: Vec<_> = batch
+        .items
+        .iter()
+        .filter(|item| item.kind == myrlet_protocol::ActivityKind::Message)
+        .collect();
+    assert_eq!(messages.len(), 1, "the snapshot does not add a second row");
+    assert_eq!(
+        tailer.facts().usage,
+        myrlet_protocol::Usage {
+            input_tokens: Some(10),
+            output_tokens: Some(2),
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            reasoning_tokens: None,
+        },
+        "usage is counted once"
+    );
+}
+
+#[test]
+fn pi_snapshot_reconciles_a_tool_result_without_a_second_row() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"tool_execution_start","toolCallId":"b1","toolName":"bash","args":{"command":"echo hi"}}),
+    );
+    let start = tailer.poll(&events);
+    assert_eq!(start.items.len(), 1);
+    let seq = start.items[0].seq;
+    assert_eq!(status(&start.items[0]), Some(ActivityStatus::Running));
+
+    append(
+        &events,
+        &json!({"type":"agent_end","messages":[{
+            "role":"user",
+            "content":[{"type":"toolResult","toolCallId":"b1","content":[{"type":"text","text":"hi"}],"isError":false}]
+        }]}),
+    );
+    let end = tailer.poll(&events);
+    let completed = end
+        .items
+        .iter()
+        .find(|item| item.seq == seq)
+        .expect("the tool result completes the existing row");
+    assert_eq!(status(completed), Some(ActivityStatus::Completed));
+    assert!(matches!(
+        &completed.data,
+        ActivityData::Command(data) if data.output.as_deref() == Some("hi")
+    ));
+    assert_eq!(
+        end.items.iter().filter(|item| item.seq == seq).count(),
+        1,
+        "the snapshot does not add a duplicate row"
+    );
+}
+
+#[test]
+fn an_interrupted_tool_keeps_its_bounded_progress_and_becomes_incomplete() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"tool_execution_start","toolCallId":"b1","toolName":"bash","args":{"command":"sleep"}}),
+    );
+    append(
+        &events,
+        &json!({"type":"tool_execution_update","toolCallId":"b1","partialResult":{"content":[{"type":"text","text":"waiting"}]}}),
+    );
+    let batch = tailer.poll(&events);
+    assert_eq!(batch.items.len(), 1, "start and progress share one row");
+    let seq = batch.items[0].seq;
+    assert!(matches!(
+        &batch.items[0].data,
+        ActivityData::Command(data) if data.progress.as_deref() == Some("waiting")
+    ));
+
+    let end = tailer.finish(&events);
+    let item = end
+        .items
+        .iter()
+        .find(|item| item.seq == seq)
+        .expect("the interrupted tool is re-emitted");
+    assert!(matches!(
+        &item.data,
+        ActivityData::Command(data)
+            if data.status == ActivityStatus::Incomplete
+                && data.progress.as_deref() == Some("waiting")
+                && data.command == "sleep"
+    ));
 }

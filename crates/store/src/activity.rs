@@ -1,14 +1,15 @@
 //! Harness Activity timeline storage: `seq`-ordered upserts, the run record, and reads.
 //!
 //! `POST /v1/worker/tasks/{taskId}/activity` upserts every item by `(task_id, seq)`, so a
-//! replay is never duplicated and a `toolCall` first uploaded `running` is replaced when
-//! it ends. The run record merges field by field; the Summary replaces the stored one.
+//! replay is never duplicated and an item first uploaded `running` is replaced when it ends.
+//! The Hub stores the canonical wire JSON verbatim and never interprets any Harness format.
+//! The run record merges field by field; the Summary replaces the stored one.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
 use myrlet_protocol::{
-    ActivityItem, ActivityKind, ActivityPage, ActivityStatus, ActivityUploadReceipt,
-    ActivityUploadRequest, ExecutorKind, HubEventEnvelope, RunRecord, TaskId, WorkerId,
+    ActivityItem, ActivityKind, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest,
+    ExecutorKind, HubEventEnvelope, RunRecord, TaskId, WorkerId,
 };
 
 use crate::error::StoreError;
@@ -18,51 +19,22 @@ use crate::task_row::load_task;
 pub const EVENT_ACTIVITY: &str = "task.activity";
 pub const EVENT_DELIVERABLE: &str = "task.deliverable";
 
-fn kind_str(kind: ActivityKind) -> &'static str {
-    match kind {
-        ActivityKind::Message => "message",
-        ActivityKind::ToolCall => "toolCall",
-        ActivityKind::Error => "error",
-        ActivityKind::Notification => "notification",
-    }
-}
-
-fn parse_kind(raw: &str) -> Result<ActivityKind, StoreError> {
-    match raw {
-        "message" => Ok(ActivityKind::Message),
-        "toolCall" => Ok(ActivityKind::ToolCall),
-        "error" => Ok(ActivityKind::Error),
-        "notification" => Ok(ActivityKind::Notification),
-        other => Err(StoreError::corrupt(format!(
-            "unknown stored activity kind {other}"
-        ))),
-    }
-}
-
-fn status_str(status: ActivityStatus) -> &'static str {
-    match status {
-        ActivityStatus::Running => "running",
-        ActivityStatus::Completed => "completed",
-        ActivityStatus::Unknown => "unknown",
-    }
-}
-
-fn parse_status(raw: &str) -> Result<ActivityStatus, StoreError> {
-    match raw {
-        "running" => Ok(ActivityStatus::Running),
-        "completed" => Ok(ActivityStatus::Completed),
-        "unknown" => Ok(ActivityStatus::Unknown),
-        other => Err(StoreError::corrupt(format!(
-            "unknown stored activity status {other}"
-        ))),
-    }
-}
-
 /// Convert one wire `u64` into the nonnegative `i64` SQLite stores, refusing values that
 /// have no exact representation instead of wrapping them to a negative row.
 fn stored_i64(value: u64, field: &str) -> Result<i64, StoreError> {
     i64::try_from(value)
         .map_err(|_| StoreError::invalid(format!("activity {field} is out of range")))
+}
+
+fn parse_kind(raw: &str) -> Result<ActivityKind, StoreError> {
+    ActivityKind::parse(raw)
+        .ok_or_else(|| StoreError::corrupt(format!("unknown stored activity kind {raw}")))
+}
+
+/// The canonical stored form of one item.
+fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
+    serde_json::to_string(item)
+        .map_err(|error| StoreError::corrupt(format!("activity item could not be stored: {error}")))
 }
 
 /// Upsert one item by `(task_id, seq)`; returns whether the stored row changed.
@@ -72,56 +44,24 @@ fn upsert_item(
     item: &ActivityItem,
 ) -> Result<bool, StoreError> {
     let seq = stored_i64(item.seq, "sequence")?;
-    let status = item.status.map(|status| status_str(status).to_string());
-    let stored = conn
+    let kind = item.kind.as_str();
+    let payload = payload_json(item)?;
+    let stored: Option<String> = conn
         .query_row(
-            "SELECT kind, text, name, input, output, is_error, status FROM task_activity \
-             WHERE task_id = ?1 AND seq = ?2",
+            "SELECT payload_json FROM task_activity WHERE task_id = ?1 AND seq = ?2",
             params![task_id.as_str(), seq],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<i64>>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                ))
-            },
+            |row| row.get(0),
         )
         .optional()?;
-    let unchanged = stored.is_some_and(
-        |(kind, text, name, input, output, is_error, stored_status)| {
-            kind == kind_str(item.kind)
-                && text == item.text
-                && name == item.name
-                && input == item.input
-                && output == item.output
-                && is_error == item.is_error.map(i64::from)
-                && stored_status == status
-        },
-    );
-    if unchanged {
+    if stored.as_deref() == Some(payload.as_str()) {
         return Ok(false);
     }
     conn.execute(
-        "INSERT INTO task_activity (task_id, seq, kind, text, name, input, output, is_error, \
-         status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
-         ON CONFLICT(task_id, seq) DO UPDATE SET kind = excluded.kind, text = excluded.text, \
-         name = excluded.name, input = excluded.input, output = excluded.output, \
-         is_error = excluded.is_error, status = excluded.status",
-        params![
-            task_id.as_str(),
-            seq,
-            kind_str(item.kind),
-            item.text,
-            item.name,
-            item.input,
-            item.output,
-            item.is_error.map(i64::from),
-            status
-        ],
+        "INSERT INTO task_activity (task_id, seq, kind, payload_json) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(task_id, seq) DO UPDATE SET kind = excluded.kind, \
+         payload_json = excluded.payload_json",
+        params![task_id.as_str(), seq, kind, payload],
     )?;
     Ok(true)
 }
@@ -274,7 +214,7 @@ pub fn read_activity(
         .transpose()?
         .unwrap_or(-1);
     let mut stmt = conn.prepare(
-        "SELECT seq, kind, text, name, input, output, is_error, status FROM task_activity \
+        "SELECT seq, kind, payload_json FROM task_activity \
          WHERE task_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3",
     )?;
     let rows = stmt.query_map(
@@ -287,29 +227,25 @@ pub fn read_activity(
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, Option<i64>>(6)?,
-                row.get::<_, Option<String>>(7)?,
+                row.get::<_, String>(2)?,
             ))
         },
     )?;
     let mut items = Vec::new();
     for row in rows {
-        let (seq, kind, text, name, input, output, is_error, status) = row?;
-        items.push(ActivityItem {
-            seq: u64::try_from(seq)
-                .map_err(|_| StoreError::corrupt("stored activity sequence is negative"))?,
-            kind: parse_kind(&kind)?,
-            text,
-            name,
-            input,
-            output,
-            is_error: is_error.map(|value| value != 0),
-            status: status.as_deref().map(parse_status).transpose()?,
-        });
+        let (seq, kind, payload) = row?;
+        let expected_seq = u64::try_from(seq)
+            .map_err(|_| StoreError::corrupt("stored activity sequence is negative"))?;
+        let item: ActivityItem = serde_json::from_str(&payload).map_err(|error| {
+            StoreError::corrupt(format!("stored activity item is unreadable: {error}"))
+        })?;
+        // The stored discriminator and the full payload must agree with the row.
+        if item.seq != expected_seq || item.kind != parse_kind(&kind)? {
+            return Err(StoreError::corrupt(format!(
+                "stored activity row {expected_seq} does not match its payload"
+            )));
+        }
+        items.push(item);
     }
     let truncated = items.len() > limit;
     items.truncate(limit);

@@ -93,7 +93,15 @@ describe("TaskDetailPanel unified task view", () => {
   it("only loads Activity after opening diagnostics", async () => {
     const client = new HubClient({ baseUrl: "http://localhost", token: "test" });
     const read = vi.spyOn(client, "getTaskActivity").mockResolvedValue({
-      taskId: "with-events", items: [{seq: 0, kind: "message", text: "startup"}], truncated: false,
+      taskId: "with-events",
+      items: [
+        {
+          seq: 0,
+          kind: "message",
+          data: { role: "user", status: "completed", text: "startup" },
+        },
+      ],
+      truncated: false,
     });
     renderPanel(makeTaskRecord("with-events", { status: "finished", activityCount: 1 }), client);
     // The compact Recent Activity feed reads only its tail window on mount.

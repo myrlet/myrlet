@@ -135,22 +135,169 @@ export interface RunRecord {
   usage: TokenUsage | null;
 }
 
-/** Items start at `seq 0` in emission order; there is no synthetic prompt row. */
-export type ActivityKind = "message" | "toolCall" | "error" | "notification";
+/** The eleven closed Activity kinds; each selects exactly one typed `data` payload. */
+export type ActivityKind =
+  | "lifecycle"
+  | "message"
+  | "reasoning"
+  | "command"
+  | "fileRead"
+  | "fileChange"
+  | "toolCall"
+  | "backgroundTask"
+  | "notification"
+  | "error"
+  | "unknown";
 
-/** A `toolCall` is `running` until paired, then `completed`, else `unknown`. */
-export type ActivityStatus = "running" | "completed" | "unknown";
+/** Lifecycle status of one logical item; `incomplete` means the observation ended early. */
+export type ActivityStatus = "running" | "completed" | "incomplete";
 
-/** One Activity timeline item, ordered by `seq` and upserted by `(taskId, seq)`. */
-export interface ActivityItem {
-  seq: number;
-  kind: ActivityKind;
-  text?: string | null;
-  name?: string | null;
-  input?: string | null;
-  output?: string | null;
+export type LifecycleScope = "session" | "agent" | "turn";
+export type LifecyclePhase = "start" | "end" | "settled";
+export type MessageRole = "assistant" | "user" | "system";
+export type FileAction = "create" | "modify" | "delete" | "rename" | "unknown";
+
+/** The oversized-item placeholder; it replaces any kind's ordinary payload. */
+export interface OmittedData {
+  omittedBytes: number;
+}
+
+export interface LifecycleData {
+  scope: LifecycleScope;
+  phase: LifecyclePhase;
+  stopReason?: string | null;
+  willRetry?: boolean | null;
+  aborted?: boolean | null;
+}
+
+export interface MessageData {
+  role: MessageRole;
+  status: ActivityStatus;
+  text: string;
+  isSynthetic?: boolean | null;
+}
+
+export interface ReasoningData {
+  status: ActivityStatus;
+  displaySummary?: string | null;
+  durationMs?: number | null;
+  estimatedTokens?: number | null;
+}
+
+export interface CommandData {
+  status: ActivityStatus;
+  durationMs?: number | null;
   isError?: boolean | null;
-  status?: ActivityStatus | null;
+  progress?: string | null;
+  command: string;
+  stdout?: string | null;
+  stderr?: string | null;
+  output?: string | null;
+  exitCode?: number | null;
+}
+
+export interface FileReadData {
+  status: ActivityStatus;
+  durationMs?: number | null;
+  isError?: boolean | null;
+  progress?: string | null;
+  path?: string | null;
+  startLine?: number | null;
+  lineLimit?: number | null;
+}
+
+export interface FileChange {
+  path: string;
+  action: FileAction;
+  oldPath?: string | null;
+  addedLines?: number | null;
+  deletedLines?: number | null;
+}
+
+export interface FileChangeData {
+  status: ActivityStatus;
+  durationMs?: number | null;
+  isError?: boolean | null;
+  progress?: string | null;
+  files: FileChange[];
+}
+
+export interface ToolCallData {
+  status: ActivityStatus;
+  durationMs?: number | null;
+  isError?: boolean | null;
+  progress?: string | null;
+  name: string;
+  input?: unknown;
+  output?: string | null;
+}
+
+export interface BackgroundTaskData {
+  taskId: string;
+  status: ActivityStatus;
+  description?: string | null;
+  reportedStatus?: string | null;
+  summary?: string | null;
+  durationMs?: number | null;
+}
+
+export interface NotificationData {
+  text: string;
+  action?: string | null;
+  provider?: string | null;
+  identifier?: string | null;
+  url?: string | null;
+}
+
+export interface ErrorData {
+  text: string;
+  code?: string | null;
+}
+
+export interface UnknownData {
+  count: number;
+}
+
+/** Common provenance shared by every Activity item; absent and null both mean unknown. */
+export interface ActivityEnvelope {
+  seq: number;
+  /** The `seq` of a known logical parent item in this Task, when reported. */
+  parentSeq?: number | null;
+  /** Source time in Unix milliseconds; absent when the source provides none. */
+  timestampMs?: number | null;
+  sourceType?: string | null;
+  sourceSubtype?: string | null;
+  sourceId?: string | null;
+}
+
+/**
+ * One Activity timeline item, ordered by `seq` and upserted by `(taskId, seq)`.
+ *
+ * Each kind's `data` may instead be an `OmittedData` placeholder when the item itself was too
+ * large to upload; renderers must handle both.
+ */
+export type ActivityItem = ActivityEnvelope &
+  (
+    | { kind: "lifecycle"; data: LifecycleData | OmittedData }
+    | { kind: "message"; data: MessageData | OmittedData }
+    | { kind: "reasoning"; data: ReasoningData | OmittedData }
+    | { kind: "command"; data: CommandData | OmittedData }
+    | { kind: "fileRead"; data: FileReadData | OmittedData }
+    | { kind: "fileChange"; data: FileChangeData | OmittedData }
+    | { kind: "toolCall"; data: ToolCallData | OmittedData }
+    | { kind: "backgroundTask"; data: BackgroundTaskData | OmittedData }
+    | { kind: "notification"; data: NotificationData | OmittedData }
+    | { kind: "error"; data: ErrorData | OmittedData }
+    | { kind: "unknown"; data: UnknownData | OmittedData }
+  );
+
+/** `true` when `data` is the oversized-item placeholder rather than an ordinary payload. */
+export function isOmitted(data: unknown): data is OmittedData {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    typeof (data as OmittedData).omittedBytes === "number"
+  );
 }
 
 /** `GET /v1/tasks/{id}/activity` page, ordered by `seq`. */

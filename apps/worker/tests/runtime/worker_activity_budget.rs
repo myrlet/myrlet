@@ -316,16 +316,20 @@ async fn an_individually_oversized_record_becomes_a_placeholder_and_later_items_
         .find(|item| item.seq == 0)
         .expect("the oversized record's seq is still represented");
     assert_eq!(placeholder.kind, ActivityKind::Message);
-    let marked = placeholder.text.as_deref().expect("placeholder text");
     assert!(
-        marked.contains("record omitted by Worker")
-            && marked.contains("exceeds the 2 MiB upload limit"),
-        "the placeholder is explicit and diagnosable: {marked}"
+        placeholder.is_omitted(),
+        "the oversized record is replaced by the documented placeholder"
     );
+    assert!(matches!(
+        &placeholder.data,
+        myrlet_protocol::ActivityData::Omitted(data) if data.omitted_bytes > 0
+    ));
     assert!(
-        items
-            .iter()
-            .any(|item| item.seq == 1 && item.text.as_deref() == Some("later item")),
+        items.iter().any(|item| item.seq == 1
+            && matches!(
+                &item.data,
+                myrlet_protocol::ActivityData::Message(data) if data.text == "later item"
+            )),
         "records after the oversized one are still delivered"
     );
     let run = reports.iter().find_map(|report| match report {
@@ -479,14 +483,18 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
         .collect();
     assert_eq!(
         items.iter().map(|item| item.seq).collect::<Vec<_>>(),
-        vec![0, 1]
+        vec![0, 1, 2],
+        "the omitted record, the next message, and the closing lifecycle boundary"
     );
-    assert!(items[0]
-        .text
-        .as_deref()
-        .unwrap()
-        .contains("exceeds the 4 MiB event read limit"));
-    assert_eq!(items[1].text.as_deref(), Some("later"));
+    assert!(matches!(
+        &items[0].data,
+        myrlet_protocol::ActivityData::Message(data)
+            if data.text.contains("exceeds the 4 MiB event read limit")
+    ));
+    assert!(matches!(
+        &items[1].data,
+        myrlet_protocol::ActivityData::Message(data) if data.text == "later"
+    ));
     assert!(reports.iter().any(|report| matches!(
         report,
         Report::Activity { summary: Some(summary), .. } if summary == "final summary"

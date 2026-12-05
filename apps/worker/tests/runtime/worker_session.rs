@@ -276,29 +276,31 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
         })
         .collect();
     let first = items.iter().find(|item| item.seq == 0).expect("seq 0");
-    assert_eq!(first.kind, myrlet_protocol::ActivityKind::Message);
     assert_eq!(
-        first.text.as_deref(),
-        Some("working"),
-        "the first emitted message is seq 0; there is no synthetic prompt row"
+        first.kind,
+        myrlet_protocol::ActivityKind::Lifecycle,
+        "the session boundary is the first observed item; there is no synthetic prompt row"
     );
     let messages: Vec<_> = items
         .iter()
         .filter(|item| item.kind == myrlet_protocol::ActivityKind::Message)
         .collect();
     assert!(
-        messages
-            .iter()
-            .any(|item| item.text.as_deref() == Some("working")),
+        messages.iter().any(|item| matches!(
+            &item.data,
+            myrlet_protocol::ActivityData::Message(data) if data.text == "working"
+        )),
         "the assistant message is captured: {items:?}"
     );
     let tool: Vec<_> = items
         .iter()
-        .filter(|item| item.kind == myrlet_protocol::ActivityKind::ToolCall)
+        .filter(|item| item.kind == myrlet_protocol::ActivityKind::FileRead)
         .collect();
-    assert!(tool
-        .iter()
-        .any(|item| item.status == Some(myrlet_protocol::ActivityStatus::Completed)));
+    assert!(tool.iter().any(|item| matches!(
+        &item.data,
+        myrlet_protocol::ActivityData::FileRead(data)
+            if data.status == myrlet_protocol::ActivityStatus::Completed
+    )));
     assert!(
         items.iter().any(|item| item.seq > 0),
         "seq 0 is followed by more items"
@@ -679,7 +681,8 @@ async fn an_oversized_control_request_is_bounded_and_rejected() {
     let mut stream = tokio::net::UnixStream::connect(&socket)
         .await
         .expect("control socket reachable");
-    stream.write_all(&vec![b'x'; 16 * 1024]).await.ok(); // The Worker may close after its bounded reply before the writer finishes.
+    // The Worker may close after its bounded reply before the writer finishes.
+    stream.write_all(&vec![b'x'; 16 * 1024]).await.ok();
     let mut reply = String::new();
     tokio::io::BufReader::new(stream)
         .read_line(&mut reply)

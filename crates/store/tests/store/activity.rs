@@ -25,7 +25,9 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
 
     // Replace the running tool call with its completed form, and add a run record.
     let mut completed = tool_call(1, ActivityStatus::Completed);
-    completed.output = Some("hello".into());
+    if let ActivityData::ToolCall(data) = &mut completed.data {
+        data.output = Some("hello".into());
+    }
     let run = RunRecord {
         executor_kind: myrlet_protocol::ExecutorKind::Claude,
         model: Some("claude-test".into()),
@@ -86,8 +88,12 @@ async fn activity_upserts_by_seq_and_merges_the_run_record() {
     let page = store.task_activity(record.id, None, 100).await.unwrap();
     assert_eq!(page.items.len(), 2);
     assert_eq!(page.items[0].kind, ActivityKind::Message);
-    assert_eq!(page.items[1].status, Some(ActivityStatus::Completed));
-    assert_eq!(page.items[1].output.as_deref(), Some("hello"));
+    assert!(matches!(
+        &page.items[1].data,
+        ActivityData::ToolCall(data)
+            if data.status == ActivityStatus::Completed
+                && data.output.as_deref() == Some("hello")
+    ));
 }
 
 #[tokio::test]

@@ -98,8 +98,10 @@ fn human_activity_output_neutralizes_untrusted_controls() {
     let page: ActivityPage = serde_json::from_value(json!({
         "taskId": "task_01",
         "items": [
-            { "seq": 0, "kind": "message", "text": "hello\u{1b}[31m\u{7f}" },
-            { "seq": 1, "kind": "toolCall", "name": "Read\u{9b}", "status": "completed" }
+            { "seq": 0, "kind": "message",
+              "data": { "role": "assistant", "status": "completed", "text": "hello\u{1b}[31m\u{7f}" } },
+            { "seq": 1, "kind": "toolCall",
+              "data": { "status": "completed", "name": "Read\u{9b}" } }
         ],
         "nextSeq": null,
         "truncated": false
@@ -113,9 +115,13 @@ fn human_activity_output_neutralizes_untrusted_controls() {
 
     let encoded = serde_json::to_vec(&page).unwrap();
     let decoded: ActivityPage = serde_json::from_slice(&encoded).unwrap();
-    assert_eq!(
-        decoded.items[0].text.as_deref(),
-        Some("hello\u{1b}[31m\u{7f}")
-    );
-    assert_eq!(decoded.items[1].name.as_deref(), Some("Read\u{9b}"));
+    assert!(matches!(
+        &decoded.items[0].data,
+        myrlet_protocol::ActivityData::Message(data)
+            if data.text == "hello\u{1b}[31m\u{7f}"
+    ));
+    assert!(matches!(
+        &decoded.items[1].data,
+        myrlet_protocol::ActivityData::ToolCall(data) if data.name == "Read\u{9b}"
+    ));
 }
