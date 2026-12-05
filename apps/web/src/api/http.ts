@@ -5,16 +5,58 @@
 
 import type { ErrorResponse } from "./types";
 
+/** The optional corrective fields a Hub error may carry. */
+export interface HubApiErrorDetails {
+  hint?: string;
+  field?: string;
+  param?: string;
+  requestId?: string;
+}
+
 /** Stable failure shape for every Hub call (network failures use status `0`). */
 export class HubApiError extends Error {
   readonly status: number;
   readonly code: string;
+  /** Suggested remediation, when the Hub can name one. */
+  readonly hint?: string;
+  /** The request field the Hub rejected, when it names one. */
+  readonly field?: string;
+  /** The query or path parameter the Hub rejected, when it names one. */
+  readonly param?: string;
+  /** Correlation id, present only on a Hub `5xx` response. */
+  readonly requestId?: string;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details: HubApiErrorDetails = {},
+  ) {
     super(message);
     this.name = "HubApiError";
     this.status = status;
     this.code = code;
+    this.hint = details.hint;
+    this.field = details.field;
+    this.param = details.param;
+    this.requestId = details.requestId;
+  }
+
+  /** One human-readable line adding the correction and correlation details, if present. */
+  describe(): string {
+    const parts = [this.message];
+    if (this.hint) {
+      parts.push(`hint: ${this.hint}`);
+    }
+    if (this.param) {
+      parts.push(`param: ${this.param}`);
+    } else if (this.field) {
+      parts.push(`field: ${this.field}`);
+    }
+    if (this.requestId) {
+      parts.push(`requestId: ${this.requestId}`);
+    }
+    return parts.join(" — ");
   }
 }
 
@@ -74,7 +116,16 @@ export function parseJson(text: string): unknown {
   }
 }
 
-export function readErrorFields(value: unknown): { code?: string; message?: string } {
+export interface ErrorFields {
+  code?: string;
+  message?: string;
+  hint?: string;
+  field?: string;
+  param?: string;
+  requestId?: string;
+}
+
+export function readErrorFields(value: unknown): ErrorFields {
   if (typeof value !== "object" || value === null) {
     return {};
   }
@@ -82,6 +133,10 @@ export function readErrorFields(value: unknown): { code?: string; message?: stri
   return {
     code: typeof record.error === "string" ? record.error : undefined,
     message: typeof record.message === "string" ? record.message : undefined,
+    hint: typeof record.hint === "string" ? record.hint : undefined,
+    field: typeof record.field === "string" ? record.field : undefined,
+    param: typeof record.param === "string" ? record.param : undefined,
+    requestId: typeof record.requestId === "string" ? record.requestId : undefined,
   };
 }
 
@@ -92,6 +147,12 @@ export function errorFromBody(status: number, value: unknown): HubApiError {
     status,
     fields.code ?? defaultErrorCode(status),
     fields.message ?? `The Hub returned status ${status}.`,
+    {
+      hint: fields.hint,
+      field: fields.field,
+      param: fields.param,
+      requestId: fields.requestId,
+    },
   );
 }
 

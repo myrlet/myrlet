@@ -95,6 +95,24 @@ pub fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
     Some(token)
 }
 
+/// Read the bearer token, distinguishing a missing header, a malformed scheme, and an
+/// unusable token so a caller can correct the request without trial and error.
+fn bearer_token(headers: &HeaderMap) -> Result<&str, ApiError> {
+    let value = headers
+        .get(AUTHORIZATION)
+        .ok_or_else(ApiError::missing_authorization)?;
+    let value = value
+        .to_str()
+        .map_err(|_| ApiError::malformed_authorization())?;
+    let token = value
+        .strip_prefix(BEARER_PREFIX)
+        .ok_or_else(ApiError::malformed_authorization)?;
+    if token.is_empty() || token.contains(char::is_whitespace) {
+        return Err(ApiError::malformed_authorization());
+    }
+    Ok(token)
+}
+
 /// Exact-check the Admin token without touching Worker state.
 fn is_admin(state: &HubState, token: &str) -> bool {
     state.admin.verify(token)
@@ -109,7 +127,7 @@ pub async fn require_worker(
     state: &HubState,
     headers: &HeaderMap,
 ) -> Result<AuthenticatedWorker, ApiError> {
-    let token = extract_bearer(headers).ok_or_else(ApiError::unauthorized)?;
+    let token = bearer_token(headers)?;
     if is_admin(state, token) {
         return Err(ApiError::unauthorized());
     }
@@ -131,7 +149,7 @@ async fn authenticate_worker(
 
 /// Resolve either principal. Authentication always runs before any body is read.
 pub async fn authenticate(state: &HubState, headers: &HeaderMap) -> Result<Caller, ApiError> {
-    let token = extract_bearer(headers).ok_or_else(ApiError::unauthorized)?;
+    let token = bearer_token(headers)?;
     if is_admin(state, token) {
         return Ok(Caller::Admin);
     }
@@ -148,7 +166,7 @@ pub async fn authenticate(state: &HubState, headers: &HeaderMap) -> Result<Calle
 /// `403`, because the credential authenticates but the tier is insufficient. The Admin
 /// token is checked first and never reaches the Worker verifier.
 pub async fn require_admin(state: &HubState, headers: &HeaderMap) -> Result<(), ApiError> {
-    let token = extract_bearer(headers).ok_or_else(ApiError::unauthorized)?;
+    let token = bearer_token(headers)?;
     if is_admin(state, token) {
         return Ok(());
     }

@@ -10,6 +10,7 @@ mod common;
 mod context;
 mod deliverable;
 mod dispatch;
+mod errors;
 mod events;
 mod reads;
 mod reports;

@@ -6,11 +6,12 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use myrlet_protocol::{CreateWorkspaceRequest, UpdateWorkspaceRequest, WorkspaceId};
+use myrlet_protocol::{CreateWorkspaceRequest, UpdateWorkspaceRequest};
 
 use crate::auth::{require_admin, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
+use crate::http::ids;
 use crate::http::{read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
 
@@ -31,7 +32,8 @@ pub async fn get_workspace(
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
-    let workspace = state.store.get_workspace(WorkspaceId::new(id)).await?;
+    let id = ids::workspace_id(id)?;
+    let workspace = state.store.get_workspace(id).await?;
     Ok(Json(workspace).into_response())
 }
 
@@ -60,11 +62,9 @@ pub async fn update_workspace(
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
+        let id = ids::workspace_id(id)?;
         let request: UpdateWorkspaceRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (workspace, event) = state
-            .store
-            .update_workspace(WorkspaceId::new(id), request, now_ms())
-            .await?;
+        let (workspace, event) = state.store.update_workspace(id, request, now_ms()).await?;
         state.publish_event(Some(event));
         Ok(Json(workspace).into_response())
     })
@@ -79,10 +79,8 @@ pub async fn remove_workspace(
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let (response, event) = state
-            .store
-            .remove_workspace(WorkspaceId::new(id), now_ms())
-            .await?;
+        let id = ids::workspace_id(id)?;
+        let (response, event) = state.store.remove_workspace(id, now_ms()).await?;
         state.publish_event(Some(event));
         Ok(Json(response).into_response())
     })

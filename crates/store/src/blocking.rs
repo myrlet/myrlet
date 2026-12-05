@@ -36,10 +36,10 @@ impl BlockingSqlite {
             .writer
             .acquire()
             .await
-            .map_err(|_| StoreError::invalid("store writer is closed"))?;
+            .map_err(|_| StoreError::internal("store writer is closed"))?;
         let work = || match self.connection.lock() {
             Ok(mut guard) => f(&mut guard),
-            Err(_) => Err(StoreError::invalid("store connection lock is poisoned")),
+            Err(_) => Err(StoreError::internal("store connection lock is poisoned")),
         };
         match Handle::try_current() {
             Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => {
