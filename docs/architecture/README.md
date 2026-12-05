@@ -23,13 +23,13 @@ Pre-release formats carry **no backward-compatibility obligation**. Change canon
 | Document | Owns |
 | --- | --- |
 | [Task model](task-model.md) | 5-state Task lifecycle, 5-level Task Tree, sibling dependencies, minimal `TaskDefinition`, submission & readiness, pending edits, Task Bundle import, copy/retry |
-| [Deliverables](deliverables.md) | One Deliverable per Task: Summary, Result, Hub-managed Artifacts, external Links, update semantics, upload protocol, authorization, and retention |
+| [Deliverables](deliverables.md) | One Deliverable per Task: the four parts, their meaning, independent updates, the Harness-facing command surface, and explicit non-goals |
 | [Workspaces](workspaces.md) | Logical Workspace catalog, Task `workspaceId` reference, catalog CRUD and authorization |
 | [Prompt and Skill Context](context.md) | Hub prompt/skill catalogs, Hub/Workspace/Worker bindings, claim snapshots, local index and paged reads |
 | [Authorization, Worker trust, and security](authorization.md) | Principals and three permission tiers, Task ownership and per-Task authority, Task read visibility, Worker/Agent observability, pairing and credentials, Worker approval, the capability list, WSS TLS verification, filesystem and path safety, untrusted input, and the explicit no-sandbox Harness boundary |
-| [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the 9-frame matrix, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, control socket and shutdown |
+| [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the 9-frame matrix, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, local control socket, Deliverable staging/retry, and shutdown |
 | [Harness integration](harness-integration.md) | Non-invasive adapter principles, the 2-method adapter contract, executors, the single unrestricted launch mode, startup prompt, Progress and Result files, `done`, Activity capture, run record, raw Task archive, reporting convergence |
-| [Hub API](hub-api.md) | HTTP/SSE wire contract: conventions, route tables, request/response DTO shapes, Deliverable and Artifact routes, error codes, SSE mechanics, event kinds, Global Snapshot shape, ingress bounds and shutdown behavior |
+| [Hub API](hub-api.md) | HTTP/SSE wire contract: conventions, route tables, request/response DTO shapes, Deliverable Artifact/Link routes and errors, SSE mechanics and invalidation events, Global Snapshot shape, ingress bounds and shutdown behavior |
 | [Storage, configuration, and runtime state](storage.md) | `MYRLET_HOME` layout, single-instance locks, Hub SQLite concurrency model and tables, Hub Artifact files, Worker per-Task directory and `task.json`, `hub.yaml`, `worker.yaml`, environment variables, fixed constants, and overridable defaults |
 | [Platform](platform.md) | Cargo workspace crates and boundaries, the three binaries, and client surfaces (CLI, Web, Desktop) |
 
@@ -41,7 +41,7 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | --- | --- |
 | Core boundary, authority order, identities, invariants, non-goals, glossary | this file |
 | Task fields, Task Tree, dependencies, submission and readiness, pending edits | [Task model](task-model.md) |
-| One Deliverable per Task, Summary/Result/Artifact/Link semantics, upload protocol and retention | [Deliverables](deliverables.md) |
+| One Deliverable per Task, its four parts, independent updates, Harness-facing command surface | [Deliverables](deliverables.md) |
 | Task lifecycle and legal transitions | [Task model — Lifecycle](task-model.md#lifecycle) |
 | Task Bundle import, copy/retry, coordination-only parents | [Task model](task-model.md) |
 | Workspace model, Task `workspaceId`, catalog CRUD, delete protection | [Workspaces](workspaces.md) |
@@ -66,7 +66,10 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Progress file, Result file, `done`, end detection | [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files) |
 | Activity capture (timeline, run record, upload) and the raw Task archive | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
 | Summary source mapping and passive capture | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
-| Deliverable DTO, Artifact and Link wire contracts, authorization and lifecycle | [Deliverables](deliverables.md) |
+| Deliverable Task-detail projection and HTTP Artifact/Link routes, request/response DTOs, stable errors, invalidation event | [Hub API](hub-api.md) |
+| Artifact and Link read/write authorization | [Authorization — Task read visibility](authorization.md#task-read-visibility) and [Hub API](hub-api.md) |
+| Hub Artifact filesystem layout, SQLite metadata, size bounds and retention | [Storage, configuration, and runtime state](storage.md) |
+| Worker-local Artifact staging, local control-socket operations and retry after restart | [Worker protocol — Deliverable local operations](worker-protocol.md#deliverable-local-operations) |
 | Result, Progress, and activity convergence | [Harness integration — Convergence](harness-integration.md#result-progress-and-activity-convergence) |
 | HTTP conventions, error body, route tables, DTO shapes | [Hub API](hub-api.md) |
 | SSE mechanics, event kinds, retention behavior | [Hub API — Event log and SSE](hub-api.md#event-log-and-sse) |
