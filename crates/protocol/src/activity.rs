@@ -724,7 +724,6 @@ mod tests {
                     },
                 ],
             }),
-
         );
         let value = serde_json::to_value(&change).unwrap();
         assert_eq!(value["kind"], "fileChange");
@@ -980,8 +979,7 @@ mod tests {
 
     #[test]
     fn upload_body_defaults_items_and_round_trips() {
-        let upload: ActivityUploadRequest =
-            serde_json::from_str(r#"{"summary":"done"}"#).unwrap();
+        let upload: ActivityUploadRequest = serde_json::from_str(r#"{"summary":"done"}"#).unwrap();
         assert!(upload.items.is_empty());
         assert!(upload.run.is_none());
         assert_eq!(upload.summary.as_deref(), Some("done"));
