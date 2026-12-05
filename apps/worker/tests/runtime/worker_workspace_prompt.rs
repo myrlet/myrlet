@@ -75,8 +75,8 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
     let hello = hub.next_frame().await;
     assert_eq!(hello["kind"], "worker.hello");
     assert_eq!(
-        hello["payload"]["inventory"]["executorKinds"],
-        json!([kind.as_str()])
+        hello["payload"]["inventory"]["executors"][0]["kind"],
+        json!(kind.as_str())
     );
     let reported = hello.to_string();
     assert!(

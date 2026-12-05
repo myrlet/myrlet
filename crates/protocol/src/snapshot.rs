@@ -124,7 +124,7 @@ mod tests {
             inventory: Some(WorkerInventory {
                 slots: 4,
                 capabilities: vec!["docker".into(), "gone".into()],
-                executor_kinds: vec![ExecutorKind::Claude],
+                executors: vec![ExecutorKind::Claude.into()],
             }),
             unknown_capabilities: vec!["gone".into()],
             name: Some("builder".into()),

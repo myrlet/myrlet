@@ -122,9 +122,9 @@ Hub configuration is YAML at `$MYRLET_HOME/hub/hub.yaml` and accepts only `bindA
 - `shutdownTimeoutMs` — optional drain bound on `SIGTERM` / `SIGINT` (default 30 s).
 - `slots` — Slot count, `0..=256` (default `0`, so a Worker with no Slots never claims). The Worker derives the Slot IDs `slot-1` … `slot-N`; `slotId` stays on the wire and on the Task.
 - `capabilities` — a list of Worker-level capability names, chosen from the Hub's [Capability list](authorization.md#capability-list); at most 16 per Worker. Myrlet never installs or probes them.
-- `executors` — ordered adapters, each a `kind` (`claude`, `codex`, `pi`, or `process`) plus an optional local `path` (default: resolve the kind's binary from `PATH`). Only `process` takes `args`. The first Executor is the default; each kind appears at most once. There is no Executor `id` and no Executor timeout: the only execution timeout is the Task's `execution.timeoutSeconds`. At least one Executor is required when `slots > 0`.
+- `executors` — ordered adapters, each a `kind` (`claude`, `codex`, `pi`, or `process`) plus an optional local `path` (default: resolve the kind's binary from `PATH`). Only `process` takes `args`. An Executor may also declare an optional `models` list of native CLI model strings. Only Harness Executors launch with a model; the list is operator-maintained, advisory metadata for Task submitters, and Myrlet never probes, installs, or validates against it. A missing or empty list means the Harness default. The first Executor is the default; each kind appears at most once. There is no Executor `id` and no Executor timeout: the only execution timeout is the Task's `execution.timeoutSeconds`. At least one Executor is required when `slots > 0`.
 
-The Worker identity `workerId` is not configured in YAML: it is Hub-assigned at pairing and stored in `worker/credentials.json` (see [Worker protocol](worker-protocol.md#worker-topology-enrollment-and-inventory)). The Worker display `name` and its `roles` are Hub-stored Worker attributes set by Admin, not `worker.yaml` fields (see [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval)). `hub`, `hubCaFile`, `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never reported.
+The Worker identity `workerId` is not configured in YAML: it is Hub-assigned at pairing and stored in `worker/credentials.json` (see [Worker protocol](worker-protocol.md#worker-topology-enrollment-and-inventory)). The Worker display `name` and its `roles` are Hub-stored Worker attributes set by Admin, not `worker.yaml` fields (see [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval)). `hub`, `hubCaFile`, `shutdownTimeoutMs`, and Executor `path` / `args` stay local and are never reported; Executor kinds and their `models` lists are reported in the Worker inventory.
 
 Example:
 
@@ -137,7 +137,9 @@ capabilities: [docker, homelab-net]
 executors:
   - kind: claude
     path: /usr/local/bin/claude
+    models: [claude-sonnet-5-5, claude-opus-5-5]
   - kind: codex
+    models: [gpt-5-codex]
   - kind: process
     path: /bin/sh
     args: ["-c", "..."]

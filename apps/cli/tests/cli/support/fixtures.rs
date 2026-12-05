@@ -127,7 +127,7 @@ pub(crate) fn worker_value() -> Value {
     json!({
         "workerId":"wkr_000000000000","online":true,"revoked":false,"approval":"approved",
         "permissionTier":"worker","lastSeenAtMs":null,"activeTasks":0,
-        "inventory":{"slots":4,"capabilities":["docker"],"executorKinds":["claude"]},
+        "inventory":{"slots":4,"capabilities":["docker"],"executors":[{"kind":"claude","models":["claude-sonnet-5-5"]},{"kind":"codex","models":[]}]},
         "unknownCapabilities":["gone"],
         "name":"builder","roles":["gpu"]
     })

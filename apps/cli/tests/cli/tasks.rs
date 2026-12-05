@@ -3,6 +3,32 @@
 use crate::support::*;
 
 #[tokio::test]
+async fn submit_omits_preferred_model_when_the_default_is_selected() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let _ = ok(
+        &[
+            "tasks",
+            "submit",
+            "--title",
+            "T",
+            "--prompt",
+            "P",
+            "--idempotency-key",
+            "k-default",
+        ],
+        &url,
+    )
+    .await;
+    let create = hub.all().pop().unwrap();
+    assert!(
+        create.body["execution"].get("preferredModel").is_none(),
+        "a default submission must omit preferredModel: {}",
+        create.body
+    );
+}
+
+#[tokio::test]
 async fn submit_show_and_update() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
@@ -18,6 +44,8 @@ async fn submit_show_and_update() {
             "k1",
             "--preferred-executor-kind",
             "codex",
+            "--preferred-model",
+            "unlisted-model-xyz",
         ],
         &url,
     )
@@ -29,6 +57,11 @@ async fn submit_show_and_update() {
     assert_eq!(create.key.as_deref(), Some("k1"));
     assert_eq!(create.body["title"], "T");
     assert_eq!(create.body["routing"]["preferredExecutorKind"], "codex");
+    // The advertised model list is advisory: an explicit unlisted string passes verbatim.
+    assert_eq!(
+        create.body["execution"]["preferredModel"],
+        "unlisted-model-xyz"
+    );
 
     // The removed `--preferred-executor-id` flag is refused, and an unknown kind is a usage error.
     let (code, _, err) = ok_err(

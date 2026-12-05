@@ -30,7 +30,10 @@ Common submission options:
 | Required environment | `--capability <name>` (from the Hub capability list) |
 | Structured context | `--input <json>`, `--expected-output <json>`, `--ref <text>` |
 | Soft routing | `--preferred-executor-kind claude\|codex\|pi\|process` |
+| Harness model | `--preferred-model <model>` (omit for the Harness default) |
 | A full definition file | `--file task.json` |
+
+`--preferred-model` is passed unchanged to the Harness that runs the Task. Worker inventory advertises the operator-maintained model lists per Executor, but the list is advisory: an explicit value that is not advertised is still accepted, and no fallback or validation occurs. Inspect a Worker with `myrlet workers show <worker-id>` (add `--json` for the same inventory as structured data).
 
 Use a fresh idempotency key for a new request. Repeating the exact request with the same key replays the committed result; a different caller reusing that key performs its own operation.
 

@@ -93,7 +93,7 @@ fn diagnostics(
                 worker
                     .inventory
                     .as_ref()
-                    .is_some_and(|inventory| inventory.executor_kinds.contains(&kind))
+                    .is_some_and(|inventory| inventory.has_executor(kind))
             })
         });
     let queued_for_ms = (row.status == TaskStatus::Queued)

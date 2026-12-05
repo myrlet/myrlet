@@ -23,7 +23,7 @@ function worker(overrides: Partial<WorkerRecord> = {}): WorkerRecord {
   return makeWorker("wkr_00000000000a", {
     name: "Alpha",
     roles: [],
-    inventory: { slots: 2, capabilities: ["docker"], executorKinds: ["claude"] },
+    inventory: { slots: 2, capabilities: ["docker"], executors: [{ kind: "claude", models: [] }] },
     ...overrides,
   });
 }
@@ -336,19 +336,19 @@ describe("Workers fleet capacity and ordering", () => {
       workerId: "wz",
       name: "Zulu",
       activeTasks: 1,
-      inventory: { slots: 2, capabilities: [], executorKinds: ["claude"] },
+      inventory: { slots: 2, capabilities: [], executors: [{ kind: "claude", models: [] }] },
     });
     const offline = worker({
       workerId: "wa",
       name: "Alpha",
       online: false,
-      inventory: { slots: 4, capabilities: [], executorKinds: ["claude"] },
+      inventory: { slots: 4, capabilities: [], executors: [{ kind: "claude", models: [] }] },
     });
     const pending = worker({
       workerId: "wp",
       name: "Pending",
       approval: "pending",
-      inventory: { slots: 2, capabilities: [], executorKinds: ["claude"] },
+      inventory: { slots: 2, capabilities: [], executors: [{ kind: "claude", models: [] }] },
     });
 
     render(<Harness workers={[offline, online, pending]} />);

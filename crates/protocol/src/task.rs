@@ -146,6 +146,8 @@ impl TaskRouting {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskExecution {
+    /// Absent means the Harness default; an explicit value passes through unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_model: Option<String>,
     pub timeout_seconds: Option<u64>,
     #[serde(default)]
@@ -462,7 +464,7 @@ mod tests {
         let mut inventory = WorkerInventory {
             slots: 1,
             capabilities: vec!["shell".into()],
-            executor_kinds: vec![ExecutorKind::Claude],
+            executors: vec![ExecutorKind::Claude.into()],
         };
         assert!(!routing.is_supported_by(&inventory));
         inventory.capabilities.push("gpu".into());

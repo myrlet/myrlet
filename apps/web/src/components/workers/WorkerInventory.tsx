@@ -1,7 +1,7 @@
 /**
  * Worker inventory presentation: Harness marks and compact capacity meters.
  *
- * The reported inventory is `{ slots, capabilities, executorKinds }`. The UI
+ * The reported inventory is `{ slots, capabilities, executors }`. The UI
  * emphasizes concurrency capacity (`active / total`) rather than individual
  * slot indices; an offline Worker always reads "last known", never live usage.
  */

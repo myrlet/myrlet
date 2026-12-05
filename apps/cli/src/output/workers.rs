@@ -21,15 +21,25 @@ fn inventory_line(inventory: Option<&WorkerInventory>) -> String {
     match inventory {
         None => "none".to_string(),
         Some(inventory) => format!(
-            "slots={} capabilities={} executorKinds={}",
+            "slots={} capabilities={} executors={}",
             inventory.slots,
             list(&inventory.capabilities),
             inventory
-                .executor_kinds
+                .executors
                 .iter()
-                .map(|kind| kind.as_str())
+                .map(|executor| {
+                    if executor.models.is_empty() {
+                        format!("{}(default)", executor.kind.as_str())
+                    } else {
+                        format!(
+                            "{}(models: {})",
+                            executor.kind.as_str(),
+                            list(&executor.models)
+                        )
+                    }
+                })
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join("; ")
         ),
     }
 }

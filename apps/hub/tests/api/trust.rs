@@ -255,7 +255,7 @@ async fn a_reported_inventory_is_latest_only_and_replaces_the_previous_one() {
             "inventory": {
                 "slots": 2,
                 "capabilities": ["shell", "gpu"],
-                "executorKinds": ["codex", "claude"],
+                "executors": [{"kind": "codex", "models": ["gpt-5-codex"]}, {"kind": "claude", "models": []}],
             },
             "retainedTaskIds": [],
         },
@@ -273,7 +273,14 @@ async fn a_reported_inventory_is_latest_only_and_replaces_the_previous_one() {
 
     let detail = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
     assert_eq!(detail.1["worker"]["inventory"]["slots"], 2);
-    assert_eq!(detail.1["worker"]["inventory"]["executorKinds"][0], "codex");
+    assert_eq!(
+        detail.1["worker"]["inventory"]["executors"][0]["kind"],
+        "codex"
+    );
+    assert_eq!(
+        detail.1["worker"]["inventory"]["executors"][0]["models"][0],
+        "gpt-5-codex"
+    );
     // Both names are unlisted, so both are derived as unknown.
     assert_eq!(
         detail.1["worker"]["unknownCapabilities"],

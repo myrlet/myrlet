@@ -127,6 +127,7 @@ There is exactly one permission mode, and it is unrestricted. Myrlet launches ea
 
 - **stdin is `/dev/null`**: codex errors and Pi hangs otherwise.
 - **Files, not pipes**: stdout goes to `events.jsonl` and stderr to `stderr.log` in the Task directory, so a Worker crash never breaks the Harness.
+- **Model selection**: when the Task supplies `execution.preferredModel`, the adapter appends `--model <exact value>` before the startup prompt for Claude Code, Codex, and Pi. Without one the flag is omitted and the Harness default applies. The Worker never validates the value, consults the Executor's operator-declared `models` list, probes availability, or falls back; that reported list is advisory metadata for submitters.
 - **Isolation is external**: the Harness can reach everything the Worker user can, so **a Worker MUST run in an isolated VM or container**. Myrlet provides no sandbox itself; that boundary is owned by [Security — Non-Invasive Harness boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 
 ### Activity Model

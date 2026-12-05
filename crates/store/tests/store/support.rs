@@ -83,7 +83,7 @@ pub(crate) fn inventory(capabilities: &[&str], slots: u16) -> WorkerInventory {
     serde_json::from_value(serde_json::json!({
         "slots": slots,
         "capabilities": capabilities,
-        "executorKinds": ["claude"],
+        "executors": [{"kind": "claude", "models": []}],
     }))
     .unwrap()
 }
