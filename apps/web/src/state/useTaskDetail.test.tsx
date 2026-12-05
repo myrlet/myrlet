@@ -483,6 +483,46 @@ describe("useTaskDetail full read and detail-only invalidation", () => {
     expect(result.current.selectedTree).not.toBeNull();
   });
 
+  it("retries a Tree read that failed while keeping the previous Tree visible", async () => {
+    const task = makeTask("child", "child");
+    Object.assign(task, { rootTaskId: "root" });
+    const initialTree = treeOf(task);
+    const refreshedTree = treeOf(makeTask("child", "child"));
+    const getTask = vi.fn(async () => readOf(task));
+    const getTree = vi
+      .fn()
+      .mockResolvedValueOnce(initialTree)
+      .mockRejectedValueOnce(new Error("Tree read failed"))
+      .mockResolvedValueOnce(refreshedTree);
+    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const clientRef = { current: client };
+
+    const { result } = renderHook(() =>
+      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
+    );
+    await act(async () => {
+      await result.current.selectTask("child");
+    });
+    expect(result.current.selectedTree).toBe(initialTree);
+    expect(getTree).toHaveBeenCalledTimes(1);
+
+    // A background full refresh reads the record but fails its Tree. The Tree
+    // already on screen stays, without being cleared.
+    await act(async () => {
+      await result.current.refreshSelected(true);
+    });
+    expect(getTree).toHaveBeenCalledTimes(2);
+    expect(result.current.selectedTree).toBe(initialTree);
+
+    // A later detail-only invalidation sees the Tree as unrefreshed and
+    // escalates to a full read instead of skipping the request.
+    await act(async () => {
+      await result.current.refreshSelected(false);
+    });
+    expect(getTree).toHaveBeenCalledTimes(3);
+    expect(result.current.selectedTree).toBe(refreshedTree);
+  });
+
   it("keeps the newest full read when two resolve out of order", async () => {
     const task = makeTask("task-1");
     const initialTree = treeOf(task);
