@@ -91,11 +91,14 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         None,
     );
     let shown = poll(
-        "the submitted task to finish",
+        "the submitted task to finish and report Progress",
         Duration::from_secs(10),
         || {
             let shown = cli.run(&["--json", "tasks", "show", &first]);
-            (show_status(&shown) == "finished").then_some(shown)
+            (show_status(&shown) == "finished"
+                && shown["task"]["progress"][0]["title"] == json!("e2e progress ok")
+                && shown["task"]["progress"][0]["status"] == json!("done"))
+            .then_some(shown)
         },
     );
     let record = shown["task"].clone();
@@ -139,13 +142,13 @@ async fn cross_process_hub_worker_cli_end_to_end() {
 
     // Once the Hub has the result, reading it requires no connection to the producer.
     poll("Markdown result to sync", Duration::from_secs(10), || {
-        (cli.run(&["--json", "tasks", "show", &first])["task"]["resultMarkdown"]
+        (cli.run(&["--json", "tasks", "show", &first])["task"]["deliverable"]["result"]["markdown"]
             == json!("# Findings\n"))
         .then_some(())
     });
     shutdown(&mut worker_guard.0, "worker");
     assert_eq!(
-        cli.run(&["--json", "tasks", "show", &first])["task"]["resultMarkdown"],
+        cli.run(&["--json", "tasks", "show", &first])["task"]["deliverable"]["result"]["markdown"],
         json!("# Findings\n")
     );
     shutdown(&mut hub_guard.0, "hub");
@@ -221,8 +224,9 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
         Duration::from_secs(10),
         || {
             let shown = cli.run(&["--json", "tasks", "show", &task]);
-            (shown["task"]["resultMarkdown"] == json!("# Harness result\n\n- done via CLI\n"))
-                .then_some(())
+            (shown["task"]["deliverable"]["result"]["markdown"]
+                == json!("# Harness result\n\n- done via CLI\n"))
+            .then_some(())
         },
     );
     poll(
@@ -244,10 +248,96 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
         "sync confirmed: {cleared}"
     );
     poll("the Hub result to clear", Duration::from_secs(10), || {
-        (cli.run(&["--json", "tasks", "show", &task])["task"]["resultMarkdown"]
+        (cli.run(&["--json", "tasks", "show", &task])["task"]["deliverable"]["result"]["markdown"]
             == serde_json::Value::Null)
             .then_some(())
     });
+
+    shutdown(&mut worker_guard.0, "worker");
+    shutdown(&mut hub_guard.0, "hub");
+}
+
+/// A Harness explicitly registers a local Artifact and an external Link through the CLI.
+///
+/// The real `myrlet` binary calls the Worker control socket; the Worker stages the file,
+/// uploads it, and the Hub exposes the confirmed Artifact and Link on Task detail.
+#[tokio::test]
+async fn harness_cli_registers_an_artifact_and_link() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let directory = tempfile::tempdir().expect("temp dir");
+    let home = directory.path().join("home");
+    myrlet_protocol::ensure_private_dir(&home).expect("create home");
+    let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
+    let cli = cli(&cli_bin, &home, &hub_url);
+    register_capability(&cli, "shell");
+    enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
+
+    let script = format!(
+        "#!/bin/sh\n\
+         task=\"\"\n\
+         while IFS= read -r line; do\n\
+           case \"$line\" in\n\
+             'Myrlet Task ID: '*) task=\"${{line#Myrlet Task ID: }}\" ;;\n\
+           esac\n\
+         done\n\
+         umask 077\n\
+         artifact=\"$(mktemp)\"\n\
+         printf 'delivered artifact bytes\\n' > \"$artifact\"\n\
+         '{cli}' --json deliverable artifact add \"$task\" \"$artifact\" >/dev/null\n\
+         '{cli}' --json deliverable link add \"$task\" 'https://example.com/report' --title 'Hosted report' >/dev/null\n\
+         rm -f \"$artifact\"\n",
+        cli = cli_bin.display()
+    );
+    let script_path = write_script(directory.path(), "deliver.sh", &script);
+    let worker_yaml = format!(
+        "hub: '{hub_url}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - kind: process\n    path: '{}'\n",
+        script_path.display()
+    );
+    myrlet_protocol::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        worker_yaml.as_bytes(),
+    )
+    .expect("write worker.yaml");
+    run_worker(&worker_bin, &home, &["check-config"]);
+
+    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
+    poll("the worker to come online", Duration::from_secs(10), || {
+        let listed = cli.run(&["--json", "workers", "list"]);
+        (listed["workers"][0]["online"] == serde_json::json!(true)).then_some(())
+    });
+    clear_trust_gates(&cli);
+
+    let task = submit_task(
+        &cli,
+        "e2e-deliverable",
+        "Deliverables",
+        "Publish outputs",
+        "shell",
+        None,
+    );
+    let shown = poll("the deliverable to settle", Duration::from_secs(15), || {
+        let shown = cli.run(&["--json", "tasks", "show", &task]);
+        let deliverable = &shown["task"]["deliverable"];
+        (show_status(&shown) == "finished"
+            && deliverable["artifacts"]
+                .as_array()
+                .is_some_and(|items| items.len() == 1)
+            && deliverable["links"]
+                .as_array()
+                .is_some_and(|items| items.len() == 1))
+        .then_some(shown)
+    });
+    let deliverable = &shown["task"]["deliverable"];
+    assert!(deliverable["artifacts"][0]["name"]
+        .as_str()
+        .is_some_and(|name| name.starts_with("tmp.")));
+    assert_eq!(
+        deliverable["artifacts"][0]["mediaType"],
+        serde_json::Value::Null
+    );
+    assert_eq!(deliverable["links"][0]["url"], "https://example.com/report");
+    assert_eq!(deliverable["links"][0]["title"], "Hosted report");
+    assert_eq!(deliverable["result"], serde_json::Value::Null);
 
     shutdown(&mut worker_guard.0, "worker");
     shutdown(&mut hub_guard.0, "hub");

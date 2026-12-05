@@ -19,7 +19,7 @@ describe("activityTaskId", () => {
   });
 
   it("ignores unrelated event kinds even when they carry a taskId", () => {
-    expect(activityTaskId(envelope("task.result", { taskId: "t1" }))).toBeNull();
+    expect(activityTaskId(envelope("task.deliverable", { taskId: "t1" }))).toBeNull();
     expect(activityTaskId(envelope("task.progress", { taskId: "t1" }))).toBeNull();
     expect(activityTaskId(envelope("task.updated", { taskId: "t1" }))).toBeNull();
   });

@@ -54,10 +54,7 @@ fn task_record() -> Value {
         "claimedAtMs": null,
         "cancelState": null,
         "cancelReason": null,
-        "resultMarkdown": null,
-        "resultSha256": null,
-        "resultRecordedAtMs": null,
-        "harnessSummary": null,
+        "deliverable": { "summary": null, "result": null, "artifacts": [], "links": [] },
         "activityCount": 0,
         "run": null,
         "subtree": { "total": 1, "held": 1, "queued": 0, "dispatched": 0, "finished": 0, "cancelled": 0 }

@@ -231,6 +231,10 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             }
         }
         LocalCommand::ResultStatus { .. } => status(core, &command, &record).await,
+        LocalCommand::DeliverableArtifactAdd { .. }
+        | LocalCommand::DeliverableArtifactRemove { .. }
+        | LocalCommand::DeliverableLinkAdd { .. }
+        | LocalCommand::DeliverableLinkRemove { .. } => core.deliverable_command(&command).await,
     }
 }
 

@@ -112,7 +112,7 @@ fn activity(items: Vec<ActivityItem>) -> ActivityUploadRequest {
     ActivityUploadRequest {
         run: None,
         items,
-        harness_summary: None,
+        summary: None,
     }
 }
 
@@ -452,6 +452,13 @@ async fn identical_result_content_with_a_newer_stamp_advances_the_watermark() {
 
     // A remains the stored value, and the Task stays dispatched (Result is not a verdict).
     let detail = store.get_task(task).await.unwrap();
-    assert_eq!(detail.result_markdown.as_deref(), Some("# Answer"));
+    assert_eq!(
+        detail
+            .deliverable
+            .result
+            .as_ref()
+            .map(|r| r.markdown.as_str()),
+        Some("# Answer")
+    );
     assert_eq!(detail.status, TaskStatus::Dispatched);
 }

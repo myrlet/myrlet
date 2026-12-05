@@ -31,11 +31,13 @@ const EMPTY: readonly TaskDeliverable[] = [];
 
 export function useTaskDeliverables(task: TaskRecord): TaskDeliverablesState {
   const [state, setState] = useState<DeliverablesState | null>(null);
-  const resultMarkdown = task.resultMarkdown;
+  const resultMarkdown = task.deliverable.result?.markdown ?? null;
   const referenceKey = task.task.externalReferences.join("\u0000");
-  /* Nothing to parse: no Result and no Task references. Answer synchronously
-     and never load the extractor chunk for this Task. */
-  const triviallyEmpty = !hasResultMarkdown(resultMarkdown) && referenceKey === "";
+  const explicitLinkKey = task.deliverable.links.map((link) => link.id).join("\u0000");
+  /* Nothing to parse: no Result, no explicit Deliverable Link, and no Task
+     references. Answer synchronously and never load the extractor chunk. */
+  const triviallyEmpty =
+    !hasResultMarkdown(resultMarkdown) && referenceKey === "" && explicitLinkKey === "";
 
   useEffect(() => {
     if (triviallyEmpty) {
@@ -65,7 +67,7 @@ export function useTaskDeliverables(task: TaskRecord): TaskDeliverablesState {
       cancelled = true;
     };
     // `task` identity changes on every detail refresh; the parsed inputs do not.
-  }, [task.id, resultMarkdown, referenceKey, triviallyEmpty]);
+  }, [task.id, resultMarkdown, referenceKey, explicitLinkKey, triviallyEmpty]);
 
   if (triviallyEmpty) {
     return { outputs: EMPTY, related: EMPTY, loaded: true };

@@ -571,6 +571,7 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
         Some("result") => parse_group(scanner, local::parse_result, Command::Local),
         Some("progress") => parse_group(scanner, local::parse_progress, Command::Local),
         Some("done") => parse_group(scanner, local::parse_done, Command::Local),
+        Some("deliverable") => parse_group(scanner, local::parse_deliverable, Command::Local),
         Some(other) => Err(CliError::Usage(format!("unknown command {other:?}"))),
         None => Err(CliError::Usage("missing command".to_string())),
     }

@@ -1,0 +1,175 @@
+//! Local Deliverable staging, settling, and recovery (`storage.md`, `deliverables.md`).
+
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+
+use myrlet_protocol::{
+    ensure_private_dir, write_private_file_atomic, ExecutorKind, SlotId, TaskId,
+};
+use myrlet_worker::{LocalTaskRecord, PendingArtifact, PendingLink, TaskStore};
+
+mod support;
+
+fn task_record(tasks: &Path, id: &str) -> LocalTaskRecord {
+    let dir = tasks.join(id);
+    ensure_private_dir(&dir).unwrap();
+    LocalTaskRecord::new(
+        TaskId::new(id),
+        SlotId::new("slot-1"),
+        ExecutorKind::Process,
+        dir,
+    )
+}
+
+fn persist(record: &LocalTaskRecord) {
+    let bytes = serde_json::to_vec(record).unwrap();
+    write_private_file_atomic(&record.task_dir.join("task.json"), &bytes).unwrap();
+}
+
+fn staged_file(record: &LocalTaskRecord, artifact_id: &str, bytes: &[u8]) -> PathBuf {
+    let artifacts = record.task_dir.join("artifacts");
+    ensure_private_dir(&artifacts).unwrap();
+    let path = artifacts.join(artifact_id);
+    write_private_file_atomic(&path, bytes).unwrap();
+    path
+}
+
+fn artifact(id: &str, staged_path: PathBuf, confirmed: bool) -> PendingArtifact {
+    PendingArtifact {
+        artifact_id: id.into(),
+        name: format!("{id}.txt"),
+        media_type: None,
+        size_bytes: 1,
+        sha256: myrlet_protocol::sha256_hex(b"x"),
+        staged_path,
+        confirmed,
+        remove_pending: false,
+    }
+}
+
+fn link(id: &str, registered: bool, remove_pending: bool) -> PendingLink {
+    PendingLink {
+        link_id: id.into(),
+        title: None,
+        url: "https://example.com".into(),
+        registered,
+        remove_pending,
+    }
+}
+
+#[test]
+fn a_pending_artifact_or_link_blocks_settling() {
+    let temp = tempfile::tempdir().unwrap();
+    let tasks = support::tasks_dir(temp.path());
+    let mut record = task_record(&tasks, "task_settle");
+    record.mark_finish_acked();
+
+    assert!(
+        record.settled(),
+        "an acknowledged Finish with nothing owed settles"
+    );
+
+    let path = staged_file(&record, "art_pending", b"x");
+    record
+        .deliverable_artifacts
+        .push(artifact("art_pending", path, false));
+    assert!(!record.settled(), "an unconfirmed Artifact blocks cleanup");
+
+    record.deliverable_artifacts[0].confirmed = true;
+    assert!(
+        record.settled(),
+        "a confirmed Artifact no longer blocks cleanup"
+    );
+
+    record.deliverable_artifacts[0].remove_pending = true;
+    assert!(
+        !record.settled(),
+        "an unacknowledged removal blocks cleanup"
+    );
+
+    record.deliverable_artifacts.clear();
+    record
+        .deliverable_links
+        .push(link("lnk_pending", false, false));
+    assert!(!record.settled(), "an unregistered Link blocks cleanup");
+    record.deliverable_links[0].registered = true;
+    assert!(record.settled());
+    record.deliverable_links[0].remove_pending = true;
+    assert!(!record.settled());
+}
+
+#[test]
+fn recovery_releases_confirmed_copies_and_keeps_abandoned_staging() {
+    let temp = tempfile::tempdir().unwrap();
+    let tasks = support::tasks_dir(temp.path());
+    let mut record = task_record(&tasks, "task_recover");
+    record.mark_finish_acked();
+    let staged = staged_file(&record, "art_kept", b"keep");
+    record
+        .deliverable_artifacts
+        .push(artifact("art_kept", staged.clone(), false));
+    // A pending intent whose staged copy is missing is kept for the next Hub sync, which
+    // confirms it if the Hub already holds the bytes or discards it otherwise.
+    record.deliverable_artifacts.push(artifact(
+        "art_missing",
+        record.task_dir.join("artifacts").join("art_missing"),
+        false,
+    ));
+    // A confirmed Artifact's staged copy is released after Hub confirmation.
+    let confirmed = staged_file(&record, "art_confirmed", b"done");
+    record
+        .deliverable_artifacts
+        .push(artifact("art_confirmed", confirmed.clone(), true));
+    // An unreferenced staging file is left in place: cleanup is conservative, and the
+    // non-empty directory defers Task-directory removal.
+    let orphan = record.task_dir.join("artifacts").join("orphan");
+    std::fs::write(&orphan, b"orphan").unwrap();
+    persist(&record);
+
+    let store = TaskStore::open(tasks).expect("reopen");
+    store.reconcile_deliverables().expect("reconcile");
+
+    let loaded = store.get(&TaskId::new("task_recover")).expect("record");
+    assert_eq!(
+        loaded
+            .deliverable_artifacts
+            .iter()
+            .map(|artifact| artifact.artifact_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["art_kept", "art_missing", "art_confirmed"]
+    );
+    assert!(staged.exists(), "the referenced staged copy is retained");
+    assert!(
+        !confirmed.exists(),
+        "a confirmed Artifact releases its staged copy"
+    );
+    assert!(orphan.exists(), "an abandoned staging file is retained");
+    assert!(
+        !loaded.settled(),
+        "the retained pending Artifact still blocks cleanup"
+    );
+}
+
+#[test]
+fn a_confirmed_only_record_can_be_pruned_after_recovery() {
+    let temp = tempfile::tempdir().unwrap();
+    let tasks = support::tasks_dir(temp.path());
+    let mut record = task_record(&tasks, "task_prune");
+    record.mark_finish_acked();
+    let staged = staged_file(&record, "art_done", b"x");
+    record
+        .deliverable_artifacts
+        .push(artifact("art_done", staged, true));
+    persist(&record);
+
+    let store = TaskStore::open(tasks).expect("reopen");
+    store.reconcile_deliverables().expect("reconcile");
+    assert!(store
+        .get(&TaskId::new("task_prune"))
+        .is_some_and(|record| record.settled()));
+    assert!(
+        store.prune(&TaskId::new("task_prune")).expect("prune"),
+        "a settled Task directory is removable"
+    );
+}

@@ -213,6 +213,41 @@ impl From<StoreError> for ApiError {
                 "ArchiveVerificationFailed",
                 "the declared archive length or checksum does not match the uploaded stream",
             ),
+            StoreError::ArtifactConflict => (
+                StatusCode::CONFLICT,
+                "ArtifactConflict",
+                "the Artifact ID was reused with different metadata or bytes",
+            ),
+            StoreError::ArtifactOffsetGap => (
+                StatusCode::CONFLICT,
+                "ArtifactOffsetGap",
+                "the Artifact chunk offset leaves a gap; resume from the acknowledged offset",
+            ),
+            StoreError::ArtifactVerificationFailed => (
+                StatusCode::CONFLICT,
+                "ArtifactVerificationFailed",
+                "the declared Artifact length or checksum does not match the uploaded bytes",
+            ),
+            StoreError::ArtifactLimitExceeded => (
+                StatusCode::CONFLICT,
+                "ArtifactLimitExceeded",
+                "the Task already has the maximum number of Artifacts",
+            ),
+            StoreError::ArtifactTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "ArtifactTooLarge",
+                "the Artifact or chunk exceeds a fixed size bound",
+            ),
+            StoreError::LinkConflict => (
+                StatusCode::CONFLICT,
+                "LinkConflict",
+                "the Link ID was reused with different metadata",
+            ),
+            StoreError::LinkLimitExceeded => (
+                StatusCode::CONFLICT,
+                "LinkLimitExceeded",
+                "the Task already has the maximum number of Links",
+            ),
             StoreError::InvalidInput(_) => (
                 StatusCode::BAD_REQUEST,
                 "InvalidInput",

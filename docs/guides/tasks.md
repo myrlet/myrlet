@@ -55,7 +55,7 @@ myrlet --json tasks eligibility '<task-id>'
 myrlet --json tasks activity '<task-id>' --limit 200
 ```
 
-- `tasks show` returns the full Task when you may read it in full, including status, claim, `blockedBy`, latest Progress steps, `resultMarkdown`, `harnessSummary`, the run record, and `activityCount`.
+- `tasks show` returns the full Task when you may read it in full, including status, claim, `blockedBy`, latest Progress steps, the one `deliverable` object (Summary, Result Markdown, Artifact metadata, and Links), the run record, and `activityCount`.
 - `tasks tree` returns a bounded hierarchy; `tasks eligibility` explains whether a Task is claimable now and what is missing.
 - `tasks activity` reads the ordered Activity timeline: the startup prompt at `seq 0`, assistant messages, and tool calls.
 
@@ -103,6 +103,28 @@ The Harness may write two optional files in its Task directory:
 The Worker validates and reconciles both to the Hub. The Hub keeps the latest Progress and Result per Task, and Activity as one row per `(taskId, seq)`. Progress never changes Task status, and neither Progress nor Activity is a success/failure verdict. The full models are owned by [Harness integration — Progress and Result files](../architecture/harness-integration.md#progress-and-result-files) and [Activity capture](../architecture/harness-integration.md#activity-capture).
 
 Task lists and the Snapshot carry only `progressSummary` (`resolvedSteps`, `totalSteps`, and a floor `percentage`). Full Task detail carries the ordered steps. There is no whole-Task estimate or countdown.
+
+## Deliverables, artifacts, and links
+
+Every Task has exactly one Deliverable with four independently updated parts: the last Assistant **Summary**, the Harness-written **Result**, explicitly registered **Artifacts**, and external **Links**. Deliverable changes never alter Task status or Progress. The model is owned by [Deliverables](../architecture/deliverables.md).
+
+A Harness registers outputs from inside its execution, using the local control socket and no Hub credential:
+
+```bash
+# Register a file produced by the Harness (relative to its working directory)
+myrlet deliverable artifact add '<task-id>' ./dist/report.pdf
+
+# Register an external resource that already exists elsewhere
+myrlet deliverable link add '<task-id>' https://github.com/acme/repo/pull/42 --title 'Pull request'
+
+# Remove one entry; the other parts stay unchanged
+myrlet deliverable artifact remove '<task-id>' '<artifact-id>'
+myrlet deliverable link remove '<task-id>' '<link-id>'
+```
+
+The Worker validates and stages the file, then uploads it in bounded chunks; the Hub verifies its exact length and SHA-256 before the Artifact becomes visible or downloadable. `hubConfirmed: true` means the Hub verified and stored it; a staged file awaiting upload reports pending. The Worker retains its staged copy until the Hub confirms, so a restart resumes the upload. Artifacts persist with the Task and are independent of raw-log archive expiry. A Harness never receives Hub credentials and never writes Hub storage directly.
+
+Read the metadata through `tasks show`; download a confirmed Artifact from `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}` with the same full-Task read authorization as other private Task content. The Hub never fetches, proxies, or caches a Link.
 
 ## Interpret status honestly
 

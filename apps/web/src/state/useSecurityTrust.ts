@@ -1,16 +1,9 @@
 /**
- * The single Hub-wide Security & Trust policy, and the authoritative Admin
- * authorization state that owns it.
+ * The single Hub-wide Security & Trust policy.
  *
- * `GET/PATCH /v1/settings/security-trust` is Admin-only. A successful read is
- * proof that the live session is the Admin principal; an explicit `403` is
- * proof that it is not (for example an Owner-tier Worker credential). A
- * transient failure proves neither: it records why the policy is unavailable
- * but never promotes or demotes the session.
- *
- * A transient read failure keeps the last successfully read value visible. A
- * rejected token ends the session. A 403 clears the value because the current
- * tier cannot read it.
+ * A transient read failure keeps the last successfully read value visible and
+ * records why; a rejected token ends the session. A 403 clears the value
+ * because the current tier cannot read it.
  */
 
 import { useCallback, useState } from "react";
@@ -19,15 +12,6 @@ import type { RefObject } from "react";
 import type { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type { SecurityTrustSettings } from "../api/types";
-
-/**
- * Authoritative Admin authority for the live session.
- *
- * - `confirmed`: the Admin-only policy read succeeded.
- * - `denied`: the Hub explicitly refused the Admin-only read (403).
- * - `unknown`: not read yet, or a transient/network failure; fail closed.
- */
-export type AdminAuthorization = "unknown" | "confirmed" | "denied";
 
 export function useSecurityTrust({
   clientRef,
@@ -38,8 +22,6 @@ export function useSecurityTrust({
 }) {
   const [settings, setSettings] = useState<SecurityTrustSettings | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
-  const [adminAuthorization, setAdminAuthorization] =
-    useState<AdminAuthorization>("unknown");
 
   const loadSettings = useCallback(
     async (client: HubClient): Promise<void> => {
@@ -48,8 +30,6 @@ export function useSecurityTrust({
         if (clientRef.current !== client) {
           return;
         }
-        // Only the Admin principal may read this endpoint.
-        setAdminAuthorization("confirmed");
         setSettings(stored);
         setSettingsError(null);
       } catch (settingsReadError) {
@@ -61,12 +41,8 @@ export function useSecurityTrust({
           return;
         }
         if (settingsReadError instanceof HubApiError && settingsReadError.status === 403) {
-          // Explicit denial: the session is not the Admin principal.
-          setAdminAuthorization("denied");
           setSettings(null);
         }
-        // Any other failure is transient. Keep the last confirmed/denied
-        // authority and the last readable policy; never infer Admin from it.
         setSettingsError(
           settingsReadError instanceof Error
             ? settingsReadError.message
@@ -80,17 +56,7 @@ export function useSecurityTrust({
   const clearSettings = useCallback(() => {
     setSettings(null);
     setSettingsError(null);
-    setAdminAuthorization("unknown");
   }, []);
 
-  return {
-    settings,
-    settingsError,
-    /** Authoritative Admin authority; consult this, never `session != null`. */
-    adminAuthorization,
-    setSettings,
-    setSettingsError,
-    loadSettings,
-    clearSettings,
-  };
+  return { settings, settingsError, setSettings, setSettingsError, loadSettings, clearSettings };
 }

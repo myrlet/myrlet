@@ -113,6 +113,14 @@ Execution-local (no Hub credential; uses the local Worker control socket):
   result check <task-id>                 Advisory Markdown feedback
   result sync <task-id>                  Request one Result reconciliation
   result status <task-id>                Compare local and Hub Result content
+  deliverable artifact add <task-id> <path>
+                                         Stage and register a local file as an Artifact
+  deliverable artifact remove <task-id> <artifact-id>
+                                         Remove one pending or confirmed Artifact
+  deliverable link add <task-id> <url> [--title <title>]
+                                         Register an external Link
+  deliverable link remove <task-id> <link-id>
+                                         Remove one Link
 
 env: MYRLET_HUB_URL (default http://127.0.0.1:4140), MYRLET_ADMIN_TOKEN (Admin),
      MYRLET_HUB_CA_FILE (optional additional PEM CA bundle),

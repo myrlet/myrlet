@@ -8,7 +8,7 @@ import type {ProgressStep} from '../../api/types';
 
 afterEach(cleanup);
 it('attributes a reported status to its resource without applying it to issues or other URLs',()=>{
-  const task=makeTaskRecord('artifacts',{resultMarkdown:'| Resource | State |\n|---|---|\n| [Patch](https://github.com/acme/demo/pull/42) | Draft |\n| [Guide](https://example.com/guide.pdf) | Published |',task:{...makeTaskRecord('t').task,externalReferences:['https://github.com/acme/demo/issues/2']}});
+  const task=makeTaskRecord('artifacts',{deliverable:{summary:null,result:{markdown:'| Resource | State |\n|---|---|\n| [Patch](https://github.com/acme/demo/pull/42) | Draft |\n| [Guide](https://example.com/guide.pdf) | Published |',sha256:'a'.repeat(64),recordedAtMs:1},artifacts:[],links:[]},task:{...makeTaskRecord('t').task,externalReferences:['https://github.com/acme/demo/issues/2']}});
   const all=taskDeliverables(task);
   render(<><TaskDeliverables task={task} outputs={all.filter(item=>!isRelated(item))} loaded onOpenReport={vi.fn()}/><TaskRelatedResources related={all.filter(isRelated)}/></>);
   const outputs=screen.getByRole('list',{name:'交付物列表'});

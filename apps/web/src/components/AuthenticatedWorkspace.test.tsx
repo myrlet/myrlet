@@ -36,13 +36,11 @@ function Harness({
   tasks = [TARGET, OTHER, ENDED],
   settings = { requireWorkerApproval: false },
   settingsError = null,
-  adminAuthorization = "confirmed",
 }: {
   readonly calls: (string | null)[];
   readonly tasks?: readonly SnapshotTaskSummary[];
   readonly settings?: { requireWorkerApproval: boolean } | null;
   readonly settingsError?: string | null;
-  readonly adminAuthorization?: "unknown" | "confirmed" | "denied";
 }) {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const selectTask = useCallback(
@@ -87,7 +85,6 @@ function Harness({
     capabilities: [],
     settings,
     settingsError,
-    adminAuthorization,
     updateSecurityTrust: async () => undefined,
     clientRef: { current: null },
     activityHint: null,
@@ -198,77 +195,17 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
 });
 
 describe("AuthenticatedWorkspace Worker administration", () => {
-  function openWorkers(): HTMLElement {
+  it("keeps Worker management available when the Security & Trust read failed", async () => {
+    render(<Harness calls={[]} settings={null} settingsError="settings are unavailable" />);
+
     fireEvent.click(screen.getByRole("button", { name: "Workers" }));
-    return document.querySelector(".workers-panel") as HTMLElement;
-  }
-
-  function showList(): void {
-    const viewSwitch = screen.getByRole("group", { name: "Task view" });
-    fireEvent.click(within(viewSwitch).getByRole("button", { name: "List" }));
-  }
-
-  it("offers administrative actions only when Admin authority is confirmed", async () => {
-    render(<Harness calls={[]} adminAuthorization="confirmed" />);
-
-    const panel = openWorkers();
+    const panel = document.querySelector(".workers-panel") as HTMLElement;
     expect(panel).not.toBeNull();
+
+    // The optional policy read is a separate fact; it must not turn the
+    // Workers surface read-only.
     expect(await within(panel).findByRole("button", { name: /Pair worker/i })).toBeTruthy();
-    expect(within(panel).getByLabelText("More actions")).toBeTruthy();
-  });
-
-  it("keeps an Owner session read-only while ordinary Task reads still work", async () => {
-    const calls: (string | null)[] = [];
-    render(
-      <Harness
-        calls={calls}
-        adminAuthorization="denied"
-        settings={null}
-        settingsError="The Admin Bearer Token is required for this operation."
-      />,
-    );
-
-    showList();
-    const row = document.querySelector<HTMLElement>('.list-row[data-task-id="task-target"]');
-    expect(row).not.toBeNull();
-    fireEvent.click(row as HTMLElement);
-    await waitFor(() => expect(calls).toContain(TARGET.id));
-
-    const panel = openWorkers();
-    expect(within(panel).queryByRole("button", { name: /Pair worker/i })).toBeNull();
-    expect(within(panel).queryByLabelText("More actions")).toBeNull();
-    expect(within(panel).queryByRole("button", { name: /^Approve/i })).toBeNull();
-    // The policy failure is not turned into a Workers-surface error.
-    expect(panel.textContent).not.toContain("Admin Bearer Token is required");
-  });
-
-  it("fails closed on a transient Settings failure and recovers when Admin is confirmed", async () => {
-    const view = render(
-      <Harness
-        calls={[]}
-        adminAuthorization="unknown"
-        settings={null}
-        settingsError="The Hub could not be reached."
-      />,
-    );
-
-    showList();
-    expect(document.querySelector('.list-row[data-task-id="task-target"]')).not.toBeNull();
-
-    let panel = openWorkers();
-    expect(within(panel).queryByRole("button", { name: /Pair worker/i })).toBeNull();
-
-    // A later successful Admin-only read confirms authority and enables the
-    // same open surface in place.
-    view.rerender(
-      <Harness
-        calls={[]}
-        adminAuthorization="confirmed"
-        settings={{ requireWorkerApproval: false }}
-        settingsError={null}
-      />,
-    );
-    panel = document.querySelector(".workers-panel") as HTMLElement;
-    expect(await within(panel).findByRole("button", { name: /Pair worker/i })).toBeTruthy();
+    // The policy error stays scoped to the Security & Trust control.
+    expect(panel.textContent).not.toContain("settings are unavailable");
   });
 });

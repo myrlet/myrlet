@@ -103,6 +103,8 @@ impl MyrletHome {
         hub_database => "hub"."hub.sqlite";
         /// `hub/hub.lock` (mode `0600`).
         hub_lock => "hub"."hub.lock";
+        /// `hub/artifacts/` (mode `0700`): one directory per Task holding confirmed Artifacts.
+        hub_artifacts_dir => "hub"."artifacts";
         /// `worker/`.
         worker_dir => "worker";
         /// `worker/worker.yaml`.

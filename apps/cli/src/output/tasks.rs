@@ -74,20 +74,46 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
     }
     write_claim(out, record)?;
     write_progress(out, record)?;
-    if let Some(result) = &record.result_markdown {
+    if let Some(result) = &record.deliverable.result {
         writeln!(out, "Result:")?;
-        if let Some(recorded_at_ms) = record.result_recorded_at_ms {
-            writeln!(out, "  RecordedAtMs: {recorded_at_ms}")?;
-        }
-        if let Some(sha256) = &record.result_sha256 {
-            writeln!(out, "  Sha256: {sha256}")?;
-        }
-        for line in result.lines() {
+        writeln!(out, "  RecordedAtMs: {}", result.recorded_at_ms)?;
+        writeln!(out, "  Sha256: {}", result.sha256)?;
+        for line in result.markdown.lines() {
             writeln!(out, "  {}", sanitize_terminal(line))?;
         }
     }
-    if let Some(summary) = &record.harness_summary {
+    if let Some(summary) = &record.deliverable.summary {
         writeln!(out, "HarnessSummary: {}", sanitize_terminal(summary))?;
+    }
+    if !record.deliverable.artifacts.is_empty() {
+        writeln!(out, "Artifacts:")?;
+        for artifact in &record.deliverable.artifacts {
+            writeln!(
+                out,
+                "  {}  {}  {} bytes  {}",
+                artifact.id,
+                sanitize_terminal(&artifact.name),
+                artifact.size_bytes,
+                artifact
+                    .media_type
+                    .as_deref()
+                    .unwrap_or("unknown media type")
+            )?;
+        }
+    }
+    if !record.deliverable.links.is_empty() {
+        writeln!(out, "Links:")?;
+        for link in &record.deliverable.links {
+            writeln!(
+                out,
+                "  {}  {}  {}",
+                link.id,
+                link.title
+                    .as_deref()
+                    .map_or_else(|| "untitled".to_string(), sanitize_terminal),
+                sanitize_terminal(&link.url)
+            )?;
+        }
     }
     writeln!(out, "ActivityCount: {}", record.activity_count)?;
     if let Some(run) = &record.run {

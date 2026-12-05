@@ -309,6 +309,90 @@ async fn archive_response(state: HubState, task_id: TaskId) -> Result<Response, 
     Ok(response)
 }
 
+/// `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}`: one confirmed Artifact's bytes.
+///
+/// The same full Task read authorization as the raw archive applies. An absent, unconfirmed,
+/// or unverifiable Artifact is concealed as `404`; a filesystem path is never a capability.
+pub async fn task_artifact(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Path((task_id, artifact_id)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let caller = authenticate(&state, &headers).await?;
+    let task_id = TaskId::new(task_id);
+    if caller.is_global() {
+        return artifact_response(state, task_id, artifact_id).await;
+    }
+    let worker_id = caller.worker_scope()?;
+    match state
+        .store
+        .worker_task_read(worker_id, task_id.clone())
+        .await?
+    {
+        Some(TaskReadResponse::Full { .. }) => artifact_response(state, task_id, artifact_id).await,
+        _ => Err(ApiError::not_found()),
+    }
+}
+
+async fn artifact_response(
+    state: HubState,
+    task_id: TaskId,
+    artifact_id: String,
+) -> Result<Response, ApiError> {
+    let root = state.config.home.hub_artifacts_dir();
+    let Some(artifact) = state
+        .store
+        .read_artifact(root, task_id, artifact_id)
+        .await?
+    else {
+        return Err(ApiError::not_found());
+    };
+    let mut response = Response::new(Body::from(artifact.bytes));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    headers.insert(
+        header::CONTENT_LENGTH,
+        HeaderValue::from_str(&artifact.size_bytes.to_string())
+            .map_err(|_| ApiError::internal())?,
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!(
+            "attachment; filename=\"{}\"",
+            safe_filename(&artifact.name)
+        ))
+        .map_err(|_| ApiError::internal())?,
+    );
+    headers.insert(
+        header::ETAG,
+        HeaderValue::from_str(&format!("\"{}\"", artifact.sha256))
+            .map_err(|_| ApiError::internal())?,
+    );
+    Ok(response)
+}
+
+/// A header-safe ASCII filename: an untrusted display name never injects a header value.
+fn safe_filename(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_graphic() && !matches!(character, '"' | '\\' | ';') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if safe.trim_matches('_').is_empty() {
+        "artifact".to_string()
+    } else {
+        safe
+    }
+}
+
 fn bounded(raw: &str, name: &str) -> Result<usize, ApiError> {
     raw.parse()
         .map_err(|_| ApiError::bad_request(format!("{name} must be a positive integer")))

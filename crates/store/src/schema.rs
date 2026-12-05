@@ -113,11 +113,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     claimed_context_json   TEXT,
     cancel_state           TEXT,
     cancel_reason          TEXT,
-    result_markdown        TEXT,
-    result_sha256          TEXT,
-    result_observed_at_ms  INTEGER,
-    result_recorded_at_ms  INTEGER,
-    harness_summary        TEXT,
+    deliverable_summary    TEXT,
+    deliverable_result_markdown TEXT,
+    deliverable_result_sha256 TEXT,
+    deliverable_result_observed_at_ms INTEGER,
+    deliverable_result_recorded_at_ms INTEGER,
     run_executor_kind      TEXT,
     run_model              TEXT,
     run_session_id         TEXT,
@@ -174,6 +174,30 @@ CREATE TABLE IF NOT EXISTS task_archives (
     created_at_ms   INTEGER NOT NULL,
     updated_at_ms   INTEGER NOT NULL,
     confirmed_at_ms INTEGER
+);
+
+-- One row per Artifact of a Task's one Deliverable. Bytes live under
+-- hub/artifacts/{taskId}/{artifactId}; unconfirmed rows are not exposed in Task detail.
+CREATE TABLE IF NOT EXISTS task_artifacts (
+    task_id         TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    artifact_id     TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    media_type      TEXT,
+    size_bytes      INTEGER NOT NULL,
+    sha256          TEXT NOT NULL,
+    received_bytes  INTEGER NOT NULL DEFAULT 0,
+    created_at_ms   INTEGER NOT NULL,
+    confirmed_at_ms INTEGER,
+    PRIMARY KEY (task_id, artifact_id)
+);
+
+-- One row per Link of a Task's one Deliverable: metadata only, never fetched.
+CREATE TABLE IF NOT EXISTS task_links (
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    link_id TEXT NOT NULL,
+    title   TEXT,
+    url     TEXT NOT NULL,
+    PRIMARY KEY (task_id, link_id)
 );
 
 CREATE TABLE IF NOT EXISTS workers (

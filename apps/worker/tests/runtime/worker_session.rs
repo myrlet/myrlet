@@ -679,10 +679,7 @@ async fn an_oversized_control_request_is_bounded_and_rejected() {
     let mut stream = tokio::net::UnixStream::connect(&socket)
         .await
         .expect("control socket reachable");
-    stream
-        .write_all(&vec![b'x'; 16 * 1024])
-        .await
-        .expect("write an oversized request without a newline");
+    stream.write_all(&vec![b'x'; 16 * 1024]).await.ok(); // The Worker may close after its bounded reply before the writer finishes.
     let mut reply = String::new();
     tokio::io::BufReader::new(stream)
         .read_line(&mut reply)

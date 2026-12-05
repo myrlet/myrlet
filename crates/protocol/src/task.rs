@@ -4,6 +4,7 @@
 //! Result, activity summary, and run record (`task-model.md`).
 
 use crate::activity::RunRecord;
+use crate::deliverable::Deliverable;
 use crate::id::{is_workspace_id, SlotId, TaskId, WorkerId, WorkspaceId};
 use crate::inventory::{ExecutorKind, WorkerInventory};
 use crate::progress::ProgressStep;
@@ -277,8 +278,8 @@ pub struct BlockingDependency {
 
 /// Authoritative Hub-owned Task record returned by Task reads.
 ///
-/// The claim fields are written by the one committed claim; the Result fields hold the
-/// latest Markdown value and its SHA-256; the activity fields hold the Summary, count, and
+/// The claim fields are written by the one committed claim; the one Deliverable holds the
+/// Summary, Result, Artifact metadata, and Links; the activity fields hold the count and
 /// one run record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -319,14 +320,8 @@ pub struct TaskRecord {
     pub claimed_at_ms: Option<i64>,
     pub cancel_state: Option<CancelState>,
     pub cancel_reason: Option<String>,
-    /// Latest Harness-written Markdown Result, when one exists.
-    pub result_markdown: Option<String>,
-    /// SHA-256 of the exact stored `resultMarkdown`.
-    pub result_sha256: Option<String>,
-    /// When Hub stored the current Result; independent of `finished_at_ms`.
-    pub result_recorded_at_ms: Option<i64>,
-    /// Last assistant text captured from Harness output; never a Result or verdict.
-    pub harness_summary: Option<String>,
+    /// The Task's one Deliverable: Summary, Result, confirmed Artifacts, and Links.
+    pub deliverable: Deliverable,
     /// Latest accepted Progress steps in index order; `null` before the first report,
     /// `[]` for an explicitly empty plan. Never derived from the estimate alone.
     pub progress: Option<Vec<ProgressStep>>,

@@ -100,6 +100,12 @@ pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply) -> io::Result<()> 
         writeln!(out, "HubConfirmed: {confirmed}")?;
     }
     writeln!(out, "Outcome: {}", reply.outcome)?;
+    if let Some(artifact_id) = &reply.artifact_id {
+        writeln!(out, "ArtifactId: {artifact_id}")?;
+    }
+    if let Some(link_id) = &reply.link_id {
+        writeln!(out, "LinkId: {link_id}")?;
+    }
     if let Some(local) = &reply.local_sha256 {
         writeln!(out, "LocalSha256: {local}")?;
     }

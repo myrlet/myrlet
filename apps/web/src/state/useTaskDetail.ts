@@ -44,23 +44,10 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
   const committedSeqRef = useRef(0);
   /** Aborts the previous detail read when a newer one supersedes it. */
   const abortRef = useRef<AbortController | null>(null);
-  /** The selected Task whose Tree is currently committed. */
-  const treeLoadedForRef = useRef<string | null>(null);
-  /** The in-flight full read (record + Tree), so a detail-only refresh cannot cancel it. */
-  const fullReadRef = useRef<AbortController | null>(null);
-  /** A detail-only invalidation arrived during a full read; run it afterwards. */
-  const pendingDetailRef = useRef(false);
-  /** Latest `loadDetail`, so the full read's completion can run a trailing read. */
-  const loadDetailRef = useRef<(mode: "foreground" | "background", includeTree?: boolean) => Promise<void>>(
-    async () => undefined,
-  );
 
   const resetDetail = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
-    fullReadRef.current = null;
-    pendingDetailRef.current = false;
-    treeLoadedForRef.current = null;
     selectedIdRef.current = null;
     selectTokenRef.current += 1;
     setSelectedTaskId(null);
@@ -76,34 +63,13 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
       const taskId = selectedIdRef.current;
       if (!client || taskId === null) return;
 
-      const foreground = mode === "foreground";
-      const treeMissing = treeLoadedForRef.current !== taskId;
-      const fullInFlight = fullReadRef.current;
-
-      // A background detail-only invalidation must not cancel a full read that
-      // is producing the Tree. Record it and let that read finish first; its
-      // completion runs one trailing detail-only read.
-      if (!foreground && !includeTree && fullInFlight !== null) {
-        pendingDetailRef.current = true;
-        return;
-      }
-
-      // A selected Task without a committed Tree needs one: escalate a
-      // detail-only request rather than leave relationships unavailable.
-      const includeTreeNow = includeTree || treeMissing;
-
       // A newer read supersedes the previous one; its network work is aborted
       // instead of being allowed to finish against stale state.
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
-      fullReadRef.current = includeTreeNow ? controller : null;
-      if (foreground) {
-        // An explicit read owns the selection state; drop a deferred detail
-        // refresh for the previous state.
-        pendingDetailRef.current = false;
-      }
 
+      const foreground = mode === "foreground";
       // A background refresh observes the selection. Only an explicit read
       // starts a new generation and owns the loading indicator.
       const requestToken = foreground ? ++selectTokenRef.current : selectTokenRef.current;
@@ -129,9 +95,8 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
         committedSeqRef.current = readSeq;
         setSelectedTask(task);
         setDetailError(null);
-        // An invalidation that cannot change hierarchy only needs the record,
-        // and only when a Tree for this selection is already committed.
-        if (!includeTreeNow) {
+        // An invalidation that cannot change hierarchy only needs the record.
+        if (!includeTree) {
           return;
         }
 
@@ -149,7 +114,6 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
         }
         committedSeqRef.current = readSeq;
         setSelectedTree(tree);
-        treeLoadedForRef.current = taskId;
         setDetailError(null);
       } catch (loadError) {
         // A superseded read that was aborted must not surface as a failure.
@@ -183,17 +147,6 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
           );
         }
       } finally {
-        // Only the live full read may release the slot and run a trailing
-        // detail refresh; an aborted older read has already been superseded.
-        if (includeTreeNow && fullReadRef.current === controller) {
-          fullReadRef.current = null;
-          if (pendingDetailRef.current) {
-            pendingDetailRef.current = false;
-            if (isCurrent()) {
-              void loadDetailRef.current("background", false);
-            }
-          }
-        }
         if (foreground && isCurrent()) {
           setDetailLoading(false);
         }
@@ -201,10 +154,6 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
     },
     [clientRef, onAuthFailure, resetDetail],
   );
-
-  useEffect(() => {
-    loadDetailRef.current = loadDetail;
-  }, [loadDetail]);
 
   const selectTask = useCallback(
     async (taskId: string | null): Promise<void> => {
@@ -214,8 +163,6 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
       }
 
       selectedIdRef.current = taskId;
-      treeLoadedForRef.current = null;
-      pendingDetailRef.current = false;
       setSelectedTaskId(taskId);
       setSelectedTask((current) => (current !== null && current.id === taskId ? current : null));
       setSelectedTree(null);
@@ -240,9 +187,6 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
       // Fence and abort every in-flight read on unmount.
       abortRef.current?.abort();
       abortRef.current = null;
-      fullReadRef.current = null;
-      pendingDetailRef.current = false;
-      treeLoadedForRef.current = null;
       selectedIdRef.current = null;
       selectTokenRef.current += 1;
     },

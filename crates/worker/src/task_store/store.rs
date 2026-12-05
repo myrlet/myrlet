@@ -204,6 +204,44 @@ impl TaskStore {
         Ok(index.remove(task_id).is_some())
     }
 
+    /// Reconcile local Artifact staging after a restart.
+    ///
+    /// A confirmed Artifact's staged copy is released; it is no longer owed. Every other
+    /// staging entry is left in place: an unreferenced file or a pending intent whose copy
+    /// is missing is handled conservatively, and a non-empty `artifacts/` directory defers
+    /// Task-directory cleanup. The Hub sync decides whether a pending intent is confirmed.
+    pub fn reconcile_deliverables(&self) -> Result<(), StoreError> {
+        for record in self.load_all() {
+            let dir = super::TaskPaths::new(&record.task_dir).artifacts_dir();
+            match std::fs::symlink_metadata(&dir) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err(StoreError::UnsafeTaskDir {
+                        path: dir,
+                        reason: "refusing to use a symlinked Artifact staging directory"
+                            .to_string(),
+                    });
+                }
+                Ok(metadata) if !metadata.is_dir() => {
+                    return Err(StoreError::UnsafeTaskDir {
+                        path: dir,
+                        reason: "Artifact staging entry is not a directory".to_string(),
+                    });
+                }
+                Ok(_) => verify_private_dir(&dir)?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(source) => return Err(StoreError::Io { path: dir, source }),
+            }
+
+            for artifact in &record.deliverable_artifacts {
+                if artifact.confirmed {
+                    // The Hub already holds verified bytes; the staged copy is releasable.
+                    let _ = std::fs::remove_file(&artifact.staged_path);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The private directory for one Task, verified `0700` and created if absent.
     pub fn task_dir(&self, task_id: &TaskId) -> Result<PathBuf, StoreError> {
         if !task_id.is_valid_segment() {

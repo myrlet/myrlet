@@ -193,7 +193,7 @@ mod tests {
     fn event_envelope_carries_kind_payload_and_camel_case_keys() {
         let event = HubEventEnvelope {
             seq: 9,
-            kind: "task.result".into(),
+            kind: "task.deliverable".into(),
             created_at_ms: 1_764_070_000_900,
             payload: serde_json::json!({ "taskId": "task_01" }),
         };

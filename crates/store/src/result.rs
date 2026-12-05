@@ -1,9 +1,9 @@
-//! Latest-value Markdown Result per Task: the claiming Worker is its only writer.
+//! Latest-value Markdown Result per Task: the Deliverable-owned Result part.
 //!
 //! The Hub stores one value plus that value's SHA-256. A report with content replaces the
 //! value, an identical digest is a no-op, and an explicit `text: null` clears it. There is
 //! no revision counter, history, content CAS, or separate missing/clear state: the absent
-//! value *is* the absence.
+//! value *is* the absence. Result updates leave Summary, Artifacts, and Links unchanged.
 
 use rusqlite::{params, Connection};
 
@@ -15,7 +15,7 @@ use crate::error::StoreError;
 use crate::events::insert_event;
 use crate::task_row::{load_task, TaskRow};
 
-const EVENT_RESULT: &str = "task.result";
+const EVENT_DELIVERABLE: &str = "task.deliverable";
 
 /// Reconcile the Hub copy with the Worker's current content.
 ///
@@ -34,20 +34,20 @@ pub fn record_result(
     let tx = conn.transaction()?;
     let task = load_task(&tx, task_id)?;
     crate::access::require_claimant(&tx, &task, worker_id)?;
-    if let Some(observed) = task.result_observed_at_ms {
+    if let Some(observed) = task.deliverable_result_observed_at_ms {
         if request.observed_at_ms < observed {
             return Err(StoreError::StaleWrite);
         }
     }
     let wanted = request.digest();
-    if wanted.as_deref() == task.result_sha256.as_deref() {
+    if wanted.as_deref() == task.deliverable_result_sha256.as_deref() {
         // The value is unchanged, but a newer stamp still advances the observation
         // watermark: persisting it fences out a later delayed report carrying an older
         // stamp, which must not overwrite this newer observed state. No content event is
         // emitted and the receipt stays a duplicate.
-        if request.observed_at_ms > task.result_observed_at_ms.unwrap_or(i64::MIN) {
+        if request.observed_at_ms > task.deliverable_result_observed_at_ms.unwrap_or(i64::MIN) {
             tx.execute(
-                "UPDATE tasks SET result_observed_at_ms = ?1 WHERE id = ?2",
+                "UPDATE tasks SET deliverable_result_observed_at_ms = ?1 WHERE id = ?2",
                 params![request.observed_at_ms, task_id.as_str()],
             )?;
             tx.commit()?;
@@ -55,8 +55,8 @@ pub fn record_result(
         return Ok((
             ResultReceipt {
                 task_id: task_id.clone(),
-                recorded_at_ms: task.result_recorded_at_ms,
-                result_sha256: task.result_sha256.clone(),
+                recorded_at_ms: task.deliverable_result_recorded_at_ms,
+                result_sha256: task.deliverable_result_sha256.clone(),
                 cleared: false,
                 duplicate: true,
             },
@@ -67,8 +67,8 @@ pub fn record_result(
     let cleared = wanted.is_none();
     let recorded_at_ms = (!cleared).then_some(now_ms);
     tx.execute(
-        "UPDATE tasks SET result_markdown = ?1, result_sha256 = ?2, result_observed_at_ms = ?3, \
-         result_recorded_at_ms = ?4, updated_at_ms = ?5 WHERE id = ?6",
+        "UPDATE tasks SET deliverable_result_markdown = ?1, deliverable_result_sha256 = ?2, \
+         deliverable_result_observed_at_ms = ?3, deliverable_result_recorded_at_ms = ?4, updated_at_ms = ?5 WHERE id = ?6",
         params![
             request.text,
             wanted,
@@ -80,7 +80,7 @@ pub fn record_result(
     )?;
     let event = insert_event(
         &tx,
-        EVENT_RESULT,
+        EVENT_DELIVERABLE,
         &serde_json::json!({
             "taskId": task_id.as_str(),
             "cleared": cleared,
@@ -105,9 +105,9 @@ pub fn record_result(
 pub fn result_view(row: &TaskRow) -> WorkerResultView {
     WorkerResultView {
         task_id: row.id.clone(),
-        text: row.result_markdown.clone(),
-        recorded_at_ms: row.result_recorded_at_ms,
-        result_sha256: row.result_sha256.clone(),
+        text: row.deliverable_result_markdown.clone(),
+        recorded_at_ms: row.deliverable_result_recorded_at_ms,
+        result_sha256: row.deliverable_result_sha256.clone(),
     }
 }
 

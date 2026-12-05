@@ -46,6 +46,7 @@ pub mod claim;
 pub mod commands;
 pub mod context;
 pub mod context_api;
+pub mod deliverable;
 pub mod eligibility;
 pub mod enrollment;
 pub mod error;
@@ -69,6 +70,7 @@ pub mod workspace_api;
 
 pub use api_tasks::RetentionSweep;
 pub use archive::ArchiveDownload;
+pub use deliverable::ArtifactDownload;
 pub use enrollment::AuthenticatedWorker;
 pub use error::StoreError;
 

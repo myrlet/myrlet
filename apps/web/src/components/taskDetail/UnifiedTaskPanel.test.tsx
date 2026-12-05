@@ -29,24 +29,36 @@ describe("UnifiedTaskPanel", () => {
     }
   });
 
-  it("opens the complete report on demand without embedding a summary", () => {
+  it("shows the Summary and opens the complete Result on demand", () => {
     const task = makeTaskRecord("finished", {
-      status: "finished", resultRecordedAtMs: 2100,
-      resultMarkdown: "# Private report heading\n\nSee [PR #42](https://github.com/acme/repo/pull/42).",
-      harnessSummary: "Assistant's last message",
+      status: "finished",
+      deliverable: {
+        summary: "Assistant's last message",
+        result: {
+          markdown: "# Private report heading\n\nSee [PR #42](https://github.com/acme/repo/pull/42).",
+          sha256: "a".repeat(64),
+          recordedAtMs: 2100,
+        },
+        artifacts: [],
+        links: [],
+      },
     });
     const view = renderPanel(task);
     expect(screen.queryByRole("heading", { name: "执行摘要" })).toBeNull();
     expect(screen.queryByText("Private report heading")).toBeNull();
+    expect(screen.getByText("Assistant's last message")).toBeTruthy();
     const resources = screen.getByText("交付物");
     const plan = screen.getByText("执行计划");
     expect(resources.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "查看结果" })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "查看结果" }));
-    expect(view.onOpenReport).toHaveBeenCalledWith(task.resultMarkdown, 2100);
-    view.refresh({ ...task, resultMarkdown: null });
+    expect(view.onOpenReport).toHaveBeenCalledWith(
+      task.deliverable.result?.markdown,
+      2100,
+    );
+    view.refresh({ ...task, deliverable: { ...task.deliverable, result: null } });
     expect(screen.queryByRole("button", { name: "查看结果" })).toBeNull();
-    expect(screen.queryByText("Assistant's last message")).toBeNull();
+    expect(screen.getByText("Assistant's last message")).toBeTruthy();
   });
 
   it("retains manual disclosure through refresh and uses lifecycle defaults on transition", () => {
@@ -74,7 +86,13 @@ describe("UnifiedTaskPanel", () => {
     expect(screen.getAllByText("等待 Worker 认领").length).toBeGreaterThan(0);
     expect(screen.getByText("暂无交付物。")).toBeTruthy();
     expect(screen.queryByRole("progressbar")).toBeNull();
-    view.refresh({ ...task, resultMarkdown: "# Report without links" });
+    view.refresh({
+      ...task,
+      deliverable: {
+        ...task.deliverable,
+        result: { markdown: "# Report without links", sha256: "a".repeat(64), recordedAtMs: 1 },
+      },
+    });
     expect(screen.getAllByRole("button", { name: "查看结果" })).toHaveLength(1);
     expect(screen.queryByText("暂无交付物。")).toBeNull();
     expect(screen.queryByText("Report without links")).toBeNull();

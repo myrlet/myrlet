@@ -29,10 +29,16 @@ fn task_record() -> TaskRecord {
             "prompt": "Run the test suite."
         },
         "blockedBy": [],
-        "resultMarkdown": "line one\nline\ttwo\u{9b}2J",
-        "resultSha256": "abc123",
-        "resultRecordedAtMs": 20,
-        "harnessSummary": "summary\u{1b}]0;x\u{7}",
+        "deliverable": {
+            "summary": "summary\u{1b}]0;x\u{7}",
+            "result": {
+                "markdown": "line one\nline\ttwo\u{9b}2J",
+                "sha256": "abc123",
+                "recordedAtMs": 20
+            },
+            "artifacts": [],
+            "links": []
+        },
         "progress": [
             {
                 "index": 1,
@@ -74,11 +80,15 @@ fn human_task_output_neutralizes_untrusted_controls_but_keeps_layout() {
     let decoded: TaskRecord = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(decoded.task.title, "title\u{1b}[31m\u{7f}");
     assert_eq!(
-        decoded.result_markdown.as_deref(),
+        decoded
+            .deliverable
+            .result
+            .as_ref()
+            .map(|r| r.markdown.as_str()),
         Some("line one\nline\ttwo\u{9b}2J")
     );
     assert_eq!(
-        decoded.harness_summary.as_deref(),
+        decoded.deliverable.summary.as_deref(),
         Some("summary\u{1b}]0;x\u{7}")
     );
 }

@@ -43,7 +43,7 @@ A `held` Task names its blocking dependency IDs and statuses in `blockedBy`. To 
 
 ### 4. Watch
 
-Subscribe to SSE from the Snapshot's `eventCursor`, or run `myrlet --json events watch`. Treat SSE frames as invalidation hints and re-read Task detail or Snapshot before deciding. `task.result`, `task.activity`, and `task.owner_changed` are hints to refresh, not authoritative payloads. The SSE mechanics and `410 CursorExpired` behavior are owned by [Hub API — Event log and SSE](../architecture/hub-api.md#event-log-and-sse).
+Subscribe to SSE from the Snapshot's `eventCursor`, or run `myrlet --json events watch`. Treat SSE frames as invalidation hints and re-read Task detail or Snapshot before deciding. `task.deliverable`, `task.activity`, and `task.owner_changed` are hints to refresh, not authoritative payloads. The SSE mechanics and `410 CursorExpired` behavior are owned by [Hub API — Event log and SSE](../architecture/hub-api.md#event-log-and-sse).
 
 ### 5. Let Workers claim
 
@@ -51,7 +51,7 @@ A `queued` Task is claimable. The Hub wakes an eligible Worker and exactly one c
 
 ### 6. Evaluate outside the Hub
 
-Read the latest Harness-authored Progress, the latest Markdown Result (`resultMarkdown` on Task detail), the Activity timeline and run record (`myrlet --json tasks activity <id>`), and the `finished` status. A `harnessSummary` never replaces a Result, and Activity is not a verdict. The Hub never judges success or failure. The models are owned by [Harness integration](../architecture/harness-integration.md).
+Read the latest Harness-authored Progress, the Task's one Deliverable (`deliverable` on Task detail: Summary, Result Markdown, Artifact metadata, and Links), the Activity timeline and run record (`myrlet --json tasks activity <id>`), and the `finished` status. The Summary never replaces a Result, and Activity is not a verdict. The Hub never judges success or failure. The models are owned by [Harness integration](../architecture/harness-integration.md) and [Deliverables](../architecture/deliverables.md).
 
 ### 7. Follow up or retry
 

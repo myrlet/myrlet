@@ -73,7 +73,7 @@ pub enum Report {
         connection_id: Option<String>,
         items: Vec<ActivityItem>,
         run: Option<RunRecord>,
-        harness_summary: Option<String>,
+        summary: Option<String>,
         /// Encoded request-body length, so a test can assert the upload stayed within bounds.
         body_bytes: usize,
         /// The stub accepted (stored) the batch; a rejected oversized request is `false`.
@@ -950,7 +950,7 @@ async fn activity(
             connection_id: connection_of(&headers),
             items: request.items,
             run: request.run,
-            harness_summary: request.harness_summary,
+            summary: request.summary,
             body_bytes,
             accepted,
         });
@@ -1369,10 +1369,7 @@ fn stub_task(
         claimed_at_ms: Some(2),
         cancel_state: None,
         cancel_reason: None,
-        result_markdown: None,
-        result_sha256: None,
-        result_recorded_at_ms: None,
-        harness_summary: None,
+        deliverable: Default::default(),
         progress: None,
         activity_count: 0,
         run: None,

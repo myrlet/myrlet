@@ -100,7 +100,7 @@ impl ActivityTracker {
             request: ActivityUploadRequest {
                 run,
                 items,
-                harness_summary: summary,
+                summary,
             },
             acknowledged,
             checkpoint: drained.then(|| self.tailer.checkpoint()),
@@ -150,7 +150,7 @@ fn envelope_bytes(run: Option<&RunRecord>, summary: Option<&str>) -> usize {
     serde_json::to_vec(&ActivityUploadRequest {
         run: run.cloned(),
         items: Vec::new(),
-        harness_summary: summary.map(str::to_owned),
+        summary: summary.map(str::to_owned),
     })
     .map_or(usize::MAX / 4, |bytes| bytes.len())
 }
@@ -413,11 +413,7 @@ mod tests {
         tracker.summary = Some("s".repeat(16 * 1024));
         let max = 8 * 1024;
         let upload = tracker.take_batch(None, max).expect("an upload");
-        let summary = upload
-            .request
-            .harness_summary
-            .as_deref()
-            .expect("a Summary field");
+        let summary = upload.request.summary.as_deref().expect("a Summary field");
         assert!(
             summary.contains("summary omitted by Worker"),
             "the oversized Summary is replaced by an explicit note: {summary}"
@@ -426,7 +422,7 @@ mod tests {
         let encoded = serde_json::to_vec(&ActivityUploadRequest {
             run: upload.request.run.clone(),
             items: upload.request.items.clone(),
-            harness_summary: upload.request.harness_summary.clone(),
+            summary: upload.request.summary.clone(),
         })
         .expect("encode the request");
         assert!(

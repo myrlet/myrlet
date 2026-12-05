@@ -167,6 +167,40 @@ export interface TaskActivityResponse {
 /* Task records                                                           */
 /* --------------------------------------------------------------------- */
 
+/** The Deliverable's Result part: the latest Harness-written Markdown and its digest. */
+export interface DeliverableResult {
+  markdown: string;
+  /** Lowercase hex SHA-256 of the exact Markdown bytes. */
+  sha256: string;
+  recordedAtMs: number;
+}
+
+/** One confirmed Artifact's display metadata; the bytes download separately. */
+export interface ArtifactMetadata {
+  id: string;
+  /** Original filename for display; never a storage path. */
+  name: string;
+  mediaType: string | null;
+  sizeBytes: number;
+  sha256: string;
+}
+
+/** One external Link: a URL and an optional display title. */
+export interface LinkMetadata {
+  id: string;
+  title: string | null;
+  url: string;
+}
+
+/** The Task's one Deliverable: four independently updated parts. */
+export interface Deliverable {
+  /** Last Assistant text passively captured from Harness output. */
+  summary: string | null;
+  result: DeliverableResult | null;
+  artifacts: ArtifactMetadata[];
+  links: LinkMetadata[];
+}
+
 /** Authoritative Hub-owned Task record returned by `GET /v1/tasks/{id}`. */
 export interface TaskRecord {
   id: TaskId;
@@ -193,13 +227,8 @@ export interface TaskRecord {
   progress: ProgressStep[] | null;
   /** Dependencies that are not `finished`, with their status. */
   blockedBy: BlockingDependency[];
-  /** Latest Harness-written Markdown; independent of `finishedAtMs`. */
-  resultMarkdown: string | null;
-  resultSha256: string | null;
-  /** When Hub last stored the result. */
-  resultRecordedAtMs: number | null;
-  /** Last assistant text captured from Harness output; never a Result or verdict. */
-  harnessSummary: string | null;
+  /** The Task's one Deliverable: Summary, Result, confirmed Artifacts, and Links. */
+  deliverable: Deliverable;
   activityCount: number;
   run: RunRecord | null;
   subtree: SubtreeCounts;
@@ -424,7 +453,7 @@ export type HubEventKind =
   | "task.cancelled"
   | "task.cancel_reported"
   | "task.progress"
-  | "task.result"
+  | "task.deliverable"
   | "task.activity"
   | "task.owner_changed"
   | "capability.changed"

@@ -24,6 +24,7 @@ tokio.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 myrlet-store = { path = ".", features = ["test-support"] }
 tempfile.workspace = true
 

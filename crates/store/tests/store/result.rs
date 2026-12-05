@@ -17,7 +17,7 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
         .await
         .unwrap();
     assert!(!receipt.duplicate && !receipt.cleared);
-    assert_eq!(event.unwrap().kind, "task.result");
+    assert_eq!(event.unwrap().kind, "task.deliverable");
 
     let replay = store
         .record_result(
@@ -44,9 +44,22 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
         .0;
     assert!(!changed.duplicate && !changed.cleared);
     let detail = store.get_task(record.id.clone()).await.unwrap();
-    assert_eq!(detail.result_markdown.as_deref(), Some("# Other"));
-    assert_eq!(detail.result_recorded_at_ms, Some(T0 + 3));
-    assert_eq!(detail.result_sha256.as_deref().map(str::len), Some(64));
+    assert_eq!(
+        detail
+            .deliverable
+            .result
+            .as_ref()
+            .map(|r| r.markdown.as_str()),
+        Some("# Other")
+    );
+    assert_eq!(
+        detail.deliverable.result.as_ref().map(|r| r.recorded_at_ms),
+        Some(T0 + 3)
+    );
+    assert_eq!(
+        detail.deliverable.result.as_ref().map(|r| r.sha256.len()),
+        Some(64)
+    );
     assert_eq!(
         detail.status,
         TaskStatus::Dispatched,
@@ -81,7 +94,8 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
         .get_task(record.id.clone())
         .await
         .unwrap()
-        .result_markdown
+        .deliverable
+        .result
         .is_none());
     let repeat = store
         .record_result(worker(), record.id.clone(), result(7, None), T0 + 7)
@@ -128,8 +142,10 @@ async fn a_delayed_older_result_never_undoes_a_newer_value() {
             .get_task(record.id)
             .await
             .unwrap()
-            .result_markdown
-            .as_deref(),
+            .deliverable
+            .result
+            .as_ref()
+            .map(|r| r.markdown.as_str()),
         Some("# v2")
     );
 }

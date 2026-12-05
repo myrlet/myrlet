@@ -33,7 +33,6 @@ export type WorkspaceHub = Pick<
   | "workspacesError"
   | "settings"
   | "settingsError"
-  | "adminAuthorization"
   | "updateSecurityTrust"
   | "clientRef"
   | "activityHint"

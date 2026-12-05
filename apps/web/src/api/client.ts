@@ -142,24 +142,43 @@ export class HubClient {
   }
 
   /**
+   * Download one confirmed Artifact of a Task's Deliverable.
+   * Returns `404 NotFound` when the Artifact is absent, unconfirmed, or unverifiable.
+   */
+  async getTaskArtifact(
+    taskId: string,
+    artifactId: string,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    return this.downloadBlob(
+      `/v1/tasks/${encodeURIComponent(taskId)}/deliverable/artifacts/${encodeURIComponent(artifactId)}`,
+      signal,
+    );
+  }
+
+  /**
    * Download the raw uncompressed Harness stdout archive (`events.jsonl`) for a Task.
    * Returns `404 NotFound` when the archive is absent, unconfirmed, or expired.
    */
   async getTaskArchive(taskId: string, signal?: AbortSignal): Promise<Blob> {
+    return this.downloadBlob(
+      `/v1/tasks/${encodeURIComponent(taskId)}/archive`,
+      signal,
+    );
+  }
+
+  private async downloadBlob(path: string, signal?: AbortSignal): Promise<Blob> {
     let response: Response;
     try {
-      response = await fetch(
-        buildUrl(this.baseUrl, `/v1/tasks/${encodeURIComponent(taskId)}/archive`),
-        {
-          method: "GET",
-          headers: {
-            Accept: "application/octet-stream, application/json",
-            ...bearerHeader(this.token),
-          },
-          signal,
-          cache: "no-store",
+      response = await fetch(buildUrl(this.baseUrl, path), {
+        method: "GET",
+        headers: {
+          Accept: "application/octet-stream, application/json",
+          ...bearerHeader(this.token),
         },
-      );
+        signal,
+        cache: "no-store",
+      });
     } catch (error) {
       if (isAbortError(error)) {
         throw error;

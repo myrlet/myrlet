@@ -325,13 +325,24 @@ async fn result_sync_names_an_exhausted_observation_stamp() {
     let socket = home.worker_control_socket();
     let deadline = Instant::now() + Duration::from_secs(5);
     let reply = loop {
-        let reply = myrlet_protocol::send(
+        let reply = match myrlet_protocol::send(
             &socket,
             &myrlet_protocol::LocalCommand::ResultSync {
                 task_id: TaskId::new("task_exhausted"),
             },
-        )
-        .expect("control socket reachable");
+        ) {
+            Ok(reply) => reply,
+            Err(error) => {
+                // Under a loaded test run the Worker may not have bound its control socket
+                // yet; retry until the deadline instead of failing the whole scenario.
+                assert!(
+                    Instant::now() < deadline,
+                    "the Worker control socket was never reachable: {error}"
+                );
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                continue;
+            }
+        };
         // The control socket is bound before the welcome handshake completes. The first
         // command may therefore arrive while the Worker is still disconnected; retry that
         // precondition only, then assert the stamp error on the live connection.

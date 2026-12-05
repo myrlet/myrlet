@@ -6,18 +6,20 @@ use std::collections::HashSet;
 use myrlet_protocol::EligibilityDiagnostics;
 use myrlet_protocol::{
     ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArchiveChunkReceipt,
-    ArchiveChunkRequest, ArchiveFinalizeReceipt, ArchiveFinalizeRequest, CancelTaskRequest,
-    CapabilityListResponse, ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot,
-    HubEventEnvelope, PendingTaskUpdate, StatsResponse, TaskBundleImportRequest, TaskCursor,
-    TaskDefinition, TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse,
-    TaskRecord, TaskTreeDirection, TaskTreeResponse, WorkerId,
+    ArchiveChunkRequest, ArchiveFinalizeReceipt, ArchiveFinalizeRequest, ArtifactChunkRequest,
+    ArtifactRegistrationRequest, ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse,
+    ClaimTaskRequest, ClaimTaskResponse, FinishTaskRequest, GlobalSnapshot, HubEventEnvelope,
+    LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate, StatsResponse,
+    TaskBundleImportRequest, TaskCursor, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
+    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse, WorkerId,
 };
 
 use crate::access::CoordinationCredential;
 use crate::archive::ArchiveDownload;
+use crate::deliverable::ArtifactDownload;
 use crate::{
-    activity, archive, bundle, capability, claim, commands, events, reads, scoped, BundleOutcome,
-    CancellationOutcome, HubStore, StoreError, TaskMutation,
+    activity, archive, bundle, capability, claim, commands, deliverable, events, reads, scoped,
+    BundleOutcome, CancellationOutcome, HubStore, StoreError, TaskMutation,
 };
 
 /// Rows changed by one [`HubStore::prune_retained`] sweep.
@@ -28,6 +30,7 @@ pub struct RetentionSweep {
     pub idempotency_keys: usize,
     /// Terminal Tasks marked Archived by this sweep.
     pub archived_tasks: usize,
+    pub artifacts: usize,
 }
 
 store_facade! {
@@ -125,7 +128,7 @@ store_facade! {
         claim::claim_task(conn, &worker_id, &request, now_ms)
     }
     record_activity(worker_id: WorkerId, task_id: TaskId, request: ActivityUploadRequest, now_ms: i64)
-        -> (ActivityUploadReceipt, Option<HubEventEnvelope>)
+        -> (ActivityUploadReceipt, Vec<HubEventEnvelope>)
     {
         activity::record_activity(conn, &worker_id, &task_id, &request, now_ms)
     }
@@ -151,6 +154,74 @@ store_facade! {
         archive::read_archive(conn, &task_id)
     }
 
+    // Deliverable Artifacts and Links.
+    register_artifact(
+        root: std::path::PathBuf,
+        worker_id: WorkerId,
+        task_id: TaskId,
+        artifact_id: String,
+        request: ArtifactRegistrationRequest,
+        now_ms: i64,
+    ) -> (ArtifactUploadReceipt, Vec<HubEventEnvelope>) {
+        deliverable::register_artifact(
+            conn, &root, &worker_id, &task_id, &artifact_id, &request, now_ms,
+        )
+        .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+    }
+    record_artifact_chunk(
+        root: std::path::PathBuf,
+        worker_id: WorkerId,
+        task_id: TaskId,
+        artifact_id: String,
+        request: ArtifactChunkRequest,
+        now_ms: i64,
+    ) -> ArtifactUploadReceipt {
+        deliverable::record_artifact_chunk(
+            conn, &root, &worker_id, &task_id, &artifact_id, &request, now_ms,
+        )
+    }
+    finalize_artifact(
+        root: std::path::PathBuf,
+        worker_id: WorkerId,
+        task_id: TaskId,
+        artifact_id: String,
+        now_ms: i64,
+    ) -> (ArtifactUploadReceipt, Vec<HubEventEnvelope>) {
+        deliverable::finalize_artifact(conn, &root, &worker_id, &task_id, &artifact_id, now_ms)
+            .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+    }
+    delete_artifact(
+        root: std::path::PathBuf,
+        worker_id: WorkerId,
+        task_id: TaskId,
+        artifact_id: String,
+        now_ms: i64,
+    ) -> Vec<HubEventEnvelope> {
+        deliverable::delete_artifact(conn, &root, &worker_id, &task_id, &artifact_id, now_ms)
+            .map(|event| event.into_iter().collect())
+    }
+    read_artifact(root: std::path::PathBuf, task_id: TaskId, artifact_id: String)
+        -> Option<ArtifactDownload>
+    {
+        deliverable::read_artifact(conn, &root, &task_id, &artifact_id)
+    }
+    register_link(
+        worker_id: WorkerId,
+        task_id: TaskId,
+        link_id: String,
+        request: LinkRegistrationRequest,
+        now_ms: i64,
+    ) -> (LinkRegistrationReceipt, Vec<HubEventEnvelope>) {
+        deliverable::register_link(conn, &worker_id, &task_id, &link_id, &request, now_ms)
+            .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+    }
+    delete_link(worker_id: WorkerId, task_id: TaskId, link_id: String, now_ms: i64)
+        -> Vec<HubEventEnvelope>
+    {
+        deliverable::delete_link(conn, &worker_id, &task_id, &link_id, now_ms)
+            .map(|event| event.into_iter().collect())
+    }
+
     // Capability catalog.
     list_capabilities() -> CapabilityListResponse { capability::list_capabilities(conn) }
     add_capability(request: myrlet_protocol::CreateCapabilityRequest, now_ms: i64)
@@ -167,12 +238,16 @@ store_facade! {
 
 impl HubStore {
     /// Run the periodic Hub sweep: trim the event log, expired bookkeeping rows, and mark
-    /// terminal Tasks Archived. Never deletes Task-associated data.
+    /// terminal Tasks Archived. Never deletes Task-associated data; abandoned unconfirmed
+    /// Artifact uploads are the one bounded exception.
+    #[allow(clippy::too_many_arguments)]
     pub async fn prune_retained(
         &self,
         event_window: usize,
         pairing_retention_ms: i64,
         idempotency_retention_ms: i64,
+        artifacts_root: std::path::PathBuf,
+        artifact_retention_ms: i64,
         now_ms: i64,
     ) -> Result<RetentionSweep, StoreError> {
         self.db
@@ -186,13 +261,34 @@ impl HubStore {
                     idempotency_retention_ms,
                 )?;
                 let archived_tasks = crate::tasks::archive_terminal_tasks(conn, now_ms)?;
+                let artifacts = deliverable::prune_artifacts(
+                    conn,
+                    &artifacts_root,
+                    now_ms,
+                    artifact_retention_ms,
+                )?;
                 Ok(RetentionSweep {
                     events,
                     pairing_codes,
                     idempotency_keys,
                     archived_tasks,
+                    artifacts,
                 })
             })
+            .await
+    }
+
+    /// Reconcile interrupted Artifact uploads and finalization against SQLite and files.
+    ///
+    /// Called once before the Hub serves, so a confirmed row never exposes a missing or
+    /// unverified file and an interrupted upload resumes from its acknowledged prefix.
+    pub async fn reconcile_artifacts(
+        &self,
+        artifacts_root: std::path::PathBuf,
+        now_ms: i64,
+    ) -> Result<(), StoreError> {
+        self.db
+            .call(move |conn| deliverable::reconcile_artifacts(conn, &artifacts_root, now_ms))
             .await
     }
 

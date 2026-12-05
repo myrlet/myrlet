@@ -11,6 +11,10 @@ mod common;
 
 use common::{claim, definition, enrolled, submit, T0};
 
+fn artifacts_root() -> std::path::PathBuf {
+    std::path::PathBuf::from("/nonexistent-myrlet-artifacts")
+}
+
 async fn finished_task(store: &HubStore, worker: &myrlet_protocol::WorkerId, key: &str) -> TaskId {
     let task_id = submit(store, key, definition(key)).await;
     store
@@ -82,7 +86,14 @@ async fn archival_lands_on_the_exact_boundary_and_the_stamp_never_moves() {
     let terminal_at_ms = T0 + 100;
 
     let before = store
-        .prune_retained(0, 0, 0, terminal_at_ms + TASK_ARCHIVE_AFTER_TERMINAL_MS - 1)
+        .prune_retained(
+            0,
+            0,
+            0,
+            artifacts_root(),
+            0,
+            terminal_at_ms + TASK_ARCHIVE_AFTER_TERMINAL_MS - 1,
+        )
         .await
         .unwrap();
     assert_eq!(before.archived_tasks, 0);
@@ -96,7 +107,14 @@ async fn archival_lands_on_the_exact_boundary_and_the_stamp_never_moves() {
     );
 
     let boundary = store
-        .prune_retained(0, 0, 0, terminal_at_ms + TASK_ARCHIVE_AFTER_TERMINAL_MS)
+        .prune_retained(
+            0,
+            0,
+            0,
+            artifacts_root(),
+            0,
+            terminal_at_ms + TASK_ARCHIVE_AFTER_TERMINAL_MS,
+        )
         .await
         .unwrap();
     assert_eq!(boundary.archived_tasks, 1);
@@ -112,7 +130,14 @@ async fn archival_lands_on_the_exact_boundary_and_the_stamp_never_moves() {
 
     // A repeated sweep is idempotent and keeps the first archive stamp.
     let later = store
-        .prune_retained(0, 0, 0, terminal_at_ms + 7 * TASK_ARCHIVE_AFTER_TERMINAL_MS)
+        .prune_retained(
+            0,
+            0,
+            0,
+            artifacts_root(),
+            0,
+            terminal_at_ms + 7 * TASK_ARCHIVE_AFTER_TERMINAL_MS,
+        )
         .await
         .unwrap();
     assert_eq!(later.archived_tasks, 0);
@@ -151,7 +176,14 @@ async fn legacy_terminal_rows_without_a_stamp_are_never_archived() {
     // Far in the future, a legacy cancelled row with an old `updated_at_ms` still has no
     // terminal stamp: inferring one would have archived it long ago.
     let sweep = store
-        .prune_retained(0, 0, 0, 100 * 365 * TASK_ARCHIVE_AFTER_TERMINAL_MS)
+        .prune_retained(
+            0,
+            0,
+            0,
+            artifacts_root(),
+            0,
+            100 * 365 * TASK_ARCHIVE_AFTER_TERMINAL_MS,
+        )
         .await
         .unwrap();
     assert_eq!(sweep.archived_tasks, 0);
@@ -169,7 +201,7 @@ async fn global_housekeeping_keeps_working_alongside_archival() {
 
     let later = T0 + 8 * 24 * 60 * 60 * 1_000;
     let sweep = store
-        .prune_retained(1, 0, 7 * 24 * 60 * 60 * 1_000, later)
+        .prune_retained(1, 0, 7 * 24 * 60 * 60 * 1_000, artifacts_root(), 0, later)
         .await
         .unwrap();
     assert!(sweep.events > 0, "the event log is still trimmed");

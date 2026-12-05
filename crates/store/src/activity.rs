@@ -16,6 +16,7 @@ use crate::events::insert_event;
 use crate::task_row::load_task;
 
 pub const EVENT_ACTIVITY: &str = "task.activity";
+pub const EVENT_DELIVERABLE: &str = "task.deliverable";
 
 fn kind_str(kind: ActivityKind) -> &'static str {
     match kind {
@@ -207,44 +208,52 @@ pub fn record_activity(
     task_id: &TaskId,
     request: &ActivityUploadRequest,
     now_ms: i64,
-) -> Result<(ActivityUploadReceipt, Option<HubEventEnvelope>), StoreError> {
+) -> Result<(ActivityUploadReceipt, Vec<HubEventEnvelope>), StoreError> {
     let tx = conn.transaction()?;
     let task = load_task(&tx, task_id)?;
     crate::access::require_claimant(&tx, &task, worker_id)?;
-    let mut changed = false;
+    let mut activity_changed = false;
     for item in &request.items {
-        changed |= upsert_item(&tx, task_id, item)?;
+        activity_changed |= upsert_item(&tx, task_id, item)?;
     }
     if let Some(run) = &request.run {
-        changed |= merge_run(&tx, task_id, run)?;
+        activity_changed |= merge_run(&tx, task_id, run)?;
     }
-    if let Some(summary) = &request.harness_summary {
-        if task.harness_summary.as_deref() != Some(summary.as_str()) {
-            tx.execute(
-                "UPDATE tasks SET harness_summary = ?1 WHERE id = ?2",
-                params![summary, task_id.as_str()],
-            )?;
-            changed = true;
-        }
-    }
-    let event = if changed {
-        Some(insert_event(
+    let mut events = Vec::new();
+    if activity_changed {
+        events.push(insert_event(
             &tx,
             EVENT_ACTIVITY,
             &serde_json::json!({ "taskId": task_id.as_str() }),
             now_ms,
-        )?)
-    } else {
-        None
-    };
+        )?);
+    }
+    // The Summary is the Deliverable's Summary part, not an Activity item: it emits its own
+    // invalidation kind and leaves the ordered Activity timeline untouched.
+    let mut summary_changed = false;
+    if let Some(summary) = &request.summary {
+        if task.deliverable_summary.as_deref() != Some(summary.as_str()) {
+            tx.execute(
+                "UPDATE tasks SET deliverable_summary = ?1 WHERE id = ?2",
+                params![summary, task_id.as_str()],
+            )?;
+            summary_changed = true;
+            events.push(insert_event(
+                &tx,
+                EVENT_DELIVERABLE,
+                &serde_json::json!({ "taskId": task_id.as_str() }),
+                now_ms,
+            )?);
+        }
+    }
     tx.commit()?;
     Ok((
         ActivityUploadReceipt {
             task_id: task_id.clone(),
             stored: request.items.len() as u64,
-            changed,
+            changed: activity_changed || summary_changed,
         },
-        event,
+        events,
     ))
 }
 

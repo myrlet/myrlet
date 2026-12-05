@@ -25,7 +25,12 @@ if (typeof HTMLDialogElement.prototype.close !== "function") {
 function renderPanel(task = makeTaskRecord("task-unified", {
   status: "finished",
   finishedAtMs: 2_000,
-  resultMarkdown: "# Done\n\nThe work is present.",
+  deliverable: {
+    summary: null,
+    result: { markdown: "# Done\n\nThe work is present.", sha256: "a".repeat(64), recordedAtMs: 1_900 },
+    artifacts: [],
+    links: [],
+  },
   task: { ...makeTaskRecord("template").task, prompt: "Original request" },
 }), client: HubClient | null = null) {
   const onCopyText = vi.fn();

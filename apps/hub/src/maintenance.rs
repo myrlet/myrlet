@@ -6,13 +6,17 @@
 //! events outside the fixed retention window keep `410 CursorExpired` semantics intact, a
 //! redeemed or expired pairing code can never authenticate again, and an old
 //! `Idempotency-Key` has no live caller left to replay it. Task-associated data is never
-//! deleted: the sweep only stamps `archived_at_ms` on terminal Tasks.
+//! deleted: the sweep only stamps `archived_at_ms` on terminal Tasks and removes abandoned
+//! unconfirmed Artifact uploads after their fixed retention.
 
 use std::time::Duration;
 
 use tokio::task::JoinHandle;
 
-use crate::config::{EVENT_RETENTION_WINDOW, IDEMPOTENCY_RETENTION_MS, PAIRING_CODE_RETENTION_MS};
+use crate::config::{
+    ARTIFACT_UPLOAD_RETENTION_MS, EVENT_RETENTION_WINDOW, IDEMPOTENCY_RETENTION_MS,
+    PAIRING_CODE_RETENTION_MS,
+};
 use crate::state::{now_ms, HubState};
 
 /// How often the retention sweep runs while the Hub is serving.
@@ -35,6 +39,8 @@ pub fn spawn_maintenance(state: &HubState) -> JoinHandle<()> {
                     EVENT_RETENTION_WINDOW,
                     PAIRING_CODE_RETENTION_MS,
                     IDEMPOTENCY_RETENTION_MS,
+                    state.config.home.hub_artifacts_dir(),
+                    ARTIFACT_UPLOAD_RETENTION_MS,
                     now_ms(),
                 )
                 .await

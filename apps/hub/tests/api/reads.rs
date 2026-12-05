@@ -280,8 +280,7 @@ async fn a_worker_reads_only_the_task_it_claimed_and_one_hop_relatives() {
         .expect("dependent summary");
     assert!(related_task["task"].is_null());
     assert!(related_task["claimedWorkerId"].is_null());
-    assert!(related_task["resultMarkdown"].is_null());
-    assert!(related_task["harnessSummary"].is_null());
+    assert!(related_task["deliverable"].is_null());
     assert!(related_task["prompt"].is_null());
     assert!(related_task["progress"].is_null());
     assert!(related_task["progressSummary"].is_null());

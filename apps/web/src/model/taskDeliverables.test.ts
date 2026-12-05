@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { makeTaskRecord } from "../test/fixtures";
+import { makeDeliverable, makeTaskRecord } from "../test/fixtures";
 import { isRelated, taskDeliverables } from "./taskDeliverables";
+
+function result(markdown: string) {
+  return makeDeliverable({
+    result: { markdown, sha256: "a".repeat(64), recordedAtMs: 1 },
+  });
+}
 
 describe("task deliverables", () => {
   it("uses explicit Task references and the Result's explicit PR link, deduplicating", () => {
@@ -15,7 +21,7 @@ describe("task deliverables", () => {
           "javascript:alert(1)",
         ],
       },
-      resultMarkdown: "Opened [PR #42](https://github.com/acme/repo/pull/42).",
+      deliverable: result("Opened [PR #42](https://github.com/acme/repo/pull/42)."),
     });
     const items = taskDeliverables(task);
 
@@ -28,7 +34,7 @@ describe("task deliverables", () => {
   it("keeps a generic URL from the report as a related link", () => {
     const task = makeTaskRecord("no-deliverables", {
       status: "finished",
-      resultMarkdown: "## Summary\n\nSee https://example.com/guide for context.",
+      deliverable: result("## Summary\n\nSee https://example.com/guide for context."),
     });
     const resources = taskDeliverables(task);
     expect(resources).toHaveLength(1);
@@ -36,12 +42,14 @@ describe("task deliverables", () => {
   });
 
   it("collects multiple linked outputs in Markdown and leaves issues as references", () => {
-    const task = makeTaskRecord("outputs", { resultMarkdown: [
-      "[Patch](https://github.com/acme/repo/commit/1234567890ab)",
-      "[Build](https://github.com/acme/repo/releases/download/v1/out.zip)",
-      "[Design][doc] and [Tracker](https://github.com/acme/repo/issues/1)",
-      "", "[doc]: https://example.com/design.pdf",
-    ].join("\n") });
+    const task = makeTaskRecord("outputs", {
+      deliverable: result([
+        "[Patch](https://github.com/acme/repo/commit/1234567890ab)",
+        "[Build](https://github.com/acme/repo/releases/download/v1/out.zip)",
+        "[Design][doc] and [Tracker](https://github.com/acme/repo/issues/1)",
+        "", "[doc]: https://example.com/design.pdf",
+      ].join("\n")),
+    });
     const resources = taskDeliverables(task);
     expect(resources.map(item => [item.kind, isRelated(item)])).toEqual([
       ["commit", false], ["file", false], ["document", false], ["issue", true],
@@ -51,7 +59,7 @@ describe("task deliverables", () => {
   it("labels a Result-only PR as a Harness Result", () => {
     const task = makeTaskRecord("result-only", {
       status: "finished",
-      resultMarkdown: "Opened [PR #9](https://github.com/acme/repo/pull/9).",
+      deliverable: result("Opened [PR #9](https://github.com/acme/repo/pull/9)."),
     });
     expect(taskDeliverables(task)).toEqual([
       {
@@ -63,10 +71,34 @@ describe("task deliverables", () => {
     ]);
   });
 
+  it("treats an explicit Deliverable Link as an output, not a related reference", () => {
+    const task = makeTaskRecord("explicit-link", {
+      status: "finished",
+      deliverable: makeDeliverable({
+        links: [
+          {
+            id: "lnk_1",
+            title: "Hosted report",
+            url: "https://example.com/report",
+          },
+        ],
+      }),
+    });
+    expect(taskDeliverables(task)).toEqual([
+      {
+        kind: "link",
+        href: "https://example.com/report",
+        title: "Hosted report",
+        source: "Deliverable Link",
+      },
+    ]);
+    expect(isRelated(taskDeliverables(task)[0])).toBe(false);
+  });
+
   it("turns a generic link label into the explicit issue or PR number", () => {
     const task = makeTaskRecord("generic-label", {
       status: "finished",
-      resultMarkdown: "Opened [PR](https://github.com/acme/repo/pull/9).",
+      deliverable: result("Opened [PR](https://github.com/acme/repo/pull/9)."),
     });
     expect(taskDeliverables(task)[0]?.title).toBe("PR #9");
   });

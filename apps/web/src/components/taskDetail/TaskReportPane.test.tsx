@@ -1,14 +1,14 @@
 /**
  * The Report pane reads Results only.
  *
- * A live Task whose `harnessSummary` changed but whose `resultMarkdown` is null
- * must not have that Summary rendered through the Result reader.
+ * A live Task whose Deliverable Summary changed but whose Result is null must
+ * not have that Summary rendered through the Result reader.
  */
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { makeTaskRecord } from "../../test/fixtures";
+import { makeDeliverable, makeTaskRecord } from "../../test/fixtures";
 import { TaskReportPane } from "../TaskReportPane";
 
 afterEach(cleanup);
@@ -22,10 +22,9 @@ const REPORT = {
 };
 
 describe("TaskReportPane source semantics", () => {
-  it("never substitutes a live Harness Summary for a missing Result", async () => {
+  it("never substitutes a live Deliverable Summary for a missing Result", async () => {
     const live = makeTaskRecord("task-1", {
-      resultMarkdown: null,
-      harnessSummary: "Interim assistant message",
+      deliverable: makeDeliverable({ summary: "Interim assistant message" }),
     });
     render(
       <TaskReportPane
@@ -44,8 +43,10 @@ describe("TaskReportPane source semantics", () => {
 
   it("uses a live Result when the Hub updates it", async () => {
     const live = makeTaskRecord("task-1", {
-      resultMarkdown: "# Updated result",
-      harnessSummary: "Interim assistant message",
+      deliverable: makeDeliverable({
+        summary: "Interim assistant message",
+        result: { markdown: "# Updated result", sha256: "a".repeat(64), recordedAtMs: 2 },
+      }),
     });
     render(
       <TaskReportPane

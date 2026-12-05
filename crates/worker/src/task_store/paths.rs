@@ -17,9 +17,21 @@ impl<'a> TaskPaths<'a> {
     const EVENTS: &'static str = "events.jsonl";
     /// Captured Harness stderr.
     const STDERR: &'static str = "stderr.log";
+    /// Private staging directory for pending Artifact copies.
+    const ARTIFACTS: &'static str = "artifacts";
 
     pub(crate) fn new(task_dir: &'a Path) -> Self {
         Self { task_dir }
+    }
+
+    /// `worker/tasks/<taskId>/artifacts/` (`0700`): one staged copy per pending Artifact.
+    pub(crate) fn artifacts_dir(self) -> PathBuf {
+        self.task_dir.join(Self::ARTIFACTS)
+    }
+
+    /// One staged Artifact copy; the ID must already be validated as a safe path segment.
+    pub(crate) fn artifact_path(self, artifact_id: &str) -> PathBuf {
+        self.artifacts_dir().join(artifact_id)
     }
 
     pub(crate) fn progress_path(self) -> PathBuf {
