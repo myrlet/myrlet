@@ -112,6 +112,12 @@ The workspace is a single, full-bleed **spatial canvas** workspace with floating
 
 **Excluded from the UI**: Task creation/import/cancel/finish/subtask/retry entry points, graph canvas mutation/workflow editors, Saved Views managers, a raw SSE event browser (the former Events tab), static login topology diagrams, and production-bundled demo fixtures or component galleries (keep fixtures/galleries test-only).
 
+### Activity timeline
+
+Render the [typed Activity item](../architecture/hub-api.md#activity-item) by `kind`. Keep the original `seq` order when a timestamp is missing or a later update completes an earlier row. Use one compact action row for commands, file reads, file changes and other tools: action and icon at the start, original command or path in the middle, available range, counts, exit code or duration at the end. The row expands to show the available details. A read range describes the requested window; an open-ended read starting at line 1 may display `L1+`. A file change shows per-path counts such as `+12 −3` only when known. For partial multi-file totals, label the partial coverage or omit the total.
+
+Messages use role-aware text presentation. Adjacent reasoning blocks start collapsed and retain their individual observations on expansion; an intervening action or message ends the group. Use a reported display summary or a simple thinking indicator. Mark bounded partial content as incomplete after an interruption. Background work has a single row that gains its outcome and duration on completion. Show standalone notices and explicit errors in sequence; render publication links only for HTTP(S). Lifecycle boundaries and grouped unknown types belong in the detailed view. Visual grouping preserves API counts, cursor order and row expansion across updates. All renderers use the normalized payload and work independently of raw archive download.
+
 ## 5. Frontend ownership
 
 - `App` composes the authentication gate and authenticated workspace. Its hooks own the Hub session and notifications across workspace mounts. `useHub` owns Snapshot, SSE, and enrollment. `useTaskDetail` owns selection and its reads.
