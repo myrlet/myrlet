@@ -6,14 +6,17 @@
  * scroll container, preserving filters, search, pagination, and copy actions.
  */
 
+import { useCallback, useEffect, useState } from "react";
 import type { RefObject } from "react";
 import { ChevronRight } from "lucide-react";
 
 import type { HubClient } from "../../api/client";
+import { HubApiError } from "../../api/http";
 import type { TaskRecord } from "../../api/types";
 import type { ActivityHint } from "../../state/useTaskActivity";
 import { useActivityAutoRead } from "../../state/useActivityAutoRead";
 import { useTaskActivity } from "../../state/useTaskActivity";
+import { archiveDownloadFilename, reportedError } from "./activityFacts";
 import { ActivityTabView } from "./ActivityTabView";
 
 export interface InlineExecutionDetailsProps {
@@ -49,7 +52,46 @@ export function InlineExecutionDetails({
     hint: activityHint,
   });
 
-  const loadedErrorCount = activity.items.filter((item) => item.isError === true).length;
+  const [archiveDownloading, setArchiveDownloading] = useState(false);
+  const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setArchiveDownloading(false);
+    setArchiveNotice(null);
+  }, [task.id]);
+
+  const handleDownloadArchive = useCallback(() => {
+    const client = clientRef.current;
+    if (client === null || archiveDownloading) return;
+    setArchiveDownloading(true);
+    setArchiveNotice(null);
+    void client
+      .getTaskArchive(task.id)
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = archiveDownloadFilename(task);
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(url);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof HubApiError && error.status === 404) {
+          setArchiveNotice("暂无可用原始日志归档（尚未上传完成或已过期）。");
+          return;
+        }
+        setArchiveNotice(
+          error instanceof Error ? error.message : "下载原始日志归档失败。",
+        );
+      })
+      .finally(() => {
+        setArchiveDownloading(false);
+      });
+  }, [archiveDownloading, clientRef, task]);
+
+  const loadedErrorCount = activity.items.filter(reportedError).length;
 
   return (
     <section
@@ -88,6 +130,9 @@ export function InlineExecutionDetails({
             task={task}
             activity={activity}
             onCopyText={onCopyText}
+            onDownloadArchive={handleDownloadArchive}
+            archiveDownloading={archiveDownloading}
+            archiveNotice={archiveNotice}
             focusSeq={focusSeq}
             initialErrors={initialErrors}
             hideTelemetry

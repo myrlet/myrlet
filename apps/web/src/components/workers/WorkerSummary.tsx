@@ -41,10 +41,6 @@ function tierLabel(tier: PermissionTier): string {
   return tier === "owner" ? "Owner" : "Worker";
 }
 
-function ordinal(index: number): string {
-  return String(index + 1).padStart(2, "0");
-}
-
 export interface WorkerDetailCanvasProps {
   readonly worker: WorkerRecord;
   /** Every loaded Snapshot Task summary; the canvas counts this Worker's claims. */
@@ -113,17 +109,8 @@ export function WorkerDetailCanvas({
   const [draftTier, setDraftTier] = useState<PermissionTier>(worker.permissionTier);
 
   const capacity = workerSlots(worker);
-  const slotIds = Array.from({ length: capacity }, (_value, index) => `slot-${index + 1}`);
-  const bySlot = new Map(
-    assignments.flatMap((task) => (task.slotId !== null ? [[task.slotId, task] as const] : [])),
-  );
-  const unmapped = assignments.filter(
-    (task) => task.slotId === null || !slotIds.includes(task.slotId),
-  );
-  const occupied = slotIds.filter((slotId) => bySlot.has(slotId));
   const canApprove = canManage && !worker.revoked && worker.approval === "pending";
   const canEdit = canManage && !worker.revoked;
-  const slotsHeading = worker.online && !worker.revoked ? "Active Slots" : "Last Known Slots";
   const taskCount = tasks.filter((task) => task.claimedWorkerId === worker.workerId).length;
 
   const openEdit = (): void => {
@@ -363,101 +350,103 @@ export function WorkerDetailCanvas({
         </div>
       ) : null}
 
-      <section className="worker-slots" aria-label="Reported Slots">
+      <section className="worker-slots" aria-label="并发容量">
         <header className="worker-section-head">
           <span className="worker-section-title">
-            {slotsHeading} ({worker.activeTasks}/{capacity})
+            并发容量
+          </span>
+          <span className="worker-capacity-summary tabular">
+            {capacity === 0
+              ? "未报告"
+              : worker.online && !worker.revoked
+                ? `运行中 ${worker.activeTasks} / ${capacity} · 剩余 ${Math.max(0, capacity - worker.activeTasks)}`
+                : `上次报告容量 ${capacity}`}
           </span>
           {worker.revoked ? (
-            <span className="worker-section-note">Unavailable</span>
+            <span className="worker-section-note">已吊销</span>
           ) : worker.inventory === null ? (
-            <span className="worker-section-note">Not reported</span>
+            <span className="worker-section-note">未上报</span>
           ) : !worker.online ? (
-            <span className="worker-section-note">Last reported</span>
+            <span className="worker-section-note">离线</span>
           ) : null}
         </header>
         {worker.inventory === null ? (
           <p className="worker-section-empty">
-            This Worker has not reported an inventory yet, so no Slots are known.
+            该 Worker 尚未上报运行配置，并发容量未知。
           </p>
         ) : capacity === 0 ? (
-          <p className="worker-section-empty">This Worker reported no Slots and never claims.</p>
+          <p className="worker-section-empty">该 Worker 上报并发容量为 0，不会认领任务。</p>
         ) : (
-          <ol className="worker-slot-list">
-            {slotIds.map((slotId) => {
-              const task = bySlot.get(slotId);
-              if (task !== undefined) {
-                const progress = formatProgressCounts(task.progressSummary);
-                return (
-                  <li key={slotId} className="worker-slot-row" data-slot={slotId}>
-                    <span className="slot-ordinal tabular">{ordinal(slotIds.indexOf(slotId))}</span>
-                    <span className="worker-slot-body">
-                      <button
-                        type="button"
-                        className="slot-task-title slot-task-link"
-                        onClick={() => onSelectTask(task.id)}
-                      >
-                        {task.title}
-                      </button>
-                      <span className="slot-task-meta">
-                        {task.executorKind ? (
-                          <span className="slot-harness-glyph" data-kind={task.executorKind} aria-hidden="true">
-                            <HarnessGlyph kind={task.executorKind} />
-                          </span>
-                        ) : null}
-                        {task.executorKind ? <span>{harnessName(task.executorKind)}</span> : null}
-                        <span
-                          className="slot-task-note tabular"
-                          title={
-                            task.progressSummary === null
-                              ? "No Progress reported for this claim"
-                              : `Harness Progress: ${progress} steps resolved`
-                          }
+          <>
+            <div
+              className="worker-capacity-bar"
+              role="progressbar"
+              aria-label="Worker 并发容量"
+              aria-valuemin={0}
+              aria-valuemax={capacity}
+              aria-valuenow={worker.online ? Math.min(capacity, worker.activeTasks) : 0}
+              data-online={worker.online && !worker.revoked ? "true" : "false"}
+              data-full={worker.online && worker.activeTasks >= capacity ? "true" : undefined}
+            >
+              <span
+                className="worker-capacity-bar-fill"
+                style={{
+                  width:
+                    worker.online && !worker.revoked
+                      ? `${Math.min(100, Math.round((worker.activeTasks / capacity) * 100))}%`
+                      : "0%",
+                }}
+              />
+            </div>
+            {assignments.length === 0 ? (
+              <p className="worker-section-empty">
+                {worker.online && !worker.revoked
+                  ? `当前空闲，可并行 ${capacity} 个任务。`
+                  : "当前无运行中任务。"}
+              </p>
+            ) : (
+              <ul className="worker-slot-list worker-active-task-list">
+                {assignments.map((task) => {
+                  const progress = formatProgressCounts(task.progressSummary);
+                  return (
+                    <li key={task.id} className="worker-slot-row" data-slot={task.slotId ?? "unmapped"}>
+                      <span className="worker-slot-body">
+                        <button
+                          type="button"
+                          className="slot-task-title slot-task-link"
+                          onClick={() => onSelectTask(task.id)}
                         >
-                          {progress}
+                          {task.title}
+                        </button>
+                        <span className="slot-task-meta">
+                          {task.executorKind ? (
+                            <span className="slot-harness-glyph" data-kind={task.executorKind} aria-hidden="true">
+                              <HarnessGlyph kind={task.executorKind} />
+                            </span>
+                          ) : null}
+                          {task.executorKind ? <span>{harnessName(task.executorKind)}</span> : null}
+                          <span
+                            className="slot-task-note tabular"
+                            title={
+                              task.progressSummary === null
+                                ? "尚未报告执行进度"
+                                : `Harness 上报进度：已完成 ${progress} 步`
+                            }
+                          >
+                            {progress}
+                          </span>
                         </span>
                       </span>
-                    </span>
-                  </li>
-                );
-              }
-              return (
-                <li
-                  key={slotId}
-                  className="worker-slot-row worker-slot-free"
-                  data-slot={slotId}
-                  data-available={worker.online && !worker.revoked ? "true" : "false"}
-                >
-                  <span className="slot-ordinal tabular">{ordinal(slotIds.indexOf(slotId))}</span>
-                  <span className="worker-slot-body">
-                    <span className="worker-slot-free-label">
-                      {worker.online && !worker.revoked ? "Available slot" : "Last known · empty"}
-                    </span>
-                  </span>
-                </li>
-              );
-            })}
-            {unmapped.map((task) => (
-              <li key={task.id} className="worker-slot-row" data-slot="unmapped">
-                <span className="slot-ordinal">Unmapped</span>
-                <span className="worker-slot-body">
-                  <button
-                    type="button"
-                    className="slot-task-title slot-task-link"
-                    onClick={() => onSelectTask(task.id)}
-                  >
-                    {task.title}
-                  </button>
-                </span>
-              </li>
-            ))}
-          </ol>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </>
         )}
-        {worker.online && capacity > 0 && worker.activeTasks > occupied.length + unmapped.length ? (
+        {worker.online && capacity > 0 && worker.activeTasks > assignments.length ? (
           <p className="worker-section-note">
-            {`${worker.activeTasks - occupied.length - unmapped.length} active ${
-              worker.activeTasks - occupied.length - unmapped.length === 1 ? "claim is" : "claims are"
-            } not loaded in this Snapshot.`}
+            {`另有 ${worker.activeTasks - assignments.length} 个运行中任务未在当前 Snapshot 中加载。`}
           </p>
         ) : null}
       </section>

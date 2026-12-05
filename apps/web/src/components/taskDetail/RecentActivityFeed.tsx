@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, MessageSquare, Terminal } from "lucide-react";
+import { AlertCircle, Bell, MessageSquare, Terminal } from "lucide-react";
 
 import type { HubClient } from "../../api/client";
 import type { ActivityItem } from "../../api/types";
@@ -142,6 +142,7 @@ export function RecentActivityFeed({
               <li
                 key={item.seq}
                 className="recent-activity-row"
+                data-kind={item.kind}
                 data-error={isErr || undefined}
                 data-running={isRunningTool || undefined}
               >
@@ -149,11 +150,13 @@ export function RecentActivityFeed({
                   type="button"
                   className="recent-activity-btn"
                   onClick={() => onInspectSeq(item.seq)}
-                  title={`展开 Execution Details 查看 ${formatSeq(item.seq)}`}
+                  title={`展开执行明细查看 ${formatSeq(item.seq)}`}
                 >
                   <span className="recent-activity-icon" aria-hidden="true">
                     {isErr ? (
                       <AlertCircle size={12} strokeWidth={2} />
+                    ) : item.kind === "notification" ? (
+                      <Bell size={12} strokeWidth={1.75} />
                     ) : item.kind === "toolCall" ? (
                       <Terminal size={12} strokeWidth={1.75} />
                     ) : (
@@ -165,8 +168,12 @@ export function RecentActivityFeed({
                   {detail ? (
                     <span className="recent-activity-preview">{detail}</span>
                   ) : null}
-                  {isErr ? (
+                  {item.kind === "error" ? (
+                    <span className="recent-activity-badge" data-tone="error">Harness 错误</span>
+                  ) : isErr ? (
                     <span className="recent-activity-badge" data-tone="error">工具错误</span>
+                  ) : item.kind === "notification" ? (
+                    <span className="recent-activity-badge" data-tone="info">通知</span>
                   ) : isRunningTool ? (
                     <span className="recent-activity-badge" data-tone="running">运行中</span>
                   ) : null}

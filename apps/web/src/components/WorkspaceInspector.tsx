@@ -32,10 +32,10 @@ function workerInventoryLabel(worker: WorkerRecord): string {
   const slots = workerSlots(worker);
   const executorKinds = workerExecutorKinds(worker);
   if (slots === 0) {
-    return "No Slots reported";
+    return "未报告并发容量";
   }
-  const kinds = executorKinds.length === 0 ? "no executors" : executorKinds.join(", ");
-  return `${slots} ${slots === 1 ? "Slot" : "Slots"} · ${kinds}`;
+  const kinds = executorKinds.length === 0 ? "无执行器" : executorKinds.join(", ");
+  return `${slots} 并发 · ${kinds}`;
 }
 
 function workerStateLabel(worker: WorkerRecord): string {
@@ -169,9 +169,9 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
               hint={`${offlineCount} Workers not currently connected`}
             />
             <StatCell
-              label="Slots"
+              label="并发容量"
               value={formatCount(slotTotal)}
-              hint={`${slotTotal} Slots reported across all Workers`}
+              hint={`全部 Worker 报告总并发容量 ${slotTotal}`}
             />
           </div>
 
@@ -188,7 +188,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                       className="inspector-worker"
                       onClick={onOpenWorkers}
                       title={`Open Workers — ${worker.workerId}`}
-                      aria-label={`Worker ${workerLabel(worker)}, ${workerStateLabel(worker)}, ${workerSlots(worker)} Slots`}
+                      aria-label={`Worker ${workerLabel(worker)}, ${workerStateLabel(worker)}, 并发容量 ${workerSlots(worker)}`}
                     >
                       <span
                         className="connection-dot"
@@ -205,7 +205,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                       </span>
                       <span
                         className="inspector-worker-count tabular"
-                        title="Reported Slots"
+                        title="报告并发容量"
                       >
                         {formatCount(workerSlots(worker))}
                       </span>

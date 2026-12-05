@@ -1,12 +1,12 @@
 /**
- * Worker inventory presentation: Harness marks and the segmented Slot dots.
+ * Worker inventory presentation: Harness marks and compact capacity meters.
  *
- * The reported inventory is `{ slots, capabilities, executorKinds }`. Dots and
- * rows are driven by the reported Slot count plus the dispatched Task summaries
- * in the bounded Snapshot; an offline Worker always reads "last known", never a
- * live occupation fact. The first configured executor kind is the default one.
+ * The reported inventory is `{ slots, capabilities, executorKinds }`. The UI
+ * emphasizes concurrency capacity (`active / total`) rather than individual
+ * slot indices; an offline Worker always reads "last known", never live usage.
  */
 
+import type { CSSProperties } from "react";
 import { Terminal } from "lucide-react";
 
 import type { ExecutorKind, SnapshotTaskSummary, WorkerRecord } from "../../api/types";
@@ -52,54 +52,48 @@ export interface SlotDotsProps {
   readonly assignments: readonly SnapshotTaskSummary[];
 }
 
-interface SlotDot {
-  readonly slotId: string;
-  readonly state: "occupied" | "available" | "last-known";
-  readonly title: string;
-}
-
 /**
- * One dot per reported Slot. A loaded dispatched Task fills its Slot; an empty
- * Slot stays hollow; an offline Worker shows every Slot as its last-known value.
- * The Hub's `activeTasks` count is authoritative for capacity, but only a
- * dispatched Task summary proves which Slot is occupied.
+ * Compact capacity gauge (`active / capacity`) for fleet strips and worker rows.
+ * Replaces per-slot square arrays so high-concurrency hosts stay fixed-width.
  */
-export function SlotDots({ worker, assignments }: SlotDotsProps) {
+export function CapacityMeter({ worker, assignments }: SlotDotsProps) {
   const capacity = workerSlots(worker);
+  const online = isWorkerOnline(worker);
   if (capacity === 0) {
     return (
-      <span className="worker-slot-dots" data-empty="true" aria-label="No Slots reported">
-        <span className="worker-slot-dot" data-state="empty" title="No Slots reported" />
+      <span className="worker-capacity-compact" data-empty="true" aria-label="未报告并发容量" title="未报告并发容量">
+        <span className="worker-capacity-rail" />
+        <span className="worker-capacity-fraction tabular">0</span>
       </span>
     );
   }
 
-  const online = isWorkerOnline(worker);
-  const bySlot = new Map(
-    assignments.flatMap((task) => (task.slotId !== null ? [[task.slotId, task] as const] : [])),
-  );
-  const dots: SlotDot[] = Array.from({ length: capacity }, (_value, index) => {
-    const slotId = `slot-${index + 1}`;
-    if (!online) {
-      return { slotId, state: "last-known", title: `${slotId} · last known` };
-    }
-    const task = bySlot.get(slotId);
-    if (task !== undefined) {
-      return { slotId, state: "occupied", title: `${slotId} · occupied · ${task.title}` };
-    }
-    return { slotId, state: "available", title: `${slotId} · available` };
-  });
+  const busy = Math.max(worker.activeTasks, assignments.length);
+  const pct = online ? Math.min(100, Math.round((busy / capacity) * 100)) : 0;
+  const full = online && busy >= capacity;
+  const label = online
+    ? `并发容量：运行中 ${busy} / ${capacity}`
+    : `离线 · 上次报告并发容量 ${capacity}`;
 
   return (
-    <span className="worker-slot-dots" data-online={online} aria-label={`${capacity} reported Slots`}>
-      {dots.map((dot) => (
+    <span
+      className="worker-capacity-compact"
+      data-online={online ? "true" : "false"}
+      data-full={full ? "true" : undefined}
+      aria-label={label}
+      title={label}
+    >
+      <span className="worker-capacity-rail" aria-hidden="true">
         <span
-          key={dot.slotId}
-          className="worker-slot-dot"
-          data-state={dot.state}
-          title={dot.title}
+          className="worker-capacity-fill"
+          style={{ "--cap-pct": `${pct}%` } as CSSProperties}
         />
-      ))}
+      </span>
+      <span className="worker-capacity-fraction tabular">
+        {online ? `${busy}/${capacity}` : `${capacity}`}
+      </span>
     </span>
   );
 }
+
+export const SlotDots = CapacityMeter;
