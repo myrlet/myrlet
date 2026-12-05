@@ -103,7 +103,7 @@ async fn the_worker_uploads_the_exact_stdout_archive_and_confirms_it() {
     let confirmed = support::eventually(
         || {
             support::stored_record(&home, task_id.as_str())
-                .is_some_and(|record| record.archive.confirmed)
+                .is_some_and(|record| record.archive_confirmed)
         },
         Duration::from_secs(10),
     )
@@ -113,6 +113,65 @@ async fn the_worker_uploads_the_exact_stdout_archive_and_confirms_it() {
         "the Worker persists Hub confirmation and may now prune after retention"
     );
 
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// An interrupted upload is retried by a fresh Worker process with no durable suppression:
+/// the local stdout is retained until the Hub confirms it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_restart_resumes_an_interrupted_archive_upload() {
+    let mut hub = support::start_with_archive_failure().await;
+    let (_directory, home) = support::temp_home();
+    let task_id = seed(&home);
+    support::write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.complete_handshake().await;
+
+    // The first process attempts delivery, the Hub refuses it, and nothing is confirmed.
+    assert!(
+        support::eventually(|| hub.archive_attempts() > 0, Duration::from_secs(10)).await,
+        "the Worker attempted the archive upload"
+    );
+    assert!(
+        !support::stored_record(&home, task_id.as_str())
+            .expect("record")
+            .archive_confirmed,
+        "a rejected archive is not confirmed"
+    );
+    assert!(
+        home.worker_tasks_dir()
+            .join(task_id.as_str())
+            .join("events.jsonl")
+            .exists(),
+        "the local stdout is retained after a rejected upload"
+    );
+    support::stop_worker(worker, shutdown).await;
+
+    // A fresh process starts from offset zero, converges, and confirms the archive.
+    hub.set_archive_fails(false);
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.complete_restart_handshake().await;
+
+    let confirmed = support::eventually(
+        || {
+            support::stored_record(&home, task_id.as_str())
+                .is_some_and(|record| record.archive_confirmed)
+        },
+        Duration::from_secs(15),
+    )
+    .await;
+    assert!(
+        confirmed,
+        "a restarted Worker confirms the archive once delivery succeeds"
+    );
     support::stop_worker(worker, shutdown).await;
 }
 

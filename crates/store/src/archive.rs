@@ -2,20 +2,23 @@
 //!
 //! The Worker uploads a gzip stream in bounded, retry-safe chunks. Only a contiguous
 //! compressed prefix is durable; a repeated chunk is verified against that prefix instead
-//! of being duplicated. Finalization decompresses the stored bytes and checks the declared
-//! uncompressed length and SHA-256 before the archive becomes downloadable. Expiry removes
-//! the archive row only; the Task row is untouched.
+//! of being duplicated. An offset-zero chunk that conflicts with an unconfirmed prefix
+//! replaces it, so a changed or corrupted partial transfer converges instead of retrying
+//! forever. Finalization decompresses the stored bytes within fixed size bounds and checks
+//! the declared uncompressed length and SHA-256 before the archive becomes downloadable.
+//! Expiry removes the archive row only; the Task row is untouched.
 
 use std::io::Read;
 
 use base64::Engine;
 use flate2::read::GzDecoder;
 use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
 
 use myrlet_protocol::{
-    sha256_hex, ArchiveChunkReceipt, ArchiveChunkRequest, ArchiveFinalizeReceipt,
+    hex_lower, ArchiveChunkReceipt, ArchiveChunkRequest, ArchiveFinalizeReceipt,
     ArchiveFinalizeRequest, HubEventEnvelope, TaskId, WorkerId, ARCHIVE_COMPRESSION_GZIP,
-    MAX_ARCHIVE_CHUNK_BYTES,
+    MAX_ARCHIVE_CHUNK_BYTES, MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_UNCOMPRESSED_BYTES,
 };
 
 use crate::error::StoreError;
@@ -58,29 +61,49 @@ fn load_archive(conn: &Connection, task_id: &TaskId) -> Result<Option<StoredArch
     .map_err(StoreError::from)
 }
 
-/// Decompress and independently verify one stored gzip stream.
+/// Decompress one stored gzip stream within fixed bounds, handing each chunk to `on_bytes`.
 ///
-/// The declared uncompressed length bounds the read, so a malicious or corrupt stream
-/// cannot expand without limit. A stream whose real length or digest differs is rejected.
-fn verify_declared(
+/// The declared uncompressed length is bounded by a fixed maximum *before* decompression
+/// starts, so a forged `rawLength` cannot drive unbounded expansion. The stream is hashed as
+/// it is read; a real length or digest that differs from the declared values is rejected.
+fn walk_declared(
     stored: &[u8],
     raw_length: u64,
     raw_sha256: &str,
-) -> Result<Vec<u8>, StoreError> {
-    let expected = usize::try_from(raw_length)
-        .map_err(|_| StoreError::invalid("archive raw length is out of range"))?;
+    mut on_bytes: impl FnMut(&[u8]),
+) -> Result<(), StoreError> {
+    if raw_length > MAX_ARCHIVE_UNCOMPRESSED_BYTES {
+        return Err(StoreError::ArchiveTooLarge);
+    }
     let mut decoder = GzDecoder::new(stored);
-    let mut bytes = Vec::new();
-    // One extra byte distinguishes "exactly the declared length" from "longer".
-    decoder
-        .by_ref()
-        .take((expected as u64).saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|_| StoreError::ArchiveVerificationFailed)?;
-    if bytes.len() != expected || sha256_hex(&bytes) != raw_sha256 {
+    let mut hasher = Sha256::new();
+    let mut total = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = decoder
+            .read(&mut buffer)
+            .map_err(|_| StoreError::ArchiveVerificationFailed)?;
+        if read == 0 {
+            break;
+        }
+        total = total.saturating_add(read as u64);
+        // The fixed maximum bounds the memory this loop can touch even if the compressed
+        // stream is a decompression bomb: exceeding the declared length fails immediately.
+        if total > raw_length || total > MAX_ARCHIVE_UNCOMPRESSED_BYTES {
+            return Err(StoreError::ArchiveVerificationFailed);
+        }
+        hasher.update(&buffer[..read]);
+        on_bytes(&buffer[..read]);
+    }
+    if total != raw_length || hex_lower(hasher.finalize()) != raw_sha256 {
         return Err(StoreError::ArchiveVerificationFailed);
     }
-    Ok(bytes)
+    Ok(())
+}
+
+/// Verify one stored gzip stream without buffering the uncompressed bytes.
+fn verify_declared(stored: &[u8], raw_length: u64, raw_sha256: &str) -> Result<(), StoreError> {
+    walk_declared(stored, raw_length, raw_sha256, |_| {})
 }
 
 /// Decode and bound one wire chunk.
@@ -96,11 +119,21 @@ fn decode_chunk(request: &ArchiveChunkRequest) -> Result<Vec<u8>, StoreError> {
     Ok(bytes)
 }
 
+fn chunk_receipt(task_id: &TaskId, received_bytes: u64, confirmed: bool) -> ArchiveChunkReceipt {
+    ArchiveChunkReceipt {
+        task_id: task_id.clone(),
+        received_bytes,
+        confirmed,
+    }
+}
+
 /// Store one archive chunk for a Task this Worker claimed.
 ///
 /// A chunk at an already received offset must equal the stored bytes; a chunk that starts
 /// within the accepted prefix may extend it. This makes a retried or interrupted transfer
-/// idempotent. Once confirmed, later chunks are ignored.
+/// idempotent. A conflicting chunk at offset zero replaces the unconfirmed prefix, which is
+/// how a restart after a changed or corrupt partial stream recovers. Once confirmed, later
+/// chunks are ignored and the archive is immutable.
 pub fn record_archive_chunk(
     conn: &mut Connection,
     worker_id: &WorkerId,
@@ -112,6 +145,13 @@ pub fn record_archive_chunk(
     let task = load_task(&tx, task_id)?;
     crate::access::require_claimant(&tx, &task, worker_id)?;
     let chunk = decode_chunk(request)?;
+    let end = request
+        .offset
+        .checked_add(chunk.len() as u64)
+        .ok_or(StoreError::ArchiveTooLarge)?;
+    if end > MAX_ARCHIVE_COMPRESSED_BYTES {
+        return Err(StoreError::ArchiveTooLarge);
+    }
 
     let stored = load_archive(&tx, task_id)?;
     let Some(stored) = stored else {
@@ -125,52 +165,47 @@ pub fn record_archive_chunk(
             params![task_id.as_str(), ARCHIVE_COMPRESSION_GZIP, chunk, now_ms],
         )?;
         tx.commit()?;
-        return Ok(ArchiveChunkReceipt {
-            task_id: task_id.clone(),
-            received_bytes: chunk.len() as u64,
-            confirmed: false,
-            duplicate: false,
-        });
+        return Ok(chunk_receipt(task_id, chunk.len() as u64, false));
     };
 
     if stored.confirmed_at_ms.is_some() {
         // A confirmed archive is immutable; a replayed chunk is a harmless duplicate.
+        let received_bytes = stored.data.len() as u64;
         tx.commit()?;
-        return Ok(ArchiveChunkReceipt {
-            task_id: task_id.clone(),
-            received_bytes: stored.data.len() as u64,
-            confirmed: true,
-            duplicate: true,
-        });
+        return Ok(chunk_receipt(task_id, received_bytes, true));
     }
 
     let accepted_bytes = stored.data.len();
-    let accepted = accepted_bytes as u64;
-    let offset = request.offset;
-    if offset > accepted {
+    let offset = usize::try_from(request.offset)
+        .map_err(|_| StoreError::invalid("archive chunk offset is out of range"))?;
+    if offset > accepted_bytes {
         return Err(StoreError::ArchiveOffsetGap);
     }
-    let offset = usize::try_from(offset)
-        .map_err(|_| StoreError::invalid("archive chunk offset is out of range"))?;
+
+    let prefix_matches = if offset + chunk.len() <= accepted_bytes {
+        stored.data[offset..offset + chunk.len()] == chunk[..]
+    } else {
+        stored.data[offset..] == chunk[..accepted_bytes - offset]
+    };
+    if offset == 0 && accepted_bytes > 0 && !prefix_matches {
+        // A fresh attempt may recompress a changed source stream. Replacing the
+        // unconfirmed prefix makes the transfer converge instead of conflicting forever.
+        tx.execute(
+            "UPDATE task_archives SET data = ?1, updated_at_ms = ?2 WHERE task_id = ?3",
+            params![chunk, now_ms, task_id.as_str()],
+        )?;
+        tx.commit()?;
+        return Ok(chunk_receipt(task_id, chunk.len() as u64, false));
+    }
     if offset + chunk.len() <= accepted_bytes {
-        if stored.data[offset..offset + chunk.len()] != chunk[..] {
+        if !prefix_matches {
             return Err(StoreError::ArchiveConflict);
         }
         tx.commit()?;
-        return Ok(ArchiveChunkReceipt {
-            task_id: task_id.clone(),
-            received_bytes: accepted,
-            confirmed: false,
-            duplicate: true,
-        });
+        return Ok(chunk_receipt(task_id, accepted_bytes as u64, false));
     }
     // The retry overlaps the accepted prefix and extends it; the overlap must match.
     let overlap = accepted_bytes - offset;
-    if stored.data[offset..] != chunk[..overlap] {
-        return Err(StoreError::ArchiveConflict);
-    }
-    // Append in Rust: SQLite's `||` operator coerces blobs to text and would corrupt the
-    // compressed stream.
     let mut combined = stored.data;
     combined.extend_from_slice(&chunk[overlap..]);
     let received_bytes = combined.len() as u64;
@@ -179,18 +214,15 @@ pub fn record_archive_chunk(
         params![combined, now_ms, task_id.as_str()],
     )?;
     tx.commit()?;
-    Ok(ArchiveChunkReceipt {
-        task_id: task_id.clone(),
-        received_bytes,
-        confirmed: false,
-        duplicate: false,
-    })
+    Ok(chunk_receipt(task_id, received_bytes, false))
 }
 
 /// Verify the declared uncompressed length and digest, then confirm the one archive.
 ///
 /// A repeated finalization with the same declaration is an idempotent duplicate. A
-/// mismatch discards the receiving bytes so the Worker can upload a clean stream again.
+/// declaration beyond the fixed bounds, or one that does not match the stream, leaves the
+/// archive unconfirmed; a verification mismatch also discards the receiving bytes so the
+/// Worker can upload a clean stream again.
 pub fn finalize_archive(
     conn: &mut Connection,
     worker_id: &WorkerId,
@@ -204,10 +236,16 @@ pub fn finalize_archive(
             "archive rawSha256 must be 64 lowercase hex characters",
         ));
     }
+    if request.raw_length > MAX_ARCHIVE_UNCOMPRESSED_BYTES {
+        return Err(StoreError::ArchiveTooLarge);
+    }
     let tx = conn.transaction()?;
     let task = load_task(&tx, task_id)?;
     crate::access::require_claimant(&tx, &task, worker_id)?;
     let stored = load_archive(&tx, task_id)?.ok_or(StoreError::NotFound)?;
+    if stored.data.len() as u64 > MAX_ARCHIVE_COMPRESSED_BYTES {
+        return Err(StoreError::ArchiveTooLarge);
+    }
 
     if stored.confirmed_at_ms.is_some() {
         let (Some(raw_length), Some(raw_sha256), Some(expires_at_ms)) = (
@@ -229,10 +267,7 @@ pub fn finalize_archive(
             ArchiveFinalizeReceipt {
                 task_id: task_id.clone(),
                 confirmed: true,
-                raw_length,
-                raw_sha256,
                 expires_at_ms,
-                duplicate: true,
             },
             None,
         ));
@@ -240,18 +275,14 @@ pub fn finalize_archive(
 
     // Verify before confirmation. A mismatch throws away the receiving stream so a retry
     // starts from an empty prefix instead of re-verifying known-bad bytes forever.
-    let bytes = match verify_declared(&stored.data, request.raw_length, &request.raw_sha256) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            tx.execute(
-                "DELETE FROM task_archives WHERE task_id = ?1 AND confirmed_at_ms IS NULL",
-                params![task_id.as_str()],
-            )?;
-            tx.commit()?;
-            return Err(error);
-        }
-    };
-    drop(bytes);
+    if let Err(error) = verify_declared(&stored.data, request.raw_length, &request.raw_sha256) {
+        tx.execute(
+            "DELETE FROM task_archives WHERE task_id = ?1 AND confirmed_at_ms IS NULL",
+            params![task_id.as_str()],
+        )?;
+        tx.commit()?;
+        return Err(error);
+    }
     let expires_at_ms = now_ms.saturating_add(retention_ms);
     tx.execute(
         "UPDATE task_archives SET raw_length = ?1, raw_sha256 = ?2, confirmed_at_ms = ?3, \
@@ -276,10 +307,7 @@ pub fn finalize_archive(
         ArchiveFinalizeReceipt {
             task_id: task_id.clone(),
             confirmed: true,
-            raw_length: request.raw_length,
-            raw_sha256: request.raw_sha256.clone(),
             expires_at_ms,
-            duplicate: false,
         },
         Some(event),
     ))
@@ -308,7 +336,11 @@ pub fn read_archive(
     }
     let raw_length =
         u64::try_from(raw_length).map_err(|_| StoreError::corrupt("archive length is negative"))?;
-    let bytes = verify_declared(&stored.data, raw_length, &raw_sha256).map_err(|_| {
+    let mut bytes = Vec::new();
+    walk_declared(&stored.data, raw_length, &raw_sha256, |chunk| {
+        bytes.extend_from_slice(chunk)
+    })
+    .map_err(|_| {
         StoreError::corrupt("a stored archive no longer matches its confirmed checksum")
     })?;
     Ok(Some(ArchiveDownload {
@@ -316,18 +348,6 @@ pub fn read_archive(
         raw_sha256,
         bytes,
     }))
-}
-
-/// Whether a confirmed archive is currently retained for the Task.
-pub fn archive_confirmed(conn: &Connection, task_id: &TaskId) -> Result<bool, StoreError> {
-    let confirmed: Option<Option<i64>> = conn
-        .query_row(
-            "SELECT confirmed_at_ms FROM task_archives WHERE task_id = ?1",
-            params![task_id.as_str()],
-            |row| row.get::<_, Option<i64>>(0),
-        )
-        .optional()?;
-    Ok(confirmed.flatten().is_some())
 }
 
 /// Delete expired confirmed archives and abandoned partial uploads; never touches Tasks.
@@ -347,240 +367,4 @@ pub fn prune_archives(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use flate2::write::GzEncoder;
-    use flate2::Compression;
-    use myrlet_protocol::{SlotId, TaskDefinition, WorkspaceId};
-    use std::io::Write;
-
-    fn gzip(bytes: &[u8]) -> Vec<u8> {
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(bytes).unwrap();
-        encoder.finish().unwrap()
-    }
-
-    fn setup() -> (Connection, TaskId) {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::schema::initialize(&conn).unwrap();
-        let task_id = TaskId::new("task_archive");
-        let now: i64 = 1_700_000_000_000;
-        let definition = TaskDefinition {
-            client_ref: None,
-            parent_task_id: None,
-            source_task_id: None,
-            dependencies: Vec::new(),
-            workspace_id: WorkspaceId::new("general"),
-            tags: Vec::new(),
-            title: "archive".into(),
-            prompt: "p".into(),
-            input: None,
-            expected_output: None,
-            external_references: Vec::new(),
-            routing: Default::default(),
-            execution: Default::default(),
-            metadata: Default::default(),
-        };
-        let worker_id = WorkerId::new("wkr_000000000001");
-        conn.execute(
-            "INSERT INTO workers (worker_id, token_sha256, approval, created_at_ms) \
-             VALUES (?1, 'x', 'approved', ?2)",
-            params![worker_id.as_str(), now],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO tasks (id, root_task_id, depth, workspace_id, title, definition_json, \
-             status, claimed_worker_id, slot_id, executor_kind, claimed_at_ms, created_at_ms, \
-             updated_at_ms) VALUES (?1, ?1, 1, 'general', 't', ?2, 'dispatched', ?3, ?4, 'claude', \
-             ?5, ?5, ?5)",
-            params![
-                task_id.as_str(),
-                serde_json::to_string(&definition).unwrap(),
-                worker_id.as_str(),
-                SlotId::new("slot-1").as_str(),
-                now
-            ],
-        )
-        .unwrap();
-        (conn, task_id)
-    }
-
-    fn chunk(offset: u64, bytes: &[u8]) -> ArchiveChunkRequest {
-        ArchiveChunkRequest {
-            offset,
-            data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
-        }
-    }
-
-    #[test]
-    fn a_retried_and_interrupted_transfer_confirms_one_byte_exact_archive() {
-        let (mut conn, task_id) = setup();
-        let worker_id = WorkerId::new("wkr_000000000001");
-        let raw = b"{\"type\":\"unknown\"}\nnot json\nlast line no newline";
-        let compressed = gzip(raw);
-        let split = compressed.len() / 2;
-
-        // First chunk, then the same retry: idempotent.
-        let first = record_archive_chunk(
-            &mut conn,
-            &worker_id,
-            &task_id,
-            &chunk(0, &compressed[..split]),
-            1,
-        )
-        .unwrap();
-        assert_eq!(first.received_bytes, split as u64);
-        let duplicate = record_archive_chunk(
-            &mut conn,
-            &worker_id,
-            &task_id,
-            &chunk(0, &compressed[..split]),
-            2,
-        )
-        .unwrap();
-        assert!(duplicate.duplicate);
-        assert_eq!(duplicate.received_bytes, split as u64);
-
-        // Resume at the acknowledged offset.
-        record_archive_chunk(
-            &mut conn,
-            &worker_id,
-            &task_id,
-            &chunk(split as u64, &compressed[split..]),
-            3,
-        )
-        .unwrap();
-        let receipt = finalize_archive(
-            &mut conn,
-            &worker_id,
-            &task_id,
-            &ArchiveFinalizeRequest {
-                raw_length: raw.len() as u64,
-                raw_sha256: sha256_hex(raw),
-            },
-            4,
-            1000,
-        )
-        .unwrap()
-        .0;
-        assert!(receipt.confirmed);
-        assert_eq!(receipt.expires_at_ms, 1004);
-
-        let download = read_archive(&conn, &task_id).unwrap().expect("archive");
-        assert_eq!(download.bytes, raw);
-        assert_eq!(download.raw_sha256, sha256_hex(raw));
-
-        // A repeated finalization is an idempotent duplicate.
-        let again = finalize_archive(
-            &mut conn,
-            &worker_id,
-            &task_id,
-            &ArchiveFinalizeRequest {
-                raw_length: raw.len() as u64,
-                raw_sha256: sha256_hex(raw),
-            },
-            5,
-            1000,
-        )
-        .unwrap()
-        .0;
-        assert!(again.confirmed);
-        assert!(again.duplicate);
-    }
-
-    #[test]
-    fn a_checksum_mismatch_rejects_and_discards_the_receiving_archive() {
-        let (mut conn, task_id) = setup();
-        let worker_id = WorkerId::new("wkr_000000000001");
-        let raw = b"hello";
-        let compressed = gzip(raw);
-        record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &compressed), 1).unwrap();
-        let error = finalize_archive(
-            &mut conn,
-            &worker_id,
-            &task_id,
-            &ArchiveFinalizeRequest {
-                raw_length: raw.len() as u64,
-                raw_sha256: "0".repeat(64),
-            },
-            2,
-            1000,
-        )
-        .unwrap_err();
-        assert!(matches!(error, StoreError::ArchiveVerificationFailed));
-        assert!(read_archive(&conn, &task_id).unwrap().is_none());
-        assert!(!archive_confirmed(&conn, &task_id).unwrap());
-    }
-
-    #[test]
-    fn an_empty_stdout_round_trips_as_zero_bytes() {
-        let (mut conn, task_id) = setup();
-        let worker_id = WorkerId::new("wkr_000000000001");
-        let compressed = gzip(b"");
-        record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &compressed), 1).unwrap();
-        let receipt = finalize_archive(
-            &mut conn,
-            &worker_id,
-            &task_id,
-            &ArchiveFinalizeRequest {
-                raw_length: 0,
-                raw_sha256: sha256_hex(b""),
-            },
-            2,
-            1000,
-        )
-        .unwrap()
-        .0;
-        assert!(receipt.confirmed);
-        let download = read_archive(&conn, &task_id).unwrap().expect("archive");
-        assert!(download.bytes.is_empty());
-        assert_eq!(download.raw_length, 0);
-    }
-
-    #[test]
-    fn expiry_removes_the_archive_but_not_the_task() {
-        let (mut conn, task_id) = setup();
-        let worker_id = WorkerId::new("wkr_000000000001");
-        let compressed = gzip(b"x");
-        record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &compressed), 1).unwrap();
-        finalize_archive(
-            &mut conn,
-            &worker_id,
-            &task_id,
-            &ArchiveFinalizeRequest {
-                raw_length: 1,
-                raw_sha256: sha256_hex(b"x"),
-            },
-            2,
-            1000,
-        )
-        .unwrap();
-        assert_eq!(prune_archives(&conn, 1002, 1000).unwrap(), 1);
-        assert!(read_archive(&conn, &task_id).unwrap().is_none());
-        let tasks: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM tasks WHERE id = ?1",
-                params![task_id.as_str()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(tasks, 1, "archive expiry preserves the Task");
-    }
-
-    #[test]
-    fn a_gap_or_conflicting_chunk_is_rejected_without_changing_the_prefix() {
-        let (mut conn, task_id) = setup();
-        let worker_id = WorkerId::new("wkr_000000000001");
-        let compressed = gzip(b"abcdef");
-        record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &compressed), 1).unwrap();
-        assert!(matches!(
-            record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(1, b"zz"), 2).unwrap_err(),
-            StoreError::ArchiveConflict
-        ));
-        let mut other = setup().0;
-        assert!(matches!(
-            record_archive_chunk(&mut other, &worker_id, &task_id, &chunk(5, b"x"), 2).unwrap_err(),
-            StoreError::ArchiveOffsetGap
-        ));
-    }
-}
+mod tests;

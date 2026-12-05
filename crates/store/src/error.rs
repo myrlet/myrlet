@@ -35,6 +35,8 @@ pub enum StoreError {
     ArchiveOffsetGap,
     #[error("archive chunk conflicts with already accepted bytes")]
     ArchiveConflict,
+    #[error("archive exceeds the fixed size bound")]
+    ArchiveTooLarge,
     #[error("archive verification failed: the declared length or checksum does not match")]
     ArchiveVerificationFailed,
     #[error("invalid input: {0}")]

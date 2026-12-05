@@ -16,6 +16,15 @@ pub const ARCHIVE_COMPRESSION_GZIP: &str = "gzip";
 /// leaves ample room below the fixed 2 MiB request-body bound.
 pub const MAX_ARCHIVE_CHUNK_BYTES: usize = 512 * 1024;
 
+/// Fixed bound on the total compressed archive (32 MiB). The Hub refuses a chunk that would
+/// push the received stream past it, and the Worker refuses to upload a larger stream.
+pub const MAX_ARCHIVE_COMPRESSED_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Fixed bound on the uncompressed stdout archive (128 MiB). The Hub enforces it
+/// independently of the Worker-declared `rawLength`, so a forged declaration cannot drive
+/// unbounded decompression.
+pub const MAX_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 128 * 1024 * 1024;
+
 /// `POST /v1/worker/tasks/{taskId}/archive/chunks`: append one compressed chunk.
 ///
 /// `offset` is the byte offset in the compressed stream. A chunk at an already received
@@ -38,8 +47,6 @@ pub struct ArchiveChunkReceipt {
     pub received_bytes: u64,
     /// Whether the archive is already confirmed; a later chunk is ignored.
     pub confirmed: bool,
-    /// Whether this request changed stored bytes (false for an identical retry).
-    pub duplicate: bool,
 }
 
 /// `POST /v1/worker/tasks/{taskId}/archive/finalize`: declare the uncompressed stream.
@@ -60,12 +67,8 @@ pub struct ArchiveFinalizeRequest {
 pub struct ArchiveFinalizeReceipt {
     pub task_id: TaskId,
     pub confirmed: bool,
-    pub raw_length: u64,
-    pub raw_sha256: String,
     /// When the Hub expires the archive; the Task itself is not deleted.
     pub expires_at_ms: i64,
-    /// Whether this finalization repeated an already confirmed archive.
-    pub duplicate: bool,
 }
 
 #[cfg(test)]
@@ -95,17 +98,20 @@ mod tests {
         let receipt = ArchiveFinalizeReceipt {
             task_id: TaskId::new("task_1"),
             confirmed: true,
-            raw_length: 9,
-            raw_sha256: "ff".into(),
             expires_at_ms: 42,
-            duplicate: false,
         };
         let value = serde_json::to_value(&receipt).unwrap();
         assert_eq!(value["taskId"], "task_1");
-        assert_eq!(value["rawLength"], 9);
-        assert_eq!(value["rawSha256"], "ff");
         assert_eq!(value["expiresAtMs"], 42);
         assert_eq!(value["confirmed"], true);
-        assert_eq!(value["duplicate"], false);
+
+        let chunk = ArchiveChunkReceipt {
+            task_id: TaskId::new("task_1"),
+            received_bytes: 512,
+            confirmed: false,
+        };
+        let value = serde_json::to_value(&chunk).unwrap();
+        assert_eq!(value["receivedBytes"], 512);
+        assert_eq!(value["confirmed"], false);
     }
 }

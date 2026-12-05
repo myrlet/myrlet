@@ -1,0 +1,421 @@
+//! Store-level archive tests: retry-safe chunks, verification, bounds, conflict recovery,
+//! expiry, and byte-exact reads.
+
+use super::*;
+use flate2::write::GzEncoder;
+use flate2::Compression;
+use myrlet_protocol::{
+    sha256_hex, SlotId, TaskDefinition, WorkspaceId, MAX_ARCHIVE_CHUNK_BYTES,
+    MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+};
+use std::io::Write;
+
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(bytes).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn setup() -> (Connection, TaskId) {
+    let conn = Connection::open_in_memory().unwrap();
+    crate::schema::initialize(&conn).unwrap();
+    let task_id = TaskId::new("task_archive");
+    let now: i64 = 1_700_000_000_000;
+    let definition = TaskDefinition {
+        client_ref: None,
+        parent_task_id: None,
+        source_task_id: None,
+        dependencies: Vec::new(),
+        workspace_id: WorkspaceId::new("general"),
+        tags: Vec::new(),
+        title: "archive".into(),
+        prompt: "p".into(),
+        input: None,
+        expected_output: None,
+        external_references: Vec::new(),
+        routing: Default::default(),
+        execution: Default::default(),
+        metadata: Default::default(),
+    };
+    let worker_id = WorkerId::new("wkr_000000000001");
+    conn.execute(
+        "INSERT INTO workers (worker_id, token_sha256, approval, created_at_ms) \
+         VALUES (?1, 'x', 'approved', ?2)",
+        params![worker_id.as_str(), now],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO tasks (id, root_task_id, depth, workspace_id, title, definition_json, \
+         status, claimed_worker_id, slot_id, executor_kind, claimed_at_ms, created_at_ms, \
+         updated_at_ms) VALUES (?1, ?1, 1, 'general', 't', ?2, 'dispatched', ?3, ?4, 'claude', \
+         ?5, ?5, ?5)",
+        params![
+            task_id.as_str(),
+            serde_json::to_string(&definition).unwrap(),
+            worker_id.as_str(),
+            SlotId::new("slot-1").as_str(),
+            now
+        ],
+    )
+    .unwrap();
+    (conn, task_id)
+}
+
+fn chunk(offset: u64, bytes: &[u8]) -> ArchiveChunkRequest {
+    ArchiveChunkRequest {
+        offset,
+        data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+    }
+}
+
+fn finalize_request(raw: &[u8]) -> ArchiveFinalizeRequest {
+    ArchiveFinalizeRequest {
+        raw_length: raw.len() as u64,
+        raw_sha256: sha256_hex(raw),
+    }
+}
+
+fn worker() -> WorkerId {
+    WorkerId::new("wkr_000000000001")
+}
+
+#[test]
+fn a_retried_and_interrupted_transfer_confirms_one_byte_exact_archive() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    let raw = b"{\"type\":\"unknown\"}\nnot json\nlast line no newline";
+    let compressed = gzip(raw);
+    let split = compressed.len() / 2;
+
+    let first = record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(0, &compressed[..split]),
+        1,
+    )
+    .unwrap();
+    assert_eq!(first.received_bytes, split as u64);
+    // The same retry changes nothing.
+    let duplicate = record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(0, &compressed[..split]),
+        2,
+    )
+    .unwrap();
+    assert_eq!(duplicate.received_bytes, split as u64);
+    assert!(!duplicate.confirmed);
+
+    // Resume at the acknowledged offset.
+    record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(split as u64, &compressed[split..]),
+        3,
+    )
+    .unwrap();
+    let receipt = finalize_archive(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &finalize_request(raw),
+        4,
+        1000,
+    )
+    .unwrap()
+    .0;
+    assert!(receipt.confirmed);
+    assert_eq!(receipt.expires_at_ms, 1004);
+
+    let download = read_archive(&conn, &task_id).unwrap().expect("archive");
+    assert_eq!(download.bytes, raw);
+    assert_eq!(download.raw_sha256, sha256_hex(raw));
+
+    // A repeated finalization is an idempotent duplicate.
+    let again = finalize_archive(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &finalize_request(raw),
+        5,
+        1000,
+    )
+    .unwrap()
+    .0;
+    assert!(again.confirmed);
+    assert_eq!(again.expires_at_ms, receipt.expires_at_ms);
+}
+
+#[test]
+fn a_fresh_attempt_discovers_the_acknowledged_prefix_from_offset_zero() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    let raw = b"prefix discovery";
+    let compressed = gzip(raw);
+    let split = compressed.len() / 2;
+    record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(0, &compressed[..split]),
+        1,
+    )
+    .unwrap();
+
+    // A restarted Worker does not persist its upload offset. It recompresses the same bytes
+    // and resends from zero; the receipt reports the prefix the Hub already owns.
+    let discovered = record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(0, &compressed[..split]),
+        2,
+    )
+    .unwrap();
+    assert_eq!(discovered.received_bytes, split as u64);
+
+    record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(discovered.received_bytes, &compressed[split..]),
+        3,
+    )
+    .unwrap();
+    assert!(
+        finalize_archive(
+            &mut conn,
+            &worker_id,
+            &task_id,
+            &finalize_request(raw),
+            4,
+            1000,
+        )
+        .unwrap()
+        .0
+        .confirmed
+    );
+}
+
+#[test]
+fn a_checksum_mismatch_rejects_and_discards_the_receiving_archive() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    let raw = b"hello";
+    record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &gzip(raw)), 1).unwrap();
+    let error = finalize_archive(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &ArchiveFinalizeRequest {
+            raw_length: raw.len() as u64,
+            raw_sha256: "0".repeat(64),
+        },
+        2,
+        1000,
+    )
+    .unwrap_err();
+    assert!(matches!(error, StoreError::ArchiveVerificationFailed));
+    assert!(read_archive(&conn, &task_id).unwrap().is_none());
+}
+
+#[test]
+fn an_empty_stdout_round_trips_as_zero_bytes() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &gzip(b"")), 1).unwrap();
+    let receipt = finalize_archive(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &ArchiveFinalizeRequest {
+            raw_length: 0,
+            raw_sha256: sha256_hex(b""),
+        },
+        2,
+        1000,
+    )
+    .unwrap()
+    .0;
+    assert!(receipt.confirmed);
+    let download = read_archive(&conn, &task_id).unwrap().expect("archive");
+    assert!(download.bytes.is_empty());
+    assert_eq!(download.raw_length, 0);
+}
+
+#[test]
+fn expiry_removes_the_archive_but_not_the_task() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &gzip(b"x")), 1).unwrap();
+    finalize_archive(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &ArchiveFinalizeRequest {
+            raw_length: 1,
+            raw_sha256: sha256_hex(b"x"),
+        },
+        2,
+        1000,
+    )
+    .unwrap();
+    assert_eq!(prune_archives(&conn, 1002, 1000).unwrap(), 1);
+    assert!(read_archive(&conn, &task_id).unwrap().is_none());
+    let tasks: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE id = ?1",
+            params![task_id.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tasks, 1, "archive expiry preserves the Task");
+}
+
+#[test]
+fn a_gap_or_conflicting_mid_prefix_chunk_is_rejected_without_changing_the_prefix() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    let compressed = gzip(b"abcdef");
+    record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &compressed), 1).unwrap();
+    assert!(matches!(
+        record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(1, b"zz"), 2).unwrap_err(),
+        StoreError::ArchiveConflict
+    ));
+    let mut other = setup().0;
+    assert!(matches!(
+        record_archive_chunk(&mut other, &worker_id, &task_id, &chunk(5, b"x"), 2).unwrap_err(),
+        StoreError::ArchiveOffsetGap
+    ));
+}
+
+#[test]
+fn a_conflicting_offset_zero_chunk_replaces_the_unconfirmed_prefix() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    let first = b"stream one";
+    let second = b"a completely changed stream";
+    let first_gzip = gzip(first);
+    record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &first_gzip), 1).unwrap();
+
+    // A restarted Worker recompresses a changed source. Offset zero is authoritative for an
+    // unconfirmed prefix, so the replacement converges instead of conflicting forever.
+    let replaced =
+        record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &gzip(second)), 2).unwrap();
+    assert_eq!(replaced.received_bytes, gzip(second).len() as u64);
+    assert!(!replaced.confirmed);
+
+    let receipt = finalize_archive(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &finalize_request(second),
+        3,
+        1000,
+    )
+    .unwrap()
+    .0;
+    assert!(receipt.confirmed);
+    assert_eq!(
+        read_archive(&conn, &task_id)
+            .unwrap()
+            .expect("archive")
+            .bytes,
+        second
+    );
+}
+
+#[test]
+fn an_expired_partial_upload_can_be_uploaded_again() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    let raw = b"after expiry";
+    let compressed = gzip(raw);
+    let split = compressed.len() / 2;
+    record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(0, &compressed[..split]),
+        1,
+    )
+    .unwrap();
+
+    // Abandoned unconfirmed uploads expire; a fresh attempt then starts from zero.
+    assert_eq!(prune_archives(&conn, 1002, 1000).unwrap(), 1);
+    let uploaded = record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(0, &compressed),
+        1003,
+    )
+    .unwrap();
+    assert_eq!(uploaded.received_bytes, compressed.len() as u64);
+    assert!(
+        finalize_archive(
+            &mut conn,
+            &worker_id,
+            &task_id,
+            &finalize_request(raw),
+            1004,
+            1000,
+        )
+        .unwrap()
+        .0
+        .confirmed
+    );
+}
+
+#[test]
+fn an_oversized_declared_length_is_rejected_without_confirmation() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(0, &gzip(b"small")),
+        1,
+    )
+    .unwrap();
+    let error = finalize_archive(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &ArchiveFinalizeRequest {
+            raw_length: MAX_ARCHIVE_UNCOMPRESSED_BYTES + 1,
+            raw_sha256: sha256_hex(b"small"),
+        },
+        2,
+        1000,
+    )
+    .unwrap_err();
+    assert!(matches!(error, StoreError::ArchiveTooLarge));
+    assert!(read_archive(&conn, &task_id).unwrap().is_none());
+}
+
+#[test]
+fn a_chunk_beyond_the_compressed_bound_is_rejected() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    // The bound is checked before the offset gap, so even an absurd offset fails explicitly.
+    let error = record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(MAX_ARCHIVE_COMPRESSED_BYTES, b"x"),
+        1,
+    )
+    .unwrap_err();
+    assert!(matches!(error, StoreError::ArchiveTooLarge));
+
+    // The per-chunk bound remains a distinct `InvalidInput` failure.
+    let too_big = vec![0u8; MAX_ARCHIVE_CHUNK_BYTES + 1];
+    let error =
+        record_archive_chunk(&mut conn, &worker_id, &task_id, &chunk(0, &too_big), 2).unwrap_err();
+    assert!(matches!(error, StoreError::InvalidInput(_)));
+}

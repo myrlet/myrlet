@@ -282,10 +282,10 @@ The exact Harness stdout bytes are preserved separately from the Activity projec
 
 ```json
 // 200 receipt
-{ "taskId": "task_…", "receivedBytes": 524288, "confirmed": false, "duplicate": false }
+{ "taskId": "task_…", "receivedBytes": 524288, "confirmed": false }
 ```
 
-- `offset` is a byte offset in the gzip stream. A chunk at or overlapping the acknowledged prefix must match its stored bytes; it then extends the prefix or is an idempotent duplicate. A gap returns `409 ArchiveOffsetGap`; a conflict returns `409 ArchiveConflict`. A chunk may not exceed `MAX_ARCHIVE_CHUNK_BYTES` (see [Storage and configuration](storage.md#fixed-constants)); a larger decoded chunk is `400 InvalidInput`.
+- `offset` is a byte offset in the gzip stream. A chunk at or overlapping the acknowledged prefix must match its stored bytes; it then extends the prefix or is an idempotent duplicate. An offset-zero chunk that conflicts with an unconfirmed prefix replaces it, so a changed or corrupt partial transfer converges. A gap returns `409 ArchiveOffsetGap`; a conflict above offset zero returns `409 ArchiveConflict`. A chunk may not exceed `MAX_ARCHIVE_CHUNK_BYTES`, and the total compressed stream may not exceed `MAX_ARCHIVE_COMPRESSED_BYTES` (see [Storage and configuration](storage.md#fixed-constants)); a larger decoded chunk is `400 InvalidInput` and an over-bound stream is `413 ArchiveTooLarge`.
 - Once confirmed, later chunks are ignored and the archive is immutable.
 
 ```json
@@ -295,10 +295,10 @@ The exact Harness stdout bytes are preserved separately from the Activity projec
 
 ```json
 // 200 receipt
-{ "taskId": "task_…", "confirmed": true, "rawLength": 1048576, "rawSha256": "…", "expiresAtMs": 1764156400000, "duplicate": false }
+{ "taskId": "task_…", "confirmed": true, "expiresAtMs": 1764156400000 }
 ```
 
-- The Hub decompresses its stored stream and verifies both the uncompressed length and SHA-256 **before** confirming. A mismatch is `409 ArchiveVerificationFailed` and discards the receiving bytes. A repeated finalization with the same declaration is an idempotent duplicate; a different declaration is `409 ArchiveConflict`.
+- The Hub rejects a declared `rawLength` above `MAX_ARCHIVE_UNCOMPRESSED_BYTES` with `413 ArchiveTooLarge`, then decompresses its stored stream within the fixed bounds and verifies both the uncompressed length and SHA-256 **before** confirming. A mismatch is `409 ArchiveVerificationFailed` and discards the receiving bytes. A repeated finalization with the same declaration is an idempotent duplicate; a different declaration is `409 ArchiveConflict`.
 - Confirmation emits one `task.archive` invalidation event.
 - `GET /v1/tasks/{taskId}/archive` returns the exact uncompressed bytes (`application/octet-stream`) with the full Task read boundary. An absent, unconfirmed, or expired archive is `404 NotFound`. The bytes are never embedded in Task detail, a Task summary, the Snapshot, or a related summary.
 - A confirmed archive expires after the fixed [archive retention](storage.md#fixed-constants); expiry deletes the archive only and preserves the Task and its other facts.
