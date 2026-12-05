@@ -135,11 +135,7 @@ The claiming Worker maintains one **Deliverable**, reports one **run record**, o
 
 ```text
 Task
-├── deliverable
-│   ├── summary?                    // last assistant text; absent if none
-│   ├── result?                     // latest result.md content and digest
-│   ├── artifacts[]                 // explicitly registered files stored by Hub
-│   └── links[]                     // explicitly registered external URLs
+├── deliverable                     // one Task-owned container; see Deliverables
 ├── run?
 │   ├── executorKind                // claude | codex | pi
 │   ├── model?                      // read from the Harness output only; null when not emitted
