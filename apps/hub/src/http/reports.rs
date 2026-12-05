@@ -17,15 +17,16 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
     ArtifactChunkRequest, ArtifactFinalizeRequest, ArtifactRegistrationRequest, HubEventEnvelope,
-    LinkRegistrationRequest, TaskId, WorkerId,
+    LinkRegistrationRequest, WorkerId,
 };
-use myrlet_store::{HubStore, StoreError};
+use myrlet_store::HubStore;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::auth;
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
+use crate::http::ids;
 use crate::http::{connection_id, fenced_write, read_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
@@ -43,7 +44,7 @@ async fn authorized_write(state: &HubState, headers: &HeaderMap) -> Result<Autho
     let worker = auth::require_worker(state, headers).await?;
     let presented = connection_id(headers)?;
     if !state.is_current_connection(&worker.worker_id, &presented) {
-        return Err(ApiError::stale_write());
+        return Err(ApiError::superseded_connection());
     }
     Ok(Authorized {
         worker_id: worker.worker_id,
@@ -66,7 +67,7 @@ where
     Req: DeserializeOwned,
     Out: Serialize,
     F: FnOnce(Arc<HubStore>, WorkerId, Req, i64) -> Fut,
-    Fut: Future<Output = Result<(Out, Vec<HubEventEnvelope>), StoreError>>,
+    Fut: Future<Output = Result<(Out, Vec<HubEventEnvelope>), ApiError>>,
 {
     let authorized = authorized_write(&state, &headers).await?;
     run_bounded(state.clone(), async move {
@@ -76,11 +77,7 @@ where
         let (output, events) = fenced_write(&state, &worker_id, &presented, || {
             let store = state.store.clone();
             let worker_id = worker_id.clone();
-            async move {
-                op(store, worker_id, request, now_ms())
-                    .await
-                    .map_err(ApiError::from)
-            }
+            async move { op(store, worker_id, request, now_ms()).await }
         })
         .await?;
         state.publish_events(events);
@@ -96,16 +93,16 @@ pub async fn report_progress(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let task_id = TaskId::new(task_id);
     worker_write(
         state,
         headers,
         body,
         move |store, worker_id, request, now_ms| async move {
-            store
+            let task_id = ids::task_id(task_id)?;
+            Ok(store
                 .record_progress(worker_id, task_id, request, now_ms)
                 .await
-                .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+                .map(|(receipt, event)| (receipt, event.into_iter().collect()))?)
         },
     )
     .await
@@ -119,15 +116,15 @@ pub async fn report_finish(
     body: Body,
 ) -> Result<Response, ApiError> {
     let wake = state.clone();
-    let task_id = TaskId::new(task_id);
     let response = worker_write(
         state,
         headers,
         body,
         move |store, worker_id, request, now_ms| async move {
-            store
+            let task_id = ids::task_id(task_id)?;
+            Ok(store
                 .record_finish(worker_id, task_id, request, now_ms)
-                .await
+                .await?)
         },
     )
     .await?;
@@ -142,16 +139,16 @@ pub async fn report_result(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let task_id = TaskId::new(task_id);
     worker_write(
         state,
         headers,
         body,
         move |store, worker_id, request, now_ms| async move {
-            store
+            let task_id = ids::task_id(task_id)?;
+            Ok(store
                 .record_result(worker_id, task_id, request, now_ms)
                 .await
-                .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+                .map(|(receipt, event)| (receipt, event.into_iter().collect()))?)
         },
     )
     .await
@@ -164,16 +161,16 @@ pub async fn report_activity(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let task_id = TaskId::new(task_id);
     worker_write(
         state,
         headers,
         body,
         move |store, worker_id, request, now_ms| async move {
-            store
+            let task_id = ids::task_id(task_id)?;
+            Ok(store
                 .record_activity(worker_id, task_id, request, now_ms)
                 .await
-                .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+                .map(|(receipt, event)| (receipt, event.into_iter().collect()))?)
         },
     )
     .await
@@ -186,16 +183,16 @@ pub async fn report_archive_chunk(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let task_id = TaskId::new(task_id);
     worker_write(
         state,
         headers,
         body,
         move |store, worker_id, request, now_ms| async move {
-            store
+            let task_id = ids::task_id(task_id)?;
+            Ok(store
                 .record_archive_chunk(worker_id, task_id, request, now_ms)
                 .await
-                .map(|receipt| (receipt, Vec::new()))
+                .map(|receipt| (receipt, Vec::new()))?)
         },
     )
     .await
@@ -208,16 +205,16 @@ pub async fn report_archive_finalize(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let task_id = TaskId::new(task_id);
     worker_write(
         state,
         headers,
         body,
         move |store, worker_id, request, now_ms| async move {
-            store
+            let task_id = ids::task_id(task_id)?;
+            Ok(store
                 .finalize_archive(worker_id, task_id, request, now_ms)
                 .await
-                .map(|(receipt, event)| (receipt, event.into_iter().collect()))
+                .map(|(receipt, event)| (receipt, event.into_iter().collect()))?)
         },
     )
     .await
@@ -232,10 +229,8 @@ pub async fn read_result(
     Path(task_id): Path<String>,
 ) -> Result<Response, ApiError> {
     let worker = auth::require_worker(&state, &headers).await?;
-    let view = state
-        .store
-        .worker_result(worker.worker_id, TaskId::new(task_id))
-        .await?;
+    let task_id = ids::task_id(task_id)?;
+    let view = state.store.worker_result(worker.worker_id, task_id).await?;
     Ok(Json(view).into_response())
 }
 
@@ -252,16 +247,11 @@ pub async fn register_artifact(
         headers,
         body,
         move |store, worker_id, request: ArtifactRegistrationRequest, now_ms| async move {
-            store
-                .register_artifact(
-                    root,
-                    worker_id,
-                    TaskId::new(task_id),
-                    artifact_id,
-                    request,
-                    now_ms,
-                )
-                .await
+            let task_id = ids::task_id(task_id)?;
+            let artifact_id = ids::deliverable_id(&artifact_id)?;
+            Ok(store
+                .register_artifact(root, worker_id, task_id, artifact_id, request, now_ms)
+                .await?)
         },
     )
     .await
@@ -280,17 +270,12 @@ pub async fn report_artifact_chunk(
         headers,
         body,
         move |store, worker_id, request: ArtifactChunkRequest, now_ms| async move {
-            store
-                .record_artifact_chunk(
-                    root,
-                    worker_id,
-                    TaskId::new(task_id),
-                    artifact_id,
-                    request,
-                    now_ms,
-                )
+            let task_id = ids::task_id(task_id)?;
+            let artifact_id = ids::deliverable_id(&artifact_id)?;
+            Ok(store
+                .record_artifact_chunk(root, worker_id, task_id, artifact_id, request, now_ms)
                 .await
-                .map(|receipt| (receipt, Vec::new()))
+                .map(|receipt| (receipt, Vec::new()))?)
         },
     )
     .await
@@ -309,9 +294,11 @@ pub async fn finalize_artifact(
         headers,
         body,
         move |store, worker_id, _request: ArtifactFinalizeRequest, now_ms| async move {
-            store
-                .finalize_artifact(root, worker_id, TaskId::new(task_id), artifact_id, now_ms)
-                .await
+            let task_id = ids::task_id(task_id)?;
+            let artifact_id = ids::deliverable_id(&artifact_id)?;
+            Ok(store
+                .finalize_artifact(root, worker_id, task_id, artifact_id, now_ms)
+                .await?)
         },
     )
     .await
@@ -325,9 +312,11 @@ pub async fn delete_artifact(
 ) -> Result<Response, ApiError> {
     let root = state.config.home.hub_artifacts_dir();
     delete_worker_resource(state, headers, move |store, worker_id, now_ms| async move {
-        store
-            .delete_artifact(root, worker_id, TaskId::new(task_id), artifact_id, now_ms)
-            .await
+        let task_id = ids::task_id(task_id)?;
+        let artifact_id = ids::deliverable_id(&artifact_id)?;
+        Ok(store
+            .delete_artifact(root, worker_id, task_id, artifact_id, now_ms)
+            .await?)
     })
     .await
 }
@@ -344,9 +333,11 @@ pub async fn register_link(
         headers,
         body,
         move |store, worker_id, request: LinkRegistrationRequest, now_ms| async move {
-            store
-                .register_link(worker_id, TaskId::new(task_id), link_id, request, now_ms)
-                .await
+            let task_id = ids::task_id(task_id)?;
+            let link_id = ids::deliverable_id(&link_id)?;
+            Ok(store
+                .register_link(worker_id, task_id, link_id, request, now_ms)
+                .await?)
         },
     )
     .await
@@ -359,9 +350,11 @@ pub async fn delete_link(
     Path((task_id, link_id)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     delete_worker_resource(state, headers, move |store, worker_id, now_ms| async move {
-        store
-            .delete_link(worker_id, TaskId::new(task_id), link_id, now_ms)
-            .await
+        let task_id = ids::task_id(task_id)?;
+        let link_id = ids::deliverable_id(&link_id)?;
+        Ok(store
+            .delete_link(worker_id, task_id, link_id, now_ms)
+            .await?)
     })
     .await
 }
@@ -374,7 +367,7 @@ async fn delete_worker_resource<F, Fut>(
 ) -> Result<Response, ApiError>
 where
     F: FnOnce(Arc<HubStore>, WorkerId, i64) -> Fut,
-    Fut: Future<Output = Result<Vec<HubEventEnvelope>, StoreError>>,
+    Fut: Future<Output = Result<Vec<HubEventEnvelope>, ApiError>>,
 {
     let worker = auth::require_worker(&state, &headers).await?;
     let presented = connection_id(&headers)?;
@@ -382,7 +375,7 @@ where
         let events = fenced_write(&state, &worker.worker_id, &presented, || {
             let store = state.store.clone();
             let worker_id = worker.worker_id.clone();
-            async move { op(store, worker_id, now_ms()).await.map_err(ApiError::from) }
+            async move { op(store, worker_id, now_ms()).await }
         })
         .await?;
         state.publish_events(events);

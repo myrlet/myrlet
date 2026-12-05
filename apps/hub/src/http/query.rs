@@ -1,0 +1,172 @@
+//! Query-parameter parsing for the Task read routes.
+//!
+//! One place owns the accepted names, their bounds, and the rejection shape, so a handler
+//! cannot silently ignore a typo or clamp an out-of-range value.
+
+use std::collections::HashSet;
+
+use myrlet_protocol::{TaskCursor, TaskListQuery, TaskStatus, TaskTreeDirection, MAX_TREE_DEPTH};
+
+use crate::error::ApiError;
+use crate::http::ids;
+
+pub(crate) const DEFAULT_TREE_LIMIT: usize = 200;
+pub(crate) const MAX_TREE_LIMIT: usize = 500;
+pub(crate) const DEFAULT_TASK_LIST_LIMIT: usize = 500;
+pub(crate) const MAX_TASK_LIST_LIMIT: usize = 2_000;
+pub(crate) const DEFAULT_ACTIVITY_LIMIT: usize = 200;
+pub(crate) const MAX_ACTIVITY_LIMIT: usize = 1_000;
+
+/// The bounded tree walk a `GET /v1/tasks/{id}/tree` request selects.
+pub(crate) struct TreeQuery {
+    pub direction: TaskTreeDirection,
+    pub max_depth: u8,
+    pub limit: usize,
+}
+
+/// The Activity page a `GET /v1/tasks/{id}/activity` request selects.
+pub(crate) struct ActivityQuery {
+    pub after: Option<u64>,
+    pub limit: usize,
+}
+
+/// Parse every filter and pagination field of `GET /v1/tasks`.
+pub(crate) fn task_list(query: Vec<(String, String)>) -> Result<TaskListQuery, ApiError> {
+    let mut request = TaskListQuery {
+        limit: Some(DEFAULT_TASK_LIST_LIMIT),
+        ..Default::default()
+    };
+    for (name, value) in unique_pairs(query)? {
+        match name.as_str() {
+            "limit" => {
+                request.limit = Some(bounded_in_range(&value, "limit", 1, MAX_TASK_LIST_LIMIT)?)
+            }
+            "status" => request.status = Some(parse_status(&value)?),
+            "parentTaskId" => {
+                request.parent_task_id =
+                    Some(ids::task_id(value).map_err(|error| error.with_param("parentTaskId"))?)
+            }
+            "workspaceId" => request.workspace_id = Some(ids::workspace_id(value)?),
+            "claimedWorkerId" => {
+                request.claimed_worker_id = Some(
+                    ids::worker_id(value).map_err(|error| error.with_param("claimedWorkerId"))?,
+                )
+            }
+            "ownerWorkerId" => {
+                request.owner_worker_id =
+                    Some(ids::worker_id(value).map_err(|error| error.with_param("ownerWorkerId"))?)
+            }
+            "cursor" => {
+                TaskCursor::decode(&value).ok_or_else(|| {
+                    ApiError::invalid_param(
+                        "cursor",
+                        "cursor is not a cursor this Hub issued",
+                        "pass the opaque nextCursor from a previous page",
+                    )
+                })?;
+                request.cursor = Some(value);
+            }
+            _ => return Err(unknown_query_parameter(&name)),
+        }
+    }
+    Ok(request)
+}
+
+/// Parse `direction`, `maxDepth`, and `limit` for `GET /v1/tasks/{id}/tree`.
+pub(crate) fn task_tree(query: Vec<(String, String)>) -> Result<TreeQuery, ApiError> {
+    let mut direction = TaskTreeDirection::Descendants;
+    let mut max_depth = MAX_TREE_DEPTH;
+    let mut limit = DEFAULT_TREE_LIMIT;
+    for (name, value) in unique_pairs(query)? {
+        match name.as_str() {
+            "direction" if value == "descendants" => direction = TaskTreeDirection::Descendants,
+            "direction" if value == "ancestors" => direction = TaskTreeDirection::Ancestors,
+            "direction" => {
+                return Err(ApiError::invalid_param(
+                    "direction",
+                    "direction must be ancestors or descendants",
+                    "pass direction=ancestors or direction=descendants",
+                ))
+            }
+            "maxDepth" => {
+                max_depth =
+                    bounded_in_range(&value, "maxDepth", 1, usize::from(MAX_TREE_DEPTH))? as u8;
+            }
+            "limit" => limit = bounded_in_range(&value, "limit", 1, MAX_TREE_LIMIT)?,
+            _ => return Err(unknown_query_parameter(&name)),
+        }
+    }
+    Ok(TreeQuery {
+        direction,
+        max_depth,
+        limit,
+    })
+}
+
+/// Parse `after` and `limit` for `GET /v1/tasks/{id}/activity`.
+pub(crate) fn task_activity(query: Vec<(String, String)>) -> Result<ActivityQuery, ApiError> {
+    let mut after = None;
+    let mut limit = DEFAULT_ACTIVITY_LIMIT;
+    for (name, value) in unique_pairs(query)? {
+        match name.as_str() {
+            "after" => {
+                after = Some(value.parse::<u64>().map_err(|_| {
+                    ApiError::invalid_param(
+                        "after",
+                        "after must be a sequence number",
+                        "pass after as a nonnegative integer",
+                    )
+                })?)
+            }
+            "limit" => limit = bounded_in_range(&value, "limit", 1, MAX_ACTIVITY_LIMIT)?,
+            _ => return Err(unknown_query_parameter(&name)),
+        }
+    }
+    Ok(ActivityQuery { after, limit })
+}
+
+/// Reject a repeated query key instead of silently keeping one of its values.
+fn unique_pairs(query: Vec<(String, String)>) -> Result<Vec<(String, String)>, ApiError> {
+    let mut seen = HashSet::new();
+    for (name, _) in &query {
+        if !seen.insert(name.as_str()) {
+            return Err(ApiError::invalid_param(
+                name,
+                format!("duplicate query parameter: {name}"),
+                "pass each query parameter at most once",
+            ));
+        }
+    }
+    Ok(query)
+}
+
+fn unknown_query_parameter(name: &str) -> ApiError {
+    ApiError::invalid_param(
+        name,
+        format!("unknown query parameter: {name}"),
+        "check the route documentation for accepted query parameters",
+    )
+}
+
+/// Parse a `status` filter into one of the five Task states.
+fn parse_status(raw: &str) -> Result<TaskStatus, ApiError> {
+    TaskStatus::parse(raw).ok_or_else(|| {
+        ApiError::invalid_param(
+            "status",
+            format!("status must be held, queued, dispatched, finished, or cancelled, got {raw}"),
+            "pass one of the five Task states",
+        )
+    })
+}
+
+/// Require an integer in `min..=max`, naming the parameter when it is out of range.
+fn bounded_in_range(raw: &str, param: &str, min: usize, max: usize) -> Result<usize, ApiError> {
+    match raw.parse::<usize>() {
+        Ok(value) if (min..=max).contains(&value) => Ok(value),
+        _ => Err(ApiError::invalid_param(
+            param,
+            format!("{param} must be between {min} and {max}, got {raw}"),
+            format!("pass {param} as an integer between {min} and {max}"),
+        )),
+    }
+}

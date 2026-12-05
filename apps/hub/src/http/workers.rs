@@ -6,13 +6,14 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
-    CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest, WorkerDetailView, WorkerId,
+    CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest, WorkerDetailView,
     WorkerListResponse, WorkerUpdateRequest,
 };
 
 use crate::auth::{self, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
+use crate::http::ids;
 use crate::http::{read_bounded_json, reports::worker_write, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
@@ -78,10 +79,11 @@ pub async fn get_worker(
     Path(worker_id): Path<String>,
 ) -> Result<Response, ApiError> {
     let caller = require_global_reader(&state, &headers).await?;
+    let worker_id = ids::worker_id(worker_id)?;
     let detail: WorkerDetailView = state
         .store
         .worker_detail(
-            WorkerId::new(worker_id),
+            worker_id,
             state.online_map(),
             caller.worker_id().cloned(),
             CLAIMABLE_LIMIT,
@@ -99,10 +101,11 @@ pub async fn update_worker(
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
+        let worker_id = ids::worker_id(worker_id)?;
         let request: WorkerUpdateRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (response, event) = state
             .store
-            .update_worker_attributes(WorkerId::new(worker_id), request, now_ms())
+            .update_worker_attributes(worker_id, request, now_ms())
             .await?;
         state.publish_event(event);
         Ok(Json(response).into_response())
@@ -127,10 +130,10 @@ pub async fn claim_task(
         headers,
         body,
         |store, worker_id, request, now_ms| async move {
-            store
+            Ok(store
                 .claim_task(worker_id, request, now_ms)
                 .await
-                .map(|(response, event)| (response, event.into_iter().collect()))
+                .map(|(response, event)| (response, event.into_iter().collect()))?)
         },
     )
     .await
@@ -144,7 +147,7 @@ pub async fn rotate_worker(
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let worker_id = WorkerId::new(worker_id);
+        let worker_id = ids::worker_id(worker_id)?;
         // The credential commit and the disconnect share the per-Worker fence with
         // `register_connection`, so a hello already in flight cannot install a session the
         // rotation has just invalidated.
@@ -170,7 +173,7 @@ pub async fn revoke_worker(
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let worker_id = WorkerId::new(worker_id);
+        let worker_id = ids::worker_id(worker_id)?;
         // Revocation commits and drops the current session inside one fence, so no hello
         // can install itself after the trust decision without observing it.
         let fence = state.fence(&worker_id).await;
@@ -195,10 +198,8 @@ pub async fn approve_worker(
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let event = state
-            .store
-            .approve_worker(WorkerId::new(worker_id), now_ms())
-            .await?;
+        let worker_id = ids::worker_id(worker_id)?;
+        let event = state.store.approve_worker(worker_id, now_ms()).await?;
         state.publish_event(Some(event));
         // Clearing the approval gate makes queued Tasks wakeable again.
         spawn_wakeup(&state);

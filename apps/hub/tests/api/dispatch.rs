@@ -111,7 +111,10 @@ async fn ineligible_slots_and_unmet_capabilities_are_claim_conflicts() {
         .await;
     assert_eq!(rejected.0, 400, "{}", rejected.1);
     assert_eq!(rejected.1["error"], "InvalidInput");
-    assert_eq!(rejected.1["message"], "the request is not valid");
+    assert_eq!(
+        rejected.1["message"],
+        "requiredCapabilities entry \"gpu\" is not a listed capability"
+    );
 }
 
 /// A Task beyond the first bounded scan page is reached by a later pass even though the

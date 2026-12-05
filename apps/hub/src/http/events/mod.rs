@@ -264,7 +264,37 @@ fn sse_event(event: &HubEventEnvelope) -> Event {
 }
 
 /// Read the resume cursor: `Last-Event-ID` wins over `?cursor=<seq>`.
+///
+/// Every query key must be `cursor`, and it may appear at most once. The header is still
+/// authoritative when both are present, so a client can never send a cursor it did not
+/// intend.
 fn resume_cursor(headers: &HeaderMap, query: Option<&str>) -> Result<u64, ApiError> {
+    let mut cursor = None;
+    for pair in query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+    {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        match name {
+            "cursor" => {
+                if cursor.replace(value).is_some() {
+                    return Err(ApiError::invalid_param(
+                        "cursor",
+                        "duplicate query parameter: cursor",
+                        "pass cursor at most once",
+                    ));
+                }
+            }
+            _ => {
+                return Err(ApiError::invalid_param(
+                    name,
+                    format!("unknown query parameter: {name}"),
+                    "check the route documentation for accepted query parameters",
+                ))
+            }
+        }
+    }
     let header = headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok());
@@ -274,12 +304,10 @@ fn resume_cursor(headers: &HeaderMap, query: Option<&str>) -> Result<u64, ApiErr
             .parse::<u64>()
             .map_err(|_| ApiError::bad_request("Last-Event-ID must be an event sequence"));
     }
-    for pair in query.unwrap_or_default().split('&') {
-        if let Some(raw) = pair.strip_prefix("cursor=") {
-            return raw
-                .parse::<u64>()
-                .map_err(|_| ApiError::bad_request("cursor must be an event sequence"));
-        }
+    if let Some(raw) = cursor {
+        return raw
+            .parse::<u64>()
+            .map_err(|_| ApiError::bad_request("cursor must be an event sequence"));
     }
     Ok(0)
 }

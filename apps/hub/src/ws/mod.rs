@@ -221,6 +221,10 @@ async fn lease_loop(
                     }
                     frames::FrameOutcome::Ignored => {}
                     frames::FrameOutcome::Close => break,
+                    frames::FrameOutcome::ProtocolError(reason) => {
+                        close(socket, 1008, reason).await;
+                        return;
+                    }
                 }
             }
             outgoing = rx.recv() => {

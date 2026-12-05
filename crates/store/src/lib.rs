@@ -109,7 +109,7 @@ impl HubStore {
     pub fn open(db_path: &Path) -> Result<Self, StoreError> {
         let parent = db_path
             .parent()
-            .ok_or_else(|| StoreError::invalid("database path has no parent directory"))?;
+            .ok_or_else(|| StoreError::internal("database path has no parent directory"))?;
         ensure_private_dir(parent)?;
         verify_sqlite_sidecars(db_path)?;
         let existed = std::fs::symlink_metadata(db_path).is_ok();

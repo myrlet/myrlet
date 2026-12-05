@@ -4,10 +4,35 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{ErrorResponse, PathError};
-use myrlet_store::StoreError;
+use uuid::Uuid;
+
+mod store;
 
 const UNAUTHORIZED: &str = "invalid or missing bearer token";
+const MISSING_AUTHORIZATION: &str = "missing Authorization header";
+const MALFORMED_AUTHORIZATION: &str = "Authorization header must be \"Bearer <token>\"";
 const INTERNAL: &str = "the hub could not complete the request";
+/// Longest caller-facing `message` field the Hub echoes from a lower layer.
+const MAX_MESSAGE_CHARS: usize = 512;
+
+/// Bound one lower-layer message to a stable caller-facing length.
+pub(crate) fn truncate_message(message: &str) -> String {
+    if message.chars().count() <= MAX_MESSAGE_CHARS {
+        return message.to_string();
+    }
+    message.chars().take(MAX_MESSAGE_CHARS).collect()
+}
+
+/// Optional corrective fields that only some failures carry.
+#[derive(Debug, Clone, Default)]
+struct ErrorDetails {
+    /// Next action for a caller that never read the documentation.
+    hint: Option<String>,
+    /// Body field that was rejected.
+    field: Option<String>,
+    /// Query, path, or header parameter that was rejected.
+    param: Option<String>,
+}
 
 /// One client-visible failure carrying a stable code and a fixed safe message.
 #[derive(Debug, Clone)]
@@ -15,6 +40,8 @@ pub struct ApiError {
     status: StatusCode,
     code: &'static str,
     message: String,
+    /// Boxed so the common `Result<_, ApiError>` stays small on every handler frame.
+    details: Option<Box<ErrorDetails>>,
     /// Required permission tier for a `403`, when the failure is a tier denial.
     required_tier: Option<&'static str>,
     /// The caller's authenticated tier for a `403`, when it is a tier denial.
@@ -27,6 +54,7 @@ impl ApiError {
             status,
             code,
             message: message.into(),
+            details: None,
             required_tier: None,
             current_tier: None,
         }
@@ -46,6 +74,24 @@ impl ApiError {
         Self::new(StatusCode::UNAUTHORIZED, "Unauthorized", UNAUTHORIZED)
     }
 
+    /// No `Authorization` header was presented at all.
+    pub fn missing_authorization() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "Unauthorized",
+            MISSING_AUTHORIZATION,
+        )
+    }
+
+    /// An `Authorization` header was presented but is not `Bearer <token>`.
+    pub fn malformed_authorization() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "Unauthorized",
+            MALFORMED_AUTHORIZATION,
+        )
+    }
+
     /// A valid credential whose permission tier is insufficient.
     ///
     /// The required and current tiers are named only for an already-authenticated caller,
@@ -59,6 +105,7 @@ impl ApiError {
             status: StatusCode::FORBIDDEN,
             code: "Forbidden",
             message: message.into(),
+            details: None,
             required_tier: Some(required_tier),
             current_tier: Some(current_tier),
         }
@@ -76,6 +123,49 @@ impl ApiError {
         Self::new(StatusCode::BAD_REQUEST, "BadRequest", message)
     }
 
+    /// A rejected body field: `field` names it and `hint` says how to correct it.
+    pub fn invalid_field(
+        field: impl Into<String>,
+        message: impl Into<String>,
+        hint: impl Into<String>,
+    ) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, "InvalidInput", message)
+            .with_field(field)
+            .with_hint(hint)
+    }
+
+    /// A rejected query, path, or header parameter: `param` names it and `hint` says how to
+    /// correct it.
+    pub fn invalid_param(
+        param: impl Into<String>,
+        message: impl Into<String>,
+        hint: impl Into<String>,
+    ) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, "InvalidInput", message)
+            .with_param(param)
+            .with_hint(hint)
+    }
+
+    fn details_mut(&mut self) -> &mut ErrorDetails {
+        self.details
+            .get_or_insert_with(|| Box::new(ErrorDetails::default()))
+    }
+
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.details_mut().hint = Some(hint.into());
+        self
+    }
+
+    pub fn with_field(mut self, field: impl Into<String>) -> Self {
+        self.details_mut().field = Some(field.into());
+        self
+    }
+
+    pub fn with_param(mut self, param: impl Into<String>) -> Self {
+        self.details_mut().param = Some(param.into());
+        self
+    }
+
     /// The requested resource does not exist or is concealed from this caller.
     pub fn not_found() -> Self {
         Self::new(
@@ -85,12 +175,21 @@ impl ApiError {
         )
     }
 
-    /// The presented connection token is no longer current.
-    pub fn stale_write() -> Self {
+    /// A Worker write arrived without the required `Myrlet-Connection-Id` header.
+    pub fn missing_connection_id() -> Self {
         Self::new(
             StatusCode::CONFLICT,
             "StaleWrite",
-            "a missing or superseded connection token was rejected",
+            "missing Myrlet-Connection-Id header",
+        )
+    }
+
+    /// The Worker's presented token was replaced by a newer live session.
+    pub fn superseded_connection() -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            "StaleWrite",
+            "the connection token was superseded",
         )
     }
 
@@ -123,157 +222,30 @@ impl ApiError {
     }
 }
 
-impl From<StoreError> for ApiError {
-    fn from(error: StoreError) -> Self {
-        let (status, code, message) = match error {
-            StoreError::NotFound => return Self::not_found(),
-            StoreError::IdempotencyConflict => (
-                StatusCode::CONFLICT,
-                "IdempotencyConflict",
-                "the Idempotency-Key was reused with a different request",
-            ),
-            StoreError::AlreadyClaimed => (
-                StatusCode::CONFLICT,
-                "AlreadyClaimed",
-                "the task is already claimed",
-            ),
-            StoreError::InvalidTransition => (
-                StatusCode::CONFLICT,
-                "InvalidTransition",
-                "the task cannot make this transition",
-            ),
-            StoreError::StaleWrite => (
-                StatusCode::CONFLICT,
-                "StaleObservation",
-                "an older report observation stamp was rejected",
-            ),
-            StoreError::CapabilityExists => (
-                StatusCode::CONFLICT,
-                "CapabilityExists",
-                "a capability with this name already exists",
-            ),
-            StoreError::CapabilityInUse => (
-                StatusCode::CONFLICT,
-                "CapabilityInUse",
-                "a non-terminal task still requires this capability",
-            ),
-            StoreError::WorkspaceExists => (
-                StatusCode::CONFLICT,
-                "WorkspaceExists",
-                "a workspace with this id already exists",
-            ),
-            StoreError::WorkspaceInUse => (
-                StatusCode::CONFLICT,
-                "WorkspaceInUse",
-                "a task still references this workspace",
-            ),
-            StoreError::WorkspaceProtected => (
-                StatusCode::CONFLICT,
-                "WorkspaceProtected",
-                "the general workspace cannot be deleted",
-            ),
-            StoreError::OwnerTierRequired => {
-                return Self::forbidden(
-                    "the owner or admin tier is required for coordination",
-                    "worker",
-                    "owner",
-                );
-            }
-            StoreError::NotTaskOwner => (
-                StatusCode::FORBIDDEN,
-                "NotTaskOwner",
-                "the worker is not the owner of this task or one of its ancestors",
-            ),
-            StoreError::ContextSnapshotTooLarge { size, limit } => {
-                return Self::new(
-                    StatusCode::CONFLICT,
-                    "ContextSnapshotTooLarge",
-                    format!(
-                        "the resolved context snapshot is {size} bytes, exceeding the {limit} byte limit"
-                    ),
-                );
-            }
-            StoreError::ArchiveOffsetGap => (
-                StatusCode::CONFLICT,
-                "ArchiveOffsetGap",
-                "the archive chunk offset leaves a gap; resume from the acknowledged offset",
-            ),
-            StoreError::ArchiveConflict => (
-                StatusCode::CONFLICT,
-                "ArchiveConflict",
-                "the archive chunk conflicts with already accepted bytes",
-            ),
-            StoreError::ArchiveTooLarge => (
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "ArchiveTooLarge",
-                "the archive exceeds the fixed compressed or uncompressed size bound",
-            ),
-            StoreError::ArchiveVerificationFailed => (
-                StatusCode::CONFLICT,
-                "ArchiveVerificationFailed",
-                "the declared archive length or checksum does not match the uploaded stream",
-            ),
-            StoreError::ArtifactConflict => (
-                StatusCode::CONFLICT,
-                "ArtifactConflict",
-                "the Artifact ID was reused with different metadata or bytes",
-            ),
-            StoreError::ArtifactOffsetGap => (
-                StatusCode::CONFLICT,
-                "ArtifactOffsetGap",
-                "the Artifact chunk offset leaves a gap; resume from the acknowledged offset",
-            ),
-            StoreError::ArtifactVerificationFailed => (
-                StatusCode::CONFLICT,
-                "ArtifactVerificationFailed",
-                "the declared Artifact length or checksum does not match the uploaded bytes",
-            ),
-            StoreError::ArtifactLimitExceeded => (
-                StatusCode::CONFLICT,
-                "ArtifactLimitExceeded",
-                "the Task already has the maximum number of Artifacts",
-            ),
-            StoreError::ArtifactTooLarge => (
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "ArtifactTooLarge",
-                "the Artifact or chunk exceeds a fixed size bound",
-            ),
-            StoreError::LinkConflict => (
-                StatusCode::CONFLICT,
-                "LinkConflict",
-                "the Link ID was reused with different metadata",
-            ),
-            StoreError::LinkLimitExceeded => (
-                StatusCode::CONFLICT,
-                "LinkLimitExceeded",
-                "the Task already has the maximum number of Links",
-            ),
-            StoreError::InvalidInput(_) => (
-                StatusCode::BAD_REQUEST,
-                "InvalidInput",
-                "the request is not valid",
-            ),
-            StoreError::CursorExpired => (
-                StatusCode::GONE,
-                "CursorExpired",
-                "the event cursor is older than the retained window; reload the snapshot",
-            ),
-            StoreError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized", UNAUTHORIZED),
-            internal => {
-                tracing::error!(error = %internal, "internal store failure");
-                (StatusCode::INTERNAL_SERVER_ERROR, "InternalError", INTERNAL)
-            }
-        };
-        Self::new(status, code, message)
-    }
-}
-
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = self.status;
+        // A request id correlates a server-side failure with its Hub log; a caller error is
+        // self-explanatory and gets no id.
+        let request_id = status
+            .is_server_error()
+            .then(|| format!("req_{}", Uuid::new_v4().simple()));
+        if let Some(request_id) = &request_id {
+            tracing::error!(
+                request_id = %request_id,
+                code = self.code,
+                message = %self.message,
+                "request failed"
+            );
+        }
+        let details = self.details.unwrap_or_default();
         let body = ErrorResponse {
             error: self.code.to_string(),
             message: self.message,
+            hint: details.hint,
+            field: details.field,
+            param: details.param,
+            request_id,
             required_tier: self.required_tier.map(str::to_string),
             current_tier: self.current_tier.map(str::to_string),
         };

@@ -232,6 +232,65 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
     assert_eq!(stored.cancel_reason.as_deref(), Some("stopped"));
 }
 
+/// A frame that is not JSON, or names another Worker or protocol version, closes `1008`
+/// instead of being treated as an ordinary ignored frame.
+#[test]
+fn malformed_and_foreign_frames_are_protocol_errors() {
+    let worker_id = WorkerId::new(WORKER);
+    assert_eq!(
+        parse_envelope("not json", &worker_id),
+        Err(FrameOutcome::ProtocolError(
+            "worker frame is not valid JSON"
+        ))
+    );
+
+    let frame = |version: &str, worker: &str| {
+        json!({
+            "v": version,
+            "kind": "worker.heartbeat",
+            "messageId": "msg_000000000000",
+            "workerId": worker,
+            "sentAtMs": 0,
+            "payload": {},
+        })
+        .to_string()
+    };
+    let expected = "worker frame version or workerId does not match this session";
+    assert_eq!(
+        parse_envelope(
+            &frame(WORKER_PROTOCOL_VERSION, "wkr_000000000001"),
+            &worker_id
+        ),
+        Err(FrameOutcome::ProtocolError(expected))
+    );
+    assert_eq!(
+        parse_envelope(&frame("myrlet.worker/0", WORKER), &worker_id),
+        Err(FrameOutcome::ProtocolError(expected))
+    );
+}
+
+/// A `task.cancelled` frame whose payload does not decode is a protocol error, not an
+/// inapplicable frame that leaves the session open.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invalid_cancelled_payload_is_a_protocol_error() {
+    let (_home, state, worker_id) = hub_with_worker().await;
+    let _conn = install(&state, &worker_id, "conn_live").await;
+
+    let outcome = dispatch(
+        &state,
+        &worker_id,
+        "conn_live",
+        WorkerWireKind::TaskCancelled,
+        json!({ "taskId": 7 }),
+        i64::MAX,
+    )
+    .await;
+    assert_eq!(
+        outcome,
+        Dispatched::ProtocolError("task.cancelled payload is invalid")
+    );
+}
+
 /// A current session's heartbeat still works normally.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_current_session_heartbeats() {

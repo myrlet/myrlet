@@ -8,7 +8,7 @@ This document is the wire-contract reference: route tables, request/response DTO
 
 ### Error body
 
-Every failure returns `{ "error": "<StableCode>", "message": "<fixed safe message>" }` without leaking internal SQLite causes. A permission-tier denial adds two optional fields so a client can explain the refusal without inventing policy:
+Every failure returns `{ "error": "<StableCode>", "message": "<fixed safe message>" }` without leaking internal SQLite, I/O, or filesystem causes. A permission-tier denial adds two optional fields so a client can explain the refusal without inventing policy:
 
 ```json
 {
@@ -19,7 +19,16 @@ Every failure returns `{ "error": "<StableCode>", "message": "<fixed safe messag
 }
 ```
 
-`401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. `404 NotFound` may conceal a Task outside a Worker's visibility boundary.
+Every error body may also carry these optional, omitted-when-absent fields:
+
+- `hint` — the next action that corrects the request, for a caller that never read this document.
+- `field` — the request-body field that was rejected (for example a serde `unknown field` or `missing field` name).
+- `param` — the query, path, or header parameter that was rejected.
+- `requestId` — present **only** on a `5xx`, where it correlates the response with the Hub log. It is never an authorization, idempotency, or lookup capability, and `4xx` responses never include it.
+
+A `400 InvalidInput` names the offending `param` or `field` where the Hub can identify it (malformed path identifiers, out-of-range query bounds, duplicate or unknown query parameters); a `400 BadRequest` covers a structurally invalid JSON body and reports the serde message (bounded) so the client can see which field or type was wrong. A malformed identifier in the path is `400 InvalidInput`; a syntactically valid identifier that is simply outside the caller's visibility boundary still follows its route's concealment rule (`404 NotFound`). Query bounds such as `limit` and `maxDepth` are rejected when out of range and never silently clamped.
+
+`401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. It distinguishes a missing `Authorization` header, a header that is not `Bearer <token>`, and an unknown token in its `message`. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. `404 NotFound` may conceal a Task outside a Worker's visibility boundary. A `405 MethodNotAllowed` carries an `Allow` header listing the methods the matched route accepts.
 
 Workspace catalog failures use `409 WorkspaceExists`, `409 WorkspaceProtected`, and `409 WorkspaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `workspaceId` is `400 InvalidInput`. A claim whose resolved context snapshot exceeds the fixed budget returns `409 ContextSnapshotTooLarge` and names the measured size and limit in its message. Deliverable and Artifact validation, size, offset, and integrity errors are defined in [Deliverable Artifact and Link reporting](#deliverable-artifact-and-link-reporting).
 
@@ -74,9 +83,9 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 `GET /v1/tasks` accepts optional filters and keyset pagination and keeps its bounded newest-first default:
 
 - Filters: `status` (one of the five Task states), `parentTaskId`, `workspaceId`, `claimedWorkerId`, `ownerWorkerId`. Filters combine with `AND`; an absent filter is not applied. `workspaceId` is an exact match against the Task's referenced [Workspace](workspaces.md).
-- Pagination: `limit` (`1..=2000`, default `500`) and `cursor`. The cursor is the opaque `nextCursor` a previous response returned. The page is ordered by `(createdAtMs DESC, id DESC)`; the cursor encodes the last returned `(createdAtMs, id)`, so a page continues strictly after it without offset drift as new Tasks arrive.
+- Pagination: `limit` (`1..=2000`, default `500`) and `cursor`. A `limit` outside the range is `400 InvalidInput` naming `limit`; it is never clamped. The cursor is the opaque `nextCursor` a previous response returned. The page is ordered by `(createdAtMs DESC, id DESC)`; the cursor encodes the last returned `(createdAtMs, id)`, so a page continues strictly after it without offset drift as new Tasks arrive.
 - Every page reports `totalTasks` (the total matching the filters, not the page), `truncated` (whether more matches remain), `nextCursor` (`null` on the last page), and `eventCursor`. A Task summary shape is unchanged from the Snapshot summary.
-- An unknown Task list or tree query parameter, unknown `status` value, or malformed `cursor` is `400 BadRequest`; filtering never bypasses authorization (the route stays Owner/Admin).
+- An unknown or repeated Task list query parameter, unknown `status` value, or malformed `cursor` is a `400`; filtering never bypasses authorization (the route stays Owner/Admin).
 
 ### Eligibility diagnostics
 
@@ -115,12 +124,12 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | `GET /v1/snapshot` | Owner/Admin. Primary global read view: cluster/Worker inventory, bounded Task summaries, current claims & Progress summaries, and current `eventCursor`. Includes Worker-reported Agent runtime observations only where such telemetry is available. |
 | `GET /v1/tasks` | Owner/Admin. Bounded global Task summaries, newest-first by default, with optional `status`, `parentTaskId`, `workspaceId`, `claimedWorkerId`, and `ownerWorkerId` filters and keyset pagination by `(?cursor=, ?limit=)`; returns `totalTasks`, `truncated`, `nextCursor`, and `eventCursor`. See [Task list filters and pagination](#task-list-filters-and-pagination). |
 | `GET /v1/tasks/{id}` | Owner/Admin may read any Task in full. Worker may read its claimed Task in full, or a directly related Task as a limited summary. |
-| `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its claimed Task and returns only one-hop related-Task summaries. Optional `?direction=ancestors|descendants` (default `descendants`), `?maxDepth=<1..5>` (default `5`), and `?limit=<1..500>` (default `200`) bound the walk; an unknown direction is `400 BadRequest` and `truncated` reports whether the bound clipped the tree. |
+| `GET /v1/tasks/{id}/tree` | Owner/Admin may read the bounded tree. Worker access is anchored to its claimed Task and returns only one-hop related-Task summaries. Optional `?direction=ancestors\|descendants` (default `descendants`), `?maxDepth=<1..5>` (default `5`), and `?limit=<1..500>` (default `200`) bound the walk; an unknown or repeated parameter, an unknown direction, or an out-of-range `maxDepth` / `limit` is `400 InvalidInput` (never clamped), and `truncated` reports whether the bound clipped the tree. |
 | `GET /v1/tasks/{id}/eligibility` | Owner/Admin may inspect any Task. Worker may inspect only its claimed Task or a directly related Task. Returns read-only claimability diagnostics: `claimable`, `blockedBy`, and the `diagnostics` hints below. |
-| `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated Activity timeline ordered by `seq`. |
+| `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>` | Owner/Admin for any Task; the claiming Worker for its own Task. Paginated Activity timeline ordered by `seq`. `after` and `limit` are the only accepted query parameters; an unknown or repeated parameter or an out-of-range `limit` (`1..=1000`, default `200`) is `400 InvalidInput`. |
 | `GET /v1/tasks/{id}/archive` | Owner/Admin for any Task; the claiming Worker for its own Task. The exact uncompressed Harness stdout bytes; `404` when absent or unconfirmed. Never included in summaries or related reads. |
 | `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}` | Owner/Admin for any Task; the claiming Worker for its own Task. Downloads one confirmed Artifact as an attachment. |
-| `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`). Worker credentials do not receive the global event stream. A Worker stream is revalidated against its original credential before it emits: once before replay, on each trust signal for its Worker, and on a 60-second safety tick that runs throughout the stream — replay included. Demotion, revocation, or rotation ends it without emitting a later protected event. Termination is not atomic: frames already written to the transport are delivered data, so the guarantee covers events not yet emitted. The revalidation rule is owned by [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). |
+| `GET /v1/events` | Owner/Admin. Resumable global SSE invalidation stream (`Last-Event-ID` or `?cursor=<seq>`; `Last-Event-ID` wins when both are present). `cursor` is the only accepted query parameter; an unknown or repeated parameter is `400 InvalidInput`. Worker credentials do not receive the global event stream. A Worker stream is revalidated against its original credential before it emits: once before replay, on each trust signal for its Worker, and on a 60-second safety tick that runs throughout the stream — replay included. Demotion, revocation, or rotation ends it without emitting a later protected event. Termination is not atomic: frames already written to the transport are delivered data, so the guarantee covers events not yet emitted. The revalidation rule is owned by [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers). |
 | `GET /v1/workers` | Owner/Admin. Owner receives operational status, scheduling-relevant inventory (`slots`, `capabilities`, ordered `executors` with their advisory `models`), the derived `unknownCapabilities` list, and the Worker `name` and `roles`; Admin additionally receives administration-only fields. |
 | `GET /v1/workers/{id}` | Owner/Admin. Owner receives Worker status, scheduling inventory (with derived `unknownCapabilities`), Hub-stored `name` and `roles`, and reported Agent runtime observations; Admin receives the full administrative view. |
 | `GET /v1/settings/security-trust` | Admin only. Read the Hub-wide trust policy `requireWorkerApproval`. Its semantics are owned by [Authorization — Worker trust and approval](authorization.md#worker-trust-and-approval). |
