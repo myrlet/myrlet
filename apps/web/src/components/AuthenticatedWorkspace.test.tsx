@@ -105,14 +105,12 @@ function Harness({
 }
 
 describe("AuthenticatedWorkspace navigation defaults", () => {
-  it("opens on Canvas with All Tasks, Canvas and All leading their toggles", () => {
+  it("opens on Canvas with List panel closed and All leading the perspective toggle", () => {
     render(<Harness calls={[]} />);
 
-    const viewSwitch = screen.getByRole("group", { name: "Task view" });
-    const viewButtons = within(viewSwitch).getAllByRole("button");
-    expect(viewButtons.map((button) => button.textContent)).toEqual(["Canvas", "List"]);
-    expect(viewButtons[0]?.getAttribute("aria-pressed")).toBe("true");
-    expect(viewButtons[1]?.getAttribute("aria-pressed")).toBe("false");
+    const listGroup = screen.getByRole("group", { name: "Task list panel" });
+    const listBtn = within(listGroup).getByRole("button", { name: "List" });
+    expect(listBtn.getAttribute("aria-pressed")).toBe("false");
 
     const perspectiveSwitch = screen.getByRole("group", { name: "Task perspective" });
     const perspectiveButtons = within(perspectiveSwitch).getAllByRole("button");
@@ -134,11 +132,11 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     /* All three assertions run: no early `return waitFor(...)`, whose trailing
        `expect`s would settle after the test already resolved. */
     await waitFor(() => {
-      expect(screen.getByText("没有任务符合当前筛选")).toBeTruthy();
-      expect(screen.queryByText("此工作区没有任务")).toBeNull();
+      expect(screen.getByText("No Tasks match the current filters")).toBeTruthy();
+      expect(screen.queryByText("No Tasks in this workspace")).toBeNull();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "查看全部任务" }));
+    fireEvent.click(screen.getByRole("button", { name: "View all Tasks" }));
 
     expect(
       within(perspective).getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
@@ -176,13 +174,13 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
     const statusMenu = screen.getByRole("menu", { name: "Filter by status" });
     const queuedOption = within(statusMenu).getByRole("menuitemcheckbox", {
-      name: /待认领/,
+      name: /Queued/,
     });
     // The filter menu teaches the mapping: shared 16px icon plus visible label.
     expect(queuedOption.querySelector('svg.status-icon[data-status="queued"]')).not.toBeNull();
-    expect(within(queuedOption).getByText("待认领")).toBeTruthy();
+    expect(within(queuedOption).getByText("Queued")).toBeTruthy();
     fireEvent.click(queuedOption);
-    expect(screen.getByRole("button", { name: "待认领" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Queued" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Workers" }));
     const panel = document.querySelector(".workers-panel");
@@ -204,7 +202,7 @@ describe("AuthenticatedWorkspace Worker administration", () => {
   }
 
   function showList(): void {
-    const viewSwitch = screen.getByRole("group", { name: "Task view" });
+    const viewSwitch = screen.getByRole("group", { name: "Task list panel" });
     fireEvent.click(within(viewSwitch).getByRole("button", { name: "List" }));
   }
 
@@ -214,6 +212,7 @@ describe("AuthenticatedWorkspace Worker administration", () => {
     const panel = openWorkers();
     expect(panel).not.toBeNull();
     expect(await within(panel).findByRole("button", { name: /Pair worker/i })).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("option"));
     expect(within(panel).getByLabelText("More actions")).toBeTruthy();
   });
 
@@ -228,13 +227,13 @@ describe("AuthenticatedWorkspace Worker administration", () => {
       />,
     );
 
-    showList();
-    const row = document.querySelector<HTMLElement>('.list-row[data-task-id="task-target"]');
-    expect(row).not.toBeNull();
-    fireEvent.click(row as HTMLElement);
+    const card = document.querySelector<HTMLElement>('.atlas-node[data-task-id="task-target"]');
+    expect(card).not.toBeNull();
+    fireEvent.click(card as HTMLElement);
     await waitFor(() => expect(calls).toContain(TARGET.id));
 
     const panel = openWorkers();
+    fireEvent.click(within(panel).getByRole("option"));
     expect(within(panel).queryByRole("button", { name: /Pair worker/i })).toBeNull();
     expect(within(panel).queryByLabelText("More actions")).toBeNull();
     expect(within(panel).queryByRole("button", { name: /^Approve/i })).toBeNull();
@@ -253,7 +252,7 @@ describe("AuthenticatedWorkspace Worker administration", () => {
     );
 
     showList();
-    expect(document.querySelector('.list-row[data-task-id="task-target"]')).not.toBeNull();
+    expect(document.querySelector('.list-panel-row[data-task-id="task-target"]')).not.toBeNull();
 
     let panel = openWorkers();
     expect(within(panel).queryByRole("button", { name: /Pair worker/i })).toBeNull();

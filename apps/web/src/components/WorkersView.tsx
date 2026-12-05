@@ -1,20 +1,16 @@
 /**
- * Workers & Pairing — the master–detail inventory shared by the wide overlay.
+ * Workers & Pairing — Overview-first full-width Worker list with an on-demand
+ * right-side Detail Drawer.
  *
- * The header is a single telemetry row: a live online/offline/Slots-free pill, an
- * amber pending chip when any Worker awaits approval, the status filter pills
- * with their counts, the pairing trigger, and the close button. Below it, a
- * fixed-width master list on the left stays online-first and a detail canvas on
- * the right opens the selected Worker without any nested accordion.
- *
- * Trust is explicit. A pending Worker can connect but never claims until an
- * Admin approves it. Inventory is shown verbatim; a capability the Hub does not
- * list is flagged. The Hub schedules against the latest reported inventory.
+ * Optimized for observing and comparing ~6–8 Workers simultaneously:
+ * - Header: online count, aggregate free capacity, status filters, Pair Worker, Close.
+ * - Full-width list: one compact row per Worker (Identity | Concurrency | Execution Overview).
+ * - Right-side Drawer: opens on click and keeps the Overview visible behind/beside it.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ArrowLeft, Plus } from "lucide-react";
+import { Plus, X } from "lucide-react";
 
 import type {
   RotateWorkerResponse,
@@ -52,13 +48,13 @@ export interface WorkersViewProps {
   ) => Promise<WorkerUpdateResponse>;
   readonly onFetchWorkerDetail: (workerId: string) => Promise<WorkerDetail>;
   readonly onSelectTask: (taskId: string) => void;
-  /** Narrow the workspace to one Worker's Tasks and close the drawer. */
+  /** Narrow the workspace to one Worker's Tasks and close the overlay. */
   readonly onFocusWorker?: (workerId: string) => void;
-  /** The Worker the workspace is currently focused on, if any. */
+  /** Optional Worker to open directly in the Detail Drawer. */
   readonly focusWorkerId?: string | null;
   readonly onOpenPairing: () => void;
   readonly onCopyText: (label: string, text: string) => void;
-  /** Close the overlay; the header's `×` delegates here. */
+  /** Close the Workers overlay. */
   readonly onClose: () => void;
 }
 
@@ -81,7 +77,7 @@ export function WorkersView(props: WorkersViewProps) {
   } = props;
 
   const [filter, setFilter] = useState<WorkerFilter>("all");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(focusWorkerId);
   const listRef = useRef<HTMLDivElement>(null);
 
   const visible = useMemo(
@@ -89,21 +85,34 @@ export function WorkersView(props: WorkersViewProps) {
     [workers, filter],
   );
 
-  /* Keep the detail canvas on the selected Worker while it is still enrolled:
-     a credential rotation disconnects it, so an Online filter no longer lists
-     it, but the one-time new credential must stay on screen. Otherwise follow
-     the workspace focus when it names a visible row, then the first row. */
+  /* Keep the Drawer open on the selected Worker while it is still enrolled
+     (e.g., credential rotation disconnects it so an Online filter drops it,
+     but the one-time secret must stay visible). Open directly if focusWorkerId
+     is passed; otherwise start with the unobstructed Overview. */
   useEffect(() => {
     setSelectedId((current) => {
       if (current !== null && workers.some((worker) => worker.workerId === current)) {
         return current;
       }
-      if (focusWorkerId !== null && visible.some((worker) => worker.workerId === focusWorkerId)) {
+      if (focusWorkerId !== null && workers.some((worker) => worker.workerId === focusWorkerId)) {
         return focusWorkerId;
       }
-      return visible[0]?.workerId ?? null;
+      return null;
     });
-  }, [workers, visible, focusWorkerId]);
+  }, [workers, focusWorkerId]);
+
+  /* Escape closes the Detail Drawer first, leaving the Overview open. */
+  useEffect(() => {
+    if (selectedId === null) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setSelectedId(null);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [selectedId]);
 
   const counts = useMemo(() => workerCounts(workers), [workers]);
   const filterCounts = useMemo(() => workerFilterCounts(counts), [counts]);
@@ -123,7 +132,6 @@ export function WorkersView(props: WorkersViewProps) {
     [workers, selectedId],
   );
 
-  /* Dispatched claims per Worker: occupied Slots and their detail rows. */
   const claimsByWorker = useMemo(() => {
     const claims = new Map<string, SnapshotTaskSummary[]>();
     for (const task of tasks ?? NO_TASKS) {
@@ -135,10 +143,12 @@ export function WorkersView(props: WorkersViewProps) {
     return claims;
   }, [tasks]);
 
-  const selectWorker = useCallback((workerId: string) => setSelectedId(workerId), []);
+  const selectWorker = useCallback((workerId: string) => {
+    setSelectedId((current) => (current === workerId ? null : workerId));
+  }, []);
 
-  /* Roving keyboard: ArrowUp/ArrowDown moves the selection while focus is in the
-     list, and the newly selected row keeps focus. */
+  const closeDrawer = useCallback(() => setSelectedId(null), []);
+
   const onListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     if (visible.length === 0) return;
@@ -166,20 +176,31 @@ export function WorkersView(props: WorkersViewProps) {
         <span className="workers-telemetry-pill" aria-label="Worker telemetry">
           <span className="workers-telemetry-dot" aria-hidden="true" />
           <span className="tabular">
-            {counts.online} 在线 · 剩余 {onlineSlots.free}/{onlineSlots.total} 并发
+            {counts.online} online · {onlineSlots.free}/{onlineSlots.total} free
           </span>
         </span>
         {offlineWorkers.length === 0 ? null : (
           <span className="workers-telemetry-pill" data-offline="true">
             <span className="tabular">
-              {offlineWorkers.length} 离线 · 上次报告容量 {offlineSlots.total}
+              {offlineWorkers.length} offline · last reported {offlineSlots.total}
             </span>
           </span>
         )}
         {counts.pending > 0 ? (
-          <span className="workers-pending-chip" data-tone="pending">
+          <button
+            type="button"
+            className="workers-pending-chip"
+            data-tone="pending"
+            data-active={filter === "pending" ? "true" : undefined}
+            title={
+              filter === "pending"
+                ? "Show all Workers"
+                : "Filter to Workers awaiting approval"
+            }
+            onClick={() => setFilter((current) => (current === "pending" ? "all" : "pending"))}
+          >
             {counts.pending} Pending
-          </span>
+          </button>
         ) : null}
         <span className="view-header-spacer" />
         {workers.length > 0 ? (
@@ -212,11 +233,11 @@ export function WorkersView(props: WorkersViewProps) {
         <button
           type="button"
           className="icon-button worker-drawer-close"
-          aria-label="返回任务"
-          title="返回任务"
+          aria-label="Close Workers"
+          title="Close Workers"
           onClick={onClose}
         >
-          <ArrowLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+          <X size={15} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </header>
 
@@ -228,7 +249,7 @@ export function WorkersView(props: WorkersViewProps) {
               <span>Pair the first Worker, then start its daemon.</span>
               <button type="button" className="button button-primary" onClick={onOpenPairing}>
                 <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
-                <span>配对第一台 Worker</span>
+                <span>Pair your first Worker</span>
               </button>
             </>
           ) : null}
@@ -242,33 +263,43 @@ export function WorkersView(props: WorkersViewProps) {
           </button>
         </div>
       ) : (
-        <div className="workers-master-detail">
-          <div
-            ref={listRef}
-            className="workers-master"
-            role="listbox"
-            aria-label="Workers"
-            onKeyDown={onListKeyDown}
-          >
-            <ul className="workers-master-list" role="presentation">
-              {visible.map((worker) => (
-                <WorkerRow
-                  key={worker.workerId}
-                  worker={worker}
-                  assignments={claimsByWorker.get(worker.workerId) ?? NO_TASKS}
-                  selected={selectedId === worker.workerId}
-                  tabIndex={selectedId === worker.workerId ? 0 : -1}
-                  onSelect={selectWorker}
-                />
-              ))}
-            </ul>
+        <div className="workers-overview-stage" data-drawer-open={selected !== null ? "true" : undefined}>
+          <div className="workers-overview-main">
+            <div className="workers-overview-head" aria-hidden="true">
+              <span>Worker</span>
+              <span>Harnesses</span>
+              <span>Concurrency</span>
+              <span>Active Tasks</span>
+            </div>
+            <div
+              ref={listRef}
+              className="workers-overview-scroll"
+              role="listbox"
+              aria-label="Workers"
+              onKeyDown={onListKeyDown}
+            >
+              <ul className="workers-overview-list" role="presentation">
+                {visible.map((worker, index) => (
+                  <WorkerRow
+                    key={worker.workerId}
+                    worker={worker}
+                    assignments={claimsByWorker.get(worker.workerId) ?? NO_TASKS}
+                    selected={selectedId === worker.workerId}
+                    tabIndex={
+                      selectedId === worker.workerId || (selectedId === null && index === 0)
+                        ? 0
+                        : -1
+                    }
+                    onSelect={selectWorker}
+                    onSelectTask={onSelectTask}
+                  />
+                ))}
+              </ul>
+            </div>
           </div>
-          <div className="workers-detail">
-            {selected === null ? (
-              <div className="pane-empty">
-                <span className="pane-empty-title">Select a Worker</span>
-              </div>
-            ) : (
+
+          {selected !== null ? (
+            <aside className="workers-detail-drawer" aria-label={`${selected.name ?? selected.workerId} detail drawer`}>
               <WorkerDetailCanvas
                 key={selected.workerId}
                 worker={selected}
@@ -284,9 +315,10 @@ export function WorkersView(props: WorkersViewProps) {
                 onFocusWorker={onFocusWorker}
                 onOpenPairing={onOpenPairing}
                 onCopyText={onCopyText}
+                onCloseDrawer={closeDrawer}
               />
-            )}
-          </div>
+            </aside>
+          ) : null}
         </div>
       )}
     </section>

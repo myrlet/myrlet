@@ -3,8 +3,8 @@
  *
  * Every view renders Task status, cancellation, time, and counts through these
  * helpers so wording and provenance stay truthful and identical everywhere.
- * Notably `finished` reads "已结束" — never "已完成", "成功", or a green
- * checkmark. The wire enum stays English; only the visible label is Chinese.
+ * Notably `finished` reads "Finished" — never "Succeeded", "Completed", or a
+ * green checkmark. The wire enum stays English and the visible labels are too.
  * Pure Task Tree projection lives in `model/taskTree.ts`.
  */
 
@@ -21,7 +21,7 @@ import type {
 /* --------------------------------------------------------------------- */
 
 export interface TaskStatusMeta {
-  /** Concise visible label. `finished` is always "已结束". */
+  /** Concise visible label. `finished` is always "Finished". */
   readonly label: string;
   /** CSS tone suffix (`data-tone`), also the status token family name. */
   readonly tone: TaskStatus;
@@ -33,33 +33,33 @@ export interface TaskStatusMeta {
 
 export const TASK_STATUS_META: Readonly<Record<TaskStatus, TaskStatusMeta>> = {
   held: {
-    label: "等依赖",
+    label: "Held",
     tone: "held",
-    description: "已提交，但前置任务尚未结束。",
+    description: "Submitted, but prerequisite Tasks have not finished.",
     terminal: false,
   },
   queued: {
-    label: "待认领",
+    label: "Queued",
     tone: "queued",
-    description: "已获授权，等待符合条件的 Worker 认领。",
+    description: "Authorized and waiting for a matching Worker to claim it.",
     terminal: false,
   },
   dispatched: {
-    label: "已认领",
+    label: "Dispatched",
     tone: "dispatched",
-    description: "Worker 已认领此任务；处理可能尚未开始。",
+    description: "A Worker has claimed this Task; processing may not have started yet.",
     terminal: false,
   },
   finished: {
-    label: "已结束",
+    label: "Finished",
     tone: "finished",
-    description: "Worker 报告处理已结束，不代表成功或失败。",
+    description: "The Worker reported that processing ended; this does not mean success or failure.",
     terminal: true,
   },
   cancelled: {
-    label: "已取消",
+    label: "Cancelled",
     tone: "cancelled",
-    description: "已明确取消，终态。",
+    description: "Explicitly cancelled; terminal.",
     terminal: true,
   },
 };
@@ -85,7 +85,7 @@ export const CANCEL_STATE_LABELS: Readonly<Record<CancelState, string>> = {
 };
 
 export const EXECUTOR_KIND_LABELS: Readonly<Record<ExecutorKind, string>> = {
-  claude: "Claude Code",
+  claude: "Claude",
   codex: "Codex",
   pi: "Pi",
   process: "Process",
@@ -165,7 +165,7 @@ export function formatCompactDateTime(ms: number): string {
   const date = new Date(ms);
   const now = new Date();
   if (Number.isNaN(date.getTime())) {
-    return "时间未知";
+    return "Unknown time";
   }
   const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
   if (

@@ -14,6 +14,7 @@ interface RowHeaderProps {
   readonly expanded: boolean;
   readonly bodyId: string;
   readonly icon: ReactNode;
+  readonly trailing?: ReactNode;
   readonly onToggle: () => void;
 }
 
@@ -28,10 +29,11 @@ export function RowHeader({
   expanded,
   bodyId,
   icon,
+  trailing,
   onToggle,
 }: RowHeaderProps) {
   const showStatus =
-    statusLabel !== null && (expanded || status === "running" || status === "incomplete");
+    statusLabel !== null && (status === "running" || status === "incomplete");
   return (
     <div className="activity-row-head">
       {icon}
@@ -45,7 +47,7 @@ export function RowHeader({
           aria-expanded={expanded}
           aria-controls={bodyId}
           onClick={onToggle}
-          title={expanded ? "收起此项" : "展开此项"}
+          title={expanded ? "Collapse this item" : "Expand this item"}
         >
           <ChevronRight size={12} aria-hidden="true" className="activity-chevron" />
           <span className="activity-kind">{label}</span>
@@ -59,15 +61,17 @@ export function RowHeader({
           </span>
         </button>
       ) : (
-        <>
+        <span className="activity-toggle-static">
+          <span className="activity-chevron-spacer" aria-hidden="true" />
           <span className="activity-kind">{label}</span>
           {preview !== null ? (
             <span className="activity-row-preview" title={preview}>
               {preview}
             </span>
           ) : null}
-        </>
+        </span>
       )}
+      {trailing ?? null}
       {showStatus ? (
         <span className="activity-status" data-status={status ?? undefined}>
           {statusLabel}
@@ -76,10 +80,10 @@ export function RowHeader({
       {errorKind !== null ? (
         <span
           className="activity-status"
-          data-status="error"
-          title="Harness 上报的错误；Activity 不代表任务最终结论。"
+          data-status={errorKind === "harness" ? "error" : "tool-error"}
+          title="Reported by the Harness; Activity is not a Task verdict."
         >
-          {errorKind === "harness" ? "Harness 错误" : "工具报告错误"}
+          {errorKind === "harness" ? "Harness error" : "Tool reported error"}
         </span>
       ) : null}
     </div>
@@ -115,7 +119,7 @@ export function IoBlock({ label, text, copyName, onCopy, onOpenWide }: IoBlockPr
             className="button button-sm button-ghost activity-io-wide"
             onClick={onOpenWide}
           >
-            宽栏阅读
+            Wide view
           </button>
         )}
       </div>

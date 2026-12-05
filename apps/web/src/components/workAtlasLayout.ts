@@ -6,10 +6,18 @@
  * parent, dependencies, and source.
  */
 
-import type { SnapshotTaskSummary } from "../api/types";
+import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
 
 export const NODE_WIDTH = 264;
-export const NODE_HEIGHT = 140;
+export const NODE_HEIGHT = 148;
+export const NODE_HEIGHT_COMPACT = 66;
+
+/** Terminal archive capsules (`finished` / `cancelled`) compress to half height. */
+export function nodeHeightFor(status: TaskStatus): number {
+  return status === "finished" || status === "cancelled"
+    ? NODE_HEIGHT_COMPACT
+    : NODE_HEIGHT;
+}
 
 export type AtlasEdgeKind = "parent" | "dependency" | "source";
 
@@ -35,6 +43,8 @@ export interface AtlasEdge {
   kind: AtlasEdgeKind;
   sourceId: string;
   targetId: string;
+  sourceStatus: TaskStatus;
+  targetStatus: TaskStatus;
   path: string;
   labelX: number;
   labelY: number;
@@ -152,23 +162,28 @@ function cubicRoute(
  * Horizontal neighbours connect right → left; same-column cards connect bottom
  * → top (or bulge right) so a curve never cuts straight through a card face.
  */
-function routeEdge(source: AtlasPosition, target: AtlasPosition): RoutedEdge {
+function routeEdge(
+  source: AtlasPosition,
+  target: AtlasPosition,
+  sourceHeight: number,
+  targetHeight: number,
+): RoutedEdge {
   if (Math.abs(source.x - target.x) < 40) {
     if (target.y > source.y) {
-      const start = { x: source.x + NODE_WIDTH / 2, y: source.y + NODE_HEIGHT };
+      const start = { x: source.x + NODE_WIDTH / 2, y: source.y + sourceHeight };
       const end = { x: target.x + NODE_WIDTH / 2, y: target.y };
       const lift = Math.max(28, (end.y - start.y) / 2);
       return cubicRoute(start, { x: start.x, y: start.y + lift }, { x: end.x, y: end.y - lift }, end);
     }
-    const start = { x: source.x + NODE_WIDTH, y: source.y + NODE_HEIGHT / 2 };
-    const end = { x: target.x + NODE_WIDTH, y: target.y + NODE_HEIGHT / 2 };
+    const start = { x: source.x + NODE_WIDTH, y: source.y + sourceHeight / 2 };
+    const end = { x: target.x + NODE_WIDTH, y: target.y + targetHeight / 2 };
     const bulge = Math.max(56, Math.abs(end.y - start.y) * 0.35 + 36);
     return cubicRoute(start, { x: start.x + bulge, y: start.y }, { x: end.x + bulge, y: end.y }, end);
   }
 
   const forward = target.x > source.x;
-  const start = { x: forward ? source.x + NODE_WIDTH : source.x, y: source.y + NODE_HEIGHT / 2 };
-  const end = { x: forward ? target.x : target.x + NODE_WIDTH, y: target.y + NODE_HEIGHT / 2 };
+  const start = { x: forward ? source.x + NODE_WIDTH : source.x, y: source.y + sourceHeight / 2 };
+  const end = { x: forward ? target.x : target.x + NODE_WIDTH, y: target.y + targetHeight / 2 };
   const reach = Math.max(48, Math.abs(end.x - start.x) * 0.45);
   return cubicRoute(
     start,
@@ -187,6 +202,10 @@ export function computeAtlasEdges(
 ): AtlasEdge[] {
   const edges: AtlasEdge[] = [];
   const seen = new Set<string>();
+  const statusById = new Map<string, TaskStatus>();
+  for (const task of tasks) {
+    statusById.set(task.id, task.status);
+  }
 
   const add = (kind: AtlasEdgeKind, sourceId: string, targetId: string): void => {
     if (sourceId === targetId) {
@@ -195,11 +214,21 @@ export function computeAtlasEdges(
     const key = `${kind}:${sourceId}->${targetId}`;
     const source = positions.get(sourceId);
     const target = positions.get(targetId);
-    if (seen.has(key) || !source || !target) {
+    const sourceStatus = statusById.get(sourceId);
+    const targetStatus = statusById.get(targetId);
+    if (seen.has(key) || !source || !target || !sourceStatus || !targetStatus) {
       return;
     }
     seen.add(key);
-    edges.push({ key, kind, sourceId, targetId, ...routeEdge(source, target) });
+    edges.push({
+      key,
+      kind,
+      sourceId,
+      targetId,
+      sourceStatus,
+      targetStatus,
+      ...routeEdge(source, target, nodeHeightFor(sourceStatus), nodeHeightFor(targetStatus)),
+    });
   };
 
   for (const task of tasks) {

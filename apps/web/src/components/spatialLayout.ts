@@ -21,19 +21,35 @@
 import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
 import { compareTasks, indexTasks } from "../model/taskIndex";
 import { taskDisplayTitle } from "../model/taskDisplay";
-import { NODE_HEIGHT, NODE_WIDTH, computeAtlasEdges } from "./workAtlasLayout";
+import { NODE_WIDTH, computeAtlasEdges, nodeHeightFor } from "./workAtlasLayout";
 import type { AtlasEdge, AtlasNode, AtlasPosition } from "./workAtlasLayout";
 
 /** Gaps inside a group frame: header band, side padding, and inter-card spacing. */
 export const GROUP_HEADER_HEIGHT = 44;
 export const GROUP_PADDING = 16;
 export const GROUP_GAP_Y = 24;
-export const ZONE_GAP_X = 120;
-/** Gutter between standalone columns: one grid step of breathing room. */
-const STANDALONE_GAP_X = 12;
+export const ZONE_GAP_Y = 44;
+export const STANDALONE_HEADER_HEIGHT = 38;
+/** Gutter between standalone columns and rows. */
+const STANDALONE_GAP_X = 14;
+const STANDALONE_GAP_Y = 14;
+/** Vertical gap between sibling cards inside a DAG tree. */
+const TREE_GAP_Y = 16;
+/** Horizontal gap between tree depth columns. */
+const TREE_GAP_X = 64;
 /** Standalone cards per row: `1` is the single column a narrow stage falls back to. */
 export const DEFAULT_STANDALONE_COLUMNS = 3;
 export const MAX_STANDALONE_COLUMNS = 8;
+
+/** Dashed container framing independent (non-DAG) Tasks below the workflow zone. */
+export interface StandaloneZone {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly count: number;
+  readonly counts: Readonly<Record<TaskStatus, number>>;
+}
 
 /** One framed tree on the canvas. */
 export interface SpatialGroup {
@@ -59,6 +75,8 @@ export interface SpatialLayout {
   readonly groups: readonly SpatialGroup[];
   /** Standalone Tasks, in display order. */
   readonly standalone: readonly SnapshotTaskSummary[];
+  /** Bounding container for the standalone grid when non-empty. */
+  readonly standaloneZone: StandaloneZone | null;
   readonly width: number;
   readonly height: number;
 }
@@ -101,6 +119,7 @@ function draftGroup(
   if (collapsed) {
     // A collapsed group is one summary card, so its frame is the card plus the
     // header band and padding: every other zone keeps its position.
+    const rootHeight = nodeHeightFor(root.status);
     return {
       rootId,
       root,
@@ -113,41 +132,54 @@ function draftGroup(
         },
       ],
       width: NODE_WIDTH + GROUP_PADDING * 2,
-      height: GROUP_HEADER_HEIGHT + NODE_HEIGHT + GROUP_PADDING * 2,
+      height: GROUP_HEADER_HEIGHT + rootHeight + GROUP_PADDING * 1.5,
     };
   }
 
   const nodes: AtlasNode[] = [];
   const placed = new Set<string>();
-  let slotCursor = 0;
+  let yCursor = 0;
   let maxDepth = 0;
 
-  const place = (task: SnapshotTaskSummary, depth: number): void => {
-    if (placed.has(task.id)) return;
+  const place = (task: SnapshotTaskSummary, depth: number): { top: number; bottom: number } => {
+    const height = nodeHeightFor(task.status);
+    if (placed.has(task.id)) return { top: yCursor, bottom: yCursor + height };
     placed.add(task.id);
     maxDepth = Math.max(maxDepth, depth);
     const kids = (childrenByParent.get(task.id) ?? []).filter((kid) => !placed.has(kid.id));
-    const startSlot = slotCursor;
     if (kids.length === 0) {
-      nodes.push({ task, x: depth * (NODE_WIDTH + 56), y: startSlot * (NODE_HEIGHT + 20) });
-      slotCursor += 1;
-      return;
+      const top = yCursor;
+      nodes.push({ task, x: depth * (NODE_WIDTH + TREE_GAP_X), y: top });
+      yCursor = top + height + TREE_GAP_Y;
+      return { top, bottom: top + height };
     }
-    for (const kid of kids) place(kid, depth + 1);
-    const centerSlot = (startSlot + slotCursor - 1) / 2;
-    nodes.push({ task, x: depth * (NODE_WIDTH + 56), y: centerSlot * (NODE_HEIGHT + 20) });
+    let spanTop = Infinity;
+    let spanBottom = -Infinity;
+    for (const kid of kids) {
+      const span = place(kid, depth + 1);
+      spanTop = Math.min(spanTop, span.top);
+      spanBottom = Math.max(spanBottom, span.bottom);
+    }
+    const centerY = Math.max(0, (spanTop + spanBottom - height) / 2);
+    nodes.push({ task, x: depth * (NODE_WIDTH + TREE_GAP_X), y: centerY });
+    return {
+      top: Math.min(spanTop, centerY),
+      bottom: Math.max(spanBottom, centerY + height),
+    };
   };
 
   place(root, 0);
   for (const task of ordered) {
     if (!placed.has(task.id)) {
-      slotCursor += 1;
       place(task, 0);
     }
   }
 
-  const contentWidth = maxDepth * (NODE_WIDTH + 56) + NODE_WIDTH;
-  const contentHeight = Math.max(NODE_HEIGHT, (slotCursor - 1) * (NODE_HEIGHT + 20) + NODE_HEIGHT);
+  const contentWidth = maxDepth * (NODE_WIDTH + TREE_GAP_X) + NODE_WIDTH;
+  const contentHeight = nodes.reduce(
+    (max, node) => Math.max(max, node.y + nodeHeightFor(node.task.status)),
+    nodeHeightFor(root.status),
+  );
   const offsetNodes = nodes.map((node) => ({
     task: node.task,
     x: node.x + GROUP_PADDING,
@@ -160,7 +192,7 @@ function draftGroup(
     tasks: ordered,
     nodes: offsetNodes,
     width: contentWidth + GROUP_PADDING * 2,
-    height: contentHeight + GROUP_HEADER_HEIGHT + GROUP_PADDING * 2,
+    height: contentHeight + GROUP_HEADER_HEIGHT + GROUP_PADDING * 1.5,
   };
 }
 
@@ -224,8 +256,8 @@ export function buildSpatialLayout(
   const groups: SpatialGroup[] = [];
   const nodes: AtlasNode[] = [];
   const positions = new Map<string, AtlasPosition>();
-  let leftY = 0;
-  let leftWidth = 0;
+  let workflowY = 0;
+  let workflowWidth = 0;
 
   for (const draft of groupDrafts) {
     groups.push({
@@ -234,51 +266,75 @@ export function buildSpatialLayout(
       root: draft.root,
       tasks: draft.tasks,
       x: 0,
-      y: leftY,
+      y: workflowY,
       width: draft.width,
       height: draft.height,
       counts: countStatuses(draft.tasks),
       collapsed: collapsedGroups.has(draft.rootId),
     });
     for (const node of draft.nodes) {
-      const placed = { task: node.task, x: node.x, y: leftY + node.y };
+      const placed = { task: node.task, x: node.x, y: workflowY + node.y };
       nodes.push(placed);
       positions.set(node.task.id, { x: placed.x, y: placed.y });
     }
-    leftY += draft.height + GROUP_GAP_Y;
-    leftWidth = Math.max(leftWidth, draft.width);
+    workflowY += draft.height + GROUP_GAP_Y;
+    workflowWidth = Math.max(workflowWidth, draft.width);
   }
 
-  const standaloneX = leftWidth > 0 ? leftWidth + ZONE_GAP_X : 0;
-  const standaloneRows = Math.ceil(standalone.length / columns);
-  standalone.forEach((task, index) => {
-    const column = index % columns;
-    const row = Math.floor(index / columns);
-    const placed = {
-      task,
-      x: standaloneX + column * (NODE_WIDTH + STANDALONE_GAP_X),
-      y: row * (NODE_HEIGHT + GROUP_GAP_Y),
-    };
-    nodes.push(placed);
-    positions.set(task.id, { x: placed.x, y: placed.y });
-  });
+  const workflowBottom = workflowY > 0 ? workflowY - GROUP_GAP_Y : 0;
+  let standaloneZone: StandaloneZone | null = null;
+  let totalHeight = workflowBottom;
+  let totalWidth = workflowWidth;
 
-  const standaloneWidth =
-    standalone.length === 0
-      ? 0
-      : columns * NODE_WIDTH + (columns - 1) * STANDALONE_GAP_X;
+  if (standalone.length > 0) {
+    const zoneY = workflowBottom > 0 ? workflowBottom + ZONE_GAP_Y : 0;
+    const usedColumns = Math.min(columns, standalone.length);
+    const gridStartX = GROUP_PADDING;
+    const gridStartY = zoneY + STANDALONE_HEADER_HEIGHT + GROUP_PADDING / 2;
+
+    let rowY = gridStartY;
+    for (let start = 0; start < standalone.length; start += columns) {
+      const rowTasks = standalone.slice(start, start + columns);
+      let rowHeight = 0;
+      rowTasks.forEach((task, column) => {
+        const placed = {
+          task,
+          x: gridStartX + column * (NODE_WIDTH + STANDALONE_GAP_X),
+          y: rowY,
+        };
+        nodes.push(placed);
+        positions.set(task.id, { x: placed.x, y: placed.y });
+        rowHeight = Math.max(rowHeight, nodeHeightFor(task.status));
+      });
+      rowY += rowHeight + STANDALONE_GAP_Y;
+    }
+
+    const contentHeight = Math.max(0, rowY - STANDALONE_GAP_Y - gridStartY);
+    const contentWidth =
+      usedColumns * NODE_WIDTH + Math.max(0, usedColumns - 1) * STANDALONE_GAP_X;
+    const zoneWidth = Math.max(contentWidth + GROUP_PADDING * 2, workflowWidth);
+    const zoneHeight = STANDALONE_HEADER_HEIGHT + contentHeight + GROUP_PADDING * 1.5;
+
+    standaloneZone = {
+      x: 0,
+      y: zoneY,
+      width: zoneWidth,
+      height: zoneHeight,
+      count: standalone.length,
+      counts: countStatuses(standalone),
+    };
+    totalWidth = Math.max(totalWidth, zoneWidth);
+    totalHeight = zoneY + zoneHeight;
+  }
 
   return {
     nodes,
     positions,
     groups,
     standalone,
-    width: Math.max(leftWidth, standaloneX + standaloneWidth, NODE_WIDTH),
-    height: Math.max(
-      leftY > 0 ? leftY - GROUP_GAP_Y : 0,
-      standaloneRows > 0 ? standaloneRows * NODE_HEIGHT + (standaloneRows - 1) * GROUP_GAP_Y : 0,
-      NODE_HEIGHT,
-    ),
+    standaloneZone,
+    width: Math.max(totalWidth, NODE_WIDTH),
+    height: Math.max(totalHeight, 148),
   };
 }
 

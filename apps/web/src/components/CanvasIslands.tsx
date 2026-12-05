@@ -136,7 +136,7 @@ export function CenterIsland(props: CenterIslandProps) {
           data-active={perspective === "active"}
           aria-pressed={perspective === "active"}
           onClick={() => onSelectPerspective("active")}
-          title="等依赖、待认领和已认领的任务"
+          title="Held, Queued, and Dispatched Tasks"
         >
           <span>Active</span>
           <span className="tabular">{formatCount(activeCount)}</span>

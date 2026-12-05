@@ -122,7 +122,7 @@ describe("useTaskActivity paging", () => {
     await act(async () => {
       await result.current.retry();
     });
-    expect(client.getTaskActivity).toHaveBeenCalledWith("t1", null, 100, SIGNAL);
+    expect(client.getTaskActivity).toHaveBeenCalledWith("t1", null, 200, SIGNAL);
     expect(result.current.items).toHaveLength(1);
     expect(result.current.error).toBeNull();
   });
@@ -159,7 +159,7 @@ describe("useTaskActivity paging", () => {
       await result.current.loadMore();
     });
 
-    expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", 2, 100, SIGNAL);
+    expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", 2, 200, SIGNAL);
     expect(result.current.items.map((entry) => entry.seq)).toEqual([0, 1, 2]);
     expect(statusOf(result.current.items.find((entry) => entry.seq === 2)!)).toBe("completed");
     expect(result.current.hasMore).toBe(false);
@@ -199,14 +199,14 @@ describe("useTaskActivity paging", () => {
   });
 
   it("does not fetch past a partially loaded range ending on the page boundary", async () => {
-    const all = Array.from({ length: 250 }, (_value, seq) =>
+    const all = Array.from({ length: 450 }, (_value, seq) =>
       messageItem(seq, `item ${seq}`),
     );
     const client = pagingClient();
     const getActivity = vi.fn(async (_taskId: string, after?: number | null) => {
-      const slice = all.filter((entry) => entry.seq > (after ?? -1)).slice(0, 100);
+      const slice = all.filter((entry) => entry.seq > (after ?? -1)).slice(0, 200);
       const last = slice[slice.length - 1];
-      const next = last !== undefined && last.seq < 249 ? last.seq : null;
+      const next = last !== undefined && last.seq < 449 ? last.seq : null;
       return activityPage(slice, next);
     });
     client.getTaskActivity = getActivity;
@@ -216,23 +216,23 @@ describe("useTaskActivity paging", () => {
     await act(async () => {
       await result.current.retry();
     });
-    expect(result.current.items).toHaveLength(100);
+    expect(result.current.items).toHaveLength(200);
     expect(result.current.hasMore).toBe(true);
     getActivity.mockClear();
 
     await act(async () => {
       await result.current.retry();
     });
-    expect(getActivity.mock.calls).toEqual([["t1", null, 100, SIGNAL]]);
-    expect(result.current.items).toHaveLength(100);
+    expect(getActivity.mock.calls).toEqual([["t1", null, 200, SIGNAL]]);
+    expect(result.current.items).toHaveLength(200);
 
     getActivity.mockClear();
     await act(async () => {
       await result.current.loadMore();
     });
-    expect(getActivity.mock.calls).toEqual([["t1", 99, 100, SIGNAL]]);
+    expect(getActivity.mock.calls).toEqual([["t1", 199, 200, SIGNAL]]);
     expect(result.current.items.map((entry) => entry.seq)).toEqual(
-      all.slice(0, 200).map(({ seq }) => seq),
+      all.slice(0, 400).map(({ seq }) => seq),
     );
   });
 
@@ -260,7 +260,7 @@ describe("useTaskActivity paging", () => {
     });
     expect(result.current.error).toBeNull();
     expect(client.getTaskActivity).toHaveBeenCalledTimes(3);
-    expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", null, 100, SIGNAL);
+    expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", null, 200, SIGNAL);
   });
 
   it("drops a page that resolves after the Hub session is replaced", async () => {

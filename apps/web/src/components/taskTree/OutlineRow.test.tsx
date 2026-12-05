@@ -87,13 +87,13 @@ function queuedParentWithOneChild(): TreeRow {
 }
 
 describe("OutlineRow status marker", () => {
-  it("renders each List status as an icon-only marker with a Chinese name", () => {
+  it("renders each List status as an icon-only marker with a status name", () => {
     const labels: Readonly<Record<TaskStatus, string>> = {
-      held: "等依赖",
-      queued: "待认领",
-      dispatched: "已认领",
-      finished: "已结束",
-      cancelled: "已取消",
+      held: "Held",
+      queued: "Queued",
+      dispatched: "Dispatched",
+      finished: "Finished",
+      cancelled: "Cancelled",
     };
 
     for (const [status, label] of Object.entries(labels) as [TaskStatus, string][]) {
@@ -127,7 +127,7 @@ describe("OutlineRow subtree summary", () => {
     );
 
     const pill = container.querySelector('[data-child-summary="true"]');
-    expect(pill?.textContent?.replace(/\s+/g, " ").trim()).toBe("1 子任务 · 1 未结束");
+    expect(pill?.textContent?.replace(/\s+/g, " ").trim()).toBe("1 subtask · 1 unfinished");
   });
 });
 
@@ -157,7 +157,7 @@ describe("OutlineRow terminal progress", () => {
     expect(cell.querySelector('[role="progressbar"]')).toBeNull();
     expect(cell.querySelector(".list-progress-age")).toBeNull();
     expect(cell.textContent).not.toContain("%");
-    expect(cell.textContent).not.toContain("预计");
+    expect(cell.textContent).not.toContain("Est.");
     expect(cell.textContent).not.toContain("0s");
   });
 
@@ -181,7 +181,7 @@ describe("OutlineRow terminal progress", () => {
     expect(cell.querySelector(".list-progress-meter")).toBeNull();
     expect(cell.querySelector(".list-progress-age")).toBeNull();
     expect(cell.textContent).not.toContain("0s");
-    expect(cell.textContent).not.toContain("上次预计剩余");
+    expect(cell.textContent).not.toContain("last estimated remaining");
   });
 
   it("states no report for a claimed terminal Task without inventing an estimate", () => {
@@ -197,7 +197,7 @@ describe("OutlineRow terminal progress", () => {
     expect(cell.textContent?.trim()).toBe("No progress");
     expect(cell.querySelector(".list-progress-meter")).toBeNull();
     expect(cell.querySelector(".list-progress-age")).toBeNull();
-    expect(cell.textContent).not.toContain("预计");
+    expect(cell.textContent).not.toContain("Est.");
   });
 });
 
@@ -229,7 +229,7 @@ describe("OutlineRow active progress", () => {
     expect(line?.textContent).not.toContain("%");
     expect(cell.textContent).not.toContain("%");
     expect(cell.querySelector(".list-progress-age")).toBeNull();
-    expect(cell.textContent).not.toContain("预计");
+    expect(cell.textContent).not.toContain("Est.");
   });
 
   it("renders counts and the meter without a whole-Task estimate", () => {
@@ -293,7 +293,7 @@ describe("OutlineRow Worker presence", () => {
     );
     expect(
       online.container.querySelector(".list-worker-chip .visually-hidden")?.textContent,
-    ).toBe("在线");
+    ).toBe("Online");
     online.unmount();
 
     const offline = renderRow(
@@ -302,6 +302,6 @@ describe("OutlineRow Worker presence", () => {
     );
     expect(
       offline.container.querySelector(".list-worker-chip .visually-hidden")?.textContent,
-    ).toBe("离线");
+    ).toBe("Offline");
   });
 });

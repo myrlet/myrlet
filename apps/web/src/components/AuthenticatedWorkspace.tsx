@@ -23,6 +23,7 @@ import { CapabilitiesPanel } from "./CapabilitiesPanel";
 import { TaskHoverCard } from "./TaskHoverCard";
 import { HoverTaskDetail } from "./HoverTaskDetail";
 import { InspectorSlot } from "./InspectorSlot";
+import { PromptsModal } from "./prompts/PromptsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
 
 import type { AtlasBoardMeta, TaskGraphControls } from "./TaskGraphView";
@@ -55,7 +56,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   /* A fresh session opens on the full Board with every loaded Task in view. */
   const [mode, setMode] = useState<WorkspaceMode>("board");
   const [workersOpen, setWorkersOpen] = useState(false);
+  const [promptsOpen, setPromptsOpen] = useState(false);
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
+  const promptsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [atlasMeta, setAtlasMeta] = useState<AtlasBoardMeta>(INITIAL_ATLAS_META);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [reportView, setReportView] = useState<TaskReportView | null>(null);
@@ -359,8 +362,17 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         eventCursor={hub.eventCursor}
         onRefresh={refresh}
         workersOpen={workersOpen}
-        onToggleWorkers={toggleWorkers}
+        onToggleWorkers={() => {
+          setPromptsOpen(false);
+          toggleWorkers();
+        }}
         workersTriggerRef={workersTriggerRef}
+        promptsOpen={promptsOpen}
+        onTogglePrompts={() => {
+          setWorkersOpen(false);
+          setPromptsOpen((current) => !current);
+        }}
+        promptsTriggerRef={promptsTriggerRef}
         theme={theme}
         onChangeTheme={onChangeTheme}
         onDisconnect={hub.disconnect}
@@ -387,7 +399,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         onSelectWorkspace={changeWorkspace}
         workspacesError={hub.workspacesError}
         mode={mode}
-        onSelectMode={setMode}
+        onSelectMode={(next) => {
+          if (next === "list") inspector.close();
+          setMode(next);
+        }}
       />
 
       <WorkspaceViewStack
@@ -405,11 +420,12 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         setCanvasIsolated={setCanvasIsolated}
         copyText={copyText}
         closeReport={closeReport}
+        onCloseListPanel={() => setMode("board")}
         onToggleInspector={toggleInspector}
         onFit={fitBoard}
       >
         <TaskHoverCard key={mode} surfaceRef={workspaceRef} tasks={scopedTasks}
-          enabled={!inspector.open && !reportView && !workersOpen && !shortcutsOpen && !capabilitiesOpen}
+          enabled={!inspector.open && !reportView && !workersOpen && !promptsOpen && !shortcutsOpen && !capabilitiesOpen}
           onWatchTask={setPreviewId}>
           {(task, dismiss) => <HoverTaskDetail key={task.id} summary={task} clientRef={hub.clientRef}
             onAuthFailure={hoverAuthFailure} hubConnected={hub.connection === "connected"}
@@ -470,6 +486,16 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         />}
       </WorkspaceViewStack>
       {workersPanel}
+      {promptsOpen ? (
+        <PromptsModal
+          clientRef={hub.clientRef}
+          workspaces={workspaces}
+          workers={workers}
+          returnFocusRef={promptsTriggerRef}
+          onClose={() => setPromptsOpen(false)}
+          onCopyText={copyText}
+        />
+      ) : null}
 
       <WorkspaceStatusBar
         elementRef={statusBarRef}

@@ -1,9 +1,15 @@
 /**
- * Collapsible inline Task Description section (collapsed by default).
- * Preserves full prompt content with Copy functionality inside the Unified Task Panel.
+ * Lightweight, collapsible inline Task Instructions section (collapsed by default).
+ *
+ * Shows a single-line excerpt of the original instructions when collapsed,
+ * expands inline as normal Markdown (never a code block, never truncated), and
+ * keeps a quiet Copy action that always copies the exact original text.
  */
 
+import { lazy, Suspense, useState } from "react";
 import { ChevronRight, Copy } from "lucide-react";
+
+const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
 
 export function InlineTaskDescription({
   prompt,
@@ -12,32 +18,47 @@ export function InlineTaskDescription({
   readonly prompt: string;
   readonly onCopyText: (label: string, value: string) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const trimmed = prompt.trim();
   if (!trimmed) return null;
-  const preview = trimmed.split(/\r?\n/)[0] ?? trimmed;
+
+  const preview = trimmed
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^#+\s*/, "").trim())
+    .find((line) => line.length > 0) ?? trimmed;
 
   return (
-    <details className="inline-task-desc">
+    <details
+      className="inline-task-desc"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary className="inline-task-desc-summary">
         <ChevronRight size={13} className="inline-task-desc-chevron" aria-hidden="true" />
-        <span className="inline-task-desc-title">任务说明</span>
+        <span className="inline-task-desc-title">Task instructions</span>
         <span className="inline-task-desc-preview">{preview}</span>
+        <button
+          type="button"
+          className="inline-task-desc-copy"
+          aria-label="Copy"
+          title="Copy original task instructions"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onCopyText("Task instructions", trimmed);
+          }}
+        >
+          <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>Copy</span>
+        </button>
       </summary>
-      <div className="inline-task-desc-body">
-        <div className="inline-task-desc-actions">
-          <button
-            type="button"
-            className="button button-sm button-ghost"
-            onClick={() => onCopyText("任务说明", trimmed)}
-          >
-            <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
-            <span>复制</span>
-          </button>
+      {open ? (
+        <div className="inline-task-desc-body">
+          <Suspense fallback={<p className="inline-task-desc-fallback">{trimmed}</p>}>
+            <ResultMarkdown markdown={trimmed} />
+          </Suspense>
         </div>
-        <pre className="inline-task-desc-text" tabIndex={0}>
-          {trimmed}
-        </pre>
-      </div>
+      ) : null}
     </details>
   );
 }

@@ -28,7 +28,7 @@ describe('finished prefix of a long execution plan', () => {
     const folded = foldedPrefix(view.container)!;
 
     expect(folded.open).toBe(false);
-    expect(folded.querySelector('summary')?.textContent).toContain('已完成 2 步 · 跳过 1 步');
+    expect(folded.querySelector('summary')?.textContent).toContain('2 steps done · 1 skipped');
     expect(stepIndexes(folded)).toEqual(['1', '2', '3']);
 
     // The done step after the first unfinished row stays in the main list.
@@ -66,19 +66,15 @@ describe('finished prefix of a long execution plan', () => {
     expect(stepIndexes(foldedPrefix(view.container)!)).toEqual(['1', '2']);
   });
 
-  it('shows the estimate in the row and the reported duration only in the detail', () => {
+  it('shows both the reported duration and the estimate inline on the step row', () => {
     const steps: ProgressStep[] = [
       {index: 1, title: 'Build', status: 'done', startedAtMs: 0, estimateMin: 2, endedAtMs: 180_000},
       {index: 2, title: 'Ship', estimateMin: 1, status: 'running'},
     ];
     const view = render(<PlanSection status="dispatched" steps={steps} />);
     const row = view.container.querySelector<HTMLElement>('[data-step-index="1"]')!;
-    const summary = row.querySelector('.overview-plan-row')!;
-    const detail = row.querySelector('.overview-plan-detail')!;
 
-    expect(row.querySelector('.overview-plan-duration')?.textContent).toBe('预计 2m');
-    expect(summary.textContent).not.toContain('实际用时');
-    expect(detail.textContent).toBe('实际用时 3m');
-    expect(detail.contains(screen.getByText('实际用时 3m'))).toBe(true);
+    expect(row.querySelector('.overview-plan-duration')?.textContent).toBe('3m / Est. 2m');
+    expect(row.querySelector('.overview-plan-detail')).toBeNull();
   });
 });

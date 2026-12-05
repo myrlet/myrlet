@@ -9,7 +9,7 @@
 import type { HubClient } from "../api/client";
 import type { ActivityItem, TaskActivityResponse } from "../api/types";
 
-export const PAGE_SIZE = 100;
+export const PAGE_SIZE = 200;
 
 /** One Activity range plus the cursor needed to fetch the next page. */
 export interface LoadedActivity {

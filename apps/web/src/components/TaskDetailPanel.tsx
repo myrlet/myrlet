@@ -36,7 +36,7 @@ function WorkerQuickView({
     <div className="worker-quick-view">
       <button type="button" className="worker-quick-back" onClick={onBack}>
         <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
-        返回任务
+        Back to Tasks
       </button>
       <div className="worker-quick-identity">
         <div>
@@ -44,27 +44,27 @@ function WorkerQuickView({
           <h3>{workerLabel(worker) || worker.workerId}</h3>
         </div>
         <span className="worker-quick-presence" data-online={online ? "true" : "false"}>
-          {online ? "在线" : "离线"}
+          {online ? "Online" : "Offline"}
         </span>
       </div>
       <dl className="worker-quick-facts">
         <div>
-          <dt>并发容量</dt>
+          <dt>Capacity</dt>
           <dd className="tabular">
             {online
-              ? `运行中 ${worker.activeTasks} / ${workerSlots(worker)}`
-              : `上次报告 ${workerSlots(worker)}`}
+              ? `Running ${worker.activeTasks} / ${workerSlots(worker)}`
+              : `Last reported ${workerSlots(worker)}`}
           </dd>
         </div>
         <div>
-          <dt>最后联系</dt>
+          <dt>Last seen</dt>
           <dd>{formatRelativeTime(worker.lastSeenAtMs)}</dd>
         </div>
         <div>
-          <dt>任务要求能力</dt>
+          <dt>Required capabilities</dt>
           <dd>
             {required.length === 0 ? (
-              <span className="muted">未记录</span>
+              <span className="muted">Not recorded</span>
             ) : (
               <span className="worker-quick-caps">
                 {required.map((capability) => (
@@ -78,7 +78,7 @@ function WorkerQuickView({
         </div>
       </dl>
       <button type="button" className="button button-sm button-primary" onClick={onOpenAll}>
-        查看该 Worker 的全部任务
+        View all Tasks for this Worker
         <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
       </button>
     </div>
@@ -281,6 +281,9 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
         returnTask={returnTask}
         onReturnTask={onReturnTask}
         onLocateInList={onLocateInList}
+        workers={workers}
+        workerOnline={workerOnline}
+        onOpenWorker={setWorkerQuickId}
       />
   );
 

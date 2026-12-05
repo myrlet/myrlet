@@ -632,6 +632,38 @@ export interface HubEventEnvelope {
 }
 
 /* --------------------------------------------------------------------- */
+/* Prompt catalog                                                         */
+/* --------------------------------------------------------------------- */
+
+/** One prompt entry in `GET /v1/prompts` (metadata only, never the body). */
+export interface PromptSummary {
+  name: string;
+  byteLength: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+/** `GET /v1/prompts` response: the current Hub prompt catalog, name-ordered. */
+export interface PromptListResponse {
+  prompts: PromptSummary[];
+}
+
+/** `GET /v1/prompts/{name}` response: one Hub-managed prompt with full text. */
+export interface PromptRecord {
+  name: string;
+  text: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+/** `GET /v1/bindings/{scope}` response: ordered prompt names and skill names for one scope. */
+export interface ContextBinding {
+  scope: string;
+  prompts: string[];
+  skills: string[];
+}
+
+/* --------------------------------------------------------------------- */
 /* Task commands                                                          */
 /* --------------------------------------------------------------------- */
 

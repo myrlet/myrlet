@@ -256,6 +256,7 @@ describe("Workers administration", () => {
       />,
     );
     openDrawer();
+    fireEvent.click(within(drawer()).getByRole("option"));
     await waitFor(() => expect(screen.getByRole("article", { name: /details$/i })).toBeTruthy());
     fireEvent.click(within(detail()).getByRole("button", { name: /^Edit$/i }));
 
@@ -300,6 +301,7 @@ describe("Workers administration", () => {
     );
     openDrawer();
     const panel = drawer();
+    fireEvent.click(within(panel).getByRole("option"));
     await waitFor(() => expect(detail()).toBeTruthy());
 
     fireEvent.click(within(detail()).getByLabelText("More actions"));
@@ -322,6 +324,7 @@ describe("Workers administration", () => {
     render(<Harness workers={[worker()]} canManage={false} />);
     openDrawer();
     const panel = drawer();
+    fireEvent.click(within(panel).getByRole("option"));
     await waitFor(() => expect(detail()).toBeTruthy());
 
     expect(within(panel).queryByRole("button", { name: /^Pair worker$/i })).toBeNull();
@@ -356,8 +359,8 @@ describe("Workers fleet capacity and ordering", () => {
     const panel = drawer();
 
     const telemetry = within(panel).getByLabelText("Worker telemetry");
-    expect(telemetry).toHaveTextContent("1 在线 · 剩余 1/2 并发");
-    expect(within(panel).getByText(/2 离线 · 上次报告容量 6/)).toBeInTheDocument();
+    expect(telemetry).toHaveTextContent("1 online · 1/2 free");
+    expect(within(panel).getByText(/2 offline · last reported 6/)).toBeInTheDocument();
     expect(within(panel).getByText("1 Pending")).toBeInTheDocument();
 
     const filters = within(panel).getByRole("group", { name: "Filter Workers by status" });
@@ -367,7 +370,7 @@ describe("Workers fleet capacity and ordering", () => {
     expect(within(filters).getByRole("button", { name: /^Revoked 0$/ })).toBeInTheDocument();
     expect(within(filters).getByRole("button", { name: /^All 3$/ })).toBeInTheDocument();
 
-    const order = Array.from(panel.querySelectorAll<HTMLElement>(".worker-row")).map(
+    const order = Array.from(panel.querySelectorAll<HTMLElement>(".worker-overview-row")).map(
       (row) => row.dataset.workerId,
     );
     expect(order).toEqual(["wz", "wp", "wa"]);

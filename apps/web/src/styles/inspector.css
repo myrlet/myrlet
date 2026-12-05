@@ -261,7 +261,7 @@
   bottom: auto;
   left: 50%;
   width: min(1180px, 94vw);
-  height: auto;
+  height: min(86vh, 840px);
   max-height: 88vh;
   transform: translate(-50%, -50%);
   border: 1px solid var(--border-default);
@@ -309,6 +309,7 @@
   .inspector-slot-workbench {
     top: 50%;
     width: 94vw;
+    height: 86vh;
     max-height: 86vh;
   }
 }

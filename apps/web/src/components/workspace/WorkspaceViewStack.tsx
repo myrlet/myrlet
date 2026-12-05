@@ -14,23 +14,22 @@ import { TaskGraphView } from "../TaskGraphView";
 import type { AtlasBoardMeta, TaskGraphControls } from "../TaskGraphView";
 import { TaskReportPane } from "../TaskReportPane";
 import type { TaskReportView } from "../TaskReportPane";
-import { TaskTreeTable } from "../TaskTreeTable";
+import { TaskListPanel } from "./TaskListPanel";
 
 export function WorkspaceViewStack({
   hub,
   model,
   nav,
   inspector,
-  mode,
   boardMode,
   reportView,
-  tasksTruncated,
   workspaceRef,
   atlasRef,
   setAtlasMeta,
   setCanvasIsolated,
   copyText,
   closeReport,
+  onCloseListPanel,
   onToggleInspector,
   onFit,
   children,
@@ -49,6 +48,7 @@ export function WorkspaceViewStack({
   readonly setCanvasIsolated: (isolated: boolean) => void;
   readonly copyText: (label: string, text: string) => void;
   readonly closeReport: () => void;
+  readonly onCloseListPanel: () => void;
   readonly onToggleInspector: () => void;
   readonly onFit: () => void;
   /** Hover card and Inspector, rendered inside the same task surface. */
@@ -58,7 +58,6 @@ export function WorkspaceViewStack({
     focusWorker,
     focusWorkerId,
     setFocusWorkerId,
-    focusWorkerTaskCount,
     focusFilteredTasks,
     perspectiveTasks,
     workers,
@@ -69,12 +68,9 @@ export function WorkspaceViewStack({
     currentWorkspace,
     perspective,
     statuses,
-    sort,
-    sortByColumn,
     toggleExpand,
     toggleExpandAll,
     taskContextById,
-    selectedAncestorIds,
   } = model;
   const tasksStatuses = Array.from(statuses) as TaskStatus[];
   const activeStatusLabel =
@@ -82,39 +78,16 @@ export function WorkspaceViewStack({
       ? null
       : tasksStatuses.map((status) => TASK_STATUS_META[status].label).join(", ");
 
+  const focusTaskOnCanvas = (taskId: string): void => {
+    onCloseListPanel();
+    atlasRef.current?.flyToTask(taskId, 1.15);
+  };
+
   return (
-    <div className="workspace-split" data-view={mode}>
+    <div className="workspace-split" data-view="board">
       <div className="workspace-task-surface">
-        <div className="view-body" data-view={mode} ref={workspaceRef}>
-          {!boardMode && focusWorker !== null ? (
-            <div className="list-scope-header">
-              <div>
-                <span className="workspace-context-kicker">WORKER TASKS</span>
-                <strong>
-                  {workerLabel(focusWorker)} 的任务 · {focusWorkerTaskCount}
-                </strong>
-              </div>
-              <div className="list-scope-actions">
-                {nav.taskReturn === null ? null : (
-                  <button
-                    type="button"
-                    className="button button-sm button-ghost"
-                    onClick={nav.returnToSourceTask}
-                  >
-                    ← 返回原任务
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="button button-sm button-ghost"
-                  onClick={() => setFocusWorkerId(null)}
-                >
-                  移除 Worker 筛选
-                </button>
-              </div>
-            </div>
-          ) : null}
-          <div className="workspace-view-layer" hidden={!boardMode}>
+        <div className="view-body" data-view="board" ref={workspaceRef}>
+          <div className="workspace-view-layer">
             <TaskGraphView
               tasks={focusFilteredTasks}
               allTasks={
@@ -134,7 +107,10 @@ export function WorkspaceViewStack({
               onFit={onFit}
               onArrange={() => atlasRef.current?.arrange()}
               onRestore={() => atlasRef.current?.restore()}
-              onSelectTask={nav.selectTaskFromList}
+              onSelectTask={(taskId) => {
+                if (!boardMode) onCloseListPanel();
+                nav.selectTaskFromList(taskId);
+              }}
               onClearSelection={nav.clearSelection}
               onClearFilter={model.clearFilter}
               onShowAll={perspective === "active" ? () => model.setPerspective("all") : undefined}
@@ -146,33 +122,23 @@ export function WorkspaceViewStack({
               taskContextById={taskContextById}
             />
           </div>
-          <div className="workspace-view-layer" hidden={boardMode}>
-            <TaskTreeTable
+          {!boardMode ? (
+            <TaskListPanel
               rows={rows}
               workers={workers}
-              tasksTruncated={tasksTruncated}
               selectedTaskId={hub.selectedTaskId}
               allExpanded={allExpanded}
               hasTreeRows={hasTreeRows}
-              inspectorOpen={inspector.open && !inspector.expanded}
-              activeStatusLabel={activeStatusLabel}
               filterActive={filterActive}
-              sort={sort}
-              onSort={sortByColumn}
-              showWorkspace={currentWorkspace === null || currentWorkspace === ""}
-              onSelectTask={nav.selectTaskFromList}
+              focusWorkerName={focusWorker ? workerLabel(focusWorker) : null}
+              onClearWorkerFilter={focusWorker ? () => setFocusWorkerId(null) : undefined}
+              onSelectTask={focusTaskOnCanvas}
               onToggleExpand={toggleExpand}
               onToggleExpandAll={toggleExpandAll}
-              onToggleInspector={onToggleInspector}
-              onCopyId={(taskId: string) => copyText("task id", taskId)}
               onClearFilters={model.clearFilter}
-              taskContextById={taskContextById}
-              selectedAncestorIds={selectedAncestorIds}
-              matchedTaskCount={focusFilteredTasks.length}
-              canShowTerminalTasks={perspective === "active"}
-              onShowTerminalTasks={() => model.setPerspective("all")}
+              onClose={onCloseListPanel}
             />
-          </div>
+          ) : null}
           {reportView === null ? null : (
             <TaskReportPane
               report={reportView}

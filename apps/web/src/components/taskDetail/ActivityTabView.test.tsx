@@ -114,8 +114,12 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       />,
     );
 
-    // Error count includes the failed command (seq 1) and the Harness error (seq 2).
-    expect(container.querySelector(".activity-count")?.textContent).toContain("2 条含错误");
+    // Loaded count stays passive without an error alarm; Errors filter carries the count (2).
+    expect(container.querySelector(".activity-count")?.textContent).toContain(`${allKinds.length}/${allKinds.length}`);
+    expect(
+      within(screen.getByRole("group", { name: "Filter Activity" }))
+        .getByRole("button", { name: /^Errors/ }).textContent,
+    ).toContain("2");
 
     for (const item of allKinds) {
       const row = container.querySelector<HTMLElement>(`li[data-seq="${item.seq}"]`);
@@ -126,14 +130,14 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     // Collapsed Harness error row shows the first line of its text, not a generic missing-output note.
     const harnessErrorRow = container.querySelector<HTMLElement>('li[data-seq="2"]');
     expect(harnessErrorRow?.getAttribute("data-error")).toBe("true");
-    expect(harnessErrorRow?.textContent).toContain("Harness 错误");
+    expect(harnessErrorRow?.textContent).toContain("Harness error");
     expect(harnessErrorRow?.textContent).toContain("Model rate limit exceeded");
-    expect(harnessErrorRow?.textContent).not.toContain("未记录输出");
+    expect(harnessErrorRow?.textContent).not.toContain("Output not recorded");
 
     // A non-zero exit stays on its command row.
     const commandRow = container.querySelector<HTMLElement>('li[data-seq="1"]');
     expect(commandRow?.getAttribute("data-error")).toBe("true");
-    expect(commandRow?.textContent).toContain("工具报告错误");
+    expect(commandRow?.textContent).toContain("Tool reported error");
 
     const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
     const shownSeqs = (): string[] =>
@@ -143,19 +147,19 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       );
 
     // Errors keeps the failed command and the Harness error.
-    fireEvent.click(filters.getByRole("button", { name: /^错误/ }));
+    fireEvent.click(filters.getByRole("button", { name: /^Errors/ }));
     expect(shownSeqs()).toEqual(["1", "2"]);
 
     // Tools is the shared command/fileRead/fileChange/toolCall bucket.
-    fireEvent.click(filters.getByRole("button", { name: "工具" }));
+    fireEvent.click(filters.getByRole("button", { name: "Tools" }));
     expect(shownSeqs()).toEqual(["1", "5", "6", "7"]);
 
     // Messages keeps only actual message content.
-    fireEvent.click(filters.getByRole("button", { name: "消息" }));
+    fireEvent.click(filters.getByRole("button", { name: "Messages" }));
     expect(shownSeqs()).toEqual(["0"]);
 
     // Notifications keeps only standalone notices.
-    fireEvent.click(filters.getByRole("button", { name: "通知" }));
+    fireEvent.click(filters.getByRole("button", { name: "Notifications" }));
     expect(shownSeqs()).toEqual(["3"]);
   });
 
@@ -172,7 +176,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
         hideTelemetry
       />,
     );
-    const search = screen.getByRole("searchbox", { name: "搜索活动" });
+    const search = screen.getByRole("searchbox", { name: "Search Activity" });
     const shownSeqs = (): string[] =>
       Array.from(
         container.querySelectorAll("li.activity-row"),
@@ -221,11 +225,11 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     fireEvent.click(within(row as HTMLElement).getByRole("button"));
     expect(row?.textContent).toContain("0");
     expect(row?.textContent).toContain("+12");
-    expect(row?.textContent).toContain("−3");
-    expect(row?.textContent).toContain("行数未知");
+    expect(row?.textContent).toContain("-3");
+    expect(row?.textContent).toContain("—");
   });
 
-  it("groups adjacent reasoning blocks without changing the API order", () => {
+  it("groups consecutive reasoning events into a collapsible row while keeping individual items accessible", () => {
     const items: ActivityItem[] = [
       { seq: 0, kind: "reasoning", data: { status: "completed" } },
       { seq: 1, kind: "reasoning", data: { status: "completed" } },
@@ -244,15 +248,14 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       />,
     );
     const topLevel = container.querySelectorAll(".activity-list > li");
-    // The two reasoning blocks render as one group row, plus the command row.
     expect(topLevel).toHaveLength(2);
-    const group = container.querySelector(".activity-group-item");
-    expect(group?.textContent).toContain("2 段思考");
+    expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain("2 steps");
     expect(
       Array.from(container.querySelectorAll<HTMLElement>("li[data-seq]"), (element) =>
         element.getAttribute("data-seq"),
       ),
     ).toEqual(["0", "1", "2"]);
+    expect(container.querySelector('li[data-seq="0"] .activity-toggle')).toBeNull();
   });
 
   it("triggers raw archive download and displays archive status notice", () => {
@@ -267,15 +270,15 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
         activity={makeActivityState([allKinds[0]])}
         onCopyText={vi.fn()}
         onDownloadArchive={onDownloadArchive}
-        archiveNotice="暂无可用原始日志归档（尚未上传完成或已过期）。"
+        archiveNotice="No raw log archive is available (not uploaded yet or expired)."
         hideTelemetry
       />,
     );
 
-    const button = screen.getByRole("button", { name: /原始日志/ });
+    const button = screen.getByRole("button", { name: /Raw logs/ });
     fireEvent.click(button);
     expect(onDownloadArchive).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("status").textContent).toContain("暂无可用原始日志归档");
+    expect(screen.getByRole("status").textContent).toContain("No raw log archive is available");
   });
 
   it("formats raw archive filename with myrlet, workerId, taskId, harnessKind, and timestamp", () => {

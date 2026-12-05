@@ -1,39 +1,34 @@
 /**
- * One Board card: a fixed four-part rhythm at a fixed footprint.
+ * One Canvas Task card: five orthogonal visual states distinguishable even in
+ * grayscale at 50% zoom.
  *
- * The card is a Snapshot-only scanning surface. It deliberately does not read
- * Task Detail, so selecting a Task changes the accent and nothing else: the
- * title, status, signal, and footer stay identical. The deeper evidence —
- * Result prose, full step names, ETA, and Activity counts — belongs to the
- * Inspector.
+ * - `dispatched` (standard 136px): 1px soft blue border + top blue wash + outer
+ *   glow; Worker/Agent avatar with pulsing blue dot; unified blue progress bar
+ *   with subtle shimmer (the ONLY state with live motion).
+ * - `queued` (standard 136px): solid ready surface + soft amber border + 1.5px
+ *   amber dashed empty circular avatar slot ("awaiting Worker").
+ * - `held` (standard 136px): fully transparent blueprint (`bg-transparent`)
+ *   showing the canvas dot grid + 1.5px crisp dashed border + lock badge.
+ * - `finished` (compact 66px): half-height quiet archive capsule, green circular
+ *   check badge, single-line title + `Finished · <worker> · <elapsed>`.
+ * - `cancelled` (compact 66px): half-height card, subtle 45° diagonal hatch
+ *   stripes (no bright red), neutral `⊘` icon, strikethrough title +
+ *   `Cancelled · <worker> · <elapsed>`.
  *
- * Every card states the same four things, in the same places, so scanning the
- * board never jumps:
- *
- * 1. micro-meta — the compact 16px status icon (its Chinese name lives in the
- *    accessible label and hover title), the compact relationship chips (`⑂`
- *    subtree, `dep` dependencies), and the last Hub write;
- * 2. title — at most two lines, full text in the tooltip;
- * 3. one no-wrap signal row for the state, from Snapshot facts only: reported
- *    Progress counts for a dispatched claim, the blocking count while held, the
- *    Worker wait while queued, or the duration since creation for a terminal
- *    Task. A cancellation keeps its reported answer. The terminal duration is
- *    labeled 历时 because the Snapshot carries no claim time; it is never called
- *    handling time. An unrecorded finish time is stated honestly rather than
- *    invented;
- * 4. footer — the minimal claim identity (executor mark, Worker, presence dot)
- *    and a hover-revealed open affordance.
- *
- * The card never invents a count, an estimate, a cancel answer, or a Result.
- * `finished` means only "已结束": the neutral stop icon is paired with the
- * full wording in the accessible name, never a success verdict. Terminal cards
- * keep full contrast because "All" is the default board. In dim mode the card
- * stays in its layout position but renders muted and never takes pointer
- * events.
+ * Snapshot-only: selecting a card never swaps in Detail content or changes its
+ * footprint.
  */
 
-import { ArrowRight, GitBranch, RotateCcw } from "lucide-react";
-import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  ArrowRight,
+  Bot,
+  GitBranch,
+  Lock,
+  RotateCcw,
+} from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
+
+import { TaskStatusIcon } from "../StatusBadge";
 
 import { shortId } from "../../model/shortId";
 import { taskDisplayTitle } from "../../model/taskDisplay";
@@ -42,7 +37,6 @@ import type {
   CancelState,
   ProgressSummary,
   SnapshotTaskSummary,
-  TaskStatus,
   WorkerRecord,
 } from "../../api/types";
 import {
@@ -52,11 +46,10 @@ import {
   formatProgressCounts,
   formatRelativeTime,
 } from "../../format";
-import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
+import { NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
 import type { AtlasDensity } from "./atlasViewport";
 import { HarnessGlyph } from "../workers/WorkerInventory";
 import type { TaskWorkContext } from "../../model/taskContext";
-import { TaskStatusBadge } from "../StatusBadge";
 
 interface AtlasTaskNodeProps {
   readonly task: SnapshotTaskSummary;
@@ -75,25 +68,15 @@ interface AtlasTaskNodeProps {
   readonly onSelect: (taskId: string) => void;
 }
 
-const NODE_STYLE = { width: NODE_WIDTH, height: NODE_HEIGHT } as const;
-
-/** Which fact the one signal row states; drives tone styling only. */
 type SignalTone = "progress" | "missing" | "held" | "queued" | "finished" | "cancel";
 
 interface SignalFact {
   readonly text: string;
-  /** Bounded accessible wording; never the whole report. */
   readonly ariaText: string;
   readonly tone: SignalTone;
-  /** Present only for a dispatched claim with a real report: drives the segments. */
   readonly summary: ProgressSummary | null;
 }
 
-/**
- * Monospace outcome duration from the Task's own stamps. Same facts and unit
- * rules as `formatDuration`, but seconds and minutes are zero-padded so the
- * card's single outcome line stays aligned under `font-mono`.
- */
 function formatOutcomeDuration(elapsedMs: number): string {
   const totalSeconds = Math.max(0, Math.round(elapsedMs / 1_000));
   if (totalSeconds < 60) {
@@ -109,11 +92,6 @@ function formatOutcomeDuration(elapsedMs: number): string {
   return `${hours}h ${pad(minutes % 60)}m`;
 }
 
-/**
- * Elapsed time between two Task stamps, or `null` when either is missing.
- * The Snapshot has no claim stamp, so this is always time since creation and
- * must never be presented as handling time.
- */
 function elapsedBetween(startMs: number, endMs: number): string | null {
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
     return null;
@@ -121,46 +99,46 @@ function elapsedBetween(startMs: number, endMs: number): string | null {
   return formatOutcomeDuration(endMs - startMs);
 }
 
-/** `finished` has its own terminal stamp; never substitute another write. */
 function finishedElapsed(task: SnapshotTaskSummary): string | null {
   return task.finishedAtMs === null
     ? null
     : elapsedBetween(task.createdAtMs, task.finishedAtMs);
 }
 
-/**
- * The single state-specific fact the card can prove from the Snapshot. Detail
- * fields (Result Markdown, step titles, routing capabilities, ETA) are
- * intentionally absent.
- */
+function cancelAnswer(cancelState: CancelState | null): string {
+  return cancelState === null
+    ? "Cancellation answer not recorded"
+    : CANCEL_STATE_LABELS[cancelState];
+}
+
 function signalFact(task: SnapshotTaskSummary): SignalFact {
   switch (task.status) {
     case "held": {
       const blockedCount = task.blockedBy.length;
       const text =
         blockedCount === 0
-          ? "暂无前置任务明细"
-          : `等待 ${formatCount(blockedCount)} 条前置任务`;
+          ? "Waiting on prerequisites"
+          : `Waiting on ${formatCount(blockedCount)} prerequisite ${blockedCount === 1 ? "Task" : "Tasks"}`;
       return { text, ariaText: text, tone: "held", summary: null };
     }
     case "queued": {
-      const text = "等待 Worker 认领";
+      const text = "Waiting for a Worker to claim";
       return { text, ariaText: text, tone: "queued", summary: null };
     }
     case "dispatched": {
       const summary = task.progressSummary;
       if (summary === null) {
         return {
-          text: "尚未报告进度",
-          ariaText: "尚未报告进度",
+          text: "Running · progress not reported yet",
+          ariaText: "Progress not reported yet",
           tone: "missing",
           summary: null,
         };
       }
-      const text = `${formatProgressCounts(summary)} 步`;
+      const text = `${formatProgressCounts(summary)} steps`;
       return {
         text,
-        ariaText: `已报告进度 ${text}`,
+        ariaText: `Reported progress ${text}`,
         tone: "progress",
         summary,
       };
@@ -170,68 +148,60 @@ function signalFact(task: SnapshotTaskSummary): SignalFact {
       const summary = task.progressSummary;
       const stepsText =
         summary !== null && summary.totalSteps > 0
-          ? `${formatProgressCounts(summary)} 步`
+          ? `${formatProgressCounts(summary)} steps`
           : null;
-      if (stepsText !== null && elapsed !== null) {
-        const text = `${stepsText} · 历时 ${elapsed}`;
-        return { text, ariaText: text, tone: "finished", summary: null };
-      }
-      if (elapsed !== null) {
-        const text = `历时 ${elapsed}`;
-        return { text, ariaText: text, tone: "finished", summary: null };
-      }
-      if (stepsText !== null) {
-        return {
-          text: stepsText,
-          ariaText: `已报告进度 ${stepsText}`,
-          tone: "finished",
-          summary: null,
-        };
-      }
-      return {
-        text: "结束时间未记录",
-        ariaText: "结束时间未记录",
-        tone: "missing",
-        summary: null,
-      };
+      const parts = [stepsText, elapsed ? `${elapsed}` : null].filter(Boolean);
+      const text = parts.length > 0 ? parts.join(" · ") : "End time not recorded";
+      return { text, ariaText: text, tone: "finished", summary: null };
     }
     case "cancelled": {
-      /* Cancelled is terminal, but the cancellation answer alone says whether
-         the Worker could prove the process ended; it stays on the signal line.
-         The last Hub write is the cancellation because the state is terminal. */
-      const answer = cancelAnswer(task.cancelState);
       const elapsed = elapsedBetween(task.createdAtMs, task.updatedAtMs);
-      const text = elapsed === null ? answer : `${answer} · 历时 ${elapsed}`;
-      return { text, ariaText: text, tone: "cancel", summary: null };
+      const answer = cancelAnswer(task.cancelState);
+      const noteworthy =
+        task.cancelState === "uncertain" ||
+        task.cancelState === "failed" ||
+        task.cancelState === "unsupported";
+      const parts = [noteworthy ? answer : null, elapsed].filter(Boolean);
+      const text = parts.join(" · ");
+      return {
+        text,
+        ariaText: elapsed ? `${answer} · ${elapsed}` : answer,
+        tone: "cancel",
+        summary: null,
+      };
     }
   }
 }
 
-function cancelAnswer(cancelState: CancelState | null): string {
-  return cancelState === null
-    ? "取消答案未记录"
-    : CANCEL_STATE_LABELS[cancelState];
-}
-
-/** Icon-only semantic status marker; card surface, border, and beacon carry pre-attentive state. */
-function StatusMarker({ status }: { readonly status: TaskStatus }) {
-  return <TaskStatusBadge status={status} variant="icon" />;
-}
-
 /**
- * One pill per reported step: filled for resolved steps, a single pulsing
- * "next" segment for a partial plan, and a muted track for the rest. An empty
- * plan draws just the empty track. Segments carry no step identity.
+ * Unified blue progress bar for dispatched cards: either discrete step segments
+ * with a subtle shimmer on the active frontier, or a smooth indeterminate
+ * shimmer track while the Harness has not yet reported a plan.
  */
-function StepSegments({
+function RunningProgressBar({
   summary,
   animated,
   changedIndex,
 }: {
-  readonly summary: ProgressSummary;
+  readonly summary: ProgressSummary | null;
   readonly animated: boolean;
   readonly changedIndex: number | null;
 }) {
+  if (summary === null) {
+    return (
+      <span
+        className="atlas-progress-track"
+        data-indeterminate="true"
+        data-static={animated ? undefined : "true"}
+        role="progressbar"
+        aria-label="Running"
+        aria-valuetext="Running"
+      >
+        <span className="atlas-progress-shimmer" aria-hidden="true" />
+      </span>
+    );
+  }
+
   const total = Math.max(0, Math.floor(summary.totalSteps));
   const resolved = Math.min(total, Math.max(0, Math.floor(summary.resolvedSteps)));
   if (total === 0) {
@@ -279,13 +249,18 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     task, x, y, selected, hovered, dragging, dimmed, filteredOut = false, density, worker,
     taskContext, onHover, onSelect,
   } = props;
+
   const online = isWorkerOnline(worker);
+  const compactArchive = task.status === "finished" || task.status === "cancelled";
+  const cardHeight = nodeHeightFor(task.status);
+
   const progressSignature =
     task.progressSummary === null
       ? "none"
       : `${task.progressSummary.resolvedSteps}/${task.progressSummary.totalSteps}`;
   const previousProgressRef = useRef(progressSignature);
   const [changedStepIndex, setChangedStepIndex] = useState<number | null>(null);
+
   useEffect(() => {
     const previous = previousProgressRef.current;
     previousProgressRef.current = progressSignature;
@@ -300,6 +275,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     const timer = window.setTimeout(() => setChangedStepIndex(null), 650);
     return () => window.clearTimeout(timer);
   }, [progressSignature, task.progressSummary]);
+
   const title = taskDisplayTitle(task);
   const meta = TASK_STATUS_META[task.status];
   const descendantCount = Math.max(0, task.subtree.total - 1);
@@ -313,39 +289,22 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   );
   const dependencyCount = task.dependencies.length;
   const isRetry = task.sourceTaskId !== null;
-  const hasRelationBadge = descendantCount > 0 || dependencyCount > 0 || isRetry;
   const signal = signalFact(task);
+
   const workerOfflineDispatched =
     task.status === "dispatched" &&
     task.claimedWorkerId !== null &&
     worker !== undefined &&
     !online;
-  const progressRatio =
-    task.status === "dispatched" &&
-    task.progressSummary !== null &&
-    task.progressSummary.totalSteps > 0
-      ? Math.min(
-          100,
-          Math.max(
-            4,
-            Math.round(
-              (task.progressSummary.resolvedSteps / task.progressSummary.totalSteps) * 100,
-            ),
-          ),
-        )
-      : null;
+
   const updatedText = formatRelativeTime(task.updatedAtMs);
+  const claimedWorkerId = task.claimedWorkerId;
   const workerName =
-    task.claimedWorkerId === null
+    claimedWorkerId === null
       ? null
       : worker
         ? workerLabel(worker)
-        : shortId(task.claimedWorkerId);
-  /* The visible name may be shortened, but the full Worker identity (the whole
-     ID when no display name exists) stays reachable in the title and label. */
-  const claimedWorkerId = task.claimedWorkerId;
-  /* `workerLabel` always falls back to a short ID, so detect a real Admin-set
-     display name directly instead of treating that fallback as one. */
+        : shortId(claimedWorkerId);
   const hasDisplayName = worker !== undefined && (worker.name?.trim() ?? "") !== "";
   const workerTitle =
     workerName === null
@@ -377,74 +336,160 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   }
   accessibleParts.push(`Updated ${updatedText}`);
 
-  /* A held Task already states its wait on the signal line, so the relation
-     context would repeat the same fact. Other contexts (parent, impact,
-     duplicate) stay visible because they add information the signal lacks. */
   const showContext =
-    taskContext !== null && !(task.status === "held" && taskContext.kind === "blocked");
+    !compactArchive &&
+    taskContext !== null &&
+    !(task.status === "held" && taskContext.kind === "blocked");
 
-  return (
-    <div
-      /* A filtered-out card is a read-only preview: it stays focusable no card
-         can tab into and no press can select while the filter is active. */
-      role="button" tabIndex={filteredOut ? -1 : 0} className="atlas-node" data-task-id={task.id}
-      data-status={task.status}
-      data-worker-offline={workerOfflineDispatched ? "true" : undefined}
-      data-selected={selected} data-hovered={hovered} data-dragging={dragging} data-density={density}
-      data-dimmed={dimmed ? "true" : undefined}
-      data-filtered={filteredOut ? "out" : undefined}
-      aria-label={accessibleParts.join(" — ")}
-      title={`${title} (${task.id})`}
-      style={{
-        ...NODE_STYLE,
-        left: 0,
-        top: 0,
-        transform: `translate3d(${x}px, ${y}px, 0)`,
-        cursor: dragging ? "grabbing" : "grab",
-      }}
-      onClick={() => {
-        if (!filteredOut) onSelect(task.id);
-      }}
-      onPointerEnter={() => {
-        if (!filteredOut) onHover(task.id);
-      }}
-      onPointerLeave={() => onHover(null)}
-      onKeyDown={(event) => {
-        if (filteredOut) return;
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onSelect(task.id);
-        }
-      }}
-    >
-      {/* Top 2.5px status / progress edge (A+C visual grammar). */}
-      {task.status === "dispatched" || task.status === "queued" || task.status === "cancelled" ? (
+  const commonProps = {
+    role: "button" as const,
+    tabIndex: filteredOut ? -1 : 0,
+    className: "atlas-node",
+    "data-task-id": task.id,
+    "data-status": task.status,
+    "data-compact-card": compactArchive ? "true" : undefined,
+    "data-worker-offline": workerOfflineDispatched ? "true" : undefined,
+    "data-selected": selected,
+    "data-hovered": hovered,
+    "data-dragging": dragging,
+    "data-density": density,
+    "data-dimmed": dimmed ? "true" : undefined,
+    "data-filtered": filteredOut ? "out" : undefined,
+    "aria-label": accessibleParts.join(" — "),
+    title:
+      task.status === "cancelled"
+        ? `${title} (${task.id}) — ${cancelAnswer(task.cancelState)}`
+        : `${title} (${task.id})`,
+    style: {
+      width: NODE_WIDTH,
+      height: cardHeight,
+      left: 0,
+      top: 0,
+      transform: `translate3d(${x}px, ${y}px, 0)`,
+      cursor: dragging ? "grabbing" : "grab",
+    },
+    onClick: () => {
+      if (!filteredOut) onSelect(task.id);
+    },
+    onPointerEnter: () => {
+      if (!filteredOut) onHover(task.id);
+    },
+    onPointerLeave: () => onHover(null),
+    onKeyDown: (event: React.KeyboardEvent) => {
+      if (filteredOut) return;
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onSelect(task.id);
+      }
+    },
+  };
+
+  /* ---- Compact half-height archive capsules: Finished & Cancelled ---- */
+  if (compactArchive) {
+    const isFinished = task.status === "finished";
+    const statusWord = isFinished ? "Finished" : "Cancelled";
+    const subtitleParts = [
+      workerName ? `${statusWord} · ${workerName}` : statusWord,
+      signal.text,
+    ].filter(Boolean);
+
+    return (
+      <div {...commonProps}>
         <span
-          className="atlas-node-top-edge"
+          className="atlas-archive-icon"
           data-status={task.status}
-          data-indeterminate={task.status === "dispatched" && progressRatio === null ? "true" : undefined}
-          data-static={workerOfflineDispatched ? "true" : undefined}
-          style={progressRatio === null ? undefined : ({ "--edge-progress": `${progressRatio}%` } as CSSProperties)}
-          aria-hidden="true"
-        />
-      ) : null}
+          aria-label={statusWord}
+        >
+          <TaskStatusIcon status={task.status} size={20} />
+        </span>
+        <div className="atlas-archive-body">
+          <div className="atlas-archive-top">
+            <div className="atlas-node-title" title={title}>{title}</div>
+            {descendantCount > 0 ? (
+              <span
+                className="atlas-node-descendants tabular"
+                title={`Subtasks: ${formatCount(descendantFinished)}/${formatCount(descendantCount)}`}
+              >
+                <GitBranch size={11} strokeWidth={1.75} aria-hidden="true" />
+                {formatCount(descendantFinished)}/{formatCount(descendantCount)}
+              </span>
+            ) : null}
+          </div>
+          <div className="atlas-archive-meta">
+            <span className="atlas-node-signal-text tabular" title={signal.ariaText}>
+              {subtitleParts.join(" · ")}
+            </span>
+          </div>
+        </div>
+        <span className="atlas-node-arrow" aria-hidden="true">
+          <ArrowRight size={13} strokeWidth={1.75} />
+        </span>
+      </div>
+    );
+  }
 
-      {/* 1 — micro-meta: status icon, compact relations, last write. */}
+  /* ---- Standard 136px cards: Dispatched, Queued, Held ---- */
+  return (
+    <div {...commonProps}>
+      {/* 1 — Header: orthogonal avatar/slot/lock anchor + explicit status pill */}
       <div className="atlas-node-meta-row">
-        <StatusMarker status={task.status} />
+        {task.status === "dispatched" ? (
+          <span className="atlas-avatar-slot" data-state="running" title={workerTitle || "Running"}>
+            {task.executorKind !== null ? (
+              <HarnessGlyph kind={task.executorKind} />
+            ) : (
+              <Bot size={13} strokeWidth={1.85} aria-hidden="true" />
+            )}
+            <span
+              className="atlas-avatar-pulse"
+              data-static={workerOfflineDispatched ? "true" : undefined}
+              aria-hidden="true"
+            />
+          </span>
+        ) : task.status === "queued" ? (
+          <span
+            className="atlas-avatar-slot"
+            data-state="empty"
+            title="Awaiting a Worker to claim"
+            aria-hidden="true"
+          >
+            <svg className="atlas-avatar-dashed-ring" viewBox="0 0 24 24" aria-hidden="true">
+              <circle
+                cx="12"
+                cy="12"
+                r="10.75"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeDasharray="3.2 2.4"
+              />
+            </svg>
+            <span className="atlas-avatar-empty-dot" aria-hidden="true" />
+          </span>
+        ) : (
+          <span
+            className="atlas-held-lock"
+            title="Held on prerequisites"
+            aria-hidden="true"
+          >
+            <Lock size={13} strokeWidth={1.75} />
+          </span>
+        )}
+
         {filteredOut ? (
-          <span className="atlas-node-related-context">关联上下文</span>
+          <span className="atlas-node-related-context">Related</span>
         ) : null}
+
         <span className="atlas-node-relations">
           {descendantCount === 0 ? null : (
             <span
               className="atlas-node-descendants"
               data-active={descendantActive > 0 ? "true" : undefined}
-              title={`子任务：已结束 ${formatCount(descendantFinished)} / 共 ${formatCount(descendantCount)}${
-                descendantActive > 0 ? ` · ${formatCount(descendantActive)} 运行中` : ""
+              title={`Subtasks: ${formatCount(descendantFinished)} Finished / ${formatCount(descendantCount)} total${
+                descendantActive > 0 ? ` · ${formatCount(descendantActive)} running` : ""
               }`}
             >
-              <GitBranch size={12} strokeWidth={1.75} aria-hidden="true" />
+              <GitBranch size={11} strokeWidth={1.75} aria-hidden="true" />
               <span className="tabular">
                 {formatCount(descendantFinished)}/{formatCount(descendantCount)}
               </span>
@@ -464,20 +509,24 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
           {isRetry ? (
             <span
               className="atlas-node-retry"
-              title={`重试自 ${shortId(task.sourceTaskId!)}`}
+              title={`Retried from ${shortId(task.sourceTaskId!)}`}
             >
               <RotateCcw size={10} strokeWidth={2} aria-hidden="true" />
               <span>retry</span>
             </span>
           ) : null}
-          <span className="atlas-node-time tabular" title={`Updated ${updatedText}`}>
-            {hasRelationBadge ? <span aria-hidden="true">· </span> : null}
-            {updatedText}
+          <span
+            className="atlas-status-pill"
+            data-status={task.status}
+            aria-label={meta.label}
+          >
+            <TaskStatusIcon status={task.status} size={11} />
+            <span>{meta.label}</span>
           </span>
         </span>
       </div>
 
-      {/* 2 — identity: the Task title, clamped to two lines. */}
+      {/* 2 — Title */}
       <div className="atlas-node-title" title={title}>{title}</div>
 
       {showContext && taskContext !== null ? (
@@ -493,51 +542,55 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
         </div>
       ) : null}
 
-      {/* 3 — exactly one no-wrap line of the state-specific Snapshot signal. */}
-      <div className="atlas-node-signal-row" data-tone={signal.tone}>
-        {signal.summary === null ? null : (
-          <StepSegments
+      {/* 3 — State signal + unified blue progress bar for dispatched */}
+      {task.status === "dispatched" ? (
+        <div className="atlas-node-running-block">
+          <div className="atlas-node-signal-row" data-tone={signal.tone}>
+            <span className="atlas-node-signal-text tabular">{signal.text}</span>
+            <span className="atlas-node-time tabular" title={`Updated ${updatedText}`}>
+              {updatedText}
+            </span>
+          </div>
+          <RunningProgressBar
             summary={signal.summary}
-            animated={online}
+            animated={!workerOfflineDispatched}
             changedIndex={changedStepIndex}
           />
-        )}
-        <span className="atlas-node-signal-text">{signal.text}</span>
-        {workerOfflineDispatched ? (
-          <span className="atlas-node-offline-pill" title="已认领该任务的 Worker 当前离线">
-            Worker 离线
+        </div>
+      ) : (
+        <div className="atlas-node-signal-row" data-tone={signal.tone}>
+          <span className="atlas-node-signal-text">{signal.text}</span>
+          <span className="atlas-node-time tabular" title={`Updated ${updatedText}`}>
+            {updatedText}
           </span>
-        ) : null}
-      </div>
+        </div>
+      )}
 
-      {/* 4 — footer: minimal claim identity, activity count, and open affordance. */}
+      {/* 4 — Footer: Worker identity + activity count + hover arrow */}
       <div className="atlas-node-footer">
-        {claimedWorkerId === null ? <span /> : (
+        {claimedWorkerId === null ? (
+          <span className="atlas-node-unclaimed">Unclaimed</span>
+        ) : (
           <span className="atlas-node-claim" title={metaTitle}>
-            {task.executorKind === null ? null : (
-              <span className="atlas-node-executor" aria-hidden="true">
-                <HarnessGlyph kind={task.executorKind} />
-              </span>
-            )}
-            <span className="atlas-node-worker-name">{workerName}</span>
             <span
               className="connection-dot"
               data-state={online ? "online" : "offline"}
               aria-hidden="true"
             />
+            <span className="atlas-node-worker-name">{workerName}</span>
           </span>
         )}
         <span className="atlas-node-footer-right">
-          {task.activityCount > 0 ? (
+          {workerOfflineDispatched ? (
             <span
-              className="atlas-node-activity-count tabular"
-              title={`Hub 已采集 ${formatCount(task.activityCount)} 条执行事件`}
+              className="atlas-node-offline-pill"
+              title="The Worker that claimed this Task is offline"
             >
-              {formatCount(task.activityCount)} 条
+              Worker offline
             </span>
           ) : null}
           <span className="atlas-node-arrow" aria-hidden="true">
-            <ArrowRight size={14} strokeWidth={1.75} />
+            <ArrowRight size={13} strokeWidth={1.75} />
           </span>
         </span>
       </div>

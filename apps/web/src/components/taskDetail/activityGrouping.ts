@@ -41,7 +41,7 @@ export function groupActivityItems(items: readonly ActivityItem[]): ActivityTime
           type: "group",
           items: group,
           kind: "reasoning",
-          label: "思考",
+          label: "Reasoning",
           target: null,
         });
         index = cursor;
@@ -63,7 +63,7 @@ export function groupActivityItems(items: readonly ActivityItem[]): ActivityTime
           type: "group",
           items: group,
           kind: "fileRead",
-          label: "读取",
+          label: "Read",
           target: groupTarget(group),
         });
         index = cursor;

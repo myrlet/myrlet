@@ -150,7 +150,11 @@ export function Relations({
   ];
   const truncated = tree !== null && (tree.truncated || tree.relatedTruncated);
   if (groups.every((group) => group.rows.length === 0) && !truncated) {
-    return null;
+    return (
+      <p className="detail-relations-standalone">
+        Standalone task · no upstream or downstream dependencies
+      </p>
+    );
   }
 
   return (

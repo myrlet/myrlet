@@ -5,7 +5,7 @@
  *
  * Presentation only: the row reads a projected `TreeRow` and the live Worker
  * map, and reports selection, expansion, and copy through callbacks. Fact
- * honesty: five Hub states only (`已结束`, never a verdict), worker
+ * honesty: five Hub states only (`Finished`, never a verdict), worker
  * online/offline indicators read strictly from live Worker records, and empty
  * progress/worker cells render nothing rather than an em-dash placeholder.
  * The Worker cell is a dot plus its name; the executor kind and slot stay in
@@ -90,7 +90,7 @@ export function OutlineRow(props: OutlineRowProps) {
     claimedWorkerId !== null &&
     workerRecord !== undefined &&
     !online
-      ? `Worker ${workerLabel(workerRecord)} 离线`
+      ? `Worker ${workerLabel(workerRecord)} offline`
       : null;
   const executorKindLabel =
     row.task.executorKind !== null ? EXECUTOR_KIND_LABELS[row.task.executorKind] : null;
@@ -202,8 +202,8 @@ export function OutlineRow(props: OutlineRowProps) {
               unfinishedChildren,
             )} unfinished`}
           >
-            {row.childCount} 子任务
-            {unfinishedChildren === 0 ? "" : ` · ${unfinishedChildren} 未结束`}
+            {row.childCount} {row.childCount === 1 ? "subtask" : "subtasks"}
+            {unfinishedChildren === 0 ? "" : ` · ${unfinishedChildren} unfinished`}
           </span>
         ) : null}
         {row.dependencyCount > 0 ? (
@@ -225,12 +225,12 @@ export function OutlineRow(props: OutlineRowProps) {
         ) : null}
           {containsSelection ? (
             <span className="list-micro-pill" data-current-child="true">
-              包含当前任务
+              Contains current Task
             </span>
           ) : null}
       </div>
 
-      {/* 2. Honest V1 status icon (Chinese name in its accessible label and
+      {/* 2. Honest V1 status icon (status name in its accessible label and
           title), plus the cancellation answer when one is recorded: `cancelled`
           alone never proves the process stopped. */}
       <div role="cell" className="list-cell list-cell-status">
@@ -316,7 +316,7 @@ export function OutlineRow(props: OutlineRowProps) {
             </span>
             {/* Presence is not color-only: the same fact is text for assistive
                 technology and for a glance without color perception. */}
-            <span className="visually-hidden">{online ? "在线" : "离线"}</span>
+            <span className="visually-hidden">{online ? "Online" : "Offline"}</span>
           </span>
         ) : null}
       </div>

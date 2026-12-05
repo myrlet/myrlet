@@ -32,10 +32,10 @@ function workerInventoryLabel(worker: WorkerRecord): string {
   const slots = workerSlots(worker);
   const executorKinds = workerExecutorKinds(worker);
   if (slots === 0) {
-    return "未报告并发容量";
+    return "No reported capacity";
   }
-  const kinds = executorKinds.length === 0 ? "无执行器" : executorKinds.join(", ");
-  return `${slots} 并发 · ${kinds}`;
+  const kinds = executorKinds.length === 0 ? "No executors" : executorKinds.join(", ");
+  return `${slots} capacity · ${kinds}`;
 }
 
 function workerStateLabel(worker: WorkerRecord): string {
@@ -94,10 +94,10 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
       </header>
 
       <div className="inspector-body" style={{ flex: "1 1 auto", minHeight: 0, overflow: "auto" }}>
-        <section className="inspector-section" aria-label="待认领与已认领的任务">
-          <h3 className="inspector-section-title">待认领与已认领</h3>
+        <section className="inspector-section" aria-label="Queued and Dispatched Tasks">
+          <h3 className="inspector-section-title">Queued &amp; Dispatched</h3>
           {attentionTasks.length === 0 ? (
-            <p className="detail-empty">没有待认领或已认领的任务。</p>
+            <p className="detail-empty">No Queued or Dispatched Tasks.</p>
           ) : (
             <ul className="attention-list">
               {attentionTasks.map((task) => (
@@ -169,9 +169,9 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
               hint={`${offlineCount} Workers not currently connected`}
             />
             <StatCell
-              label="并发容量"
+              label="Capacity"
               value={formatCount(slotTotal)}
-              hint={`全部 Worker 报告总并发容量 ${slotTotal}`}
+              hint={`Total capacity reported by all Workers: ${slotTotal}`}
             />
           </div>
 
@@ -188,7 +188,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                       className="inspector-worker"
                       onClick={onOpenWorkers}
                       title={`Open Workers — ${worker.workerId}`}
-                      aria-label={`Worker ${workerLabel(worker)}, ${workerStateLabel(worker)}, 并发容量 ${workerSlots(worker)}`}
+                      aria-label={`Worker ${workerLabel(worker)}, ${workerStateLabel(worker)}, capacity ${workerSlots(worker)}`}
                     >
                       <span
                         className="connection-dot"
@@ -205,7 +205,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                       </span>
                       <span
                         className="inspector-worker-count tabular"
-                        title="报告并发容量"
+                        title="Reported capacity"
                       >
                         {formatCount(workerSlots(worker))}
                       </span>

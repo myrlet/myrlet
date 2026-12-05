@@ -32,11 +32,11 @@ import type { ActivityFilter } from "../../model/activityFilters";
 import { ACTIVITY_STATUS_LABELS } from "../../format";
 
 export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] = [
-  { id: "all", label: "全部" },
-  { id: "errors", label: "错误" },
-  { id: "toolCalls", label: "工具" },
-  { id: "messages", label: "消息" },
-  { id: "notifications", label: "通知" },
+  { id: "all", label: "All" },
+  { id: "errors", label: "Errors" },
+  { id: "toolCalls", label: "Tools" },
+  { id: "messages", label: "Messages" },
+  { id: "notifications", label: "Notifications" },
 ];
 
 /** The four tool-shaped kinds share the `tools` filter bucket. */
@@ -105,14 +105,14 @@ export const ROW_PREVIEW_CHARS = 90;
 /** Longest inline message preview. */
 const PREVIEW_CHARS = 400;
 
+/** First non-empty line of text; CSS handles visual overflow naturally. */
 export function firstLine(text: string | null | undefined): string | null {
   if (text == null) return null;
   const line = text
     .split(/\r?\n/)
     .map((part) => part.trim())
     .find((part) => part !== "");
-  if (line === undefined) return null;
-  return line.length > ROW_PREVIEW_CHARS ? `${line.slice(0, ROW_PREVIEW_CHARS)}…` : line;
+  return line ?? null;
 }
 
 export function preview(text: string | null | undefined): string | null {
@@ -138,6 +138,8 @@ export function compactCommandPreview(command: string | null | undefined): strin
     }
     text = inner;
   }
+  // Strip leading `cd <dir> &&` working-directory boilerplate in single-line previews only.
+  text = text.replace(/^cd\s+(?:"[^"]+"|'[^']+'|\S+)\s*&&\s*/, "");
   return firstLine(text);
 }
 
@@ -191,15 +193,15 @@ export function fileCounts(file: FileChange): string | null {
 export function fileActionLabel(file: FileChange): string {
   switch (file.action) {
     case "create":
-      return "新建";
+      return "Created";
     case "delete":
-      return "删除";
+      return "Deleted";
     case "rename":
-      return "重命名";
+      return "Renamed";
     case "modify":
-      return "修改";
+      return "Modified";
     default:
-      return "变更";
+      return "Changed";
   }
 }
 
@@ -240,17 +242,17 @@ export function safeHttpUrl(url: string | null | undefined): string | null {
 }
 
 const KIND_LABELS: Readonly<Record<ActivityKind, string>> = {
-  lifecycle: "生命周期",
-  message: "消息",
-  reasoning: "思考",
-  command: "命令",
-  fileRead: "读取",
-  fileChange: "文件修改",
-  toolCall: "工具",
-  backgroundTask: "后台任务",
-  notification: "通知",
-  error: "错误",
-  unknown: "未知事件",
+  lifecycle: "Lifecycle",
+  message: "Message",
+  reasoning: "Reasoning",
+  command: "Command",
+  fileRead: "Read",
+  fileChange: "File change",
+  toolCall: "Tool",
+  backgroundTask: "Background Task",
+  notification: "Notification",
+  error: "Error",
+  unknown: "Unknown event",
 };
 
 export function activityLabel(item: ActivityItem): string {
@@ -268,7 +270,7 @@ export function activityStatusLabel(item: ActivityItem): string | null {
 /** One-line, kind-aware preview used by the collapsed row and the Recent Activity feed. */
 export function activityPreview(item: ActivityItem): string | null {
   if (isOmitted(item.data)) {
-    return `内容过大，已省略 ${item.data.omittedBytes} 字节`;
+    return `Content omitted: ${item.data.omittedBytes} bytes`;
   }
   switch (item.kind) {
     case "lifecycle":
@@ -277,8 +279,15 @@ export function activityPreview(item: ActivityItem): string | null {
       }`;
     case "message":
       return firstLine(item.data.text);
-    case "reasoning":
-      return firstLine(item.data.displaySummary);
+    case "reasoning": {
+      const summary = firstLine(item.data.displaySummary);
+      if (summary !== null) return summary;
+      const meta = [
+        formatDuration(item.data.durationMs),
+        item.data.estimatedTokens == null ? null : `~${item.data.estimatedTokens} tokens`,
+      ].filter((part): part is string => part != null);
+      return meta.length > 0 ? meta.join(" · ") : null;
+    }
     case "command":
       return compactCommandPreview(item.data.command);
     case "fileRead": {

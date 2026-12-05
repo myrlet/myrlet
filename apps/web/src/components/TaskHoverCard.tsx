@@ -153,7 +153,7 @@ export function TaskHoverCard({ surfaceRef, tasks, enabled, onWatchTask, childre
   }, [anchor, id, dismiss]);
 
   if (!task || !anchor) return null;
-  return createPortal(<div ref={panel} className="task-hover-card" role="region" aria-label="任务面板"
+  return createPortal(<div ref={panel} className="task-hover-card" role="region" aria-label="Task panel"
     style={{left:position?.left, top:position?.top, visibility:position ? "visible" : "hidden"}}
     onPointerEnter={cancel} onPointerLeave={scheduleClose} onFocusCapture={cancel}
     onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(":hover")) scheduleClose(); }}>

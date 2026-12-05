@@ -25,8 +25,11 @@ export interface InlineExecutionDetailsProps {
   readonly activityHint?: ActivityHint | null;
   readonly expanded: boolean;
   readonly onToggleExpanded: () => void;
-  readonly focusSeq: number | null;
-  readonly initialErrors: boolean;
+  /** Render Activity directly inside a dedicated tab without the collapsible toggle bar. */
+  readonly standalone?: boolean;
+  readonly focusSeq?: number | null;
+  readonly initialErrors?: boolean;
+  readonly onOpenReport?: (markdown: string, recordedAtMs: number | null) => void;
   readonly onCopyText: (label: string, text: string) => void;
   readonly triggerRef?: RefObject<HTMLButtonElement | null>;
   readonly sectionRef?: RefObject<HTMLElement | null>;
@@ -38,8 +41,10 @@ export function InlineExecutionDetails({
   activityHint = null,
   expanded,
   onToggleExpanded,
-  focusSeq,
-  initialErrors,
+  standalone = false,
+  focusSeq = null,
+  initialErrors = false,
+  onOpenReport,
   onCopyText,
   triggerRef,
   sectionRef,
@@ -79,11 +84,11 @@ export function InlineExecutionDetails({
       })
       .catch((error: unknown) => {
         if (error instanceof HubApiError && error.status === 404) {
-          setArchiveNotice("暂无可用原始日志归档（尚未上传完成或已过期）。");
+          setArchiveNotice("No raw log archive is available (not uploaded yet or expired).");
           return;
         }
         setArchiveNotice(
-          error instanceof Error ? error.message : "下载原始日志归档失败。",
+          error instanceof Error ? error.message : "Failed to download the raw log archive.",
         );
       })
       .finally(() => {
@@ -92,13 +97,37 @@ export function InlineExecutionDetails({
   }, [archiveDownloading, clientRef, task]);
 
   const loadedErrorCount = activity.items.filter(reportedError).length;
+  const lastMessage = task.deliverable.summary?.trim() || null;
+  const handleOpenLastMessage =
+    lastMessage !== null && onOpenReport !== undefined
+      ? () => onOpenReport(lastMessage, task.updatedAtMs)
+      : undefined;
+
+  if (standalone) {
+    return (
+      <section ref={sectionRef} className="task-activity-tab-pane raw-logs" aria-label="Activity">
+        <ActivityTabView
+          task={task}
+          activity={activity}
+          onCopyText={onCopyText}
+          onDownloadArchive={handleDownloadArchive}
+          onOpenLastMessage={handleOpenLastMessage}
+          archiveDownloading={archiveDownloading}
+          archiveNotice={archiveNotice}
+          focusSeq={focusSeq}
+          initialErrors={initialErrors}
+          hideTelemetry
+        />
+      </section>
+    );
+  }
 
   return (
     <section
       ref={sectionRef}
       className="inline-exec-details"
       data-expanded={expanded ? "true" : undefined}
-      aria-label="执行明细"
+      aria-label="Execution details"
     >
       <button
         ref={triggerRef}
@@ -108,21 +137,21 @@ export function InlineExecutionDetails({
         onClick={onToggleExpanded}
       >
         <ChevronRight size={14} className="inline-exec-chevron" aria-hidden="true" />
-        <span className="inline-exec-title">执行明细</span>
+        <span className="inline-exec-title">Execution details</span>
         <span className="inline-exec-meta tabular">
-          {task.activityCount} 条事件
+          {task.activityCount} {task.activityCount === 1 ? "event" : "events"}
           {loadedErrorCount > 0 ? (
-            <span className="inline-exec-errors"> · {loadedErrorCount} 条错误</span>
+            <span className="inline-exec-errors"> · {loadedErrorCount} errors</span>
           ) : null}
         </span>
-        <span className="inline-exec-action">{expanded ? "收起" : "展开"}</span>
+        <span className="inline-exec-action">{expanded ? "Collapse" : "Expand"}</span>
       </button>
 
       {expanded ? (
         <div className="inline-exec-details-body raw-logs">
           {task.deliverable.summary?.trim() ? (
             <details className="raw-logs-dialog-summary">
-              <summary>Harness 最后消息</summary>
+              <summary>Harness last message</summary>
               <p>{task.deliverable.summary}</p>
             </details>
           ) : null}
