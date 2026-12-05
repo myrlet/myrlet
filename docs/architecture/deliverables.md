@@ -58,7 +58,7 @@ A populated example:
 ~~~
 
 - Summary and Result are nullable single values. Artifacts and Links are collections.
-- Artifact and Link IDs are opaque and unique within their Task. They are independent of filenames and URLs.
+- Artifact and Link IDs are opaque and unique within their Task. They are independent of filenames and URLs. IDs use the path-safe ASCII form `[a-z][a-z0-9_-]{0,63}`; the Hub validates the form and rejects separators or dot segments before using an Artifact ID as a filesystem path component.
 - The Task detail projection, visibility, and list/Snapshot behavior are owned by [Hub API](hub-api.md) and [Authorization](authorization.md).
 
 ## Part semantics
