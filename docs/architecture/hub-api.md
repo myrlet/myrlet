@@ -21,7 +21,7 @@ Every failure returns `{ "error": "<StableCode>", "message": "<fixed safe messag
 
 `401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. `404 NotFound` may conceal a Task outside a Worker's visibility boundary.
 
-Workspace catalog failures use `409 WorkspaceExists`, `409 WorkspaceProtected`, and `409 WorkspaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `workspaceId` is `400 InvalidInput`. A claim whose resolved context snapshot exceeds the fixed budget returns `409 ContextSnapshotTooLarge` and names the measured size and limit in its message.
+Workspace catalog failures use `409 WorkspaceExists`, `409 WorkspaceProtected`, and `409 WorkspaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `workspaceId` is `400 InvalidInput`. A claim whose resolved context snapshot exceeds the fixed budget returns `409 ContextSnapshotTooLarge` and names the measured size and limit in its message. Deliverable and Artifact validation, size, offset, and integrity errors are defined by [Deliverables — Stable errors](deliverables.md#stable-errors).
 
 ## Authorization on the Wire
 
