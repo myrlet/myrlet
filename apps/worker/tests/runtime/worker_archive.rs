@@ -116,6 +116,66 @@ async fn the_worker_uploads_the_exact_stdout_archive_and_confirms_it() {
     support::stop_worker(worker, shutdown).await;
 }
 
+/// A chunk receipt that says the Hub already confirmed an archive is not enough: the Worker
+/// must finalize against its current local stdout and leave it unconfirmed when they differ.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_confirmed_hub_archive_cannot_confirm_different_local_stdout() {
+    let mut hub = support::start_with_confirmed_archive(b"a different stdout stream").await;
+    let (_directory, home) = support::temp_home();
+    let task_id = seed(&home);
+    support::write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.complete_handshake().await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let mut finalized = None;
+    while finalized.is_none() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the Worker never finalized the archive against its local stdout"
+        );
+        if let Ok(support::Report::Archive {
+            task_id: reported,
+            raw_length,
+            raw_sha256,
+            ..
+        }) = tokio::time::timeout(Duration::from_millis(200), hub.next_report()).await
+        {
+            if reported == task_id.as_str() {
+                finalized = Some((raw_length, raw_sha256));
+            }
+        }
+    }
+    let (raw_length, raw_sha256) = finalized.expect("finalize facts");
+    assert_eq!(raw_length, RAW.len() as u64);
+    assert_eq!(raw_sha256, myrlet_protocol::sha256_hex(RAW));
+
+    // The Hub rejects the mismatch. The Worker retries but must never persist confirmation
+    // or delete the local stdout that still differs from the confirmed archive.
+    assert!(
+        support::eventually(|| hub.archive_attempts() > 1, Duration::from_secs(10)).await,
+        "the Worker retried the unconfirmed archive"
+    );
+    assert!(
+        !support::stored_record(&home, task_id.as_str())
+            .expect("record")
+            .archive_confirmed,
+        "a differing local stdout must not be confirmed against the Hub archive"
+    );
+    assert!(
+        home.worker_tasks_dir()
+            .join(task_id.as_str())
+            .join("events.jsonl")
+            .exists(),
+        "the differing local stdout is retained"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
 /// An interrupted upload is retried by a fresh Worker process with no durable suppression:
 /// the local stdout is retained until the Hub confirms it.
 #[tokio::test(flavor = "multi_thread")]

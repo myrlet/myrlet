@@ -293,6 +293,69 @@ fn a_gap_or_conflicting_mid_prefix_chunk_is_rejected_without_changing_the_prefix
 }
 
 #[test]
+fn a_conflicting_overlap_that_extends_the_prefix_is_rejected_without_changing_it() {
+    let (mut conn, task_id) = setup();
+    let worker_id = worker();
+    let raw = b"abcdef";
+    let compressed = gzip(raw);
+    let split = compressed.len() / 2;
+    record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(0, &compressed[..split]),
+        1,
+    )
+    .unwrap();
+
+    // Start one byte inside the accepted prefix and extend beyond its end. The overlap
+    // conflicts, so the Hub must reject the chunk before appending any new bytes.
+    let mut conflicting = vec![compressed[split - 1] ^ 0xff];
+    conflicting.extend_from_slice(b"extension");
+    assert!(matches!(
+        record_archive_chunk(
+            &mut conn,
+            &worker_id,
+            &task_id,
+            &chunk((split - 1) as u64, &conflicting),
+            2,
+        )
+        .unwrap_err(),
+        StoreError::ArchiveConflict
+    ));
+
+    // The stored prefix is untouched: the correct remainder still completes and verifies.
+    record_archive_chunk(
+        &mut conn,
+        &worker_id,
+        &task_id,
+        &chunk(split as u64, &compressed[split..]),
+        3,
+    )
+    .unwrap();
+    assert!(
+        finalize_archive(
+            &mut conn,
+            &worker_id,
+            &task_id,
+            &finalize_request(raw),
+            4,
+            1000,
+        )
+        .unwrap()
+        .0
+        .confirmed
+    );
+    assert_eq!(
+        read_archive(&conn, &task_id)
+            .unwrap()
+            .expect("archive")
+            .bytes,
+        raw
+    );
+}
+
+#[test]
 fn a_conflicting_offset_zero_chunk_replaces_the_unconfirmed_prefix() {
     let (mut conn, task_id) = setup();
     let worker_id = worker();

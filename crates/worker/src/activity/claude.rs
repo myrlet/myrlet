@@ -2,9 +2,9 @@
 //!
 //! Tool starts/ends pair `tool_use` and `tool_result` blocks by `tool_use_id`.
 //! `task_notification` system events become notifications and an error `result` becomes an
-//! error item. Subagent events (non-null `parent_tool_use_id`), stream deltas
-//! (`thinking_tokens`), tool progress heartbeats, thinking, hooks, `init` (except
-//! model/session), and `permission_denied` are coalesced or ignored.
+//! error item. Subagent events (non-null `parent_tool_use_id`) and stream deltas
+//! (`thinking_tokens`) are coalesced; tool progress heartbeats, thinking, hooks, `init`
+//! (except model/session), and `permission_denied` are ignored but remain in the raw archive.
 
 use serde_json::{Map, Value};
 
@@ -41,8 +41,8 @@ impl ClaudeParser {
             Some("assistant") => self.push_assistant(obj, out),
             Some("user") => self.push_user(obj, out),
             Some("result") => self.push_result(obj, facts, out),
-            // A progress heartbeat updates a tool call already represented by its `running`
-            // row. It never creates a row per chunk; the archive keeps the raw heartbeat.
+            // A progress heartbeat remains only in the raw archive; it does not update the
+            // tool-call row or create a row per chunk.
             Some("tool_progress") => {}
             _ => {}
         }
