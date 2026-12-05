@@ -13,10 +13,11 @@
  */
 
 import { useCallback } from "react";
-import { ChevronRight, Copy, MessageSquare } from "lucide-react";
+import { AlertCircle, Bell, ChevronRight, Copy, MessageSquare } from "lucide-react";
 
 import type { ActivityItem } from "../../api/types";
 import {
+  activityErrorSummary,
   activityLabel,
   compactCommandPreview,
   firstLine,
@@ -148,11 +149,20 @@ export function ActivityRow({
     tool?.kind === "read" && onOpenWide !== undefined && (item.output?.length ?? 0) >= 1200
       ? () => onOpenWide(item.seq)
       : undefined;
+  const isError = reportedError(item);
   const messageToggle = !isTool && item.text != null && item.text !== "";
-  // Text-bearing items (message, error, notification) get an inline preview; all
-  // still expand to the complete stored text.
-  const messagePreview = !isTool ? firstLine(item.text) : null;
-  const RowIcon = isTool ? ToolIcon : MessageSquare;
+  // Messages and notifications get an inline preview; Harness errors surface
+  // their first line inside the dedicated `.activity-error-preview` below.
+  const messagePreview =
+    !isTool && item.kind !== "error" ? firstLine(item.text) : null;
+  const RowIcon =
+    item.kind === "error"
+      ? AlertCircle
+      : item.kind === "notification"
+        ? Bell
+        : isTool
+          ? ToolIcon
+          : MessageSquare;
 
   return (
     <li
@@ -160,7 +170,7 @@ export function ActivityRow({
       data-seq={item.seq}
       data-kind={item.kind}
       data-status={item.status ?? undefined}
-      data-error={item.isError === true ? "true" : undefined}
+      data-error={isError ? "true" : undefined}
       data-expanded={expanded ? "true" : undefined}
     >
       <div className="activity-row-head">
@@ -229,20 +239,24 @@ export function ActivityRow({
             {statusLabel}
           </span>
         )}
-        {reportedError(item) ? (
+        {isError ? (
           <span
             className="activity-status"
             data-status="error"
-            title="The Harness reported this tool call as an error; Activity is not a Task verdict."
+            title={
+              item.kind === "error"
+                ? "Harness 上报的运行错误；Activity 不代表任务最终结论。"
+                : "Harness 上报该工具调用返回错误；Activity 不代表任务最终结论。"
+            }
           >
-            工具报告错误
+            {item.kind === "error" ? "Harness 错误" : "工具报告错误"}
           </span>
         ) : null}
       </div>
 
-      {reportedError(item) && !expanded ? (
+      {isError && !expanded ? (
         <p className="activity-error-preview">
-          <span className="activity-error-output">{firstLine(item.output) ?? "未记录输出"}</span>
+          <span className="activity-error-output">{activityErrorSummary(item)}</span>
           {onShowContext === undefined ? null : (
             <button
               type="button"
@@ -304,7 +318,11 @@ export function ActivityRow({
         <div className="activity-row-body raw-logs-message-body" id={bodyId}>
           <div className="activity-io-head">
             <span className="activity-io-label">
-              {item.kind === "error" ? "error" : item.kind === "notification" ? "notification" : "message"}
+              {item.kind === "error"
+                ? "Harness 错误"
+                : item.kind === "notification"
+                  ? "Harness 通知"
+                  : "消息"}
             </span>
             <button
               type="button"

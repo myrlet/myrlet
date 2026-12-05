@@ -8,14 +8,16 @@
 import type { LucideIcon } from "lucide-react";
 import { Wrench } from "lucide-react";
 
-import type { ActivityItem } from "../../api/types";
+import type { ActivityItem, TaskRecord } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { ACTIVITY_STATUS_LABELS } from "../../format";
 
 export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "errors", label: "Errors only" },
-  { id: "toolCalls", label: "Tool calls" },
+  { id: "all", label: "全部" },
+  { id: "errors", label: "错误" },
+  { id: "toolCalls", label: "工具" },
+  { id: "messages", label: "消息" },
+  { id: "notifications", label: "通知" },
 ];
 
 export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boolean {
@@ -23,10 +25,14 @@ export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boole
     case "all":
       return true;
     case "errors":
-      // The Harness's own `isError` report; never inferred from the Task state.
-      return item.isError === true;
+      // Both Harness-level `error` items and tool calls reported with `isError`.
+      return reportedError(item);
     case "toolCalls":
       return item.kind === "toolCall";
+    case "messages":
+      return item.kind === "message";
+    case "notifications":
+      return item.kind === "notification";
   }
 }
 
@@ -260,6 +266,14 @@ export function reportedError(item: ActivityItem): boolean {
   return item.kind === "error" || (item.kind === "toolCall" && item.isError === true);
 }
 
+/** First-line error preview for collapsed error rows (Harness `error` uses `text`, tools use `output`). */
+export function activityErrorSummary(item: ActivityItem): string {
+  if (item.kind === "error") {
+    return firstLine(item.text) ?? "未记录错误内容";
+  }
+  return firstLine(item.output) ?? "未记录输出";
+}
+
 /** Case-insensitive match over the captured text and tool name only. */
 export function matchesSearch(item: ActivityItem, query: string): boolean {
   if (query === "") {
@@ -269,4 +283,29 @@ export function matchesSearch(item: ActivityItem, query: string): boolean {
   return [item.name, item.text, item.input, item.output].some(
     (value) => typeof value === "string" && value.toLowerCase().includes(needle),
   );
+}
+
+function sanitizeFilenameSegment(value: string): string {
+  const cleaned = value
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return cleaned === "" ? "unknown" : cleaned;
+}
+
+/**
+ * Deterministic, filesystem-safe download filename for a Task's raw stdout archive:
+ * `myrlet-<workerId>-<taskId>-<harnessKind>-<UTC timestamp>.jsonl`.
+ */
+export function archiveDownloadFilename(task: TaskRecord, nowMs = Date.now()): string {
+  const workerId = sanitizeFilenameSegment(task.claimedWorkerId ?? "unclaimed");
+  const taskId = sanitizeFilenameSegment(task.id);
+  const harnessKind = sanitizeFilenameSegment(
+    task.run?.executorKind ?? task.executorKind ?? "unknown",
+  );
+  const timestamp = new Date(nowMs)
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}Z$/, "Z");
+  return `myrlet-${workerId}-${taskId}-${harnessKind}-${timestamp}.jsonl`;
 }

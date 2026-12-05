@@ -520,9 +520,6 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
               </span>
             )}
             <span className="atlas-node-worker-name">{workerName}</span>
-            {task.slotId === null ? null : (
-              <span className="atlas-node-slot mono">{task.slotId}</span>
-            )}
             <span
               className="connection-dot"
               data-state={online ? "online" : "offline"}

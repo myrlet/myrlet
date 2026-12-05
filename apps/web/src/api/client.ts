@@ -136,6 +136,44 @@ export class HubClient {
     );
   }
 
+  /**
+   * Download the raw uncompressed Harness stdout archive (`events.jsonl`) for a Task.
+   * Returns `404 NotFound` when the archive is absent, unconfirmed, or expired.
+   */
+  async getTaskArchive(taskId: string, signal?: AbortSignal): Promise<Blob> {
+    let response: Response;
+    try {
+      response = await fetch(
+        buildUrl(this.baseUrl, `/v1/tasks/${encodeURIComponent(taskId)}/archive`),
+        {
+          method: "GET",
+          headers: {
+            Accept: "application/octet-stream, application/json",
+            ...bearerHeader(this.token),
+          },
+          signal,
+          cache: "no-store",
+        },
+      );
+    } catch (error) {
+      if (isAbortError(error)) {
+        throw error;
+      }
+      throw new HubApiError(
+        0,
+        NETWORK_ERROR_CODE,
+        "The Hub could not be reached. Check the Hub URL and that the Hub is running.",
+      );
+    }
+
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw errorFromBody(response.status, parseJson(text));
+    }
+
+    return response.blob();
+  }
+
   /** Bounded ancestors or descendants of one Task (simple limit, no cursor). */
   async getTaskTree(
     taskId: string,

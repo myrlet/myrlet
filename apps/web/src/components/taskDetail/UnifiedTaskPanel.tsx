@@ -1,4 +1,4 @@
-import { Clock3, Crown, PanelsTopLeft, Server } from "lucide-react";
+import { Clock3, Crown, Server } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
@@ -110,7 +110,7 @@ function ExecutionSummary({
           title={
             worker === null
               ? (task.claimedWorkerId ?? "Worker 未认领")
-              : `${workerLabel(worker)} · ${online ? "在线" : "离线"}`
+              : `${workerLabel(worker)} · ${online ? "在线" : "离线"}${task.slotId ? ` · ${task.slotId}` : ""}`
           }
         >
           <Server size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -127,10 +127,6 @@ function ExecutionSummary({
           ) : (
             workerLabel(worker)
           )}
-        </span>
-        <span className="task-runtime-fact" title="执行槽位">
-          <PanelsTopLeft size={13} strokeWidth={1.75} aria-hidden="true" />
-          {task.slotId ?? "未分配"}
         </span>
         {(duration !== "—" || startedAt != null) && (
           <span

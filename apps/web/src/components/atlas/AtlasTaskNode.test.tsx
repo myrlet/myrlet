@@ -145,7 +145,7 @@ describe("Atlas Task card information allocation", () => {
     expect(view.container.querySelector(".atlas-node-steps")).toBeNull();
   });
 
-  it("surfaces slotId, activityCount, subtree progress, retry badge, and offline warning from Snapshot", () => {
+  it("surfaces activityCount, subtree progress, retry badge, and offline warning from Snapshot while keeping slotId in tooltip", () => {
     const task = makeSnapshot("task-rich", {
       title: "Rich snapshot card",
       status: "dispatched",
@@ -178,7 +178,8 @@ describe("Atlas Task card information allocation", () => {
 
     expect(textOf(container, ".atlas-node-descendants")).toBe("2/4");
     expect(textOf(container, ".atlas-node-retry")).toBe("retry");
-    expect(textOf(container, ".atlas-node-slot")).toBe("slot-2");
+    expect(container.querySelector(".atlas-node-slot")).toBeNull();
+    expect(container.querySelector(".atlas-node-claim")?.getAttribute("title")).toContain("slot-2");
     expect(textOf(container, ".atlas-node-activity-count")).toBe("113 条");
     expect(textOf(container, ".atlas-node-offline-pill")).toBe("Worker 离线");
   });

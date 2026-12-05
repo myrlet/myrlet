@@ -165,56 +165,70 @@
   font-size: 10.5px;
 }
 
-/* Slot dots sit on the row's right edge, wrapping under their own column. */
+/* Compact capacity meter sits on the row's right edge. */
+.worker-row .worker-capacity-compact,
 .worker-row .worker-slot-dots {
   grid-column: 3;
   justify-self: end;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  max-width: 84px;
 }
 
-/* --- Segmented Slot dots --------------------------------------------- */
+/* --- Compact capacity meter ------------------------------------------ */
 
-.worker-slot-dots {
+.worker-capacity-compact {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
-}
-
-.worker-slot-dot {
   flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  border: 1.4px solid var(--status-dispatched-fg);
-  background: transparent;
 }
 
-.worker-slot-dot[data-state="occupied"] {
-  border-color: var(--status-dispatched-fg);
+.worker-capacity-rail {
+  position: relative;
+  display: block;
+  width: 36px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  flex: none;
+}
+
+.worker-capacity-fill {
+  display: block;
+  height: 100%;
+  width: var(--cap-pct, 0%);
+  border-radius: var(--radius-pill);
   background: var(--status-dispatched-fg);
+  transition: width 180ms ease;
 }
 
-.worker-slot-dot[data-state="available"] {
-  border-color: var(--border-strong);
-  background: transparent;
+.worker-capacity-compact[data-full="true"] .worker-capacity-fill {
+  background: var(--status-held-fg);
 }
 
-.worker-slot-dot[data-state="last-known"] {
-  border-color: var(--status-offline-border);
-  background: repeating-linear-gradient(
-    45deg,
-    var(--status-offline-border) 0 1.4px,
-    transparent 1.4px 3px
-  );
-}
-
-.worker-slot-dot[data-state="empty"] {
-  width: 16px;
+.worker-capacity-compact[data-online="false"] .worker-capacity-rail,
+.worker-capacity-compact[data-empty="true"] .worker-capacity-rail {
   border-style: dashed;
   border-color: var(--border-default);
+}
+
+.worker-capacity-fraction {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.worker-capacity-compact[data-full="true"] .worker-capacity-fraction {
+  color: var(--status-held-fg);
+}
+
+.worker-capacity-compact[data-online="false"] .worker-capacity-fraction,
+.worker-capacity-compact[data-empty="true"] .worker-capacity-fraction {
+  color: var(--text-muted);
 }
 
 /* --- Detail canvas ---------------------------------------------------- */
@@ -515,6 +529,42 @@
   line-height: 1.45;
 }
 
+.worker-capacity-summary {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.worker-capacity-bar {
+  position: relative;
+  height: 6px;
+  width: 100%;
+  margin-bottom: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.worker-capacity-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--status-dispatched-fg);
+  transition: width 200ms ease;
+}
+
+.worker-capacity-bar[data-full="true"] .worker-capacity-bar-fill {
+  background: var(--status-held-fg);
+}
+
+.worker-capacity-bar[data-online="false"] {
+  border-style: dashed;
+  border-color: var(--border-default);
+}
+
 .worker-slot-list {
   display: flex;
   flex-direction: column;
@@ -531,6 +581,10 @@
   gap: 10px;
   padding: 7px 8px;
   border-radius: var(--radius-sm);
+}
+
+.worker-active-task-list .worker-slot-row {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .worker-slot-row + .worker-slot-row {
@@ -662,7 +716,8 @@
 @media (prefers-reduced-motion: reduce) {
   .worker-row,
   .worker-row-presence,
-  .worker-slot-dot {
+  .worker-capacity-fill,
+  .worker-capacity-bar-fill {
     animation: none !important;
     transition: none !important;
   }

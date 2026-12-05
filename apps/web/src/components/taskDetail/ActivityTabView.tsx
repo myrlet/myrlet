@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Search } from "lucide-react";
+import { Download, Search } from "lucide-react";
 
 import type { TaskRecord } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
@@ -24,7 +24,7 @@ import { ActivityRow } from "./ActivityRow";
 import { ActivityToolGroup } from "./ActivityToolGroup";
 import { groupActivityItems } from "./activityGrouping";
 import { RunTelemetry } from "./RunTelemetry";
-import { ACTIVITY_FILTERS, matchesFilter, matchesSearch } from "./activityFacts";
+import { ACTIVITY_FILTERS, matchesFilter, matchesSearch, reportedError } from "./activityFacts";
 
 export interface ActivityTabViewProps {
   readonly task: TaskRecord;
@@ -32,6 +32,9 @@ export interface ActivityTabViewProps {
   /** Existing clipboard feedback: label and the complete text to copy. */
   readonly onCopyText: (label: string, text: string) => void;
   readonly onOpenWide?: (seq: number | null) => void;
+  readonly onDownloadArchive?: () => void;
+  readonly archiveDownloading?: boolean;
+  readonly archiveNotice?: string | null;
   readonly initialErrors?: boolean;
   readonly focusSeq?: number | null;
   /** Hide RunTelemetry when Execution Summary is already rendered above in the Unified Task Panel. */
@@ -43,6 +46,9 @@ export function ActivityTabView({
   activity,
   onCopyText,
   onOpenWide,
+  onDownloadArchive,
+  archiveDownloading = false,
+  archiveNotice = null,
   focusSeq = null,
   initialErrors = false,
   hideTelemetry = false,
@@ -84,7 +90,7 @@ export function ActivityTabView({
     setExpanded((current) => toggleIn(current, seq));
   }, []);
 
-  const reportedErrorCount = activity.items.filter((item) => item.isError === true).length;
+  const reportedErrorCount = activity.items.filter(reportedError).length;
   const trimmedQuery = query.trim();
   const shownItems = useMemo(
     () =>
@@ -172,9 +178,13 @@ export function ActivityTabView({
       case "all":
         return "全部";
       case "errors":
-        return "仅错误";
+        return "错误";
       case "toolCalls":
-        return "工具调用";
+        return "工具";
+      case "messages":
+        return "消息";
+      case "notifications":
+        return "通知";
       default:
         return fallback;
     }
@@ -194,18 +204,32 @@ export function ActivityTabView({
               已加载 {activity.items.length} / {task.activityCount}
               {activity.items.length === 0 ? "" : ` · ${reportedErrorCount} 条含错误`}
             </span>
-            {shownItems.length === 0 ? null : (
-              <button
-                type="button"
-                className="task-section-link"
-                onClick={() => {
-                  const last = listRef.current?.lastElementChild;
-                  last?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-                }}
-              >
-                跳到最近
-              </button>
-            )}
+            <span className="inline-activity-actions">
+              {onDownloadArchive === undefined ? null : (
+                <button
+                  type="button"
+                  className="task-section-link activity-archive-btn"
+                  disabled={archiveDownloading}
+                  onClick={onDownloadArchive}
+                  title="下载完整未压缩的 Harness 原始 stdout 日志（events.jsonl）"
+                >
+                  <Download size={12} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{archiveDownloading ? "下载中…" : "原始日志"}</span>
+                </button>
+              )}
+              {shownItems.length === 0 ? null : (
+                <button
+                  type="button"
+                  className="task-section-link"
+                  onClick={() => {
+                    const last = listRef.current?.lastElementChild;
+                    last?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                  }}
+                >
+                  跳到最近
+                </button>
+              )}
+            </span>
           </div>
         ) : (
           <div className="prompt-box-head">
@@ -218,6 +242,18 @@ export function ActivityTabView({
               已加载 {activity.items.length} / {task.activityCount}
               {activity.items.length === 0 ? "" : `，其中 ${reportedErrorCount} 条含错误`}
             </span>
+            {onDownloadArchive === undefined ? null : (
+              <button
+                type="button"
+                className="button button-sm button-ghost activity-archive-btn"
+                disabled={archiveDownloading}
+                onClick={onDownloadArchive}
+                title="下载完整未压缩的 Harness 原始 stdout 日志（events.jsonl）"
+              >
+                <Download size={12} strokeWidth={1.75} aria-hidden="true" />
+                <span>{archiveDownloading ? "下载中…" : "原始日志"}</span>
+              </button>
+            )}
             {onOpenWide === undefined ? null : (
               <button
                 type="button"
@@ -241,6 +277,12 @@ export function ActivityTabView({
             )}
           </div>
         )}
+
+        {archiveNotice ? (
+          <p className="activity-archive-notice" role="status">
+            {archiveNotice}
+          </p>
+        ) : null}
 
         {activity.error ? (
           <div className="alert alert-error" role="alert">

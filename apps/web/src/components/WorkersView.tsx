@@ -166,13 +166,13 @@ export function WorkersView(props: WorkersViewProps) {
         <span className="workers-telemetry-pill" aria-label="Worker telemetry">
           <span className="workers-telemetry-dot" aria-hidden="true" />
           <span className="tabular">
-            {counts.online} 在线 · {onlineSlots.free}/{onlineSlots.total} Slots 可用
+            {counts.online} 在线 · 剩余 {onlineSlots.free}/{onlineSlots.total} 并发
           </span>
         </span>
         {offlineWorkers.length === 0 ? null : (
           <span className="workers-telemetry-pill" data-offline="true">
             <span className="tabular">
-              {offlineWorkers.length} 离线 · 上次报告 {offlineSlots.total} Slots
+              {offlineWorkers.length} 离线 · 上次报告容量 {offlineSlots.total}
             </span>
           </span>
         )}

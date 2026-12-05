@@ -49,16 +49,16 @@ function WorkerQuickView({
       </div>
       <dl className="worker-quick-facts">
         <div>
-          <dt>本任务槽位</dt>
-          <dd className="mono">{task.slotId ?? "—"}</dd>
+          <dt>并发容量</dt>
+          <dd className="tabular">
+            {online
+              ? `运行中 ${worker.activeTasks} / ${workerSlots(worker)}`
+              : `上次报告 ${workerSlots(worker)}`}
+          </dd>
         </div>
         <div>
           <dt>最后联系</dt>
           <dd>{formatRelativeTime(worker.lastSeenAtMs)}</dd>
-        </div>
-        <div>
-          <dt>报告容量</dt>
-          <dd>{workerSlots(worker)} Slots</dd>
         </div>
         <div>
           <dt>任务要求能力</dt>

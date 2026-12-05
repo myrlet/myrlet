@@ -56,6 +56,15 @@ li.raw-logs.activity-row[data-error="true"] {
   background: color-mix(in srgb, var(--status-cancelled-bg) 55%, transparent);
 }
 
+li.raw-logs.activity-row[data-kind="notification"] {
+  border-left-color: var(--status-dispatched-fg);
+  background: color-mix(in srgb, var(--status-dispatched-bg) 42%, transparent);
+}
+
+li.raw-logs.activity-row[data-kind="notification"] .activity-row-head > svg {
+  color: var(--status-dispatched-fg);
+}
+
 li.raw-logs.activity-row[data-error="true"] .activity-row-head {
   display: grid;
   grid-template-columns: 14px 26px minmax(0, 1fr) auto;

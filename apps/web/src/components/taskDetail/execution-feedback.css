@@ -253,6 +253,38 @@
   border: 1px solid var(--status-dispatched-border);
 }
 
+.recent-activity-badge[data-tone="info"] {
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
+}
+
+.recent-activity-row[data-kind="notification"] .recent-activity-icon {
+  color: var(--status-dispatched-fg);
+}
+
+.inline-activity-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.activity-archive-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.activity-archive-notice {
+  margin: 0 0 8px;
+  padding: 6px 9px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--type-meta);
+}
+
 /* Inline collapsible Task Description */
 .inline-task-desc {
   border-top: 1px solid var(--border-subtle);
