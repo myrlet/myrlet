@@ -409,6 +409,79 @@ fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
 }
 
 #[test]
+fn pi_message_roles_follow_the_native_role_and_summary_stays_assistant_only() {
+    // Synthetic Pi-shaped JSONL: a user message streamed as a content snapshot plus a delta,
+    // an assistant message streamed the same way, system and user snapshots delivered only by
+    // `message_end`, and an end-only assistant message that supplies the Summary.
+    let stream = [
+        json!({"type":"session","version":3,"id":"s-role","cwd":"/work"}),
+        json!({"type":"agent_start"}),
+        json!({"type":"turn_start"}),
+        json!({"type":"message_start","message":{"role":"user"}}),
+        json!({"type":"message_update","message":{"role":"user","content":[{"type":"text","text":"Please "}]}}),
+        json!({"type":"message_update","message":{"role":"user"},"delta":{"type":"text_delta","text":"update notes.txt."},"contentIndex":0}),
+        json!({"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Please update notes.txt."}]}}),
+        json!({"type":"message_start","message":{"role":"assistant"}}),
+        json!({"type":"message_update","message":{"role":"assistant","content":[{"type":"text","text":"Drafting "}]}}),
+        json!({"type":"message_update","message":{"role":"assistant"},"delta":{"type":"text_delta","text":"the change."},"contentIndex":0}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Drafting the change."}],"model":"pi-synthetic-model","usage":{"input":10,"output":4,"cacheRead":0,"cacheWrite":0}}}),
+        json!({"type":"message_end","message":{"role":"system","content":[{"type":"text","text":"Context loaded."}]}}),
+        json!({"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Follow-up question."}]}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"All done."}],"model":"pi-synthetic-model"}}),
+        json!({"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Thanks."}]}}),
+        json!({"type":"turn_end"}),
+        json!({"type":"agent_end","messages":[]}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, _) = parse(myrlet_worker::HarnessKind::Pi, &stream);
+    let events = events(projected.clone());
+
+    let roles = |text: &str| {
+        events
+            .iter()
+            .filter_map(|event| match &event.data {
+                p::ActivityData::Message(data) if data.text == text => Some(data.role),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Snapshot and streamed delta observations both retain the native role.
+    assert_eq!(
+        roles("Please "),
+        vec![p::MessageRole::User],
+        "a streamed user snapshot"
+    );
+    assert_eq!(
+        roles("Please update notes.txt."),
+        vec![p::MessageRole::User, p::MessageRole::User],
+        "a streamed user delta and its final snapshot"
+    );
+    assert_eq!(
+        roles("Drafting "),
+        vec![p::MessageRole::Assistant],
+        "a streamed assistant snapshot"
+    );
+    assert_eq!(
+        roles("Drafting the change."),
+        vec![p::MessageRole::Assistant, p::MessageRole::Assistant],
+        "a streamed assistant delta and its final snapshot"
+    );
+
+    // End-only messages and the system role keep their native role too.
+    assert_eq!(roles("Context loaded."), vec![p::MessageRole::System]);
+    assert_eq!(roles("Follow-up question."), vec![p::MessageRole::User]);
+    assert_eq!(roles("All done."), vec![p::MessageRole::Assistant]);
+    assert_eq!(roles("Thanks."), vec![p::MessageRole::User]);
+
+    // Only assistant text is eligible as the Deliverable Summary.
+    assert_eq!(summaries(&projected), vec!["All done."]);
+}
+
+#[test]
 fn unparsable_lines_are_skipped_for_every_harness() {
     let lines = ["", "   ", "not json", "{\"type\":", "null", "[]"];
     for kind in [

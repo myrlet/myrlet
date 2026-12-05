@@ -179,7 +179,11 @@ impl PiParser {
     }
 
     fn apply_delta(&mut self, index: Option<u64>, delta: &Value, out: &mut Vec<Projected>) {
-        let Some(msg_key) = self.message.as_ref().map(|message| message.key.clone()) else {
+        let Some((msg_key, role)) = self
+            .message
+            .as_ref()
+            .map(|message| (message.key.clone(), message.role))
+        else {
             return;
         };
         let index = index.unwrap_or(0) as usize;
@@ -216,11 +220,7 @@ impl PiParser {
             }
         }
         if let Some(text) = snapshot {
-            let mut event = message_event(
-                Some(key),
-                p::MessageRole::Assistant,
-                bounded(text, 64 * 1024),
-            );
+            let mut event = message_event(Some(key), role, bounded(text, 64 * 1024));
             if let p::ActivityData::Message(data) = &mut event.data {
                 data.status = ActivityStatus::Running;
             }
@@ -236,7 +236,11 @@ impl PiParser {
         final_block: bool,
         out: &mut Vec<Projected>,
     ) {
-        let Some(msg_key) = self.message.as_ref().map(|message| message.key.clone()) else {
+        let Some((msg_key, role)) = self
+            .message
+            .as_ref()
+            .map(|message| (message.key.clone(), message.role))
+        else {
             return;
         };
         {
@@ -267,7 +271,7 @@ impl PiParser {
                     ActivityStatus::Running
                 };
                 if !text.is_empty() {
-                    let mut event = message_event(Some(key), p::MessageRole::Assistant, text);
+                    let mut event = message_event(Some(key), role, text);
                     if let p::ActivityData::Message(data) = &mut event.data {
                         data.status = status;
                     }
