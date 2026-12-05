@@ -13,18 +13,18 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, Search } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, Brain, ChevronRight, Download, FileText, Search } from "lucide-react";
 
-import type { TaskRecord } from "../../api/types";
+import type { ActivityItem, TaskRecord } from "../../api/types";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { toggleIn } from "../../model/taskFilters";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { ActivityRow } from "./ActivityRow";
-import { ActivityToolGroup } from "./ActivityToolGroup";
-import { groupActivityItems } from "./activityGrouping";
 import { RunTelemetry } from "./RunTelemetry";
 import { ACTIVITY_FILTERS, matchesFilter, matchesSearch, reportedError } from "./activityFacts";
+
+const formatSeq = (seq: number): string => `#${String(seq).padStart(3, "0")}`;
 
 export interface ActivityTabViewProps {
   readonly task: TaskRecord;
@@ -33,6 +33,7 @@ export interface ActivityTabViewProps {
   readonly onCopyText: (label: string, text: string) => void;
   readonly onOpenWide?: (seq: number | null) => void;
   readonly onDownloadArchive?: () => void;
+  readonly onOpenLastMessage?: () => void;
   readonly archiveDownloading?: boolean;
   readonly archiveNotice?: string | null;
   readonly initialErrors?: boolean;
@@ -47,6 +48,7 @@ export function ActivityTabView({
   onCopyText,
   onOpenWide,
   onDownloadArchive,
+  onOpenLastMessage,
   archiveDownloading = false,
   archiveNotice = null,
   focusSeq = null,
@@ -69,7 +71,12 @@ export function ActivityTabView({
   const [filter, setFilter] = useState<ActivityFilter>(initialErrors ? "errors" : cachedUi?.filter ?? "all");
   const [query, setQuery] = useState(initialErrors ? "" : cachedUi?.query ?? "");
   const [continueSearch, setContinueSearch] = useState(false);
+  const [followLive, setFollowLive] = useState(false);
+  const [jumpToLatest, setJumpToLatest] = useState(focusSeq === null);
+  const [freshSeqs, setFreshSeqs] = useState<ReadonlySet<number>>(() => new Set());
+  const seenMaxSeqRef = useRef<number | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
   /** The focus target already expanded and scrolled to, so a refresh is a no-op. */
   const appliedFocusRef = useRef<number | null>(null);
 
@@ -83,8 +90,121 @@ export function ActivityTabView({
     setFilter(nextCached?.filter ?? "all");
     setQuery(nextCached?.query ?? "");
     setContinueSearch(false);
+    setFollowLive(false);
+    setJumpToLatest(focusSeq === null);
+    setFreshSeqs(new Set());
+    seenMaxSeqRef.current = null;
     appliedFocusRef.current = null;
   }
+
+  // Highlight newly arrived live items without flashing the initial page load.
+  const lastSeq = activity.items.length > 0 ? activity.items[activity.items.length - 1].seq : null;
+  useEffect(() => {
+    if (lastSeq === null) return;
+    const prevMax = seenMaxSeqRef.current;
+    if (prevMax === null) {
+      seenMaxSeqRef.current = lastSeq;
+      return;
+    }
+    if (lastSeq > prevMax) {
+      const incoming = activity.items
+        .filter((item) => item.seq > prevMax)
+        .map((item) => item.seq);
+      seenMaxSeqRef.current = lastSeq;
+      if (incoming.length > 0) {
+        setFreshSeqs(new Set(incoming));
+        const timer = window.setTimeout(() => setFreshSeqs(new Set()), 1400);
+        return () => window.clearTimeout(timer);
+      }
+    }
+    return undefined;
+  }, [activity.items, lastSeq]);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    const container = listRef.current?.closest<HTMLElement>(".detail-body");
+    if (container) {
+      container.scrollTo({ top: container.scrollHeight, behavior });
+    } else {
+      listRef.current?.lastElementChild?.scrollIntoView({ block: "end", behavior });
+    }
+  }, []);
+
+  const scrollToTop = useCallback(() => {
+    const container = listRef.current?.closest<HTMLElement>(".detail-body");
+    if (container) {
+      container.scrollTo({ top: 0, behavior: "smooth" });
+    } else {
+      listRef.current?.firstElementChild?.scrollIntoView({ block: "start", behavior: "smooth" });
+    }
+  }, []);
+
+  // Follow live: page forward to the tail and keep the newest row in view.
+  useEffect(() => {
+    if (!followLive) return;
+    if (activity.error !== null || activity.loading || activity.loadingMore) return;
+    if (activity.hasMore) {
+      void activity.loadMore();
+      return;
+    }
+    scrollToBottom("smooth");
+  }, [activity, followLive, lastSeq, scrollToBottom]);
+
+  // Entering Activity (or clicking Latest): page to the tail and glide smoothly to the bottom.
+  useEffect(() => {
+    if (!jumpToLatest || focusSeq !== null) return;
+    if (activity.error !== null) {
+      setJumpToLatest(false);
+      return;
+    }
+    if (activity.loading || activity.loadingMore || activity.awaitingFirstPage) return;
+    if (activity.hasMore) {
+      void activity.loadMore();
+      return;
+    }
+    if (activity.items.length === 0) {
+      setJumpToLatest(false);
+      return;
+    }
+    let frame2 = 0;
+    const frame1 = window.requestAnimationFrame(() => {
+      frame2 = window.requestAnimationFrame(() => {
+        scrollToBottom("smooth");
+        setJumpToLatest(false);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(frame1);
+      window.cancelAnimationFrame(frame2);
+    };
+  }, [activity, focusSeq, jumpToLatest, scrollToBottom]);
+
+  // Infinite scroll: automatically load the next page when approaching the bottom.
+  useEffect(() => {
+    if (
+      jumpToLatest ||
+      followLive ||
+      !activity.hasMore ||
+      activity.loading ||
+      activity.loadingMore ||
+      activity.error !== null
+    ) {
+      return;
+    }
+    const sentinel = sentinelRef.current;
+    if (sentinel === null || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void activity.loadMore();
+        }
+      },
+      { rootMargin: "240px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [activity, followLive, jumpToLatest]);
 
   useEffect(() => {
     uiCache.write(task.id, { filter, query, expanded });
@@ -103,7 +223,6 @@ export function ActivityTabView({
       ),
     [activity.items, filter, trimmedQuery],
   );
-  const timelineEntries = useMemo(() => groupActivityItems(shownItems), [shownItems]);
 
   const showContext = (seq: number): void => {
     setFilter("all");
@@ -190,71 +309,59 @@ export function ActivityTabView({
   const filterLabel = (id: ActivityFilter, fallback: string): string => {
     switch (id) {
       case "all":
-        return "全部";
+        return "All";
       case "errors":
-        return "错误";
+        return "Errors";
       case "toolCalls":
-        return "工具";
+        return "Tools";
       case "messages":
-        return "消息";
+        return "Messages";
       case "notifications":
-        return "通知";
+        return "Notifications";
       default:
         return fallback;
     }
   };
+
+  /* Group only consecutive low-priority Reasoning events (2+ in a row); keep
+     every Tool Call, Message, Notification, and Error flat and ungrouped. */
+  const timelineEntries = useMemo(() => {
+    const out: Array<
+      | { readonly kind: "single"; readonly item: ActivityItem }
+      | { readonly kind: "reasoningGroup"; readonly items: readonly ActivityItem[] }
+    > = [];
+    for (const item of shownItems) {
+      if (item.kind === "reasoning") {
+        const last = out[out.length - 1];
+        if (last?.kind === "reasoningGroup") {
+          out[out.length - 1] = { kind: "reasoningGroup", items: [...last.items, item] };
+          continue;
+        }
+        if (last?.kind === "single" && last.item.kind === "reasoning") {
+          out[out.length - 1] = { kind: "reasoningGroup", items: [last.item, item] };
+          continue;
+        }
+      }
+      out.push({ kind: "single", item });
+    }
+    return out;
+  }, [shownItems]);
 
   return (
     <>
       {hideTelemetry ? null : <RunTelemetry key={`telemetry:${task.id}`} task={task} />}
 
       <section className={hideTelemetry ? "detail-section detail-section-inline" : "detail-section"}>
-        {hideTelemetry ? (
-          <div className="inline-activity-meta">
-            <span
-              className="activity-count tabular"
-              title="已加载事件数 / Hub 采集总数"
-            >
-              已加载 {activity.items.length} / {task.activityCount}
-              {activity.items.length === 0 ? "" : ` · ${reportedErrorCount} 条含错误`}
-            </span>
-            <span className="inline-activity-actions">
-              {onDownloadArchive === undefined ? null : (
-                <button
-                  type="button"
-                  className="task-section-link activity-archive-btn"
-                  disabled={archiveDownloading}
-                  onClick={onDownloadArchive}
-                  title="下载完整未压缩的 Harness 原始 stdout 日志（events.jsonl）"
-                >
-                  <Download size={12} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{archiveDownloading ? "下载中…" : "原始日志"}</span>
-                </button>
-              )}
-              {shownItems.length === 0 ? null : (
-                <button
-                  type="button"
-                  className="task-section-link"
-                  onClick={() => {
-                    const last = listRef.current?.lastElementChild;
-                    last?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-                  }}
-                >
-                  跳到最近
-                </button>
-              )}
-            </span>
-          </div>
-        ) : (
+        {hideTelemetry ? null : (
           <div className="prompt-box-head">
-            <h3 className="detail-section-title">日志记录</h3>
+            <h3 className="detail-section-title">Event log</h3>
             <span className="header-spacer" />
             <span
               className="activity-count tabular"
               title="Loaded Activity items out of the total captured by the Hub, with reported errors in the loaded range"
             >
-              已加载 {activity.items.length} / {task.activityCount}
-              {activity.items.length === 0 ? "" : `，其中 ${reportedErrorCount} 条含错误`}
+              Loaded {activity.items.length} / {task.activityCount}
+              {activity.items.length === 0 ? "" : `, ${reportedErrorCount} with errors`}
             </span>
             {onDownloadArchive === undefined ? null : (
               <button
@@ -262,10 +369,10 @@ export function ActivityTabView({
                 className="button button-sm button-ghost activity-archive-btn"
                 disabled={archiveDownloading}
                 onClick={onDownloadArchive}
-                title="下载完整未压缩的 Harness 原始 stdout 日志（events.jsonl）"
+                title="Download the complete, uncompressed Harness raw stdout log (events.jsonl)"
               >
                 <Download size={12} strokeWidth={1.75} aria-hidden="true" />
-                <span>{archiveDownloading ? "下载中…" : "原始日志"}</span>
+                <span>{archiveDownloading ? "Downloading…" : "Raw logs"}</span>
               </button>
             )}
             {onOpenWide === undefined ? null : (
@@ -274,7 +381,7 @@ export function ActivityTabView({
                 className="button button-sm button-ghost"
                 onClick={() => onOpenWide(null)}
               >
-                宽栏阅读
+                Wide view
               </button>
             )}
             {shownItems.length === 0 ? null : (
@@ -286,7 +393,7 @@ export function ActivityTabView({
                   last?.scrollIntoView({ block: "nearest", behavior: "smooth" });
                 }}
               >
-                跳到最近已加载
+                Jump to latest loaded
               </button>
             )}
           </div>
@@ -325,7 +432,7 @@ export function ActivityTabView({
           </p>
         ) : (
           <>
-            <div className="activity-controls">
+            <div className={hideTelemetry ? "activity-controls activity-controls-unified" : "activity-controls"}>
               <div className="activity-filter" role="group" aria-label="Filter Activity">
                 {ACTIVITY_FILTERS.map((entry) => (
                   <button
@@ -337,12 +444,8 @@ export function ActivityTabView({
                     onClick={() => setFilter(entry.id)}
                   >
                     {filterLabel(entry.id, entry.label)}
-                    {entry.id === "errors" ? (
-                      <span
-                        className="activity-filter-count tabular"
-                        data-empty={reportedErrorCount === 0 ? "true" : undefined}
-                      >
-                        <span className="activity-filter-dot" aria-hidden="true" />
+                    {entry.id === "errors" && reportedErrorCount > 0 ? (
+                      <span className="activity-filter-count tabular">
                         {reportedErrorCount}
                       </span>
                     ) : null}
@@ -354,8 +457,8 @@ export function ActivityTabView({
                 <input
                   type="search"
                   className="activity-search-input"
-                  placeholder="搜索活动…"
-                  aria-label="搜索活动"
+                  placeholder="Search…"
+                  aria-label="Search Activity"
                   value={query}
                   onChange={(event) => {
                     setQuery(event.target.value);
@@ -363,14 +466,91 @@ export function ActivityTabView({
                   }}
                 />
               </label>
+              {hideTelemetry ? (
+                <div className="activity-toolbar-utilities">
+                  <span
+                    className="activity-count tabular"
+                    title={`Loaded ${activity.items.length} / ${task.activityCount} events`}
+                  >
+                    {activity.items.length}/{task.activityCount}
+                  </span>
+                  {onOpenLastMessage !== undefined ? (
+                    <button
+                      type="button"
+                      className="activity-util-btn"
+                      onClick={onOpenLastMessage}
+                      title="View last assistant message as Markdown"
+                    >
+                      <FileText size={12} strokeWidth={1.75} aria-hidden="true" />
+                      <span>Last message</span>
+                    </button>
+                  ) : null}
+                  {onDownloadArchive !== undefined ? (
+                    <button
+                      type="button"
+                      className="activity-util-btn"
+                      disabled={archiveDownloading}
+                      onClick={onDownloadArchive}
+                      title="Download raw Harness log archive (events.jsonl)"
+                    >
+                      <Download size={12} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{archiveDownloading ? "Downloading…" : "Raw logs"}</span>
+                    </button>
+                  ) : null}
+                  {task.status === "dispatched" ? (
+                    <button
+                      type="button"
+                      className="activity-util-btn activity-follow-btn"
+                      data-active={followLive ? "true" : undefined}
+                      aria-pressed={followLive}
+                      onClick={() => setFollowLive((current) => !current)}
+                      title="Automatically follow new Activity events as they arrive"
+                    >
+                      <span className="activity-follow-dot" aria-hidden="true" />
+                      <span>{followLive ? "Following" : "Follow"}</span>
+                    </button>
+                  ) : null}
+                  {shownItems.length > 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        className="activity-util-btn"
+                        onClick={() => {
+                          setJumpToLatest(false);
+                          scrollToTop();
+                        }}
+                        title="Jump to first event"
+                      >
+                        <ArrowUpToLine size={12} strokeWidth={1.75} aria-hidden="true" />
+                        <span>Top</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="activity-util-btn"
+                        onClick={() => {
+                          if (activity.hasMore) {
+                            setJumpToLatest(true);
+                          } else {
+                            scrollToBottom("smooth");
+                          }
+                        }}
+                        title="Jump to latest event"
+                      >
+                        <ArrowDownToLine size={12} strokeWidth={1.75} aria-hidden="true" />
+                        <span>Latest</span>
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
             {shownItems.length === 0 ? (
               <p className="detail-empty">
                 {trimmedQuery !== ""
-                  ? `已加载的 ${activity.items.length} 条中没有匹配，另有 ${Math.max(
+                  ? `No match in the loaded ${activity.items.length} entries; ${Math.max(
                       0,
                       task.activityCount - activity.items.length,
-                    )} 条尚未搜索。`
+                    )} more have not been searched.`
                   : filter === "errors"
                     ? activity.items.length < task.activityCount
                       ? `No reported errors in the loaded ${activity.items.length} of ${task.activityCount} entries.`
@@ -381,28 +561,55 @@ export function ActivityTabView({
               </p>
             ) : (
               <ul ref={listRef} className="activity-list" aria-label="Harness Activity timeline">
-                {timelineEntries.map((entry, index) =>
-                  entry.type === "group" ? (
-                    <ActivityToolGroup
-                      key={`group:${entry.items[0].seq}`}
-                      items={entry.items}
-                      label={entry.label}
-                      target={entry.target}
-                      kind={entry.kind}
-                      onCopyText={onCopyText}
-                      focusSeq={focusSeq}
-                      onOpenWide={onOpenWide}
-                    />
-                  ) : (
+                {timelineEntries.map((entry) =>
+                  entry.kind === "single" ? (
                     <ActivityRow
-                      key={`item:${entry.item.seq}:${index}`}
+                      key={entry.item.seq}
                       item={entry.item}
                       expanded={expanded.has(entry.item.seq)}
+                      fresh={freshSeqs.has(entry.item.seq)}
                       onToggle={toggle}
                       onCopyText={onCopyText}
                       onShowContext={filter === "errors" ? showContext : undefined}
                       onOpenWide={onOpenWide}
                     />
+                  ) : (
+                    <li
+                      key={`reasoning-${entry.items[0].seq}`}
+                      className="activity-row activity-reasoning-group"
+                    >
+                      <details className="activity-reasoning-disclosure">
+                        <summary className="activity-toggle">
+                          <span className="activity-icon" aria-hidden="true">
+                            <Brain size={14} strokeWidth={1.75} />
+                          </span>
+                          <span className="activity-seq mono tabular">
+                            {formatSeq(entry.items[0].seq)}–{formatSeq(entry.items[entry.items.length - 1].seq)}
+                          </span>
+                          <ChevronRight size={12} strokeWidth={1.75} className="activity-chevron" aria-hidden="true" />
+                          <span className="activity-row-head">
+                            <span className="activity-kind">Reasoning</span>
+                            <span className="activity-summary-line tabular">
+                              {entry.items.length} steps
+                            </span>
+                          </span>
+                        </summary>
+                        <ul className="activity-reasoning-children">
+                          {entry.items.map((item) => (
+                            <ActivityRow
+                              key={item.seq}
+                              item={item}
+                              expanded={expanded.has(item.seq)}
+                              fresh={freshSeqs.has(item.seq)}
+                              onToggle={toggle}
+                              onCopyText={onCopyText}
+                              onShowContext={filter === "errors" ? showContext : undefined}
+                              onOpenWide={onOpenWide}
+                            />
+                          ))}
+                        </ul>
+                      </details>
+                    </li>
                   ),
                 )}
               </ul>
@@ -416,25 +623,27 @@ export function ActivityTabView({
                 onClick={() => setContinueSearch(true)}
               >
                 {activity.loadingMore || continueSearch
-                  ? "正在继续搜索…"
-                  : "继续搜索后续记录"}
+                  ? "Continuing search…"
+                  : "Search more records"}
               </button>
             ) : null}
           </>
         )}
 
         {activity.hasMore ? (
-          <button
-            type="button"
-            className="button button-sm activity-more"
-            aria-busy={activity.loadingMore ? "true" : undefined}
-            disabled={activity.loadingMore}
-            onClick={() => {
-              void activity.loadMore();
-            }}
-          >
-            {activity.loadingMore ? "加载中…" : "加载更多记录"}
-          </button>
+          <div ref={sentinelRef} className="activity-load-sentinel">
+            <button
+              type="button"
+              className="button button-sm activity-more"
+              aria-busy={activity.loadingMore ? "true" : undefined}
+              disabled={activity.loadingMore}
+              onClick={() => {
+                void activity.loadMore();
+              }}
+            >
+              {activity.loadingMore ? "Loading…" : "Load more records"}
+            </button>
+          </div>
         ) : null}
       </section>
     </>

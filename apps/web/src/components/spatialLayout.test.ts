@@ -70,10 +70,11 @@ describe("buildSpatialLayout standalone grid", () => {
     const layout = buildSpatialLayout([parent, child, ...tasks(3)], new Set(), 3);
     expect(layout.groups).toHaveLength(1);
     expect(layout.standalone).toHaveLength(3);
-    // The framed tree sits left of the standalone grid.
-    const groupX = Math.min(...layout.groups.map((group) => group.x));
-    const standaloneXs = layout.standalone.map((task) => layout.positions.get(task.id)?.x ?? 0);
-    expect(Math.min(...standaloneXs)).toBeGreaterThan(groupX);
+    expect(layout.standaloneZone).not.toBeNull();
+    // The framed tree sits above the standalone zone.
+    const groupBottom = Math.max(...layout.groups.map((group) => group.y + group.height));
+    const standaloneYs = layout.standalone.map((task) => layout.positions.get(task.id)?.y ?? 0);
+    expect(Math.min(...standaloneYs)).toBeGreaterThan(groupBottom);
   });
 });
 

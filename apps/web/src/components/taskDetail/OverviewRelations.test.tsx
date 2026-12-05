@@ -20,12 +20,12 @@ describe("Relations completeness", () => {
     expect(screen.getByRole("status").textContent).toContain("bounded relation set");
   });
 
-  it("renders nothing for a complete read with no relations", () => {
+  it("renders a quiet standalone hint for a complete read with no relations", () => {
     const task = makeTaskRecord("task-1");
-    const { container } = render(
+    render(
       <Relations task={task} tree={makeTree("task-1", [task])} />,
     );
-    expect(container.firstChild).toBeNull();
+    expect(screen.getByText(/Standalone task/i)).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
   });
 });

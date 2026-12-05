@@ -1,6 +1,4 @@
 import type { TaskRecord } from "../api/types";
-import { readReportLinks, safeHttpUrl } from "./reportFacts";
-import { hasResultMarkdown } from "./taskResult";
 
 export type DeliverableKind = "pullRequest" | "issue" | "commit" | "file" | "document" | "link";
 
@@ -8,8 +6,16 @@ export interface TaskDeliverable {
   readonly kind: DeliverableKind;
   readonly href: string;
   readonly title: string;
-  readonly source: string;
-  readonly status?: string;
+  readonly source: "Deliverable Link" | "Task reference";
+}
+
+function safeHttpUrl(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 function classify(href: string): DeliverableKind {
@@ -35,13 +41,13 @@ function titleFor(href: string, supplied: string): string {
 }
 
 /**
- * Collect resources explicitly linked in the Result or supplied with the Task.
- * A resource appearing in both uses the Result as its source.
+ * Collect explicitly registered Deliverable Links (outputs) and Task external
+ * references (related). Never scrapes URLs out of Result Markdown prose.
  */
 export function taskDeliverables(task: TaskRecord): readonly TaskDeliverable[] {
   const found: TaskDeliverable[] = [];
   const seen = new Set<string>();
-  const add = (raw: string, title: string, source: string, status?: string): void => {
+  const add = (raw: string, title: string, source: TaskDeliverable["source"]): void => {
     const href = safeHttpUrl(raw);
     if (href === null || seen.has(href)) return;
     seen.add(href);
@@ -50,18 +56,11 @@ export function taskDeliverables(task: TaskRecord): readonly TaskDeliverable[] {
       href,
       title: titleFor(href, title),
       source,
-      ...(status && {status}),
     });
   };
 
-  // Explicit Deliverable Links are outputs the Harness registered, so they are added
-  // first and win the dedupe against a link that merely appears in the Result text.
   for (const link of task.deliverable.links) {
     add(link.url, link.title ?? "", "Deliverable Link");
-  }
-  const result = task.deliverable.result?.markdown ?? null;
-  if (result !== null && hasResultMarkdown(result)) {
-    for (const link of readReportLinks(result)) add(link.url, link.label, "Harness Result", link.status);
   }
   for (const reference of task.task.externalReferences) {
     const trimmed = reference.trim();
@@ -89,7 +88,5 @@ export function taskDeliverables(task: TaskRecord): readonly TaskDeliverable[] {
 }
 
 export function isRelated(item: TaskDeliverable): boolean {
-  // An explicitly registered Deliverable Link is an output, never a related reference.
-  if (item.source === "Deliverable Link") return false;
-  return item.kind === "issue" || item.source === "Task reference" || item.kind === "link";
+  return item.source !== "Deliverable Link";
 }

@@ -11,12 +11,13 @@ import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import {
   GROUP_HEADER_HEIGHT,
   GROUP_PADDING,
+  STANDALONE_HEADER_HEIGHT,
   buildSpatialLayout,
   computeSpatialEdges,
 } from "../spatialLayout";
 import type { SpatialLayout } from "../spatialLayout";
 import type { AtlasEdge, AtlasPosition } from "../workAtlasLayout";
-import { NODE_HEIGHT, NODE_WIDTH } from "../workAtlasLayout";
+import { NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
 import { atlasBounds } from "./atlasViewport";
 import type { AtlasOffsets } from "./atlasOffsets";
 import type { AtlasFramingBounds } from "../workAtlasLayout";
@@ -61,13 +62,16 @@ export function useSpatialModel(
   const spatialWithMovedGroups = useMemo(() => {
     const groups = spatial.groups.map((group) => {
       const placed = group.tasks
-        .map((task) => positions.get(task.id))
-        .filter((position): position is AtlasPosition => position !== undefined);
+        .map((task) => {
+          const pos = positions.get(task.id);
+          return pos ? { pos, height: nodeHeightFor(task.status) } : null;
+        })
+        .filter((entry): entry is { pos: AtlasPosition; height: number } => entry !== null);
       if (placed.length === 0) return group;
-      const minX = Math.min(...placed.map((position) => position.x));
-      const minY = Math.min(...placed.map((position) => position.y));
-      const maxX = Math.max(...placed.map((position) => position.x + NODE_WIDTH));
-      const maxY = Math.max(...placed.map((position) => position.y + NODE_HEIGHT));
+      const minX = Math.min(...placed.map((entry) => entry.pos.x));
+      const minY = Math.min(...placed.map((entry) => entry.pos.y));
+      const maxX = Math.max(...placed.map((entry) => entry.pos.x + NODE_WIDTH));
+      const maxY = Math.max(...placed.map((entry) => entry.pos.y + entry.height));
       return {
         ...group,
         x: minX - GROUP_PADDING,
@@ -76,7 +80,31 @@ export function useSpatialModel(
         height: maxY - minY + GROUP_HEADER_HEIGHT + GROUP_PADDING * 1.5,
       };
     });
-    return { ...spatial, groups };
+
+    let standaloneZone = spatial.standaloneZone;
+    if (standaloneZone !== null && spatial.standalone.length > 0) {
+      const placed = spatial.standalone
+        .map((task) => {
+          const pos = positions.get(task.id);
+          return pos ? { pos, height: nodeHeightFor(task.status) } : null;
+        })
+        .filter((entry): entry is { pos: AtlasPosition; height: number } => entry !== null);
+      if (placed.length > 0) {
+        const minX = Math.min(...placed.map((entry) => entry.pos.x));
+        const minY = Math.min(...placed.map((entry) => entry.pos.y));
+        const maxX = Math.max(...placed.map((entry) => entry.pos.x + NODE_WIDTH));
+        const maxY = Math.max(...placed.map((entry) => entry.pos.y + entry.height));
+        standaloneZone = {
+          ...standaloneZone,
+          x: Math.min(standaloneZone.x, minX - GROUP_PADDING),
+          y: minY - STANDALONE_HEADER_HEIGHT - GROUP_PADDING / 2,
+          width: Math.max(standaloneZone.width, maxX - minX + GROUP_PADDING * 2),
+          height: maxY - minY + STANDALONE_HEADER_HEIGHT + GROUP_PADDING * 1.5,
+        };
+      }
+    }
+
+    return { ...spatial, groups, standaloneZone };
   }, [positions, spatial]);
 
   const bounds = useMemo(() => atlasBounds(positions), [positions]);

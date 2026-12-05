@@ -31,8 +31,8 @@ describe("TaskDeliverables Result presence", () => {
     renderDeliverables(
       makeTaskRecord("result-only", { deliverable: withResult("# Result") }),
     );
-    expect(screen.getByRole("button", { name: "查看结果" })).toBeTruthy();
-    expect(screen.queryByText("暂无交付物。")).toBeNull();
+    expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();
+    expect(screen.queryByText("No deliverables yet.")).toBeNull();
   });
 
   it("shows a Summary-only Task without treating it as a Result", () => {
@@ -41,9 +41,9 @@ describe("TaskDeliverables Result presence", () => {
         deliverable: makeDeliverable({ summary: "Interim assistant message" }),
       }),
     );
-    expect(screen.queryByRole("button", { name: "查看结果" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
     expect(screen.getByText("Interim assistant message")).toBeTruthy();
-    expect(screen.queryByText("暂无交付物。")).toBeNull();
+    expect(screen.queryByText("No deliverables yet.")).toBeNull();
   });
 
   it("offers the reader when both are present, without confusing the sources", () => {
@@ -55,12 +55,12 @@ describe("TaskDeliverables Result presence", () => {
         }),
       }),
     );
-    expect(screen.getByRole("button", { name: "查看结果" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();
   });
 
   it("states the empty case when no part is present", () => {
     renderDeliverables(makeTaskRecord("neither"));
-    expect(screen.queryByRole("button", { name: "查看结果" })).toBeNull();
-    expect(screen.getByText("暂无交付物。")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
+    expect(screen.getByText("None yet")).toBeTruthy();
   });
 });

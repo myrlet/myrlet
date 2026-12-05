@@ -75,7 +75,7 @@ export function RunTelemetry({ task }: { readonly task: TaskRecord }) {
           <span className="run-telemetry-label">Executor</span>
           <span className="run-telemetry-value">
             {executorKind === null ? (
-              "未知"
+              "Unknown"
             ) : (
               <>
                 <span className="run-telemetry-harness-glyph" aria-hidden="true">

@@ -1,22 +1,16 @@
-import { Clock3, Crown, Server } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
 import type { ArtifactMetadata, ProgressSummary, TaskRecord, TaskTreeResponse, WorkerRecord } from "../../api/types";
-import { formatDuration } from "../../format";
-import { shortId } from "../../model/shortId";
-import { isWorkerOnline, workerLabel } from "../../model/workerPresence";
+import { isWorkerOnline } from "../../model/workerPresence";
 import type { ActivityHint } from "../../state/useTaskActivity";
-import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { PlanSection } from "./ExecutionPlan";
 import { InlineExecutionDetails } from "./InlineExecutionDetails";
 import { InlineTaskDescription } from "./InlineTaskDescription";
 import { Relations } from "./OverviewRelations";
-import { RecentActivityFeed } from "./RecentActivityFeed";
 import { TaskDeliverables, TaskRelatedResources } from "./TaskDeliverables";
 import { useTaskDeliverables } from "./useTaskDeliverables";
-import { IdValue, MetaCell, TimestampValue } from "./fields";
 import "./execution-feedback.css";
 
 export interface UnifiedTaskPanelProps {
@@ -40,114 +34,51 @@ export interface UnifiedTaskPanelProps {
   readonly detailsTriggerRef?: RefObject<HTMLButtonElement | null>;
 }
 
-function ExecutionSummary({
+function StatusContextNote({
   task,
-  worker,
-  live,
-  onOpenWorker,
+  online,
 }: {
   readonly task: TaskRecord;
-  readonly worker: WorkerRecord | null;
-  readonly live: boolean;
-  readonly onOpenWorker?: (workerId: string) => void;
+  readonly online: boolean | undefined;
 }) {
-  const executorKind = task.run?.executorKind ?? task.executorKind;
-  const online = worker === null ? null : isWorkerOnline(worker);
   const cancelLabels = {
-    uncertain: "执行结果未确认",
-    failed: "取消请求失败",
-    confirmed: "取消已确认",
-    unsupported: "执行器不支持取消",
+    uncertain: "Result unconfirmed",
+    failed: "Cancel request failed",
+    confirmed: "Cancel confirmed",
+    unsupported: "Executor does not support cancel",
   } as const;
 
-  const statusLabel = task.cancelState
+  const isWarn = task.cancelState === "failed" || task.cancelState === "uncertain";
+  const note = task.cancelState
     ? cancelLabels[task.cancelState]
-    : task.run?.endedAtMs != null
-      ? "执行已结束"
-      : online === false && task.claimedWorkerId
-        ? "Worker 离线 · 最后观测"
-        : task.status === "dispatched" && task.run?.startedAtMs != null
-          ? "执行中"
-          : task.status === "dispatched"
-            ? "Worker 已认领"
-            : task.status === "queued"
-              ? "等待 Worker 认领"
-              : task.status === "held"
-                ? "等待前置任务"
-                : "尚未启动";
+    : online === false && task.claimedWorkerId && task.status === "dispatched"
+      ? "Worker offline · last observed"
+      : task.status === "queued"
+        ? "Waiting for a Worker to claim"
+        : task.status === "held"
+          ? "Waiting for prerequisites"
+          : null;
 
-  const statusTone =
-    task.cancelState === "failed" || task.cancelState === "uncertain"
-      ? "warn"
-      : live
-        ? "live"
-        : "neutral";
-
-  const duration = formatDuration(task.run?.startedAtMs, task.run?.endedAtMs);
-  const startedAt = task.run?.startedAtMs;
+  if (note === null && !(task.status === "cancelled" && task.cancelReason)) {
+    return null;
+  }
 
   return (
-    <section className="exec-summary" aria-label="Execution Summary">
-      <div className="exec-summary-top">
-        <span className="exec-summary-status" data-tone={statusTone}>
-          {live ? <span className="exec-live-dot" aria-hidden="true" /> : null}
-          {statusLabel}
+    <div className="exec-summary" aria-label="Execution Summary">
+      {note !== null ? (
+        <span className="exec-summary-status" data-tone={isWarn ? "warn" : "neutral"}>
+          {note}
         </span>
-      </div>
-
-      <div className="task-runtime">
-        <span className="task-runtime-fact" title="执行器">
-          {executorKind === null ? (
-            "执行器未记录"
-          ) : (
-            <>
-              <HarnessGlyph kind={executorKind} />
-              {harnessName(executorKind)}
-            </>
-          )}
-        </span>
-        <span
-          className="task-runtime-fact"
-          title={
-            worker === null
-              ? (task.claimedWorkerId ?? "Worker 未认领")
-              : `${workerLabel(worker)} · ${online ? "在线" : "离线"}${task.slotId ? ` · ${task.slotId}` : ""}`
-          }
-        >
-          <Server size={13} strokeWidth={1.75} aria-hidden="true" />
-          {worker === null ? (
-            task.claimedWorkerId === null ? (
-              "未认领"
-            ) : (
-              shortId(task.claimedWorkerId)
-            )
-          ) : onOpenWorker ? (
-            <button type="button" onClick={() => onOpenWorker(worker.workerId)}>
-              {workerLabel(worker)}
-            </button>
-          ) : (
-            workerLabel(worker)
-          )}
-        </span>
-        {(duration !== "—" || startedAt != null) && (
-          <span
-            className="task-runtime-fact tabular"
-            title={duration === "—" ? "记录的执行开始时间" : "执行耗时"}
-          >
-            <Clock3 size={13} strokeWidth={1.75} aria-hidden="true" />
-            {duration === "—" && startedAt != null
-              ? `启动于 ${new Date(startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-              : duration}
-          </span>
-        )}
-      </div>
-
+      ) : null}
       {task.status === "cancelled" && task.cancelReason ? (
         <p className="exec-summary-note">{task.cancelReason}</p>
       ) : null}
-    </section>
+    </div>
   );
 }
+
+/** One-shot tab restore used only when returning from the Markdown report popup. */
+let pendingReportReturnTab: { taskId: string; tab: "overview" | "activity" } | null = null;
 
 export function UnifiedTaskPanel({
   task,
@@ -163,35 +94,40 @@ export function UnifiedTaskPanel({
   taskLabels,
   workerOnline,
   workerRecords = [],
-  refreshing = false,
   detailsTriggerRef,
   onExploreRelations,
-  onOpenWorker,
 }: UnifiedTaskPanelProps) {
   const fallbackClientRef = useRef<HubClient | null>(activityClient);
   fallbackClientRef.current = activityClient;
   const effectiveClientRef = clientRef ?? fallbackClientRef;
-  const effectiveClient = effectiveClientRef.current;
 
-  const [detailsExpanded, setDetailsExpanded] = useState(false);
-  const [focusSeq, setFocusSeq] = useState<number | null>(null);
-  const [initialErrors, setInitialErrors] = useState(false);
-  const detailsSectionRef = useRef<HTMLElement | null>(null);
+  const [activeTab, setActiveTab] = useState<"overview" | "activity">(() => {
+    if (pendingReportReturnTab?.taskId === task.id) {
+      const restored = pendingReportReturnTab.tab;
+      pendingReportReturnTab = null;
+      return restored;
+    }
+    pendingReportReturnTab = null;
+    return "overview";
+  });
 
   useEffect(() => {
-    setDetailsExpanded(false);
-    setFocusSeq(null);
-    setInitialErrors(false);
+    if (pendingReportReturnTab?.taskId === task.id) {
+      const restored = pendingReportReturnTab.tab;
+      pendingReportReturnTab = null;
+      setActiveTab(restored);
+      return;
+    }
+    setActiveTab("overview");
   }, [task.id]);
 
-  const expandInlineDetails = useCallback((opts?: { seq?: number | null; errorsOnly?: boolean }) => {
-    setDetailsExpanded(true);
-    setFocusSeq(opts?.seq ?? null);
-    setInitialErrors(Boolean(opts?.errorsOnly));
-    window.requestAnimationFrame(() => {
-      detailsSectionRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    });
-  }, []);
+  const handleOpenReport = useCallback(
+    (markdown: string, recordedAtMs: number | null) => {
+      pendingReportReturnTab = { taskId: task.id, tab: activeTab };
+      onOpenReport(markdown, recordedAtMs);
+    },
+    [activeTab, onOpenReport, task.id],
+  );
 
   const worker =
     task.claimedWorkerId === null
@@ -235,7 +171,7 @@ export function UnifiedTaskPanel({
       task={task}
       outputs={deliverables.outputs}
       loaded={deliverables.loaded}
-      onOpenReport={onOpenReport}
+      onOpenReport={handleOpenReport}
       onDownloadArtifact={downloadArtifact}
     />
   );
@@ -248,77 +184,83 @@ export function UnifiedTaskPanel({
       live={running && hubConnected && online !== false}
     />
   );
-  const recentSection = (
-    <RecentActivityFeed
-      client={effectiveClient}
-      taskId={task.id}
-      activityCount={task.activityCount}
-      hint={activityHint}
-      live={live}
-      workerOffline={online === false}
-      onInspectSeq={(seq) => expandInlineDetails({ seq })}
-    />
-  );
+  const isTerminal = task.status === "finished" || task.status === "cancelled";
+  const hasAnyDeliverable =
+    Boolean(task.deliverable.summary?.trim()) ||
+    Boolean(task.deliverable.result?.markdown?.trim()) ||
+    task.deliverable.artifacts.length > 0 ||
+    deliverables.outputs.length > 0;
+  const deliverablesFirst = isTerminal || hasAnyDeliverable;
 
   return (
     <div className="unified-task-panel" data-task-status={task.status}>
-      <ExecutionSummary
-        task={task}
-        worker={worker}
-        live={live}
-        onOpenWorker={onOpenWorker}
-      />
-
-      {deliverablesSection}
-      {planSection}
-      {recentSection}
-
-      <InlineTaskDescription prompt={task.task.prompt} onCopyText={onCopyText} />
-      <TaskRelatedResources related={deliverables.related} />
-
-      {task.blockedBy.length > 0 && onExploreRelations ? (
+      <div className="task-detail-tabs" role="tablist" aria-label="Task detail sections">
         <button
-          className="task-section-link"
           type="button"
-          onClick={() => onExploreRelations(task.id)}
+          role="tab"
+          className="task-detail-tab"
+          aria-selected={activeTab === "overview"}
+          data-active={activeTab === "overview" ? "true" : undefined}
+          onClick={() => setActiveTab("overview")}
         >
-          查看依赖关系
+          <span>Overview</span>
         </button>
-      ) : null}
+        <button
+          ref={detailsTriggerRef}
+          type="button"
+          role="tab"
+          className="task-detail-tab"
+          aria-selected={activeTab === "activity"}
+          data-active={activeTab === "activity" ? "true" : undefined}
+          onClick={() => setActiveTab("activity")}
+        >
+          <span>Activity</span>
+          {live && task.activityCount > 0 ? (
+            <span className="recent-live-dot" aria-hidden="true" />
+          ) : null}
+          <span className="task-detail-tab-count tabular">{task.activityCount}</span>
+        </button>
+      </div>
 
-      <Relations
-        task={task}
-        tree={tree}
-        taskLabels={taskLabels}
-        onSelectTask={onSelectTask}
-      />
+      {activeTab === "overview" ? (
+        <>
+          <StatusContextNote task={task} online={online} />
 
-      <InlineExecutionDetails
-        task={task}
-        clientRef={effectiveClientRef}
-        activityHint={activityHint}
-        expanded={detailsExpanded}
-        onToggleExpanded={() => setDetailsExpanded((open) => !open)}
-        focusSeq={focusSeq}
-        initialErrors={initialErrors}
-        onCopyText={onCopyText}
-        triggerRef={detailsTriggerRef}
-        sectionRef={detailsSectionRef}
-      />
+          {deliverablesFirst ? deliverablesSection : planSection}
+          {deliverablesFirst ? planSection : deliverablesSection}
 
-      <section className="inspector-metadata" aria-label="任务元数据">
-        {task.ownerWorkerId !== null ? (
-          <MetaCell label="所有者" icon={<Crown size={12} strokeWidth={1.75} aria-hidden="true" />}>
-            <IdValue id={task.ownerWorkerId} empty="未记录" />
-          </MetaCell>
-        ) : null}
-        <MetaCell label="最后更新" icon={<Clock3 size={12} strokeWidth={1.75} aria-hidden="true" />}>
-          <span className="detail-updated-row">
-            <TimestampValue ms={task.updatedAtMs} />
-            {refreshing ? <span className="detail-refreshing" role="status">更新中…</span> : null}
-          </span>
-        </MetaCell>
-      </section>
+          <InlineTaskDescription prompt={task.task.prompt} onCopyText={onCopyText} />
+          <TaskRelatedResources related={deliverables.related} />
+
+          {task.blockedBy.length > 0 && onExploreRelations ? (
+            <button
+              className="task-section-link"
+              type="button"
+              onClick={() => onExploreRelations(task.id)}
+            >
+              View dependencies
+            </button>
+          ) : null}
+
+          <Relations
+            task={task}
+            tree={tree}
+            taskLabels={taskLabels}
+            onSelectTask={onSelectTask}
+          />
+        </>
+      ) : (
+        <InlineExecutionDetails
+          task={task}
+          clientRef={effectiveClientRef}
+          activityHint={activityHint}
+          expanded={activeTab === "activity"}
+          onToggleExpanded={() => setActiveTab("overview")}
+          standalone
+          onOpenReport={handleOpenReport}
+          onCopyText={onCopyText}
+        />
+      )}
     </div>
   );
 }

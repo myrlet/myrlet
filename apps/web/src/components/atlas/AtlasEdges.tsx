@@ -1,47 +1,70 @@
 /**
- * Board relationship rendering for the three real Hub edges.
+ * Board relationship rendering for the three real Hub edges, with living
+ * status-aware styling and connection port dots on DAG nodes only.
  *
- * Edges come from `computeAtlasEdges`. Selection or hover highlights the
- * connected path and dims everything else; no edge is invented.
+ * - Upstream -> Dispatched: soft blue halo + animated flowing dashed stroke.
+ * - Upstream -> Held: crisp amber dashed stroke calling out the block.
+ * - Terminal (Finished / Cancelled): calm muted gray receding into background.
+ * - Port dots appear exclusively at endpoints of real edges (never on
+ *   standalone tasks).
  */
 
 import type { AtlasEdge, AtlasEdgeKind, AtlasSubgraph } from "../workAtlasLayout";
 
-const markerId = (kind: AtlasEdgeKind, highlighted: boolean): string => {
-  if (kind === "parent") {
-    return highlighted ? "atlas-arrow-solid-accent" : "atlas-arrow-solid";
+type EdgeTone = "running" | "blocked" | "terminal" | "default";
+
+function edgeTone(edge: AtlasEdge): EdgeTone {
+  if (edge.targetStatus === "dispatched") return "running";
+  if (edge.targetStatus === "held") return "blocked";
+  if (
+    edge.targetStatus === "finished" ||
+    edge.targetStatus === "cancelled" ||
+    edge.sourceStatus === "cancelled"
+  ) {
+    return "terminal";
   }
-  if (kind === "dependency") {
-    return highlighted ? "atlas-arrow-open-accent" : "atlas-arrow-open-dep";
+  return "default";
+}
+
+function markerId(kind: AtlasEdgeKind, tone: EdgeTone, highlighted: boolean): string {
+  const solid = kind === "parent";
+  if (highlighted || tone === "running") {
+    return solid ? "atlas-arrow-solid-running" : "atlas-arrow-open-running";
   }
-  return highlighted ? "atlas-arrow-open-accent" : "atlas-arrow-open";
-};
+  if (tone === "blocked") {
+    return solid ? "atlas-arrow-solid-blocked" : "atlas-arrow-open-blocked";
+  }
+  return solid ? "atlas-arrow-solid" : "atlas-arrow-open";
+}
 
 const edgePillText = (kind: AtlasEdgeKind): string | null =>
   kind === "dependency" ? "dep" : kind === "source" ? "retry" : null;
 
-/** Markers referenced by `AtlasEdgeLayer`; one set per mounted board. */
 function AtlasEdgeMarkers() {
   return (
     <defs>
-      <marker id="atlas-arrow-solid" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <marker id="atlas-arrow-solid" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto">
         <path d="M0 0 L8 4 L0 8 Z" fill="var(--text-muted)" />
       </marker>
-      <marker id="atlas-arrow-solid-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M0 0 L8 4 L0 8 Z" fill="var(--accent)" />
+      <marker id="atlas-arrow-solid-running" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L8 4 L0 8 Z" fill="var(--atlas-running-blue)" />
       </marker>
-      <marker id="atlas-arrow-open" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--text-muted)" strokeWidth="1.2" />
+      <marker id="atlas-arrow-solid-blocked" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L8 4 L0 8 Z" fill="var(--atlas-queued-amber)" />
       </marker>
-      <marker id="atlas-arrow-open-dep" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--atlas-edge-dependency)" strokeWidth="1.4" />
+      <marker id="atlas-arrow-open" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto">
+        <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--text-muted)" strokeWidth="1.3" />
       </marker>
-      <marker id="atlas-arrow-open-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--accent)" strokeWidth="1.2" />
+      <marker id="atlas-arrow-open-running" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--atlas-running-blue)" strokeWidth="1.4" />
+      </marker>
+      <marker id="atlas-arrow-open-blocked" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--atlas-queued-amber)" strokeWidth="1.5" />
       </marker>
     </defs>
   );
 }
+
 interface AtlasEdgeLayerProps {
   readonly width: number;
   readonly height: number;
@@ -52,52 +75,129 @@ interface AtlasEdgeLayerProps {
 export function AtlasEdgeLayer({ width, height, edges, subgraph }: AtlasEdgeLayerProps) {
   return (
     <svg
-      className="atlas-edges" width={Math.max(1, width)} height={Math.max(1, height)}
-      aria-hidden="true" style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none" }}
+      className="atlas-edges"
+      width={Math.max(1, width)}
+      height={Math.max(1, height)}
+      aria-hidden="true"
+      style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none" }}
     >
       <AtlasEdgeMarkers />
       {edges.map((edge) => {
         const highlighted = subgraph !== null && subgraph.edgeKeys.has(edge.key);
         const dimmed = subgraph !== null && !highlighted;
-        const solid = edge.kind === "parent";
+        const tone = edgeTone(edge);
         const pillText = edgePillText(edge.kind);
         const pillWidth = pillText === null ? 0 : pillText.length * 5.6 + 12;
+
+        const strokeColor =
+          highlighted || tone === "running"
+            ? "var(--atlas-running-blue)"
+            : tone === "blocked"
+              ? "var(--atlas-queued-amber)"
+              : "var(--text-muted)";
+
+        const strokeWidth =
+          highlighted
+            ? 2
+            : tone === "running"
+              ? 1.85
+              : tone === "blocked"
+                ? 1.85
+                : tone === "terminal"
+                  ? 1.35
+                  : 1.5;
+
+        const dashArray =
+          tone === "running"
+            ? "7 5"
+            : tone === "blocked" || edge.kind === "dependency"
+              ? "6 4"
+              : edge.kind === "source"
+                ? "2 4"
+                : undefined;
+
+        const baseOpacity =
+          dimmed
+            ? 0.22
+            : highlighted
+              ? 1
+              : tone === "running"
+                ? 0.95
+                : tone === "blocked"
+                  ? 0.9
+                  : tone === "terminal"
+                    ? 0.42
+                    : 0.78;
+
         return (
-          <g key={edge.key}>
+          <g key={edge.key} data-edge-tone={tone}>
+            {/* Soft blue halo under flowing running edges */}
+            {tone === "running" && !dimmed ? (
+              <path
+                className="atlas-edge-halo"
+                d={edge.path}
+                fill="none"
+                stroke="var(--atlas-running-blue)"
+                strokeWidth={3.5}
+                opacity={0.2}
+              />
+            ) : null}
+
             <path
-              className="atlas-edge" data-kind={edge.kind} d={edge.path} fill="none"
+              className="atlas-edge"
+              data-kind={edge.kind}
+              data-tone={tone}
+              data-flowing={tone === "running" && !dimmed ? "true" : undefined}
               data-highlighted={highlighted ? "true" : undefined}
               data-dimmed={dimmed ? "true" : undefined}
-              stroke={
-                highlighted
-                  ? "var(--accent)"
-                  : edge.kind === "dependency"
-                    ? "var(--atlas-edge-dependency)"
-                    : "var(--text-muted)"
-              }
-              strokeWidth={solid ? 1.4 : edge.kind === "dependency" ? 1.25 : 1.1}
-              strokeDasharray={edge.kind === "parent" ? undefined : edge.kind === "dependency" ? "6 4" : "2 4"}
-              opacity={dimmed ? 0.3 : edge.kind === "source" ? 0.62 : 0.9}
-              markerEnd={`url(#${markerId(edge.kind, highlighted)})`}
+              d={edge.path}
+              fill="none"
+              stroke={strokeColor}
+              strokeWidth={strokeWidth}
+              strokeDasharray={dashArray}
+              opacity={baseOpacity}
+              markerEnd={`url(#${markerId(edge.kind, tone, highlighted)})`}
             />
+
             {highlighted && pillText !== null ? (
               <g className="atlas-edge-label" data-highlighted="true">
                 <rect
-                  className="atlas-edge-pill" x={edge.labelX - pillWidth / 2} y={edge.labelY - 7}
-                  width={pillWidth} height={14} rx={7} ry={7}
-                  fill="var(--bg-canvas)" stroke="var(--border-subtle)" strokeWidth={1}
+                  className="atlas-edge-pill"
+                  x={edge.labelX - pillWidth / 2}
+                  y={edge.labelY - 7}
+                  width={pillWidth}
+                  height={14}
+                  rx={7}
+                  ry={7}
+                  fill="var(--bg-canvas)"
+                  stroke="var(--border-subtle)"
+                  strokeWidth={1}
                 />
                 <text x={edge.labelX} y={edge.labelY} textAnchor="middle" dominantBaseline="middle">
                   {pillText}
                 </text>
               </g>
             ) : null}
-            {highlighted ? (
-              <g className="atlas-port" aria-hidden="true">
-                <circle className="atlas-port-dot" cx={edge.sourceX} cy={edge.sourceY} r={3.5} fill="var(--accent)" />
-                <circle className="atlas-port-dot" cx={edge.targetX} cy={edge.targetY} r={3.5} fill="var(--accent)" />
-              </g>
-            ) : null}
+
+            {/* Connection port dots on DAG nodes (never rendered for standalone tasks) */}
+            <g className="atlas-port" opacity={dimmed ? 0.28 : 1} aria-hidden="true">
+              <circle
+                className="atlas-port-dot"
+                data-tone={highlighted ? "running" : tone}
+                cx={edge.sourceX}
+                cy={edge.sourceY}
+                r={3.5}
+                fill={strokeColor}
+              />
+              <circle
+                className="atlas-port-dot"
+                data-tone={highlighted ? "running" : tone}
+                cx={edge.targetX}
+                cy={edge.targetY}
+                r={3.5}
+                fill={strokeColor}
+              />
+            </g>
           </g>
         );
       })}

@@ -55,27 +55,31 @@ function renderPanel(task = makeTaskRecord("task-unified", {
 }
 
 describe("TaskDetailPanel unified task view", () => {
-  it("has no Overview or Activity tab navigation", () => {
+  it("renders Overview and Activity tabs with Overview active by default", () => {
     const view = renderPanel();
-    expect(view.container.querySelector(".detail-tabs")).toBeNull();
-    expect(view.container.querySelectorAll('[role="tab"]')).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "查看结果" })).toBeTruthy();
+    const tabs = view.container.querySelectorAll('[role="tab"]');
+    expect(tabs).toHaveLength(2);
+    expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: /Activity/ }).getAttribute("aria-selected")).toBe("false");
+    expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();
   });
 
-  it("expands the complete execution history in place and collapses it", () => {
-    const view = renderPanel();
-    const toggle = screen.getByRole("button", { name: /执行明细/ });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(view.container.querySelector('[aria-label="执行明细"]')?.getAttribute("data-expanded")).toBe("true");
-    expect(screen.getByText("已加载 0 / 0")).toBeTruthy();
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.getByRole("button", { name: "查看结果" })).toBeTruthy();
+  it("switches to the Activity tab and back to Overview", () => {
+    renderPanel();
+    const overviewTab = screen.getByRole("tab", { name: "Overview" });
+    const activityTab = screen.getByRole("tab", { name: /Activity/ });
+    expect(activityTab.getAttribute("aria-selected")).toBe("false");
+
+    fireEvent.click(activityTab);
+    expect(activityTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText(/No Activity captured/)).toBeTruthy();
+
+    fireEvent.click(overviewTab);
+    expect(overviewTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("button", { name: "View result" })).toBeTruthy();
   });
 
-  it("keeps the Task scroll position while the diagnostics expand", () => {
+  it("keeps the Task scroll position when switching tabs", () => {
     const view = renderPanel();
     const body = view.container.querySelector<HTMLElement>(".detail-body");
     expect(body).not.toBeNull();
@@ -83,14 +87,14 @@ describe("TaskDetailPanel unified task view", () => {
       body.scrollTop = 120;
       fireEvent.scroll(body);
     }
-    fireEvent.click(screen.getByRole("button", { name: /执行明细/ }));
-    fireEvent.click(screen.getByRole("button", { name: /执行明细/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     const restored = view.container.querySelector<HTMLElement>(".detail-body");
     expect(restored).not.toBeNull();
     expect(restored?.scrollTop).toBe(120);
   });
 
-  it("only loads Activity after opening diagnostics", async () => {
+  it("only loads Activity after opening the Activity tab", async () => {
     const client = new HubClient({ baseUrl: "http://localhost", token: "test" });
     const read = vi.spyOn(client, "getTaskActivity").mockResolvedValue({
       taskId: "with-events",
@@ -104,13 +108,13 @@ describe("TaskDetailPanel unified task view", () => {
       truncated: false,
     });
     renderPanel(makeTaskRecord("with-events", { status: "finished", activityCount: 1 }), client);
-    // The compact Recent Activity feed reads only its tail window on mount.
+    expect(read).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole("button", { name: /执行明细/ }));
-    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   });
 
-  it("shows the exact original prompt inline and copies it", () => {
+  it("shows the exact original prompt inline as Markdown and copies it", async () => {
     const prompt = "Original request\n\nKeep this text exact.";
     const view = renderPanel(makeTaskRecord("requirements", {
       status: "finished",
@@ -118,22 +122,25 @@ describe("TaskDetailPanel unified task view", () => {
     }));
     const disclosure = view.container.querySelector<HTMLDetailsElement>(".inline-task-desc");
     expect(disclosure).not.toBeNull();
-    expect(screen.getByText("任务说明")).toBeTruthy();
+    expect(screen.getByText("Task instructions")).toBeTruthy();
     fireEvent.click(disclosure!.querySelector("summary")!);
-    expect(disclosure!.querySelector("pre")?.textContent).toBe(prompt);
+    await waitFor(() => {
+      expect(disclosure!.querySelector(".inline-task-desc-body")?.textContent).toContain("Original request");
+      expect(disclosure!.querySelector(".inline-task-desc-body")?.textContent).toContain("Keep this text exact.");
+    });
 
-    fireEvent.click(screen.getByRole("button", { name: "复制" }));
-    expect(view.onCopyText).toHaveBeenCalledWith("任务说明", prompt);
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(view.onCopyText).toHaveBeenCalledWith("Task instructions", prompt);
   });
 
-  it("omits the description when the prompt is empty", () => {
+  it("omits the instructions when the prompt is empty", () => {
     renderPanel(makeTaskRecord("no-requirements", {
       task: { ...makeTaskRecord("template").task, prompt: "  \n " },
     }));
-    expect(screen.queryByText("任务说明")).toBeNull();
+    expect(screen.queryByText("Task instructions")).toBeNull();
   });
 
-  it("keeps live activity and the timeline out of an ordinary dispatched panel", async () => {
+  it("keeps live activity and the timeline out of Overview until Activity tab is opened", async () => {
     const client = new HubClient({ baseUrl: "http://localhost", token: "test" });
     const read = vi.spyOn(client, "getTaskActivity").mockResolvedValue({
       taskId: "dispatched", items: [], truncated: false,
@@ -145,13 +152,12 @@ describe("TaskDetailPanel unified task view", () => {
     }), client);
 
     expect(view.container.querySelector(".live-activity")).toBeNull();
-    expect(screen.queryByLabelText("最近执行活动")).toBeNull();
+    expect(screen.queryByLabelText("Recent execution activity")).toBeNull();
     expect(view.container.querySelector(".execution-timeline")).toBeNull();
-    expect(screen.queryByText("执行时间线")).toBeNull();
-    // Only the Recent Activity tail read runs before the user opens details.
-    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("Execution timeline")).toBeNull();
+    expect(read).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: /执行明细/ }));
-    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
   });
 });

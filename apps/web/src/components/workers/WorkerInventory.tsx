@@ -61,7 +61,7 @@ export function CapacityMeter({ worker, assignments }: SlotDotsProps) {
   const online = isWorkerOnline(worker);
   if (capacity === 0) {
     return (
-      <span className="worker-capacity-compact" data-empty="true" aria-label="未报告并发容量" title="未报告并发容量">
+      <span className="worker-capacity-compact" data-empty="true" aria-label="No reported capacity" title="No reported capacity">
         <span className="worker-capacity-rail" />
         <span className="worker-capacity-fraction tabular">0</span>
       </span>
@@ -72,8 +72,8 @@ export function CapacityMeter({ worker, assignments }: SlotDotsProps) {
   const pct = online ? Math.min(100, Math.round((busy / capacity) * 100)) : 0;
   const full = online && busy >= capacity;
   const label = online
-    ? `并发容量：运行中 ${busy} / ${capacity}`
-    : `离线 · 上次报告并发容量 ${capacity}`;
+    ? `Capacity: running ${busy} / ${capacity}`
+    : `Offline · last reported capacity ${capacity}`;
 
   return (
     <span

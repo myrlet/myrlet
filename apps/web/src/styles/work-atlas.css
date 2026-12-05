@@ -109,37 +109,33 @@
 
 .atlas-edge {
   fill: none;
-  stroke: var(--border-strong);
   stroke-linecap: round;
   transition: stroke 140ms var(--ease-out), stroke-width 140ms var(--ease-out),
     opacity 140ms var(--ease-out);
 }
 
-.atlas-edge[data-kind="parent"] {
-  stroke: var(--border-strong);
-  stroke-width: 1.4px;
+.atlas-edge-halo {
+  fill: none;
+  stroke-linecap: round;
 }
 
-.atlas-edge[data-kind="dependency"] {
-  stroke: var(--border-strong);
-  stroke-width: 1.3px;
-  stroke-dasharray: 7 5;
+.atlas-edge[data-flowing="true"] {
+  animation: atlas-edge-flow 1.4s linear infinite;
 }
 
-.atlas-edge[data-kind="source"] {
-  stroke: var(--text-muted);
-  stroke-width: 1.15px;
-  stroke-dasharray: 1.5 4;
+@keyframes atlas-edge-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
-.atlas-edge[data-highlighted="true"] {
-  stroke: var(--accent);
-  stroke-width: 1.8px;
-  opacity: 1;
-}
-
-.atlas-edge[data-dimmed="true"] {
-  opacity: 0.25;
+@media (prefers-reduced-motion: reduce) {
+  .atlas-edge[data-flowing="true"] {
+    animation: none;
+  }
 }
 
 .atlas-edge-label text {
@@ -154,7 +150,7 @@
 }
 
 .atlas-edge-label[data-highlighted="true"] text {
-  fill: var(--accent);
+  fill: var(--atlas-running-blue);
 }
 
 /* Edge label pill and relationship port dots (drawn in the edge SVG). */
@@ -165,7 +161,6 @@
 }
 
 .atlas-port-dot {
-  fill: var(--accent);
   stroke: var(--bg-surface);
   stroke-width: 1.5;
 }

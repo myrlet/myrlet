@@ -11,15 +11,15 @@ import { hasStepEstimate, reportedStepDurationMs } from "./planSegments";
 function stepStatusLabel(status: StepStatus): string {
   switch (status) {
     case "pending":
-      return "等待执行";
+      return "Pending";
     case "running":
-      return "执行中";
+      return "Running";
     case "blocked":
-      return "受阻";
+      return "Blocked";
     case "done":
-      return "已完成";
+      return "Done";
     case "skipped":
-      return "已跳过";
+      return "Skipped";
   }
 }
 
@@ -49,8 +49,42 @@ function stepDuration(
   return reportedStepDurationMs(step) === null ? null : formatDuration(step.startedAtMs, step.endedAtMs);
 }
 
+function formatClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
 function StepCells({ step }: { readonly step: ProgressStep }) {
   const hasEstimate = hasStepEstimate(step);
+  const actual = stepDuration(step);
+  const startedClock =
+    step.startedAtMs != null && Number.isFinite(step.startedAtMs)
+      ? new Date(step.startedAtMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : null;
+
+  const primaryTime =
+    actual !== null
+      ? actual
+      : step.status === "running" && startedClock !== null
+        ? `since ${startedClock}`
+        : null;
+  const estText = hasEstimate ? `Est. ${formatCount(step.estimateMin)}m` : null;
+
+  const timeTitleParts: string[] = [];
+  if (step.startedAtMs != null && Number.isFinite(step.startedAtMs)) {
+    const start = formatClock(step.startedAtMs);
+    const end =
+      step.endedAtMs != null && Number.isFinite(step.endedAtMs)
+        ? formatClock(step.endedAtMs)
+        : null;
+    timeTitleParts.push(end ? `${start} → ${end}` : `Started ${start}`);
+  }
+  if (actual !== null) timeTitleParts.push(`Actual ${actual}`);
+  if (estText !== null) timeTitleParts.push(estText);
+
   return (
     <>
       <span className="overview-plan-mark" aria-hidden="true" title={stepStatusLabel(step.status)}>
@@ -61,9 +95,19 @@ function StepCells({ step }: { readonly step: ProgressStep }) {
       </span>
       <span
         className="overview-plan-duration tabular"
-        aria-hidden={!hasEstimate || undefined}
+        data-actual={primaryTime !== null ? "true" : undefined}
+        aria-hidden={(primaryTime === null && estText === null) || undefined}
+        title={timeTitleParts.length > 0 ? timeTitleParts.join(" · ") : undefined}
       >
-        {hasEstimate && `预计 ${formatCount(step.estimateMin)}m`}
+        {primaryTime !== null ? <span>{primaryTime}</span> : null}
+        {primaryTime !== null && estText !== null ? (
+          <span className="overview-plan-est-sep" aria-hidden="true"> / </span>
+        ) : null}
+        {estText !== null ? (
+          <span className={primaryTime !== null ? "overview-plan-est-muted" : undefined}>
+            {estText}
+          </span>
+        ) : null}
       </span>
     </>
   );
@@ -82,15 +126,15 @@ function StepRow({
   const active = !historical && (status === "running" || status === "blocked");
   const cells = <StepCells step={step} />;
   return <li className="overview-plan-step" tabIndex={-1} data-step-index={step.index} data-status={status} data-current={active || undefined}
-    aria-label={`步骤 ${step.index}，${step.title}，${historical ? "上次上报为 " : ""}${stepStatusLabel(status)}`}>
-    {note || duration !== null ? <details className="overview-plan-item" open={active}>
+    aria-label={`Step ${step.index}, ${step.title}, ${historical ? "last reported as " : ""}${stepStatusLabel(status)}`}>
+    {note ? <details className="overview-plan-item" open={active}>
       <summary className="overview-plan-row">
         {cells}<ChevronRight className="overview-plan-chevron" size={12} aria-hidden="true" />
-        <span className="visually-hidden">步骤说明</span>
+        <span className="visually-hidden">Step details</span>
       </summary>
       <div className="overview-plan-detail">
-        {note && <p>{note}</p>}
-        {duration !== null && <span className="tabular">实际用时 {duration}</span>}
+        <p>{note}</p>
+        {duration !== null && <span className="tabular">Actual {duration}</span>}
       </div>
     </details> : <div className="overview-plan-row">{cells}</div>}
   </li>;
@@ -114,11 +158,11 @@ function PlanStepList({
   return <>
     {cut > 0 && <details className="plan-finished-prefix">
       <summary><Check size={13} aria-hidden="true" />
-        <span>已完成 {cut - skipped} 步{skipped > 0 && ` · 跳过 ${skipped} 步`}</span>
-        {total !== null && <span className="tabular">预计合计 {formatCount(total)}m</span>}
+        <span>{cut - skipped} steps done{skipped > 0 && ` · ${skipped} skipped`}</span>
+        {total !== null && <span className="tabular">Estimated total {formatCount(total)}m</span>}
         <ChevronRight className="prefix-chevron" size={12} aria-hidden="true" />
       </summary>
-      <ol className="overview-plan" aria-label="已处理步骤">{prefix.map(row)}</ol>
+      <ol className="overview-plan" aria-label="Processed steps">{prefix.map(row)}</ol>
     </details>}
     <ol className="overview-plan" aria-label="Harness reported steps">{steps.slice(cut).map(row)}</ol>
   </>;
@@ -135,17 +179,33 @@ export function PlanSection({
   readonly summary?: ProgressSummary | null;
   readonly live?: boolean;
 }) {
-  const waiting = status === "queued" ? "等待 Worker 认领" : status === "held" ? "等待前置任务" : null;
+  const waiting = status === "queued" ? "Waiting for a Worker to claim" : status === "held" ? "Waiting for prerequisites" : null;
   if (!reportedSteps?.length) {
     const aggregate = reportedSteps === null && summary && summary.totalSteps > 0 ? summary : null;
+    if (aggregate) {
+      return (
+        <section className="overview-plan-section" aria-label="Execution plan">
+          <div className="plan-scan-head">
+            <h3>Execution plan</h3>
+            <span className="overview-plan-section-counts tabular">
+              {aggregate.resolvedSteps}/{aggregate.totalSteps} completed
+            </span>
+          </div>
+          <progress
+            className="inspector-plan-meter"
+            aria-label="Harness-reported step progress"
+            max={aggregate.totalSteps}
+            value={aggregate.resolvedSteps}
+          />
+        </section>
+      );
+    }
     return (
-      <section className="overview-plan-section" aria-label="执行计划">
-        <h3>执行计划</h3>
-        {waiting && <p className="overview-plan-empty">{waiting}</p>}
-        {aggregate ? <>
-          <span className="overview-plan-section-counts">已完成或跳过 {aggregate.resolvedSteps}/{aggregate.totalSteps} · 尚无逐步明细</span>
-          <progress className="inspector-plan-meter" aria-label="Harness 上报的步骤处理进度" max={aggregate.totalSteps} value={aggregate.resolvedSteps} />
-        </> : (!waiting || reportedSteps !== null) && <p className="overview-plan-empty">{reportedSteps === null ? "Harness 尚未报告执行计划。" : "Harness 报告了空计划。"}</p>}
+      <section className="overview-plan-section overview-plan-section-empty" aria-label="Execution plan">
+        <span className="task-inline-label">Execution plan</span>
+        <span className="task-inline-muted">
+          {reportedSteps === null ? "Not reported" : "Empty plan"}
+        </span>
       </section>
     );
   }
@@ -154,33 +214,33 @@ export function PlanSection({
   const skipped = steps.filter((step) => step.status === "skipped").length;
   const historical = (!live || status !== "dispatched") && steps.some(step => step.status === "running" || step.status === "blocked");
   const weighted = steps.every(hasStepEstimate);
-  const widthLabel = weighted ? "段宽按步骤预计分钟数分配" : "步骤估时不完整，按步骤数显示";
+  const widthLabel = weighted ? "Segment width follows estimated minutes per step" : "Step estimates incomplete; sized by step count";
 
   const heading = (
     <>
       <span className="overview-plan-head">
         <span className="overview-plan-section-counts tabular" aria-label="Reported step counts">
-          已完成 {formatCount(done)}/{formatCount(steps.length)} · 跳过 {formatCount(skipped)}
+          {formatCount(done)}/{formatCount(steps.length)} completed
+          {skipped > 0 ? ` · ${formatCount(skipped)} skipped` : ""}
         </span>
-        <ChevronRight className="plan-chevron" size={14} aria-hidden="true" />
+        <ChevronRight className="plan-chevron" size={13} aria-hidden="true" />
       </span>
-      <span className="inspector-plan-meter estimated-plan-meter" role="progressbar" aria-label="Harness 上报的步骤处理进度"
+      <span className="inspector-plan-meter estimated-plan-meter" role="progressbar" aria-label="Harness-reported step progress"
         aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done + skipped}
-        aria-valuetext={`已完成 ${done}，跳过 ${skipped}，共 ${steps.length} 步。${widthLabel}`}>
+        aria-valuetext={`Done ${done}, skipped ${skipped}, ${steps.length} steps total. ${widthLabel}`}>
         {steps.map(step => {
-          const label = hasStepEstimate(step) ? `预计耗时 ${formatCount(step.estimateMin)}m` : "未记录预计耗时";
+          const label = hasStepEstimate(step) ? `Est. ${formatCount(step.estimateMin)}m` : "No estimate recorded";
           return <span key={step.index} data-status={step.status}
             style={{flexGrow: weighted ? step.estimateMin : 1}}
-            title={`第 ${step.index} 步 · ${step.title} · ${stepStatusLabel(step.status)} · ${label}`} />;
+            title={`Step ${step.index} · ${step.title} · ${stepStatusLabel(step.status)} · ${label}`} />;
         })}
       </span>
-      {!weighted && <span className="plan-estimate-note">{widthLabel}</span>}
     </>
   );
   const targets = live && status === "dispatched"
     ? steps.filter(step => step.status === "running" || step.status === "blocked") : [];
   const runningCount = targets.filter(step => step.status === "running").length;
-  const statusText = [runningCount && `${runningCount} 执行中`, (targets.length - runningCount) && `${targets.length - runningCount} 受阻`].filter(Boolean).join(" · ");
+  const statusText = [runningCount && `${runningCount} running`, (targets.length - runningCount) && `${targets.length - runningCount} blocked`].filter(Boolean).join(" · ");
   const long = steps.length > 8;
   function jumpToStep(event: MouseEvent<HTMLButtonElement>, index: number) {
     const button = event.currentTarget;
@@ -195,10 +255,10 @@ export function PlanSection({
   }
   const list = <PlanStepList steps={steps} historical={historical} foldPrefix={long && status === "dispatched"} />;
   return (
-    <section className="overview-plan-section" data-historical={historical || undefined} aria-label="执行计划">
+    <section className="overview-plan-section" data-historical={historical || undefined} aria-label="Execution plan">
       {waiting && <p className="overview-plan-empty">{waiting}</p>}
       <div className="plan-scan-head">
-        <h3>执行计划</h3>
+        <h3>Execution plan</h3>
         {statusText && !long && <span>{statusText}</span>}
         {long && targets.length === 1 && (
           <button type="button" className="task-section-link current-step-jump" onClick={event => jumpToStep(event, targets[0].index)}>
@@ -209,14 +269,14 @@ export function PlanSection({
           <details className="plan-step-picker">
             <summary>{statusText}</summary>
             {targets.map(step => <button key={step.index} type="button" onClick={event => jumpToStep(event, step.index)}>
-              <span>第 {step.index} 步 · {stepStatusLabel(step.status)}</span><strong>{step.title}</strong>
+              <span>Step {step.index} · {stepStatusLabel(step.status)}</span><strong>{step.title}</strong>
             </button>)}
           </details>
         )}
       </div>
       <details key={status} className="overview-plan-disclosure" open={status === "dispatched"}>
-        <summary className="overview-plan-toggle" title="展开或收起步骤明细">
-          {heading}<span className="visually-hidden">步骤明细</span>
+        <summary className="overview-plan-toggle" title="Expand or collapse step details">
+          {heading}<span className="visually-hidden">Step details</span>
         </summary>
         {list}
       </details>

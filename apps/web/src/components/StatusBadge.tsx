@@ -22,29 +22,58 @@ import type { TaskStatus, WorkerApprovalStatus } from "../api/types";
 import { TASK_STATUS_META } from "../format";
 
 const marks = {
-  held: <path d="M2 3v1.5A3.5 3.5 0 0 0 5.5 8H12M2 13v-1.5A3.5 3.5 0 0 1 5.5 8M13 3v10" />,
-  queued: <path d="M2 4h12M2 8h8M2 12h4.5" />,
-  dispatched: <path d="M2 2.5h5.5l6 5.5-6 5.5H2L8 8Z" fill="currentColor" stroke="none" />,
-  finished: (
+  /* Dashed hollow ring — matches the transparent dashed Held card. */
+  held: (
+    <circle
+      cx={8}
+      cy={8}
+      r={5.75}
+      strokeDasharray="2.7 2.3"
+      strokeWidth={1.6}
+    />
+  ),
+  /* Solid hollow ring — ready to be claimed. */
+  queued: <circle cx={8} cy={8} r={5.75} strokeWidth={1.7} />,
+  /* Outer ring + 3/4 progress sector — unmistakably in progress even in grayscale. */
+  dispatched: (
     <>
-      <path d="M1.5 8h6.75" />
-      <rect x="8.5" y="5" width="6" height="6" rx="0.75" />
+      <circle cx={8} cy={8} r={5.75} strokeWidth={1.55} />
+      <path d="M8 4.25 A3.75 3.75 0 1 1 4.25 8 L8 8 Z" fill="currentColor" stroke="none" />
     </>
   ),
-  cancelled: <path d="m3.5 3.5 9 9m0-9-9 9" strokeWidth={2} />,
+  /* Soft filled circle + crisp check — matches the compact Finished archive capsule. */
+  finished: (
+    <>
+      <circle cx={8} cy={8} r={6.25} fill="currentColor" fillOpacity={0.16} stroke="currentColor" strokeWidth={1.35} />
+      <path d="M5.4 8.2 7.15 9.95 10.75 6.35" strokeWidth={1.75} />
+    </>
+  ),
+  /* Neutral ring + 45° slash — matches the diagonal-hatched Cancelled card. */
+  cancelled: (
+    <>
+      <circle cx={8} cy={8} r={5.75} strokeWidth={1.55} />
+      <path d="M4.2 11.8 11.8 4.2" strokeWidth={1.55} />
+    </>
+  ),
 } satisfies Record<TaskStatus, React.ReactElement>;
 
-export function TaskStatusIcon({ status }: { readonly status: TaskStatus }) {
+export function TaskStatusIcon({
+  status,
+  size = 15,
+}: {
+  readonly status: TaskStatus;
+  readonly size?: number;
+}) {
   return (
     <svg
       className="status-icon"
       data-status={status}
-      width={16}
-      height={16}
+      width={size}
+      height={size}
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.75}
+      strokeWidth={1.6}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

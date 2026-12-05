@@ -29,6 +29,7 @@ import "./raw-logs.css";
 interface ActivityRowProps {
   readonly item: ActivityItem;
   readonly expanded: boolean;
+  readonly fresh?: boolean;
   readonly onToggle: (seq: number) => void;
   readonly onCopyText: (label: string, text: string) => void;
   readonly onShowContext?: (seq: number) => void;
@@ -40,6 +41,12 @@ function isExpandable(item: ActivityItem): boolean {
   switch (item.kind) {
     case "lifecycle":
       return false;
+    case "reasoning":
+      return (
+        !isOmitted(item.data) &&
+        item.data.displaySummary != null &&
+        item.data.displaySummary.trim() !== ""
+      );
     case "message":
       return !isOmitted(item.data) && item.data.text !== "";
     case "error":
@@ -51,28 +58,29 @@ function isExpandable(item: ActivityItem): boolean {
 
 /** First-line error preview for a collapsed error-carrying row. */
 function errorSummary(item: ActivityItem): string {
-  if (isOmitted(item.data)) return "内容过大，已省略。";
+  if (isOmitted(item.data)) return "Content omitted (too large).";
   switch (item.kind) {
     case "error":
-      return firstLine(item.data.text) ?? "未记录错误内容";
+      return firstLine(item.data.text) ?? "Error content not recorded";
     case "command":
       return (
         firstLine(commandOutput(item.data)) ??
         firstLine(item.data.command) ??
-        "未记录输出"
+        "Output not recorded"
       );
     case "toolCall":
-      return firstLine(item.data.output) ?? "未记录输出";
+      return firstLine(item.data.output) ?? "Output not recorded";
     case "fileChange":
-      return firstLine(item.data.progress) ?? "文件操作报告错误";
+      return firstLine(item.data.progress) ?? "File operation reported an error";
     default:
-      return "未记录输出";
+      return "Output not recorded";
   }
 }
 
 export function ActivityRow({
   item,
   expanded,
+  fresh = false,
   onToggle,
   onCopyText,
   onShowContext,
@@ -88,6 +96,39 @@ export function ActivityRow({
   const Icon = activityIcon(item);
   const toggle = useCallback(() => onToggle(item.seq), [item.seq, onToggle]);
 
+  let trailing = null;
+  if (!expanded && !isOmitted(item.data)) {
+    if (item.kind === "fileChange") {
+      let added = 0;
+      let removed = 0;
+      let hasAny = false;
+      for (const file of item.data.files) {
+        if (file.addedLines != null) {
+          added += file.addedLines;
+          hasAny = true;
+        }
+        if (file.deletedLines != null) {
+          removed += file.deletedLines;
+          hasAny = true;
+        }
+      }
+      if (hasAny) {
+        trailing = (
+          <span className="activity-file-counts mono tabular">
+            {added > 0 ? <span className="activity-diff-add">+{added}</span> : null}
+            {removed > 0 ? <span className="activity-diff-del">-{removed}</span> : null}
+          </span>
+        );
+      }
+    } else if (item.kind === "command" && item.data.exitCode != null && item.data.exitCode !== 0) {
+      trailing = (
+        <span className="activity-exit-badge mono tabular" data-ok="false">
+          exit {item.data.exitCode}
+        </span>
+      );
+    }
+  }
+
   return (
     <li
       className="raw-logs activity-row"
@@ -96,6 +137,7 @@ export function ActivityRow({
       data-status={status ?? undefined}
       data-error={isError ? "true" : undefined}
       data-expanded={expanded ? "true" : undefined}
+      data-fresh={fresh ? "true" : undefined}
     >
       <RowHeader
         seq={item.seq}
@@ -108,10 +150,11 @@ export function ActivityRow({
         expanded={expanded}
         bodyId={bodyId}
         icon={<Icon size={13} strokeWidth={1.75} aria-hidden="true" />}
+        trailing={trailing}
         onToggle={toggle}
       />
 
-      {isError && !expanded ? (
+      {isError && !expanded && (errorKind === "harness" || onShowContext !== undefined) ? (
         <p className="activity-error-preview">
           <span className="activity-error-output">{errorSummary(item)}</span>
           {onShowContext === undefined ? null : (
@@ -120,7 +163,7 @@ export function ActivityRow({
               className="activity-context-button"
               onClick={() => onShowContext(item.seq)}
             >
-              查看前后记录
+              View surrounding records
             </button>
           )}
         </p>

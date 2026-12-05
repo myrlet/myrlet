@@ -1,17 +1,18 @@
 /**
- * The right-hand detail canvas of the Workers master–detail overlay.
- *
- * One Worker at a time, with no nested accordions: the hero carries identity and
- * the credential actions, an in-place attribute editor sits directly under it,
- * the reported Slots are listed as real rows, and the capability/runtime facts
- * close the canvas. Every value is a Hub fact; detail-only timestamps state
- * loading or unavailable explicitly rather than inventing a time.
+ * Worker Detail Drawer — right-side on-demand panel showing complete Worker details:
+ * A. Header (identity, copyable ID, last contact, actions)
+ * B. Capacity (running / max, Segmented Capacity Bar, available slots)
+ * C. Active Executions (+ Claimable Queue when present)
+ * D. Execution Backends & Models (grouped by Harness, honest about model reporting)
+ * E. Capabilities & Roles
+ * F. Enrollment & Access (secondary administrative metadata)
  */
 
 import {
   ArrowUpRight,
   Copy,
   Ellipsis,
+  PanelRightClose,
   Pencil,
   Shield,
   Terminal,
@@ -28,8 +29,10 @@ import type {
   WorkerUpdateResponse,
 } from "../../api/types";
 import { formatProgressCounts, formatRelativeTime, formatTimestamp } from "../../format";
+import { shortId } from "../../model/shortId";
 import { workerSlots } from "../../model/workerInventory";
 import { workerLabel } from "../../model/workerPresence";
+import { BrandMark } from "../BrandMark";
 import { WorkerStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "./WorkerInventory";
 import { WorkerEditForm } from "./WorkerEditForm";
@@ -43,9 +46,9 @@ function tierLabel(tier: PermissionTier): string {
 
 export interface WorkerDetailCanvasProps {
   readonly worker: WorkerRecord;
-  /** Every loaded Snapshot Task summary; the canvas counts this Worker's claims. */
+  /** Every loaded Snapshot Task summary; the drawer counts this Worker's claims. */
   readonly tasks: readonly SnapshotTaskSummary[];
-  /** Dispatched claims loaded for this Worker, used to map Slot rows. */
+  /** Dispatched claims loaded for this Worker. */
   readonly assignments: readonly SnapshotTaskSummary[];
   readonly canManage: boolean;
   readonly onApproveWorker: (workerId: string) => Promise<void>;
@@ -60,6 +63,7 @@ export interface WorkerDetailCanvasProps {
   readonly onFocusWorker?: (workerId: string) => void;
   readonly onOpenPairing: () => void;
   readonly onCopyText: (label: string, text: string) => void;
+  readonly onCloseDrawer?: () => void;
 }
 
 export function WorkerDetailCanvas({
@@ -76,6 +80,7 @@ export function WorkerDetailCanvas({
   onFocusWorker,
   onOpenPairing,
   onCopyText,
+  onCloseDrawer,
 }: WorkerDetailCanvasProps) {
   const {
     pending,
@@ -109,6 +114,9 @@ export function WorkerDetailCanvas({
   const [draftTier, setDraftTier] = useState<PermissionTier>(worker.permissionTier);
 
   const capacity = workerSlots(worker);
+  const online = worker.online && !worker.revoked;
+  const busyCount = online ? Math.max(worker.activeTasks, assignments.length) : 0;
+  const freeCount = Math.max(0, capacity - busyCount);
   const canApprove = canManage && !worker.revoked && worker.approval === "pending";
   const canEdit = canManage && !worker.revoked;
   const taskCount = tasks.filter((task) => task.claimedWorkerId === worker.workerId).length;
@@ -138,9 +146,13 @@ export function WorkerDetailCanvas({
 
   return (
     <article className="worker-detail" aria-label={`${workerLabel(worker)} details`}>
-      <header className="worker-detail-hero">
-        <div className="worker-detail-heading">
+      {/* A. Header */}
+      <header className="worker-drawer-header">
+        <div className="worker-drawer-header-top">
           <div className="worker-detail-title-row">
+            <span className="worker-drawer-logo" aria-hidden="true">
+              <BrandMark size={18} />
+            </span>
             <h3 className="worker-detail-name">{workerLabel(worker)}</h3>
             <WorkerStatusBadge
               online={worker.online}
@@ -149,38 +161,50 @@ export function WorkerDetailCanvas({
             />
             <span className="worker-tier-badge" data-tier={worker.permissionTier}>
               {worker.permissionTier === "owner" ? (
-                <Shield size={12} strokeWidth={1.75} aria-hidden="true" />
+                <Shield size={11} strokeWidth={1.75} aria-hidden="true" />
               ) : (
-                <Terminal size={12} strokeWidth={1.75} aria-hidden="true" />
+                <Terminal size={11} strokeWidth={1.75} aria-hidden="true" />
               )}
               {tierLabel(worker.permissionTier)}
             </span>
           </div>
-          <div className="worker-detail-subline">
+          {onCloseDrawer ? (
             <button
               type="button"
-              className="worker-id-chip mono"
-              aria-label={`Copy Worker ID ${worker.workerId}`}
-              title={`Copy Worker ID ${worker.workerId}`}
-              onClick={() => onCopyText("Worker ID", worker.workerId)}
+              className="icon-button"
+              aria-label="Close Worker detail"
+              title="Close Worker detail"
+              onClick={onCloseDrawer}
             >
-              <span>{worker.workerId}</span>
-              <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
+              <PanelRightClose size={15} strokeWidth={1.75} aria-hidden="true" />
             </button>
-            <span className="worker-detail-contact">
-              Last contact{" "}
-              <span
-                className="tabular"
-                title={
-                  worker.lastSeenAtMs == null
-                    ? "No Hub contact recorded"
-                    : formatTimestamp(worker.lastSeenAtMs)
-                }
-              >
-                {worker.lastSeenAtMs == null ? "Unknown" : formatRelativeTime(worker.lastSeenAtMs)}
-              </span>
+          ) : null}
+        </div>
+
+        <div className="worker-detail-subline">
+          <button
+            type="button"
+            className="worker-id-chip mono"
+            aria-label={`Copy Worker ID ${worker.workerId}`}
+            title={`Copy Worker ID ${worker.workerId}`}
+            onClick={() => onCopyText("Worker ID", worker.workerId)}
+          >
+            <span>{worker.workerId}</span>
+            <Copy size={11} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <span className="worker-detail-contact">
+            Last contact{" "}
+            <span
+              className="tabular"
+              title={
+                worker.lastSeenAtMs == null
+                  ? "No Hub contact recorded"
+                  : formatTimestamp(worker.lastSeenAtMs)
+              }
+            >
+              {worker.lastSeenAtMs == null ? "Unknown" : formatRelativeTime(worker.lastSeenAtMs)}
             </span>
-          </div>
+          </span>
         </div>
 
         <div className="worker-detail-actions">
@@ -273,193 +297,266 @@ export function WorkerDetailCanvas({
         </div>
       </header>
 
-      {error ? (
-        <div className="alert alert-error" role="alert">
-          <span>{error}</span>
-        </div>
-      ) : null}
+      <div className="worker-drawer-body">
+        {error ? (
+          <div className="alert alert-error" role="alert">
+            <span>{error}</span>
+          </div>
+        ) : null}
 
-      {editing && canEdit ? (
-        <WorkerEditForm
-          workerId={worker.workerId}
-          draftName={draftName}
-          onDraftNameChange={setDraftName}
-          draftRoles={draftRoles}
-          onDraftRolesChange={setDraftRoles}
-          draftRole={draftRole}
-          onDraftRoleChange={setDraftRole}
-          draftTier={draftTier}
-          onDraftTierChange={setDraftTier}
-          busy={busy}
-          onSubmit={() => {
-            void saveEdit();
-          }}
-          onCancel={() => setEditing(false)}
-        />
-      ) : null}
+        {editing && canEdit ? (
+          <WorkerEditForm
+            workerId={worker.workerId}
+            draftName={draftName}
+            onDraftNameChange={setDraftName}
+            draftRoles={draftRoles}
+            onDraftRolesChange={setDraftRoles}
+            draftRole={draftRole}
+            onDraftRoleChange={setDraftRole}
+            draftTier={draftTier}
+            onDraftTierChange={setDraftTier}
+            busy={busy}
+            onSubmit={() => {
+              void saveEdit();
+            }}
+            onCancel={() => setEditing(false)}
+          />
+        ) : null}
 
-      {canEdit && (pending === "rotate" || pending === "revoke") ? (
-        <div className="worker-confirm" role="group" aria-label="Confirm credential action">
-          <button type="button" className="button button-sm" disabled={busy} onClick={cancel}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className={`button button-sm ${pending === "revoke" ? "button-danger" : "button-primary"}`}
-            disabled={busy}
-            onClick={() => void (pending === "rotate" ? rotate() : revoke())}
-          >
-            {pending === "revoke" ? "Confirm revoke" : "Confirm rotate"}
-          </button>
-        </div>
-      ) : null}
-      {pending === "revoke" ? (
-        <div className="alert alert-error" role="alert">
-          <span>
-            Revoking disconnects this Worker immediately and its stored credential stops working.
-            This cannot be undone; pair the host again to reconnect.
-          </span>
-        </div>
-      ) : null}
-
-      {rotatedCredential ? (
-        <div className="progress-block">
-          <span className="field-label">New credential (shown once)</span>
-          <div className="copy-row">
-            <code className="code-block">{rotatedCredential}</code>
+        {canEdit && (pending === "rotate" || pending === "revoke") ? (
+          <div className="worker-confirm" role="group" aria-label="Confirm credential action">
+            <button type="button" className="button button-sm" disabled={busy} onClick={cancel}>
+              Cancel
+            </button>
             <button
               type="button"
-              className="button button-sm"
-              onClick={() => onCopyText("worker credential", rotatedCredential)}
+              className={`button button-sm ${pending === "revoke" ? "button-danger" : "button-primary"}`}
+              disabled={busy}
+              onClick={() => void (pending === "rotate" ? rotate() : revoke())}
             >
-              Copy
+              {pending === "revoke" ? "Confirm revoke" : "Confirm rotate"}
             </button>
           </div>
-          <span className="field-hint">
-            Import it on the host with <span className="mono">worker credential-import</span>.
-          </span>
-        </div>
-      ) : null}
+        ) : null}
 
-      {worker.approval === "pending" ? (
-        <div className="alert alert-info" role="status">
-          <span>
-            This Worker is connected and reporting, but the Hub schedules no work to it until an
-            Admin approves it.
-          </span>
-        </div>
-      ) : null}
+        {pending === "revoke" ? (
+          <div className="alert alert-error" role="alert">
+            <span>
+              Revoking disconnects this Worker immediately and its stored credential stops working.
+              This cannot be undone; pair the host again to reconnect.
+            </span>
+          </div>
+        ) : null}
 
-      <section className="worker-slots" aria-label="并发容量">
-        <header className="worker-section-head">
-          <span className="worker-section-title">
-            并发容量
-          </span>
-          <span className="worker-capacity-summary tabular">
-            {capacity === 0
-              ? "未报告"
-              : worker.online && !worker.revoked
-                ? `运行中 ${worker.activeTasks} / ${capacity} · 剩余 ${Math.max(0, capacity - worker.activeTasks)}`
-                : `上次报告容量 ${capacity}`}
-          </span>
-          {worker.revoked ? (
-            <span className="worker-section-note">已吊销</span>
-          ) : worker.inventory === null ? (
-            <span className="worker-section-note">未上报</span>
-          ) : !worker.online ? (
-            <span className="worker-section-note">离线</span>
-          ) : null}
-        </header>
-        {worker.inventory === null ? (
-          <p className="worker-section-empty">
-            该 Worker 尚未上报运行配置，并发容量未知。
-          </p>
-        ) : capacity === 0 ? (
-          <p className="worker-section-empty">该 Worker 上报并发容量为 0，不会认领任务。</p>
-        ) : (
-          <>
+        {rotatedCredential ? (
+          <div className="progress-block">
+            <span className="field-label">New credential (shown once)</span>
+            <div className="copy-row">
+              <code className="code-block">{rotatedCredential}</code>
+              <button
+                type="button"
+                className="button button-sm"
+                onClick={() => onCopyText("worker credential", rotatedCredential)}
+              >
+                Copy
+              </button>
+            </div>
+            <span className="field-hint">
+              Import it on the host with <span className="mono">worker credential-import</span>.
+            </span>
+          </div>
+        ) : null}
+
+        {worker.approval === "pending" ? (
+          <div className="alert alert-info" role="status">
+            <span>
+              This Worker is connected and reporting, but the Hub schedules no work to it until an
+              Admin approves it.
+            </span>
+          </div>
+        ) : null}
+
+        {/* B. Capacity */}
+        <section className="worker-drawer-section" aria-label="Capacity">
+          <header className="worker-section-head">
+            <span className="worker-section-title">Capacity</span>
+            <span className="worker-capacity-summary tabular">
+              {capacity === 0
+                ? "Not reported"
+                : online
+                  ? `${busyCount} / ${capacity} running · ${freeCount} free`
+                  : `Last reported ${capacity}`}
+            </span>
+          </header>
+          {worker.inventory === null ? (
+            <p className="worker-section-empty">
+              This Worker has not reported its runtime configuration yet.
+            </p>
+          ) : capacity === 0 ? (
+            <p className="worker-section-empty">
+              Reported capacity is 0; this Worker will not claim Tasks.
+            </p>
+          ) : capacity <= 12 ? (
+            <div
+              className="worker-capacity-segments"
+              role="progressbar"
+              aria-label="Worker capacity"
+              aria-valuemin={0}
+              aria-valuemax={capacity}
+              aria-valuenow={online ? Math.min(capacity, busyCount) : 0}
+              data-online={online ? "true" : "false"}
+            >
+              {Array.from({ length: capacity }, (_unused, index) => (
+                <span
+                  key={index}
+                  className="worker-capacity-segment"
+                  data-occupied={online && index < busyCount ? "true" : "false"}
+                  aria-hidden="true"
+                />
+              ))}
+            </div>
+          ) : (
             <div
               className="worker-capacity-bar"
               role="progressbar"
-              aria-label="Worker 并发容量"
+              aria-label="Worker capacity"
               aria-valuemin={0}
               aria-valuemax={capacity}
-              aria-valuenow={worker.online ? Math.min(capacity, worker.activeTasks) : 0}
-              data-online={worker.online && !worker.revoked ? "true" : "false"}
-              data-full={worker.online && worker.activeTasks >= capacity ? "true" : undefined}
+              aria-valuenow={online ? Math.min(capacity, busyCount) : 0}
+              data-online={online ? "true" : "false"}
             >
               <span
                 className="worker-capacity-bar-fill"
                 style={{
-                  width:
-                    worker.online && !worker.revoked
-                      ? `${Math.min(100, Math.round((worker.activeTasks / capacity) * 100))}%`
-                      : "0%",
+                  width: online ? `${Math.min(100, Math.round((busyCount / capacity) * 100))}%` : "0%",
                 }}
               />
             </div>
-            {assignments.length === 0 ? (
-              <p className="worker-section-empty">
-                {worker.online && !worker.revoked
-                  ? `当前空闲，可并行 ${capacity} 个任务。`
-                  : "当前无运行中任务。"}
-              </p>
-            ) : (
+          )}
+        </section>
+
+        {/* C. Active Executions (+ Claimable Queue) */}
+        <section className="worker-drawer-section" aria-label="Active executions">
+          <header className="worker-section-head">
+            <span className="worker-section-title">Active Executions</span>
+            {assignments.length > 0 ? (
+              <span className="worker-section-note tabular">{assignments.length}</span>
+            ) : null}
+          </header>
+          {assignments.length === 0 ? (
+            <p className="worker-section-empty">
+              {online ? "No Tasks currently running." : "Worker is offline."}
+            </p>
+          ) : (
+            <ul className="worker-slot-list worker-active-task-list">
+              {assignments.map((task) => {
+                const progress =
+                  task.progressSummary !== null ? formatProgressCounts(task.progressSummary) : null;
+                return (
+                  <li key={task.id} className="worker-slot-row" data-slot={task.slotId ?? "unmapped"}>
+                    <span className="worker-slot-body">
+                      <button
+                        type="button"
+                        className="slot-task-title slot-task-link"
+                        onClick={() => onSelectTask(task.id)}
+                      >
+                        {task.title}
+                      </button>
+                      <span className="slot-task-meta tabular">
+                        {task.executorKind ? (
+                          <span className="slot-harness-glyph" data-kind={task.executorKind} aria-hidden="true">
+                            <HarnessGlyph kind={task.executorKind} />
+                          </span>
+                        ) : null}
+                        {task.executorKind ? <span>{harnessName(task.executorKind)}</span> : null}
+                        {progress !== null ? (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{progress} steps</span>
+                          </>
+                        ) : null}
+                        {task.activityCount > 0 ? (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {task.activityCount} {task.activityCount === 1 ? "event" : "events"}
+                            </span>
+                          </>
+                        ) : null}
+                        <span aria-hidden="true">·</span>
+                        <span title={`Last updated ${formatTimestamp(task.updatedAtMs)}`}>
+                          {formatRelativeTime(task.updatedAtMs)}
+                        </span>
+                      </span>
+                    </span>
+                    <ArrowUpRight size={13} className="worker-task-row-arrow" aria-hidden="true" />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {online && capacity > 0 && worker.activeTasks > assignments.length ? (
+            <p className="worker-section-note">
+              {`${worker.activeTasks - assignments.length} more running Tasks are outside the current Snapshot.`}
+            </p>
+          ) : null}
+
+          {detail.status === "ready" && detail.detail !== null && detail.detail.claimableTaskIds.length > 0 ? (
+            <div className="worker-claimable" aria-label="Claimable queue">
+              <header className="worker-section-head">
+                <span className="worker-section-title">Claimable Queue</span>
+                <span className="worker-section-note tabular">
+                  {detail.detail.claimableTaskIds.length} ready
+                </span>
+              </header>
               <ul className="worker-slot-list worker-active-task-list">
-                {assignments.map((task) => {
-                  const progress = formatProgressCounts(task.progressSummary);
+                {detail.detail.claimableTaskIds.slice(0, 6).map((taskId) => {
+                  const matched = tasks.find((candidate) => candidate.id === taskId);
                   return (
-                    <li key={task.id} className="worker-slot-row" data-slot={task.slotId ?? "unmapped"}>
+                    <li key={taskId} className="worker-slot-row">
                       <span className="worker-slot-body">
                         <button
                           type="button"
                           className="slot-task-title slot-task-link"
-                          onClick={() => onSelectTask(task.id)}
+                          onClick={() => onSelectTask(taskId)}
                         >
-                          {task.title}
+                          {matched?.title ?? shortId(taskId)}
                         </button>
-                        <span className="slot-task-meta">
-                          {task.executorKind ? (
-                            <span className="slot-harness-glyph" data-kind={task.executorKind} aria-hidden="true">
-                              <HarnessGlyph kind={task.executorKind} />
-                            </span>
+                        <span className="slot-task-meta tabular">
+                          <span className="mono">{shortId(taskId)}</span>
+                          {matched ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Updated {formatRelativeTime(matched.updatedAtMs)}</span>
+                            </>
                           ) : null}
-                          {task.executorKind ? <span>{harnessName(task.executorKind)}</span> : null}
-                          <span
-                            className="slot-task-note tabular"
-                            title={
-                              task.progressSummary === null
-                                ? "尚未报告执行进度"
-                                : `Harness 上报进度：已完成 ${progress} 步`
-                            }
-                          >
-                            {progress}
-                          </span>
                         </span>
                       </span>
+                      <ArrowUpRight size={13} className="worker-task-row-arrow" aria-hidden="true" />
                     </li>
                   );
                 })}
               </ul>
-            )}
-          </>
-        )}
-        {worker.online && capacity > 0 && worker.activeTasks > assignments.length ? (
-          <p className="worker-section-note">
-            {`另有 ${worker.activeTasks - assignments.length} 个运行中任务未在当前 Snapshot 中加载。`}
-          </p>
-        ) : null}
-      </section>
+              {detail.detail.claimableTaskIds.length > 6 ? (
+                <p className="worker-section-note">
+                  +{detail.detail.claimableTaskIds.length - 6} more claimable Tasks
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
 
-      <WorkerFacts
-        worker={worker}
-        detail={detail.detail}
-        detailStatus={detail.status}
-        detailError={detail.error}
-        onRetryDetail={() => {
-          void detail.retry();
-        }}
-      />
+        {/* D. Execution Backends & Models, E. Capabilities & Roles, F. Enrollment & Access */}
+        <WorkerFacts
+          worker={worker}
+          detail={detail.detail}
+          detailStatus={detail.status}
+          detailError={detail.error}
+          onRetryDetail={() => {
+            void detail.retry();
+          }}
+        />
+      </div>
     </article>
   );
 }

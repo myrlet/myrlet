@@ -35,7 +35,7 @@
 @media (prefers-reduced-motion: reduce) {
   .overview-plan-running { animation: none; }
 }
-.overview-plan-step:is([data-status="done"], [data-status="skipped"]) .overview-plan-title { color: var(--text-secondary); }
+.overview-plan-step:is([data-status="done"], [data-status="skipped"]) .overview-plan-title { color: var(--text-muted); }
 .overview-plan-title {
   min-width: 0;
   color: var(--text-primary);
@@ -102,7 +102,7 @@
 .overview-prompt-disclosure[open] > .overview-prompt-summary::before { transform: rotate(90deg); }
 .overview-prompt-summary:hover { color: var(--text-primary); }
 .brief-prompt-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: var(--type-body); line-height: 1.5; color: var(--text-secondary); margin: 0 0 8px 20px; }
-.inspector-plan-meter { display: flex; gap: 0.5px; width: 100%; height: 6px; margin: 6px 0; border-radius: 6px; overflow: hidden; background: var(--border-default); }
+.inspector-plan-meter { display: flex; gap: 0.5px; width: 100%; height: 4px; margin: 5px 0 4px; border-radius: 4px; overflow: hidden; background: var(--bg-well); }
 .inspector-metadata { display: flex; flex-wrap: wrap; gap: 8px 20px; border-top: 1px solid var(--border-subtle); padding-top: 12px; }
 .inspector-metadata .meta-cell { flex-direction: row; align-items: center; gap: 6px; }
 .inspector-metadata .meta-label { font-size: var(--type-meta); }

@@ -1,6 +1,6 @@
 /** Workspace navigation chrome: brand/connection, scope filters, and settings. */
 
-import { ListTree, Network, Server } from "lucide-react";
+import { BookText, ListTree, Server } from "lucide-react";
 import type { RefObject } from "react";
 
 import type { SecurityTrustSettings, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
@@ -21,6 +21,9 @@ export interface WorkspaceChromeProps {
   readonly workersOpen: boolean;
   readonly onToggleWorkers: () => void;
   readonly workersTriggerRef: RefObject<HTMLButtonElement | null>;
+  readonly promptsOpen?: boolean;
+  readonly onTogglePrompts?: () => void;
+  readonly promptsTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
   readonly onDisconnect: () => void;
@@ -59,6 +62,9 @@ export function WorkspaceChrome({
   workersOpen,
   onToggleWorkers,
   workersTriggerRef,
+  promptsOpen = false,
+  onTogglePrompts,
+  promptsTriggerRef,
   theme,
   onChangeTheme,
   onDisconnect,
@@ -96,17 +102,6 @@ export function WorkspaceChrome({
           eventCursor={eventCursor}
           onRefresh={onRefresh}
         />
-        <nav className="workspace-primary-nav" aria-label="Primary workspace">
-          <button
-            type="button"
-            className="workspace-nav-tab"
-            data-active="true"
-            aria-current="page"
-          >
-            <ListTree size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span>任务</span>
-          </button>
-        </nav>
         <button
           ref={workersTriggerRef}
           type="button"
@@ -119,6 +114,20 @@ export function WorkspaceChrome({
           <Server size={13} strokeWidth={1.75} aria-hidden="true" />
           <span>Workers</span>
         </button>
+        {onTogglePrompts ? (
+          <button
+            ref={promptsTriggerRef}
+            type="button"
+            className="workspace-workers-trigger"
+            data-open={promptsOpen}
+            aria-haspopup="dialog"
+            aria-expanded={promptsOpen}
+            onClick={onTogglePrompts}
+          >
+            <BookText size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>Prompts</span>
+          </button>
+        ) : null}
         <span className="header-spacer" />
         <RightIsland
           theme={theme}
@@ -148,7 +157,6 @@ export function WorkspaceChrome({
           onClearIsolation={onClearIsolation}
         />
         <div className="workspace-filter-scope">
-          <span className="workspace-context-kicker">筛选范围</span>
           <WorkspacePicker
             workspaces={workspaces}
             currentWorkspace={currentWorkspace}
@@ -165,23 +173,14 @@ export function WorkspaceChrome({
             </span>
           ) : null}
         </div>
-        <div className="mode-switch" role="group" aria-label="Task view">
-          <button
-            type="button"
-            className="mode-switch-btn"
-            data-active={mode === "board"}
-            aria-pressed={mode === "board"}
-            onClick={() => onSelectMode("board")}
-          >
-            <Network size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>Canvas</span>
-          </button>
+        <div className="mode-switch" role="group" aria-label="Task list panel">
           <button
             type="button"
             className="mode-switch-btn"
             data-active={mode === "list"}
             aria-pressed={mode === "list"}
-            onClick={() => onSelectMode("list")}
+            title={mode === "list" ? "Hide Task list panel" : "Show Task list panel"}
+            onClick={() => onSelectMode(mode === "list" ? "board" : "list")}
           >
             <ListTree size={13} strokeWidth={1.75} aria-hidden="true" />
             <span>List</span>

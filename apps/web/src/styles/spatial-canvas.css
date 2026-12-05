@@ -603,6 +603,51 @@
   overflow: hidden;
 }
 
+/* Standalone Tasks Zone (dashed container below workflow trees) */
+.atlas-standalone-zone {
+  position: absolute;
+  border: 1.5px dashed color-mix(in srgb, var(--border-strong) 72%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--bg-surface) 24%, transparent);
+  pointer-events: none;
+}
+
+:root[data-theme="dark"] .atlas-standalone-zone,
+:root:not([data-theme="light"]) .atlas-standalone-zone {
+  border-color: color-mix(in srgb, var(--border-strong) 85%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 22%, transparent);
+}
+
+.atlas-standalone-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin: 4px 10px 0;
+  padding: 0 4px;
+}
+
+.atlas-standalone-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.detail-relations-standalone {
+  margin: 0;
+  padding-block: 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
 .atlas-group-segment {
   flex-grow: 1;
   flex-basis: 0;

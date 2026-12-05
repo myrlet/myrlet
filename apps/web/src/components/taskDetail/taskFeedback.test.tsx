@@ -7,16 +7,16 @@ import {isRelated, taskDeliverables} from '../../model/taskDeliverables';
 import type {ProgressStep} from '../../api/types';
 
 afterEach(cleanup);
-it('attributes a reported status to its resource without applying it to issues or other URLs',()=>{
-  const task=makeTaskRecord('artifacts',{deliverable:{summary:null,result:{markdown:'| Resource | State |\n|---|---|\n| [Patch](https://github.com/acme/demo/pull/42) | Draft |\n| [Guide](https://example.com/guide.pdf) | Published |',sha256:'a'.repeat(64),recordedAtMs:1},artifacts:[],links:[]},task:{...makeTaskRecord('t').task,externalReferences:['https://github.com/acme/demo/issues/2']}});
+it('renders only explicit deliverable links as outputs and keeps Task references in related resources',()=>{
+  const task=makeTaskRecord('artifacts',{deliverable:{summary:null,result:{markdown:'See [Unregistered](https://github.com/acme/demo/pull/99).',sha256:'a'.repeat(64),recordedAtMs:1},artifacts:[],links:[{id:'lnk_1',title:'Patch',url:'https://github.com/acme/demo/pull/42'},{id:'lnk_2',title:'Guide',url:'https://example.com/guide.pdf'}]},task:{...makeTaskRecord('t').task,externalReferences:['https://github.com/acme/demo/issues/2']}});
   const all=taskDeliverables(task);
   render(<><TaskDeliverables task={task} outputs={all.filter(item=>!isRelated(item))} loaded onOpenReport={vi.fn()}/><TaskRelatedResources related={all.filter(isRelated)}/></>);
-  const outputs=screen.getByRole('list',{name:'交付物列表'});
-  expect(within(outputs).getByRole('link',{name:/Patch/}).textContent).toContain('Draft');
-  expect(within(outputs).getByText('文档 · example.com')).toBeTruthy();
-  const related=screen.getByRole('list',{name:'关联资源列表'});
+  const outputs=screen.getByRole('list',{name:'Deliverable links'});
+  expect(within(outputs).getByRole('link',{name:/Patch/})).toBeTruthy();
+  expect(within(outputs).getByText('Document · example.com')).toBeTruthy();
+  expect(within(outputs).queryByRole('link',{name:/Unregistered/})).toBeNull();
+  const related=screen.getByRole('list',{name:'Related resources list'});
   expect(within(related).getAllByRole('link')).toHaveLength(1);
-  expect(within(related).queryByText('Draft')).toBeNull();
 });
 it('automatically reveals active detail and preserves a manual collapse on refresh',()=>{
   const steps:ProgressStep[]=[{index:1,title:'Check',estimateMin:2,status:'pending',detail:'Run regression checks.'}];
@@ -47,7 +47,8 @@ it('keeps state, estimated width and resolution count independent for every orde
     const done = pair.filter(s => s === 'done').length;
     const skipped = pair.filter(s => s === 'skipped').length;
     expect(meter.getAttribute('aria-valuenow')).toBe(String(done+skipped));
-    expect(screen.getByLabelText('Reported step counts').textContent).toContain(`已完成 ${done}/2 · 跳过 ${skipped}`);
+    const expectedCount = `${done}/2 completed${skipped > 0 ? ` · ${skipped} skipped` : ''}`;
+    expect(screen.getByLabelText('Reported step counts').textContent).toContain(expectedCount);
     expect(view.container.querySelectorAll('[data-current]')).toHaveLength(pair.filter(s => s==='running'||s==='blocked').length);
   }
 });
