@@ -296,7 +296,7 @@ PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}
 }
 ~~~
 
-- The Worker generates the opaque Artifact ID. The name is a display basename, never a storage path. The optional media type is untrusted metadata.
+- The Worker generates the opaque Artifact ID. The name is a display basename, never a storage path; path separators are rejected. The optional media type is untrusted metadata.
 - The response is `ArtifactUploadReceipt { taskId, artifactId, receivedBytes, confirmed }`. Repeating the same ID and metadata is idempotent and reports the current acknowledged prefix. Reusing an ID with different metadata returns `409 ArtifactConflict`.
 - Only the claiming Worker may register or upload an Artifact. The Hub checks the Task claim and current connection token on every write.
 - An unconfirmed Artifact is not included in Task detail and cannot be downloaded.
