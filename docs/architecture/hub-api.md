@@ -312,7 +312,7 @@ POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/chunks
 ~~~
 
 - Chunks are bounded by the fixed decoded chunk limit in [Storage](storage.md#fixed-constants).
-- The Hub owns the acknowledged prefix. A repeated or overlapping chunk must match the bytes already stored. A gap returns `409 ArtifactOffsetGap`; conflicting bytes return `409 ArtifactConflict`.
+- The Hub owns the acknowledged prefix. Each chunk response returns the updated `ArtifactUploadReceipt` and `receivedBytes`. A repeated or overlapping chunk must match the bytes already stored. A gap returns `409 ArtifactOffsetGap`; conflicting bytes return `409 ArtifactConflict`.
 - A retry may resend from offset zero. The Hub acknowledges the already accepted prefix and accepts only matching bytes.
 
 Finalize with:
