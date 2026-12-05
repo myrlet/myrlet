@@ -21,7 +21,7 @@ Every failure returns `{ "error": "<StableCode>", "message": "<fixed safe messag
 
 `401 Unauthorized` means the credential is missing, unknown, revoked, or otherwise invalid; it never names a tier. `403 Forbidden` means the credential authenticated but its authority is insufficient. A tier denial carries `requiredTier` / `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. `404 NotFound` may conceal a Task outside a Worker's visibility boundary.
 
-Workspace catalog failures use `409 WorkspaceExists`, `409 WorkspaceProtected`, and `409 WorkspaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `workspaceId` is `400 InvalidInput`. A claim whose resolved context snapshot exceeds the fixed budget returns `409 ContextSnapshotTooLarge` and names the measured size and limit in its message. Deliverable and Artifact validation, size, offset, and integrity errors are defined by [Deliverables — Stable errors](deliverables.md#stable-errors).
+Workspace catalog failures use `409 WorkspaceExists`, `409 WorkspaceProtected`, and `409 WorkspaceInUse`, or `400 InvalidInput` for invalid fields. A Task referencing an unknown `workspaceId` is `400 InvalidInput`. A claim whose resolved context snapshot exceeds the fixed budget returns `409 ContextSnapshotTooLarge` and names the measured size and limit in its message. Deliverable and Artifact validation, size, offset, and integrity errors are defined in [Deliverable Artifact and Link reporting](#deliverable-artifact-and-link-reporting).
 
 ## Authorization on the Wire
 
@@ -277,6 +277,87 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
 - Activity never changes Task status and is **not** a verdict. It emits `task.activity` when Activity items change and `task.deliverable` when the supplied Summary changes.
 - There is **no size limit on activity content for now** beyond the fixed request-body limit; retention is not yet implemented.
 - Finish is posted after the final activity flush.
+
+### Deliverable Artifact and Link reporting
+
+The Task detail response exposes one Deliverable object as defined by [Deliverables](deliverables.md). The Summary is updated through the Activity report; the Result continues to use the Result routes above. Artifact and Link metadata use the Worker-only routes in the route table.
+
+#### Artifact upload
+
+Register or resume an Artifact with:
+
+~~~json
+PUT /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}
+{
+  "name": "architecture.pdf",
+  "mediaType": "application/pdf",
+  "sizeBytes": 102400,
+  "sha256": "..."
+}
+~~~
+
+- The Worker generates the opaque Artifact ID. The name is a display basename, never a storage path. The optional media type is untrusted metadata.
+- The response is `ArtifactUploadReceipt { taskId, artifactId, receivedBytes, confirmed }`. Repeating the same ID and metadata is idempotent and reports the current acknowledged prefix. Reusing an ID with different metadata returns `409 ArtifactConflict`.
+- Only the claiming Worker may register or upload an Artifact. The Hub checks the Task claim and current connection token on every write.
+- An unconfirmed Artifact is not included in Task detail and cannot be downloaded.
+
+Append bytes with:
+
+~~~json
+POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/chunks
+{
+  "offset": 0,
+  "dataBase64": "..."
+}
+~~~
+
+- Chunks are bounded by the fixed decoded chunk limit in [Storage](storage.md#fixed-constants).
+- The Hub owns the acknowledged prefix. A repeated or overlapping chunk must match the bytes already stored. A gap returns `409 ArtifactOffsetGap`; conflicting bytes return `409 ArtifactConflict`.
+- A retry may resend from offset zero. The Hub acknowledges the already accepted prefix and accepts only matching bytes.
+
+Finalize with:
+
+~~~json
+POST /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}/finalize
+{}
+~~~
+
+- The Hub verifies the exact declared byte length and SHA-256, then atomically publishes the file. A mismatch returns `409 ArtifactVerificationFailed` and discards the receiving bytes.
+- Repeating finalization for an already confirmed Artifact is idempotent.
+- The confirmed Artifact is stored by Hub and exposed in the Task's Deliverable metadata. Its bytes are downloaded separately through `GET /v1/tasks/{taskId}/deliverable/artifacts/{artifactId}`.
+- Downloads require full Task read authorization and return `application/octet-stream` with `Content-Disposition: attachment`.
+
+`DELETE /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}` removes a pending or confirmed Artifact and its Hub metadata/file. A changed Deliverable emits the invalidation event described below.
+
+#### Link registration
+
+Register Link metadata with:
+
+~~~json
+PUT /v1/worker/tasks/{taskId}/deliverable/links/{linkId}
+{
+  "title": "Pull request",
+  "url": "https://github.com/org/repo/pull/123"
+}
+~~~
+
+- The Worker generates the opaque Link ID. The URL must be an absolute HTTP(S) URL; the optional title and URL obey the fixed bounds in [Storage](storage.md#fixed-constants).
+- Repeating the same ID and metadata is idempotent. Reusing an ID with different metadata returns `409 LinkConflict`.
+- `DELETE /v1/worker/tasks/{taskId}/deliverable/links/{linkId}` removes the Link.
+- Links store metadata only. Hub never fetches, proxies, mirrors, or caches the linked resource.
+
+#### Errors and invalidation
+
+- `400 InvalidInput` — invalid Artifact filename/media-type metadata or invalid Link URL/title.
+- `404 NotFound` — missing Task outside the caller's visibility, or an Artifact that is absent or not yet confirmed.
+- `409 ArtifactConflict` — an Artifact ID is reused with different metadata or bytes.
+- `409 ArtifactOffsetGap` — a chunk starts beyond the acknowledged prefix.
+- `409 ArtifactVerificationFailed` — final byte length or SHA-256 does not match the registration.
+- `409 ArtifactLimitExceeded` / `409 LinkLimitExceeded` — the per-Task collection limit is reached.
+- `413 ArtifactTooLarge` — a file, aggregate Task total, or chunk exceeds its fixed size bound.
+- `409 LinkConflict` — a Link ID is reused with different metadata.
+
+Any change to Summary, Result, Artifact metadata, or Link metadata emits `task.deliverable { taskId }`. The event is an invalidation hint; clients refresh Task detail. Activity item changes continue to emit `task.activity`. Event payloads never contain Result text, Link URLs, Artifact metadata, or Artifact bytes.
 
 ### Raw Task archive
 
