@@ -12,7 +12,8 @@ use myrlet_protocol::{
 use myrlet_protocol::{
     ClaimTaskRequest, ClaimTaskResponse, ErrorResponse, FinishReceipt, FinishReportRequest,
     ProgressReceipt, ProgressReportRequest, ProgressValidationError, ResultReceipt,
-    ResultReportRequest, ResultValidationError, TaskId, WorkerResultView, CONNECTION_ID_HEADER,
+    ResultReportRequest, ResultValidationError, TaskId, TaskReadResponse, TaskRecord,
+    WorkerResultView, CONNECTION_ID_HEADER,
 };
 use serde::Serialize;
 
@@ -211,6 +212,41 @@ impl HubReporter {
         }
         serde_json::from_slice(&bytes)
             .map_err(|error| ReportError::Decode(format!("invalid result view: {error}")))
+    }
+
+    /// Read one claimed Task's Hub record, including its authoritative archive stamp.
+    ///
+    /// This is the existing Worker-scoped Task read; the Hub returns the full Task only to
+    /// its claimant. `None` means the Task is outside this Worker's visibility.
+    pub async fn get_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>, ReportError> {
+        if !task_id.is_valid_segment() {
+            return Err(ReportError::InvalidTaskId(task_id.to_string()));
+        }
+        let url = format!("{}/v1/tasks/{task_id}", self.base_url());
+        let response = self
+            .http
+            .get(url)
+            .bearer_auth(&self.bearer)
+            .send()
+            .await
+            .map_err(|error| ReportError::Transport(error.to_string()))?;
+        let status = response.status();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| ReportError::Transport(error.to_string()))?;
+        if status.as_u16() == 404 {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(self.classify(task_id.as_str(), status.as_u16(), &bytes));
+        }
+        let read: TaskReadResponse = serde_json::from_slice(&bytes)
+            .map_err(|error| ReportError::Decode(format!("invalid task read: {error}")))?;
+        Ok(match read {
+            TaskReadResponse::Full { task, .. } => Some(task),
+            TaskReadResponse::Related { .. } => None,
+        })
     }
 
     async fn post<B: Serialize>(

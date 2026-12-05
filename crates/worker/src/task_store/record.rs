@@ -6,7 +6,10 @@ use crate::task_store::TaskPaths;
 use myrlet_protocol::CancelState;
 use myrlet_protocol::ClaimContextSnapshot;
 use myrlet_protocol::ExecutorKind;
-use myrlet_protocol::{ExecutionRef, SlotId, TaskId};
+use myrlet_protocol::{
+    ExecutionRef, SlotId, TaskId, TASK_ARCHIVE_AFTER_TERMINAL_MS,
+    TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS,
+};
 use myrlet_protocol::{ProgressFileDocument, ProgressReportRequest};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -151,8 +154,15 @@ pub struct LocalTaskRecord {
     /// still converged through the ordinary Finish report; this is an observation, never a
     /// success/failure verdict.
     pub submit_error: Option<String>,
-    /// When this Task's local handling reached its terminal report, for retention pruning.
+    /// When this Task's local handling reached its terminal report. Used only as a local
+    /// probe gate; it never decides cleanup by itself.
     pub terminal_at_ms: Option<i64>,
+    /// The Hub's authoritative archive stamp, persisted so cleanup survives a restart.
+    ///
+    /// `None` until the Worker reads it from the Hub. A Task whose directory may be removed
+    /// must carry this stamp; local terminal time is never used as a fallback.
+    #[serde(default)]
+    pub archived_at_ms: Option<i64>,
     /// When the Worker spawned the Harness, observed locally at submit time. Persisted so a
     /// recovered Task still reports its real start instead of `startedAtMs: None`.
     pub started_at_ms: Option<i64>,
@@ -189,6 +199,7 @@ impl LocalTaskRecord {
             claim_context_snapshot: None,
             submit_error: None,
             terminal_at_ms: None,
+            archived_at_ms: None,
             started_at_ms: None,
             ended_at_ms: None,
         }
@@ -272,5 +283,27 @@ impl LocalTaskRecord {
     /// confirmed keeps the directory even after a permanent delivery failure.
     pub fn archive_settled(&self) -> bool {
         !self.archive_required() || self.archive_confirmed
+    }
+
+    /// Whether the Hub's archive stamp is old enough to remove the local runtime directory.
+    ///
+    /// This is the only cleanup clock: a Task without the Hub's `archived_at_ms` is never due,
+    /// so a missing stamp always defers cleanup instead of falling back to local time.
+    pub fn cleanup_due(&self, now_ms: i64) -> bool {
+        self.archived_at_ms.is_some_and(|archived_at_ms| {
+            now_ms >= archived_at_ms.saturating_add(TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS)
+        })
+    }
+
+    /// Whether it is time to ask the Hub for this Task's archive stamp.
+    ///
+    /// The local terminal stamp is only a cheap lower bound on when the Hub can have marked
+    /// the Task Archived; the cleanup decision itself uses only the Hub's `archived_at_ms`.
+    /// A record without the local stamp is probed immediately.
+    pub fn archive_probe_due(&self, now_ms: i64) -> bool {
+        self.archived_at_ms.is_none()
+            && self.terminal_at_ms.is_none_or(|terminal_at_ms| {
+                now_ms >= terminal_at_ms.saturating_add(TASK_ARCHIVE_AFTER_TERMINAL_MS)
+            })
     }
 }

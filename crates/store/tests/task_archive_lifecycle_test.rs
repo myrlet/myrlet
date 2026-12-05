@@ -1,0 +1,185 @@
+//! Task archive lifecycle: a terminal Task keeps a stable Hub `terminal_at_ms`, is marked
+//! Archived exactly 24 hours later, and is never physically deleted by Hub retention.
+
+use myrlet_protocol::{
+    CancelTaskRequest, FinishReportRequest, TaskId, TASK_ARCHIVE_AFTER_TERMINAL_MS,
+};
+use myrlet_store::HubStore;
+
+#[path = "common/mod.rs"]
+mod common;
+
+use common::{claim, definition, enrolled, submit, T0};
+
+async fn finished_task(store: &HubStore, worker: &myrlet_protocol::WorkerId, key: &str) -> TaskId {
+    let task_id = submit(store, key, definition(key)).await;
+    store
+        .claim_task(worker.clone(), claim(&task_id), T0)
+        .await
+        .unwrap();
+    let finish_at = T0 + 100;
+    store
+        .record_finish(
+            worker.clone(),
+            task_id.clone(),
+            FinishReportRequest {},
+            finish_at,
+        )
+        .await
+        .unwrap();
+    task_id
+}
+
+async fn cancelled_task(store: &HubStore, worker: &myrlet_protocol::WorkerId, key: &str) -> TaskId {
+    let task_id = submit(store, key, definition(key)).await;
+    store
+        .claim_task(worker.clone(), claim(&task_id), T0)
+        .await
+        .unwrap();
+    store
+        .cancel_task(
+            format!("{key}-cancel"),
+            task_id.clone(),
+            CancelTaskRequest { reason: None },
+            None,
+            T0 + 200,
+        )
+        .await
+        .unwrap();
+    task_id
+}
+
+/// Both terminal statuses store the first terminal observation, not `updated_at_ms`.
+#[tokio::test]
+async fn finished_and_cancelled_tasks_store_their_own_terminal_stamp() {
+    let store = HubStore::open_in_memory().unwrap();
+    let worker = enrolled(&store).await;
+    let finished = finished_task(&store, &worker, "finished").await;
+    let cancelled = cancelled_task(&store, &worker, "cancelled").await;
+
+    let finished = store.get_task(finished).await.unwrap();
+    assert_eq!(finished.status, myrlet_protocol::TaskStatus::Finished);
+    assert_eq!(finished.terminal_at_ms, Some(T0 + 100));
+    assert_eq!(finished.finished_at_ms, Some(T0 + 100));
+    assert_eq!(finished.archived_at_ms, None);
+
+    let cancelled = store.get_task(cancelled).await.unwrap();
+    assert_eq!(cancelled.status, myrlet_protocol::TaskStatus::Cancelled);
+    assert_eq!(cancelled.terminal_at_ms, Some(T0 + 200));
+    assert_eq!(
+        cancelled.finished_at_ms, None,
+        "a cancelled Task never claims a finished time"
+    );
+    assert_eq!(cancelled.archived_at_ms, None);
+}
+
+/// A Task is archived exactly at terminal + 24 hours, and later sweeps keep that stamp.
+#[tokio::test]
+async fn archival_lands_on_the_exact_boundary_and_the_stamp_never_moves() {
+    let store = HubStore::open_in_memory().unwrap();
+    let worker = enrolled(&store).await;
+    let task_id = finished_task(&store, &worker, "boundary").await;
+    let terminal_at_ms = T0 + 100;
+
+    let before = store
+        .prune_retained(0, 0, 0, terminal_at_ms + TASK_ARCHIVE_AFTER_TERMINAL_MS - 1)
+        .await
+        .unwrap();
+    assert_eq!(before.archived_tasks, 0);
+    assert_eq!(
+        store
+            .get_task(task_id.clone())
+            .await
+            .unwrap()
+            .archived_at_ms,
+        None
+    );
+
+    let boundary = store
+        .prune_retained(0, 0, 0, terminal_at_ms + TASK_ARCHIVE_AFTER_TERMINAL_MS)
+        .await
+        .unwrap();
+    assert_eq!(boundary.archived_tasks, 1);
+    let archived_at_ms = terminal_at_ms + TASK_ARCHIVE_AFTER_TERMINAL_MS;
+    assert_eq!(
+        store
+            .get_task(task_id.clone())
+            .await
+            .unwrap()
+            .archived_at_ms,
+        Some(archived_at_ms)
+    );
+
+    // A repeated sweep is idempotent and keeps the first archive stamp.
+    let later = store
+        .prune_retained(0, 0, 0, terminal_at_ms + 7 * TASK_ARCHIVE_AFTER_TERMINAL_MS)
+        .await
+        .unwrap();
+    assert_eq!(later.archived_tasks, 0);
+    assert_eq!(
+        store.get_task(task_id).await.unwrap().archived_at_ms,
+        Some(archived_at_ms)
+    );
+}
+
+/// Legacy terminal rows have no trustworthy terminal stamp and are never archived from
+/// `updated_at_ms`, so their Worker directories are never cleaned up prematurely.
+#[tokio::test]
+async fn legacy_terminal_rows_without_a_stamp_are_never_archived() {
+    let directory = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let database = directory.path().join("hub.sqlite");
+    let store = HubStore::open(&database).unwrap();
+
+    let legacy_id = TaskId::new("task_legacy");
+    let definition_json = serde_json::to_string(&definition("legacy")).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&database).unwrap();
+        conn.execute(
+            "INSERT INTO tasks (id, root_task_id, depth, workspace_id, title, definition_json, \
+             status, created_at_ms, updated_at_ms, finished_at_ms, terminal_at_ms, archived_at_ms) \
+             VALUES (?1, ?1, 1, 'general', 'legacy', ?2, 'cancelled', 1, 2, NULL, NULL, NULL)",
+            rusqlite::params![legacy_id.as_str(), definition_json],
+        )
+        .unwrap();
+    }
+
+    // Far in the future, a legacy cancelled row with an old `updated_at_ms` still has no
+    // terminal stamp: inferring one would have archived it long ago.
+    let sweep = store
+        .prune_retained(0, 0, 0, 100 * 365 * TASK_ARCHIVE_AFTER_TERMINAL_MS)
+        .await
+        .unwrap();
+    assert_eq!(sweep.archived_tasks, 0);
+    let legacy = store.get_task(legacy_id).await.unwrap();
+    assert_eq!(legacy.terminal_at_ms, None);
+    assert_eq!(legacy.archived_at_ms, None);
+}
+
+/// Global housekeeping is unchanged: events, pairing codes, and idempotency keys still sweep.
+#[tokio::test]
+async fn global_housekeeping_keeps_working_alongside_archival() {
+    let store = HubStore::open_in_memory().unwrap();
+    let worker = enrolled(&store).await;
+    let task_id = finished_task(&store, &worker, "housekeeping").await;
+
+    let later = T0 + 8 * 24 * 60 * 60 * 1_000;
+    let sweep = store
+        .prune_retained(1, 0, 7 * 24 * 60 * 60 * 1_000, later)
+        .await
+        .unwrap();
+    assert!(sweep.events > 0, "the event log is still trimmed");
+    assert_eq!(
+        sweep.idempotency_keys, 1,
+        "the create key older than retention is still forgotten"
+    );
+    assert_eq!(sweep.archived_tasks, 1, "the terminal Task is archived");
+    assert!(
+        store.get_task(task_id).await.is_ok(),
+        "the Task row itself is never deleted"
+    );
+}

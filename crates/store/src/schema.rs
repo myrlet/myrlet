@@ -105,7 +105,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     usage_reasoning_tokens INTEGER,
     created_at_ms          INTEGER NOT NULL,
     updated_at_ms          INTEGER NOT NULL,
-    finished_at_ms         INTEGER
+    finished_at_ms         INTEGER,
+    terminal_at_ms         INTEGER,
+    archived_at_ms         INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS task_deps (
@@ -136,7 +138,8 @@ CREATE TABLE IF NOT EXISTS task_activity (
 );
 
 -- One losslessly compressed archive per Task. Rows exist only while bytes are being
--- received or after final verification; expiry deletes this row and never the Task.
+-- received or after final verification. The Hub never deletes Task-associated archive
+-- data through Task retention; the archive lives as long as its Task row.
 CREATE TABLE IF NOT EXISTS task_archives (
     task_id         TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     compression     TEXT NOT NULL,
@@ -145,8 +148,7 @@ CREATE TABLE IF NOT EXISTS task_archives (
     raw_sha256      TEXT,
     created_at_ms   INTEGER NOT NULL,
     updated_at_ms   INTEGER NOT NULL,
-    confirmed_at_ms INTEGER,
-    expires_at_ms   INTEGER
+    confirmed_at_ms INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS workers (

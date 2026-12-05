@@ -58,7 +58,7 @@ impl TaskStore {
 
     /// Task IDs that still owe a Hub report: every retained Task except a fully settled one.
     ///
-    /// The poll loops use this so a settled record retained for the 24 h window is neither
+    /// The poll loops use this so a settled record retained for the archive lifecycle is neither
     /// cloned nor made to re-read `result.md`/`progress.json` on every tick. A settled record
     /// by definition has an acknowledged Finish, no pending Progress/Result intent, and no
     /// unacknowledged cancel, so nothing can still be owed for it.
@@ -163,6 +163,8 @@ impl TaskStore {
         }
         // Serialize the filesystem removal with every register/update. A concurrent `update`
         // must either finish before the directory disappears or observe the removed index.
+        // Only this canonical runtime directory is removed; confirmed Deliverables/Artifacts
+        // are Hub-owned, and the local `artifacts/` staging area is already proven empty.
         let mut index = self.write_guard();
         let dir = self.tasks_dir.join(task_id.as_str());
         // Re-verify the exact canonical entry immediately before removal: a symlinked,

@@ -124,11 +124,11 @@ async fn an_authorized_download_reproduces_the_exact_stdout_bytes() {
     let confirmed = finalize(&hub, &credential, &connection, &task_id, RAW).await;
     assert_eq!(confirmed.0, 200, "{}", confirmed.1);
     assert_eq!(confirmed.1["confirmed"], true);
-    // A repeated finalization is an idempotent duplicate.
+    // A repeated finalization is an idempotent duplicate and advertises no expiry.
     let again = finalize(&hub, &credential, &connection, &task_id, RAW).await;
     assert_eq!(again.0, 200, "{}", again.1);
     assert_eq!(again.1["confirmed"], true);
-    assert_eq!(again.1["expiresAtMs"], confirmed.1["expiresAtMs"]);
+    assert!(again.1.get("expiresAtMs").is_none());
 
     // Admin and the claiming Worker both receive the exact uncompressed bytes.
     for token in [ADMIN, credential.as_str()] {
@@ -196,27 +196,28 @@ async fn empty_stdout_round_trips_as_zero_bytes() {
 }
 
 #[tokio::test]
-async fn expiry_removes_the_archive_but_preserves_the_task() {
+async fn retention_sweeps_never_delete_the_archive_or_the_task() {
     let hub = start().await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let task_id = hub
-        .claim_one(&mut socket, &credential, &connection, "expiring-archive")
+        .claim_one(&mut socket, &credential, &connection, "retained-archive")
         .await;
     let compressed = gzip(b"x");
     upload_chunk(&hub, &credential, &connection, &task_id, 0, &compressed).await;
     let confirmed = finalize(&hub, &credential, &connection, &task_id, b"x").await;
     assert_eq!(confirmed.0, 200, "{}", confirmed.1);
 
-    // Sweep far past the confirmed archive's expiry.
+    // Sweep far past any former expiry: Hub retention must not delete Task archive data.
     hub.store()
-        .prune_retained(10_000, 0, 0, 0, i64::MAX / 2)
+        .prune_retained(10_000, 0, 0, i64::MAX / 2)
         .await
         .expect("retention sweep");
 
-    let (status, _) = get_bytes(&hub, &format!("/v1/tasks/{task_id}/archive"), ADMIN).await;
-    assert_eq!(status, 404, "the expired archive is gone");
+    let (status, bytes) = get_bytes(&hub, &format!("/v1/tasks/{task_id}/archive"), ADMIN).await;
+    assert_eq!(status, 200, "the confirmed archive is still downloadable");
+    assert_eq!(bytes, b"x");
     let (status, task) = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
-    assert_eq!(status, 200, "expiry never deletes the Task: {task}");
+    assert_eq!(status, 200, "Hub retention never deletes the Task: {task}");
     assert_eq!(task["task"]["id"], task_id.as_str());
 }
 

@@ -11,6 +11,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use thiserror::Error;
 
+/// How long a terminal Task stays unarchived before the Hub marks it Archived.
+pub const TASK_ARCHIVE_AFTER_TERMINAL_MS: i64 = 24 * 60 * 60 * 1_000;
+/// How long a Worker keeps its Task runtime directory after the Hub's archive stamp.
+pub const TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS: i64 = 72 * 60 * 60 * 1_000;
+
 pub const MAX_TITLE_CHARS: usize = 256;
 pub const MAX_PROMPT_BYTES: usize = 64 * 1024;
 pub const MAX_TAGS: usize = 64;
@@ -286,6 +291,19 @@ pub struct TaskRecord {
     pub owner_worker_id: Option<WorkerId>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+    /// When the Hub first observed this Task terminal (`finished` or `cancelled`).
+    ///
+    /// `null` only for legacy rows that predate the lifecycle stamp; such a Task is never
+    /// archived and never allows a Worker-local cleanup.
+    #[serde(default)]
+    pub terminal_at_ms: Option<i64>,
+    /// When the Hub marked the terminal Task Archived, 24 hours after `terminal_at_ms`.
+    ///
+    /// Archived is a lifecycle attribute, not a `status`; `null` until the sweep marks it.
+    #[serde(default)]
+    pub archived_at_ms: Option<i64>,
+    /// When the Hub stored `finished`; it never changes after the Task reaches `finished`,
+    /// and it stays `null` for a Task cancelled before it finished.
     pub finished_at_ms: Option<i64>,
     pub task: TaskDefinition,
     /// Dependencies that are not `finished`, with their status, in Task-ID order.

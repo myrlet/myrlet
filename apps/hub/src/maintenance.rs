@@ -1,19 +1,18 @@
-//! Hub-side retention: trim the append-only event log and expired bookkeeping rows.
+//! Hub-side maintenance: trim the append-only event log, expired bookkeeping rows, and mark
+//! terminal Tasks Archived.
 //!
 //! Each sweep runs on the single writer behind `block_in_place`, so it never competes with
 //! a request for the connection, and it only deletes rows that can no longer be observed:
 //! events outside the fixed retention window keep `410 CursorExpired` semantics intact, a
 //! redeemed or expired pairing code can never authenticate again, and an old
-//! `Idempotency-Key` has no live caller left to replay it.
+//! `Idempotency-Key` has no live caller left to replay it. Task-associated data is never
+//! deleted: the sweep only stamps `archived_at_ms` on terminal Tasks.
 
 use std::time::Duration;
 
 use tokio::task::JoinHandle;
 
-use crate::config::{
-    ARCHIVE_RETENTION_MS, EVENT_RETENTION_WINDOW, IDEMPOTENCY_RETENTION_MS,
-    PAIRING_CODE_RETENTION_MS,
-};
+use crate::config::{EVENT_RETENTION_WINDOW, IDEMPOTENCY_RETENTION_MS, PAIRING_CODE_RETENTION_MS};
 use crate::state::{now_ms, HubState};
 
 /// How often the retention sweep runs while the Hub is serving.
@@ -36,7 +35,6 @@ pub fn spawn_maintenance(state: &HubState) -> JoinHandle<()> {
                     EVENT_RETENTION_WINDOW,
                     PAIRING_CODE_RETENTION_MS,
                     IDEMPOTENCY_RETENTION_MS,
-                    ARCHIVE_RETENTION_MS,
                     now_ms(),
                 )
                 .await

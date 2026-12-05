@@ -228,7 +228,7 @@ fn task_ids_and_len_do_not_clone_full_records() {
 }
 
 /// The poll loops must not keep cloning and re-reading a Task that is only retained for the
-/// 24 h window. `settled` implies no pending Progress/Result intent and an acknowledged
+/// archive lifecycle. `settled` implies no pending Progress/Result intent and an acknowledged
 /// Finish, so excluding it loses no owed report.
 #[test]
 fn settled_tasks_are_excluded_from_the_poll_set() {
@@ -255,4 +255,25 @@ fn settled_tasks_are_excluded_from_the_poll_set() {
         vec![TaskId::new("task_running")],
         "a settled retained Task is not returned for per-poll reconciliation"
     );
+}
+
+/// Cleanup needs the Hub archive stamp and the full fixed window; local terminal time alone
+/// never makes a directory due.
+#[test]
+fn cleanup_needs_the_hub_archive_stamp_and_the_exact_72_hour_boundary() {
+    let mut task = record("task_cleanup_boundary");
+    task.mark_finish_acked();
+    task.group_observed_gone = true;
+    task.terminal_at_ms = Some(1);
+
+    assert!(
+        !task.cleanup_due(i64::MAX),
+        "a Task without the Hub archive stamp is never due"
+    );
+
+    task.archived_at_ms = Some(1_000);
+    let boundary = 1_000 + myrlet_protocol::TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS;
+    assert!(!task.cleanup_due(boundary - 1), "one millisecond early");
+    assert!(task.cleanup_due(boundary), "the exact boundary is due");
+    assert!(task.cleanup_due(boundary + 1));
 }

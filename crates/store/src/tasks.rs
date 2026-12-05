@@ -78,11 +78,41 @@ fn write_task_state(
     } else {
         row.finished_at_ms
     };
+    // Terminal time is recorded exactly once, on the first transition into `finished` or
+    // `cancelled`. It is never derived from `updated_at_ms`, and a legacy row that already
+    // reached a terminal status without this stamp stays unarchived.
+    let terminal_at_ms = if next.is_terminal() {
+        Some(row.terminal_at_ms.unwrap_or(now_ms))
+    } else {
+        row.terminal_at_ms
+    };
     tx.execute(
-        "UPDATE tasks SET status = ?1, updated_at_ms = ?2, finished_at_ms = ?3 WHERE id = ?4",
-        params![next.as_str(), now_ms, finished_at_ms, row.id.as_str()],
+        "UPDATE tasks SET status = ?1, updated_at_ms = ?2, finished_at_ms = ?3, \
+         terminal_at_ms = ?4 WHERE id = ?5",
+        params![
+            next.as_str(),
+            now_ms,
+            finished_at_ms,
+            terminal_at_ms,
+            row.id.as_str()
+        ],
     )?;
     Ok(())
+}
+
+/// Mark terminal Tasks Archived once they have been terminal for the fixed period.
+///
+/// Only the first sweep that observes a Task this old writes `archived_at_ms`, so repeated
+/// sweeps keep the original stamp. Rows without a `terminal_at_ms` (legacy data) are never
+/// archived: inferring one from `updated_at_ms` would archive them prematurely.
+pub fn archive_terminal_tasks(conn: &Connection, now_ms: i64) -> Result<usize, StoreError> {
+    let cutoff = now_ms.saturating_sub(myrlet_protocol::TASK_ARCHIVE_AFTER_TERMINAL_MS);
+    let archived = conn.execute(
+        "UPDATE tasks SET archived_at_ms = ?1 \
+         WHERE archived_at_ms IS NULL AND terminal_at_ms IS NOT NULL AND terminal_at_ms <= ?2",
+        params![now_ms, cutoff],
+    )?;
+    Ok(archived)
 }
 
 /// Apply one legal Task transition.

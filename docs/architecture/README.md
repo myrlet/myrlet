@@ -114,7 +114,7 @@ The full tier table, authentication rules, and per-tier authority live in [Autho
 - **Artifact** — a file explicitly registered by the Harness and stored by the Hub under the Task's Artifact directory.
 - **Link** — an external HTTP(S) URL and optional title stored as Deliverable metadata.
 - **Activity** — the [Worker projection of Harness stdout](harness-integration.md#activity-capture) into an ordered per-Task timeline. The raw archive independently preserves the complete stdout.
-- **Task archive** — the exact, losslessly compressed Harness stdout bytes for one Task, verified by uncompressed length and SHA-256 within fixed compressed and uncompressed bounds and downloadable by any reader with full Task visibility; it expires without deleting the Task.
+- **Task archive** — the exact, losslessly compressed Harness stdout bytes for one Task, verified by uncompressed length and SHA-256 within fixed compressed and uncompressed bounds and downloadable by any reader with full Task visibility; the Hub never deletes it through Task retention.
 - **Run record** — one per Task: `executorKind`, the `model` the Harness emitted (`null` when absent), an observational `sessionId`, the Harness process's `startedAtMs` / `endedAtMs` on the Worker clock, and normalized token `usage`.
 - **executionRef** — a Worker-local handle to one submitted Harness process, encoding the boot ID, process-group ID, and group-leader start time.
 

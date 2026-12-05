@@ -67,8 +67,6 @@ pub struct ArchiveFinalizeRequest {
 pub struct ArchiveFinalizeReceipt {
     pub task_id: TaskId,
     pub confirmed: bool,
-    /// When the Hub expires the archive; the Task itself is not deleted.
-    pub expires_at_ms: i64,
 }
 
 #[cfg(test)]
@@ -98,12 +96,11 @@ mod tests {
         let receipt = ArchiveFinalizeReceipt {
             task_id: TaskId::new("task_1"),
             confirmed: true,
-            expires_at_ms: 42,
         };
         let value = serde_json::to_value(&receipt).unwrap();
         assert_eq!(value["taskId"], "task_1");
-        assert_eq!(value["expiresAtMs"], 42);
         assert_eq!(value["confirmed"], true);
+        assert!(value.get("expiresAtMs").is_none());
 
         let chunk = ArchiveChunkReceipt {
             task_id: TaskId::new("task_1"),
