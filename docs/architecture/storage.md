@@ -185,7 +185,7 @@ These bounds are fixed and are not configurable.
 | Event retention | 10,000 | Retained events for SSE backfill; older rows are swept periodically. |
 | Pairing-code retention | 24 h | Redeemed or expired `enrollment_codes` rows are swept after this age. |
 | Idempotency-key retention | 7 d | `idempotency_keys` rows older than this are swept. |
-| Worker Task-directory retention | 24 h | A settled per-Task directory is pruned this long after its terminal report, and only after any required archive is confirmed. |
+| Worker Task-directory retention | 24 h | A settled per-Task directory is pruned this long after its terminal report, and only after required archive confirmation, no pending Deliverable writes, and no staged Artifact files. |
 | Task archive chunk | 512 KiB compressed | Maximum decoded compressed bytes in one archive chunk request; the fixed request-body bound still applies. |
 | Task archive compressed size | 32 MiB | Maximum total compressed Harness stdout archive; a chunk that would exceed it returns `413 ArchiveTooLarge`. |
 | Task archive uncompressed size | 128 MiB | Maximum decompressed Harness stdout archive, enforced by the Hub independently of the Worker-declared `rawLength`; a larger declaration returns `413 ArchiveTooLarge`. |
