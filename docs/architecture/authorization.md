@@ -39,7 +39,7 @@ Rules:
 A `worker` principal may:
 - Read a Task it claimed (`claimedWorkerId` matches its authenticated `workerId`), including that Task's execution context, latest Progress, Result, Activity, and run record.
 - Read the direct related-Task summaries defined below.
-- Claim eligible Tasks and report Progress, Result, Finish, and Activity for Tasks it claimed.
+- Claim eligible Tasks and report Progress, Result, Finish, Activity, and Deliverable parts for Tasks it claimed.
 - Respond to cancellation for its own Tasks through the Worker protocol.
 
 It may not list or inspect unrelated Tasks, read global events or other Workers, create or coordinate Tasks, alter Task definitions or relationships, or administer Workers and Hub configuration. **A claim grants no Task authority**: the claiming Worker executes the Task and does not decompose or manage it.
@@ -47,7 +47,7 @@ It may not list or inspect unrelated Tasks, read global events or other Workers,
 ### Owner — global Task reads, coordination subject to ownership
 
 An `owner` principal includes all Worker permissions and may:
-- Read all Tasks, Task relationships, blockers, claims, executions, Progress, Results, Summaries, Activity, and run records.
+- Read all Tasks, Task relationships, blockers, claims, executions, Progress, Deliverables, Activity, and run records.
 - Use Task coordination operations subject to **Task ownership**: create a Root Task; manage a Task it effectively owns or whose ancestor it effectively owns (edit, cancel, coordination-finish, create children); take ownership via `POST /v1/tasks/{id}/owner`.
 - Read all Worker operational status and scheduling-relevant inventory, including connectivity, health/availability, Slots, capabilities, Executor kinds, and the Worker's `name` and `roles`.
 - Read the [Workspace](workspaces.md) catalog and the current [prompt/skill catalogs and bindings](context.md).
@@ -93,6 +93,8 @@ A `worker` principal may read:
 Related Tasks are returned as a limited coordination summary: identifiers, title, status, hierarchy/dependency relationships, and blocker information. Related-task access does not expose the related Task's prompt, input, expected output, external references, arbitrary metadata, claim details, Progress, Deliverable, run record, Activity, or raw archive. Visibility does not recursively expand from a related Task to its other relatives or subtree.
 
 A claim in any state, including `finished` and `cancelled`, keeps its Task readable by the claiming Worker. The one-hop page is bounded to `200` summaries ordered by `(createdAtMs, id)`; the read reports `relatedTruncated: true` when a Task has more direct relatives than that, and never silently shortens the response.
+
+Deliverable mutation is an execution report, not a Task coordination write: only the Worker whose authenticated `workerId` matches the Task's `claimedWorkerId` may add or remove Artifacts and Links. Task ownership does not grant this write authority, and neither an Owner nor Admin can impersonate the claiming Worker. There is no separate Owner/Admin Deliverable mutation endpoint in V1.
 
 Owner and Admin may read all Task records and their full supported coordination/execution data, including the complete Deliverable (Summary, Result, Artifact metadata, and Links), Activity, run records, and the raw Task archive. Captured output may contain secrets; it follows the Task's read scope and is not redacted (see [Non-Invasive Harness Boundary](#non-invasive-harness-boundary-explicitly-no-sandbox)). Owner and Admin global reads do not imply access to Worker-local files, environment variables, Harness Provider Credentials, or other local secrets.
 
