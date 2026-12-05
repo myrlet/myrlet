@@ -4,8 +4,8 @@ Workers initiate authenticated **WSS** connections to Hub so Workers behind NAT/
 
 **Channel split:**
 - **WSS** carries handshake, heartbeats, **wakeup hints**, and `task.cancel` commands/responses.
-- **Hub HTTP** carries **claims** (`POST /v1/workers/claim`), Harness-authored **Progress** (`POST /v1/worker/tasks/{taskId}/progress`), the latest Markdown **Result** (`POST/GET /v1/worker/tasks/{taskId}/result`), Worker-reported **Finish** (`POST /v1/worker/tasks/{taskId}/finish`), and **activity** (`POST /v1/worker/tasks/{taskId}/activity`).
-- **CLI (`myrlet`)** is the **only** supported channel for a Harness to inspect or operate on Myrlet Tasks. Harnesses never connect to Worker WSS or Hub internals directly. Execution-local commands (`progress sync`, `done`, `result check/sync/status`) reach the Worker's local control socket; they never talk to the Hub directly.
+- **Hub HTTP** carries **claims** (`POST /v1/workers/claim`), Harness-authored **Progress** (`POST /v1/worker/tasks/{taskId}/progress`), the latest Markdown **Result** (`POST/GET /v1/worker/tasks/{taskId}/result`), Worker-reported **Finish** (`POST /v1/worker/tasks/{taskId}/finish`), **Activity** (`POST /v1/worker/tasks/{taskId}/activity`), and Worker-mediated **Deliverable** Artifact/Link writes.
+- **CLI (`myrlet`)** is the **only** supported channel for a Harness to inspect or operate on Myrlet Tasks. Harnesses never connect to Worker WSS or Hub internals directly. Execution-local commands (`progress sync`, `done`, `result check/sync/status`, and `deliverable artifact/link add/remove`) reach the Worker's local control socket; they never talk to the Hub directly.
 
 The HTTP request/response shapes for claims and reporting live in [Hub API](hub-api.md). Harness adapters, Progress/Result files, and activity capture live in [Harness integration](harness-integration.md).
 
@@ -84,6 +84,7 @@ Hub commits the claim ─> replies ClaimTaskResponse
                  ├─ Local progress sync or fallback poll ─> reconcile ─> HTTP POST /progress
                  ├─ Poll local Markdown Result ─> HTTP POST /result (Option Some = set, None = clear)
                  ├─ Tail Harness stdout ─> HTTP POST /activity (run + Activity items + Summary)
+                 ├─ Explicit Deliverable CLI ─> local socket ─> HTTP Artifact/Link reporting
                  └─ Observe end of Harness process group ─> HTTP POST /finish (Task ─> finished)
 ```
 
@@ -104,13 +105,13 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
   - leader alive with a matching start time: re-adopt it. Cancel signals the group, and the Worker polls for the group to disappear before reporting Finish;
   - anything else: `uncertain`, and the group is never signalled.
 - **Pending cancels**: `worker.hello` lists the Worker's retained Task IDs, so the Hub replays unacknowledged `task.cancel` while handling `hello`.
-- **Flush**: The Worker flushes unacknowledged HTTP Progress/Result/Finish (guarded against concurrent duplicate finish posts) and WSS cancel reports. It never blindly resubmits.
+- **Flush**: The Worker flushes unacknowledged HTTP Progress/Result/Finish/Deliverable writes (guarded against concurrent duplicate finish posts) and WSS cancel reports. It never blindly resubmits.
 - **Slot release**: A Slot is free only once its Task's Finish is acked, or once the Worker has itself observed the original process group gone (`confirmed`). An acknowledged `failed` or `uncertain` cancel never frees it; the Worker keeps probing and frees the Slot as soon as the group is observed gone, including after an operator kills it by hand. A Slot whose execution can never be shown to have ended stays occupied.
 
 ## Worker Local State, Control Socket, and Shutdown
 
-- Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` (atomic per-Task JSON, loaded into an in-memory index) for task correlation, the complete claim-captured prompt/skill context snapshot, pending Progress/Finish/cancel/Result intent, and the last content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory. See [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
-- **Local control socket** (`worker/control.sock`, mode `0600`): the `myrlet context show`, `myrlet context prompts read`, `myrlet context skills read`, `myrlet progress sync`, `myrlet done`, and `myrlet result check/sync/status` commands write one JSON request line here and read one `LocalReply`. Every such operation names its actual Task ID; the Worker resolves its own recorded Task and files and rejects an ID it never registered. The context commands return the bounded index or a UTF-8-bounded page of the prompt/skill snapshot captured by the first committed claim; they never reread the mutable Hub catalog. The snapshot survives Worker restart and the commands keep working while the Hub is unreachable. A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot. The index/page rules are owned by [Prompt and Skill Context](context.md#local-reads-and-paging).
+- Worker uses **one lightweight local store** under `MYRLET_HOME/worker/tasks/<taskId>/task.json` (atomic per-Task JSON, loaded into an in-memory index) for task correlation, the complete claim-captured prompt/skill context snapshot, pending Progress/Finish/cancel/Result/Deliverable intent, staged Artifact references, and the last content hashes, the activity `events.jsonl` read offset, and the last uploaded Activity `seq` reconciled with the Hub. There is no separate state, progress, results, or inventory directory. See [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
+- **Local control socket** (`worker/control.sock`, mode `0600`): execution-local CLI commands write one JSON request line here and read one `LocalReply`. Every operation names its actual Task ID; the Worker resolves its own recorded Task and rejects an ID it never registered. Context commands return the bounded index or a UTF-8-bounded page of the prompt/skill snapshot captured by the first committed claim; they never reread the mutable Hub catalog. The snapshot survives Worker restart and remains readable while the Hub is unreachable. Deliverable CLI operations use this same socket and LocalReply boundary; their command surface is owned by [Deliverables](deliverables.md). A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot. The index/page rules are owned by [Prompt and Skill Context](context.md#local-reads-and-paging).
 - On `SIGTERM` / `SIGINT`, Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs` in `worker.yaml` (default 30 s per [Overridable defaults](storage.md#overridable-defaults)), reaps owned Unix process groups where applicable, and exits without fabricating `finished` reports.
 
 ### Drain mode
@@ -119,14 +120,20 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
 
 - ignores every incoming `hub.wakeup` and admits no new claim, so it takes no new work;
 - keeps its WSS session, heartbeats, and cancellation handling, so it stays online and reachable for its already-claimed Tasks;
-- lets every currently running Slot finish its execution and converge its Progress, Result, Activity, and Finish reports normally.
+- lets every currently running Slot finish its execution and converge its Progress, Result, Deliverable, Activity, and Finish reports normally.
 
 Drain is in-memory and process-lifetime only: it is never persisted, never reported in `worker.hello`, and a restart clears it. It is a lighter operator step than shutdown for retiring a Worker from rotation while its in-flight work completes. An operator who wants the Worker to stop entirely still sends `SIGTERM` / `SIGINT`.
 
 ### Progress sync
 
-`myrlet progress sync <task-id>` sends one JSON line, for example `{"operation":"progress_sync","taskId":"task_01"}`, through the local control socket. The CLI supplies neither a file path nor a report body. The Worker reads its recorded Progress path, applies the [Progress validation and normalization rules](harness-integration.md#progress-steps), compares the normalized value, and sends a changed snapshot through the existing [Worker HTTP endpoint](hub-api.md#worker-progress-result-finish-activity-and-archive-reporting-http). The command, fallback poll, reconnect flush, and restart recovery all enter the same serialized per-Task reconciliation. A low-frequency fallback poll covers missed commands and unavailable sockets.
+`myrlet progress sync <task-id>` sends one JSON line, for example `{"operation":"progress_sync","taskId":"task_01"}`, through the local control socket. The CLI supplies neither a file path nor a report body. The Worker reads its recorded Progress path, applies the [Progress validation and normalization rules](harness-integration.md#progress-steps), compares the normalized value, and sends a changed snapshot through the existing [Worker HTTP endpoint](hub-api.md#worker-progress-result-finish-activity-deliverable-and-archive-reporting-http). The command, fallback poll, reconnect flush, and restart recovery all enter the same serialized per-Task reconciliation. A low-frequency fallback poll covers missed commands and unavailable sockets.
 
 The existing `LocalReply` separates three observations. `localReceipt` records local handling of the request; `outcome` states whether the file was missing or invalid, unchanged and confirmed, or valid with delivery pending or confirmed. `hubConfirmed` is true only for the current normalized value with a known Hub acknowledgement (including an unchanged, previously confirmed value). A valid report awaiting delivery is pending and unconfirmed. On invalid input the outcome identifies the validation failure and the Worker makes no Hub write. If the socket is unavailable there is no local receipt; the Harness can retry the command after the write. Sync never requests Finish.
 
 Repeated notifications for the same snapshot coalesce. Persist pending sync intent and the observation stamp and hash for an outstanding write in the existing per-Task record before sending. Advance the confirmed hash only after acknowledgement. On transport failure, reconnect or Worker restart, reread the local file. Replay the same pending snapshot with the same stamp to recover a lost acknowledgement; send a newer valid value with a newer stamp, even if it matches an older confirmed hash. Defer on missing or invalid input, preserving pending intent and the last accepted Hub value. A valid explicit empty plan follows the same write and retry rules as any other snapshot.
+
+### Deliverable local operations
+
+The execution-local Artifact and Link commands are defined by [Deliverables](deliverables.md). They use the existing control socket and LocalReply boundary, name the registered Task ID, and never expose Hub credentials to the Harness.
+
+The CLI resolves an Artifact path relative to the Harness's current working directory. The Worker validates that the source is a readable regular file and not a symlink, then stages a private copy and persists the pending Deliverable intent before returning a local receipt. Hub upload, chunk acknowledgement, integrity verification, and Link retry semantics are owned by [Hub API](hub-api.md) and [Deliverables](deliverables.md). Storage owns the exact staging path and cleanup gate; a Task directory remains until no Deliverable operation or staged Artifact is outstanding.

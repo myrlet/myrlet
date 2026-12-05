@@ -31,6 +31,7 @@ The authority order is: this governance file for documentation rules; `docs/arch
 | --- | --- |
 | [Architecture contract](architecture/README.md) | Core boundary, identities, invariants, non-goals, and the concept ownership index for every technical rule. |
 | [Task model](architecture/task-model.md) | Task fields, lifecycle, dependencies, submission and readiness, edits, bundles, retry, coordination-only parents. |
+| [Deliverables](architecture/deliverables.md) | One Task-owned Deliverable: Summary, Result, Hub-managed Artifacts, external Links, upload protocol, authorization, and retention. |
 | [Workspaces](architecture/workspaces.md) | Logical Workspace catalog and Task `workspaceId` reference. |
 | [Prompt and Skill Context](architecture/context.md) | Prompt/skill catalogs, bindings, claim snapshots, local context reads. |
 | [Authorization, Worker trust, and security](architecture/authorization.md) | Principals and tiers, Task ownership and read visibility, pairing and Worker trust, capabilities, transport/filesystem safety, and the explicit no-sandbox boundary. |
