@@ -277,3 +277,48 @@ fn cleanup_needs_the_hub_archive_stamp_and_the_exact_72_hour_boundary() {
     assert!(task.cleanup_due(boundary), "the exact boundary is due");
     assert!(task.cleanup_due(boundary + 1));
 }
+
+/// Staged Artifact bytes inside the Task directory keep the whole directory; only an empty
+/// staging area permits the recursive removal.
+#[test]
+fn prune_defers_while_staged_artifacts_remain() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_id, dir) = store(&temp);
+    let staging = dir.join("artifacts");
+    ensure_private_dir(&staging).unwrap();
+    let staged = staging.join("artifact_1");
+    std::fs::write(&staged, b"pending bytes").unwrap();
+
+    assert!(
+        !store.prune(&task_id).unwrap(),
+        "a non-empty Artifact staging directory defers cleanup"
+    );
+    assert!(dir.exists(), "the Task directory and staged bytes remain");
+    assert!(store.get(&task_id).is_some(), "the record is not dropped");
+
+    std::fs::remove_file(&staged).unwrap();
+    assert!(
+        store.prune(&task_id).unwrap(),
+        "an empty staging directory permits cleanup"
+    );
+    assert!(!dir.exists());
+}
+
+/// A symlinked or widened Artifact staging entry fails closed instead of being traversed.
+#[test]
+fn prune_refuses_a_symlinked_artifact_staging_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_id, dir) = store(&temp);
+    let external = temp.path().join("artifact_target");
+    ensure_private_dir(&external).unwrap();
+    std::os::unix::fs::symlink(&external, dir.join("artifacts")).unwrap();
+
+    let error = store
+        .prune(&task_id)
+        .expect_err("a symlinked staging directory must fail closed");
+    assert!(
+        matches!(error, StoreError::UnsafeTaskDir { .. }),
+        "{error:?}"
+    );
+    assert!(dir.exists(), "nothing is removed");
+}

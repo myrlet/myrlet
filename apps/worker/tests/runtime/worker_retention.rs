@@ -550,3 +550,36 @@ async fn local_cleanup_never_removes_storage_outside_the_task_directory() {
     );
     support::stop_worker(worker, shutdown).await;
 }
+
+/// Pending Deliverable Artifact staging inside the Task directory blocks cleanup.
+#[tokio::test(flavor = "multi_thread")]
+async fn staged_artifacts_inside_the_task_directory_defer_cleanup() {
+    let hub = support::start().await;
+    let (_directory, home) = temp_home();
+    write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml(&hub.url, 1, &["sleep 5"]).as_bytes(),
+    )
+    .expect("config");
+
+    let store = TaskStore::open(tasks_dir(&home)).expect("store");
+    let mut task = record(&home, "task_staged_artifact");
+    task.mark_finish_acked();
+    task.group_observed_gone = true;
+    task.terminal_at_ms = Some(1);
+    task.archived_at_ms = Some(1);
+    let staging = task.task_dir.join("artifacts");
+    ensure_private_dir(&staging).expect("staging dir");
+    write_private_file_atomic(&staging.join("artifact_1"), b"pending upload").expect("staged");
+    store.register_if_absent(task).expect("seed settled");
+    drop(store);
+
+    let (worker, shutdown) = spawn_runtime(&home);
+    let task_dir = tasks_dir(&home).join("task_staged_artifact");
+    assert!(
+        !eventually(|| !task_dir.exists(), Duration::from_secs(2)).await,
+        "a pending Artifact upload keeps the runtime directory"
+    );
+    assert!(task_dir.join("artifacts/artifact_1").exists());
+    support::stop_worker(worker, shutdown).await;
+}

@@ -103,15 +103,13 @@ impl RuntimeCore {
     }
 
     /// Prune one Task under its own reconciliation lock, so cleanup cannot race reporting.
+    ///
+    /// The entry is created on demand even when none existed, because a reconciliation can
+    /// create it concurrently; taking its lock before the final re-check is what makes the
+    /// no-entry path safe too. A reconciliation that starts first either finishes its reporting
+    /// before the lock is released or finds the record gone after the removal.
     async fn prune_task(&self, task_id: &TaskId, now_ms: i64) -> bool {
-        let Some(entry) = self.registry.get(task_id) else {
-            // No in-memory entry: nothing this process is reporting, but the durable record
-            // must still satisfy every cleanup condition before it can go.
-            let settled = self.store.get(task_id).is_some_and(|record| {
-                record.cleanup_due(now_ms) && record.settled() && record.archive_settled()
-            });
-            return settled && self.prune_store_record(task_id).await;
-        };
+        let entry = self.registry.entry(task_id);
         let _guard = entry.reconcile.lock().await;
         // Re-check every condition under the lock: a reconciliation that finished in the
         // meantime may have left a new owed fact, and a running execution must never have its
