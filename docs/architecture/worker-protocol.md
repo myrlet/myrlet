@@ -143,7 +143,7 @@ The Harness registers output explicitly through the local CLI; the Worker does n
 
 Each operation names the Task ID and is accepted only for a Task this Worker registered. It uses the same local control socket and LocalReply boundary as the existing execution-local commands; the Harness receives no Hub credential.
 
-For Artifact registration, the Worker validates the supplied source as a readable regular file and rejects a symlinked source. It generates an opaque Artifact ID, copies the bytes to the private `worker/tasks/<taskId>/artifacts/<artifactId>` staging path, and durably records the pending upload before returning the local receipt. The original source path is not needed after staging.
+For Artifact registration, the CLI resolves the supplied path relative to the Harness's current working directory and sends the absolute path through the local socket. The Worker validates the source as a readable regular file and rejects a symlinked source. It generates an opaque Artifact ID, copies the bytes to the private `worker/tasks/<taskId>/artifacts/<artifactId>` staging path, and durably records the pending upload before returning the local receipt. The original source path is not needed after staging.
 
 The Worker registers the Artifact metadata with Hub, uploads bounded chunks, and finalizes the upload. Hub owns the acknowledged byte prefix; retries may resend from offset zero and must match the prefix already stored. Hub confirms an Artifact only after verifying the declared byte length and SHA-256 and atomically publishing the final file. The Worker retains the staged copy until that confirmation, then removes it. An interrupted upload resumes from the staged copy after reconnect or Worker restart.
 
