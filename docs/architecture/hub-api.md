@@ -280,7 +280,7 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
 
 ### Deliverable Artifact and Link reporting
 
-The Task detail response exposes one Deliverable object as defined by [Deliverables](deliverables.md). The Summary is updated through the Activity report; the Result continues to use the Result routes above. Artifact and Link metadata use the Worker-only routes in the route table.
+The Task detail response exposes one Deliverable object as defined by [Deliverables](deliverables.md). The Summary is updated through the Activity report; the Result continues to use the Result routes above. Artifact and Link metadata use the Worker-only routes in the route table. Deliverable writes are accepted from the claiming Worker for claimed, `finished`, or `cancelled` Tasks; they never reopen the Task or change its status. This allows a pending upload or Link operation to finish after the Harness exits.
 
 #### Artifact upload
 
