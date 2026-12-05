@@ -24,6 +24,47 @@ function item(seq: number): ActivityItem {
   };
 }
 
+function messageItem(seq: number, text: string): ActivityItem {
+  return {
+    seq,
+    kind: "message",
+    data: { role: "assistant", status: "completed", text },
+  };
+}
+
+function toolItem(
+  seq: number,
+  name: string,
+  status: "running" | "completed" | "incomplete",
+  output: string | null = null,
+): ActivityItem {
+  return {
+    seq,
+    kind: "toolCall",
+    data: { status, name, output },
+  };
+}
+
+function statusOf(entry: ActivityItem): string | null {
+  const data = entry.data;
+  if ("omittedBytes" in data) return null;
+  return "status" in data ? data.status : null;
+}
+
+function outputOf(entry: ActivityItem): string | null {
+  if (entry.kind === "toolCall" && !("omittedBytes" in entry.data)) {
+    return entry.data.output ?? null;
+  }
+  return null;
+}
+
+function textOf(entry: ActivityItem): string | null {
+  if (entry.kind === "message" && !("omittedBytes" in entry.data)) {
+    return entry.data.text;
+  }
+  return null;
+}
+
 function fakeClient(items: ActivityItem[]): HubClient {
   const page: TaskActivityResponse = { taskId: "t1", items, truncated: false };
   return {
@@ -74,7 +115,7 @@ const SIGNAL = expect.any(AbortSignal);
 
 describe("useTaskActivity paging", () => {
   it("reads the first page from after=null and exposes pagination", async () => {
-    const client = pagingClient([{ seq: 0, kind: "message", text: "p" }]);
+    const client = pagingClient([messageItem(0, "p")]);
     const clientRef = { current: client };
     const { result } = renderHook(() => useTaskActivity({ taskId: "t1", clientRef }));
 
@@ -93,8 +134,8 @@ describe("useTaskActivity paging", () => {
       .mockResolvedValueOnce(
         activityPage(
           [
-            { seq: 0, kind: "message", text: "p" },
-            { seq: 1, kind: "message", text: "a" },
+            messageItem(0, "p"),
+            messageItem(1, "a"),
           ],
           2,
         ),
@@ -102,8 +143,8 @@ describe("useTaskActivity paging", () => {
       .mockResolvedValueOnce(
         activityPage(
           [
-            { seq: 1, kind: "message", text: "a" },
-            { seq: 2, kind: "toolCall", name: "Read", status: "completed" },
+            messageItem(1, "a"),
+            toolItem(2, "Read", "completed"),
           ],
           null,
         ),
@@ -120,7 +161,7 @@ describe("useTaskActivity paging", () => {
 
     expect(client.getTaskActivity).toHaveBeenLastCalledWith("t1", 2, 100, SIGNAL);
     expect(result.current.items.map((entry) => entry.seq)).toEqual([0, 1, 2]);
-    expect(result.current.items.find((entry) => entry.seq === 2)?.status).toBe("completed");
+    expect(statusOf(result.current.items.find((entry) => entry.seq === 2)!)).toBe("completed");
     expect(result.current.hasMore).toBe(false);
   });
 
@@ -130,14 +171,14 @@ describe("useTaskActivity paging", () => {
       .fn()
       .mockResolvedValueOnce(
         activityPage([
-          { seq: 0, kind: "message", text: "p" },
-          { seq: 1, kind: "toolCall", name: "Bash", status: "running" },
+          messageItem(0, "p"),
+          toolItem(1, "Bash", "running"),
         ]),
       )
       .mockResolvedValueOnce(
         activityPage([
-          { seq: 0, kind: "message", text: "p" },
-          { seq: 1, kind: "toolCall", name: "Bash", output: "ok", status: "completed" },
+          messageItem(0, "p"),
+          toolItem(1, "Bash", "completed", "ok"),
         ]),
       );
     const clientRef = { current: client };
@@ -146,21 +187,21 @@ describe("useTaskActivity paging", () => {
     await act(async () => {
       await result.current.retry();
     });
-    expect(result.current.items[1].status).toBe("running");
+    expect(statusOf(result.current.items[1])).toBe("running");
 
     await act(async () => {
       await result.current.retry();
     });
     expect(result.current.items).toHaveLength(2);
-    expect(result.current.items[1]).toMatchObject({ seq: 1, status: "completed", output: "ok" });
+    expect(result.current.items[1].seq).toBe(1);
+    expect(statusOf(result.current.items[1])).toBe("completed");
+    expect(outputOf(result.current.items[1])).toBe("ok");
   });
 
   it("does not fetch past a partially loaded range ending on the page boundary", async () => {
-    const all = Array.from({ length: 250 }, (_value, seq) => ({
-      seq,
-      kind: "message" as const,
-      text: `item ${seq}`,
-    }));
+    const all = Array.from({ length: 250 }, (_value, seq) =>
+      messageItem(seq, `item ${seq}`),
+    );
     const client = pagingClient();
     const getActivity = vi.fn(async (_taskId: string, after?: number | null) => {
       const slice = all.filter((entry) => entry.seq > (after ?? -1)).slice(0, 100);
@@ -199,9 +240,9 @@ describe("useTaskActivity paging", () => {
     const client = pagingClient();
     client.getTaskActivity = vi
       .fn()
-      .mockResolvedValueOnce(activityPage([{ seq: 0, kind: "message", text: "p" }]))
+      .mockResolvedValueOnce(activityPage([messageItem(0, "p")]))
       .mockRejectedValueOnce(new HubApiError(503, "Unavailable", "The Hub is restarting."))
-      .mockResolvedValueOnce(activityPage([{ seq: 0, kind: "message", text: "p" }]));
+      .mockResolvedValueOnce(activityPage([messageItem(0, "p")]));
     const clientRef = { current: client };
     const { result } = renderHook(() => useTaskActivity({ taskId: "t1", clientRef }));
 
@@ -235,7 +276,7 @@ describe("useTaskActivity paging", () => {
     act(() => { read = result.current.retry(); });
     clientRef.current = pagingClient();
     await act(async () => {
-      resolve(activityPage([{ seq: 0, kind: "message", text: "stale" }]));
+      resolve(activityPage([messageItem(0, "stale")]));
       await read;
     });
     expect(result.current.items).toHaveLength(0);
@@ -250,7 +291,7 @@ describe("useTaskActivity paging", () => {
           if (taskId === "t1") {
             resolve = settle;
           } else {
-            settle(activityPage([{ seq: 0, kind: "message", text: "new" }]));
+            settle(activityPage([messageItem(0, "new")]));
           }
         }),
     );
@@ -266,12 +307,12 @@ describe("useTaskActivity paging", () => {
     await act(async () => {
       await result.current.retry();
     });
-    expect(result.current.items[0]?.text).toBe("new");
+    expect(textOf(result.current.items[0])).toBe("new");
 
     await act(async () => {
-      resolve(activityPage([{ seq: 0, kind: "message", text: "late t1" }]));
+      resolve(activityPage([messageItem(0, "late t1")]));
       await read;
     });
-    expect(result.current.items[0]?.text).toBe("new");
+    expect(textOf(result.current.items[0])).toBe("new");
   });
 });

@@ -292,15 +292,21 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
 describe("ActivityTabView focus idempotency", () => {
   const items: readonly ActivityItem[] = [
-    { seq: 0, kind: "message", text: "start" },
+    {
+      seq: 0,
+      kind: "message",
+      data: { role: "assistant", status: "completed", text: "start" },
+    },
     {
       seq: 1,
       kind: "toolCall",
-      name: "Bash",
-      input: JSON.stringify({ command: "cargo test" }),
-      output: "ok",
-      isError: false,
-      status: "completed",
+      data: {
+        name: "Bash",
+        input: { command: "cargo test" },
+        output: "ok",
+        isError: false,
+        status: "completed",
+      },
     },
   ];
 
