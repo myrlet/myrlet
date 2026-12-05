@@ -487,6 +487,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         open={capabilitiesOpen}
         onClose={() => setCapabilitiesOpen(false)}
         capabilities={hub.capabilities}
+        canManage={hub.adminAuthorization === "confirmed"}
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

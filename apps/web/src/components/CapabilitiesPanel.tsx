@@ -22,6 +22,8 @@ export interface CapabilitiesPanelProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly capabilities: CapabilitiesState;
+  /** Capability writes are Admin-only; the list itself is read-only otherwise. */
+  readonly canManage: boolean;
 }
 
 /** The Hub refuses a duplicate name or a name still required by an unfinished Task. */
@@ -37,7 +39,7 @@ function describeCapabilityError(error: unknown, action: "add" | "remove"): stri
   return describeHubError(error, "The capability command could not be completed.");
 }
 
-export function CapabilitiesPanel({ open, onClose, capabilities }: CapabilitiesPanelProps) {
+export function CapabilitiesPanel({ open, onClose, capabilities, canManage }: CapabilitiesPanelProps) {
   const { capabilities: list, loading, error, reload, create, remove } = capabilities;
   const titleId = useId();
   const nameRef = useRef<HTMLInputElement | null>(null);
@@ -146,54 +148,60 @@ export function CapabilitiesPanel({ open, onClose, capabilities }: CapabilitiesP
         </div>
 
         <div className="dialog-body">
-          <form
-            className="capability-add"
-            aria-label="Add a capability"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submit();
-            }}
-          >
-            <label className="field">
-              <span className="field-label">Name</span>
-              <input
-                ref={nameRef}
-                className="input input-mono"
-                value={name}
-                placeholder="xcode"
-                maxLength={32}
-                disabled={busy}
-                onChange={(event) => setName(event.target.value)}
-              />
-              <span className="field-hint">
-                Lowercase letters, digits, and dashes; at most 32 characters.
-              </span>
-            </label>
-            <label className="field">
-              <span className="field-label">Description</span>
-              <input
-                className="input"
-                value={description}
-                placeholder="Xcode is installed and its licence is accepted"
-                maxLength={256}
-                disabled={busy}
-                onChange={(event) => setDescription(event.target.value)}
-              />
-              <span className="field-hint">
-                State what it means and how an operator can verify it.
-              </span>
-            </label>
-            <div className="capability-add-actions">
-              <button
-                type="submit"
-                className="button button-sm button-primary"
-                aria-busy={busy ? "true" : undefined}
-                disabled={busy}
-              >
-                {busy ? "Adding…" : "Add capability"}
-              </button>
-            </div>
-          </form>
+          {canManage ? (
+            <form
+              className="capability-add"
+              aria-label="Add a capability"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submit();
+              }}
+            >
+              <label className="field">
+                <span className="field-label">Name</span>
+                <input
+                  ref={nameRef}
+                  className="input input-mono"
+                  value={name}
+                  placeholder="xcode"
+                  maxLength={32}
+                  disabled={busy}
+                  onChange={(event) => setName(event.target.value)}
+                />
+                <span className="field-hint">
+                  Lowercase letters, digits, and dashes; at most 32 characters.
+                </span>
+              </label>
+              <label className="field">
+                <span className="field-label">Description</span>
+                <input
+                  className="input"
+                  value={description}
+                  placeholder="Xcode is installed and its licence is accepted"
+                  maxLength={256}
+                  disabled={busy}
+                  onChange={(event) => setDescription(event.target.value)}
+                />
+                <span className="field-hint">
+                  State what it means and how an operator can verify it.
+                </span>
+              </label>
+              <div className="capability-add-actions">
+                <button
+                  type="submit"
+                  className="button button-sm button-primary"
+                  aria-busy={busy ? "true" : undefined}
+                  disabled={busy}
+                >
+                  {busy ? "Adding…" : "Add capability"}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <p className="detail-empty" role="status">
+              Read-only: Admin authority is required to change capabilities.
+            </p>
+          )}
 
           {formError ? (
             <div className="alert alert-error" role="alert">
@@ -236,6 +244,7 @@ export function CapabilitiesPanel({ open, onClose, capabilities }: CapabilitiesP
                   key={capability.name}
                   capability={capability}
                   busy={removing === capability.name}
+                  canRemove={canManage}
                   onRemove={() => {
                     void removeCapability(capability.name);
                   }}
@@ -258,10 +267,12 @@ export function CapabilitiesPanel({ open, onClose, capabilities }: CapabilitiesP
 function CapabilityRow({
   capability,
   busy,
+  canRemove,
   onRemove,
 }: {
   readonly capability: Capability;
   readonly busy: boolean;
+  readonly canRemove: boolean;
   readonly onRemove: () => void;
 }) {
   return (
@@ -282,6 +293,7 @@ function CapabilityRow({
         aria-label={`Remove capability ${capability.name}`}
         aria-busy={busy ? "true" : undefined}
         disabled={busy}
+        hidden={!canRemove}
         onClick={onRemove}
       >
         {busy ? "Removing…" : "Remove"}
