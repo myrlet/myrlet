@@ -13,12 +13,14 @@
 # leaving the Hub's Security & Trust policies untouched, so any other Worker
 # enrolled with the same Hub stays subject to the configured rules.
 #
-# Runs as UID 10001 (`myrlet`) with `MYRLET_HOME` pointing at a private data
-# root. `tini` is PID 1, so this script can forward signals and reap both
+# Runs as root with `MYRLET_HOME` pointing at a private data root. Root is the
+# Hub Local Root identity: this script bootstraps one Admin CLI credential for
+# itself over the Hub-local socket, keeps that credential root-owned (`0600`) so
+# the Worker/Harness UID cannot read it, and starts the Hub and Worker as UID
+# 10001. `tini` is PID 1, so this script can forward signals and reap both
 # children instead of orphaning them.
 #
 # Environment:
-#   MYRLET_ADMIN_TOKEN   required, non-empty (the Hub fails closed without it)
 #   MYRLET_HOME          data root (default: /var/lib/myrlet)
 #   MYRLET_HUB_BIN, MYRLET_WORKER_BIN, MYRLET_CLI_BIN
 #                        optional binary paths; default to the image layout, and let an
@@ -37,6 +39,21 @@ readonly HUB_BIN="${MYRLET_HUB_BIN:-/usr/local/bin/hub}"
 readonly WORKER_BIN="${MYRLET_WORKER_BIN:-/usr/local/bin/worker}"
 readonly CLI_BIN="${MYRLET_CLI_BIN:-/usr/local/bin/myrlet}"
 readonly READY_TIMEOUT_SECONDS=30
+# The unprivileged identity Hub, Worker, and Harnesses run as.
+readonly SERVICE_UID=10001
+readonly SERVICE_GID=10001
+
+# Run one command as the service identity. `setpriv` is util-linux, which the image
+# provides; keeping Hub and Worker off root preserves the documented image boundary.
+# Outside the image (an integration test run by an ordinary user) there is no root to
+# drop from, so the command runs as the invoking user.
+as_service() {
+  if [ "$(id -u)" -eq 0 ] && command -v setpriv >/dev/null 2>&1; then
+    setpriv --reuid="$SERVICE_UID" --regid="$SERVICE_GID" --clear-groups "$@"
+  else
+    "$@"
+  fi
+}
 
 log() { printf 'myrlet-start: %s\n' "$*" >&2; }
 die() {
@@ -76,13 +93,19 @@ shutdown() {
 trap shutdown SIGTERM SIGINT
 
 # --- Configuration ----------------------------------------------------------
-if [ -z "${MYRLET_ADMIN_TOKEN:-}" ]; then
-  die "MYRLET_ADMIN_TOKEN must be set to a non-empty value (e.g. \`openssl rand -hex 32\`); refusing to start."
+if [ -n "${MYRLET_ADMIN_TOKEN:-}" ]; then
+  die "MYRLET_ADMIN_TOKEN must not be set on this image; the entrypoint bootstraps its own revocable Admin credential over Hub Local Root."
 fi
-export MYRLET_ADMIN_TOKEN
 
 MYRLET_HOME="${MYRLET_HOME:-/var/lib/myrlet}"
 export MYRLET_HOME
+# A bind-mounted data root may belong to a different owner; the service identity must
+# own what the Hub and Worker write. This is the image's own private root, never an
+# operator file tree.
+if [ "$(id -u)" -eq 0 ] && [ -d "$MYRLET_HOME" ] \
+  && [ "$(stat -c '%u' "$MYRLET_HOME")" != "$SERVICE_UID" ]; then
+  chown "$SERVICE_UID:$SERVICE_GID" "$MYRLET_HOME"
+fi
 
 # The Hub reads bindAddr from `hub/hub.yaml` alone (environment variables never override
 # it). Write a default file only when none is mounted; otherwise read the port the operator
@@ -97,6 +120,9 @@ if [ ! -f "$hub_config" ]; then
     umask 077
     printf 'bindAddr: 0.0.0.0:4140\n' >"$hub_config"
   )
+  if [ "$(id -u)" -eq 0 ]; then
+    chown "$SERVICE_UID:$SERVICE_GID" "$hub_config"
+  fi
 fi
 if [ ! -r "$hub_config" ]; then
   die "cannot read the hub configuration at ${hub_config}."
@@ -121,12 +147,77 @@ local_hub_url="http://127.0.0.1:${port}"
 
 # --- Hub --------------------------------------------------------------------
 log "starting hub on ${bind_addr} (MYRLET_HOME=${MYRLET_HOME})"
-"$HUB_BIN" &
+as_service "$HUB_BIN" &
 hub_pid=$!
 
-# Wait for the Hub to answer an authenticated CLI call. `kill -0` on every pass
-# means an early Hub startup failure (bad token, busy port, unreadable data
-# root) aborts immediately instead of burning the whole timeout.
+# Bootstrap this entrypoint's own Admin CLI credential.
+#
+# The Hub starts with no Admin credential at all. The entrypoint holds Hub Local
+# Root by being the OS administrator on this host: it starts a Device
+# Authorization login, approves that request over hub/admin.sock, and stores the
+# resulting per-device credential root-owned. Hub and Worker (UID 10001) cannot
+# read it, and no Admin credential is ever passed through the environment.
+login_log="${MYRLET_HOME}/.entrypoint-login.log"
+
+# Whether the Hub answers an unauthenticated HTTP request on its loopback port.
+# Bash's /dev/tcp keeps this probe dependency-free, since the image ships no curl.
+hub_is_answering() {
+  local response
+  response="$(
+    {
+      exec 3<>"/dev/tcp/127.0.0.1/${port}" &&
+        printf 'GET /v1/health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n' >&3 &&
+        head -c 12 <&3
+      exec 3<&- 3>&-
+    } 2>/dev/null
+  )"
+  case "$response" in
+    "HTTP/1.1 200"* | "HTTP/1.0 200"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+# Attempt one full Device Authorization login. Returns non-zero (and leaves no
+# credential behind) until the Hub is accepting requests, so the caller retries.
+bootstrap_admin() {
+  local login_pid request_id
+  rm -f "$login_log" "${MYRLET_HOME}/credentials.json"
+  MYRLET_HUB_URL="$local_hub_url" "$CLI_BIN" auth login >"$login_log" 2>&1 &
+  login_pid=$!
+  request_id=""
+  for _ in $(seq 1 5); do
+    if ! kill -0 "$login_pid" 2>/dev/null; then
+      break
+    fi
+    request_id="$(sed -n 's/^  Request ID:  //p' "$login_log" | head -n 1)"
+    [ -n "$request_id" ] && break
+    sleep 1
+  done
+  if [ -z "$request_id" ]; then
+    kill "$login_pid" 2>/dev/null || true
+    wait "$login_pid" 2>/dev/null || true
+    rm -f "$login_log"
+    return 1
+  fi
+  if ! MYRLET_HOME="$MYRLET_HOME" "$CLI_BIN" auth local devices approve "$request_id" >/dev/null; then
+    kill "$login_pid" 2>/dev/null || true
+    wait "$login_pid" 2>/dev/null || true
+    rm -f "$login_log"
+    return 1
+  fi
+  if ! wait "$login_pid"; then
+    rm -f "$login_log"
+    return 1
+  fi
+  rm -f "$login_log"
+  [ -f "${MYRLET_HOME}/credentials.json" ] || return 1
+  if [ "$(id -u)" -eq 0 ]; then
+    # Keep the Admin credential off the Worker/Harness UID.
+    chown 0:0 "${MYRLET_HOME}/credentials.json"
+  fi
+  chmod 0600 "${MYRLET_HOME}/credentials.json"
+  return 0
+}
+
 waited=0
 ready=0
 while [ "$waited" -lt "$READY_TIMEOUT_SECONDS" ]; do
@@ -138,7 +229,10 @@ while [ "$waited" -lt "$READY_TIMEOUT_SECONDS" ]; do
     fi
     die "the hub exited during startup with status ${hub_status}."
   fi
-  if MYRLET_HUB_URL="$local_hub_url" "$CLI_BIN" --json workers list >/dev/null 2>&1; then
+  # Configuration exists (the fixture preseeded it, or a previous boot stored it) and the
+  # Hub answers HTTP, so no new device credential is required on this start. Otherwise
+  # Device Authorization bootstraps the first Admin credential over Local Root.
+  if hub_is_answering && { [ -f "${MYRLET_HOME}/credentials.json" ] || bootstrap_admin; }; then
     ready=1
     break
   fi
@@ -171,7 +265,8 @@ if [ ! -f "$worker_credentials" ]; then
     die "could not extract an enrollmentCode from the Hub response: ${enroll_json}"
   fi
   # `worker pair` writes the Hub-assigned identity to credentials.json.
-  if ! pair_out="$(printf '%s\n' "$code" | "$WORKER_BIN" pair --hub-url "$local_hub_url" 2>&1)"; then
+  install -d -m 0700 "$worker_dir"
+  if ! pair_out="$(printf '%s\n' "$code" | as_service "$WORKER_BIN" pair --hub-url "$local_hub_url" 2>&1)"; then
     die "pairing the local worker failed: ${pair_out}"
   fi
   log "$pair_out"
@@ -235,16 +330,21 @@ executors:
 WORKER_YAML
     } >"$worker_config"
   )
+  if [ "$(id -u)" -eq 0 ]; then
+    chown "$SERVICE_UID:$SERVICE_GID" "$worker_config"
+  fi
 fi
 
 # Fail fast on a user-mounted, invalid `worker.yaml` instead of crash-looping
 # the daemon after the Hub is already up.
 log "validating worker configuration"
-"$WORKER_BIN" check-config
+as_service "$WORKER_BIN" check-config
 
 # --- Worker -----------------------------------------------------------------
 log "starting worker"
-"$WORKER_BIN" &
+# The Worker never receives an Admin credential: its environment carries only
+# MYRLET_HOME, and the entrypoint's credential file is root-owned `0600`.
+as_service "$WORKER_BIN" &
 worker_pid=$!
 
 # --- Approve this Worker only -----------------------------------------------

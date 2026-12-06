@@ -927,6 +927,7 @@ dependencies = [
  "myrlet-protocol",
  "myrlet-store",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde-saphyr",
  "serde_json",

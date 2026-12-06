@@ -108,6 +108,17 @@ impl crate::HubStore {
             .await
     }
 
+    /// Seed one Admin CLI credential into a database file before any Hub opens it
+    /// (test-support only). Creates the current schema when the file is fresh.
+    #[cfg(feature = "test-support")]
+    pub fn seed_admin_credential_on_disk(
+        db_path: &std::path::Path,
+        credential_id: &str,
+        token: &str,
+    ) -> Result<(), crate::StoreError> {
+        crate::test_support::seed_admin_credential_on_disk(db_path, credential_id, token)
+    }
+
     /// Seed one Admin CLI credential with an explicit token value (test-support only).
     #[cfg(any(test, feature = "test-support"))]
     pub async fn seed_admin_credential(

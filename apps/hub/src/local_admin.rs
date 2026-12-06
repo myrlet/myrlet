@@ -54,24 +54,38 @@ fn remove_stale_socket(path: &Path) -> Result<(), std::io::Error> {
 /// Blocking accept loop on a dedicated thread so a local operator tool never contends with
 /// the async runtime; each connection is handled with the single writer.
 async fn accept_loop(listener: UnixListener, state: HubState) -> std::io::Result<()> {
-    // A `spawn_blocking` accept loop keeps the socket work off the async scheduler, exactly
-    // like the store's single-writer bridge.
-    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        for incoming in listener.incoming() {
-            let Ok(stream) = incoming else { continue };
-            if !peer_is_root(&stream) {
-                // Deny without reading a body: an unauthorized OS peer learns nothing.
-                drop(stream);
-                continue;
+    // The socket work runs on a blocking thread, exactly like the store's single-writer
+    // bridge. A nonblocking listener lets that thread observe the Hub's shutdown drain and
+    // exit, so a local operator tool can never keep the process alive past its drain.
+    listener.set_nonblocking(true)?;
+    tokio::task::spawn_blocking(move || {
+        loop {
+            if state.is_shutting_down() {
+                return;
             }
-            if let Err(error) = handle_connection(stream, &state) {
-                tracing::warn!(%error, "hub-local admin request failed");
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    if !peer_is_root(&stream) {
+                        // Deny without reading a request: an unauthorized peer learns nothing.
+                        drop(stream);
+                        continue;
+                    }
+                    if let Err(error) = handle_connection(stream, &state) {
+                        tracing::warn!(%error, "hub-local admin request failed");
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(_) => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
             }
         }
-        Ok(())
     })
     .await
-    .map_err(|error| std::io::Error::other(error.to_string()))??;
+    .map_err(|error| std::io::Error::other(error.to_string()))?;
     Ok(())
 }
 

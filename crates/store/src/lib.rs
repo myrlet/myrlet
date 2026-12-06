@@ -66,6 +66,8 @@ pub mod settings;
 pub mod stats;
 pub mod task_row;
 pub mod tasks;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 pub mod workers;
 pub mod workspace;
 pub mod workspace_api;
