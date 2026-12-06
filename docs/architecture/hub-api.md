@@ -110,7 +110,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 
 `hub` embeds the built React/TypeScript/Vite Client (`apps/web`) in its binary and serves it from the Hub origin, so the browser talks to the same origin as the API (zero CORS).
 
-- Human UI clients — the embedded Web UI and any future Desktop shell — require the shared Web Admin Token through the same-origin HttpOnly cookie, and the Web UI does not expose Worker-tier or Owner-tier access. Programmatic HTTP clients use an Admin CLI bearer credential or a `worker` / `owner` credential; the Hub enforces authorization per route.
+- The embedded Web UI requires the shared Web Admin Token through the same-origin HttpOnly cookie and does not expose Worker-tier or Owner-tier access. A future Desktop shell must use an explicitly defined secure authentication transport; it does not inherit the browser-cookie contract by assumption. Programmatic HTTP clients use an Admin CLI bearer credential or a `worker` / `owner` credential; the Hub enforces authorization per route.
 - `GET`/`HEAD` on any path outside `/v1/*` and `/health` serves a static asset; unknown non-asset paths fall back to `index.html` for client-side (SPA) routing.
 - Enabled by default (`uiEnabled: true`); set `uiEnabled: false` in `hub/hub.yaml` to disable it, after which UI paths return the JSON `404 NotFound` error body.
 - `/v1/*` NEVER falls back to HTML: an unknown `/v1/*` path always returns the JSON `404 NotFound` error body, whether or not the UI is enabled.
