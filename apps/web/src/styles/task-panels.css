@@ -1,5 +1,5 @@
 .overview-plan { margin: 0; padding: 0; list-style: none; }
-.overview-plan { display: grid; margin-top: 8px; }
+.overview-plan { display: grid; margin-top: var(--space-2); }
 .overview-plan-step { border-top: 1px solid var(--border-subtle); color: var(--text-secondary); }
 .overview-plan-row {
   display: grid;
@@ -87,7 +87,7 @@
 .detail-cli-menu-item { display: flex; align-items: center; gap: 6px; }
 .detail-header-workspace { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .detail-header-workspace::before { content: "·"; margin-inline-end: 6px; }
-.detail-header:has(.detail-tools-trigger) { padding: 10px 18px 12px; border-bottom: 0; }
+.detail-header:has(.detail-tools-trigger) { padding: 10px 18px var(--space-3); border-bottom: 0; }
 .detail-header:has(.detail-tools-trigger) .detail-title { font-size: var(--type-panel-title); line-height: 1.4; }
 .overview-prompt { min-width: 0; border-top: 1px solid var(--border-subtle); }
 .overview-prompt-disclosure { min-width: 0; }
@@ -96,9 +96,9 @@
 .overview-prompt-summary::before { content: "›"; color: var(--text-muted); transition: transform var(--duration-fast) var(--ease-out); }
 .overview-prompt-disclosure[open] > .overview-prompt-summary::before { transform: rotate(90deg); }
 .overview-prompt-summary:hover { color: var(--text-primary); }
-.brief-prompt-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: var(--type-body); line-height: 1.5; color: var(--text-secondary); margin: 0 0 8px 20px; }
-.inspector-plan-meter { display: flex; gap: 0.5px; width: 100%; height: 4px; margin: 5px 0 4px; border-radius: 4px; overflow: hidden; background: var(--bg-well); }
-.inspector-metadata { display: flex; flex-wrap: wrap; gap: 8px 20px; border-top: 1px solid var(--border-subtle); padding-top: 12px; }
+.brief-prompt-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: var(--type-body); line-height: 1.5; color: var(--text-secondary); margin: 0 0 var(--space-2) var(--space-5); }
+.inspector-plan-meter { display: flex; gap: 0.5px; width: 100%; height: 4px; margin: 5px 0 var(--space-1); border-radius: var(--radius-xs); overflow: hidden; background: var(--bg-well); }
+.inspector-metadata { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); border-top: 1px solid var(--border-subtle); padding-top: var(--space-3); }
 .inspector-metadata .meta-cell { flex-direction: row; align-items: center; gap: 6px; }
 .inspector-metadata .meta-label { font-size: var(--type-meta); }
 
@@ -132,7 +132,7 @@
 .task-identity {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   padding-bottom: 14px;
 }
 .task-identity-head,
@@ -170,7 +170,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px 12px;
+  gap: 5px var(--space-3);
   color: var(--text-secondary);
   font-size: var(--type-fact);
 }
@@ -203,7 +203,7 @@
 .task-section-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-height: 24px;
   padding: 0;
   border: 0;
@@ -246,7 +246,7 @@
   gap: 9px;
   min-width: 0;
   min-height: 36px;
-  padding: 5px 8px;
+  padding: 5px var(--space-2);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   text-decoration: none;
@@ -261,7 +261,7 @@
 .overview-plan-section[data-historical] .overview-plan-running,
 .overview-plan-section[data-historical] .inspector-plan-meter > span { animation: none; }
 .task-deliverable-copy span { overflow: hidden; color: var(--text-muted); font-size: var(--type-meta); text-overflow: ellipsis; white-space: nowrap; }
-.task-details-view { gap: 12px; }
+.task-details-view { gap: var(--space-3); }
 .task-details-back {
   align-self: flex-start;
   min-height: 28px;

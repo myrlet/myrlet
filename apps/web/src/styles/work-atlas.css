@@ -24,7 +24,7 @@
   padding: 0;
   list-style: none;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   white-space: nowrap;
 }
 
@@ -141,7 +141,7 @@
 .atlas-edge-label text {
   fill: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.04em;
   paint-order: stroke;
   stroke: var(--bg-canvas);

@@ -12,7 +12,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--space-2);
     height: var(--status-bar-height);
     min-height: var(--status-bar-height);
     padding: 0 10px;
@@ -27,8 +27,8 @@
 
   .status-bar-right {
     flex: none;
-    gap: 8px;
-    font-size: 10px;
+    gap: var(--space-2);
+    font-size: var(--text-2xs);
   }
 
   .status-bar-right > span:first-child {
@@ -43,7 +43,7 @@
 
   .task-table-scroll,
   .list-outline-scroll {
-    padding: 8px 8px 16px;
+    padding: var(--space-2) var(--space-2) var(--space-4);
   }
 
   .list-inline-controls {
@@ -79,10 +79,10 @@
       "status worker"
       "progress progress";
     align-items: center;
-    row-gap: 4px;
-    column-gap: 8px;
+    row-gap: var(--space-1);
+    column-gap: var(--space-2);
     min-height: 0;
-    padding: 8px 8px 9px;
+    padding: var(--space-2) var(--space-2) 9px;
   }
 
   .list-cell-task {
@@ -142,7 +142,7 @@
     overflow: visible;
     text-overflow: clip;
     overflow-wrap: anywhere;
-    font-size: 13px;
+    font-size: var(--text-md);
     line-height: 1.35;
   }
 
@@ -175,7 +175,7 @@
   .atlas-floating-btn {
     height: 30px;
     padding: 0 7px;
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
 }
 

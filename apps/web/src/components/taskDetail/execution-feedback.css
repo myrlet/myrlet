@@ -68,7 +68,7 @@
 .exec-summary {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   padding: 6px 0 10px;
 }
 
@@ -82,7 +82,7 @@
 .task-deliverables-empty {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--space-2);
   padding-block: 9px !important;
 }
 
@@ -156,11 +156,11 @@
 .activity-archive-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .activity-archive-notice {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
   padding: 6px 9px;
   border-radius: var(--radius-xs);
   background: var(--bg-well);
@@ -188,12 +188,12 @@
   align-items: center;
   gap: 6px;
   height: 34px;
-  padding: 0 12px;
+  padding: 0 var(--space-3);
   border: 0;
   background: transparent;
   color: var(--text-muted);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
   transition: color 140ms ease;
@@ -223,7 +223,7 @@
   border-radius: var(--radius-pill);
   background: var(--bg-well);
   color: var(--text-secondary);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   line-height: 1.3;
 }
 
@@ -245,7 +245,7 @@
   gap: 6px;
   cursor: pointer;
   list-style: none;
-  padding: 4px 2px;
+  padding: var(--space-1) 2px;
   font-size: var(--type-fact);
 }
 
@@ -288,7 +288,7 @@
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   padding: 2px 6px;
   border: 0;
   border-radius: var(--radius-xs);
@@ -309,7 +309,7 @@
 
 .inline-task-desc-body {
   margin-top: 6px;
-  padding: 4px 2px 6px 19px;
+  padding: var(--space-1) 2px 6px 19px;
   font-size: var(--type-body);
   line-height: 1.6;
   color: var(--text-primary);
@@ -348,7 +348,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 8px 10px;
+  padding: var(--space-2) 10px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-well);
@@ -405,7 +405,7 @@
 }
 
 .inline-exec-details-body {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .inline-activity-meta {
@@ -432,11 +432,11 @@
 }
 
 .inline-deliverables-body {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   padding-left: 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .deliverable-category {
@@ -446,10 +446,10 @@
 }
 
 .deliverable-category-label {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 550;
   color: var(--text-muted);
-  padding: 2px 8px 0;
+  padding: 2px var(--space-2) 0;
 }
 
 .overview-plan-duration[data-actual="true"] {
@@ -460,13 +460,13 @@
 .overview-plan-est-sep,
 .overview-plan-est-muted {
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 .detail-header-fact {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   color: var(--text-secondary);
   font-size: var(--type-meta);
   white-space: nowrap;
@@ -503,7 +503,7 @@
 .detail-title-row {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -519,14 +519,14 @@
 .detail-header-inline-tools {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   margin-left: auto;
 }
 
 .detail-header-tool-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   height: 22px;
   padding: 0 7px;
   border: 0;
@@ -534,7 +534,7 @@
   background: transparent;
   color: var(--text-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-xs);
   white-space: nowrap;
   cursor: pointer;
   transition: color 120ms ease, background-color 120ms ease;
@@ -577,9 +577,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
-  margin: -4px 0 4px;
-  padding: 6px 0 8px;
+  gap: 6px var(--space-2);
+  margin: -4px 0 var(--space-1);
+  padding: 6px 0 var(--space-2);
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -599,7 +599,7 @@
 }
 
 .activity-toolbar-utilities .activity-count {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--text-muted);
   padding-right: 2px;
 }
@@ -607,7 +607,7 @@
 .activity-util-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   height: 24px;
   padding: 0 7px;
   border: 0;
@@ -615,7 +615,7 @@
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-xs);
   white-space: nowrap;
   cursor: pointer;
   transition: color 120ms ease, background-color 120ms ease;

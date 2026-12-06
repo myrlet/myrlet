@@ -1,6 +1,14 @@
-/** Floating canvas controls: overview map, zoom, fit, isolate, tools, legend. */
+/** Floating canvas controls: overview map, zoom, fit, rearrange, fullscreen. */
 
-import { GitFork, LayoutGrid, Maximize2, RotateCcw } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  GitFork,
+  LayoutGrid,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  Scan,
+} from "lucide-react";
 
 import { AtlasMinimap } from "./AtlasMinimap";
 import type { AtlasLayout } from "../workAtlasLayout";
@@ -45,8 +53,27 @@ export function AtlasToolbar({
   restoreSnapshot,
   onArrange,
   onRestore,
-  edges,
 }: AtlasToolbarProps) {
+  const [fullscreen, setFullscreen] = useState(
+    () => typeof document !== "undefined" && document.fullscreenElement !== null,
+  );
+
+  useEffect(() => {
+    const onFullscreenChange = (): void => {
+      setFullscreen(document.fullscreenElement !== null);
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
+
+  const toggleFullscreen = (): void => {
+    if (document.fullscreenElement !== null) {
+      void document.exitFullscreen?.().catch(() => {});
+    } else {
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  };
+
   return (
     <div className="atlas-cluster atlas-cluster-left" role="toolbar" aria-label="Canvas controls">
       <AtlasMinimap
@@ -85,71 +112,69 @@ export function AtlasToolbar({
             +
           </button>
         </div>
+        <span className="atlas-floating-divider" aria-hidden="true" />
         <button
           type="button"
           className="atlas-floating-btn"
+          data-icon-only="true"
           aria-label="Fit canvas"
           title="Fit canvas (F)"
           onClick={onFit}
         >
-          <Maximize2 size={12} strokeWidth={1.75} aria-hidden="true" />
-          <span>Fit</span>
+          <Scan size={14} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="atlas-floating-btn"
+          data-icon-only="true"
+          aria-label="Rearrange"
+          title="Reset manual card positions to auto layout"
+          onClick={onArrange}
+        >
+          <LayoutGrid size={14} strokeWidth={1.75} aria-hidden="true" />
         </button>
         {selectedTaskId !== null || isolated ? (
           <button
             type="button"
             className="atlas-floating-btn"
+            data-icon-only="true"
             data-active={isolated}
             aria-pressed={isolated}
             aria-label="Related nodes"
             title="Show only the current Task and its directly related nodes"
             onClick={onIsolateSelected}
           >
-            <GitFork size={12} strokeWidth={1.75} aria-hidden="true" />
-            <span>Related nodes</span>
+            <GitFork size={14} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        ) : null}
+        {restoreSnapshot ? (
+          <button
+            type="button"
+            className="atlas-floating-btn"
+            data-icon-only="true"
+            aria-label="Restore layout"
+            title="Restore previous manual layout"
+            onClick={onRestore}
+          >
+            <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
           </button>
         ) : null}
         <button
           type="button"
           className="atlas-floating-btn"
-          aria-label="Rearrange"
-          title="Reset manual card positions to auto layout"
-          onClick={onArrange}
+          data-icon-only="true"
+          data-active={fullscreen || undefined}
+          aria-pressed={fullscreen}
+          aria-label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          title={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          onClick={toggleFullscreen}
         >
-          <LayoutGrid size={12} strokeWidth={1.75} aria-hidden="true" />
-          <span>Rearrange</span>
+          {fullscreen ? (
+            <Minimize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <Maximize2 size={14} strokeWidth={1.75} aria-hidden="true" />
+          )}
         </button>
-        {restoreSnapshot ? (
-          <button
-            type="button"
-            className="atlas-floating-btn"
-            aria-label="Restore layout"
-            title="Restore previous manual layout"
-            onClick={onRestore}
-          >
-            <RotateCcw size={12} strokeWidth={1.75} aria-hidden="true" />
-            <span>Restore</span>
-          </button>
-        ) : null}
-        {edges.length === 0 ? null : (
-          <ul
-            className="atlas-legend atlas-legend-floating"
-            aria-label="Relationship line styles"
-          >
-            <li className="atlas-legend-item">
-              <span className="atlas-legend-line" data-kind="parent" aria-hidden="true" />
-              <span>Parent</span>
-            </li>
-            <li className="atlas-legend-item">
-              <span
-                className="atlas-legend-line"
-                data-kind="dependency"
-                aria-hidden="true"
-              />
-              <span>Dep</span>
-            </li>
-          </ul>
-        )}
       </div>
     </div>
   );
