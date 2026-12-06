@@ -7,7 +7,25 @@ use myrlet_protocol::{
 
 use crate::CliError;
 
-use super::{parse_executor_kind, usage, RawArgs, Scanner, TasksCommand};
+use super::{
+    flagsets, parse_executor_kind, unknown_subcommand, usage, RawArgs, Scanner, TasksCommand,
+};
+
+/// The `tasks` subcommand names, used only for did-you-mean hints.
+const TASKS_COMMANDS: &[&str] = &[
+    "list",
+    "show",
+    "tree",
+    "activity",
+    "eligibility",
+    "submit",
+    "retry",
+    "import",
+    "update",
+    "cancel",
+    "finish",
+    "take",
+];
 
 /// A partial edit to one `TaskRouting`, distinguishing "leave unchanged" from "clear".
 ///
@@ -59,7 +77,7 @@ impl TaskRoutingUpdate {
 pub(super) fn parse(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
     match scanner.take_token().as_deref() {
         Some("list") => {
-            let mut raw = RawArgs::parse(scanner)?;
+            let mut raw = RawArgs::parse(scanner, "tasks list", flagsets::TASKS_LIST)?;
             let limit = raw.number::<usize>("--limit")?;
             let status = match raw.single("--status")?.as_deref() {
                 None => None,
@@ -82,7 +100,7 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
             })
         }
         Some("show") => {
-            let mut raw = RawArgs::parse(scanner)?;
+            let mut raw = RawArgs::parse(scanner, "tasks show", &[])?;
             let id = raw.positional("tasks show <id>")?;
             raw.finish("tasks show")?;
             Ok(TasksCommand::Show { id })
@@ -90,14 +108,14 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
         Some("tree") => parse_tree(scanner),
         Some("activity") => parse_activity(scanner),
         Some("eligibility") => {
-            let mut raw = RawArgs::parse(scanner)?;
+            let mut raw = RawArgs::parse(scanner, "tasks eligibility", &[])?;
             let id = raw.positional("tasks eligibility <id>")?;
             raw.finish("tasks eligibility")?;
             Ok(TasksCommand::Eligibility { id })
         }
         Some("submit") => parse_submit(scanner),
         Some("retry") => {
-            let mut raw = RawArgs::parse(scanner)?;
+            let mut raw = RawArgs::parse(scanner, "tasks retry", flagsets::TASKS_RETRY)?;
             let id = raw.positional("tasks retry <id>")?;
             let idempotency_key = raw.single("--idempotency-key")?;
             raw.finish("tasks retry")?;
@@ -111,13 +129,13 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
         Some("cancel") => parse_cancel(scanner),
         Some("finish") => parse_finish(scanner),
         Some("take") => parse_take(scanner),
-        Some(other) => Err(usage(format!("unknown tasks command {other:?}"))),
+        Some(other) => Err(unknown_subcommand("tasks", other, TASKS_COMMANDS)),
         None => Err(usage("tasks requires a command")),
     }
 }
 
 fn parse_tree(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let mut raw = RawArgs::parse(scanner)?;
+    let mut raw = RawArgs::parse(scanner, "tasks tree", flagsets::TASKS_TREE)?;
     let id = raw.positional("tasks tree <id>")?;
     let direction = match raw.single("--direction")?.as_deref() {
         None | Some("descendants") => TaskTreeDirection::Descendants,
@@ -136,7 +154,7 @@ fn parse_tree(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
 }
 
 fn parse_activity(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let mut raw = RawArgs::parse(scanner)?;
+    let mut raw = RawArgs::parse(scanner, "tasks activity", flagsets::TASKS_ACTIVITY)?;
     let id = raw.positional("tasks activity <id>")?;
     let after = raw.number::<u64>("--after")?;
     let limit = raw.number::<usize>("--limit")?;
@@ -146,7 +164,7 @@ fn parse_activity(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
 
 /// `tasks submit --file <def.json>` or inline `--title/--prompt` flags.
 fn parse_submit(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let mut raw = RawArgs::parse(scanner)?;
+    let mut raw = RawArgs::parse(scanner, "tasks submit", flagsets::TASKS_SUBMIT)?;
     let idempotency_key = raw.single("--idempotency-key")?;
     let file = raw.single("--file")?;
     let title = raw.single("--title")?;
@@ -217,7 +235,7 @@ fn parse_submit(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
 }
 
 fn parse_import(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let mut raw = RawArgs::parse(scanner)?;
+    let mut raw = RawArgs::parse(scanner, "tasks import", flagsets::TASKS_IMPORT)?;
     let file = raw.required("--file")?;
     let idempotency_key = raw.single("--idempotency-key")?;
     raw.finish("tasks import")?;
@@ -228,7 +246,7 @@ fn parse_import(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
 }
 
 fn parse_update(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let mut raw = RawArgs::parse(scanner)?;
+    let mut raw = RawArgs::parse(scanner, "tasks update", flagsets::TASKS_UPDATE)?;
     let id = raw.positional("tasks update <id>")?;
     let idempotency_key = raw.single("--idempotency-key")?;
     let dependencies = if raw.present("--depends-on") {
@@ -397,7 +415,7 @@ fn parse_status(raw: &str) -> Result<TaskStatus, CliError> {
 }
 
 fn parse_cancel(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let mut raw = RawArgs::parse(scanner)?;
+    let mut raw = RawArgs::parse(scanner, "tasks cancel", flagsets::TASKS_CANCEL)?;
     let id = raw.positional("tasks cancel <id>")?;
     let idempotency_key = raw.single("--idempotency-key")?;
     let reason = raw.single("--reason")?;
@@ -410,7 +428,7 @@ fn parse_cancel(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
 }
 
 fn parse_finish(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let mut raw = RawArgs::parse(scanner)?;
+    let mut raw = RawArgs::parse(scanner, "tasks finish", flagsets::TASKS_FINISH)?;
     let id = raw.positional("tasks finish <id>")?;
     let idempotency_key = raw.single("--idempotency-key")?;
     raw.finish("tasks finish")?;
@@ -421,7 +439,7 @@ fn parse_finish(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
 }
 
 fn parse_take(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
-    let mut raw = RawArgs::parse(scanner)?;
+    let mut raw = RawArgs::parse(scanner, "tasks take", flagsets::TASKS_TAKE)?;
     let id = raw.positional("tasks take <id>")?;
     let idempotency_key = raw.single("--idempotency-key")?;
     raw.finish("tasks take")?;

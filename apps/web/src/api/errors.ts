@@ -12,7 +12,10 @@ export function describeHubError(
   error: unknown,
   fallback = "The Hub command could not be completed.",
 ): string {
-  if (error instanceof HubApiError || error instanceof Error) {
+  if (error instanceof HubApiError) {
+    return error.describe();
+  }
+  if (error instanceof Error) {
     return error.message;
   }
   return fallback;

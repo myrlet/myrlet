@@ -14,8 +14,8 @@
 
 use axum::extract::ws::{Message, WebSocket};
 use myrlet_protocol::{
-    HubHeartbeatAckPayload, TaskCancelledAckPayload, TaskCancelledPayload, WorkerId,
-    WorkerWireEnvelope, WorkerWireKind, WORKER_PROTOCOL_VERSION,
+    HubHeartbeatAckPayload, TaskCancelledAckPayload, TaskCancelledPayload, WorkerHeartbeatPayload,
+    WorkerId, WorkerWireEnvelope, WorkerWireKind, WORKER_PROTOCOL_VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -31,6 +31,8 @@ pub(super) enum FrameOutcome {
     Accepted,
     Ignored,
     Close,
+    /// The frame violated the protocol: close the session with `1008` and this reason.
+    ProtocolError(&'static str),
 }
 
 /// Effect of one frame after the fencing decision, before any socket write.
@@ -42,6 +44,8 @@ pub(super) enum Dispatched {
     Superseded,
     /// `worker.bye`: end the session after this frame.
     Close,
+    /// The frame decoded as a known kind but its payload is invalid: close `1008`.
+    ProtocolError(&'static str),
     /// The session is current; the Hub mutated and should acknowledge with this frame.
     Reply {
         kind: WorkerWireKind,
@@ -57,12 +61,10 @@ pub(super) async fn handle_frame(
     connection_id: &str,
     text: &str,
 ) -> FrameOutcome {
-    let Ok(frame) = serde_json::from_str::<WorkerWireEnvelope>(text) else {
-        return FrameOutcome::Ignored;
+    let frame = match parse_envelope(text, worker_id) {
+        Ok(frame) => frame,
+        Err(outcome) => return outcome,
     };
-    if frame.v != WORKER_PROTOCOL_VERSION || &frame.worker_id != worker_id {
-        return FrameOutcome::Ignored; // a foreign frame never mutates Hub state
-    }
     let now = now_ms();
     match dispatch(
         state,
@@ -76,6 +78,7 @@ pub(super) async fn handle_frame(
     {
         Dispatched::Ignored | Dispatched::Superseded => FrameOutcome::Ignored,
         Dispatched::Close => FrameOutcome::Close,
+        Dispatched::ProtocolError(reason) => FrameOutcome::ProtocolError(reason),
         Dispatched::Reply { kind, payload } => {
             if let Some(frame) = build_hub_frame(kind, worker_id, now, payload) {
                 if send_message(socket, Message::Text(frame)).await.is_err() {
@@ -85,6 +88,29 @@ pub(super) async fn handle_frame(
             FrameOutcome::Accepted
         }
     }
+}
+
+/// Decode one inbound frame envelope, logging and classifying a malformed or foreign frame.
+fn parse_envelope(text: &str, worker_id: &WorkerId) -> Result<WorkerWireEnvelope, FrameOutcome> {
+    let frame = match serde_json::from_str::<WorkerWireEnvelope>(text) {
+        Ok(frame) => frame,
+        Err(error) => {
+            tracing::warn!(%worker_id, error = %error, "worker frame is not valid JSON");
+            return Err(FrameOutcome::ProtocolError(
+                "worker frame is not valid JSON",
+            ));
+        }
+    };
+    if frame.v != WORKER_PROTOCOL_VERSION || &frame.worker_id != worker_id {
+        tracing::warn!(
+            %worker_id,
+            "worker frame version or workerId does not match this session"
+        );
+        return Err(FrameOutcome::ProtocolError(
+            "worker frame version or workerId does not match this session",
+        ));
+    }
+    Ok(frame)
 }
 
 /// Decide and (when current) perform the one Hub mutation a frame implies.
@@ -101,7 +127,16 @@ pub(super) async fn dispatch(
     now: i64,
 ) -> Dispatched {
     match kind {
-        WorkerWireKind::WorkerHeartbeat => heartbeat(state, worker_id, connection_id, now).await,
+        WorkerWireKind::WorkerHeartbeat => {
+            // The envelope carries `payload` as a generic value, so the typed payload's own
+            // `deny_unknown_fields` only applies once it is decoded here. An unrecognized
+            // heartbeat must not extend the lease.
+            if decode::<WorkerHeartbeatPayload>(payload).is_none() {
+                tracing::warn!(%worker_id, "worker.heartbeat payload is invalid");
+                return Dispatched::ProtocolError("worker.heartbeat payload is invalid");
+            }
+            heartbeat(state, worker_id, connection_id, now).await
+        }
         WorkerWireKind::TaskCancelled => {
             cancelled(state, worker_id, connection_id, payload, now).await
         }
@@ -165,7 +200,8 @@ async fn cancelled(
     now: i64,
 ) -> Dispatched {
     let Some(cancelled) = decode::<TaskCancelledPayload>(payload) else {
-        return Dispatched::Ignored;
+        tracing::warn!(%worker_id, "task.cancelled payload is invalid");
+        return Dispatched::ProtocolError("task.cancelled payload is invalid");
     };
     let worker = worker_id.clone();
     let report = cancelled.clone();

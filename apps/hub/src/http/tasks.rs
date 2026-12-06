@@ -1,8 +1,6 @@
 //! Task control-plane handlers: submission, reads, pending edits, cancel, finish,
 //! ownership, and activity reads.
 
-use std::collections::HashMap;
-
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -10,26 +8,20 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
     CancelTaskRequest, FinishTaskRequest, PendingTaskUpdate, SubmitTaskResponse,
-    TakeOwnershipRequest, TaskBundleImportRequest, TaskCancelPayload, TaskCursor, TaskDefinition,
-    TaskEligibility, TaskId, TaskListQuery, TaskReadResponse, TaskStatus, TaskTreeDirection,
-    WorkerId, WorkerWireKind, MAX_TREE_DEPTH,
+    TakeOwnershipRequest, TaskBundleImportRequest, TaskCancelPayload, TaskDefinition,
+    TaskEligibility, TaskId, TaskReadResponse, TaskStatus, WorkerId, WorkerWireKind,
 };
 use serde::Serialize;
 
 use crate::auth::{authenticate, require_global_reader};
 use crate::config::{MAX_BODY_BYTES, MAX_BUNDLE_BYTES};
 use crate::error::ApiError;
+use crate::http::ids;
+use crate::http::query;
 use crate::http::{authorize_command, run_command};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
 use crate::ws::build_hub_frame;
-
-const DEFAULT_TREE_LIMIT: usize = 200;
-const MAX_TREE_LIMIT: usize = 500;
-const DEFAULT_TASK_LIST_LIMIT: usize = 500;
-const MAX_TASK_LIST_LIMIT: usize = 2_000;
-const DEFAULT_ACTIVITY_LIMIT: usize = 200;
-const MAX_ACTIVITY_LIMIT: usize = 1_000;
 
 /// `POST /v1/tasks`: submit one Task, which authorizes it for execution.
 pub async fn create_task(
@@ -94,42 +86,11 @@ pub async fn import_bundle(
 pub async fn list_tasks(
     State(state): State<HubState>,
     headers: HeaderMap,
-    Query(query): Query<HashMap<String, String>>,
+    Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
-    let mut request = TaskListQuery {
-        limit: Some(DEFAULT_TASK_LIST_LIMIT),
-        ..Default::default()
-    };
-    for (name, value) in &query {
-        match name.as_str() {
-            "limit" => request.limit = Some(bounded(value, "limit")?.clamp(1, MAX_TASK_LIST_LIMIT)),
-            "status" => request.status = Some(parse_status(value)?),
-            "parentTaskId" => request.parent_task_id = Some(TaskId::new(value)),
-            "workspaceId" => request.workspace_id = Some(myrlet_protocol::WorkspaceId::new(value)),
-            "claimedWorkerId" => request.claimed_worker_id = Some(WorkerId::new(value)),
-            "ownerWorkerId" => request.owner_worker_id = Some(WorkerId::new(value)),
-            "cursor" => {
-                TaskCursor::decode(value).ok_or_else(|| {
-                    ApiError::bad_request("cursor is not a cursor this Hub issued")
-                })?;
-                request.cursor = Some(value.clone());
-            }
-            _ => {
-                return Err(ApiError::bad_request(format!(
-                    "unknown query parameter: {name}"
-                )));
-            }
-        }
-    }
+    let request = query::task_list(query)?;
     Ok(Json(state.store.list_tasks(request).await?).into_response())
-}
-
-/// Parse a `status` filter into one of the five Task states.
-fn parse_status(raw: &str) -> Result<TaskStatus, ApiError> {
-    TaskStatus::parse(raw).ok_or_else(|| {
-        ApiError::bad_request("status must be held, queued, dispatched, finished, or cancelled")
-    })
 }
 
 /// `GET /v1/tasks/{id}`: a global reader gets the full Task; a `worker`-tier credential
@@ -140,7 +101,7 @@ pub async fn get_task(
     Path(task_id): Path<String>,
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
-    let task_id = TaskId::new(task_id);
+    let task_id = ids::task_id(task_id)?;
     if caller.is_global() {
         let task = state.store.get_task(task_id).await?;
         return Ok(Json(TaskReadResponse::Full {
@@ -160,21 +121,11 @@ pub async fn task_activity(
     State(state): State<HubState>,
     headers: HeaderMap,
     Path(task_id): Path<String>,
-    Query(query): Query<HashMap<String, String>>,
+    Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
-    let after = match query.get("after") {
-        Some(raw) => Some(
-            raw.parse::<u64>()
-                .map_err(|_| ApiError::bad_request("after must be a sequence number"))?,
-        ),
-        None => None,
-    };
-    let limit = match query.get("limit") {
-        Some(raw) => bounded(raw, "limit")?.clamp(1, MAX_ACTIVITY_LIMIT),
-        None => DEFAULT_ACTIVITY_LIMIT,
-    };
-    let task_id = TaskId::new(task_id);
+    let query::ActivityQuery { after, limit } = query::task_activity(query)?;
+    let task_id = ids::task_id(task_id)?;
     if caller.is_global() {
         let page = state.store.task_activity(task_id, after, limit).await?;
         return Ok(Json(page).into_response());
@@ -198,7 +149,7 @@ pub async fn task_eligibility(
     Path(task_id): Path<String>,
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
-    let task_id = TaskId::new(task_id);
+    let task_id = ids::task_id(task_id)?;
     if caller.is_global() {
         let eligibility: TaskEligibility = state
             .store
@@ -219,30 +170,15 @@ pub async fn get_task_tree(
     State(state): State<HubState>,
     headers: HeaderMap,
     Path(task_id): Path<String>,
-    Query(query): Query<HashMap<String, String>>,
+    Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
-    let mut direction = TaskTreeDirection::Descendants;
-    let mut max_depth = MAX_TREE_DEPTH;
-    let mut limit = DEFAULT_TREE_LIMIT;
-    for (name, value) in &query {
-        match name.as_str() {
-            "direction" if value == "descendants" => direction = TaskTreeDirection::Descendants,
-            "direction" if value == "ancestors" => direction = TaskTreeDirection::Ancestors,
-            "direction" => return Err(ApiError::bad_request("unknown direction value")),
-            "maxDepth" => {
-                let depth = bounded(value, "maxDepth")?.clamp(1, usize::from(MAX_TREE_DEPTH));
-                max_depth = u8::try_from(depth).unwrap_or(MAX_TREE_DEPTH);
-            }
-            "limit" => limit = bounded(value, "limit")?.clamp(1, MAX_TREE_LIMIT),
-            _ => {
-                return Err(ApiError::bad_request(format!(
-                    "unknown query parameter: {name}"
-                )));
-            }
-        }
-    }
-    let task_id = TaskId::new(task_id);
+    let query::TreeQuery {
+        direction,
+        max_depth,
+        limit,
+    } = query::task_tree(query)?;
+    let task_id = ids::task_id(task_id)?;
     if caller.is_global() {
         let tree = state
             .store
@@ -272,7 +208,7 @@ pub async fn task_archive(
     Path(task_id): Path<String>,
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
-    let task_id = TaskId::new(task_id);
+    let task_id = ids::task_id(task_id)?;
     if caller.is_global() {
         return archive_response(state, task_id).await;
     }
@@ -319,7 +255,8 @@ pub async fn task_artifact(
     Path((task_id, artifact_id)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let caller = authenticate(&state, &headers).await?;
-    let task_id = TaskId::new(task_id);
+    let task_id = ids::task_id(task_id)?;
+    let artifact_id = ids::artifact_id(artifact_id.clone())?;
     if caller.is_global() {
         return artifact_response(state, task_id, artifact_id).await;
     }
@@ -393,11 +330,6 @@ fn safe_filename(name: &str) -> String {
     }
 }
 
-fn bounded(raw: &str, name: &str) -> Result<usize, ApiError> {
-    raw.parse()
-        .map_err(|_| ApiError::bad_request(format!("{name} must be a positive integer")))
-}
-
 /// `POST /v1/tasks/{id}`: edits to an unclaimed Task the caller has authority over.
 pub async fn update_task(
     State(state): State<HubState>,
@@ -406,6 +338,7 @@ pub async fn update_task(
     body: Body,
 ) -> Result<Response, ApiError> {
     let (key, caller) = authorize_command(&state, &headers).await?;
+    let task_id = ids::task_id(task_id)?;
     run_command(
         state.clone(),
         body,
@@ -413,7 +346,7 @@ pub async fn update_task(
         move |request: PendingTaskUpdate| async move {
             let (record, events, _) = state
                 .store
-                .update_task(key, TaskId::new(task_id), request, caller, now_ms())
+                .update_task(key, task_id, request, caller, now_ms())
                 .await?;
             state.publish_events(events);
             if record.status == TaskStatus::Queued {
@@ -432,6 +365,7 @@ pub async fn cancel_task(
     body: Body,
 ) -> Result<Response, ApiError> {
     let (key, caller) = authorize_command(&state, &headers).await?;
+    let task_id = ids::task_id(task_id)?;
     run_command(
         state.clone(),
         body,
@@ -439,7 +373,7 @@ pub async fn cancel_task(
         move |request: CancelTaskRequest| async move {
             let (record, claimed_worker, event, replay) = state
                 .store
-                .cancel_task(key, TaskId::new(task_id), request, caller, now_ms())
+                .cancel_task(key, task_id, request, caller, now_ms())
                 .await?;
             state.publish_event(event);
             if let (Some(worker_id), false) = (claimed_worker, replay) {
@@ -458,6 +392,7 @@ pub async fn finish_task(
     body: Body,
 ) -> Result<Response, ApiError> {
     let (key, caller) = authorize_command(&state, &headers).await?;
+    let task_id = ids::task_id(task_id)?;
     run_command(
         state.clone(),
         body,
@@ -465,7 +400,7 @@ pub async fn finish_task(
         move |request: FinishTaskRequest| async move {
             let (record, events, _) = state
                 .store
-                .finish_coordination_task(key, TaskId::new(task_id), request, caller, now_ms())
+                .finish_coordination_task(key, task_id, request, caller, now_ms())
                 .await?;
             state.publish_events(events);
             spawn_wakeup(&state);
@@ -483,6 +418,7 @@ pub async fn take_ownership(
     body: Body,
 ) -> Result<Response, ApiError> {
     let (key, caller) = authorize_command(&state, &headers).await?;
+    let task_id = ids::task_id(task_id)?;
     run_command(
         state.clone(),
         body,
@@ -490,7 +426,7 @@ pub async fn take_ownership(
         move |_: TakeOwnershipRequest| async move {
             let (record, events, _) = state
                 .store
-                .take_ownership(key, TaskId::new(task_id), caller, now_ms())
+                .take_ownership(key, task_id, caller, now_ms())
                 .await?;
             state.publish_events(events);
             Ok(Json(record).into_response())

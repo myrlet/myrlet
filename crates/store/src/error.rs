@@ -55,6 +55,8 @@ pub enum StoreError {
     LinkLimitExceeded,
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    #[error("internal store failure: {0}")]
+    Internal(String),
     #[error("event cursor is older than the retained window")]
     CursorExpired,
     #[error("unauthorized")]
@@ -68,9 +70,17 @@ pub enum StoreError {
 }
 
 impl StoreError {
-    /// Compact constructor for the store's own validation rules.
+    /// Compact constructor for a caller-caused validation failure.
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::InvalidInput(message.into())
+    }
+
+    /// A failure of the store's own machinery (closed writer, poisoned lock, unsafe path).
+    ///
+    /// The Hub maps this to an opaque `500` and logs the cause, so an operator can diagnose
+    /// it without the cause ever reaching a client.
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::Internal(message.into())
     }
 
     /// A stored value that no longer decodes. Reuses the SQLite failure class so the Hub

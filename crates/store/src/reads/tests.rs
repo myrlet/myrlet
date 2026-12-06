@@ -61,7 +61,7 @@ fn count_statements<T>(
     // SAFETY: registering a trace hook on the live handle with a matching lifetime.
     let armed = unsafe { ffi::sqlite3_trace_v2(handle, ffi::SQLITE_TRACE_STMT, Some(tally), ctx) };
     if armed != ffi::SQLITE_OK {
-        return Err(StoreError::invalid("could not arm the statement trace"));
+        return Err(StoreError::internal("could not arm the statement trace"));
     }
     let _guard = TraceGuard { handle };
     let result = fetch(conn);

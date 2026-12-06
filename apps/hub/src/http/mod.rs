@@ -4,7 +4,8 @@ use std::future::Future;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::HeaderMap;
+use axum::http::{header, HeaderMap, HeaderValue, Uri};
+use axum::response::IntoResponse;
 use axum::routing::{delete, get, post, put};
 use axum::Router;
 use futures::StreamExt;
@@ -12,12 +13,15 @@ use myrlet_protocol::{WorkerId, CONNECTION_ID_HEADER};
 use serde::de::DeserializeOwned;
 
 use crate::config::REQUEST_TIMEOUT_MS;
-use crate::error::ApiError;
+use crate::error::{truncate_message, ApiError};
 use crate::state::HubState;
 
+pub mod allow;
 pub mod capabilities;
 pub mod context;
 pub mod events;
+pub mod ids;
+pub mod query;
 pub mod reports;
 pub mod settings;
 pub mod stats;
@@ -28,7 +32,7 @@ pub mod workspaces;
 
 /// Upper bound of an accepted `Idempotency-Key` or `Myrlet-Connection-Id` value.
 const MAX_IDEMPOTENCY_KEY_BYTES: usize = 200;
-const HEADER_TOO_LONG: &str = "a request header value exceeds the maximum length";
+const IDEMPOTENCY_KEY_HEADER: &str = "Idempotency-Key";
 
 /// Build the complete V1 Hub router from the shared state.
 pub fn build_router(state: HubState) -> Router {
@@ -146,7 +150,15 @@ pub fn build_router(state: HubState) -> Router {
             "/v1/worker/tasks/:task_id/deliverable/links/:link_id",
             put(reports::register_link).delete(reports::delete_link),
         )
-        .method_not_allowed_fallback(|| async { ApiError::method_not_allowed() })
+        .method_not_allowed_fallback(|uri: Uri| async move {
+            let mut response = ApiError::method_not_allowed().into_response();
+            if let Some(allow) = allow::allowed_methods(uri.path()) {
+                response
+                    .headers_mut()
+                    .insert(header::ALLOW, HeaderValue::from_static(allow));
+            }
+            response
+        })
         .fallback(ui::serve_ui)
         .with_state(state)
 }
@@ -177,7 +189,7 @@ pub(crate) async fn authorize_command(
 fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
     let value = header_text(headers, "idempotency-key");
     if value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
-        return Err(ApiError::bad_request(HEADER_TOO_LONG));
+        return Err(header_too_long(IDEMPOTENCY_KEY_HEADER));
     }
     if value.is_empty() {
         return Err(ApiError::bad_request(
@@ -191,12 +203,19 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
 pub(crate) fn connection_id(headers: &HeaderMap) -> Result<String, ApiError> {
     let value = header_text(headers, CONNECTION_ID_HEADER);
     if value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
-        return Err(ApiError::bad_request(HEADER_TOO_LONG));
+        return Err(header_too_long(CONNECTION_ID_HEADER));
     }
     if value.is_empty() {
-        return Err(ApiError::stale_write());
+        return Err(ApiError::missing_connection_id());
     }
     Ok(value.to_owned())
+}
+
+/// One bounded header value, naming the header and its byte limit.
+fn header_too_long(name: &str) -> ApiError {
+    ApiError::bad_request(format!(
+        "{name} must be at most {MAX_IDEMPOTENCY_KEY_BYTES} bytes"
+    ))
 }
 
 /// Read one trim-oriented text header; absent or non-UTF-8 values read as empty.
@@ -228,7 +247,7 @@ where
     state
         .fenced(worker_id, presented_connection_id, mutate)
         .await
-        .unwrap_or_else(|| Err(ApiError::stale_write()))
+        .unwrap_or_else(|| Err(ApiError::superseded_connection()))
 }
 
 /// Buffer and decode one bounded JSON body. Callers authenticate **before** calling this.
@@ -246,8 +265,36 @@ pub(crate) async fn read_bounded_json<T: DeserializeOwned>(
         }
         buffer.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&buffer)
-        .map_err(|_| ApiError::bad_request("the request body is not valid JSON"))
+    match serde_json::from_slice(&buffer) {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            let message = error.to_string();
+            let mut api = ApiError::bad_request(format!(
+                "the request body is not valid JSON: {}",
+                truncate_message(&message)
+            ));
+            // serde names the offending key for an unknown or missing field; other decode
+            // failures (for example a wrong type) carry no path without serde_path_to_error,
+            // which the Hub deliberately does not use.
+            if let Some(field) = serde_field_name(&message) {
+                api = api.with_field(field);
+            }
+            Err(api)
+        }
+    }
+}
+
+/// The body field serde names in an `unknown field` or `missing field` message.
+fn serde_field_name(message: &str) -> Option<String> {
+    for marker in ["unknown field `", "missing field `"] {
+        let Some(rest) = message.split(marker).nth(1) else {
+            continue;
+        };
+        if let Some((name, _)) = rest.split_once('`') {
+            return Some(name.to_string());
+        }
+    }
+    None
 }
 
 /// Run one bounded command under a concurrency permit and the request timeout.
@@ -293,148 +340,4 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-    use std::time::Duration;
-
-    use myrlet_protocol::{MyrletHome, WorkerId};
-    use tokio::sync::{mpsc, oneshot};
-
-    use super::*;
-    use crate::config::HubConfig;
-    use crate::state::{HubState, LiveWorker};
-
-    fn state() -> HubState {
-        let home = tempfile::tempdir().unwrap();
-        let config = HubConfig {
-            bind_addr: "127.0.0.1:0".parse().unwrap(),
-            admin_token: "admin".into(),
-            home: MyrletHome::resolve(Some(home.path())).unwrap(),
-            shutdown_timeout_ms: 1_000,
-            ui_enabled: false,
-        };
-        HubState::new(
-            config,
-            Arc::new(myrlet_store::HubStore::open_in_memory().unwrap()),
-            "hub_test".into(),
-        )
-    }
-
-    fn live(connection_id: &str) -> LiveWorker {
-        let (tx, _rx) = mpsc::channel(1);
-        LiveWorker {
-            connection_id: connection_id.to_owned(),
-            tx,
-        }
-    }
-
-    /// Whether an `ApiError` is the `409 StaleWrite` a superseded connection receives.
-    fn is_stale_write<T>(result: Result<T, ApiError>) -> bool {
-        matches!(
-            result,
-            Err(ref error)
-                if error.status() == axum::http::StatusCode::CONFLICT
-                    && error.code() == "StaleWrite"
-        )
-    }
-
-    /// A request whose connection was superseded before its mutation is rejected at the
-    /// mutation boundary, even though it passed the earlier, unfenced check.
-    #[tokio::test]
-    async fn a_superseded_connection_cannot_commit_under_the_fence() {
-        let state = state();
-        let worker = WorkerId::new("wkr_000000000000");
-        state
-            .register_connection(worker.clone(), live("conn_old"))
-            .await;
-        // The handler's early check passes for the old token.
-        assert!(state.is_current_connection(&worker, "conn_old"));
-        // A newer session installs itself before the old request reaches its mutation.
-        state
-            .register_connection(worker.clone(), live("conn_new"))
-            .await;
-
-        let result = fenced_write(&state, &worker, "conn_old", || async {
-            Ok::<_, ApiError>("committed")
-        })
-        .await;
-        assert!(
-            is_stale_write(result),
-            "the superseded request commits nothing"
-        );
-    }
-
-    /// The fence is held across the mutation, so connection replacement cannot interleave
-    /// between the token check and the Store write.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn connection_replacement_cannot_interleave_inside_the_fenced_mutation() {
-        let state = state();
-        let worker = WorkerId::new("wkr_000000000000");
-        state
-            .register_connection(worker.clone(), live("conn_current"))
-            .await;
-
-        let (entered_tx, entered_rx) = oneshot::channel();
-        let (release_tx, release_rx) = oneshot::channel();
-        let mutation = tokio::spawn({
-            let state = state.clone();
-            let worker = worker.clone();
-            async move {
-                fenced_write(&state, &worker, "conn_current", || async move {
-                    // The mutation has begun while the fence is held.
-                    let _ = entered_tx.send(());
-                    let _ = release_rx.await;
-                    Ok::<_, ApiError>("committed")
-                })
-                .await
-            }
-        });
-        entered_rx.await.expect("the mutation started");
-
-        // Replacement must block on the same fence, not slip between check and write.
-        let mut replacement = tokio::spawn({
-            let state = state.clone();
-            let worker = worker.clone();
-            async move { state.register_connection(worker, live("conn_newer")).await }
-        });
-        assert!(
-            tokio::time::timeout(Duration::from_millis(100), &mut replacement)
-                .await
-                .is_err(),
-            "connection replacement waits for the in-flight fenced mutation"
-        );
-
-        release_tx.send(()).expect("release the mutation");
-        assert_eq!(
-            mutation.await.unwrap().unwrap(),
-            "committed",
-            "the current connection's mutation commits"
-        );
-        // Only after the mutation releases the fence does replacement install the new one.
-        replacement.await.expect("replacement completes");
-        assert!(state.is_current_connection(&worker, "conn_newer"));
-    }
-
-    /// Both Worker write headers share one reader and one length bound; only an absent or
-    /// empty connection token retains its established `409 StaleWrite` meaning.
-    #[test]
-    fn worker_write_headers_share_one_reader_and_length_bound() {
-        let overlong = "x".repeat(MAX_IDEMPOTENCY_KEY_BYTES + 1);
-        let mut headers = HeaderMap::new();
-        headers.insert("idempotency-key", overlong.parse().unwrap());
-        let key = idempotency_key(&headers).unwrap_err();
-        assert_eq!(key.status(), axum::http::StatusCode::BAD_REQUEST);
-        assert_eq!(key.code(), "BadRequest");
-
-        let mut headers = HeaderMap::new();
-        headers.insert(CONNECTION_ID_HEADER, overlong.parse().unwrap());
-        let connection = connection_id(&headers).unwrap_err();
-        assert_eq!(connection.status(), key.status());
-        assert_eq!(connection.code(), key.code());
-
-        assert!(is_stale_write(connection_id(&HeaderMap::new())));
-        let mut valid = HeaderMap::new();
-        valid.insert(CONNECTION_ID_HEADER, " conn_current ".parse().unwrap());
-        assert_eq!(connection_id(&valid).unwrap(), "conn_current");
-    }
-}
+mod tests;

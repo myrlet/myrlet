@@ -157,3 +157,28 @@ async fn cancel_surfaces_the_hub_forbidden_response() {
         Some("Bearer worker-bearer")
     );
 }
+
+#[tokio::test]
+async fn hub_error_details_are_appended_to_human_output() {
+    let hub = Hub::with_cancel_reply(CancelReply::InvalidInput);
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer");
+
+    let (code, _, err) = run_with_home(
+        &["tasks", "cancel", "task_related"],
+        &url,
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(
+        err.contains("Hub returned 400 (InvalidInput): the reason is too long"),
+        "{err}"
+    );
+    assert!(err.contains("hint: keep it under 2000 characters"), "{err}");
+    assert!(err.contains("field: reason"), "{err}");
+    assert!(err.contains("param: reason"), "{err}");
+    // The connection credential is never echoed alongside the error details.
+    assert!(!err.contains("worker-bearer"), "{err}");
+}

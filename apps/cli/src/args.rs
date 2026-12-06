@@ -3,8 +3,6 @@
 //! Shared scanning primitives live here; each command domain (`tasks`, `workers`, `setup`,
 //! `local`) parses its own flags so the grammar stays next to the behavior it selects.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use myrlet_protocol::{
     ExecutorKind, PermissionTier, TaskDefinition, TaskId, TaskStatus, TaskTreeDirection, WorkerId,
     WorkspaceId,
@@ -12,23 +10,48 @@ use myrlet_protocol::{
 
 use crate::CliError;
 
+mod flags;
+mod flagsets;
 mod local;
 mod setup;
 mod tasks;
 mod workers;
+
+use flags::suggest;
+pub(crate) use flags::RawArgs;
 
 pub use tasks::TaskRoutingUpdate;
 
 /// Default Hub base URL when `MYRLET_HUB_URL` is unset.
 pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 
-/// Flags that take no value. Routing "clear" flags belong to `tasks update`.
-const BOOLEAN_FLAGS: &[&str] = &[
-    "--clear-capabilities",
-    "--clear-preferred-worker",
-    "--clear-preferred-role",
-    "--clear-preferred-executor-kind",
+/// Top-level command names, used only to suggest a likely typo.
+const TOP_LEVEL_COMMANDS: &[&str] = &[
+    "tasks",
+    "workers",
+    "workspaces",
+    "prompts",
+    "skills",
+    "bindings",
+    "capabilities",
+    "stats",
+    "policy",
+    "events",
+    "context",
+    "result",
+    "progress",
+    "done",
+    "deliverable",
 ];
+
+/// A parse failure plus the `--json` choice observed so far.
+///
+/// Parsing can fail before the global flag is reached, so the error path reports the
+/// flag it can see and falls back to the raw invocation.
+pub struct ParseFailure {
+    pub error: CliError,
+    pub json: bool,
+}
 
 /// Parsed command line: the global `--json` flag plus the selected command.
 pub struct ParsedCli {
@@ -350,15 +373,47 @@ fn usage(message: impl Into<String>) -> CliError {
     CliError::Usage(message.into())
 }
 
+/// Report an unknown top-level command, suggesting the closest known name.
+fn unknown_top_level(raw: &str) -> CliError {
+    CliError::Usage(with_suggestion(
+        format!("unknown command {raw:?}"),
+        raw,
+        TOP_LEVEL_COMMANDS,
+    ))
+}
+
+/// Report an unknown subcommand, suggesting the closest name in that group.
+pub(super) fn unknown_subcommand(group: &str, raw: &str, candidates: &[&str]) -> CliError {
+    CliError::Usage(with_suggestion(
+        format!("unknown {group} command {raw:?}"),
+        raw,
+        candidates,
+    ))
+}
+
+fn with_suggestion(mut message: String, raw: &str, candidates: &[&str]) -> String {
+    if let Some(hint) = suggest(raw, candidates.iter().copied()) {
+        message.push_str(&format!("\nhint: did you mean {hint:?}?"));
+    }
+    message
+}
+
 /// Parse the arguments after the executable name.
-pub fn parse_args(args: &[String]) -> Result<ParsedCli, CliError> {
+pub fn parse_args(args: &[String]) -> Result<ParsedCli, ParseFailure> {
     let mut scanner = Scanner::new(args);
     let command = match parse_command(&mut scanner) {
         Ok(command) => command,
         // A `--help` in a command's flag position wins over that command's own
         // diagnostics, so `tasks show --help` still prints the reference.
         Err(_) if scanner.help => Command::Help,
-        Err(error) => return Err(error),
+        // `scanner.json` is set only where a flag name is expected, so a value flag whose
+        // value happens to be `--json` never switches the error format.
+        Err(error) => {
+            return Err(ParseFailure {
+                error,
+                json: scanner.json,
+            })
+        }
     };
     Ok(ParsedCli {
         json: scanner.json,
@@ -366,7 +421,7 @@ pub fn parse_args(args: &[String]) -> Result<ParsedCli, CliError> {
     })
 }
 
-struct Scanner {
+pub(crate) struct Scanner {
     tokens: Vec<String>,
     position: usize,
     /// The global `--json` output flag, set wherever a flag name is expected.
@@ -416,124 +471,6 @@ impl Scanner {
     }
 }
 
-#[derive(Default)]
-struct RawArgs {
-    positionals: Vec<String>,
-    bools: BTreeSet<String>,
-    values: BTreeMap<String, Vec<String>>,
-}
-
-impl RawArgs {
-    fn parse(scanner: &mut Scanner) -> Result<Self, CliError> {
-        let mut raw = Self::default();
-        while let Some(token) = scanner.take_token() {
-            match token.as_str() {
-                // Global flags are recognized here because this loop only sees tokens in
-                // flag or positional position; a flag's value never reaches it.
-                "--json" => scanner.json = true,
-                "--help" | "-h" => scanner.help = true,
-                _ => {
-                    if let Some(name) = token.strip_prefix("--") {
-                        let flag = format!("--{name}");
-                        if BOOLEAN_FLAGS.contains(&flag.as_str()) {
-                            raw.bools.insert(flag);
-                        } else {
-                            let value = scanner.value(&flag)?;
-                            raw.values.entry(flag).or_default().push(value);
-                        }
-                    } else {
-                        raw.positionals.push(token);
-                    }
-                }
-            }
-        }
-        Ok(raw)
-    }
-
-    fn positional(&mut self, usage: &str) -> Result<String, CliError> {
-        if self.positionals.is_empty() {
-            return Err(CliError::Usage(format!("missing argument for {usage}")));
-        }
-        Ok(self.positionals.remove(0))
-    }
-
-    fn optional_positional(&mut self) -> Option<String> {
-        if self.positionals.is_empty() {
-            None
-        } else {
-            Some(self.positionals.remove(0))
-        }
-    }
-
-    fn single(&mut self, flag: &str) -> Result<Option<String>, CliError> {
-        match self.values.remove(flag) {
-            None => Ok(None),
-            Some(mut values) if values.len() == 1 => Ok(values.pop()),
-            Some(_) => Err(CliError::Usage(format!("{flag} may only be given once"))),
-        }
-    }
-
-    fn required(&mut self, flag: &str) -> Result<String, CliError> {
-        self.single(flag)?
-            .ok_or_else(|| CliError::Usage(format!("missing required {flag}")))
-    }
-
-    fn list(&mut self, flag: &str) -> Vec<String> {
-        self.values.remove(flag).unwrap_or_default()
-    }
-
-    fn present(&self, flag: &str) -> bool {
-        self.values.contains_key(flag)
-    }
-
-    /// Consume a value-less flag, reporting whether it was present.
-    fn flag(&mut self, flag: &str) -> bool {
-        self.bools.remove(flag)
-    }
-
-    fn boolean(&mut self, flag: &str) -> Result<Option<bool>, CliError> {
-        match self.single(flag)? {
-            None => Ok(None),
-            Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
-                "true" | "1" | "yes" | "on" => Ok(Some(true)),
-                "false" | "0" | "no" | "off" => Ok(Some(false)),
-                _ => Err(CliError::Usage(format!(
-                    "{flag} expects true or false, got {raw:?}"
-                ))),
-            },
-        }
-    }
-
-    fn number<T: std::str::FromStr>(&mut self, flag: &str) -> Result<Option<T>, CliError> {
-        match self.single(flag)? {
-            None => Ok(None),
-            Some(raw) => raw
-                .parse()
-                .map(Some)
-                .map_err(|_| CliError::Usage(format!("{flag} expects a number, got {raw:?}"))),
-        }
-    }
-
-    fn finish(&self, command: &str) -> Result<(), CliError> {
-        if let Some(extra) = self.positionals.first() {
-            return Err(CliError::Usage(format!(
-                "unexpected argument {extra:?} for {command}"
-            )));
-        }
-        if let Some(flag) = self
-            .values
-            .keys()
-            .next()
-            .or_else(|| self.bools.iter().next())
-        {
-            return Err(CliError::Usage(format!(
-                "unexpected argument {flag:?} for {command}"
-            )));
-        }
-        Ok(())
-    }
-}
-
 fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
     // Global flags are only recognized where a flag name is expected, never in a
     // position occupied by a value.
@@ -572,7 +509,7 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
         Some("progress") => parse_group(scanner, local::parse_progress, Command::Local),
         Some("done") => parse_group(scanner, local::parse_done, Command::Local),
         Some("deliverable") => parse_group(scanner, local::parse_deliverable, Command::Local),
-        Some(other) => Err(CliError::Usage(format!("unknown command {other:?}"))),
+        Some(other) => Err(unknown_top_level(other)),
         None => Err(CliError::Usage("missing command".to_string())),
     }
 }

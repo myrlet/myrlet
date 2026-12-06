@@ -23,11 +23,24 @@ pub const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
 /// client can explain the failure without inventing its own policy. Both are absent on
 /// every other error, including `401`, which must not describe the credential, and the
 /// ownership denial `403 NotTaskOwner`.
+///
+/// `field`, `param`, and `hint` let a caller that never reads the documentation correct a
+/// rejected request without guessing: they name the offending body field, query/path/header
+/// parameter, and the next action. `requestId` is present only on `5xx`, where it correlates
+/// the response with the Hub log; it is never an authorization or lookup capability.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ErrorResponse {
     pub error: String,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub required_tier: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
