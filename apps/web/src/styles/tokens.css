@@ -1,27 +1,38 @@
 /*
  * Myrlet design tokens — "Quiet Precision".
  *
- * One semantic contract, two visual themes:
- *   light (cool luminous light) · dark (machined dark)
+ * One semantic contract, three resolved modes:
+ *   System (prefers-color-scheme, zero flash) · Light · Dark
  *
- * Follows the browser's `prefers-color-scheme` by default (zero flash before
- * hydration, zero inline script), and honours explicit `data-theme="light"` or
- * `data-theme="dark"` overrides. Every status colour is always paired with
+ * `data-theme="light" | "dark"` is written by useAppearance; before hydration
+ * the media query supplies the dark palette. Every status colour pairs with
  * explicit text and a shape glyph, so colour alone never carries meaning.
  */
 
+/* ===================================================================== */
+/* Shared dimensions, motion, and layout                                */
+/* ===================================================================== */
 :root {
-  --type-panel-title: 16px;
-  --type-item-title: 14px;
-  --type-body: 13px;
-  --type-fact: 12px;
-  --type-meta: 11px;
+  /* Typography: one 7-step scale; semantic roles alias a step. --------- */
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 15px;
+  --text-xl: 18px;
+  --text-2xl: 24px;
 
-  /* Typography -------------------------------------------------------- */
+  --type-meta: var(--text-xs);
+  --type-fact: var(--text-sm);
+  --type-body: var(--text-md);
+  --type-item-title: var(--text-lg);
+  --type-panel-title: var(--text-lg);
+
+  /* Fonts ------------------------------------------------------------- */
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
 
-  /* Spacing scale ----------------------------------------------------- */
+  /* Spacing ----------------------------------------------------------- */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -34,15 +45,14 @@
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-pill: 999px;
 
   /* Motion: explicit curves and transitions only ---------------------- */
   --duration-fast: 120ms;
   --duration-base: 180ms;
-  --duration-slow: 240ms;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --ease-standard: var(--ease-out);
   --transition-colors: background-color 120ms var(--ease-out),
     border-color 120ms var(--ease-out), color 120ms var(--ease-out);
   --transition-control: background-color 120ms var(--ease-out),
@@ -53,315 +63,185 @@
 
   /* Layout ------------------------------------------------------------ */
   --view-header-height: 52px;
-  /* The unified filter bar and the Board toolbar stack under the app bar; the
-     floating Inspector starts below both so it never covers a filter control. */
+  /* The filter bar and Board toolbar stack under the app bar; the floating
+     Inspector starts below both so it never covers a filter control. */
   --filter-bar-height: 44px;
   --atlas-toolbar-height: 38px;
-  --header-height: 52px;
   --status-bar-height: 26px;
-  --row-height: 38px;
   --control-compact: 28px;
   --control-default: 32px;
-  --tree-indent: 18px;
   --inspector-width: 420px;
-  --detail-width: 420px;
 
   /* Focus ------------------------------------------------------------- */
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
 
-  /* Terminal surfaces: deliberately dark in both themes. */
+  /* Terminal surfaces: deliberately dark in both themes. -------------- */
   --terminal-bg: #0d1117;
   --terminal-fg: #e6edf3;
-  --terminal-muted: #8b949e;
   --terminal-border: #21262d;
 
-  /* Overlay stacking order ------------------------------------------- */
+  /* Overlay stacking order -------------------------------------------- */
   --z-status-bar: 20;
   --z-inspector: 60;
   --z-overlay: 200;
   --z-toast: 300;
+
+  /* Theme-invariant aliases (resolve against the active palette). ----- */
+  --atlas-edge-dependency: var(--text-secondary);
+  --atlas-running-blue: var(--status-dispatched-fg);
 }
 
 /* ===================================================================== */
-/* 1. Light — cool luminous surface (default when browser prefers light) */
+/* Light — cool luminous surface                                        */
 /* ===================================================================== */
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --bg-canvas: #f6f7f9;
-  --bg-surface: #ffffff;
-  --bg-elevated: #ffffff;
-  --bg-well: #f0f2f5;
-  --bg-subtle: #f0f2f5;
-  --bg-hover: #f1f3f6;
-  --bg-active: #e9ecf1;
-  --bg-selected: #f3f1ff;
-  --bg-overlay: rgba(17, 24, 39, 0.32);
+  /* Surfaces */
+  --bg-canvas: #f6f7f9; --bg-surface: #ffffff; --bg-well: #f0f2f5; --bg-hover: #f1f3f6;
+  --bg-active: #e9ecf1; --bg-selected: #f3f1ff; --bg-overlay: rgba(17, 24, 39, 0.32);
 
-  --border-subtle: #e4e7ec;
-  --border-default: #d5dae2;
-  --border-strong: #b7bfcc;
+  /* Borders */
+  --border-subtle: #e4e7ec; --border-default: #d5dae2; --border-strong: #b7bfcc;
 
-  --text-primary: #111827;
-  --text-secondary: #525c6a;
-  --text-muted: #616b7a;
-  --text-inverse: #ffffff;
+  /* Text */
+  --text-primary: #111827; --text-secondary: #525c6a; --text-muted: #616b7a;
 
-  --accent: #5b4fcf;
-  --accent-hover: #4a3fba;
-  --accent-fg: #ffffff;
-  --accent-soft: #f3f1ff;
-
-  --control-primary-bg: #181a1f;
-  --control-primary-bg-hover: #272b33;
-  --control-primary-fg: #ffffff;
-
+  /* Accent & primary controls */
+  --accent: #5b4fcf; --accent-hover: #4a3fba; --accent-fg: #ffffff; --accent-soft: #f3f1ff;
+  --control-primary-bg: #181a1f; --control-primary-bg-hover: #272b33; --control-primary-fg: #ffffff;
   --focus-ring: #5b4fcf;
 
+  /* Elevation */
   --shadow-overlay: 0 16px 40px rgba(17, 24, 39, 0.16);
   --shadow-popover: 0 8px 24px rgba(17, 24, 39, 0.12);
   --shadow-card: 0 1px 2px rgba(17, 24, 39, 0.04);
-  --atlas-card-shadow: 0 1px 2px rgba(17, 24, 39, 0.05),
-    0 6px 16px -12px rgba(17, 24, 39, 0.18);
-  --atlas-card-selected-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent),
-    0 8px 22px -14px rgba(17, 24, 39, 0.24);
-  --atlas-dim-detail-opacity: 0.72;
-  --atlas-edge-dependency: var(--text-secondary);
-  --atlas-running-blue: var(--status-dispatched-fg);
+  --atlas-card-shadow: 0 1px 2px rgba(17, 24, 39, 0.05), 0 6px 16px -12px rgba(17, 24, 39, 0.18);
+
+  /* Atlas */
   --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 9%, transparent);
   --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 40%, transparent);
   --atlas-running-blue-glow: 0 0 0 1px color-mix(in srgb, var(--status-dispatched-fg) 10%, transparent), 0 8px 24px -10px color-mix(in srgb, var(--status-dispatched-fg) 28%, transparent);
-  --atlas-queued-amber: #b45309;
-  --atlas-queued-amber-soft: rgba(217, 119, 6, 0.07);
+  --atlas-queued-amber: #b45309; --atlas-queued-amber-soft: rgba(217, 119, 6, 0.07);
   --atlas-queued-amber-border: rgba(217, 119, 6, 0.36);
-  --atlas-hatch-stripe: rgba(17, 24, 39, 0.06);
-  --atlas-held-border: #9aa4b4;
+  --atlas-hatch-stripe: rgba(17, 24, 39, 0.06); --atlas-held-border: #9aa4b4;
 
-  /* Task status: held — neutral slate */
-  --status-held-fg: #4b5563;
-  --status-held-bg: #f2f4f7;
-  --status-held-border: #dde2e9;
+  /* Task status: held */
+  --status-held-fg: #4b5563; --status-held-bg: #f2f4f7; --status-held-border: #dde2e9;
 
-  /* Task status: queued — calm amber */
-  --status-queued-fg: #7a5a13;
-  --status-queued-bg: #fff7e6;
-  --status-queued-border: #edd9a8;
+  /* Task status: queued */
+  --status-queued-fg: #7a5a13; --status-queued-bg: #fff7e6; --status-queued-border: #edd9a8;
 
-  /* Task status: dispatched — steel blue */
-  --status-dispatched-fg: #1e5fa8;
-  --status-dispatched-bg: #eaf2fb;
+  /* Task status: dispatched */
+  --status-dispatched-fg: #1e5fa8; --status-dispatched-bg: #eaf2fb;
   --status-dispatched-border: #c9ddf2;
 
-  /* Task status: finished — neutral ("Finished", never a verdict) */
-  --status-finished-fg: #4b5563;
-  --status-finished-bg: #f2f4f7;
-  --status-finished-border: #dde2e9;
+  /* Task status: finished */
+  --status-finished-fg: #4b5563; --status-finished-bg: #f2f4f7; --status-finished-border: #dde2e9;
 
-  /* Task status: cancelled — muted rust */
-  --status-cancelled-fg: #9a3f2e;
-  --status-cancelled-bg: #fcede9;
+  /* Task status: cancelled */
+  --status-cancelled-fg: #9a3f2e; --status-cancelled-bg: #fcede9;
   --status-cancelled-border: #f0cfc6;
 
   /* Worker connectivity */
-  --status-online-fg: #2f6b57;
-  --status-online-bg: #e8f4ee;
-  --status-online-border: #c4e0d2;
-
-  --status-offline-fg: #626c7a;
-  --status-offline-bg: #f2f4f7;
-  --status-offline-border: #dde2e9;
-
-  --status-revoked-fg: #9a3f2e;
-  --status-revoked-bg: #fcede9;
-  --status-revoked-border: #f0cfc6;
-
-  /* Worker awaiting Admin approval — connected, not yet admitted to scheduling */
-  --status-pending-fg: #7a5a12;
-  --status-pending-bg: #fbf3de;
-  --status-pending-border: #eeddb0;
+  --status-online-fg: #2f6b57; --status-online-bg: #e8f4ee; --status-online-border: #c4e0d2;
+  --status-offline-fg: #626c7a; --status-offline-bg: #f2f4f7; --status-offline-border: #dde2e9;
+  --status-revoked-fg: #9a3f2e; --status-revoked-bg: #fcede9; --status-revoked-border: #f0cfc6;
+  --status-pending-fg: #7a5a12; --status-pending-bg: #fbf3de; --status-pending-border: #eeddb0;
 }
 
 /* ===================================================================== */
-/* 2. Dark — machined dark (browser dark preference or explicit override) */
+/* Dark — machined dark. The media query covers System before hydration. */
+/* Group order and token set mirror Light exactly.                       */
 /* ===================================================================== */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    --bg-canvas: #0b0d11;
-    --bg-surface: #11141b;
-    --bg-elevated: #181c25;
-    --bg-well: #181c25;
-    --bg-subtle: #181c25;
-    --bg-hover: #171c25;
-    --bg-active: #1d232e;
-    --bg-selected: #1b1e36;
-    --bg-overlay: rgba(0, 0, 0, 0.68);
+    --bg-canvas: #0b0d11; --bg-surface: #11141b; --bg-well: #181c25; --bg-hover: #171c25;
+    --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.68);
 
-    --border-subtle: #232936;
-    --border-default: #2c3443;
-    --border-strong: #3c4658;
+    --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
 
-    --text-primary: #edf0f5;
-    --text-secondary: #98a2b3;
-    --text-muted: #828c9d;
-    --text-inverse: #0b0d11;
+    --text-primary: #edf0f5; --text-secondary: #98a2b3; --text-muted: #828c9d;
 
-    --accent: #818cf8;
-    --accent-hover: #a5b4fc;
-    --accent-fg: #0b0d11;
-    --accent-soft: #1b1e36;
-
-    --control-primary-bg: #edf0f5;
-    --control-primary-bg-hover: #ffffff;
-    --control-primary-fg: #0b0d11;
-
-    --focus-ring: #818cf8;
+    --accent: #818cf8; --accent-hover: #a5b4fc; --accent-fg: #0b0d11; --accent-soft: #1b1e36;
+    --control-primary-bg: #edf0f5; --control-primary-bg-hover: #ffffff;
+    --control-primary-fg: #0b0d11; --focus-ring: #818cf8;
 
     --shadow-overlay: 0 18px 44px rgba(0, 0, 0, 0.62);
-    --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5);
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --atlas-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.34),
-      0 6px 16px -10px rgba(0, 0, 0, 0.5);
-    --atlas-card-selected-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent),
-      var(--shadow-popover);
-    --atlas-dim-detail-opacity: 0.62;
-    --atlas-edge-dependency: var(--text-secondary);
-    --atlas-running-blue: var(--status-dispatched-fg);
+    --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5); --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --atlas-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.34), 0 6px 16px -10px rgba(0, 0, 0, 0.5);
+
     --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 13%, transparent);
     --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 45%, transparent);
     --atlas-running-blue-glow: 0 0 0 1px color-mix(in srgb, var(--status-dispatched-fg) 14%, transparent), 0 10px 28px -10px color-mix(in srgb, var(--status-dispatched-fg) 34%, transparent);
-    --atlas-queued-amber: #f59e0b;
-    --atlas-queued-amber-soft: rgba(245, 158, 11, 0.09);
+    --atlas-queued-amber: #f59e0b; --atlas-queued-amber-soft: rgba(245, 158, 11, 0.09);
     --atlas-queued-amber-border: rgba(245, 158, 11, 0.42);
-    --atlas-hatch-stripe: rgba(255, 255, 255, 0.08);
-    --atlas-held-border: #64748b;
+    --atlas-hatch-stripe: rgba(255, 255, 255, 0.08); --atlas-held-border: #64748b;
 
-    --status-held-fg: #aeb8c6;
-    --status-held-bg: #171b23;
-    --status-held-border: #2b3342;
+    --status-held-fg: #aeb8c6; --status-held-bg: #171b23; --status-held-border: #2b3342;
 
-    --status-queued-fg: #e4b85e;
-    --status-queued-bg: #2a2313;
-    --status-queued-border: #4a3e1f;
+    --status-queued-fg: #e4b85e; --status-queued-bg: #2a2313; --status-queued-border: #4a3e1f;
 
-    --status-dispatched-fg: #7fb6f0;
-    --status-dispatched-bg: #12202f;
+    --status-dispatched-fg: #7fb6f0; --status-dispatched-bg: #12202f;
     --status-dispatched-border: #24425f;
 
-    --status-finished-fg: #aeb8c6;
-    --status-finished-bg: #171b23;
-    --status-finished-border: #2b3342;
+    --status-finished-fg: #aeb8c6; --status-finished-bg: #171b23; --status-finished-border: #2b3342;
 
-    --status-cancelled-fg: #f0907e;
-    --status-cancelled-bg: #2a1815;
+    --status-cancelled-fg: #f0907e; --status-cancelled-bg: #2a1815;
     --status-cancelled-border: #4e2b24;
 
-    --status-online-fg: #6fd3b5;
-    --status-online-bg: #0f2420;
-    --status-online-border: #1e4a3e;
-
-    --status-offline-fg: #98a2b3;
-    --status-offline-bg: #171b23;
-    --status-offline-border: #2b3342;
-
-    --status-revoked-fg: #f0907e;
-    --status-revoked-bg: #2a1815;
-    --status-revoked-border: #4e2b24;
-
-    --status-pending-fg: #e8c069;
-    --status-pending-bg: #2a2314;
-    --status-pending-border: #4e412a;
+    --status-online-fg: #6fd3b5; --status-online-bg: #0f2420; --status-online-border: #1e4a3e;
+    --status-offline-fg: #98a2b3; --status-offline-bg: #171b23; --status-offline-border: #2b3342;
+    --status-revoked-fg: #f0907e; --status-revoked-bg: #2a1815; --status-revoked-border: #4e2b24;
+    --status-pending-fg: #e8c069; --status-pending-bg: #2a2314; --status-pending-border: #4e412a;
   }
 }
 
+/* Explicit Dark override, independent of the OS preference. */
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bg-canvas: #0b0d11;
-  --bg-surface: #11141b;
-  --bg-elevated: #181c25;
-  --bg-well: #181c25;
-  --bg-subtle: #181c25;
-  --bg-hover: #171c25;
-  --bg-active: #1d232e;
-  --bg-selected: #1b1e36;
-  --bg-overlay: rgba(0, 0, 0, 0.68);
+  --bg-canvas: #0b0d11; --bg-surface: #11141b; --bg-well: #181c25; --bg-hover: #171c25;
+  --bg-active: #1d232e; --bg-selected: #1b1e36; --bg-overlay: rgba(0, 0, 0, 0.68);
 
-  --border-subtle: #232936;
-  --border-default: #2c3443;
-  --border-strong: #3c4658;
+  --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
 
-  --text-primary: #edf0f5;
-  --text-secondary: #98a2b3;
-  --text-muted: #828c9d;
-  --text-inverse: #0b0d11;
+  --text-primary: #edf0f5; --text-secondary: #98a2b3; --text-muted: #828c9d;
 
-  --accent: #818cf8;
-  --accent-hover: #a5b4fc;
-  --accent-fg: #0b0d11;
-  --accent-soft: #1b1e36;
-
-  --control-primary-bg: #edf0f5;
-  --control-primary-bg-hover: #ffffff;
-  --control-primary-fg: #0b0d11;
-
+  --accent: #818cf8; --accent-hover: #a5b4fc; --accent-fg: #0b0d11; --accent-soft: #1b1e36;
+  --control-primary-bg: #edf0f5; --control-primary-bg-hover: #ffffff; --control-primary-fg: #0b0d11;
   --focus-ring: #818cf8;
 
   --shadow-overlay: 0 18px 44px rgba(0, 0, 0, 0.62);
-  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --atlas-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.34),
-    0 6px 16px -10px rgba(0, 0, 0, 0.5);
-  --atlas-card-selected-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent),
-    var(--shadow-popover);
-  --atlas-dim-detail-opacity: 0.62;
-  --atlas-edge-dependency: var(--text-secondary);
-  --atlas-running-blue: var(--status-dispatched-fg);
+  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5); --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --atlas-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.34), 0 6px 16px -10px rgba(0, 0, 0, 0.5);
+
   --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 13%, transparent);
   --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 45%, transparent);
   --atlas-running-blue-glow: 0 0 0 1px color-mix(in srgb, var(--status-dispatched-fg) 14%, transparent), 0 10px 28px -10px color-mix(in srgb, var(--status-dispatched-fg) 34%, transparent);
-  --atlas-queued-amber: #f59e0b;
-  --atlas-queued-amber-soft: rgba(245, 158, 11, 0.09);
+  --atlas-queued-amber: #f59e0b; --atlas-queued-amber-soft: rgba(245, 158, 11, 0.09);
   --atlas-queued-amber-border: rgba(245, 158, 11, 0.42);
-  --atlas-hatch-stripe: rgba(255, 255, 255, 0.08);
-  --atlas-held-border: #64748b;
+  --atlas-hatch-stripe: rgba(255, 255, 255, 0.08); --atlas-held-border: #64748b;
 
-  --status-held-fg: #aeb8c6;
-  --status-held-bg: #171b23;
-  --status-held-border: #2b3342;
+  --status-held-fg: #aeb8c6; --status-held-bg: #171b23; --status-held-border: #2b3342;
 
-  --status-queued-fg: #e4b85e;
-  --status-queued-bg: #2a2313;
-  --status-queued-border: #4a3e1f;
+  --status-queued-fg: #e4b85e; --status-queued-bg: #2a2313; --status-queued-border: #4a3e1f;
 
-  --status-dispatched-fg: #7fb6f0;
-  --status-dispatched-bg: #12202f;
+  --status-dispatched-fg: #7fb6f0; --status-dispatched-bg: #12202f;
   --status-dispatched-border: #24425f;
 
-  --status-finished-fg: #aeb8c6;
-  --status-finished-bg: #171b23;
-  --status-finished-border: #2b3342;
+  --status-finished-fg: #aeb8c6; --status-finished-bg: #171b23; --status-finished-border: #2b3342;
 
-  --status-cancelled-fg: #f0907e;
-  --status-cancelled-bg: #2a1815;
+  --status-cancelled-fg: #f0907e; --status-cancelled-bg: #2a1815;
   --status-cancelled-border: #4e2b24;
 
-  --status-online-fg: #6fd3b5;
-  --status-online-bg: #0f2420;
-  --status-online-border: #1e4a3e;
-
-  --status-offline-fg: #98a2b3;
-  --status-offline-bg: #171b23;
-  --status-offline-border: #2b3342;
-
-  --status-revoked-fg: #f0907e;
-  --status-revoked-bg: #2a1815;
-  --status-revoked-border: #4e2b24;
-
-  --status-pending-fg: #e8c069;
-  --status-pending-bg: #2a2314;
-  --status-pending-border: #4e412a;
+  --status-online-fg: #6fd3b5; --status-online-bg: #0f2420; --status-online-border: #1e4a3e;
+  --status-offline-fg: #98a2b3; --status-offline-bg: #171b23; --status-offline-border: #2b3342;
+  --status-revoked-fg: #f0907e; --status-revoked-bg: #2a1815; --status-revoked-border: #4e2b24;
+  --status-pending-fg: #e8c069; --status-pending-bg: #2a2314; --status-pending-border: #4e412a;
 }
+

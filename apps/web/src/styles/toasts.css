@@ -7,7 +7,7 @@
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   pointer-events: none;
 }
 
@@ -17,13 +17,13 @@
   gap: 10px;
   min-width: 240px;
   max-width: 360px;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
   color: var(--text-primary);
   box-shadow: var(--shadow-overlay);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   pointer-events: auto;
   animation: toast-enter var(--duration-base) var(--ease-out);
 }

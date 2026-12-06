@@ -8,7 +8,7 @@
   z-index: var(--z-overlay);
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: var(--space-4);
   background: var(--bg-overlay);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
@@ -23,7 +23,7 @@
   max-height: 86vh;
   overflow: hidden;
   border: 1px solid var(--border-default);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--bg-surface) 95%, transparent);
   box-shadow: var(--shadow-overlay);
   color: var(--text-primary);
@@ -62,14 +62,14 @@
 }
 
 /* Pairing dialog: a native modal inside the overlay. */
-.worker-pair-dialog { margin: auto; padding: 0; width: min(420px, 90vw); max-height: 85vh; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-surface); color: var(--text-primary); }
+.worker-pair-dialog { margin: auto; padding: 0; width: min(420px, 90vw); max-height: 85vh; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--bg-surface); color: var(--text-primary); }
 .worker-pair-dialog::backdrop { background: var(--bg-overlay); }
 .worker-pair-dialog .pairing-card { position: relative; border: 0; margin: 0; padding: 22px; border-radius: 0; background: transparent; }
 .worker-pair-dialog .pairing-controls { grid-template-columns: 1fr; gap: 14px; }
-.worker-pair-dialog .pairing-action { justify-content: flex-end; gap: 8px; }
+.worker-pair-dialog .pairing-action { justify-content: flex-end; gap: var(--space-2); }
 .worker-pair-dialog .pairing-card .terminal-command { white-space: normal; overflow-wrap: anywhere; }
 .worker-pair-dialog .pairing-card .terminal-bar { display: grid; align-items: start; }
 .worker-pair-dialog .terminal-bar button { justify-self: start; }
-.worker-pair-dialog .pairing-description { margin: 4px 0 0; }
+.worker-pair-dialog .pairing-description { margin: var(--space-1) 0 0; }
 .pair-dialog-heading { display: flex; justify-content: space-between; gap: 15px; align-items: center; }
 .worker-pair-dialog .pairing-result { padding: 0; border: none; }

@@ -2,12 +2,12 @@
 .result-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .result-recorded {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -15,7 +15,7 @@
 /* Overview preview. Clipping happens after measuring the painted result, so
    the clip box simply hides anything past the last fully visible block. */
 .result-preview {
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-canvas);
@@ -30,7 +30,7 @@
 .result-reader-fallback {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -41,12 +41,12 @@
 }
 
 .result-markdown {
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-canvas);
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   overflow-wrap: anywhere;
   max-height: 420px;
@@ -73,7 +73,7 @@
 .result-markdown h3,
 .result-markdown h4 {
   margin: 14px 0 6px;
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 650;
 }
 .result-markdown p,
@@ -83,7 +83,7 @@
   margin: 6px 0;
 }
 .result-markdown ul,
-.result-markdown ol { padding-left: 20px; }
+.result-markdown ol { padding-left: var(--space-5); }
 .result-markdown a {
   display: inline-flex;
   align-items: center;
@@ -93,15 +93,15 @@
 }
 .result-markdown a:hover { text-decoration: underline; }
 .result-markdown code {
-  padding: 1px 4px;
+  padding: 1px var(--space-1);
   border-radius: var(--radius-xs);
   background: var(--bg-well);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .result-markdown pre {
-  margin: 8px 0;
-  padding: 10px 12px;
+  margin: var(--space-2) 0;
+  padding: 10px var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-well);
@@ -116,14 +116,14 @@
   width: max-content;
   min-width: 100%;
   border-collapse: collapse;
-  margin: 8px 0;
-  font-size: 12px;
+  margin: var(--space-2) 0;
+  font-size: var(--text-sm);
 }
 /* Wide tables scroll inside their own container, never the dialog or pane.
    Cells keep a readable minimum width instead of being crushed to fit. */
 .result-table-scroll {
   max-width: 100%;
-  margin: 8px 0;
+  margin: var(--space-2) 0;
   overflow-x: auto;
   scrollbar-width: thin;
 }
@@ -133,7 +133,7 @@
 .result-markdown th,
 .result-markdown td {
   min-width: 88px;
-  padding: 4px 10px;
+  padding: var(--space-1) 10px;
   border: 1px solid var(--border-subtle);
   text-align: left;
   overflow-wrap: break-word;
@@ -147,5 +147,5 @@
 .result-markdown-image-alt {
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
