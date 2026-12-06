@@ -30,11 +30,6 @@
 .overview-plan-step[data-status="done"] .overview-plan-mark { color: var(--status-online-fg); }
 .overview-plan-step[data-status="running"] .overview-plan-mark { color: var(--status-dispatched-fg); }
 .overview-plan-step[data-status="blocked"] .overview-plan-mark { color: var(--status-held-fg); }
-.overview-plan-running { animation: plan-step-running 900ms linear infinite; }
-@keyframes plan-step-running { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) {
-  .overview-plan-running { animation: none; }
-}
 .overview-plan-step:is([data-status="done"], [data-status="skipped"]) .overview-plan-title { color: var(--text-muted); }
 .overview-plan-title {
   min-width: 0;
