@@ -9,11 +9,14 @@ use crate::harness::{
     shutdown, spawn_daemon, start_hub, write_script,
 };
 
-/// A Process executor that writes one Result, waits for the Hub to hold it, then makes the
-/// file group-readable and overwrites it before exiting.
+/// A Process executor that writes one Result, waits for the Hub to hold it, then atomically
+/// replaces the file with a group-readable copy before exiting.
 ///
 /// The Worker opens the Result file `O_NOFOLLOW` and accepts only an owner-only mode, so the
-/// second content reads as `Unreadable` and must leave the Hub copy untouched.
+/// second content reads as `Unreadable` and must leave the Hub copy untouched. Preparing the
+/// replacement as a sibling and renaming it over the live file matters: writing over the live
+/// file first and chmod-ing it afterwards leaves a window where the private file holds the
+/// second text, and a Worker read in that window would legitimately relay it.
 const BOUNDARY_SCRIPT: &str = r#"#!/bin/sh
 umask 077
 task=""
@@ -33,8 +36,10 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   fi
   sleep 0.2
 done
-printf '# Second result\n' > "$result"
-chmod 0644 "$result"
+# Prepare the unreadable replacement beside the live file, then swap it in atomically.
+printf '# Second result\n' > "$result.next"
+chmod 0644 "$result.next"
+mv "$result.next" "$result"
 "#;
 
 fn boundary_yaml(hub_url: &str, script: &std::path::Path) -> String {

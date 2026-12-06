@@ -154,6 +154,7 @@ async fn the_reader_preserves_frames_across_chunks_and_never_drops_buffered_data
     let address = server.local_addr().unwrap();
     tokio::spawn(async move {
         let (mut socket, _) = server.accept().await.unwrap();
+        read_request_head(&mut socket).await;
         use tokio::io::AsyncWriteExt;
         socket
             .write_all(
@@ -185,6 +186,68 @@ async fn the_reader_preserves_frames_across_chunks_and_never_drops_buffered_data
         }
     }
     assert_eq!(seqs, vec![1, 2, 3]);
+}
+
+#[tokio::test]
+async fn a_response_body_that_ends_early_is_a_transport_error_not_an_end() {
+    // A complete frame delivered before the body is truncated must still be returned, and
+    // the truncation itself must surface as a transport error. Treating it as a normal EOF
+    // would let an interrupted or reset stream pass for a clean server-side end.
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = server.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut socket, _) = server.accept().await.unwrap();
+        read_request_head(&mut socket).await;
+        use tokio::io::AsyncWriteExt;
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        // One complete frame plus the first half of the next, then a clean close that is
+        // still short of the declared length.
+        socket
+            .write_all(b"data: {\"seq\":1}\n\ndata: {\"se")
+            .await
+            .unwrap();
+        socket.shutdown().await.unwrap();
+    });
+
+    let response = reqwest::Client::new()
+        .get(format!("http://{address}/stream"))
+        .send()
+        .await
+        .unwrap();
+    let mut stream = common::SseStream::from_response(response);
+    let first = stream.next(Duration::from_secs(2)).await.unwrap().unwrap();
+    assert_eq!(
+        first["seq"], 1,
+        "a complete frame before the truncation survives"
+    );
+    match stream.next(Duration::from_secs(2)).await {
+        Err(SseOutcome::TransportError(message)) => {
+            assert!(!message.is_empty(), "the transport error carries its cause");
+        }
+        other => panic!("a truncated body must be a transport error, not {other:?}"),
+    }
+}
+
+/// Read and discard one HTTP request head before the mock server responds.
+///
+/// A mock that closes with request bytes still unread makes the kernel reset the connection
+/// instead of ending it, so the client correctly reports a transport error rather than EOF.
+/// Draining the request first keeps the mock's close a clean end of stream.
+async fn read_request_head(socket: &mut tokio::net::TcpStream) {
+    use tokio::io::AsyncReadExt;
+    let mut request = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while !request.ends_with(b"\r\n\r\n") {
+        match socket.read(&mut chunk).await {
+            Ok(0) | Err(_) => return,
+            Ok(read) => request.extend_from_slice(&chunk[..read]),
+        }
+    }
 }
 
 /// How long a demoted/revoked stream may keep delivering before it must end.
