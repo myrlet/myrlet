@@ -24,11 +24,12 @@ on:
       - "*.md"
       - ".github/workflows/pages.yml"
   pull_request:
+    # Web-only changes are covered by the Web checks in ci.yml. Keep Docker
+    # image builds for changes to the image recipe and runtime entrypoint.
     paths:
       - "Dockerfile"
       - ".dockerignore"
       - "docker/**"
-      - "apps/web/**"
       - ".github/workflows/docker.yml"
   workflow_dispatch:
 
