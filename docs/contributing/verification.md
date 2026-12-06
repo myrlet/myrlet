@@ -28,9 +28,9 @@ The `Rust` job remains present on every pull request to preserve the repository'
 | --- | --- |
 | `apps/web/**` only | Web typecheck, Vitest, and Vite build; Rust workspace commands are skipped. |
 | Rust source, Cargo/toolchain configuration, CI workflow, or any unclassified path | Web checks and the full Rust format, Clippy, build, and workspace test sequence. |
-| Documentation, site, Skills, brand assets, root Markdown, or the Pages workflow only | Rust and Web steps are skipped; the independent `Docs` job still builds and validates the documentation. |
+| Documentation, site, Skills, brand assets, Markdown files, or the Pages workflow only | Rust and Web steps are skipped; the independent `Docs` job still builds and validates the documentation. |
 
-The Hub embeds `apps/web/dist` at compile time, so Rust-affecting changes still build the Web UI before Cargo runs. Unknown paths deliberately default to the full checks. If change detection cannot compare the event SHAs, it also falls back to the full checks rather than silently skipping verification.
+The Hub embeds `apps/web/dist` at compile time, so Rust-affecting changes still build the Web UI before Cargo runs. Unknown paths deliberately default to the full checks. If change detection cannot compare the event SHAs, it also falls back to the full checks rather than silently skipping verification. The PR Docker image workflow is reserved for changes to `Dockerfile`, `.dockerignore`, `docker/**`, or its own workflow; Web-only changes are covered by the checks above. Pushes to `main` still rebuild and publish the images after a Web change is merged.
 
 ## Documentation checks
 
