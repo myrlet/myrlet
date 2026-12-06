@@ -34,7 +34,7 @@ The authority order is: this governance file for documentation rules; `docs/arch
 | [Deliverables](architecture/deliverables.md) | One Task-owned Deliverable: Summary, Result, Hub-managed Artifacts, external Links, upload protocol, authorization, and retention. |
 | [Workspaces](architecture/workspaces.md) | Logical Workspace catalog and Task `workspaceId` reference. |
 | [Prompt and Skill Context](architecture/context.md) | Prompt/skill catalogs, bindings, claim snapshots, local context reads. |
-| [Authorization, Worker trust, and security](architecture/authorization.md) | Principals and tiers, Task ownership and read visibility, pairing and Worker trust, capabilities, transport/filesystem safety, and the explicit no-sandbox boundary. |
+| [Authorization, Worker trust, and security](architecture/authorization.md) | Principals and tiers, Admin Local Root and remote credential lifecycle, Device Authorization, Web authentication, Task ownership and read visibility, Worker trust, capabilities, transport/filesystem safety, and the explicit no-sandbox boundary. |
 | [Worker protocol](architecture/worker-protocol.md) | Worker enrollment, WSS frames, current connection, wakeup and claim, handoff, restart recovery, control socket, shutdown. |
 | [Harness integration](architecture/harness-integration.md) | Adapter contract, launch mode, startup prompt, Progress/Result files, Activity capture, convergence. |
 | [Hub API](architecture/hub-api.md) | HTTP/SSE routes, DTOs, errors, SSE mechanics, Snapshot, ingress bounds. |
