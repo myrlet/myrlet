@@ -43,7 +43,7 @@ Hub Artifact directories and Worker staging directories are created with mode `0
 - `hub/hub.lock` and `worker/worker.lock` (`0600`) are exclusive, non-blocking OS file locks held for the process lifetime and released by the kernel on any exit, so no stale-lock cleanup is needed.
 - `hub`, `worker`, and `worker pair` take their lock before touching any state and exit non-zero naming the holder's PID if it is taken. `worker check-config` and `myrlet` do not lock.
 - `worker/control.sock` is unlinked and bound only after `worker/worker.lock` is held.
-- `hub/admin.sock` is a Unix domain socket owned by the Hub service identity, created with mode `0600` only after `hub/hub.lock` is held. It is distinct from the Worker control socket; the Hub verifies the connecting peer's OS identity and accepts Local Root only from the OS administrator identity (UID 0 on supported Unix-like hosts). It is never exposed over TCP.
+- `hub/admin.sock` is a Unix domain socket owned by the Hub service identity, created with mode `0600` only after `hub/hub.lock` is held. The Hub rejects a symlink or non-socket at that path, unlinks a stale socket only after acquiring the lock, and removes the socket on clean shutdown. It is distinct from the Worker control socket; the Hub verifies the connecting peer's OS identity and accepts Local Root only from the OS administrator identity (UID 0 on supported Unix-like hosts). It is never exposed over TCP.
 - `MYRLET_HOME` must be on a local filesystem.
 
 The security aspect of these locks (fail-closed instead of sharing or corrupting state) is stated in [Security — Transport and filesystem safety](authorization.md#transport-and-filesystem-safety).
