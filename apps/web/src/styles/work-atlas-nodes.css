@@ -16,6 +16,7 @@
 .atlas-node {
   --atlas-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   position: absolute;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   padding: 10px 12px 9px;
@@ -34,13 +35,11 @@
     background-color 180ms var(--atlas-ease);
 }
 
-/* ---- 1. Dispatched / Running (high-contrast standard card, sole motion) ---- */
+/* ---- 1. Dispatched / Running (high-contrast opaque card, sole motion) ---- */
 .atlas-node[data-status="dispatched"] {
-  background: linear-gradient(
-    180deg,
-    var(--atlas-running-blue-soft) 0%,
-    var(--bg-surface) 58%
-  );
+  background:
+    linear-gradient(180deg, var(--atlas-running-blue-soft) 0%, transparent 58%),
+    var(--bg-surface);
   border-color: var(--atlas-running-blue-border);
   box-shadow: var(--atlas-running-blue-glow);
 }
@@ -55,11 +54,9 @@
 
 /* ---- 2. Queued (solid ready surface + soft amber border + dashed empty slot) ---- */
 .atlas-node[data-status="queued"] {
-  background: linear-gradient(
-    180deg,
-    var(--atlas-queued-amber-soft) 0%,
-    var(--bg-surface) 54%
-  );
+  background:
+    linear-gradient(180deg, var(--atlas-queued-amber-soft) 0%, transparent 54%),
+    var(--bg-surface);
   border-color: var(--atlas-queued-amber-border);
   box-shadow: var(--atlas-card-shadow);
 }
@@ -96,7 +93,6 @@
 .atlas-node[data-status="finished"] {
   background: color-mix(in srgb, var(--bg-surface) 88%, var(--bg-canvas));
   border-color: var(--border-subtle);
-  opacity: 0.75;
 }
 
 .atlas-node[data-status="cancelled"] {
@@ -110,7 +106,6 @@
     ),
     color-mix(in srgb, var(--bg-surface) 86%, var(--bg-canvas));
   border-color: var(--border-subtle);
-  opacity: 0.6;
 }
 
 .atlas-node[data-status="finished"]:hover,
@@ -119,7 +114,6 @@
 .atlas-node[data-status="cancelled"]:hover,
 .atlas-node[data-status="cancelled"][data-hovered="true"],
 .atlas-node[data-status="cancelled"][data-selected="true"] {
-  opacity: 1;
   border-color: var(--border-strong);
 }
 
@@ -175,11 +169,11 @@
 }
 
 .atlas-archive-icon[data-status="finished"] {
-  color: var(--atlas-finished-green);
+  color: var(--status-finished-fg);
 }
 
 .atlas-archive-icon[data-status="cancelled"] {
-  color: var(--text-muted);
+  color: var(--status-cancelled-fg);
 }
 
 .atlas-archive-body {
@@ -263,41 +257,6 @@
   height: 13px;
   flex: none;
   object-fit: contain;
-  transform-origin: center bottom;
-  animation: atlas-harness-pace 2.6s ease-in-out infinite;
-  will-change: transform;
-}
-
-.atlas-node[data-worker-offline="true"] .atlas-avatar-slot[data-state="running"] .worker-brand-mark,
-.atlas-node[data-worker-offline="true"] .atlas-avatar-slot[data-state="running"] .worker-harness-mark,
-.atlas-node[data-worker-offline="true"] .atlas-avatar-slot[data-state="running"] img,
-.atlas-node[data-worker-offline="true"] .atlas-avatar-slot[data-state="running"] svg {
-  animation: none;
-}
-
-@keyframes atlas-harness-pace {
-  0%,
-  100% {
-    transform: translate3d(-2px, 0, 0) rotate(-3deg);
-  }
-  15% {
-    transform: translate3d(-0.6px, -1.5px, 0) rotate(2deg);
-  }
-  30% {
-    transform: translate3d(0.8px, 0, 0) rotate(-1deg);
-  }
-  45% {
-    transform: translate3d(2px, -1.5px, 0) rotate(3deg);
-  }
-  55% {
-    transform: translate3d(2px, 0, 0) rotate(2deg);
-  }
-  70% {
-    transform: translate3d(0.6px, -1.5px, 0) rotate(-2deg);
-  }
-  85% {
-    transform: translate3d(-0.8px, 0, 0) rotate(1deg);
-  }
 }
 
 .atlas-avatar-pulse {
@@ -453,9 +412,9 @@
   margin-top: 6px;
   font-size: 13px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
   color: var(--text-primary);
-  line-height: 1.3;
+  line-height: 1.4;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -555,23 +514,14 @@
     var(--atlas-running-blue) 50%,
     transparent 100%
   );
-  animation: atlas-bar-shimmer 2.1s ease-in-out infinite;
+  width: 100%;
+  background: color-mix(in srgb, var(--atlas-running-blue) 28%, var(--bg-well));
 }
 
 .atlas-progress-track[data-static="true"] .atlas-progress-shimmer {
-  animation: none;
   width: 100%;
   background: var(--text-muted);
   opacity: 0.4;
-}
-
-@keyframes atlas-bar-shimmer {
-  0% {
-    transform: translateX(-110%);
-  }
-  100% {
-    transform: translateX(250%);
-  }
 }
 
 /* Segmented unified blue progress bar (when step plan is reported) */
@@ -605,7 +555,6 @@
 
 .atlas-node-step[data-state="next"] {
   background: color-mix(in srgb, var(--atlas-running-blue) 45%, var(--bg-well));
-  animation: atlas-node-next-pulse 1.6s var(--atlas-ease) infinite;
 }
 
 .atlas-node-step[data-static="true"] {

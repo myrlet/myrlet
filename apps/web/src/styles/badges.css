@@ -85,19 +85,19 @@
 }
 
 .status-badge[data-tone="dispatched"] {
-  color: var(--atlas-running-blue);
+  color: var(--status-dispatched-fg);
   background: var(--status-dispatched-bg);
   border-color: var(--status-dispatched-border);
 }
 
 .status-badge[data-tone="finished"] {
-  color: var(--atlas-finished-green);
+  color: var(--status-finished-fg);
   background: var(--status-finished-bg);
   border-color: var(--status-finished-border);
 }
 
 .status-badge[data-tone="cancelled"] {
-  color: var(--text-muted);
+  color: var(--status-cancelled-fg);
   background: var(--status-cancelled-bg);
   border-color: var(--status-cancelled-border);
 }

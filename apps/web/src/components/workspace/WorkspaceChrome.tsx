@@ -179,11 +179,12 @@ export function WorkspaceChrome({
             className="mode-switch-btn"
             data-active={mode === "list"}
             aria-pressed={mode === "list"}
-            title={mode === "list" ? "Hide Task list panel" : "Show Task list panel"}
+            title={mode === "list" ? "Hide Task list panel (⌘K)" : "Show Task list panel (⌘K)"}
             onClick={() => onSelectMode(mode === "list" ? "board" : "list")}
           >
             <ListTree size={13} strokeWidth={1.75} aria-hidden="true" />
             <span>List</span>
+            <kbd className="kbd mono" aria-hidden="true">⌘K</kbd>
           </button>
         </div>
       </div>

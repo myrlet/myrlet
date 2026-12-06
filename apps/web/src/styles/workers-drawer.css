@@ -19,8 +19,8 @@
   display: flex;
   flex-direction: column;
   width: min(1200px, calc(100vw - 48px));
-  min-height: min(440px, 82vh);
-  max-height: 84vh;
+  min-height: min(560px, 84vh);
+  max-height: 86vh;
   overflow: hidden;
   border: 1px solid var(--border-default);
   border-radius: 16px;
@@ -29,7 +29,13 @@
   color: var(--text-primary);
   backdrop-filter: blur(18px) saturate(130%);
   -webkit-backdrop-filter: blur(18px) saturate(130%);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 180ms cubic-bezier(0.16, 1, 0.3, 1);
   animation: workers-panel-enter 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.workers-panel[data-submodal-open="true"] {
+  transform: scale(0.985);
+  filter: brightness(0.92);
 }
 
 @keyframes workers-panel-enter {
@@ -47,6 +53,11 @@
   .workers-backdrop,
   .workers-panel {
     animation: none;
+    transition: none;
+  }
+
+  .workers-panel[data-submodal-open="true"] {
+    transform: none;
   }
 }
 
@@ -55,7 +66,7 @@
 .worker-pair-dialog::backdrop { background: var(--bg-overlay); }
 .worker-pair-dialog .pairing-card { position: relative; border: 0; margin: 0; padding: 22px; border-radius: 0; background: transparent; }
 .worker-pair-dialog .pairing-controls { grid-template-columns: 1fr; gap: 14px; }
-.worker-pair-dialog .pairing-action { justify-content: flex-end; }
+.worker-pair-dialog .pairing-action { justify-content: flex-end; gap: 8px; }
 .worker-pair-dialog .pairing-card .terminal-command { white-space: normal; overflow-wrap: anywhere; }
 .worker-pair-dialog .pairing-card .terminal-bar { display: grid; align-items: start; }
 .worker-pair-dialog .terminal-bar button { justify-self: start; }

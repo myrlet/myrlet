@@ -83,11 +83,19 @@ export function WorkspaceViewStack({
     atlasRef.current?.flyToTask(taskId, 1.15);
   };
 
+  const openTaskDetailFromList = (taskId: string): void => {
+    onCloseListPanel();
+    nav.selectTaskFromList(taskId);
+  };
+
   return (
     <div className="workspace-split" data-view="board">
       <div className="workspace-task-surface">
         <div className="view-body" data-view="board" ref={workspaceRef}>
-          <div className="workspace-view-layer">
+          <div
+            className="workspace-view-layer"
+            inert={!boardMode || reportView !== null ? true : undefined}
+          >
             <TaskGraphView
               tasks={focusFilteredTasks}
               allTasks={
@@ -133,6 +141,7 @@ export function WorkspaceViewStack({
               focusWorkerName={focusWorker ? workerLabel(focusWorker) : null}
               onClearWorkerFilter={focusWorker ? () => setFocusWorkerId(null) : undefined}
               onSelectTask={focusTaskOnCanvas}
+              onOpenDetail={openTaskDetailFromList}
               onToggleExpand={toggleExpand}
               onToggleExpandAll={toggleExpandAll}
               onClearFilters={model.clearFilter}

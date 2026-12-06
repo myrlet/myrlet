@@ -32,6 +32,7 @@ import {
 } from "./workers/workerFilters";
 import type { WorkerFilter } from "./workers/workerFilters";
 import { isWorkerOnline } from "../model/workerPresence";
+import { useEscapeLayer } from "../state/useEscapeLayer";
 
 const NO_TASKS: readonly SnapshotTaskSummary[] = [];
 
@@ -101,18 +102,11 @@ export function WorkersView(props: WorkersViewProps) {
     });
   }, [workers, focusWorkerId]);
 
-  /* Escape closes the Detail Drawer first, leaving the Overview open. */
-  useEffect(() => {
-    if (selectedId === null) return;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      setSelectedId(null);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [selectedId]);
+  const closeDrawer = useCallback(() => setSelectedId(null), []);
+
+  /* Escape closes the Detail Drawer first via the shared modal stack, leaving
+     the Workers overview open (and yielding to PairingCard above it). */
+  useEscapeLayer(selectedId !== null, closeDrawer);
 
   const counts = useMemo(() => workerCounts(workers), [workers]);
   const filterCounts = useMemo(() => workerFilterCounts(counts), [counts]);
@@ -146,8 +140,6 @@ export function WorkersView(props: WorkersViewProps) {
   const selectWorker = useCallback((workerId: string) => {
     setSelectedId((current) => (current === workerId ? null : workerId));
   }, []);
-
-  const closeDrawer = useCallback(() => setSelectedId(null), []);
 
   const onListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;

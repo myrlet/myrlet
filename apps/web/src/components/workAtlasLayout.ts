@@ -159,25 +159,29 @@ function cubicRoute(
 
 
 /**
- * Horizontal neighbours connect right → left; same-column cards connect bottom
- * → top (or bulge right) so a curve never cuts straight through a card face.
+ * Horizontal neighbours connect right → left; adjacent same-column cards
+ * connect bottom → top; non-adjacent same-column cards (with intermediate
+ * cards between them) route through a right-side gutter channel so curves
+ * never slice across intervening card text.
  */
 function routeEdge(
   source: AtlasPosition,
   target: AtlasPosition,
   sourceHeight: number,
   targetHeight: number,
+  gutterLane: number | null,
 ): RoutedEdge {
   if (Math.abs(source.x - target.x) < 40) {
-    if (target.y > source.y) {
+    if (target.y > source.y && gutterLane === null) {
       const start = { x: source.x + NODE_WIDTH / 2, y: source.y + sourceHeight };
       const end = { x: target.x + NODE_WIDTH / 2, y: target.y };
-      const lift = Math.max(28, (end.y - start.y) / 2);
+      const lift = Math.max(24, (end.y - start.y) / 2);
       return cubicRoute(start, { x: start.x, y: start.y + lift }, { x: end.x, y: end.y - lift }, end);
     }
+    const lane = gutterLane ?? 0;
     const start = { x: source.x + NODE_WIDTH, y: source.y + sourceHeight / 2 };
     const end = { x: target.x + NODE_WIDTH, y: target.y + targetHeight / 2 };
-    const bulge = Math.max(56, Math.abs(end.y - start.y) * 0.35 + 36);
+    const bulge = Math.max(36, Math.min(92, 34 + lane * 14 + Math.abs(end.y - start.y) * 0.08));
     return cubicRoute(start, { x: start.x + bulge, y: start.y }, { x: end.x + bulge, y: end.y }, end);
   }
 
@@ -207,6 +211,30 @@ export function computeAtlasEdges(
     statusById.set(task.id, task.status);
   }
 
+  const hasInterveningCard = (
+    sourceId: string,
+    targetId: string,
+    source: AtlasPosition,
+    sourceHeight: number,
+    target: AtlasPosition,
+  ): boolean => {
+    const top = source.y + sourceHeight + 4;
+    const bottom = target.y - 4;
+    if (bottom <= top) return false;
+    for (const [id, pos] of positions) {
+      if (id === sourceId || id === targetId) continue;
+      if (Math.abs(pos.x - source.x) >= NODE_WIDTH * 0.8) continue;
+      const status = statusById.get(id);
+      const height = status ? nodeHeightFor(status) : NODE_HEIGHT;
+      if (pos.y + height > top && pos.y < bottom) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  let gutterCount = 0;
+
   const add = (kind: AtlasEdgeKind, sourceId: string, targetId: string): void => {
     if (sourceId === targetId) {
       return;
@@ -220,6 +248,12 @@ export function computeAtlasEdges(
       return;
     }
     seen.add(key);
+    const sourceHeight = nodeHeightFor(sourceStatus);
+    const targetHeight = nodeHeightFor(targetStatus);
+    const needsGutter =
+      Math.abs(source.x - target.x) < 40 &&
+      (target.y <= source.y || hasInterveningCard(sourceId, targetId, source, sourceHeight, target));
+    const gutterLane = needsGutter ? gutterCount++ : null;
     edges.push({
       key,
       kind,
@@ -227,7 +261,7 @@ export function computeAtlasEdges(
       targetId,
       sourceStatus,
       targetStatus,
-      ...routeEdge(source, target, nodeHeightFor(sourceStatus), nodeHeightFor(targetStatus)),
+      ...routeEdge(source, target, sourceHeight, targetHeight, gutterLane),
     });
   };
 

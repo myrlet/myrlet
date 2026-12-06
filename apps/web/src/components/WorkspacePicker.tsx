@@ -167,11 +167,13 @@ export function WorkspacePicker({
       return;
     }
     const rect = trigger.getBoundingClientRect();
-    // The menu takes the trigger's own width: no wider menu, so option names
-    // line up with the trigger's content instead of running out to the left.
-    const width = rect.width;
+    // Ensure the menu is at least 280px wide so long workspace names stay
+    // readable, right-aligned to the trigger when the trigger sits on the right.
+    const width = Math.min(Math.max(rect.width, 280), window.innerWidth - VIEWPORT_PAD * 2);
+    const preferRight = rect.right > window.innerWidth / 2;
+    const rawLeft = preferRight ? rect.right - width : rect.left;
     const left = Math.min(
-      Math.max(VIEWPORT_PAD, rect.left),
+      Math.max(VIEWPORT_PAD, rawLeft),
       Math.max(VIEWPORT_PAD, window.innerWidth - width - VIEWPORT_PAD),
     );
     const estimatedHeight = Math.max(OPTION_HEIGHT, optionCount * OPTION_HEIGHT + 10);

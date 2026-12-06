@@ -160,7 +160,6 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
   const detailsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mainScrollRef = useRef(0);
   const [workerQuickId, setWorkerQuickId] = useState<string | null>(null);
-  const [showPendingSkeleton, setShowPendingSkeleton] = useState(false);
   const detailBodyRef = useRef<HTMLDivElement | null>(null);
 
   const selectionId = selectedTaskId ?? task?.id ?? null;
@@ -179,15 +178,6 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
         restoreScrollTop ?? mainScrollRef.current;
     }
   }, [restoreScrollTop, selectionId]);
-
-  useEffect(() => {
-    if (!loading || task !== null) {
-      setShowPendingSkeleton(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setShowPendingSkeleton(true), 200);
-    return () => window.clearTimeout(timer);
-  }, [loading, task]);
 
   const openReport = (markdown: string, recordedAtMs: number | null): void => {
     onOpenReport({
@@ -226,23 +216,17 @@ export function TaskDetailPanel(props: TaskDetailPanelProps) {
         <div className="detail-body">
           {error === null ? (
             loading ? (
-              showPendingSkeleton ? (
-                <div className="inspector-pending-skeleton" role="status" aria-label="Loading Task">
-                  <span className="inspector-skeleton-line" data-width="short" />
-                  <div className="inspector-source-skeleton">
-                    {Array.from({ length: 3 }, (_, index) => (
-                      <div key={index}>
-                        <span className="inspector-skeleton-line" data-width="label" />
-                        <span className="inspector-skeleton-line" />
-                      </div>
-                    ))}
-                  </div>
+              <div className="inspector-pending-skeleton" role="status" aria-label="Loading Task">
+                <span className="inspector-skeleton-line" data-width="short" />
+                <div className="inspector-source-skeleton">
+                  {Array.from({ length: 3 }, (_, index) => (
+                    <div key={index}>
+                      <span className="inspector-skeleton-line" data-width="label" />
+                      <span className="inspector-skeleton-line" />
+                    </div>
+                  ))}
                 </div>
-              ) : (
-                <span className="visually-hidden" role="status">
-                  Loading Task…
-                </span>
-              )
+              </div>
             ) : (
               <div className="detail-fallback">
                 <p className="detail-empty">Details are not loaded.</p>

@@ -199,7 +199,7 @@
   position: fixed;
   top: calc(var(--island-margin) + var(--top-island-height) + 10px);
   right: var(--island-margin);
-  bottom: var(--island-margin);
+  bottom: calc(var(--status-bar-height) + var(--island-margin));
   z-index: var(--z-inspector);
   width: min(var(--inspector-width, 460px), 92vw);
   border: 1px solid var(--border-default);
@@ -261,14 +261,26 @@
   bottom: auto;
   left: 50%;
   width: min(1180px, 94vw);
-  height: min(86vh, 840px);
-  max-height: 88vh;
+  height: auto;
+  min-height: min(440px, 78vh);
+  max-height: min(86vh, 840px);
   transform: translate(-50%, -50%);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-overlay);
   animation: workbench-enter var(--duration-base) var(--ease-out);
   overflow: clip;
+  display: flex;
+  flex-direction: column;
+}
+
+.inspector-slot-workbench .detail-pane {
+  height: auto;
+  max-height: min(86vh, 840px);
+}
+
+.detail-body > .unified-task-panel {
+  animation: fade-in 150ms var(--ease-out);
 }
 
 .inspector-slot-workbench .detail-header {
@@ -290,7 +302,8 @@
 @media (prefers-reduced-motion: reduce) {
   .inspector-slot,
   .inspector-slot-workbench,
-  .workbench-scrim {
+  .workbench-scrim,
+  .detail-body > .unified-task-panel {
     animation: none;
   }
 }

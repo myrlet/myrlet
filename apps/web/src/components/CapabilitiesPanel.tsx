@@ -17,6 +17,7 @@ import { describeHubError } from "../api/errors";
 import type { Capability } from "../api/types";
 import { formatRelativeTime, formatTimestamp } from "../format";
 import type { CapabilitiesState } from "../state/useCapabilities";
+import { useEscapeLayer } from "../state/useEscapeLayer";
 import { useModalFocus } from "../state/useModalFocus";
 
 export interface CapabilitiesPanelProps {
@@ -48,6 +49,7 @@ export function CapabilitiesPanel({ open, onClose, capabilities, canManage }: Ca
     open,
     initialFocusRef: nameRef,
   });
+  useEscapeLayer(open, onClose);
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -178,7 +180,7 @@ export function CapabilitiesPanel({ open, onClose, capabilities, canManage }: Ca
                 <input
                   className="input"
                   value={description}
-                  placeholder="Xcode is installed and its licence is accepted"
+                  placeholder="Xcode is installed and its license is accepted"
                   maxLength={256}
                   disabled={busy}
                   onChange={(event) => setDescription(event.target.value)}
@@ -192,7 +194,7 @@ export function CapabilitiesPanel({ open, onClose, capabilities, canManage }: Ca
                   type="submit"
                   className="button button-sm button-primary"
                   aria-busy={busy ? "true" : undefined}
-                  disabled={busy}
+                  disabled={busy || name.trim() === "" || description.trim() === ""}
                 >
                   {busy ? "Adding…" : "Add capability"}
                 </button>
@@ -253,12 +255,6 @@ export function CapabilitiesPanel({ open, onClose, capabilities, canManage }: Ca
               ))}
             </ul>
           )}
-        </div>
-
-        <div className="dialog-footer">
-          <button type="button" className="button" onClick={onClose}>
-            Close
-          </button>
         </div>
       </div>
     </div>

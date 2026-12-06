@@ -12,10 +12,13 @@ import { useEscapeLayer } from "../state/useEscapeLayer";
 import { useModalFocus } from "../state/useModalFocus";
 
 const SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = [
-  { keys: "F", label: "Fit the Board to the current workspace" },
-  { keys: "Shift+F", label: "Center the selected Task on the Board" },
+  { keys: "⌘K / Ctrl+K", label: "Open or close the Task finder" },
+  { keys: "F", label: "Fit the Canvas to the current workspace" },
+  { keys: "Shift+F", label: "Center the selected Task on the Canvas" },
+  { keys: "0", label: "Reset Canvas zoom to 100%" },
   { keys: "I", label: "Show or hide the Inspector" },
-  { keys: "↑ / ↓", label: "Move the Task selection through the List" },
+  { keys: "↑ / ↓", label: "Move selection in the Task finder" },
+  { keys: "Shift+Enter", label: "Open Task detail directly from the finder" },
   { keys: "Esc", label: "Close the active overlay, or clear the selection" },
   { keys: "?", label: "Show this shortcut sheet" },
 ];
@@ -64,7 +67,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
               Keyboard shortcuts
             </h2>
             <p className="dialog-description">
-              Everything in this console is reachable without the mouse.
+              Keyboard shortcuts available in the current workspace.
             </p>
           </div>
           <button
@@ -89,12 +92,6 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
               </div>
             ))}
           </dl>
-        </div>
-
-        <div className="dialog-footer">
-          <button type="button" className="button" onClick={onClose}>
-            Close
-          </button>
         </div>
       </div>
     </div>

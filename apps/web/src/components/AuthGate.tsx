@@ -154,7 +154,7 @@ export function AuthGate(props: AuthGateProps) {
       </header>
 
       <main className="auth-canvas">
-        <div className="auth-card" style={{ maxWidth: 420 }}>
+        <div className="auth-card">
           <div className="auth-heading">
             <h1 className="auth-title">Connect to a Hub</h1>
             <p className="auth-subtitle">
@@ -211,6 +211,7 @@ export function AuthGate(props: AuthGateProps) {
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
+                  placeholder="Paste admin token…"
                   required
                   autoFocus
                   aria-describedby="auth-token-note"
@@ -253,7 +254,7 @@ export function AuthGate(props: AuthGateProps) {
             <button
               type="submit"
               className="button button-primary button-block"
-              disabled={busy}
+              disabled={busy || token.trim() === ""}
               aria-busy={busy}
             >
               {busy ? "Connecting…" : "Connect to Hub"}

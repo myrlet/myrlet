@@ -262,6 +262,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     if (!inspector.open && hub.selectedTaskId) inspector.reveal();
     else inspector.toggle();
   }, [inspector.open, inspector.toggle, inspector.reveal, hub.selectedTaskId]);
+  const toggleFinder = useCallback(
+    () => setMode((current) => (current === "list" ? "board" : "list")),
+    [],
+  );
   const resetZoom = useCallback(() => atlasRef.current?.resetZoom(), []);
   const fitBoard = useCallback(() => atlasRef.current?.fit(), []);
   const focusSelected = useCallback(() => atlasRef.current?.focusSelected(), []);
@@ -279,6 +283,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     clearFilter,
     clearWorkspace: clearSelection,
     toggleInspector,
+    toggleFinder,
     resetZoom,
     fitBoard,
     focusSelected,

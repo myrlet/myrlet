@@ -50,7 +50,7 @@ export const INITIAL_ATLAS_VIEW: AtlasView = { panX: 48, panY: 48, scale: 1 };
 
 /** Inside the stage, so the overview map can be measured from module constants. */
 const FIT_OPTIONS: AtlasFramingOptions = {
-  minScale: MIN_SCALE,
+  minScale: READABLE_MIN_SCALE,
   maxScale: FIT_MAX_SCALE,
   padX: FIT_PAD_X,
   padTop: FIT_PAD_TOP,

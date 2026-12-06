@@ -41,7 +41,7 @@ const marks = {
       <path d="M8 4.25 A3.75 3.75 0 1 1 4.25 8 L8 8 Z" fill="currentColor" stroke="none" />
     </>
   ),
-  /* Soft filled circle + crisp check — matches the compact Finished archive capsule. */
+  /* Soft filled circle + crisp check — neutral slate tone (no green success verdict). */
   finished: (
     <>
       <circle cx={8} cy={8} r={6.25} fill="currentColor" fillOpacity={0.16} stroke="currentColor" strokeWidth={1.35} />
