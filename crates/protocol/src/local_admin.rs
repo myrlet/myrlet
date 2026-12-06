@@ -145,14 +145,22 @@ pub fn send_local_admin(
         })?;
     let mut reader = BufReader::new(stream).take(MAX_LOCAL_ADMIN_REPLY_BYTES as u64);
     let mut reply = String::new();
-    reader
-        .read_line(&mut reply)
-        .map_err(|source| LocalAdminChannelError::Io {
+    // An unauthorized peer is dropped without a reply. Depending on timing the platform
+    // reports that as a read error or as an immediate close; both are the same refusal.
+    if let Err(source) = reader.read_line(&mut reply) {
+        if matches!(
+            source.kind(),
+            std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+        ) {
+            return Err(LocalAdminChannelError::PeerRejected {
+                path: socket.to_path_buf(),
+            });
+        }
+        return Err(LocalAdminChannelError::Io {
             path: socket.to_path_buf(),
             source,
-        })?;
-    // The Hub closes a connection from a peer it did not authorize without reading a
-    // request, so an empty reply is a rejected peer, not a malformed answer.
+        });
+    }
     if reply.trim().is_empty() {
         return Err(LocalAdminChannelError::PeerRejected {
             path: socket.to_path_buf(),

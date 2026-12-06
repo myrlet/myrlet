@@ -260,10 +260,25 @@ mod tests {
         });
         let _ = address;
 
-        let reply = myrlet_protocol::send_local_admin(
-            &socket,
-            &myrlet_protocol::LocalAdminCommand::DeviceRequestsList,
-        );
+        // Retry only a not-yet-accepting connect; once accepted, the refusal is immediate
+        // and must be the terminal outcome.
+        let mut reply = Err(myrlet_protocol::LocalAdminChannelError::Connect {
+            path: socket.clone(),
+            source: std::io::Error::from(std::io::ErrorKind::NotFound),
+        });
+        for _ in 0..200 {
+            reply = myrlet_protocol::send_local_admin(
+                &socket,
+                &myrlet_protocol::LocalAdminCommand::DeviceRequestsList,
+            );
+            if !matches!(
+                reply,
+                Err(myrlet_protocol::LocalAdminChannelError::Connect { .. })
+            ) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert!(
             matches!(
                 reply,
