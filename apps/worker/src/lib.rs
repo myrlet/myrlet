@@ -1,6 +1,7 @@
 //! Myrlet Worker daemon library: configuration, credentials, verified TLS, WSS transport,
 //! Hub HTTP reporting, and the runtime that ties them together.
 
+pub mod boundary;
 pub mod config;
 pub mod credentials;
 pub mod reporting;

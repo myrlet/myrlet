@@ -7,6 +7,7 @@ mod support;
 mod worker_activity_budget;
 mod worker_adapter_lifecycle;
 mod worker_archive;
+mod worker_boundary;
 mod worker_config_reload;
 mod worker_daemon;
 mod worker_deliverable_commands;

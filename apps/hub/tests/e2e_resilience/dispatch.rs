@@ -16,6 +16,7 @@ const NO_MATCH_WINDOW: Duration = Duration::from_millis(500);
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability,
     registered_task_count, run_worker, shutdown, spawn_daemon, start_hub, write_script,
+    SHARED_BOUNDARY,
 };
 
 #[tokio::test]
@@ -51,7 +52,7 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
         bare_yaml(&hub_url).as_bytes(),
     )
     .expect("write worker.yaml");
-    let mut bare_worker = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
+    let mut bare_worker = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker without gpu online", Duration::from_secs(10), || {
         online(&cli)
     });
@@ -70,7 +71,7 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
         gpu_yaml(&hub_url).as_bytes(),
     )
     .expect("write worker.yaml");
-    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
+    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("gpu worker online", Duration::from_secs(10), || {
         online(&cli)
     });
@@ -116,7 +117,7 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
     )
     .expect("write worker.yaml");
 
-    let mut first = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
+    let mut first = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
@@ -169,7 +170,7 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
         "offline cancel: {cancelled}"
     );
 
-    let mut second = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
+    let mut second = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker online again", Duration::from_secs(15), || {
         online(&cli)
     });
@@ -204,7 +205,10 @@ async fn a_task_preferring_the_non_default_executor_runs_on_that_kind() {
     )
     .unwrap();
     run_worker(&worker_bin, &home, &["check-config"]);
-    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
+    let mut worker_guard = spawn_daemon(
+        &worker_bin,
+        &[("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY],
+    );
     poll(
         "two-executor worker online",
         Duration::from_secs(10),
