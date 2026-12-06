@@ -101,6 +101,41 @@ impl Hub {
     }
 
     /// Send one raw request with an explicit `Myrlet-Connection-Id` header.
+    /// Send one request carrying a `Cookie` header (the Web Admin session).
+    pub async fn request_with_cookie(
+        &self,
+        method: &str,
+        path: &str,
+        cookie: &str,
+    ) -> (u16, Value) {
+        let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
+        let response = reqwest::Client::new()
+            .request(method, format!("{}{path}", self.base))
+            .header("Cookie", cookie)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        (status, response.json().await.unwrap_or(Value::Null))
+    }
+
+    /// Open the global SSE stream authenticated by the Web Admin cookie.
+    pub async fn open_events_cookie(&self, cookie: &str, cursor: Option<u64>) -> SseStream {
+        let path = match cursor {
+            Some(seq) => format!("/v1/events?cursor={seq}"),
+            None => "/v1/events".to_string(),
+        };
+        let response = reqwest::Client::new()
+            .get(format!("{}{path}", self.base))
+            .header("Cookie", cookie)
+            .header("Accept", "text/event-stream")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 200, "SSE open rejected");
+        SseStream::new(response)
+    }
+
     pub async fn request_with(
         &self,
         method: &str,

@@ -332,7 +332,8 @@ fn seeded_hub_id(home: &Path) -> String {
 
 /// Bootstrap one Admin CLI credential for an operator home over the Hub's local Root
 /// socket, exactly as a remote operator would: `auth login` plus `auth local devices
-/// approve`. Returns `None` while the Hub is not yet accepting requests.
+/// approve`.
+#[allow(dead_code)]
 pub(crate) fn bootstrap_operator_credential(operator_home: &Path, hub_home: &Path, hub_url: &str) {
     let cli = binaries_myrlet();
     let mut login = Command::new(&cli)
@@ -371,6 +372,7 @@ pub(crate) fn bootstrap_operator_credential(operator_home: &Path, hub_home: &Pat
 }
 
 /// The `myrlet` CLI next to the test's `hub` binary.
+#[allow(dead_code)]
 fn binaries_myrlet() -> PathBuf {
     let hub = PathBuf::from(env!("CARGO_BIN_EXE_hub"));
     hub.parent()
@@ -381,6 +383,7 @@ fn binaries_myrlet() -> PathBuf {
 /// Write an operator's stored Admin credential for the Hub rooted at `hub_home`.
 ///
 /// The operator home may be anywhere; the Hub ID is read from the Hub's own data root.
+#[allow(dead_code)]
 pub(crate) fn write_admin_cli_credential(home: &Path, hub_home: &Path, hub_url: &str) {
     write_admin_credentials_file(home, hub_home, hub_url);
 }

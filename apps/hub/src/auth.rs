@@ -214,18 +214,33 @@ async fn authenticate_worker(
     }
 }
 
-/// Resolve either principal from a bearer header. Authentication always runs before any
-/// body is read.
+/// Resolve either principal. Authentication always runs before any body is read.
+///
+/// A CLI bearer is checked before the Worker verifier; the same-origin Web Admin cookie is
+/// accepted last, so a browser session reaches the read and coordination routes exactly as
+/// an Admin CLI credential does. Admin CLI routes still use [`authenticate_admin`], which
+/// refuses the cookie where a bearer is required.
 pub async fn authenticate(state: &HubState, headers: &HeaderMap) -> Result<Caller, ApiError> {
-    let token = bearer_token(headers)?;
-    if let Some(credential) = cli_admin(state, token).await? {
-        return Ok(Caller::Admin(credential));
+    match bearer_token(headers) {
+        Ok(token) => {
+            if let Some(credential) = cli_admin(state, token).await? {
+                return Ok(Caller::Admin(credential));
+            }
+            let worker = authenticate_worker(state, token).await?;
+            Ok(Caller::Worker {
+                worker_id: worker.worker_id,
+                tier: worker.permission_tier,
+            })
+        }
+        // A missing or malformed bearer may still be a browser session.
+        Err(bearer_error) => match web_cookie_token(headers) {
+            Some(token) => match web_admin(state, token).await? {
+                Some(credential) => Ok(Caller::Admin(credential)),
+                None => Err(ApiError::unauthorized()),
+            },
+            None => Err(bearer_error),
+        },
     }
-    let worker = authenticate_worker(state, token).await?;
-    Ok(Caller::Worker {
-        worker_id: worker.worker_id,
-        tier: worker.permission_tier,
-    })
 }
 
 /// Resolve an Admin caller from either the CLI bearer or the same-origin Web cookie.
@@ -319,5 +334,32 @@ pub async fn revalidate_admin(
             .await
             .ok()
             .flatten(),
+    }
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::web_cookie_token;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn reads_the_admin_cookie_pair_among_other_cookies() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::COOKIE,
+            HeaderValue::from_static("theme=dark; myrlet_admin=abc123; other=x"),
+        );
+        assert_eq!(web_cookie_token(&headers), Some("abc123"));
+    }
+
+    #[test]
+    fn ignores_a_cookie_header_without_the_admin_pair() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::COOKIE,
+            HeaderValue::from_static("theme=dark"),
+        );
+        assert_eq!(web_cookie_token(&headers), None);
+        assert_eq!(web_cookie_token(&HeaderMap::new()), None);
     }
 }

@@ -1,0 +1,557 @@
+//! Admin credential onboarding on the wire: Device Authorization, Web login/cookie
+//! behavior, Admin management routes, and Admin SSE invalidation.
+//!
+//! These cases assert HTTP status, cookie attributes, same-origin enforcement, and the
+//! SSE revalidation contract. Store tests own the underlying serialization semantics.
+
+#![allow(unused_imports)]
+
+use std::time::Duration;
+
+use axum::http::header::{COOKIE, LOCATION, ORIGIN, SET_COOKIE};
+
+use crate::common::{self, *};
+
+/// Start one Device Authorization request and return its response body.
+async fn start_device(hub: &Hub) -> Value {
+    let (status, body) = hub
+        .request("POST", "/v1/auth/device-requests", None, None, None)
+        .await;
+    assert_eq!(status, 201, "{body}");
+    body
+}
+
+/// Approve a request over the Hub-local Root path, as the operator would.
+async fn approve_locally(hub: &Hub, request_id: &str) {
+    hub.store()
+        .run_local_admin(
+            myrlet_protocol::LocalAdminCommand::DeviceRequestApprove {
+                request_id: request_id.to_string(),
+            },
+            myrlet_hub::state::now_ms(),
+        )
+        .await
+        .unwrap();
+}
+
+/// Poll a device code with its `Device` authorization scheme.
+async fn poll(hub: &Hub, device_code: &str) -> (u16, Value) {
+    let response = reqwest::Client::new()
+        .post(format!("{}/v1/auth/device-token", hub.base))
+        .header("Authorization", format!("Device {device_code}"))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn health_is_public_and_reports_the_stable_hub_id() {
+    let hub = start().await;
+    let (status, body) = hub.request("GET", "/v1/health", None, None, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["hubId"], "hub_test");
+}
+
+#[tokio::test]
+async fn the_first_remote_admin_can_be_bootstrapped_with_the_web_ui_disabled() {
+    let hub = start_with_ui(false).await;
+    let issued = start_device(&hub).await;
+    assert_eq!(issued["pollIntervalSeconds"], 5);
+    assert!(issued["verificationUrl"].as_str().is_some());
+    assert!(issued["deviceCode"].as_str().unwrap().len() >= 64);
+    assert_eq!(issued["userCode"].as_str().unwrap().len(), 8);
+
+    // The CLI polls before approval and is told to wait.
+    let (status, pending) = poll(&hub, issued["deviceCode"].as_str().unwrap()).await;
+    assert_eq!(status, 202, "{pending}");
+    assert_eq!(pending["status"], "pending");
+
+    let request_id = issued["requestId"].as_str().unwrap().to_string();
+    approve_locally(&hub, &request_id).await;
+
+    let (status, approved) = poll(&hub, issued["deviceCode"].as_str().unwrap()).await;
+    assert_eq!(status, 200, "{approved}");
+    assert_eq!(approved["status"], "approved");
+    assert_eq!(approved["hubId"], "hub_test");
+    let credential = approved["credential"].as_str().unwrap().to_string();
+
+    // The new credential authenticates as Admin, and works without the Web UI.
+    let snapshot = hub
+        .request("GET", "/v1/snapshot", Some(&credential), None, None)
+        .await;
+    assert_eq!(snapshot.0, 200, "{}", snapshot.1);
+
+    // Redeeming the same code again is refused and mints nothing.
+    let (status, again) = poll(&hub, issued["deviceCode"].as_str().unwrap()).await;
+    assert_eq!(status, 410, "{again}");
+    assert_eq!(again["error"], "DeviceAuthorizationConsumed");
+}
+
+#[tokio::test]
+async fn device_authorization_terminal_responses_are_stable() {
+    let hub = start().await;
+    let denied = start_device(&hub).await;
+    hub.store()
+        .run_local_admin(
+            myrlet_protocol::LocalAdminCommand::DeviceRequestDeny {
+                request_id: denied["requestId"].as_str().unwrap().to_string(),
+            },
+            myrlet_hub::state::now_ms(),
+        )
+        .await
+        .unwrap();
+    let (status, body) = poll(&hub, denied["deviceCode"].as_str().unwrap()).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"], "DeviceAuthorizationDenied");
+
+    let (status, unknown) = poll(&hub, "an-unknown-device-code").await;
+    assert_eq!(status, 401, "{unknown}");
+    assert_eq!(unknown["error"], "Unauthorized");
+}
+
+#[tokio::test]
+async fn device_creation_is_rate_limited() {
+    let hub = start().await;
+    for _ in 0..myrlet_protocol::DEVICE_CREATION_RATE_PER_MINUTE {
+        start_device(&hub).await;
+    }
+    let (status, body) = hub
+        .request("POST", "/v1/auth/device-requests", None, None, None)
+        .await;
+    assert_eq!(status, 429, "{body}");
+    assert_eq!(body["error"], "DeviceAuthorizationRateLimited");
+}
+
+#[tokio::test]
+async fn admin_lists_and_approves_pending_requests() {
+    let hub = start().await;
+    let issued = start_device(&hub).await;
+    let request_id = issued["requestId"].as_str().unwrap().to_string();
+
+    let (status, listed) = hub.get_admin("/v1/admin/device-requests").await;
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed["requests"][0]["requestId"], request_id);
+    assert_eq!(listed["requests"][0]["userCode"], issued["userCode"]);
+    // The device code is never returned by a management read.
+    assert!(!listed
+        .to_string()
+        .contains(issued["deviceCode"].as_str().unwrap()));
+
+    let approved = hub
+        .post_admin(
+            &format!("/v1/admin/device-requests/{request_id}/approve"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(approved.0, 204, "{}", approved.1);
+    let (status, pending) = poll(&hub, issued["deviceCode"].as_str().unwrap()).await;
+    assert_eq!(status, 200, "{pending}");
+}
+
+#[tokio::test]
+async fn a_pending_request_cannot_approve_itself() {
+    let hub = start().await;
+    let issued = start_device(&hub).await;
+    // The device code is only a Device-scheme polling credential; it cannot approve.
+    let denied = hub
+        .request(
+            "POST",
+            &format!(
+                "/v1/admin/device-requests/{}/approve",
+                issued["requestId"].as_str().unwrap()
+            ),
+            Some(issued["deviceCode"].as_str().unwrap()),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(denied.0, 401, "{}", denied.1);
+}
+
+#[tokio::test]
+async fn an_admin_can_list_and_revoke_another_cli_credential() {
+    let hub = start().await;
+    let (other_id, other_token) = issue_device_credential(&hub).await;
+    let (status, listed) = hub.get_admin("/v1/admin/credentials").await;
+    assert_eq!(status, 200, "{listed}");
+    let ids: Vec<&str> = listed["credentials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["credentialId"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&other_id.as_str()), "{listed}");
+
+    let revoked = hub
+        .delete_admin(&format!("/v1/admin/credentials/{other_id}"))
+        .await;
+    assert_eq!(revoked.0, 204, "{}", revoked.1);
+    let rejected = hub
+        .request("GET", "/v1/snapshot", Some(&other_token), None, None)
+        .await;
+    assert_eq!(rejected.0, 401, "{}", rejected.1);
+    // The revoking credential still works.
+    assert_eq!(hub.get_admin("/v1/snapshot").await.0, 200);
+}
+
+#[tokio::test]
+async fn an_admin_cannot_revoke_the_credential_authenticating_the_request() {
+    let hub = start().await;
+    let (status, body) = hub
+        .delete_admin(&format!("/v1/admin/credentials/{ADMIN_CREDENTIAL_ID}"))
+        .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"], "CannotRevokeOwnCredential");
+    assert_eq!(hub.get_admin("/v1/snapshot").await.0, 200);
+}
+
+#[tokio::test]
+async fn a_worker_credential_cannot_use_admin_credential_routes() {
+    let hub = start().await;
+    let (_worker, credential) = hub.pair().await;
+    for (method, path) in [
+        ("GET", "/v1/admin/device-requests"),
+        ("GET", "/v1/admin/credentials"),
+        ("POST", "/v1/admin/web-token/rotate"),
+    ] {
+        let (status, body) = hub
+            .request(method, path, Some(&credential), None, None)
+            .await;
+        assert_eq!(status, 403, "{method} {path}: {body}");
+        assert_eq!(body["requiredTier"], "admin");
+    }
+}
+
+#[tokio::test]
+async fn web_login_sets_a_persistent_httponly_cookie_and_authenticates_the_session() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    let set_cookie = login_set_cookie(&hub, &token).await;
+    let cookie = set_cookie.split(';').next().unwrap().to_string();
+    assert!(set_cookie.starts_with("myrlet_admin="), "{set_cookie}");
+    assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
+    assert!(set_cookie.contains("SameSite=Strict"), "{set_cookie}");
+    assert!(set_cookie.contains("Max-Age=31536000"), "{set_cookie}");
+    assert!(set_cookie.contains("Path=/"), "{set_cookie}");
+    // Plaintext HTTP, so the cookie is not marked Secure.
+    assert!(!set_cookie.contains("Secure"), "{set_cookie}");
+
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let probe = http
+        .get(format!("{}/v1/snapshot", hub.base))
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    let status = probe.status().as_u16();
+    let body = probe.text().await.unwrap();
+    assert_eq!(status, 200, "cookie=[{cookie}] body={body}");
+
+    // The Web cookie is refused on the CLI-only rotation route.
+    let rotate = hub
+        .request_with_cookie("POST", "/v1/admin/web-token/rotate", &cookie)
+        .await;
+    assert_eq!(rotate.0, 403, "{}", rotate.1);
+}
+
+#[tokio::test]
+async fn web_login_rejects_a_wrong_token_and_cross_origin_requests() {
+    let hub = start().await;
+    let _ = create_web_token(&hub).await;
+
+    let (status, _) = post_login(&hub, "wrong-token", Some(&hub.base)).await;
+    assert_eq!(status, 401);
+
+    // A cross-origin form post is refused before the token is considered.
+    let (status, _) = post_login(&hub, "anything", Some("https://evil.example")).await;
+    assert_eq!(status, 403);
+
+    // A missing Origin is refused too.
+    let (status, _) = post_login(&hub, "anything", None).await;
+    assert_eq!(status, 403);
+}
+
+#[tokio::test]
+async fn rotating_the_web_token_invalidates_existing_cookies() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    let cookie = login(&hub, &token).await;
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
+            .await
+            .0,
+        200
+    );
+
+    let rotated = hub
+        .post_admin("/v1/admin/web-token/rotate", None, None)
+        .await;
+    assert_eq!(rotated.0, 200, "{}", rotated.1);
+    let new_token = rotated.1["webAdminToken"].as_str().unwrap();
+    assert_ne!(new_token, token);
+    // The old cookie is rejected immediately.
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
+            .await
+            .0,
+        401
+    );
+    // The new token logs in.
+    let new_cookie = login(&hub, new_token).await;
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &new_cookie)
+            .await
+            .0,
+        200
+    );
+}
+
+#[tokio::test]
+async fn rotation_is_refused_when_no_web_token_exists() {
+    let hub = start().await;
+    let (status, body) = hub
+        .post_admin("/v1/admin/web-token/rotate", None, None)
+        .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "WebAdminTokenNotProvisioned");
+}
+
+#[tokio::test]
+async fn logout_clears_the_cookie_without_revoking_the_shared_token() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    let cookie = login(&hub, &token).await;
+    let response = reqwest::Client::new()
+        .post(format!("{}/v1/auth/web/logout", hub.base))
+        .header(ORIGIN, &hub.base)
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 204);
+    let cleared = response
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap().to_string())
+        .find(|value| value.contains("myrlet_admin="))
+        .expect("a clearing Set-Cookie");
+    assert!(cleared.contains("Max-Age=0"), "{cleared}");
+    // The token itself is still valid: logging in again works.
+    let again = login(&hub, &token).await;
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &again)
+            .await
+            .0,
+        200
+    );
+}
+
+#[tokio::test]
+async fn a_cookie_authenticated_write_requires_a_matching_origin() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    let cookie = login(&hub, &token).await;
+
+    // A cross-site form cannot drive an Admin write with the cookie.
+    let cross_site = reqwest::Client::new()
+        .post(format!("{}/v1/capabilities", hub.base))
+        .header(ORIGIN, "https://evil.example")
+        .header(COOKIE, &cookie)
+        .header("Content-Type", "application/json")
+        .body(r#"{"name":"docker","description":"a host feature"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cross_site.status().as_u16(), 403);
+
+    // The same write with the Hub's own Origin succeeds.
+    let same_origin = reqwest::Client::new()
+        .post(format!("{}/v1/capabilities", hub.base))
+        .header(ORIGIN, &hub.base)
+        .header(COOKIE, &cookie)
+        .header("Content-Type", "application/json")
+        .body(r#"{"name":"docker","description":"a host feature"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(same_origin.status().as_u16(), 201);
+}
+
+#[tokio::test]
+async fn an_admin_credential_revocation_closes_only_its_own_stream() {
+    let hub = start().await;
+    let (revoked_id, revoked_token) = issue_device_credential(&hub).await;
+    let cursor = hub.store().latest_seq().await.unwrap();
+    let mut revoked_stream = open_events(&hub, &revoked_token, Some(cursor)).await;
+    let mut other_stream = open_events(&hub, ADMIN, Some(cursor)).await;
+
+    let response = hub
+        .delete_admin(&format!("/v1/admin/credentials/{revoked_id}"))
+        .await;
+    assert_eq!(response.0, 204, "{}", response.1);
+
+    let marker = publish_task(&hub, "after-admin-revocation").await;
+    // The unaffected stream keeps delivering.
+    wait_for_task(&mut other_stream, &marker, Duration::from_secs(5)).await;
+    // The revoked stream ends without that event.
+    let frames = collect_until_end(&mut revoked_stream, Duration::from_secs(5)).await;
+    assert!(
+        !frames
+            .iter()
+            .any(|event| event["payload"]["taskId"] == marker),
+        "a revoked Admin credential must not receive a later event"
+    );
+}
+
+#[tokio::test]
+async fn web_token_rotation_closes_web_streams_and_spares_cli_streams() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    let cookie = login(&hub, &token).await;
+    let cursor = hub.store().latest_seq().await.unwrap();
+    let mut web_stream = hub.open_events_cookie(&cookie, Some(cursor)).await;
+    let mut cli_stream = open_events(&hub, ADMIN, Some(cursor)).await;
+
+    assert_eq!(
+        hub.post_admin("/v1/admin/web-token/rotate", None, None)
+            .await
+            .0,
+        200
+    );
+    let marker = publish_task(&hub, "after-web-rotation").await;
+    wait_for_task(&mut cli_stream, &marker, Duration::from_secs(5)).await;
+    let frames = collect_until_end(&mut web_stream, Duration::from_secs(5)).await;
+    assert!(
+        !frames
+            .iter()
+            .any(|event| event["payload"]["taskId"] == marker),
+        "a rotated Web cookie must not receive a later event"
+    );
+}
+
+/// Submit one Admin Task, producing a committed global event, and return its id.
+async fn publish_task(hub: &Hub, key: &str) -> String {
+    let definition = json!({ "title": key, "prompt": "p" }).to_string();
+    let created = hub
+        .post_admin("/v1/tasks", Some(key), Some(&definition))
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    created.1["task"]["id"].as_str().unwrap().to_string()
+}
+
+/// Read until a frame names `task_id`.
+async fn wait_for_task(stream: &mut common::SseStream, task_id: &str, timeout: Duration) {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match stream.next(remaining).await {
+            Ok(Some(event)) if event["payload"]["taskId"] == task_id => return,
+            Ok(Some(_)) => continue,
+            Ok(None) => panic!("the stream ended before its event"),
+            Err(outcome) => panic!("the stream ended before its event: {outcome:?}"),
+        }
+    }
+}
+
+/// Provision the shared Web Admin Token over the Hub-local Root path.
+async fn create_web_token(hub: &Hub) -> String {
+    let (reply, events) = hub
+        .store()
+        .run_local_admin(
+            myrlet_protocol::LocalAdminCommand::WebTokenCreate,
+            myrlet_hub::state::now_ms(),
+        )
+        .await
+        .unwrap();
+    hub.state().publish_events(events);
+    reply.web_admin_token.expect("the created Web token")
+}
+
+/// Post the native login form and return the complete `myrlet_admin` Set-Cookie value.
+async fn login_set_cookie(hub: &Hub, token: &str) -> String {
+    let (status, _) = post_login(hub, token, Some(&hub.base)).await;
+    assert_eq!(status, 303, "login did not redirect");
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let response = http
+        .post(format!("{}/v1/auth/web/login", hub.base))
+        .header(ORIGIN, &hub.base)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(format!("token={token}"))
+        .send()
+        .await
+        .unwrap();
+    response
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with("myrlet_admin="))
+        .expect("a Set-Cookie header")
+        .to_string()
+}
+
+/// Post the native login form and return the `myrlet_admin` cookie pair.
+async fn login(hub: &Hub, token: &str) -> String {
+    let (status, cookie) = post_login_with_cookie(hub, token, Some(&hub.base)).await;
+    assert_eq!(status, 303, "login did not redirect");
+    cookie.expect("a Set-Cookie header")
+}
+
+async fn post_login(hub: &Hub, token: &str, origin: Option<&str>) -> (u16, Option<String>) {
+    post_login_with_cookie(hub, token, origin).await
+}
+
+async fn post_login_with_cookie(
+    hub: &Hub,
+    token: &str,
+    origin: Option<&str>,
+) -> (u16, Option<String>) {
+    // A login redirect must be observed, not followed: following it would lose the
+    // Set-Cookie header and turn the 303 into a 200 page load.
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let mut request = http
+        .post(format!("{}/v1/auth/web/login", hub.base))
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(format!("token={token}"));
+    if let Some(origin) = origin {
+        request = request.header(ORIGIN, origin);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    let cookie = response
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with("myrlet_admin="))
+        // The request carries only the `name=value` pair. The complete header value is
+        // asserted separately in the cookie-attribute test.
+        .map(|value| value.split(';').next().unwrap().to_string());
+    (status, cookie)
+}
+
+/// Issue one independent Admin CLI credential through the real Device Authorization path.
+async fn issue_device_credential(hub: &Hub) -> (String, String) {
+    let issued = start_device(hub).await;
+    approve_locally(hub, issued["requestId"].as_str().unwrap()).await;
+    let (status, approved) = poll(hub, issued["deviceCode"].as_str().unwrap()).await;
+    assert_eq!(status, 200, "{approved}");
+    (
+        approved["credentialId"].as_str().unwrap().to_string(),
+        approved["credential"].as_str().unwrap().to_string(),
+    )
+}

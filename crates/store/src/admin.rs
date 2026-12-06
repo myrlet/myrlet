@@ -352,9 +352,11 @@ pub fn revoke_all_admin_credentials(
         rows.collect::<Result<_, _>>()?
     };
     tx.execute("DELETE FROM admin_credentials", [])?;
+    // An approved-but-unredeemed request is still a way back in, so it is invalidated
+    // with the pending ones. Denied and consumed rows already grant nothing.
     tx.execute(
-        "UPDATE admin_device_requests \
-         SET status = CASE WHEN status = 'pending' THEN 'denied' ELSE status END",
+        "UPDATE admin_device_requests SET status = 'denied' \
+         WHERE status IN ('pending', 'approved')",
         [],
     )?;
     let mut events = Vec::new();
