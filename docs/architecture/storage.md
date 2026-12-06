@@ -153,7 +153,7 @@ executors:
 
 ## Admin CLI Credential
 
-The Admin CLI credential is stored at `$MYRLET_HOME/credentials.json` with owner-only permissions (`0600` on POSIX). It is a single-Hub record containing `hubId`, the canonical `hubOrigin` (`scheme://host[:port]`), `credentialId`, and the plaintext `token`. The Worker credential remains separate at `$MYRLET_HOME/worker/credentials.json`.
+The Admin CLI credential is stored at `$MYRLET_HOME/credentials.json` with owner-only permissions (`0600` on POSIX). It is a single-Hub record containing `hubId`, the canonical `hubOrigin` (`scheme://host[:port]`), `credentialId`, and the plaintext `token`. The Worker credential remains separate at `$MYRLET_HOME/worker/credentials.json`. This is a local credential store for the trusted operator's CLI machine; in the normal remote-admin flow, it is not the Hub/Worker service volume. Hub-local `auth local` commands use the Hub's `$MYRLET_HOME` only to locate `hub/admin.sock` and do not write this Admin credential file.
 
 On `myrlet auth login`, the CLI reads the target Hub's unauthenticated `GET /v1/health` response and records its `hubId` and configured origin; the one-time redemption response must report the same `hubId` before the credential is stored. Before attaching a stored Admin token to any request, the CLI requires the configured `MYRLET_HUB_URL` origin to match `hubOrigin` and performs an unauthenticated health check whose `hubId` must match the stored value. A mismatch fails locally without sending the Admin token. The CLI does not forward Admin authorization across redirects to another origin. One `MYRLET_HOME` remains one Hub/Worker context; there is no profile registry.
 
