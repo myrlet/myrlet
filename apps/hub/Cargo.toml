@@ -29,6 +29,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+tower.workspace = true
 flate2.workspace = true
 # Integration tests import explicit Worker credentials to prove principal separation.
 myrlet-store = { workspace = true, features = ["test-support"] }

@@ -11,6 +11,9 @@ use super::origin::origin_matches;
 
 /// Middleware: a state-changing request that carries the Admin cookie must present a
 /// matching same-origin `Origin`, so a cross-site form cannot drive the Admin API.
+///
+/// Logout is exempt: it only clears the calling browser's own cookie and grants nothing, and
+/// its handler already refuses a mismatched `Origin` when one is sent.
 pub async fn same_origin_guard(
     State(_state): State<HubState>,
     request: axum::extract::Request,
@@ -21,7 +24,7 @@ pub async fn same_origin_guard(
         *method,
         axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
     );
-    if !state_changing {
+    if !state_changing || request.uri().path() == "/v1/auth/web/logout" {
         return next.run(request).await;
     }
     let carries_cookie = request
@@ -45,5 +48,78 @@ pub async fn same_origin_guard(
             "admin",
         )
         .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use axum::middleware;
+    use axum::routing::post;
+    use axum::Router;
+
+    async fn ok() -> &'static str {
+        "ok"
+    }
+
+    fn app() -> Router {
+        let state = crate::state::HubState::new(
+            crate::config::HubConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                home: myrlet_protocol::MyrletHome::resolve(Some(
+                    &tempfile::tempdir().unwrap().path().join("home"),
+                ))
+                .unwrap(),
+                shutdown_timeout_ms: 1_000,
+                ui_enabled: false,
+            },
+            std::sync::Arc::new(myrlet_store::HubStore::open_in_memory().unwrap()),
+            "hub_test".to_string(),
+        );
+        Router::new()
+            .route("/v1/auth/web/logout", post(ok))
+            .route("/v1/capabilities", post(ok))
+            .layer(middleware::from_fn_with_state(
+                state,
+                super::same_origin_guard,
+            ))
+    }
+
+    async fn status(app: Router, path: &str, origin: Option<&str>, cookie: bool) -> StatusCode {
+        let mut request = Request::builder().method("POST").uri(path);
+        if let Some(origin) = origin {
+            request = request.header("origin", origin);
+        }
+        if cookie {
+            request = request.header("cookie", "myrlet_admin=abc");
+        }
+        let request = request.body(Body::empty()).unwrap();
+        use tower::ServiceExt;
+        app.oneshot(request).await.expect("the guard runs").status()
+    }
+
+    #[tokio::test]
+    async fn a_cross_origin_cookie_write_is_refused() {
+        let status = status(
+            app(),
+            "/v1/capabilities",
+            Some("https://evil.example"),
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn a_write_without_a_cookie_is_not_guarded() {
+        let status = status(app(), "/v1/capabilities", None, false).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn logout_is_exempt_from_the_guard() {
+        let status = status(app(), "/v1/auth/web/logout", None, true).await;
+        assert_eq!(status, StatusCode::OK);
     }
 }
