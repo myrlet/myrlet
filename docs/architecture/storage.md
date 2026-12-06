@@ -6,7 +6,7 @@ This document owns the data-root layout, locks, SQLite tables, `hub.yaml`, `work
 
 ## Data Root (`MYRLET_HOME`)
 
-`MYRLET_HOME` is the single local data root for Myrlet-owned state. Set an explicit absolute path on a local filesystem, outside any Git checkout (e.g., `/var/lib/myrlet` or `$HOME/.local/share/myrlet`). Hub and Worker are separate OS processes; they may share one `MYRLET_HOME` on the same Host or run on different Hosts without a shared filesystem.
+`MYRLET_HOME` is the single local data root for Myrlet-owned state. Set an explicit absolute path on a local filesystem, outside any Git checkout (e.g., `/var/lib/myrlet` or `$HOME/.local/share/myrlet`). Hub and Worker are separate OS processes; they may share one `MYRLET_HOME` on the same Host or run on different Hosts without a shared filesystem. One `MYRLET_HOME` represents one Hub/Worker context; use a separate data root when operating against a different Hub. V1 does not provide multi-Hub credential profiles.
 
 ```text
 MYRLET_HOME/
