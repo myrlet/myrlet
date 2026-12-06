@@ -70,7 +70,7 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `task_artifacts` | Artifact metadata and upload checkpoint (`task_id`, `artifact_id`, original `name`, optional `media_type`, declared `size_bytes`, `sha256`, acknowledged `received_bytes`, registration `created_at_ms` for upload retention, and nullable `confirmed_at_ms`). Unconfirmed rows are not exposed in Task detail. Confirmed file bytes live under `hub/artifacts/{taskId}/{artifactId}`. |
 | `task_links` | Link metadata (`task_id`, `link_id`, optional `title`, absolute HTTP(S) `url`). |
 | `admin_credentials` | Independently revocable remote Admin CLI credentials (`credential_id`, SHA-256 `token_hash`, `created_at_ms`). Revocation deletes the credential row; no plaintext token is stored. Owned by [Admin credential lifecycle](authorization.md#admin-credential-lifecycle). |
-| `admin_device_requests` | Short-lived one-time Device Authorization requests (`request_id`, `device_code_hash`, `user_code_hash`, `status`, `created_at_ms`, `expires_at_ms`). Status is `pending`, `approved`, or `denied`; successful redemption creates an `admin_credentials` row and consumes the request. Codes are stored only as verifiers. |
+| `admin_device_requests` | Short-lived one-time Device Authorization requests (`request_id`, `device_code_hash`, `user_code_hash`, `status`, `created_at_ms`, `expires_at_ms`). Status is `pending`, `approved`, `denied`, or `consumed`; successful redemption creates an `admin_credentials` row and marks the request `consumed` in the same writer transaction. Codes are stored only as verifiers. |
 | `workers` | Server-controlled `permissionTier` (`worker` or `owner`), Admin-set display `name` and `roles`, approval, revoked state, `inventory_json` (latest `worker.hello` inventory), token hash, last-seen, `created_at_ms`, and `rotated_at_ms`. |
 | `capabilities` | Hub-maintained capability list (`name`, `description`, `created_at_ms`). |
 | `hub_settings` | Singleton row with `require_worker_approval`, `hub_id`, and nullable `web_admin_token_hash` for the one shared Web Admin Token. Local Root is an operating-system capability and has no database credential row. |
@@ -88,11 +88,11 @@ A restored or hand-inserted terminal Task row that lacks `terminal_at_ms` is nev
 
 ### Retention
 
-Three tables are swept periodically by the single writer, so their growth is bounded without new tables or counters, and the same sweep advances the Task archive lifecycle:
+The single writer periodically sweeps retained rows to bound their growth without new tables or counters, and the same sweep advances the Task archive lifecycle:
 
 - `hub_events` keeps the newest `EVENT_RETENTION_WINDOW` rows ([Fixed constants](#fixed-constants)). Trimming only ever removes rows a backfill cursor could no longer replay, so the `410 CursorExpired` boundary is unchanged, and the `AUTOINCREMENT` key never reuses a `seq`.
 - `enrollment_codes` rows that expired or were consumed are deleted after the pairing-code retention period; a live unredeemed code is never touched.
-- `admin_device_requests` rows are deleted after denial or expiry, and immediately after successful one-time redemption. Admin CLI credentials remain until explicitly revoked; the Web Admin Token verifier remains in `hub_settings` until rotated or cleared.
+- `admin_device_requests` rows, including denied and consumed requests, are retained through their original expiry plus the Device Authorization terminal retention period ([Fixed constants](#fixed-constants)), then swept. Expiry is derived from `expires_at_ms`; no additional expiry state or tombstone table is needed. Retained terminal rows cannot be approved or redeemed again. Admin CLI credentials remain until explicitly revoked; the Web Admin Token verifier remains in `hub_settings` until rotated or cleared.
 - `idempotency_keys` rows older than the idempotency retention period are deleted; no caller replays a key that old, so the same key re-applies as a fresh command rather than conflicting.
 - Terminal Tasks whose `terminal_at_ms` is at least [the archive delay](#fixed-constants) old are marked with `archived_at_ms`. The stamp is written once and never moved by later sweeps, so archival is idempotent.
 - Abandoned unconfirmed Artifact uploads are deleted after the fixed Artifact upload retention. Deleting an unconfirmed upload never deletes or rewrites the Task, its Activity, or its Deliverable. Confirmed Artifact rows and files do not expire.
@@ -210,6 +210,10 @@ These bounds are fixed and are not configurable.
 | Concurrent requests | 128 | Maximum concurrent commands (over-limit returns `413` / `408` / `503`). |
 | Event retention | 10,000 | Retained events for SSE backfill; older rows are swept periodically. |
 | Pairing-code retention | 24 h | Redeemed or expired `enrollment_codes` rows are swept after this age. |
+| Device Authorization lifetime | 10 min | From request creation to expiry; approval does not extend it. |
+| Device Authorization polling interval | 5 s | Minimum interval the CLI waits between poll requests. |
+| Device Authorization creation rate | 30 requests per rolling minute per Hub | Count successful creations in the existing `admin_device_requests` table by `created_at_ms`, including denied and consumed rows; check and insert in the same writer transaction. |
+| Device Authorization terminal retention | 10 min after `expires_at_ms` | Keep the existing request row and its verifiers to distinguish denied, expired, and consumed polls; sweep it after this deadline. |
 | Idempotency-key retention | 7 d | `idempotency_keys` rows older than this are swept. |
 | Worker Task-directory retention | 72 h after `archived_at_ms` | A settled per-Task directory is pruned this long after the Hub's archive stamp, and only after required archive confirmation, no pending Deliverable writes, and no staged Artifact files. |
 | Task archive delay | 24 h after `terminal_at_ms` | A terminal (`finished` or `cancelled`) Task is marked Archived by the Hub this long after its first terminal observation. |
