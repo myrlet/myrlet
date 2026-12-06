@@ -2,13 +2,13 @@
 .json-viewer,
 .json-view {
   margin: 0;
-  padding: 12px 14px;
+  padding: var(--space-3) 14px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-well);
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   overflow: auto;
   white-space: pre-wrap;
@@ -49,12 +49,12 @@
 
 .json-tree {
   max-height: none;
-  padding: 10px 4px;
+  padding: 10px var(--space-1);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-well);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.6;
   overflow: auto;
   tab-size: 2;

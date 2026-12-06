@@ -19,9 +19,9 @@
   z-index: 2;
   display: flex;
   flex-direction: column;
-  padding: 10px 12px 9px;
+  padding: 10px var(--space-3) 9px;
   border: 1px solid var(--border-default);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
   box-shadow: var(--atlas-card-shadow);
   overflow: hidden;
@@ -85,8 +85,8 @@
   flex-direction: row;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
-  border-radius: 11px;
+  padding: 10px var(--space-3);
+  border-radius: var(--radius-lg);
   box-shadow: none;
 }
 
@@ -193,7 +193,7 @@
 
 .atlas-node[data-compact-card="true"] .atlas-node-title {
   margin-top: 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.25;
   -webkit-line-clamp: 1;
   flex: 1 1 auto;
@@ -212,7 +212,7 @@
 }
 
 .atlas-node[data-compact-card="true"] .atlas-node-signal-text {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--text-muted);
 }
 
@@ -223,7 +223,7 @@
   align-items: center;
   gap: 7px;
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1;
   color: var(--text-muted);
 }
@@ -311,10 +311,10 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   padding: 2px 7px;
   border-radius: var(--radius-pill);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: 0.01em;
@@ -369,7 +369,7 @@
   border: 1px solid var(--border-default);
   border-radius: var(--radius-pill);
   color: var(--text-muted);
-  font-size: 8.5px;
+  font-size: var(--text-2xs);
   font-weight: 600;
 }
 
@@ -390,7 +390,7 @@
   align-items: center;
   gap: 2px;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   font-weight: 550;
 }
 
@@ -401,7 +401,7 @@
 .atlas-node-time {
   flex: none;
   margin-left: auto;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--text-muted);
 }
 
@@ -410,7 +410,7 @@
   flex: none;
   min-width: 0;
   margin-top: 6px;
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
   letter-spacing: 0;
   color: var(--text-primary);
@@ -430,7 +430,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-muted);
-  font-size: 9.5px;
+  font-size: var(--text-2xs);
   line-height: 1.2;
 }
 
@@ -463,7 +463,7 @@
   min-width: 0;
   margin-top: 7px;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.25;
 }
 
@@ -476,7 +476,7 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-secondary);
 }
 
@@ -594,12 +594,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
   margin-top: auto;
   padding-top: 6px;
   padding-bottom: 1px;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   line-height: 1.2;
   color: var(--text-muted);
 }
@@ -614,7 +614,7 @@
 }
 
 .atlas-node-unclaimed {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--text-muted);
 }
 
@@ -636,7 +636,7 @@
   flex: none;
   padding: 1px 5px;
   border-radius: var(--radius-pill);
-  font-size: 9px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   background: var(--status-cancelled-bg);
   color: var(--status-cancelled-fg);
@@ -644,7 +644,7 @@
 }
 
 .atlas-node-activity-count {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--text-muted);
 }
 
@@ -666,7 +666,7 @@
 
 /* ---- Zoomed-out LOD (<= 52% / Fit): keep all 5 physical states distinct ---- */
 .atlas-node[data-density="compact"]:not([data-compact-card="true"]) {
-  padding: 12px 13px 10px;
+  padding: var(--space-3) 13px 10px;
 }
 
 .atlas-node[data-density="compact"] .atlas-node-descendants,
@@ -693,18 +693,18 @@
 }
 
 .atlas-node[data-density="compact"] .atlas-status-pill {
-  font-size: 11.5px;
-  padding: 3px 8px;
+  font-size: var(--text-xs);
+  padding: 3px var(--space-2);
 }
 
 .atlas-node[data-density="compact"]:not([data-compact-card="true"]) .atlas-node-title {
-  font-size: 16.5px;
+  font-size: var(--text-xl);
   line-height: 1.24;
   -webkit-line-clamp: 1;
 }
 
 .atlas-node[data-density="compact"] .atlas-node-signal-text {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 
 .atlas-node[data-density="compact"] .atlas-progress-track,
@@ -713,7 +713,7 @@
 }
 
 .atlas-node[data-density="compact"][data-compact-card="true"] .atlas-node-title {
-  font-size: 14.5px;
+  font-size: var(--text-lg);
 }
 
 /* ---- Reduced motion ---- */

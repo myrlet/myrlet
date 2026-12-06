@@ -37,8 +37,8 @@ const FIT_PAD_BOTTOM = 170;
 const FIT_PAD_LEFT = MINIMAP_WIDTH + 16;
 /** Fit never magnifies past natural size; `0`/`+` remain the way to zoom in. */
 const FIT_MAX_SCALE = 1;
-/** Lowest scale the first frame may auto-fit to before cards stop being readable. */
-const READABLE_MIN_SCALE = 0.5;
+/** Lowest scale auto-fit / Fit may use before card titles stop being readable. */
+const READABLE_MIN_SCALE = 0.75;
 /** Equal horizontal/vertical gutters between standalone grid cards. */
 const STANDALONE_GAP_PX = 12;
 /** Below this stage width the default frame shows one root card instead of the atlas. */

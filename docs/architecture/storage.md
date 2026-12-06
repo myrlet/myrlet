@@ -1,18 +1,20 @@
 # Storage, Configuration, and Runtime State
 
-Myrlet's canonical on-disk state lives under one `MYRLET_HOME` data root, and its processes are configured only by YAML files in that root. Only Hub-owned SQLite state and Worker-owned per-Task state are described here; Harness binaries, configs, credentials, Sessions, and Workspaces stay outside `MYRLET_HOME`.
+Myrlet's canonical on-disk state lives under one `MYRLET_HOME` data root. Hub and Worker processes are configured by YAML files in that root; the CLI's Admin credential is also stored at the root. Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces stay outside `MYRLET_HOME`.
 
 This document owns the data-root layout, locks, SQLite tables, `hub.yaml`, `worker.yaml`, environment variables, and every fixed numeric bound. Other documents reference these values by link instead of restating them.
 
 ## Data Root (`MYRLET_HOME`)
 
-`MYRLET_HOME` is the single local data root for Myrlet-owned state. Set an explicit absolute path on a local filesystem, outside any Git checkout (e.g., `/var/lib/myrlet` or `$HOME/.local/share/myrlet`). Hub and Worker are separate OS processes; they may share one `MYRLET_HOME` on the same Host or run on different Hosts without a shared filesystem.
+`MYRLET_HOME` is the single local data root for Myrlet-owned state. Set an explicit absolute path on a local filesystem, outside any Git checkout (e.g., `/var/lib/myrlet` or `$HOME/.local/share/myrlet`). Hub and Worker are separate OS processes; they may share one `MYRLET_HOME` on the same Host or run on different Hosts without a shared filesystem. One `MYRLET_HOME` represents one Hub/Worker context; use a separate data root when operating against a different Hub. V1 does not provide multi-Hub credential profiles.
 
 ```text
 MYRLET_HOME/
+├── credentials.json       # Admin CLI credential (0600; trusted operator only)
 ├── hub/
 │   ├── hub.yaml             # optional Hub configuration (bindAddr, uiEnabled, shutdownTimeoutMs)
 │   ├── hub.lock             # exclusive single-instance lock (0600)
+│   ├── admin.sock           # Hub-local Admin control socket (0600)
 │   ├── hub.sqlite           # single SQLite database (0600, holds hubId)
 │   └── artifacts/<taskId>/  # confirmed Artifact files, keyed by opaque artifactId
 └── worker/
@@ -31,7 +33,7 @@ MYRLET_HOME/
 
 Hub Artifact directories and Worker staging directories are created with mode `0700`; confirmed Hub files and staged Worker files use mode `0600`. The Hub stores only confirmed Artifact bytes at `hub/artifacts/<taskId>/<artifactId>`. Receiving bytes use a temporary file in the same Task directory and are atomically renamed to the final Artifact ID only after length and SHA-256 verification; temporary files are never exposed for download.
 
-- Harness binaries, configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator.
+- Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator. The Myrlet Worker identity remains in `worker/credentials.json`.
 - Default logs write to `stdout`/`stderr` for external supervisors (`systemd`, `launchd`, Docker).
 - Hub configuration is YAML at `hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`; every other bound is a fixed constant. Configuration lives only in YAML; environment variables never override it. See [`hub.yaml`](#hubyaml).
 - The Hub installation ID `hubId` lives in the SQLite `hub_settings` row, not in a separate file.
@@ -40,7 +42,8 @@ Hub Artifact directories and Worker staging directories are created with mode `0
 
 - `hub/hub.lock` and `worker/worker.lock` (`0600`) are exclusive, non-blocking OS file locks held for the process lifetime and released by the kernel on any exit, so no stale-lock cleanup is needed.
 - `hub`, `worker`, and `worker pair` take their lock before touching any state and exit non-zero naming the holder's PID if it is taken. `worker check-config` and `myrlet` do not lock.
-- The control socket is unlinked and bound only after the lock is held.
+- `worker/control.sock` is unlinked and bound only after `worker/worker.lock` is held.
+- `hub/admin.sock` is a Unix domain socket owned by the Hub service identity, created with mode `0600` only after `hub/hub.lock` is held. The Hub rejects a symlink or non-socket at that path, unlinks a stale socket only after acquiring the lock, and removes the socket on clean shutdown. It is distinct from the Worker control socket; the Hub verifies the connecting peer's OS identity and accepts Local Root only from the OS administrator identity (UID 0 on supported Unix-like hosts). It is never exposed over TCP.
 - `MYRLET_HOME` must be on a local filesystem.
 
 The security aspect of these locks (fail-closed instead of sharing or corrupting state) is stated in [Security — Transport and filesystem safety](authorization.md#transport-and-filesystem-safety).
@@ -66,9 +69,11 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `task_archives` | One compressed Harness stdout archive per Task (`task_id`, `compression`, `data`, `raw_length`, `raw_sha256`, receiving/confirmed timestamps). A row exists while chunks are received and after verification; the Hub never deletes it through Task retention. |
 | `task_artifacts` | Artifact metadata and upload checkpoint (`task_id`, `artifact_id`, original `name`, optional `media_type`, declared `size_bytes`, `sha256`, acknowledged `received_bytes`, registration `created_at_ms` for upload retention, and nullable `confirmed_at_ms`). Unconfirmed rows are not exposed in Task detail. Confirmed file bytes live under `hub/artifacts/{taskId}/{artifactId}`. |
 | `task_links` | Link metadata (`task_id`, `link_id`, optional `title`, absolute HTTP(S) `url`). |
+| `admin_credentials` | Independently revocable remote Admin CLI credentials (`credential_id`, SHA-256 `token_hash`, `created_at_ms`). Revocation deletes the credential row; no plaintext token is stored. Owned by [Admin credential lifecycle](authorization.md#admin-credential-lifecycle). |
+| `admin_device_requests` | Short-lived one-time Device Authorization requests (`request_id`, `device_code_hash`, `user_code_hash`, `status`, `created_at_ms`, `expires_at_ms`). Status is `pending`, `approved`, or `denied`; successful redemption creates an `admin_credentials` row and consumes the request. Codes are stored only as verifiers. |
 | `workers` | Server-controlled `permissionTier` (`worker` or `owner`), Admin-set display `name` and `roles`, approval, revoked state, `inventory_json` (latest `worker.hello` inventory), token hash, last-seen, `created_at_ms`, and `rotated_at_ms`. |
 | `capabilities` | Hub-maintained capability list (`name`, `description`, `created_at_ms`). |
-| `hub_settings` | Singleton row with `require_worker_approval` and `hub_id`. |
+| `hub_settings` | Singleton row with `require_worker_approval`, `hub_id`, and nullable `web_admin_token_hash` for the one shared Web Admin Token. Local Root is an operating-system capability and has no database credential row. |
 | `enrollment_codes` | Short-lived one-time pairing codes. |
 | `hub_events` | Append-only `seq`, `kind`, `payload_json`, `created_at_ms` event log. |
 | `idempotency_keys` | Replayed submit/import/coordination requests, keyed by `(op, caller, key)` so one caller cannot replay another's committed result. |
@@ -87,6 +92,7 @@ Three tables are swept periodically by the single writer, so their growth is bou
 
 - `hub_events` keeps the newest `EVENT_RETENTION_WINDOW` rows ([Fixed constants](#fixed-constants)). Trimming only ever removes rows a backfill cursor could no longer replay, so the `410 CursorExpired` boundary is unchanged, and the `AUTOINCREMENT` key never reuses a `seq`.
 - `enrollment_codes` rows that expired or were consumed are deleted after the pairing-code retention period; a live unredeemed code is never touched.
+- `admin_device_requests` rows are deleted after denial or expiry, and immediately after successful one-time redemption. Admin CLI credentials remain until explicitly revoked; the Web Admin Token verifier remains in `hub_settings` until rotated or cleared.
 - `idempotency_keys` rows older than the idempotency retention period are deleted; no caller replays a key that old, so the same key re-applies as a fresh command rather than conflicting.
 - Terminal Tasks whose `terminal_at_ms` is at least [the archive delay](#fixed-constants) old are marked with `archived_at_ms`. The stamp is written once and never moved by later sweeps, so archival is idempotent.
 - Abandoned unconfirmed Artifact uploads are deleted after the fixed Artifact upload retention. Deleting an unconfirmed upload never deletes or rewrites the Task, its Activity, or its Deliverable. Confirmed Artifact rows and files do not expire.
@@ -145,6 +151,16 @@ executors:
     args: ["-c", "..."]
 ```
 
+## Admin CLI Credential
+
+The Admin CLI credential is stored at `$MYRLET_HOME/credentials.json` with owner-only permissions (`0600` on POSIX). It is a single-Hub record containing `hubId`, the canonical `hubOrigin` (`scheme://host[:port]`), `credentialId`, and the plaintext `token`. The Worker credential remains separate at `$MYRLET_HOME/worker/credentials.json`. This is a local credential store for the trusted operator's CLI machine; in the normal remote-admin flow, it is not the Hub/Worker service volume. Hub-local `auth local` commands use the Hub's `$MYRLET_HOME` only to locate `hub/admin.sock` and do not write this Admin credential file.
+
+On `myrlet auth login`, the CLI reads the target Hub's unauthenticated `GET /v1/health` response and records its `hubId` and configured origin; the one-time redemption response must report the same `hubId` before the credential is stored. Before attaching a stored Admin token to any request, the CLI requires the configured `MYRLET_HUB_URL` origin to match `hubOrigin` and performs an unauthenticated health check whose `hubId` must match the stored value. A mismatch fails locally without sending the Admin token. The CLI does not forward Admin authorization across redirects to another origin. One `MYRLET_HOME` remains one Hub/Worker context; there is no profile registry.
+
+The CLI first tries the root-level `credentials.json`. If the file is absent or the current OS identity cannot read it, the CLI falls back to `worker/credentials.json`. A readable but Hub-rejected or Hub-mismatched Admin credential fails closed rather than silently falling back. File permissions do not isolate processes running as the same OS user; in a shared-UID Hub/Worker deployment, a Harness running as that UID may read files available to it. This layout is not a sandbox; see [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox) and #159. The Hub stores only the corresponding verifier in `admin_credentials`.
+
+Hub Local Root is not a token or a persisted secret. It is granted only to the trusted local operating-system administrator identity through the Hub-local control path; it is not stored in `MYRLET_HOME`, SQLite, or an environment variable.
+
 ## Environment Variables
 
 Hub and Worker configuration lives only in YAML; environment variables never override `hub.yaml` or `worker.yaml`.
@@ -152,7 +168,7 @@ Hub and Worker configuration lives only in YAML; environment variables never ove
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `MYRLET_HOME` | Hub, Worker, CLI | Absolute data root on a local filesystem, outside any Git checkout. |
-| `MYRLET_ADMIN_TOKEN` | Hub, CLI | Admin principal bearer token. |
+| `MYRLET_ADMIN_TOKEN` | CLI only | Optional non-interactive override containing an ordinary revocable Admin CLI credential. The Hub ignores it; it never grants Local Root authority. Do not set it on a Worker service. |
 | `MYRLET_HUB_URL` | CLI | Hub base URL; the CLI has no YAML (default `http://127.0.0.1:4140`). Set from the Worker's live `hub` for launched Harnesses. |
 | `MYRLET_HUB_CA_FILE` | CLI | Optional additional PEM trust roots; set from the Worker's live `hubCaFile` for launched Harnesses, unset when none is configured. TLS verification remains enabled. |
 | `MYRLET_WORKER_EXECUTION_BOUNDARY` | Worker | `shared` explicitly accepts a `MYRLET_HOME` that also holds Hub state; unset or empty fails closed on a detected footprint and any other value is a configuration error. This acknowledgement is not configuration and overrides no `worker.yaml` key; the rule is owned by [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox). |

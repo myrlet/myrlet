@@ -37,7 +37,7 @@
 
 .auth-topbar-tagline {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
   padding-left: 9px;
   border-left: 1px solid var(--border-subtle);
   white-space: nowrap;
@@ -63,7 +63,7 @@
   justify-content: center;
   flex: 1 1 auto;
   min-height: 0;
-  padding: 32px 20px;
+  padding: 32px var(--space-5);
   overflow: auto;
   background-color: var(--bg-canvas);
   background-image: radial-gradient(circle, var(--border-default) 1px, transparent 1px);
@@ -74,7 +74,7 @@
 .auth-card {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--space-5);
   width: 100%;
   max-width: 444px;
   padding: 28px;
@@ -91,7 +91,7 @@
 }
 
 .auth-title {
-  font-size: 18px;
+  font-size: var(--text-xl);
   font-weight: 650;
   letter-spacing: -0.02em;
   line-height: 1.25;
@@ -99,7 +99,7 @@
 }
 
 .auth-subtitle {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   line-height: 1.5;
 }
@@ -107,7 +107,7 @@
 .auth-form {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .auth-form .button-primary {
@@ -130,7 +130,7 @@
   border-radius: var(--radius-sm);
   background: var(--bg-canvas);
   color: var(--text-muted);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.45;
 }
 
@@ -147,7 +147,7 @@
   padding-top: 14px;
   border-top: 1px solid var(--border-subtle);
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 /* Narrow screens: the tagline goes first, then the redundant "Not connected"
@@ -155,8 +155,8 @@
    never overlaps the brand. */
 @media (max-width: 720px) {
   .auth-topbar {
-    gap: 8px;
-    padding: 0 12px;
+    gap: var(--space-2);
+    padding: 0 var(--space-3);
   }
 
   .auth-topbar-tagline {
@@ -187,10 +187,10 @@
 }
 
 .auth-canvas {
-    padding: 20px 12px;
+    padding: var(--space-5) var(--space-3);
   }
 
   .auth-card {
-    padding: 22px 20px;
+    padding: 22px var(--space-5);
   }
 }

@@ -7,7 +7,7 @@
  * by the concern it belongs to.
  */
 
-import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 
 import { AtlasCardLayer } from "./AtlasCardLayer";
 import { AtlasEdgeLayer } from "./AtlasEdges";
@@ -87,10 +87,18 @@ export function AtlasCanvas({
       {layout.nodes.length === 0 ? null : (
         <div
           className="atlas-world"
-          style={{
-            position: "absolute", left: 0, top: 0, width: layout.width, height: layout.height,
-            transformOrigin: "0 0", transform: `translate(${view.panX}px, ${view.panY}px) scale(${view.scale})`,
-          }}
+          style={
+            {
+              position: "absolute",
+              left: 0,
+              top: 0,
+              width: layout.width,
+              height: layout.height,
+              transformOrigin: "0 0",
+              transform: `translate(${view.panX}px, ${view.panY}px) scale(${view.scale})`,
+              "--atlas-zoom": view.scale,
+            } as CSSProperties
+          }
         >
           {overlays}
           <AtlasEdgeLayer width={layout.width} height={layout.height} edges={edges} subgraph={focus.subgraph} />
