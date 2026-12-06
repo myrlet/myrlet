@@ -14,10 +14,10 @@ Use the `myrlet` CLI (built on `myrlet-client`). Do not build another HTTP clien
 
 ```bash
 export MYRLET_HUB_URL='http://127.0.0.1:4140'
-export MYRLET_ADMIN_TOKEN='<hub-admin-token>'   # Admin only
+export MYRLET_HOME='<data-root>'   # holds credentials.json (Admin) and worker/credentials.json
 ```
 
-A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` (set `MYRLET_HOME`) and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential. The Admin token is a separate principal for Worker administration and cannot impersonate Worker execution. Never place tokens in command arguments, committed files, Task prompts, or logs. Authority is owned by [Authorization — Principals and permission tiers](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#principals-and-permission-tiers).
+A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential. Admin commands need a per-device Admin credential: obtain one with `myrlet auth login` (approve the printed request from an existing Admin, the Web UI, or on the Hub host with `myrlet auth local devices approve <request-id>`). The Admin principal is separate and cannot impersonate Worker execution. Never place tokens in command arguments, committed files, Task prompts, or logs. Authority is owned by [Authorization — Principals and permission tiers](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#principals-and-permission-tiers).
 
 ## Submit and inspect
 

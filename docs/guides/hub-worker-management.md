@@ -2,14 +2,22 @@
 
 This guide covers the Admin and Owner operations that keep a Myrlet fleet usable: pairing, approval, permission tiers, credential rotation, capability names, logical Workspaces, and prompt/skill catalogs. Exact command syntax is in the [CLI reference](../../skills/myrlet/references/cli.md). Authority for each operation is owned by [Authorization](../architecture/authorization.md); the catalog models by [Workspaces](../architecture/workspaces.md) and [Prompt and Skill Context](../architecture/context.md).
 
-Most write operations require `MYRLET_ADMIN_TOKEN`. Reads of Worker status, Workspaces, and catalogs are available to Owner and Admin unless noted.
+Most write operations require an Admin credential. Reads of Worker status, Workspaces, and catalogs are available to Owner and Admin unless noted.
+
+## Authenticate as Admin
+
+On the operator machine, obtain a per-device Admin CLI credential once:
+
+```bash
+export MYRLET_HUB_URL='https://hub.example.com'
+myrlet auth login
+```
+
+Approve the printed request from an existing Admin CLI, the Web UI, or, for the first Admin, on the Hub host with `sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>`. The credential is stored at `$MYRLET_HOME/credentials.json` and bound to the Hub. To revoke a lost device, list and revoke it from another Admin: `myrlet auth devices list` and `myrlet auth devices revoke <credential-id>`.
 
 ## Pair, approve, and inspect Workers
 
 ```bash
-export MYRLET_HUB_URL='https://hub.example.com'
-export MYRLET_ADMIN_TOKEN='<hub-admin-token>'
-
 # Issue a one-time code (deliver it privately)
 myrlet --json workers enroll
 

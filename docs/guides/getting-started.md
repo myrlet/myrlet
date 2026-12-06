@@ -33,10 +33,11 @@ Use an absolute `MYRLET_HOME` on a local filesystem outside the Git checkout. St
 
 ```bash
 export MYRLET_HOME="$HOME/.local/share/myrlet"
-export MYRLET_ADMIN_TOKEN='replace-with-local-admin-token'
 
 cargo run -p myrlet-hub            # runs the `hub` binary
 ```
+
+The Hub starts with no Admin credential. `MYRLET_ADMIN_TOKEN` is not required (or read) by the Hub; Admin access is provisioned from the Hub host.
 
 Leave the Hub running. From a second terminal, check liveness:
 
@@ -44,11 +45,23 @@ Leave the Hub running. From a second terminal, check liveness:
 curl --fail-with-body http://127.0.0.1:4140/v1/health
 ```
 
-Open `http://127.0.0.1:4140` for the built-in Web UI. It requires the Admin token and stores it only in memory and an origin-bound `sessionStorage` entry.
+In this same terminal, use Hub Local Root to approve the first Admin CLI and create the Web token. Local Root is a local OS capability over `$MYRLET_HOME/hub/admin.sock`; on macOS/Linux it accepts only UID 0, so prefix these with `sudo` on a real service account (they run unprivileged here because this terminal owns the data root):
+
+```bash
+# In the operator terminal, start a Device Authorization login:
+myrlet auth login
+# It prints a Request ID. Approve it over Local Root:
+myrlet auth local devices approve <request-id>
+
+# Create the Web Admin Token for browser access (shown once):
+myrlet auth local web-token create
+```
+
+Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that Web Admin Token. The browser stores it only in a persistent HttpOnly cookie. To grant another machine Admin access later, run `myrlet auth login` there and approve its request with `myrlet auth devices approve <request-id>`.
 
 ## 3. Pair and start a Worker
 
-In the second terminal, export the same `MYRLET_HOME` and `MYRLET_ADMIN_TOKEN`, then issue a one-time pairing code and redeem it:
+In the second terminal, export the same `MYRLET_HOME` (which now holds the Admin CLI credential from step 2), then issue a one-time pairing code and redeem it:
 
 ```bash
 export MYRLET_HUB_URL='http://127.0.0.1:4140'
@@ -66,7 +79,7 @@ executors:
   - kind: claude
 ```
 
-The Hub enables the Worker approval gate by default, so a freshly paired Worker is `pending` and claims nothing until an Admin approves it. Validate the file, approve the Worker, then start it without the Admin token:
+The Hub enables the Worker approval gate by default, so a freshly paired Worker is `pending` and claims nothing until an Admin approves it. Validate the file, approve the Worker, then start it. The Worker reads only its own credential and never an Admin one:
 
 ```bash
 chmod 600 "$MYRLET_HOME/worker/worker.yaml"
@@ -75,7 +88,6 @@ cargo run -p myrlet-worker-daemon -- check-config
 worker_id="$(jq -er '.workerId' "$MYRLET_HOME/worker/credentials.json")"
 cargo run --quiet -p myrlet-cli -- --json workers approve "$worker_id"
 
-unset MYRLET_ADMIN_TOKEN
 cargo run -p myrlet-worker-daemon
 ```
 
@@ -88,7 +100,6 @@ In a third terminal:
 ```bash
 export MYRLET_HOME="$HOME/.local/share/myrlet"
 export MYRLET_HUB_URL='http://127.0.0.1:4140'
-export MYRLET_ADMIN_TOKEN='replace-with-local-admin-token'
 
 cargo run -p myrlet-cli -- tasks submit \
   --idempotency-key local-task-1 \

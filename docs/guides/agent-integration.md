@@ -9,8 +9,8 @@ Use an owner-tier Worker credential or an Admin token. If you still need a paire
 ```bash
 export MYRLET_HUB_URL='https://hub.example.com'
 export MYRLET_HOME='/var/lib/myrlet-agent'   # supplies an owner-tier Worker credential
-# or, for Admin-level coordination and Worker administration:
-export MYRLET_ADMIN_TOKEN='<hub-admin-token>'
+# or, for Admin-level coordination and Worker administration, run `myrlet auth login`
+# once on the operator machine; it stores a revocable per-device credential.
 ```
 
 A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential. An Agent that must submit and coordinate Tasks needs the `owner` tier or the Admin token. Never place tokens in command arguments, committed files, Task prompts, or logs.
