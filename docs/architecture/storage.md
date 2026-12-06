@@ -155,6 +155,7 @@ Hub and Worker configuration lives only in YAML; environment variables never ove
 | `MYRLET_ADMIN_TOKEN` | Hub, CLI | Admin principal bearer token. |
 | `MYRLET_HUB_URL` | CLI | Hub base URL; the CLI has no YAML (default `http://127.0.0.1:4140`). Set from the Worker's live `hub` for launched Harnesses. |
 | `MYRLET_HUB_CA_FILE` | CLI | Optional additional PEM trust roots; set from the Worker's live `hubCaFile` for launched Harnesses, unset when none is configured. TLS verification remains enabled. |
+| `MYRLET_WORKER_EXECUTION_BOUNDARY` | Worker | `shared` explicitly accepts a `MYRLET_HOME` that also holds Hub state; unset or empty fails closed on a detected footprint and any other value is a configuration error. This acknowledgement is not configuration and overrides no `worker.yaml` key; the rule is owned by [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox). |
 
 ## Fixed Constants
 

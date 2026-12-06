@@ -51,6 +51,9 @@ fn run(options: &[String]) -> Result<(), String> {
         return Err(format!("run takes no options\n{USAGE}"));
     }
     let home = owned(MyrletHome::resolve(None))?;
+    // Fail closed before touching any Worker state or the Hub when this data root also
+    // holds Hub state and the operator has not explicitly accepted that deployment.
+    myrlet_worker_daemon::boundary::enforce(&home)?;
     let config = owned(WorkerConfig::load(&home.worker_config()))?;
     let timeout =
         Duration::from_millis(config.shutdown_timeout_ms()).saturating_add(SHUTDOWN_GUARD_MARGIN);

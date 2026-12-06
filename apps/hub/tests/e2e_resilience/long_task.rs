@@ -9,7 +9,7 @@ use crate::fixtures::{
 };
 use crate::harness::{
     binaries, cli, enroll_and_pair, hub_url, online, poll, record, register_capability, shutdown,
-    spawn_daemon, start_hub, start_hub_on_port, start_hub_retrying,
+    spawn_daemon, start_hub, start_hub_on_port, start_hub_retrying, SHARED_BOUNDARY,
 };
 
 /// Result every silent long-task executor writes.
@@ -35,7 +35,7 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
         silent_long_yaml(&hub_url, &launches).as_bytes(),
     )
     .expect("write worker.yaml");
-    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
+    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
@@ -100,7 +100,7 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
         silent_long_yaml(&hub_url, &launches).as_bytes(),
     )
     .expect("write worker.yaml");
-    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
+    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
@@ -169,7 +169,7 @@ async fn a_real_duration_long_task_runs_and_finishes_once() {
         silent_long_yaml(&hub_url, &launches).replace("sleep 2", &format!("sleep {seconds}"));
     myrlet_protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
         .expect("write worker.yaml");
-    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
+    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
@@ -218,7 +218,7 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
         silent_long_yaml(&hub_url, &launches).as_bytes(),
     )
     .expect("write worker.yaml");
-    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home)]);
+    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
 
