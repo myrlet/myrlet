@@ -131,7 +131,7 @@ Every HTTP, SSE, WSS, Snapshot, and resource path enforces authorization at the 
 | `POST /v1/admin/device-requests/{requestId}/deny` | Admin CLI bearer or Web Admin cookie. Denies one pending request and returns `204`. |
 | `GET /v1/admin/credentials` | Admin CLI bearer or Web Admin cookie. Lists `{ credentials: [{ credentialId, createdAtMs }] }`; never returns token material. |
 | `DELETE /v1/admin/credentials/{credentialId}` | Admin CLI bearer or Web Admin cookie. Revokes another CLI credential and returns `204`; attempting to revoke the credential authenticating the request returns `403 CannotRevokeOwnCredential`. |
-| `POST /v1/admin/web-token/rotate` | Admin CLI bearer only; Web Admin cookie is not accepted for this route so the shared token is never returned to frontend JavaScript. Returns `{ webAdminToken }` once; the CLI must not log it. Local Root creates the initial token and may create/rotate it through the local socket. |
+| `POST /v1/admin/web-token/rotate` | Admin CLI bearer only; Web Admin cookie is not accepted for this route so the shared token is never returned to frontend JavaScript. Returns `{ webAdminToken }` once; the CLI displays it once to the terminal and never persists or logs it. Returns `409 WebAdminTokenNotProvisioned` if no token exists; Local Root creates the initial token and may create/rotate it through the local socket. |
 
 Local Root has no HTTP route. `myrlet auth local ...` connects to `$MYRLET_HOME/hub/admin.sock`; it is never translated into a bearer request. The local-only command surface and peer-credential checks are defined in [Authorization — Hub Local Root](authorization.md#hub-local-root).
 
