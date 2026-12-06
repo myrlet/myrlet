@@ -10,7 +10,7 @@ use myrlet_client::{Client, ClientError};
 use crate::args::Command;
 use crate::CliError;
 
-mod auth;
+pub(crate) mod auth;
 mod context;
 mod credential;
 mod local;

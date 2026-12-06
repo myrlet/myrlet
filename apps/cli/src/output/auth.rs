@@ -50,13 +50,12 @@ pub fn login_complete<W: Write>(
 /// `auth status`.
 pub fn status<W: Write>(
     out: &mut W,
-    origin: &str,
-    source: &str,
+    hub_origin: &str,
+    credential_source: &str,
     credential_id: Option<&str>,
-    _json: bool,
 ) -> io::Result<()> {
-    writeln!(out, "Hub origin:    {origin}")?;
-    writeln!(out, "Credential:    {source}")?;
+    writeln!(out, "Hub origin:    {hub_origin}")?;
+    writeln!(out, "Credential:    {credential_source}")?;
     if let Some(credential_id) = credential_id {
         writeln!(out, "Credential ID: {credential_id}")?;
     }

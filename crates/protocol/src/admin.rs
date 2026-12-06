@@ -179,6 +179,12 @@ impl fmt::Debug for AdminCredentials {
     }
 }
 
+#[cfg(test)]
+fn make_private(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 impl AdminCredentials {
     /// A complete binding names a Hub, its canonical origin, an identity, and a token.
     pub fn is_complete(&self) -> bool {
@@ -219,7 +225,12 @@ impl AdminCredentialsError {
     /// readable but malformed, incomplete, or unsafe fails closed: silently downgrading
     /// would run an Admin command under Worker authority.
     pub fn may_fall_back(&self) -> bool {
-        matches!(self, Self::Missing(_) | Self::Unreadable { .. })
+        // An unsafe path (symlink, foreign owner, or a widened mode) is not readable as a
+        // credential, so only a readable-but-invalid document fails closed.
+        matches!(
+            self,
+            Self::Missing(_) | Self::Unreadable { .. } | Self::Unsafe(_)
+        )
     }
 }
 
@@ -414,15 +425,17 @@ mod tests {
     }
 
     #[test]
-    fn an_absent_file_is_the_only_missing_case_that_may_fall_back() {
+    fn only_a_readable_but_invalid_document_fails_closed() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("credentials.json");
         let missing = load_admin_credentials(&path).unwrap_err();
         assert!(missing.may_fall_back(), "{missing}");
         std::fs::write(&path, b"not json").unwrap();
+        make_private(&path);
         let malformed = load_admin_credentials(&path).unwrap_err();
         assert!(!malformed.may_fall_back(), "{malformed}");
         std::fs::write(&path, br#"{"hubId":"hub_1"}"#).unwrap();
+        make_private(&path);
         let incomplete = load_admin_credentials(&path).unwrap_err();
         assert!(!incomplete.may_fall_back(), "{incomplete}");
     }

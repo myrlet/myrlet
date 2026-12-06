@@ -144,6 +144,10 @@ pub(crate) fn router(hub: Hub) -> Router {
     let cancel_reply = Arc::clone(&hub.cancel_reply);
     let events_hub = hub.clone();
     Router::new()
+        .route(
+            "/v1/health",
+            get(|| async { Json(json!({ "status": "ok", "hubId": "hub_cli_stub" })) }),
+        )
         .route("/v1/snapshot", get(|| async { Json(snapshot_value()) }))
         .route("/v1/stats", get(|| async { Json(stats_value()) }))
         .route(

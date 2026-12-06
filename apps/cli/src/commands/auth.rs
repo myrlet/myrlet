@@ -187,17 +187,12 @@ async fn status<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(
         None => (env.hub_url.to_string(), "none".to_string(), None),
     };
     let override_active = env.admin_token.is_some();
-    render_result(output::status(
-        stdout,
-        &origin,
-        if override_active {
-            "MYRLET_ADMIN_TOKEN"
-        } else {
-            &source
-        },
-        credential_id.as_deref(),
-        json,
-    ))
+    let selected = if override_active {
+        "MYRLET_ADMIN_TOKEN"
+    } else {
+        source.as_str()
+    };
+    render_status(stdout, &origin, selected, credential_id.as_deref(), json)
 }
 
 /// `auth logout`: clear the local Admin credential; server-side revocation is separate.
@@ -249,6 +244,38 @@ fn run_local<W: Write>(
     }
     render(stdout, &LocalReplyView(&reply), json, |out| {
         output::local_admin_reply(out, &reply)
+    })
+}
+
+/// The local (never sent) description of the credential `auth status` reports.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthStatusView<'a> {
+    hub_origin: &'a str,
+    credential_source: &'a str,
+    credential_id: Option<&'a str>,
+}
+
+/// Render `auth status` without sending the credential anywhere.
+fn render_status<W: Write>(
+    stdout: &mut W,
+    origin: &str,
+    source: &str,
+    credential_id: Option<&str>,
+    json: bool,
+) -> Result<(), CliError> {
+    let view = AuthStatusView {
+        hub_origin: origin,
+        credential_source: source,
+        credential_id,
+    };
+    render(stdout, &view, json, |out| {
+        output::status(
+            out,
+            view.hub_origin,
+            view.credential_source,
+            view.credential_id,
+        )
     })
 }
 
