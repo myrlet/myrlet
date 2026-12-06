@@ -1,7 +1,8 @@
 name: CI
 
 on:
-  # The main ruleset requires the Rust job on every pull request.
+  # Keep the workflow active on every PR so the required `Rust` check context
+  # is always reported. The job itself routes checks by the changed paths.
   pull_request:
   push:
     branches: [main]
@@ -27,19 +28,106 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The detector compares the PR base/head or push before/after SHAs.
+          fetch-depth: 0
+
+      - name: Detect changed areas
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          run_full_ci() {
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          }
+
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            if [[ -z "$PR_BASE_SHA" || -z "$PR_HEAD_SHA" ]]; then
+              echo "PR base/head SHA unavailable; running the full checks."
+              run_full_ci
+              exit 0
+            fi
+            if ! changed_files="$(git diff --name-only "${PR_BASE_SHA}...${PR_HEAD_SHA}")"; then
+              echo "Could not diff PR base/head; running the full checks."
+              run_full_ci
+              exit 0
+            fi
+          else
+            if [[ -z "$PUSH_BEFORE_SHA" || -z "$PUSH_HEAD_SHA" || "$PUSH_BEFORE_SHA" =~ ^0+$ ]]; then
+              echo "Push before/after SHA unavailable; running the full checks."
+              run_full_ci
+              exit 0
+            fi
+            if ! changed_files="$(git diff --name-only "$PUSH_BEFORE_SHA" "$PUSH_HEAD_SHA")"; then
+              echo "Could not diff push before/after; running the full checks."
+              run_full_ci
+              exit 0
+            fi
+          fi
+
+          if [[ -z "$changed_files" ]]; then
+            echo "No changed paths found; running the full checks."
+            run_full_ci
+            exit 0
+          fi
+
+          web=false
+          rust=false
+          while IFS= read -r path; do
+            [[ -z "$path" ]] && continue
+
+            case "$path" in
+              apps/web/*)
+                web=true
+                ;;
+            esac
+
+            # These paths are verified by the Docs job or Pages workflow and
+            # do not affect the Rust workspace. Everything else is treated as
+            # Rust-affecting so new source/config paths cannot silently skip CI.
+            case "$path" in
+              docs/*|site/*|skills/*|assets/*|*.md|.github/workflows/pages.yml)
+                ;;
+              *)
+                rust=true
+                ;;
+            esac
+          done <<< "$changed_files"
+
+          # Hub embeds apps/web/dist at compile time. Any Rust-affecting change
+          # therefore still needs the Web bundle before Cargo runs.
+          if [[ "$rust" == "true" ]]; then
+            web=true
+          fi
+
+          echo "Changed paths:"
+          printf '%s\n' "$changed_files"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "Web checks: $web"
+          echo "Rust workspace checks: $rust"
 
       - name: Install Rust toolchain
+        if: steps.changes.outputs.rust == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
       # Fail fast on formatting before installing Node dependencies or compiling.
       - name: Format check
+        if: steps.changes.outputs.rust == 'true'
         run: cargo fmt --all -- --check
 
-      # The Hub embeds `apps/web/dist`, so the Web UI is built before Cargo
-      # compiles: clippy, build, and test all run against the real bundle.
       - name: Set up Node
+        if: steps.changes.outputs.web == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -47,35 +135,43 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
 
       - name: Install Web UI dependencies
+        if: steps.changes.outputs.web == 'true'
         working-directory: apps/web
         run: npm ci
 
       - name: Typecheck Web UI
+        if: steps.changes.outputs.web == 'true'
         working-directory: apps/web
         run: npm run typecheck
 
       - name: Test Web UI
+        if: steps.changes.outputs.web == 'true'
         working-directory: apps/web
         run: npm test
 
       - name: Build Web UI
+        if: steps.changes.outputs.web == 'true'
         working-directory: apps/web
         run: npm run build
 
       - name: Cache Cargo
+        if: steps.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@v2
 
       # `cargo clippy --all-targets` performs full type and borrow checking, so
       # a separate `cargo check` pass is unnecessary in CI.
       - name: Clippy
+        if: steps.changes.outputs.rust == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       # Build every binary first: cross-process E2E tests spawn the sibling
       # `hub`, `worker`, and `myrlet` executables, so they must already exist.
       - name: Build workspace binaries
+        if: steps.changes.outputs.rust == 'true'
         run: cargo build --workspace --bins
 
       - name: Test workspace
+        if: steps.changes.outputs.rust == 'true'
         run: cargo test --workspace --all-targets
 
   docs:
