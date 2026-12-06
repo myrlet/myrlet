@@ -66,9 +66,11 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `task_archives` | One compressed Harness stdout archive per Task (`task_id`, `compression`, `data`, `raw_length`, `raw_sha256`, receiving/confirmed timestamps). A row exists while chunks are received and after verification; the Hub never deletes it through Task retention. |
 | `task_artifacts` | Artifact metadata and upload checkpoint (`task_id`, `artifact_id`, original `name`, optional `media_type`, declared `size_bytes`, `sha256`, acknowledged `received_bytes`, registration `created_at_ms` for upload retention, and nullable `confirmed_at_ms`). Unconfirmed rows are not exposed in Task detail. Confirmed file bytes live under `hub/artifacts/{taskId}/{artifactId}`. |
 | `task_links` | Link metadata (`task_id`, `link_id`, optional `title`, absolute HTTP(S) `url`). |
+| `admin_credentials` | Independently revocable remote Admin CLI credentials (`credential_id`, SHA-256 `token_hash`, `created_at_ms`). Revocation deletes the credential row; no plaintext token is stored. Owned by [Admin credential lifecycle](authorization.md#admin-credential-lifecycle). |
+| `admin_device_requests` | Short-lived one-time Device Authorization requests (`request_id`, `device_code_hash`, `user_code_hash`, `status`, `created_at_ms`, `expires_at_ms`). Status is `pending`, `approved`, or `denied`; successful redemption creates an `admin_credentials` row and consumes the request. Codes are stored only as verifiers. |
 | `workers` | Server-controlled `permissionTier` (`worker` or `owner`), Admin-set display `name` and `roles`, approval, revoked state, `inventory_json` (latest `worker.hello` inventory), token hash, last-seen, `created_at_ms`, and `rotated_at_ms`. |
 | `capabilities` | Hub-maintained capability list (`name`, `description`, `created_at_ms`). |
-| `hub_settings` | Singleton row with `require_worker_approval` and `hub_id`. |
+| `hub_settings` | Singleton row with `require_worker_approval`, `hub_id`, and nullable `web_admin_token_hash` for the one shared Web Admin Token. Local Root is an operating-system capability and has no database credential row. |
 | `enrollment_codes` | Short-lived one-time pairing codes. |
 | `hub_events` | Append-only `seq`, `kind`, `payload_json`, `created_at_ms` event log. |
 | `idempotency_keys` | Replayed submit/import/coordination requests, keyed by `(op, caller, key)` so one caller cannot replay another's committed result. |
@@ -87,6 +89,7 @@ Three tables are swept periodically by the single writer, so their growth is bou
 
 - `hub_events` keeps the newest `EVENT_RETENTION_WINDOW` rows ([Fixed constants](#fixed-constants)). Trimming only ever removes rows a backfill cursor could no longer replay, so the `410 CursorExpired` boundary is unchanged, and the `AUTOINCREMENT` key never reuses a `seq`.
 - `enrollment_codes` rows that expired or were consumed are deleted after the pairing-code retention period; a live unredeemed code is never touched.
+- `admin_device_requests` rows are deleted after denial or expiry, and immediately after successful one-time redemption. Admin CLI credentials remain until explicitly revoked; the Web Admin Token verifier remains in `hub_settings` until rotated or cleared.
 - `idempotency_keys` rows older than the idempotency retention period are deleted; no caller replays a key that old, so the same key re-applies as a fresh command rather than conflicting.
 - Terminal Tasks whose `terminal_at_ms` is at least [the archive delay](#fixed-constants) old are marked with `archived_at_ms`. The stamp is written once and never moved by later sweeps, so archival is idempotent.
 - Abandoned unconfirmed Artifact uploads are deleted after the fixed Artifact upload retention. Deleting an unconfirmed upload never deletes or rewrites the Task, its Activity, or its Deliverable. Confirmed Artifact rows and files do not expire.
@@ -145,6 +148,14 @@ executors:
     args: ["-c", "..."]
 ```
 
+## Admin CLI Credential Store
+
+The CLI stores its current Admin CLI credential in a per-user configuration file outside `MYRLET_HOME`, with owner-only permissions. It never stores Admin material beside `worker/credentials.json` or in a Worker data root. `MYRLET_HOME` remains the Worker credential and execution-local state boundary.
+
+This file-permission boundary does not protect the credential from another process running as the same OS user. Operators must keep the Admin CLI credential under a trusted operator account and must not run untrusted Harnesses under that account. The Hub stores only the corresponding verifier in `admin_credentials`.
+
+Hub Local Root is not a token or a persisted secret. It is granted only to the trusted local operating-system administrator identity through the Hub-local control path; it is not stored in `MYRLET_HOME`, SQLite, or an environment variable.
+
 ## Environment Variables
 
 Hub and Worker configuration lives only in YAML; environment variables never override `hub.yaml` or `worker.yaml`.
@@ -152,7 +163,7 @@ Hub and Worker configuration lives only in YAML; environment variables never ove
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `MYRLET_HOME` | Hub, Worker, CLI | Absolute data root on a local filesystem, outside any Git checkout. |
-| `MYRLET_ADMIN_TOKEN` | Hub, CLI | Admin principal bearer token. |
+| `MYRLET_ADMIN_TOKEN` | CLI only | Optional non-interactive override containing an ordinary revocable Admin CLI credential. The Hub ignores it; it never grants Local Root authority. Do not set it on a Worker service. |
 | `MYRLET_HUB_URL` | CLI | Hub base URL; the CLI has no YAML (default `http://127.0.0.1:4140`). Set from the Worker's live `hub` for launched Harnesses. |
 | `MYRLET_HUB_CA_FILE` | CLI | Optional additional PEM trust roots; set from the Worker's live `hubCaFile` for launched Harnesses, unset when none is configured. TLS verification remains enabled. |
 
