@@ -94,7 +94,7 @@ jobs:
             # do not affect the Rust workspace. Everything else is treated as
             # Rust-affecting so new source/config paths cannot silently skip CI.
             case "$path" in
-              docs/*|site/*|skills/*|assets/*|*.md|.github/workflows/pages.yml)
+              apps/web/*|docs/*|site/*|skills/*|assets/*|*.md|.github/workflows/pages.yml)
                 ;;
               *)
                 rust=true
