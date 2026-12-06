@@ -26,6 +26,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
 use super::{RuntimeCore, RuntimeError};
+use crate::boundary::{self, Boundary};
 use crate::wss::{self, HubSink, HubSource, WssError};
 
 /// How one WSS session ended.
@@ -46,39 +47,26 @@ enum Step {
     Frame(Box<Result<Option<WorkerWireEnvelope<Value>>, WssError>>),
 }
 
-/// One accepted, authenticated session ready to serve.
-///
-/// The handshake owns the socket and the accepted `hub.welcome` until
-/// [`RuntimeCore::serve_session`] starts: at initial startup the caller re-runs the
-/// execution-boundary guard between the two.
-pub(crate) struct Handshake {
-    sink: HubSink,
-    source: HubSource,
-    welcome: HubWelcomePayload,
-}
-
 impl RuntimeCore {
+    /// Re-apply the execution-boundary rule before a new session is used.
+    ///
+    /// Runs on every connection, including a reconnect, so a footprint created after startup
+    /// is caught before any connection token is published. The warning prints once per process
+    /// (`boundary::warn_shared`), so reconnects are silent.
+    fn recheck_boundary(&self) -> Result<(), RuntimeError> {
+        let boundary = boundary::resolve(&self.home).map_err(RuntimeError::Boundary)?;
+        if boundary == Boundary::Shared {
+            // `warn_shared` prints at most once per process, so a reconnect is silent.
+            boundary::warn_shared();
+        }
+        Ok(())
+    }
+
     /// Serve one connection until shutdown or loss.
     pub(super) async fn session(
         &self,
         shutdown: &mut watch::Receiver<bool>,
     ) -> Result<Outcome, RuntimeError> {
-        match self.establish(shutdown).await? {
-            Some(handshake) => self.serve_session(handshake, shutdown).await,
-            None => Ok(Outcome::Shutdown),
-        }
-    }
-
-    /// Open the socket, send `worker.hello`, and accept one validated `hub.welcome`.
-    ///
-    /// Startup and every later reconnect share this one handshake: identity checks, the
-    /// empty-token rejection, and the inventory race guard are identical everywhere. A
-    /// shutdown observed while the handshake is pending returns `None` (and leaves
-    /// `shutting_down` set), so the caller never treats a signal as a lost connection.
-    pub(super) async fn establish(
-        &self,
-        shutdown: &mut watch::Receiver<bool>,
-    ) -> Result<Option<Handshake>, RuntimeError> {
         let hub_url = self.hub_url();
         // A pending connect, hello, or welcome has no frame to observe shutdown, so select on
         // the shutdown channel itself. Without this a `SIGTERM` during the handshake leaves the
@@ -92,78 +80,50 @@ impl RuntimeCore {
             let welcome = await_welcome(&mut source).await?;
             Ok::<_, RuntimeError>((sink, source, welcome, sent_inventory))
         };
-        let (sink, source, welcome, sent_inventory) = tokio::select! {
+        let (mut sink, mut source, welcome, sent_inventory) = tokio::select! {
             _ = shutdown.wait_for(|requested| *requested) => {
-                // A signal during the handshake is a clean shutdown, not a failed connection:
-                // startup treats the same outcome exactly as a signal during a live session.
                 self.shutting_down.store(true, std::sync::atomic::Ordering::SeqCst);
-                return Ok(None);
+                return Ok(Outcome::Shutdown);
             }
             result = tokio::time::timeout(Duration::from_millis(myrlet_protocol::LEASE_TTL_MS), handshake) => {
                 match result {
                     Ok(result) => result?,
-                    Err(_) => return Err(RuntimeError::HandshakeTimeout),
+                    Err(_) => {
+                        tracing::warn!("worker handshake timed out before hub.welcome");
+                        return Ok(Outcome::Lost);
+                    }
                 }
             }
         };
-        self.accept_welcome(&welcome, &sent_inventory)?;
-        Ok(Some(Handshake {
-            sink,
-            source,
-            welcome,
-        }))
-    }
-
-    /// Validate one `hub.welcome` against the stored credential and installed the token.
-    ///
-    /// A mismatched identity is fatal at any time: the credential is bound to one Hub and
-    /// one Worker. An empty token is equally fatal, and an inventory that changed while the
-    /// handshake was in flight is [`RuntimeError::InventoryChanged`], so the next
-    /// `worker.hello` reports the new inventory.
-    fn accept_welcome(
-        &self,
-        welcome: &HubWelcomePayload,
-        sent_inventory: &WorkerInventory,
-    ) -> Result<(), RuntimeError> {
         if welcome.worker_id != self.creds.worker_id {
             return Err(RuntimeError::WorkerMismatch {
-                reported: welcome.worker_id.clone(),
+                reported: welcome.worker_id,
                 expected: self.creds.worker_id.clone(),
             });
         }
         // A Worker must disconnect when the Hub is not the one its credential is bound to.
         if welcome.hub_id != self.creds.hub_id {
             return Err(RuntimeError::HubMismatch {
-                reported: welcome.hub_id.clone(),
+                reported: welcome.hub_id,
                 expected: self.creds.hub_id.clone(),
             });
         }
         if welcome.connection_id.is_empty() {
             return Err(RuntimeError::NoConnectionId);
         }
-        // The config writer invalidates the token under this same inventory lock.
-        let state = self.state();
-        if &state.inventory != sent_inventory {
-            return Err(RuntimeError::InventoryChanged);
+        // The Worker may have started before its local Hub created `MYRLET_HOME/hub/*`. The
+        // first check runs before the Worker touches any Hub, so a footprint that appeared
+        // since then is only visible here; re-apply the rule before this session is used, so
+        // no connection token is published for an unacknowledged shared data root.
+        self.recheck_boundary()?;
+        {
+            // The config writer invalidates the token under this same inventory lock.
+            let state = self.state();
+            if state.inventory != sent_inventory {
+                return Ok(self.lost());
+            }
+            self.session.set_connection(welcome.connection_id.clone());
         }
-        self.session.set_connection(welcome.connection_id.clone());
-        Ok(())
-    }
-
-    /// Run one accepted session until it is lost or shutdown completes.
-    ///
-    /// The handshake is consumed so its socket closes the moment the session ends; a reconnecting
-    /// Worker must never leave a stale WSS upgrade open beside its new one.
-    pub(super) async fn serve_session(
-        &self,
-        handshake: Handshake,
-        shutdown: &mut watch::Receiver<bool>,
-    ) -> Result<Outcome, RuntimeError> {
-        let Handshake {
-            mut sink,
-            mut source,
-            welcome,
-        } = handshake;
         tracing::info!("worker session established");
         // The lease starts before the replay prelude. The ticker and the heartbeat helper are
         // created first, so a large claim replay or report backlog still sends heartbeats and

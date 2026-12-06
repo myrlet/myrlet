@@ -65,13 +65,8 @@ async fn a_finished_task_releases_its_pinned_adapter_and_slot() {
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 1.2"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -131,13 +126,8 @@ async fn a_committed_claim_runs_the_executor_kind_the_hub_resolved() {
         ),
     );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -169,13 +159,8 @@ async fn a_refused_claim_drops_its_pending_adapter() {
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -202,13 +187,8 @@ async fn a_cancellation_ack_releases_the_pinned_adapter_on_its_own() {
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -269,13 +249,8 @@ async fn restart_recovery_reports_finish_for_a_gone_group() {
     .await;
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -317,13 +292,8 @@ async fn restart_recovery_leaves_an_unprovable_group_occupied() {
     seed_record(&home, "task_unknown", "slot-1", "exec_opaque_ref", false).await;
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -407,13 +377,8 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
     seed_record(&home, "task_probe", "slot-1", &identity.encode(), false).await;
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -469,13 +434,8 @@ async fn a_failed_submission_converges_through_finish_without_activity() {
         &support::claude_yaml(&hub.url, 1, missing.to_str().unwrap()),
     );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -568,13 +528,8 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
         &support::claude_yaml(&hub.url, 1, fake_claude.to_str().unwrap()),
     );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 

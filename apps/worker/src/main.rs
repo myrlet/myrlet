@@ -53,7 +53,8 @@ fn run(options: &[String]) -> Result<(), String> {
     let home = owned(MyrletHome::resolve(None))?;
     // Fail closed before any Worker state: a data root that also holds Hub state is refused
     // unless the operator explicitly accepted it. A standalone Worker needs no setting, and
-    // a `shared` value on one is inert.
+    // a `shared` value on one is inert. The runtime repeats this check before it uses any
+    // Hub session, which covers a Hub created under this root while the Worker connected.
     let boundary = owned(myrlet_worker_daemon::boundary::resolve(&home))?;
     if boundary == myrlet_worker_daemon::boundary::Boundary::Shared {
         myrlet_worker_daemon::boundary::warn_shared();
@@ -62,7 +63,7 @@ fn run(options: &[String]) -> Result<(), String> {
     let timeout =
         Duration::from_millis(config.shutdown_timeout_ms()).saturating_add(SHUTDOWN_GUARD_MARGIN);
     let credentials = owned(credentials::load_credentials(&home.worker_credentials()))?;
-    let runtime = owned(WorkerRuntime::new(home, config, credentials, boundary))?;
+    let runtime = owned(WorkerRuntime::new(home, config, credentials))?;
     new_runtime()?.block_on(async move {
         let (sender, receiver) = watch::channel(false);
         let signal = async move {

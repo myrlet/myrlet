@@ -71,13 +71,7 @@ async fn start_worker(
 ) {
     write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("run");
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.complete_handshake().await;

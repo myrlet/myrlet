@@ -66,13 +66,8 @@ async fn the_worker_uploads_the_exact_stdout_archive_and_confirms_it() {
     let task_id = seed(&home);
     support::write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.complete_handshake().await;
@@ -130,13 +125,8 @@ async fn a_confirmed_hub_archive_cannot_confirm_different_local_stdout() {
     let task_id = seed(&home);
     support::write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.complete_handshake().await;
@@ -195,13 +185,8 @@ async fn a_worker_restart_resumes_an_interrupted_archive_upload() {
     let task_id = seed(&home);
     support::write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.complete_handshake().await;
@@ -229,13 +214,8 @@ async fn a_worker_restart_resumes_an_interrupted_archive_upload() {
     // A fresh process starts from offset zero, converges, and confirms the archive.
     hub.set_archive_fails(false);
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.complete_restart_handshake().await;
@@ -279,13 +259,8 @@ async fn a_failed_submission_uploads_no_archive() {
         .expect("seed record");
     support::write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.complete_handshake().await;

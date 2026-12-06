@@ -194,13 +194,8 @@ async fn a_second_runtime_on_the_same_home_fails_closed_naming_the_holder() {
     );
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let first = WorkerRuntime::new(
-        home.clone(),
-        config.clone(),
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("first runtime holds the lock");
+    let first = WorkerRuntime::new(home.clone(), config.clone(), support::credentials())
+        .expect("first runtime holds the lock");
     let lock = home.worker_lock();
     assert_eq!(
         std::fs::read_to_string(&lock)
@@ -209,12 +204,7 @@ async fn a_second_runtime_on_the_same_home_fails_closed_naming_the_holder() {
         std::process::id().to_string()
     );
 
-    match WorkerRuntime::new(
-        home.clone(),
-        config.clone(),
-        support::credentials(),
-        support::boundary(),
-    ) {
+    match WorkerRuntime::new(home.clone(), config.clone(), support::credentials()) {
         Err(myrlet_worker_daemon::RuntimeError::Lock(myrlet_protocol::LockError::HeldBy {
             path,
             pid,
@@ -227,8 +217,7 @@ async fn a_second_runtime_on_the_same_home_fails_closed_naming_the_holder() {
     }
 
     drop(first);
-    WorkerRuntime::new(home, config, support::credentials(), support::boundary())
-        .expect("lock is free again");
+    WorkerRuntime::new(home, config, support::credentials()).expect("lock is free again");
 }
 
 #[tokio::test]

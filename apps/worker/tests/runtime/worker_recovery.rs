@@ -53,13 +53,8 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
         &support::process_yaml(&hub.url, 1, &[script.as_str()]),
     );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -118,13 +113,8 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
         &support::process_yaml(&hub.url, 1, &[script.as_str()]),
     );
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -192,13 +182,7 @@ async fn an_ambiguous_timed_out_result_write_replays_without_dropping_the_sessio
         .join("result.md");
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .unwrap();
+    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.complete_handshake().await;
@@ -332,13 +316,8 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         .expect("seed record");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -429,13 +408,8 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
         .expect("seed record");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -513,13 +487,8 @@ async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
         .expect("seed record");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -563,13 +532,8 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
         .expect("seed record");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 

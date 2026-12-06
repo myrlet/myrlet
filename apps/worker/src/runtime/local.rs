@@ -25,13 +25,11 @@ use crate::reporting::ReportError;
 /// local client cannot make the Worker buffer an unbounded request.
 const MAX_CONTROL_REQUEST_BYTES: usize = 8 * 1024;
 
-/// Bind and protect the private control socket.
+/// Bind the private control socket and serve requests until the process exits.
 ///
 /// A bind or permission failure is returned to the runtime, which stops the Worker instead
-/// of serving a control socket whose owner-only protection was never established. Binding is
-/// separate from serving so the daemon can refuse startup on a bad socket without ever
-/// exposing the normal local channel before its first authenticated Hub session.
-pub(super) fn bind(socket_path: &Path) -> Result<UnixListener, RuntimeError> {
+/// of serving a control socket whose owner-only protection was never established.
+pub(super) async fn serve(core: Arc<RuntimeCore>, socket_path: &Path) -> Result<(), RuntimeError> {
     let _ = std::fs::remove_file(socket_path);
     let listener =
         UnixListener::bind(socket_path).map_err(|source| RuntimeError::ControlSocket {
@@ -49,11 +47,6 @@ pub(super) fn bind(socket_path: &Path) -> Result<UnixListener, RuntimeError> {
             source,
         });
     }
-    Ok(listener)
-}
-
-/// Serve already-bound control requests until the process exits.
-pub(super) async fn serve(core: Arc<RuntimeCore>, listener: UnixListener) {
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {

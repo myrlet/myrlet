@@ -76,15 +76,12 @@ worker_id="$(jq -er '.workerId' "$MYRLET_HOME/worker/credentials.json")"
 cargo run --quiet -p myrlet-cli -- --json workers approve "$worker_id"
 
 unset MYRLET_ADMIN_TOKEN
-# This walkthrough shares one MYRLET_HOME between the Hub and the Worker, so the Worker
-# requires the explicit shared-root acknowledgement to start.
+# The Hub shares this data root, so the Worker needs the explicit acknowledgement.
 export MYRLET_WORKER_EXECUTION_BOUNDARY=shared
 cargo run -p myrlet-worker-daemon
 ```
 
-The local example deliberately puts the Hub and the Worker on one data root, which Myrlet treats as a trusted shared-host deployment rather than an isolation boundary. `shared` only acknowledges that risk; it adds no sandbox. For untrusted Harnesses, run the Worker on its own VM or Host with its own `MYRLET_HOME`; the Worker then starts with no setting. See [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots).
-
-The Worker does not become ready until the Hub answers its `worker.hello` with a matching `hub.welcome`, and only then does it bind `worker/control.sock`. If the Hub is not running, or its identity does not match the stored credential, the Worker exits non-zero instead of retrying; start the Hub first, then run the Worker again. After the first session, a later Hub disconnect does not stop the Worker; it reconnects on its own. See [Deployment — Worker startup and reconnection](deployment.md#worker-startup-and-reconnection).
+This walkthrough deliberately puts the Hub and the Worker on one data root, which Myrlet treats as a trusted shared-host deployment, not an isolation boundary. `shared` only acknowledges that risk. For untrusted Harnesses, run the Worker on its own VM or Host with its own `MYRLET_HOME`; it then needs no setting. See [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots).
 
 The Hub schedules against the inventory the Worker reports in `worker.hello`; there is no separate configuration-apply step. A later scheduling change to `worker.yaml` reconnects the Worker and applies the new inventory immediately. See [Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload).
 

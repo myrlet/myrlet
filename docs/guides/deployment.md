@@ -82,10 +82,6 @@ myrlet --json workers approve '<worker-id>'
 
 Approval governs later decisions and never acts retroactively on a committed claim. Rotation keeps the approval decision; revoking a Worker and re-pairing the same ID starts a fresh approval. The same operations are in the Web UI Workers page; **Settings → Security & Trust** edits the policy. See [Hub and Worker management](hub-worker-management.md) for tiers, rotation, revocation, and capabilities.
 
-### Worker startup and reconnection
-
-A Worker is not ready until it has authenticated with its Hub. Startup loads `worker.yaml`, holds the single-instance lock, resolves the execution boundary, and must complete one `worker.hello` / `hub.welcome` exchange with a matching Hub and Worker identity before it binds `worker/control.sock`. An unavailable Hub, a TLS or DNS failure, a rejected credential, a mismatched identity, or a handshake timeout exits non-zero and is not retried, so a Worker that cannot reach its Hub fails its service unit instead of idling half-started. After that first session, an ordinary disconnect keeps the process alive and it reconnects with backoff, preserving in-flight work and recovery. See [Worker protocol — Startup, reconnection, and readiness](../architecture/worker-protocol.md#startup-reconnection-and-readiness).
-
 ### Worker configuration reload
 
 The Worker watches `worker.yaml`. An invalid edit is rejected locally and the last valid runtime configuration stays active. A valid scheduling change reconnects the Worker, and the new `worker.hello` inventory applies immediately; in-flight work is unaffected. The full reload rule is owned by [Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload).
@@ -97,8 +93,6 @@ The Worker watches `worker.yaml`. An invalid edit is rejected locally and the la
 ### Harness environment boundary
 
 Myrlet does not bundle Harnesses, manage Provider Credentials, or sandbox execution. It launches Harnesses in one unrestricted mode, so run each Worker in an isolated VM or container and install Harnesses and configure OS users, mounts, and network controls externally. See [Authorization — Non-Invasive Harness Boundary](../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox) and [Security operations](security.md).
-
-A Worker started with the same `MYRLET_HOME` as a Hub fails closed unless the operator sets `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` in the Worker's environment. That value is only an acknowledgement of the shared-data-root risk; it adds no isolation. Keep separate data roots for Hub and Worker whenever the Harness is untrusted, and see [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots).
 
 ## Containers
 
@@ -139,7 +133,7 @@ docker run --rm \
   ghcr.io/myrlet/hub:edge
 
 # All-in-one local/homelab: Hub, Web UI, and an auto-paired local Worker.
-# The shared data root is refused unless the operator acknowledges it.
+# The shared data root needs the operator's explicit acknowledgement.
 docker run --rm \
   -e MYRLET_ADMIN_TOKEN="$MYRLET_ADMIN_TOKEN" \
   -e MYRLET_WORKER_EXECUTION_BOUNDARY=shared \
@@ -148,15 +142,15 @@ docker run --rm \
   ghcr.io/myrlet/myrlet:edge
 ```
 
-The all-in-one image leaves the approval policy untouched. Its entrypoint approves only the Worker it enrolled, converging again on every restart; any other Worker stays subject to the configured gate. The local Worker runs `slots: 2` with a single `process` Executor for a visible first Task. The `process` Executor is for tests, demos, and custom bridges only: it captures no Activity and has no session. Production Workers run a real Harness in an isolated VM or container.
+The all-in-one image always gives its Hub and local Worker one `MYRLET_HOME`, so it refuses to start unless the service environment sets exactly `MYRLET_WORKER_EXECUTION_BOUNDARY=shared`; the value is never defaulted. In a Compose file, add `MYRLET_WORKER_EXECUTION_BOUNDARY: shared` to the service `environment:`. See [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots).
 
-This image always gives its Hub and local Worker one `MYRLET_HOME`, so the entrypoint requires the operator's explicit risk acceptance and refuses to start without it. The value is never defaulted: an unset, empty, or any value other than exactly `shared` exits non-zero before either daemon starts. In a Compose file, add `MYRLET_WORKER_EXECUTION_BOUNDARY: shared` to the service `environment:`. The value is only the acknowledgement described in [Security operations](security.md#keep-hub-and-workers-on-separate-data-roots); it does not make the shared root an isolation boundary.
+The all-in-one image leaves the approval policy untouched. Its entrypoint approves only the Worker it enrolled, converging again on every restart; any other Worker stays subject to the configured gate. The local Worker runs `slots: 2` with a single `process` Executor for a visible first Task. The `process` Executor is for tests, demos, and custom bridges only: it captures no Activity and has no session. Production Workers run a real Harness in an isolated VM or container.
 
 #### All-in-one trust boundary
 
-Treat `ghcr.io/myrlet/myrlet` as a trusted local or demo deployment, not as an isolation boundary. The entrypoint exports `MYRLET_ADMIN_TOKEN` so it can enroll and approve its local Worker, and the local Worker and every Harness it launches inherit that environment. The Hub and the Worker also share the container, UID/GID `10001`, and `MYRLET_HOME`, so a Harness in this image can read the Hub Admin token and any Hub data the Worker can read. That shared data root is why the entrypoint requires `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` from the operator; without it, startup is refused.
+Treat `ghcr.io/myrlet/myrlet` as a trusted local or demo deployment, not as an isolation boundary. The entrypoint exports `MYRLET_ADMIN_TOKEN` so it can enroll and approve its local Worker, and the local Worker and every Harness it launches inherit that environment. The Hub and the Worker also share the container, UID/GID `10001`, and `MYRLET_HOME`, so a Harness in this image can read the Hub Admin token and any Hub data the Worker can read.
 
-Do not use the all-in-one image to execute untrusted Agents or Harnesses. For production, run the Hub and each Worker separately and isolate every Worker in its own VM or container, as described in [Harness environment boundary](#harness-environment-boundary) and [Security operations](security.md).
+Do not use the all-in-one image to execute untrusted Agents or Harnesses. For production, run the Hub and each Worker separately and isolate every Worker in its own VM or container, as described in [Harness environment boundary](#harness-environment-boundary) and [Security operations](security.md). Environment sanitization and Hub/Worker separation are tracked in [#159](https://github.com/myrlet/myrlet/issues/159).
 
 ### Standalone Worker on a second host
 
@@ -193,8 +187,6 @@ docker run -d --name myrlet-worker --restart unless-stopped \
 ```
 
 Approve the ID printed by `pair` and verify `myrlet --json workers list` shows it online. For a real Harness, make the executable and its credentials available inside the container as described in [Harness setup](harness-setup.md), and provision any repository checkout its Tasks need.
-
-This Worker needs no execution-boundary setting: its data root holds no Hub state, so it starts without `MYRLET_WORKER_EXECUTION_BOUNDARY`. Set `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` only if you point it at a data root that also holds a Hub.
 
 ### Readiness and health
 

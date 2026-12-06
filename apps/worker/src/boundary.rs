@@ -66,8 +66,15 @@ pub fn resolve(home: &MyrletHome) -> Result<Boundary, String> {
     decide(hub_footprint(home)?, consent)
 }
 
-/// Emit the co-location warning. The caller prints it once it knows a shared root is in use.
+/// Emit the co-location warning, at most once per process.
+///
+/// The session path re-applies the rule on every connection, so the warning must not repeat
+/// on each reconnect; a process has one data root, making one warning enough.
 pub fn warn_shared() {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if WARNED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     // `tracing` defaults to error-only, so the warning goes to stderr directly to stay
     // visible under a supervisor that sets no `RUST_LOG` filter.
     eprintln!("{SECURITY_WARNING}");

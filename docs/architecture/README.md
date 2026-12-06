@@ -63,7 +63,6 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Restart recovery | [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery) |
 | Scheduling-change reload | [Worker protocol — Scheduling-change reload](worker-protocol.md#scheduling-change-reload) |
 | Local control socket and Worker shutdown | [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown) |
-| Worker startup requirement, fail-closed startup, and runtime reconnection | [Worker protocol — Startup, reconnection, and readiness](worker-protocol.md#startup-reconnection-and-readiness) |
 | Adapter contract, executors, launch mode, startup prompt | [Harness integration](harness-integration.md) |
 | Progress file, Result file, `done`, end detection | [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files) |
 | Activity capture (timeline, run record, upload) and the raw Task archive | [Harness integration — Activity capture](harness-integration.md#activity-capture) |

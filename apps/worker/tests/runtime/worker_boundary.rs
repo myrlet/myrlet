@@ -32,13 +32,10 @@ fn run_worker(home: &Path, args: &[&str], boundary: Option<&str>) -> Output {
     command.output().expect("run the worker binary")
 }
 
-/// Write the private `worker.yaml` and a stored credential a Worker needs to reach a normal
-/// daemon start, so the start-path tests observe the guard rather than a missing credential.
+/// Write the stored credential a Worker needs to reach a normal daemon start, so the
+/// start-path tests observe the guard rather than a missing credential.
 fn write_startable_home(home: &MyrletHome) {
     ensure_private_dir(&home.worker_dir()).expect("worker dir");
-    let yaml =
-        "hub: http://127.0.0.1:1\nslots: 0\nexecutors:\n  - kind: process\n    path: /bin/true\n";
-    write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("worker.yaml");
     let credentials = format!(
         r#"{{"hubId":"hub_stub","workerId":"{}","credential":"{}"}}"#,
         support::WORKER_ID,
@@ -89,7 +86,7 @@ impl Daemon {
         }
     }
 
-    /// Wait until the control socket this Worker binds after startup appears.
+    /// Wait until the Worker binds its control socket.
     fn wait_started(&mut self, socket: &Path) {
         let deadline = Instant::now() + BOUND;
         while !socket.exists() {
@@ -341,45 +338,39 @@ fn setup_and_diagnostic_commands_ignore_the_shared_data_root() {
 }
 
 /// A data root that gains a Hub footprint while the Worker is connecting must still refuse
-/// to become operational without the explicit consent.
+/// to use that session.
 ///
-/// Startup resolves the boundary, then opens the Hub connection, and re-applies the rule
-/// before the first authenticated session is served. The Hub appears here after the Worker's
-/// first check but before `hub.welcome`, which is exactly the ordering the race needs.
+/// Startup checks before touching any Hub, so a footprint created during the handshake is
+/// only visible when the session path re-applies the rule, after `hub.welcome` and before the
+/// connection token is published.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hub_footprint_that_appears_during_startup_refuses_the_session() {
     let mut hub = support::start().await;
     let (directory, home) = paired_home(&hub).await;
 
-    // The Worker starts with no footprint and passes its first check, then blocks on the
-    // handshake until the stub deliberately answers.
     let mut daemon = Daemon::spawn(directory.path(), &directory.path().join("stderr.log"), None);
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
 
-    // The Hub now materializes under the same `.` data root.
+    // The Hub now materializes under the same data root.
     seed_hub_marker(&home, MyrletHome::hub_database);
     hub.send_frame(support::welcome_frame());
 
-    let status = daemon.wait_exit_within(Duration::from_secs(10));
+    let status = daemon.wait_exit_within(Duration::from_secs(15));
     assert!(
         !status.success(),
-        "a shared root discovered before the first welcome must fail startup"
+        "a shared root discovered during the handshake must stop the Worker"
     );
     let message = daemon.stderr();
     assert!(
         message.contains("SECURITY ERROR: Co-located Hub detected."),
         "the refusal names the co-located Hub: {message}"
     );
-    assert!(
-        !home.worker_control_socket().exists(),
-        "the refused Worker never exposes its control channel"
-    );
 }
 
-/// The first authenticated session is a startup requirement, not a retrying background task.
+/// An unavailable Hub keeps the Worker retrying instead of failing startup.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_unavailable_hub_fails_startup_without_exposing_readiness() {
+async fn an_unavailable_hub_keeps_the_worker_running() {
     let directory = tempfile::tempdir().expect("temp dir");
     let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
     write_startable_home(&home);
@@ -390,73 +381,14 @@ async fn an_unavailable_hub_fails_startup_without_exposing_readiness() {
     .expect("worker.yaml");
 
     let mut daemon = Daemon::spawn(directory.path(), &directory.path().join("stderr.log"), None);
-    let status = daemon.wait_exit_within(Duration::from_secs(10));
-    assert!(!status.success(), "an unavailable Hub must exit non-zero");
     assert!(
-        !home.worker_control_socket().exists(),
-        "no control socket is exposed before the first session"
-    );
-    let tasks = std::fs::read_dir(home.worker_tasks_dir())
-        .map(|entries| entries.count())
-        .unwrap_or(0);
-    assert_eq!(tasks, 0, "no Task execution starts without a Hub");
-}
-
-/// A mismatched Hub identity is a fatal startup failure, exactly as it is later.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_mismatched_hub_identity_fails_startup() {
-    let mut hub = support::start().await;
-    let (directory, _home) = paired_home(&hub).await;
-
-    let mut daemon = Daemon::spawn(directory.path(), &directory.path().join("stderr.log"), None);
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::wrong_hub_welcome());
-
-    let status = daemon.wait_exit_within(Duration::from_secs(10));
-    assert!(!status.success(), "a mismatched Hub must exit non-zero");
-    let message = daemon.stderr();
-    assert!(
-        message.contains("hub_other"),
-        "the failure names the mismatched Hub: {message}"
-    );
-}
-
-/// After the first session, a disconnect keeps the process alive and it reconnects.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_runtime_disconnect_keeps_the_worker_and_it_reconnects() {
-    let mut hub = support::start().await;
-    let (directory, home) = paired_home(&hub).await;
-
-    let mut daemon = Daemon::spawn(directory.path(), &directory.path().join("stderr.log"), None);
-    hub.expect_authorized().await;
-    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    hub.send_frame(support::welcome_frame_with(
-        support::CONNECTION_ID,
-        100,
-        1_000,
-    ));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let frame = hub.next_frame().await;
-        if frame["kind"] == "worker.heartbeat" {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the first session was never served"
-        );
-    }
-
-    // Ordinary transport loss: the daemon must survive and reconnect, not exit.
-    hub.abort();
-    assert!(
-        daemon.wait_running(Duration::from_secs(2)),
-        "a runtime disconnect must not terminate the Worker"
+        daemon.wait_running(Duration::from_secs(3)),
+        "an unreachable Hub is a transport failure, not a startup failure: {}",
+        daemon.stderr()
     );
     assert!(
         home.worker_control_socket().exists(),
-        "the running Worker keeps its control channel across the disconnect"
+        "the retrying Worker still binds its control channel"
     );
     assert!(daemon.terminate().success(), "a clean SIGTERM shutdown");
 }

@@ -85,8 +85,7 @@ async fn shutdown_reaps_owned_groups_within_a_below_bound_budget() {
         Duration::from_millis(config.shutdown_timeout_ms()) < Duration::from_secs(12),
         "the budget is below CANCEL_ACK_BOUND"
     );
-    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
-        .expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -141,8 +140,7 @@ async fn shutdown_preempts_a_stalled_handshake_and_runs_drain() {
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
-        .expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -213,13 +211,8 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -268,13 +261,8 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
 
     // Restart against the same home while the group still runs.
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -334,13 +322,8 @@ async fn shutdown_signals_owned_executions_without_writing_an_answer() {
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        config,
-        support::credentials(),
-        support::boundary(),
-    )
-    .expect("runtime");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 

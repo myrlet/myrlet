@@ -168,8 +168,6 @@ struct HubState {
     deliverable_mode: DeliverableMode,
     /// Declared size and acknowledged prefix per stub Artifact.
     deliverable_artifacts: Arc<std::sync::Mutex<std::collections::HashMap<String, (u64, u64)>>>,
-    /// Notified to drop every live socket, modelling an ordinary transport loss.
-    disconnect: Arc<tokio::sync::Notify>,
 }
 
 /// A running stub Hub with channels for observing and driving one Worker.
@@ -186,10 +184,6 @@ pub struct StubHub {
     archive_attempts: Arc<AtomicUsize>,
     /// Hub-authoritative archive stamps returned to the Worker's Task read.
     archived_at_ms: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
-    /// Drop every live socket, as an ordinary transport loss would.
-    disconnect: Arc<tokio::sync::Notify>,
-    /// The serving task, so a test can close the listener and make reconnects fail.
-    server: tokio::task::JoinHandle<()>,
     /// Keep at most a small number of stub-Hub scenarios alive at once. The suite spawns many
     /// real Worker runtimes and processes; without a cap, a highly parallel test runner starves
     /// them and unrelated report/claim waits time out.
@@ -311,44 +305,6 @@ impl StubHub {
         ));
     }
 
-    /// Complete a handshake with short timings, wait for proof the Worker accepted it, then
-    /// drop the Hub.
-    ///
-    /// A queued `hub.welcome` is delivered by the socket pump; aborting the listener before
-    /// the Worker reads it would instead model a failed startup handshake. Waiting for the
-    /// first heartbeat proves the Worker treated that welcome as its first authenticated
-    /// session, so what follows is the runtime-disconnect path.
-    pub async fn establish_then_lose(&mut self) {
-        self.expect_authorized().await;
-        assert_eq!(self.next_frame().await["kind"], "worker.hello");
-        self.send_frame(welcome_frame_with(CONNECTION_ID, 100, 1_000));
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let frame = self.next_frame().await;
-            if frame["kind"] == "worker.heartbeat" {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the Worker never accepted its first session"
-            );
-        }
-        self.abort();
-    }
-
-    /// Close the listener and drop every live connection, as losing the Hub would.
-    ///
-    /// The process keeps running and reconnects; this is the runtime-disconnect path, not the
-    /// fail-closed startup path an unavailable Hub produces.
-    pub fn abort(&self) {
-        // Stop accepting first, so the Worker's immediate reconnect is refused rather than
-        // answered by a listener this call is about to drop anyway.
-        self.server.abort();
-        // `notify_one` stores a permit when no pump has polled its `notified()` future yet,
-        // so a loss requested immediately after the handshake is never missed.
-        self.disconnect.notify_one();
-    }
-
     /// A `task.cancel` frame for one Task.
     pub fn cancel_frame(&self, task_id: &str) -> Value {
         hub_frame(
@@ -383,15 +339,6 @@ impl StubHub {
         }
         seen
     }
-}
-
-/// The execution boundary a test Worker adopts: its disposable home never holds Hub state.
-///
-/// The real daemon resolves this from `MYRLET_HOME` and `MYRLET_WORKER_EXECUTION_BOUNDARY`;
-/// a test that exercises that resolution uses the real binary instead (see
-/// `worker_boundary`), while runtime tests state the decision explicitly.
-pub fn boundary() -> myrlet_worker_daemon::boundary::Boundary {
-    myrlet_worker_daemon::boundary::Boundary::Standalone
 }
 
 /// A temporary `MYRLET_HOME` with its private `worker/` directory already created.
@@ -467,8 +414,7 @@ pub fn boot(hub: &StubHub, yaml: &str) -> Running {
     write_config(&home, yaml);
     save_credentials(&home.worker_credentials(), &credentials()).expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, credentials(), boundary()).expect("runtime");
+    let runtime = WorkerRuntime::new(home.clone(), config, credentials()).expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
     Running {
@@ -772,7 +718,6 @@ async fn launch(options: Options) -> StubHub {
     let archive_fails = Arc::new(AtomicBool::new(options.archive_fails));
     let archive_attempts = Arc::new(AtomicUsize::new(0));
     let archived_at_ms = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
-    let disconnect = Arc::new(tokio::sync::Notify::new());
     let state = HubState {
         reports: reports_tx,
         frames: frames_tx,
@@ -810,7 +755,6 @@ async fn launch(options: Options) -> StubHub {
         archived_at_ms: Arc::clone(&archived_at_ms),
         deliverable_mode: options.deliverable_mode,
         deliverable_artifacts: Arc::default(),
-        disconnect: Arc::clone(&disconnect),
     };
     let router = Router::new()
         .route("/v1/workers/connect", get(ws_handler))
@@ -852,7 +796,7 @@ async fn launch(options: Options) -> StubHub {
         .await
         .expect("bind stub hub");
     let address = listener.local_addr().expect("stub address");
-    let server = tokio::spawn(async move {
+    tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
     });
     StubHub {
@@ -867,8 +811,6 @@ async fn launch(options: Options) -> StubHub {
         archive_fails,
         archive_attempts,
         archived_at_ms,
-        disconnect,
-        server,
         _serial: serial,
     }
 }
@@ -927,14 +869,9 @@ async fn ws_handler(
 
 async fn pump(socket: WebSocket, state: HubState) {
     let (mut sink, mut source) = socket.split();
-    // `notify_one` stores a permit for a pump that has not polled yet, so a drop requested
-    // immediately after the handshake is never missed.
-    let lost = state.disconnect.notified();
-    tokio::pin!(lost);
     let mut outbound = state.outbound.lock().await;
     loop {
         tokio::select! {
-            () = &mut lost => break,
             incoming = source.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
                     if let Ok(value) = serde_json::from_str::<Value>(&text) {
