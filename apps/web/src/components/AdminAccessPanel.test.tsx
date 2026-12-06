@@ -5,8 +5,16 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AdminAccessPanel } from "./AdminAccessPanel";
 
-function client(overrides: Record<string, unknown> = {}) {
-  return {
+interface PanelClient {
+  listAdminDeviceRequests: ReturnType<typeof vi.fn>;
+  listAdminCredentials: ReturnType<typeof vi.fn>;
+  approveAdminDeviceRequest: ReturnType<typeof vi.fn>;
+  denyAdminDeviceRequest: ReturnType<typeof vi.fn>;
+  revokeAdminCredential: ReturnType<typeof vi.fn>;
+}
+
+function client(overrides: Partial<PanelClient> = {}): PanelClient {
+  const base: PanelClient = {
     listAdminDeviceRequests: vi.fn().mockResolvedValue({
       requests: [
         {
@@ -23,13 +31,13 @@ function client(overrides: Record<string, unknown> = {}) {
     approveAdminDeviceRequest: vi.fn().mockResolvedValue(undefined),
     denyAdminDeviceRequest: vi.fn().mockResolvedValue(undefined),
     revokeAdminCredential: vi.fn().mockResolvedValue(undefined),
-    ...overrides,
-  } as never;
+  };
+  return { ...base, ...overrides };
 }
 
 describe("AdminAccessPanel", () => {
   it("lists pending requests and issued credentials and never a token", async () => {
-    render(<AdminAccessPanel client={client()} />);
+    render(<AdminAccessPanel client={client() as never} />);
     expect(await screen.findByText("7K3M9QZX")).toBeTruthy();
     expect(screen.getByText("req_1")).toBeTruthy();
     expect(screen.getByText("adm_1")).toBeTruthy();
@@ -38,7 +46,7 @@ describe("AdminAccessPanel", () => {
 
   it("approves a pending request", async () => {
     const hub = client();
-    render(<AdminAccessPanel client={hub} />);
+    render(<AdminAccessPanel client={hub as never} />);
     await screen.findByText("7K3M9QZX");
     fireEvent.click(screen.getByRole("button", { name: /approve/i }));
     await waitFor(() =>
@@ -48,7 +56,7 @@ describe("AdminAccessPanel", () => {
 
   it("revokes one credential", async () => {
     const hub = client();
-    render(<AdminAccessPanel client={hub} />);
+    render(<AdminAccessPanel client={hub as never} />);
     await screen.findByText("adm_1");
     fireEvent.click(screen.getByRole("button", { name: /revoke/i }));
     await waitFor(() =>
