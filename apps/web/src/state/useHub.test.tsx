@@ -113,8 +113,6 @@ function workspace(id: string, name: string): Workspace {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  // A restored session from an earlier test must never pre-connect this one.
-  window.sessionStorage.clear();
   control.snapshot.mockReset();
   control.settings.mockReset();
   control.workspaces.mockReset();
@@ -168,7 +166,7 @@ afterEach(() => {
 async function connect(result: { current: ReturnType<typeof useHub> }): Promise<void> {
   control.snapshot.mockResolvedValueOnce(snapshot(1));
   await act(async () => {
-    const connected = await result.current.connect("http://hub.example", "token");
+    const connected = await result.current.restore();
     expect(connected).toBe(true);
   });
   expect(result.current.connection).toBe("connected");
@@ -385,7 +383,7 @@ describe("useHub Snapshot refresh recovery", () => {
     );
 
     await act(async () => {
-      const connected = await result.current.connect("http://hub.example", "token");
+      const connected = await result.current.restore();
       expect(connected).toBe(true);
     });
 
@@ -423,7 +421,7 @@ describe("useHub Snapshot refresh recovery", () => {
 
     control.snapshot.mockResolvedValueOnce(snapshot(2));
     await act(async () => {
-      const connected = await result.current.connect("http://hub.example", "token");
+      const connected = await result.current.restore();
       expect(connected).toBe(true);
     });
     expect(result.current.snapshot?.eventCursor).toBe(2);
@@ -481,11 +479,12 @@ describe("useHub Snapshot freshness", () => {
     control.snapshot.mockImplementationOnce(() => older.promise);
     control.snapshot.mockResolvedValue(snapshot(9));
 
+    control.snapshot.mockClear();
     let refreshDone: Promise<void> = Promise.resolve();
     act(() => {
       refreshDone = result.current.refresh();
     });
-    expect(control.snapshot).toHaveBeenCalledTimes(2);
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
 
     // The stream reports an expired cursor: that path re-reads the Snapshot
     // directly, concurrently with the in-flight manual refresh.
@@ -629,9 +628,11 @@ describe("useHub Admin authority at connect", () => {
       new HubApiError(403, "Forbidden", "Admin token required"),
     );
     const { result } = renderHook(() => useHub());
-
+    // The mount restores from the cookie on its own; a rejected Admin-only read is
+    // the only evidence that this principal is not Admin.
     await act(async () => {
-      expect(await result.current.connect("http://hub.example", "owner-token")).toBe(true);
+      await Promise.resolve();
+      await Promise.resolve();
     });
 
     // A readable Snapshot establishes a session; the explicit 403 proves the
@@ -647,9 +648,9 @@ describe("useHub Admin authority at connect", () => {
       new HubApiError(503, "ServiceUnavailable", "settings are unavailable"),
     );
     const { result } = renderHook(() => useHub());
-
     await act(async () => {
-      expect(await result.current.connect("http://hub.example", "token")).toBe(true);
+      await Promise.resolve();
+      await Promise.resolve();
     });
 
     expect(result.current.session).not.toBeNull();

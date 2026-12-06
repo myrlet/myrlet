@@ -1,13 +1,15 @@
 /**
  * Typed Hub Admin API client.
  *
- * The client is created per session and holds the bearer token in memory; the
- * reload-recovery `sessionStorage` entry is owned by `state/authTokenCache`.
- * SSE framing and the stream loop live in `api/events.ts`; shared URL, JSON,
- * and error plumbing lives in `api/http.ts`.
+ * The browser authenticates with the Hub-set HttpOnly `myrlet_admin` cookie, so the
+ * client holds no token: every request is same-origin credentialed. SSE framing and
+ * the stream loop live in `api/events.ts`; shared URL, JSON, and error plumbing lives
+ * in `api/http.ts`.
  */
 
 import type {
+  AdminCredentialListResponse,
+  AdminDeviceRequestListResponse,
   CapabilityListResponse,
   ContextBinding,
   CreateCapabilityRequest,
@@ -35,8 +37,8 @@ import { openEventStream } from "./events";
 import type { EventStreamHandlers, EventStreamOutcome } from "./events";
 import {
   HubApiError,
-  bearerHeader,
   buildUrl,
+  credentialedRequest,
   errorFromBody,
   isAbortError,
   normalizeBaseUrl,
@@ -47,8 +49,6 @@ import {
 export interface HubClientOptions {
   /** Hub origin such as `https://hub.example:4140`; `""` means same-origin. */
   readonly baseUrl: string;
-  /** Admin bearer token; kept in memory for the lifetime of this client. */
-  readonly token: string;
 }
 
 type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
@@ -62,12 +62,12 @@ interface RequestOptions {
 const NETWORK_ERROR_CODE = "NetworkError";
 
 /**
- * Public reachability probe for the Auth gate. A successful HTTP response
- * establishes reachability even when the body has no readable version.
+ * Public reachability probe. A successful HTTP response establishes reachability
+ * even when the body carries no readable Hub ID.
  */
 export async function probeHubHealth(
   baseUrl: string,
-): Promise<{ ok: boolean; version?: string }> {
+): Promise<{ ok: boolean; hubId?: string }> {
   let response: Response;
   try {
     response = await fetch(`${normalizeBaseUrl(baseUrl)}/health`, {
@@ -89,7 +89,7 @@ export async function probeHubHealth(
       const record = body as Partial<HealthResponse> & Record<string, unknown>;
       return {
         ok: true,
-        version: typeof record.version === "string" ? record.version : undefined,
+        hubId: typeof record.hubId === "string" ? record.hubId : undefined,
       };
     }
   } catch {
@@ -104,11 +104,8 @@ export class HubClient {
   /** Normalized base URL (`""` = same-origin). */
   readonly baseUrl: string;
 
-  private readonly token: string;
-
   constructor(options: HubClientOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
-    this.token = options.token.trim();
   }
 
   /* -------------------------------- Reads ------------------------------ */
@@ -177,10 +174,10 @@ export class HubClient {
         method: "GET",
         headers: {
           Accept: "application/octet-stream, application/json",
-          ...bearerHeader(this.token),
         },
         signal,
         cache: "no-store",
+        ...credentialedRequest(),
       });
     } catch (error) {
       if (isAbortError(error)) {
@@ -333,6 +330,42 @@ export class HubClient {
     });
   }
 
+  /* --------------------------- Admin onboarding ------------------------ */
+
+  /** Pending Admin CLI Device Authorization requests (never device codes). */
+  async listAdminDeviceRequests(): Promise<AdminDeviceRequestListResponse> {
+    return this.request<AdminDeviceRequestListResponse>("GET", "/v1/admin/device-requests");
+  }
+
+  /** Approve one pending CLI Device Authorization request. */
+  async approveAdminDeviceRequest(requestId: string): Promise<void> {
+    await this.request<void>(
+      "POST",
+      `/v1/admin/device-requests/${encodeURIComponent(requestId)}/approve`,
+    );
+  }
+
+  /** Deny one pending CLI Device Authorization request. */
+  async denyAdminDeviceRequest(requestId: string): Promise<void> {
+    await this.request<void>(
+      "POST",
+      `/v1/admin/device-requests/${encodeURIComponent(requestId)}/deny`,
+    );
+  }
+
+  /** Issued Admin CLI credentials (never token material). */
+  async listAdminCredentials(): Promise<AdminCredentialListResponse> {
+    return this.request<AdminCredentialListResponse>("GET", "/v1/admin/credentials");
+  }
+
+  /** Revoke another Admin CLI credential. */
+  async revokeAdminCredential(credentialId: string): Promise<void> {
+    await this.request<void>(
+      "DELETE",
+      `/v1/admin/credentials/${encodeURIComponent(credentialId)}`,
+    );
+  }
+
   /* -------------------------------- SSE -------------------------------- */
 
   /** Stream invalidation hints; framing and lifecycle live in `api/events.ts`. */
@@ -343,7 +376,6 @@ export class HubClient {
   ): Promise<EventStreamOutcome> {
     return openEventStream({
       baseUrl: this.baseUrl,
-      token: this.token,
       cursor,
       signal,
       handlers,
@@ -357,10 +389,7 @@ export class HubClient {
     path: string,
     options: RequestOptions = {},
   ): Promise<T> {
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-      ...bearerHeader(this.token),
-    };
+    const headers: Record<string, string> = { Accept: "application/json" };
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
@@ -373,6 +402,7 @@ export class HubClient {
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
         signal: options.signal,
         cache: "no-store",
+        ...credentialedRequest(),
       });
     } catch (error) {
       if (isAbortError(error)) {

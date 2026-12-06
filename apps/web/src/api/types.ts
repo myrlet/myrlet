@@ -712,8 +712,30 @@ export interface ErrorResponse {
   currentTier?: PermissionTier | "admin";
 }
 
-/** Process liveness probe body. */
+/** Process liveness probe body: the Hub identity fields the CLI binds to. */
 export interface HealthResponse {
   status: string;
-  version: string;
+  hubId: string;
+}
+
+/** One pending Admin CLI Device Authorization request. */
+export interface AdminDeviceRequestSummary {
+  requestId: string;
+  userCode: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface AdminDeviceRequestListResponse {
+  requests: AdminDeviceRequestSummary[];
+}
+
+/** One issued Admin CLI credential; never carries token material. */
+export interface AdminCredentialSummary {
+  credentialId: string;
+  createdAtMs: number;
+}
+
+export interface AdminCredentialListResponse {
+  credentials: AdminCredentialSummary[];
 }

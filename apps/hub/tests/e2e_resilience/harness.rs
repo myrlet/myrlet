@@ -259,13 +259,13 @@ async fn try_start_hub_on_port(
     // The bind address comes from `hub/hub.yaml` alone; environment variables never
     // override it.
     write_hub_yaml(home, port);
-    let mut guard = spawn_daemon(
-        hub,
-        &[
-            ("MYRLET_HOME", env_home),
-            ("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN),
-        ],
-    );
+    // Seed before the Hub opens the database so its single writer never races a second
+    // connection. The seed is an ordinary revocable Admin credential.
+    if !home.join("hub").join("hub.sqlite").exists() {
+        seed_admin_credential(home);
+        write_admin_credentials_file(home, &url);
+    }
+    let mut guard = spawn_daemon(hub, &[("MYRLET_HOME", env_home)]);
     let health = format!("{url}/v1/health");
     let client = reqwest::Client::new();
     let deadline = Instant::now() + limit;
@@ -285,6 +285,66 @@ async fn try_start_hub_on_port(
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     None
+}
+
+/// Seed one Admin CLI credential into a fresh Hub data root before the Hub starts.
+///
+/// The production bootstrap is `myrlet auth login` plus Local Root approval over
+/// `hub/admin.sock`; Local Root accepts only UID 0, and the cross-process suite runs as an
+/// ordinary user. This precondition therefore seeds an ordinary revocable credential of
+/// exactly the kind Device Authorization issues. The full Device Authorization and Local
+/// Root round trips are covered by the store, API, and CLI suites.
+fn seed_admin_credential(home: &Path) {
+    use myrlet_protocol::MyrletHome;
+    let resolved = MyrletHome::resolve(Some(home)).expect("resolve home");
+    let store = myrlet_store::HubStore::open(&resolved.hub_database()).expect("open hub store");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    runtime
+        .block_on(store.seed_admin_credential(
+            "adm_e2e_seed".to_string(),
+            ADMIN_TOKEN.to_string(),
+            0,
+        ))
+        .expect("seed admin credential");
+}
+
+/// Read the seeded Hub's stable `hubId` without starting it.
+fn seeded_hub_id(home: &Path) -> String {
+    use myrlet_protocol::MyrletHome;
+    let resolved = MyrletHome::resolve(Some(home)).expect("resolve home");
+    let store = myrlet_store::HubStore::open(&resolved.hub_database()).expect("open hub store");
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime")
+        .block_on(store.hub_id())
+        .expect("read hub id")
+}
+
+/// Write the operator's stored Admin credential file (`0600`) for the seeded credential.
+fn write_admin_credentials_file(home: &Path, hub_url: &str) {
+    let record = serde_json::json!({
+        "hubId": seeded_hub_id(home),
+        "hubOrigin": hub_url,
+        "credentialId": "adm_e2e_seed",
+        "token": ADMIN_TOKEN,
+    });
+    let bytes = serde_json::to_vec_pretty(&record).expect("encode credentials");
+    write_private(&home.join("credentials.json"), &bytes);
+}
+
+/// Write a private (`0600`) file.
+fn write_private(path: &Path, bytes: &[u8]) {
+    std::fs::write(path, bytes).expect("write private file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .expect("private file mode");
+    }
 }
 
 /// Write the Hub's private `hub/hub.yaml`, the only source of its bind address.

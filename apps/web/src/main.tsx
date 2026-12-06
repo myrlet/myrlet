@@ -1,9 +1,9 @@
 /**
  * Browser entry point: mounts the Myrlet workspace into `#root`.
  *
- * The Admin bearer token is only ever persisted as the two-hour, origin-bound
- * `sessionStorage` session owned by `state/authTokenCache`; no other storage
- * key or URL carries it.
+ * The Web Admin Token is never available to this code: the Hub keeps it in the
+ * persistent HttpOnly `myrlet_admin` cookie, and every Hub request is same-origin
+ * credentialed. No storage key, cookie value, or URL here carries it.
  */
 
 import { StrictMode } from "react";

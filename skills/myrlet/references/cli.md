@@ -59,6 +59,21 @@ This is the authoritative reference for exact CLI syntax and behavior. The [Myrl
 | `myrlet [--json] context skills read <task-id> <name> [path] [--cursor <c>]` | None; local Worker socket | The selected skill's `SKILL.md` or one relative file, as a bounded page |
 | `myrlet [--json] policy show` | Owner or Admin | Read the Worker approval policy |
 | `myrlet [--json] policy set --auto-approve <bool>` | Admin | Enable or disable automatic Worker approval |
+| `myrlet [--json] auth login` | None; Device Authorization | Start Device Authorization, show the request ID/user code/verification URL, poll, and store the one-time credential at `$MYRLET_HOME/credentials.json` (`0600`) |
+| `myrlet [--json] auth status` | None | Show the stored Admin credential's Hub origin and credential ID without sending it |
+| `myrlet [--json] auth logout` | None | Clear the local Admin credential file; does not revoke the server-side credential |
+| `myrlet [--json] auth devices list` | Admin | Pending Admin CLI Device Authorization requests (request IDs and user codes, never device codes) |
+| `myrlet [--json] auth devices approve <request-id>` | Admin | Approve one pending Device Authorization request |
+| `myrlet [--json] auth devices deny <request-id>` | Admin | Deny one pending Device Authorization request |
+| `myrlet [--json] auth devices revoke <credential-id>` | Admin | Revoke another Admin CLI credential; self-revocation is refused |
+| `myrlet [--json] auth web-token rotate` | Admin CLI only | Rotate the shared Web Admin Token; prints the new token once |
+| `myrlet [--json] auth local devices list` | Local Root | Pending Device Authorization requests over `$MYRLET_HOME/hub/admin.sock` |
+| `myrlet [--json] auth local devices approve <request-id>` | Local Root | Approve one request over the local socket |
+| `myrlet [--json] auth local devices deny <request-id>` | Local Root | Deny one request over the local socket |
+| `myrlet [--json] auth local devices revoke <credential-id>` | Local Root | Revoke one Admin CLI credential over the local socket |
+| `myrlet [--json] auth local devices revoke-all` | Local Root | Revoke every remote Admin credential, clear the Web token, and invalidate pending requests |
+| `myrlet [--json] auth local web-token create` | Local Root | Create the initial Web Admin Token; prints it once |
+| `myrlet [--json] auth local web-token rotate` | Local Root | Replace the Web Admin Token; prints it once |
 
 `--json` may appear before or after the subcommand. Diagnostics write to `stderr`; structured output writes to `stdout`.
 

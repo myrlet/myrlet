@@ -24,12 +24,10 @@ export default function App() {
   if (!hub.session) {
     return (
       <AuthGate
-        defaultBaseUrl={hub.baseUrl}
-        connecting={hub.connection === "connecting"}
         error={hub.error}
         theme={appearance.theme}
         onChangeTheme={appearance.setTheme}
-        onConnect={hub.connect}
+        onSignedIn={hub.completeLogin}
       />
     );
   }

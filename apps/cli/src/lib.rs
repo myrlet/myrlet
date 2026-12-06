@@ -25,12 +25,11 @@ myrlet - Myrlet Hub CLI
 
 USAGE: myrlet [--json] <group> <command> [options]
 
-Credentials (lookup order):
-  1. MYRLET_ADMIN_TOKEN        Explicit Admin override; sent only to the configured Hub.
-  2. $MYRLET_HOME/credentials.json
-                               Stored per-device Admin credential; bound to the Hub's hubId
-                               and origin.
-  3. $MYRLET_HOME/worker/credentials.json
+Credentials:
+  MYRLET_ADMIN_TOKEN           Explicit Admin override; sent only to the configured Hub.
+  MYRLET_HOME/credentials.json Stored per-device Admin credential; bound to the Hub's
+                               hubId and origin (looked up before the Worker file).
+  MYRLET_HOME/worker/credentials.json
                                The Worker's own credential (worker or owner tier), used only
                                when the Admin file is absent or unreadable.
 
@@ -53,7 +52,8 @@ Hub-local Root (never HTTP; run on the Hub host as the OS administrator):
                                Revoke every remote Admin credential and clear the Web token
   auth local web-token create  Create the initial Web Admin Token
   auth local web-token rotate  Replace the Web Admin Token
-  Example: sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>
+                               Run these on the Hub host as the OS administrator, for example
+                               sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local ...
 
 Hub reads (Owner or Admin; Worker only for its own Task and direct related Tasks):
   tasks list [--limit <n>] [--status <s>] [--parent-task-id <id>] [--workspace <id>]

@@ -20,6 +20,7 @@ export type WorkspaceHub = Pick<
   | "clearDetailError"
   | "refresh"
   | "disconnect"
+  | "logout"
   | "enrollmentCode"
   | "issuingCode"
   | "createEnrollmentCode"

@@ -52,7 +52,7 @@ function streamResponse(chunks: readonly string[]): Response {
 describe("HubClient.openEvents", () => {
   const noopHandlers = { onEvent: () => undefined };
 
-  it("sends bearer and Last-Event-ID headers and parses streamed frames", async () => {
+  it("sends the HttpOnly-cookie credentials and Last-Event-ID and parses streamed frames", async () => {
     let seenUrl = "";
     let seenInit: RequestInit = {};
     stubFetch((url, init) => {
@@ -65,7 +65,7 @@ describe("HubClient.openEvents", () => {
       ]);
     });
 
-    const client = new HubClient({ baseUrl: "https://hub.test", token: "test-token" });
+    const client = new HubClient({ baseUrl: "https://hub.test" });
     const events: HubEventEnvelope[] = [];
     const onOpen = vi.fn();
 
@@ -80,9 +80,10 @@ describe("HubClient.openEvents", () => {
     expect(seenUrl).toBe("https://hub.test/v1/events");
 
     const headers = seenInit.headers as Record<string, string>;
-    expect(headers.Authorization).toBe("Bearer test-token");
+    expect(headers.Authorization).toBeUndefined();
     expect(headers["Last-Event-ID"]).toBe("42");
     expect(headers.Accept).toBe("text/event-stream");
+    expect(seenInit.credentials).toBe("same-origin");
 
     expect(events.map((event) => event.seq)).toEqual([7, 8]);
     expect(events[0]?.kind).toBe("task.created");
@@ -96,7 +97,7 @@ describe("HubClient.openEvents", () => {
 
     const onCursorExpired = vi.fn();
     const onUnauthorized = vi.fn();
-    const client = new HubClient({ baseUrl: "", token: "test-token" });
+    const client = new HubClient({ baseUrl: "" });
 
     const outcome = await client.openEvents(null, new AbortController().signal, {
       ...noopHandlers,
@@ -115,7 +116,7 @@ describe("HubClient.openEvents", () => {
 
     const onCursorExpired = vi.fn();
     const onUnauthorized = vi.fn();
-    const client = new HubClient({ baseUrl: "", token: "bad-token" });
+    const client = new HubClient({ baseUrl: "" });
 
     const outcome = await client.openEvents(null, new AbortController().signal, {
       ...noopHandlers,

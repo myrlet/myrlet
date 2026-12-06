@@ -119,8 +119,8 @@ impl crate::HubStore {
         self.db
             .call(move |conn| {
                 conn.execute(
-                    "INSERT INTO admin_credentials (credential_id, token_sha256, created_at_ms) \
-                     VALUES (?1, ?2, ?3)",
+                    "INSERT OR REPLACE INTO admin_credentials \
+                     (credential_id, token_sha256, created_at_ms) VALUES (?1, ?2, ?3)",
                     rusqlite::params![
                         credential_id,
                         myrlet_protocol::sha256_hex(token.as_bytes()),

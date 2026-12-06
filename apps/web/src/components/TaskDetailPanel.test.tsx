@@ -95,7 +95,7 @@ describe("TaskDetailPanel unified task view", () => {
   });
 
   it("only loads Activity after opening the Activity tab", async () => {
-    const client = new HubClient({ baseUrl: "http://localhost", token: "test" });
+    const client = new HubClient({ baseUrl: "http://localhost" });
     const read = vi.spyOn(client, "getTaskActivity").mockResolvedValue({
       taskId: "with-events",
       items: [
@@ -141,7 +141,7 @@ describe("TaskDetailPanel unified task view", () => {
   });
 
   it("keeps live activity and the timeline out of Overview until Activity tab is opened", async () => {
-    const client = new HubClient({ baseUrl: "http://localhost", token: "test" });
+    const client = new HubClient({ baseUrl: "http://localhost" });
     const read = vi.spyOn(client, "getTaskActivity").mockResolvedValue({
       taskId: "dispatched", items: [], truncated: false,
     });

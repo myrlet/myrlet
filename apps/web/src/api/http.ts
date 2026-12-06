@@ -156,9 +156,14 @@ export function errorFromBody(status: number, value: unknown): HubApiError {
   );
 }
 
-/** The one place the Admin Bearer header is built. */
-export function bearerHeader(token: string): Record<string, string> {
-  return token === "" ? {} : { Authorization: `Bearer ${token}` };
+/**
+ * Credentials the browser attaches to a Hub request.
+ *
+ * The Web Admin Token lives only in the Hub-set HttpOnly `myrlet_admin` cookie, so
+ * every same-origin request is credentialed and no token ever enters JavaScript.
+ */
+export function credentialedRequest(): RequestInit {
+  return { credentials: "same-origin" };
 }
 
 export function buildUrl(baseUrl: string, path: string, query?: QueryParams): string {  const base = `${baseUrl}${path}`;

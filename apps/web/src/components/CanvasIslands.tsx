@@ -3,7 +3,7 @@
  *
  * Left: brand and the live-connection pill. Center: the All/Active perspective,
  * the status filter, and the active filter tokens. Right: the settings menu
- * (appearance, Security & Trust, capabilities, shortcuts, disconnect).
+ * (appearance, Security & Trust, capabilities, Admin access, shortcuts, disconnect).
  *
  * Every value is a Hub fact; nothing here infers health, progress, or a verdict.
  */
@@ -11,6 +11,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Cpu,
+  KeyRound,
   Keyboard,
   Monitor,
   Moon,
@@ -191,6 +192,7 @@ export interface RightIslandProps {
   readonly onDisconnect: () => void;
   readonly onOpenShortcuts: () => void;
   readonly onOpenCapabilities: () => void;
+  readonly onOpenAdminAccess: () => void;
   readonly settings: SecurityTrustSettings | null;
   readonly settingsBusy: boolean;
   readonly settingsError: string | null;
@@ -204,6 +206,7 @@ export function RightIsland(props: RightIslandProps) {
     onDisconnect,
     onOpenShortcuts,
     onOpenCapabilities,
+    onOpenAdminAccess,
     settings,
     settingsBusy,
     settingsError,
@@ -310,6 +313,19 @@ export function RightIsland(props: RightIslandProps) {
             >
               <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
               <span className="settings-menu-item-label">Capabilities</span>
+            </button>
+
+            <button
+              type="button"
+              className="settings-menu-item"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenAdminAccess();
+              }}
+            >
+              <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span className="settings-menu-item-label">Admin access</span>
             </button>
 
             <div className="settings-divider" role="separator" />
