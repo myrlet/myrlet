@@ -1,6 +1,6 @@
 # Storage, Configuration, and Runtime State
 
-Myrlet's canonical on-disk state lives under one `MYRLET_HOME` data root, and its processes are configured only by YAML files in that root. Only Hub-owned SQLite state and Worker-owned per-Task state are described here; Harness binaries, configs, credentials, Sessions, and Workspaces stay outside `MYRLET_HOME`.
+Myrlet's canonical on-disk state lives under one `MYRLET_HOME` data root. Hub and Worker processes are configured by YAML files in that root; the CLI's Admin credential is also stored at the root. Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces stay outside `MYRLET_HOME`.
 
 This document owns the data-root layout, locks, SQLite tables, `hub.yaml`, `worker.yaml`, environment variables, and every fixed numeric bound. Other documents reference these values by link instead of restating them.
 
@@ -10,6 +10,7 @@ This document owns the data-root layout, locks, SQLite tables, `hub.yaml`, `work
 
 ```text
 MYRLET_HOME/
+├── credentials.json       # Admin CLI credential (0600; trusted operator only)
 ├── hub/
 │   ├── hub.yaml             # optional Hub configuration (bindAddr, uiEnabled, shutdownTimeoutMs)
 │   ├── hub.lock             # exclusive single-instance lock (0600)
@@ -31,7 +32,7 @@ MYRLET_HOME/
 
 Hub Artifact directories and Worker staging directories are created with mode `0700`; confirmed Hub files and staged Worker files use mode `0600`. The Hub stores only confirmed Artifact bytes at `hub/artifacts/<taskId>/<artifactId>`. Receiving bytes use a temporary file in the same Task directory and are atomically renamed to the final Artifact ID only after length and SHA-256 verification; temporary files are never exposed for download.
 
-- Harness binaries, configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator.
+- Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator. The Myrlet Worker identity remains in `worker/credentials.json`.
 - Default logs write to `stdout`/`stderr` for external supervisors (`systemd`, `launchd`, Docker).
 - Hub configuration is YAML at `hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs`; every other bound is a fixed constant. Configuration lives only in YAML; environment variables never override it. See [`hub.yaml`](#hubyaml).
 - The Hub installation ID `hubId` lives in the SQLite `hub_settings` row, not in a separate file.
@@ -148,11 +149,13 @@ executors:
     args: ["-c", "..."]
 ```
 
-## Admin CLI Credential Store
+## Admin CLI Credential
 
-The CLI stores its current Admin CLI credential in a per-user configuration file outside `MYRLET_HOME`, with owner-only permissions. It never stores Admin material beside `worker/credentials.json` or in a Worker data root. `MYRLET_HOME` remains the Worker credential and execution-local state boundary.
+The Admin CLI credential is stored at `$MYRLET_HOME/credentials.json` with owner-only permissions (`0600` on POSIX). The Worker credential remains separate at `$MYRLET_HOME/worker/credentials.json`.
 
-This file-permission boundary does not protect the credential from another process running as the same OS user. Operators must keep the Admin CLI credential under a trusted operator account and must not run untrusted Harnesses under that account. The Hub stores only the corresponding verifier in `admin_credentials`.
+The CLI first tries the root-level `credentials.json`. If the file is absent or the current OS identity cannot read it, the CLI falls back to `worker/credentials.json`. If a readable Admin credential is rejected by the Hub, the CLI returns that authentication error rather than silently falling back. This lets a trusted operator use the CLI as Admin while a Harness that cannot read the root-level file uses its Worker identity.
+
+The root-level file must not be readable by the Worker/Harness execution identity. File permissions do not isolate processes running as the same OS user; this lookup rule is not a sandbox. The Hub stores only the corresponding verifier in `admin_credentials`.
 
 Hub Local Root is not a token or a persisted secret. It is granted only to the trusted local operating-system administrator identity through the Hub-local control path; it is not stored in `MYRLET_HOME`, SQLite, or an environment variable.
 
