@@ -12,7 +12,7 @@ Myrlet has two principal kinds and three permission tiers. The `worker` and `own
 | --- | --- | --- |
 | `worker` | Worker principal authenticated by its Hub-issued bearer credential | Execute Tasks it claims, read its claimed Task and direct related-Task summaries, and report its own execution state. |
 | `owner` | The same Worker principal and credential, with an Admin-assigned tier | All Worker permissions, global Task reads, Task coordination subject to Task ownership, and read-only observation of Worker and Worker-reported Agent runtime state. |
-| `admin` | Admin principal authenticated by `MYRLET_ADMIN_TOKEN` | Global Task coordination plus Worker, credential, permission-tier, Hub, and system administration. |
+| `admin` | Admin principal authenticated by a per-device Admin CLI credential or the Hub's single Web Admin Token | Global Task coordination plus Worker, credential, permission-tier, Hub, and system administration. |
 
 The `owner` tier is an authorization level on a Worker identity, **not a separate Agent identity**. A Worker credential authenticates `workerId`; the Hub loads the Worker's permission tier from server-controlled state. The client cannot select or elevate its tier. A newly paired Worker defaults to `worker`; only Admin may promote or demote it to `owner`. The `admin` tier is never assigned to a Worker.
 
@@ -24,13 +24,13 @@ Rules:
 - Credentials in URL query parameters are forbidden.
 - Any approved Worker credential, at either the `worker` or `owner` tier, may use Worker-bound WSS and claim an eligible `queued` Task. Progress, Result, Finish, and Activity are limited to Tasks that Worker claimed.
 - Owner-tier credentials additionally authorize global Task reads and Task coordination writes subject to Task ownership, plus Worker/Agent observability, but never Worker administration.
-- Admin credentials authorize global reads, Task coordination, and system administration. They **cannot spoof** Worker claims, Progress, Result, Finish, Activity, cancellation acknowledgements, or WSS connections; those operations must originate from the claiming Worker credential. The Admin principal is excluded before Worker-verifier lookup, so a token collision (an Admin token equal to a stored Worker credential) still cannot authenticate as a Worker.
+- Admin CLI credentials and the Web Admin Token authorize global reads, Task coordination, and system administration. They **cannot spoof** Worker claims, Progress, Result, Finish, Activity, cancellation acknowledgements, or WSS connections; those operations must originate from the claiming Worker credential. Admin authentication is resolved independently from Worker authentication, so an Admin credential never authenticates as a Worker.
 - A long-lived global SSE stream checks authorization before emitting protected events, using two independent paths:
   - **Event-driven.** It subscribes to trust-change signals before authenticating, rechecks once before replay begins, and rechecks whenever a trust signal for its Worker arrives (including a lagged receiver, which forces a recheck). A trust event about the stream's own Worker is held until that recheck passes, so it is never emitted after authority is lost.
   - **Periodic fallback.** A 60-second safety tick revalidates the same original credential, covering changes that publish no trust signal (for example an out-of-band store write). The tick runs for the whole stream lifecycle: during backfill replay as well as live streaming, so a long replay cannot delay it.
-  - A Worker stream ends when the credential is revoked or rotated, its identity changes, or its tier is no longer `owner`; the Admin principal is permanent for the life of its token and never queries the store. The same checks apply to replayed and live events.
+  - A Worker stream ends when the credential is revoked or rotated, its identity changes, or its tier is no longer `owner`. An Admin CLI stream ends when its credential is revoked; a Web stream ends when the shared Web Admin Token is rotated or cleared. Admin streams revalidate against the Hub's current credential state on trust-change signals and the periodic fallback. Frames already written cannot be recalled.
   - This is not atomic revocation. Frames already written to the transport before the change are delivered data and cannot be recalled, and an event can be delivered up to one tick interval after a change that has not yet been observed; the guarantee covers events not yet emitted.
-- Browser Clients keep the Admin token in memory and, so a page reload does not require re-entering it, in a single `sessionStorage` entry bound to the Hub origin that accepted it, with an absolute two-hour expiry. An expired entry, an entry cached for another Hub origin, an explicit disconnect, or an HTTP `401` clears it; the token is never written to `localStorage`, cookies, URLs, or packaged Web assets. Browser Clients default to same-origin Hub hosting with a restrictive CSP.
+- Browser Clients authenticate with the Hub's single Web Admin Token. After successful login, the Hub sets a persistent, same-origin `HttpOnly` cookie carrying that same token. The cookie is `SameSite=Strict`, `Secure` on HTTPS, and never exposed to JavaScript, `localStorage`, `sessionStorage`, URLs, or packaged Web assets. Unsafe cookie-authenticated requests require a same-origin `Origin` check. There is no two-hour application expiry; rotating or clearing the Web Admin Token invalidates every browser cookie. Browser Clients default to same-origin Hub hosting with a restrictive CSP.
 
 ## Permission Tiers
 
@@ -69,6 +69,55 @@ The Admin principal can perform all global Task reads and every Task coordinatio
 - Modify Hub and system configuration, including security-related settings.
 
 Admin remains a distinct principal and cannot impersonate a Worker for Worker-originated execution operations.
+
+## Admin Credential Lifecycle
+
+The Admin remains **one principal with one authority**. V1 has no Admin accounts, per-Admin roles, or custom scopes. Remote access has two credential forms — per-device Admin CLI credentials and one shared Web Admin Token. Hub Local Root is a local-operating-system capability, not a third Myrlet principal or an HTTP credential.
+
+### Hub Local Root
+
+Hub Local Root provides first-run bootstrap and recovery without requiring an existing remote Admin or an enabled Web UI.
+
+- The Hub exposes a local-only administrative control path. It authenticates the connecting operating-system identity; it does not use a shared bearer token, environment variable, or direct database access.
+- Only the operating-system administrator identity may invoke Local Root operations (UID 0 on Unix-like systems; the equivalent local administrator identity on other supported systems). The Hub and Worker services run as an unprivileged service identity. A socket file mode alone is not the authorization check: the Hub verifies the peer identity.
+- An operator reaches this path locally, for example with `sudo myrlet` on a native host or `docker exec --user 0` for a container. Every mutation still goes through the Hub's existing single-writer path; the CLI never writes SQLite directly.
+- Local Root can approve or deny the first Admin Device Authorization request, create or rotate the Web Admin Token, revoke an individual Admin CLI credential, and revoke all remote Admin credentials.
+- Local Root is not stored in the Hub database and cannot be issued, rotated, disabled, or revoked through HTTP or by a remote Admin. Its availability is controlled by the host/container operating-system boundary.
+- Local Root must not be available to the Worker service identity or Harness processes. In particular, an all-in-one entrypoint that performs privileged bootstrap must use the local-only path and must not pass an Admin credential into the Worker or Harness environment.
+
+### Admin CLI credentials
+
+Each CLI installation/device receives an independent, high-entropy Admin bearer credential. All such credentials have identical Admin authority.
+
+- `myrlet auth login` starts Device Authorization. The CLI displays a short-lived, one-time user code and verification URL, retains the separate device code locally, and polls until the request is approved, denied, or expired.
+- An existing Admin CLI credential, the Web UI authenticated with the shared Web Admin Token, or Hub Local Root can approve or deny a pending request. The first remote Admin can only be approved through Hub Local Root; the flow works with `uiEnabled: false`.
+- Approval permits one-time redemption. The Hub issues a new independent Admin CLI credential and stores only its SHA-256 verifier. Device codes and user codes are also stored as verifiers, are never logged, and are not accepted as API credentials.
+- Each issued credential has a stable credential ID so an Admin can list and revoke individual CLI devices. A remote Admin may revoke another Admin CLI credential, but cannot revoke its own credential or perform revoke-all. Local Root can revoke all remote Admin credentials.
+- The CLI stores its credential in an owner-only per-user configuration file outside `MYRLET_HOME`; it never reuses `worker/credentials.json`. The credential must not be placed in Task data, command arguments, URLs, logs, Worker data roots, or Harness environments. File permissions do not isolate against a process running as the same OS user, so untrusted Harnesses must not run under the operator OS identity that holds an Admin CLI credential.
+- `myrlet auth logout` clears the local CLI credential. It does not revoke the server-side credential; another Admin or Local Root performs remote revocation.
+- `MYRLET_ADMIN_TOKEN` remains an optional CLI-only override for non-interactive use. It represents an ordinary revocable Admin CLI credential and never grants Local Root authority. The Hub does not read it and does not require it at startup. When unset, the CLI prefers its stored Admin CLI credential, then uses the Worker credential only for commands that support Worker authority. Admin-only commands never fall back to a Worker credential.
+
+Device Authorization requests are unauthenticated to create, but the Hub bounds and rate-limits them. The user code is for the approving operator; the device code is for the polling CLI. A request cannot approve itself. Requests are one-time and short-lived; approval, denial, expiry, and redemption are serialized by the Hub writer. The Hub does not expose a general account-registration or password flow.
+
+### Single Web Admin Token
+
+There is exactly one Web Admin Token per Hub, shared by every browser. It is separate from all Admin CLI credentials.
+
+- Hub Local Root creates the initial Web Admin Token. Any authenticated Admin or Local Root may rotate it.
+- The Hub stores only the token's SHA-256 verifier in the existing `hub_settings` row. The Web login page submits the token once; after validation, the Hub sets a persistent `HttpOnly` cookie containing the same token. The cookie is a browser transport for the shared credential, not a per-browser identity or server-side session.
+- The cookie survives ordinary page reloads and browser restarts, subject to browser cookie retention. There is no two-hour application expiry or refresh-token system. Rotating or clearing the token invalidates all existing browser cookies; each browser must enter the new token.
+- The Web token is accepted through the browser cookie path, not as a CLI bearer credential. The cookie uses `SameSite=Strict`, `Secure` on HTTPS, and same-origin request validation for state-changing operations.
+- Browser logout clears only that browser's cookie; it does not rotate or revoke the shared Hub token.
+- The Web UI can list and approve or deny pending Admin CLI Device Authorization requests and continues to manage Workers, including Worker approval and explicit Owner promotion.
+- V1 intentionally has no per-browser Admin identity, device approval, or attribution. Every browser using the shared token has the same Admin authority.
+
+### Revocation and Worker boundary
+
+- Every remote Admin request is authenticated against the current Hub credential state. Revoking a CLI credential or rotating the Web token rejects subsequent requests and closes protected long-lived streams after the Hub observes the change.
+- Local Root revoke-all removes all remote Admin CLI credentials, clears the Web Admin Token, and invalidates pending Device Authorization requests. It does not affect Worker credentials or the Local Root operating-system boundary.
+- Worker enrollment remains separate from Admin Device Authorization: an Admin issues a one-time Worker enrollment code; `worker pair` reads it from standard input and receives a Worker credential. A newly paired Worker defaults to `permissionTier: worker` and, with the default trust policy, remains pending until explicitly approved.
+- Worker approval and Owner promotion remain separate Admin actions. Only Admin can promote a Worker to `owner`; pairing never grants Owner.
+- Harnesses inherit only their Worker's credential and use the existing Worker-local CLI/control socket. They never run Admin Device Authorization and never receive Admin CLI credentials, the Web Admin Token, or Local Root authority.
 
 ## Task Ownership
 
@@ -164,7 +213,7 @@ Capabilities are Admin-managed Hub data that name environment constraints a Work
 - Myrlet provides **no** filesystem, network, process, device, resource, Session, or Workspace isolation for Harnesses. A Harness runs with the OS permissions of the Worker process/container chosen by the operator.
 - **Mandatory VM or container isolation**: Myrlet launches Harnesses in a single unrestricted mode (`--dangerously-skip-permissions` / `--dangerously-bypass-approvals-and-sandbox`; see [Harness integration — Launch and isolation](harness-integration.md#launch-and-isolation)). A Harness can therefore reach everything the Worker user can, so **a Worker MUST run in an isolated VM or container**. The isolation is external to Myrlet, never provided by it.
 - Harness Provider Credentials (LLM API keys, CLI logins) are 100% Harness/operator-owned. Myrlet never stores, injects, rotates, or inspects them.
-- **Accepted risk**: When a Harness invokes the `myrlet` CLI on the same OS account, it operates under whatever credentials are exposed to that account. Deploy Worker/Harness environments without `MYRLET_ADMIN_TOKEN` unless Admin authority is intentionally granted. Keep the Admin token in a separate trusted operator environment; do not expose its files or environment to Workers. Operators who require isolation must apply OS users, containers, VMs, or network policies externally. Ownership is a coordination boundary between Workers, not isolation between Agents on one Worker.
+- **Accepted risk**: When a Harness invokes the `myrlet` CLI on the same OS account, it operates under whatever credentials are exposed to that account. Do not run untrusted Harnesses under the OS identity that holds an Admin CLI credential. Keep Admin CLI credentials in a trusted operator account and outside Worker data roots; never set `MYRLET_ADMIN_TOKEN` on a Worker service. The Web Admin Token remains in the browser's HttpOnly cookie and is never provisioned to a Worker. Operators who require isolation must apply OS users, containers, VMs, or network policies externally. Ownership is a coordination boundary between Workers, not isolation between Agents on one Worker.
 - **Progress, Deliverable Summary, Activity, the run record, and the raw Task archive are untrusted output**: Myrlet bounds payload sizes and validates the documented shapes, but does not guarantee secret redaction. Captured tool inputs, outputs, Summary text, Result Markdown, Link metadata, Artifact metadata, and every unparsed stdout line may contain secrets. They follow the Task's full read scope and are not redacted. The raw archive and Artifact bytes are never exposed in Snapshot or related-Task reads.
 - **Result and Artifacts are untrusted files/content**: Hub stores Result as bounded opaque Markdown. The Web UI renders Result with raw HTML disabled and no remote image loading, and only `http(s)`/`mailto` links are clickable. The Worker reads `result.md` through a no-symlink, owner-only (`0600` file, `0700` directory) open and never modifies it. Artifact bytes are never inspected, executed, or rendered inline; downloads use `application/octet-stream` and `Content-Disposition: attachment`. Artifact IDs and filesystem paths are not authorization capabilities.
-- **Secrets handling**: The Hub extracts and stores only credential hashes, and the Admin token stays in trusted operator hands. Never place tokens, pairing codes, or Provider Credentials in Task prompts, data, logs, or command arguments.
+- **Secrets handling**: The Hub stores only Worker, Admin CLI, Web Admin, pairing-code, and Device Authorization code verifiers, never their plaintext values. Keep Admin CLI credentials in a trusted operator account. Never place tokens, pairing codes, or Provider Credentials in Task prompts, data, logs, or command arguments.
