@@ -57,10 +57,10 @@ enum Decision {
 /// connection is touched. The security block is written to stderr unmodified, because
 /// `tracing` defaults to error-only and a supervisor may set no `RUST_LOG` filter.
 pub fn enforce(home: &MyrletHome) -> Result<(), String> {
-    match decide(
-        hub_footprint(home)?,
-        parse(std::env::var_os(ENV_EXECUTION_BOUNDARY))?,
-    )? {
+    // Parse first so an invalid value always reports the configuration error, even when the
+    // data root cannot be inspected.
+    let shared = parse(std::env::var_os(ENV_EXECUTION_BOUNDARY))?;
+    match decide(hub_footprint(home)?, shared)? {
         Decision::Start => Ok(()),
         Decision::StartShared => {
             eprintln!("{SECURITY_WARNING}");
