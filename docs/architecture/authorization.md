@@ -79,9 +79,9 @@ The Admin remains **one principal with one authority**. V1 has no Admin accounts
 Hub Local Root provides first-run bootstrap and recovery without requiring an existing remote Admin or an enabled Web UI.
 
 - The Hub exposes a local-only administrative control path. It authenticates the connecting operating-system identity; it does not use a shared bearer token, environment variable, or direct database access.
-- Only the operating-system administrator identity may invoke Local Root operations (UID 0 on Unix-like systems; the equivalent local administrator identity on other supported systems). The Hub and Worker services run as an unprivileged service identity. A socket file mode alone is not the authorization check: the Hub verifies the peer identity.
+- Only the operating-system administrator identity may invoke Local Root operations (for example, UID 0 on Unix-like systems). The Hub and Worker services run as an unprivileged service identity. A socket file mode alone is not the authorization check: the Hub verifies the peer identity using the platform's local peer-credential mechanism.
 - An operator reaches this path locally, for example with `sudo myrlet` on a native host or `docker exec --user 0` for a container. Every mutation still goes through the Hub's existing single-writer path; the CLI never writes SQLite directly.
-- Local Root can approve or deny the first Admin Device Authorization request, create or rotate the Web Admin Token, revoke an individual Admin CLI credential, and revoke all remote Admin credentials.
+- Local Root can approve or deny any pending Admin Device Authorization request, create or rotate the Web Admin Token, revoke an individual Admin CLI credential, and revoke all remote Admin credentials.
 - Local Root is not stored in the Hub database and cannot be issued, rotated, disabled, or revoked through HTTP or by a remote Admin. Its availability is controlled by the host/container operating-system boundary.
 - Local Root must not be available to the Worker service identity or Harness processes. In particular, an all-in-one entrypoint that performs privileged bootstrap must use the local-only path and must not pass an Admin credential into the Worker or Harness environment.
 
@@ -89,7 +89,7 @@ Hub Local Root provides first-run bootstrap and recovery without requiring an ex
 
 Each CLI installation/device receives an independent, high-entropy Admin bearer credential. All such credentials have identical Admin authority.
 
-- `myrlet auth login` starts Device Authorization. The CLI displays a short-lived, one-time user code and verification URL, retains the separate device code locally, and polls until the request is approved, denied, or expired.
+- `myrlet auth login` starts Device Authorization. The CLI displays a short-lived, one-time user code, a non-secret request ID, and a verification URL; it keeps the separate device code in process memory and polls until the request is approved, denied, or expired. The request ID lets the approving operator match the CLI to a pending request in the Web UI or local CLI.
 - An existing Admin CLI credential, the Web UI authenticated with the shared Web Admin Token, or Hub Local Root can approve or deny a pending request. The first remote Admin can only be approved through Hub Local Root; the flow works with `uiEnabled: false`.
 - Approval permits one-time redemption. The Hub issues a new independent Admin CLI credential and stores only its SHA-256 verifier. Device codes and user codes are also stored as verifiers, are never logged, and are not accepted as API credentials.
 - Each issued credential has a stable credential ID so an Admin can list and revoke individual CLI devices. A remote Admin may revoke another Admin CLI credential, but cannot revoke its own credential or perform revoke-all. Local Root can revoke all remote Admin credentials.
