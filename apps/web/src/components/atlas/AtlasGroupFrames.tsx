@@ -30,12 +30,13 @@ function segmentCounts(group: SpatialGroup): readonly { status: TaskStatus; coun
   });
 }
 
-function summaryText(group: SpatialGroup): string {
+function summaryText(counts: Readonly<Record<TaskStatus, number>>): string {
   const parts: string[] = [];
-  if (group.counts.finished > 0) parts.push(`${group.counts.finished} ended`);
-  const running = group.counts.dispatched + group.counts.queued + group.counts.held;
-  if (running > 0) parts.push(`${running} running`);
-  if (group.counts.cancelled > 0) parts.push(`${group.counts.cancelled} cancelled`);
+  if (counts.dispatched > 0) parts.push(`${counts.dispatched} dispatched`);
+  if (counts.queued > 0) parts.push(`${counts.queued} queued`);
+  if (counts.held > 0) parts.push(`${counts.held} held`);
+  if (counts.finished > 0) parts.push(`${counts.finished} ended`);
+  if (counts.cancelled > 0) parts.push(`${counts.cancelled} cancelled`);
   return parts.join(" · ") || "No Tasks";
 }
 
@@ -89,7 +90,7 @@ export function AtlasGroupFrames({
                 {total} {total === 1 ? "task" : "tasks"}
               </span>
               <span className="header-spacer" />
-              <span className="atlas-group-summary tabular">{summaryText(group)}</span>
+              <span className="atlas-group-summary tabular">{summaryText(group.counts)}</span>
             </div>
 
             <div
@@ -136,19 +137,7 @@ export function AtlasGroupFrames({
             </span>
             <span className="header-spacer" />
             <span className="atlas-group-summary tabular">
-              {[
-                standaloneZone.counts.dispatched > 0
-                  ? `${standaloneZone.counts.dispatched} active`
-                  : null,
-                standaloneZone.counts.queued > 0
-                  ? `${standaloneZone.counts.queued} queued`
-                  : null,
-                standaloneZone.counts.finished > 0
-                  ? `${standaloneZone.counts.finished} ended`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              {summaryText(standaloneZone.counts)}
             </span>
           </div>
         </div>

@@ -5,13 +5,14 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, ChevronsUpDown, Search, X } from "lucide-react";
+import { ArrowUpRight, ChevronRight, ChevronsUpDown, Search, X } from "lucide-react";
 
 import type { WorkerRecord } from "../../api/types";
 import { formatProgressCounts, formatRelativeTime } from "../../format";
 import { shortId } from "../../model/shortId";
 import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
+import { useEscapeLayer } from "../../state/useEscapeLayer";
 import { TaskStatusBadge } from "../StatusBadge";
 import { HarnessGlyph } from "../workers/WorkerInventory";
 
@@ -25,6 +26,7 @@ export interface TaskListPanelProps {
   readonly focusWorkerName?: string | null;
   readonly onClearWorkerFilter?: () => void;
   readonly onSelectTask: (taskId: string) => void;
+  readonly onOpenDetail?: (taskId: string) => void;
   readonly onToggleExpand: (taskId: string) => void;
   readonly onToggleExpandAll: () => void;
   readonly onClearFilters: () => void;
@@ -41,6 +43,7 @@ export function TaskListPanel({
   focusWorkerName = null,
   onClearWorkerFilter,
   onSelectTask,
+  onOpenDetail,
   onToggleExpand,
   onToggleExpandAll,
   onClearFilters,
@@ -76,16 +79,7 @@ export function TaskListPanel({
     searchInputRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [onClose]);
+  useEscapeLayer(true, onClose);
 
   return (
     <div
@@ -181,12 +175,27 @@ export function TaskListPanel({
                 const targetId = focusedTaskId ?? visibleRows[0]?.id;
                 if (targetId) {
                   event.preventDefault();
-                  onSelectTask(targetId);
+                  if (event.shiftKey && onOpenDetail) {
+                    onOpenDetail(targetId);
+                  } else {
+                    onSelectTask(targetId);
+                  }
                 }
               }
             }}
           />
         </label>
+      </div>
+
+      <div className="list-panel-col-head" aria-hidden="true">
+        <span>Task</span>
+        <span className="list-panel-col-head-meta">
+          <span className="list-panel-slot-worker">Worker</span>
+          <span className="list-panel-slot-avatar" />
+          <span className="list-panel-slot-steps">Steps</span>
+          <span className="list-panel-slot-time">Updated</span>
+          <span className="list-panel-slot-action" />
+        </span>
       </div>
 
       <div className="list-panel-body">
@@ -204,7 +213,7 @@ export function TaskListPanel({
             ) : null}
           </div>
         ) : (
-          <ul className="list-panel-rows" role="listbox" aria-label="Task list">
+          <ul className="list-panel-rows" role="tree" aria-label="Task list">
             {visibleRows.map((row) => {
               const selected = row.id === (focusedTaskId ?? selectedTaskId);
               const progressSummary =
@@ -212,16 +221,26 @@ export function TaskListPanel({
               const progress =
                 progressSummary !== null ? formatProgressCounts(progressSummary) : null;
               const executorKind = row.task.executorKind;
+              const claimedWorker = row.task.claimedWorkerId
+                ? workerById.get(row.task.claimedWorkerId)
+                : undefined;
+              const workerName = claimedWorker
+                ? workerLabel(claimedWorker)
+                : row.task.claimedWorkerId
+                  ? shortId(row.task.claimedWorkerId)
+                  : "";
               const indent = trimmed !== "" ? 0 : Math.min(row.depth, 5) * 14;
               const focusRow = (): void => {
                 setFocusedTaskId(row.id);
                 onSelectTask(row.id);
               };
               return (
-                <li key={row.id} role="presentation">
+                <li key={row.id} role="none">
                   <div
-                    role="option"
+                    role="treeitem"
                     aria-selected={selected}
+                    aria-level={row.depth + 1}
+                    aria-expanded={trimmed === "" && row.hasChildren ? row.expanded : undefined}
                     data-task-id={row.id}
                     data-selected={selected ? "true" : undefined}
                     data-muted={filterActive && !row.matchesFilter ? "true" : undefined}
@@ -233,7 +252,12 @@ export function TaskListPanel({
                       if (event.target !== event.currentTarget) return;
                       if (event.key === "Enter" || event.key === " ") {
                         event.preventDefault();
-                        focusRow();
+                        if (event.shiftKey && onOpenDetail) {
+                          setFocusedTaskId(row.id);
+                          onOpenDetail(row.id);
+                        } else {
+                          focusRow();
+                        }
                       }
                     }}
                   >
@@ -266,16 +290,37 @@ export function TaskListPanel({
                     </span>
 
                     <span className="list-panel-row-meta tabular">
-                      {executorKind ? (
-                        <span className="worker-harness-pill-icon" data-kind={executorKind} aria-hidden="true">
-                          <HarnessGlyph kind={executorKind} />
-                        </span>
+                      <span className="list-panel-slot-worker truncate" title={workerName || undefined}>
+                        {workerName}
+                      </span>
+                      <span className="list-panel-slot-avatar" aria-hidden="true">
+                        {executorKind ? (
+                          <span className="worker-harness-pill-icon" data-kind={executorKind}>
+                            <HarnessGlyph kind={executorKind} />
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="list-panel-slot-steps">
+                        {progress ?? ""}
+                      </span>
+                      <span className="list-panel-slot-time">
+                        {formatRelativeTime(row.task.updatedAtMs)}
+                      </span>
+                      {onOpenDetail ? (
+                        <button
+                          type="button"
+                          className="list-panel-detail-btn"
+                          title="Open Task detail (Shift+Enter)"
+                          aria-label={`Open detail for ${row.title}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setFocusedTaskId(row.id);
+                            onOpenDetail(row.id);
+                          }}
+                        >
+                          <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                        </button>
                       ) : null}
-                      {progress !== null ? (
-                        <span>{progress}</span>
-                      ) : (
-                        <span>{formatRelativeTime(row.task.updatedAtMs)}</span>
-                      )}
                     </span>
                   </div>
                 </li>

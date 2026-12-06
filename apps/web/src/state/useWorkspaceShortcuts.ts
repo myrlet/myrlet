@@ -27,6 +27,7 @@ export interface WorkspaceShortcutOptions {
   readonly clearFilter: () => void;
   readonly clearWorkspace: () => void;
   readonly toggleInspector: () => void;
+  readonly toggleFinder?: () => void;
   readonly resetZoom: () => void;
   readonly fitBoard: () => void;
   readonly focusSelected: () => void;
@@ -47,6 +48,7 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
     clearFilter,
     clearWorkspace,
     toggleInspector,
+    toggleFinder,
     resetZoom,
     fitBoard,
     focusSelected,
@@ -88,6 +90,20 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
         return;
       }
 
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "k" &&
+        toggleFinder !== undefined &&
+        !shortcutsOpen &&
+        !workersOpen
+      ) {
+        event.preventDefault();
+        toggleFinder();
+        return;
+      }
+
       const target = event.target;
       const inField =
         target instanceof HTMLElement &&
@@ -105,29 +121,37 @@ export function useWorkspaceShortcuts(options: WorkspaceShortcutOptions): void {
         return;
       }
 
+      const onInteractiveControl =
+        target instanceof HTMLElement &&
+        (target.tagName === "BUTTON" ||
+          target.tagName === "A" ||
+          target.getAttribute("role") === "button");
+
       switch (event.key) {
         case "?":
           event.preventDefault();
           openShortcuts();
           break;
         case "i":
-          event.preventDefault();
-          toggleInspector();
+          if (!onInteractiveControl) {
+            event.preventDefault();
+            toggleInspector();
+          }
           break;
         case "0":
-          if (mode === "board") {
+          if (mode === "board" && !onInteractiveControl) {
             event.preventDefault();
             resetZoom();
           }
           break;
         case "f":
-          if (mode === "board") {
+          if (mode === "board" && !onInteractiveControl) {
             event.preventDefault();
             fitBoard();
           }
           break;
         case "F":
-          if (mode === "board" && hasSelectedTask) {
+          if (mode === "board" && hasSelectedTask && !onInteractiveControl) {
             event.preventDefault();
             focusSelected();
           }

@@ -4,14 +4,13 @@
  * click, or the close button dismisses it cleanly.
  */
 
-import { Suspense, lazy, useEffect, useRef } from "react";
-import { Copy, X } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { ArrowLeft, Copy, X } from "lucide-react";
 
 import { formatRelativeTime } from "../format";
 import type { TaskRecord } from "../api/types";
 import { useEscapeLayer } from "../state/useEscapeLayer";
-
-const ResultMarkdown = lazy(() => import("./ResultMarkdown"));
+import ResultMarkdown from "./ResultMarkdown";
 
 export interface TaskReportView {
   readonly taskId: string;
@@ -61,6 +60,14 @@ export function TaskReportPane({
         aria-label={`Result report — ${title}`}
       >
         <header className="task-report-header">
+          <button
+            type="button"
+            className="button button-sm button-ghost task-report-back"
+            onClick={onClose}
+          >
+            <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>Back to task</span>
+          </button>
           <div className="task-report-heading">
             <h2 title={title}>{title}</h2>
             {recordedAtMs === null ? null : (
@@ -90,9 +97,7 @@ export function TaskReportPane({
           </button>
         </header>
         <div className="task-report-scroll">
-          <Suspense fallback={<pre className="result-reader-fallback">{markdown}</pre>}>
-            <ResultMarkdown markdown={markdown} />
-          </Suspense>
+          <ResultMarkdown markdown={markdown} />
         </div>
       </section>
     </div>

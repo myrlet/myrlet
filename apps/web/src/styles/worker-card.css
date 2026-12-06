@@ -107,22 +107,6 @@
   background: var(--worker-healthy);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .worker-row-presence[data-state="online"] {
-    animation: worker-presence-pulse 2.4s ease-in-out infinite;
-  }
-}
-
-@keyframes worker-presence-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--worker-healthy) 50%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--worker-healthy) 0%, transparent);
-  }
-}
-
 .worker-row-presence[data-state="pending"] {
   background: var(--worker-warning);
 }
@@ -354,6 +338,15 @@
   background: var(--bg-hover);
 }
 
+.workers-overview-stage[data-drawer-open="true"] .worker-overview-row {
+  grid-template-columns: minmax(180px, 1.25fr) minmax(110px, 0.7fr) minmax(130px, 0.85fr);
+  gap: 14px;
+}
+
+.workers-overview-stage[data-drawer-open="true"] .worker-overview-row .worker-col-tasks {
+  display: none;
+}
+
 .worker-overview-row[aria-selected="true"] {
   background: var(--bg-selected);
 }
@@ -363,7 +356,7 @@
   position: absolute;
   inset-block: 0;
   inset-inline-start: 0;
-  width: 2px;
+  width: 2.5px;
   background: var(--accent);
 }
 
@@ -910,17 +903,17 @@
 .worker-id-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   max-width: 100%;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--border-subtle);
+  height: 20px;
+  padding: 0 3px;
+  border: 0;
   border-radius: var(--radius-xs);
-  background: var(--bg-well);
-  color: var(--text-secondary);
+  background: transparent;
+  color: var(--text-muted);
   font-size: 11px;
   cursor: pointer;
-  transition: var(--transition-control);
+  transition: var(--transition-colors);
 }
 
 .worker-id-chip > span {
@@ -931,7 +924,7 @@
 
 .worker-id-chip:hover {
   color: var(--text-primary);
-  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 
 .worker-detail-contact {
@@ -1014,16 +1007,29 @@
   color: var(--status-revoked-fg);
 }
 
+.worker-detail-actions .button[data-active="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-default));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 /* --- In-place edit form ---------------------------------------------- */
 
 .worker-edit-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px;
+  gap: 10px;
+  padding: 12px 14px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-well);
+}
+
+.worker-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
 }
 
 .worker-tier-segment {

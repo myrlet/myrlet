@@ -129,15 +129,13 @@
     0 8px 22px -14px rgba(17, 24, 39, 0.24);
   --atlas-dim-detail-opacity: 0.72;
   --atlas-edge-dependency: #b45309;
-  --atlas-running-blue: #2563eb;
-  --atlas-running-blue-soft: rgba(37, 99, 235, 0.08);
-  --atlas-running-blue-border: rgba(37, 99, 235, 0.38);
-  --atlas-running-blue-glow: 0 0 0 1px rgba(37, 99, 235, 0.08), 0 8px 24px -10px rgba(37, 99, 235, 0.28);
+  --atlas-running-blue: var(--status-dispatched-fg);
+  --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 9%, transparent);
+  --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 40%, transparent);
+  --atlas-running-blue-glow: 0 0 0 1px color-mix(in srgb, var(--status-dispatched-fg) 10%, transparent), 0 8px 24px -10px color-mix(in srgb, var(--status-dispatched-fg) 28%, transparent);
   --atlas-queued-amber: #b45309;
   --atlas-queued-amber-soft: rgba(217, 119, 6, 0.07);
   --atlas-queued-amber-border: rgba(217, 119, 6, 0.36);
-  --atlas-finished-green: #16a34a;
-  --atlas-finished-green-bg: rgba(22, 163, 74, 0.12);
   --atlas-hatch-stripe: rgba(17, 24, 39, 0.06);
   --atlas-held-border: #9aa4b4;
 
@@ -199,7 +197,7 @@
     --bg-subtle: #181c25;
     --bg-hover: #171c25;
     --bg-active: #1d232e;
-    --bg-selected: #132629;
+    --bg-selected: #1b1e36;
     --bg-overlay: rgba(0, 0, 0, 0.68);
 
     --border-subtle: #232936;
@@ -211,16 +209,16 @@
     --text-muted: #828c9d;
     --text-inverse: #0b0d11;
 
-    --accent: #2dd4bf;
-    --accent-hover: #5ce4d3;
-    --accent-fg: #062420;
-    --accent-soft: #132629;
+    --accent: #818cf8;
+    --accent-hover: #a5b4fc;
+    --accent-fg: #0b0d11;
+    --accent-soft: #1b1e36;
 
     --control-primary-bg: #edf0f5;
     --control-primary-bg-hover: #ffffff;
     --control-primary-fg: #0b0d11;
 
-    --focus-ring: #2dd4bf;
+    --focus-ring: #818cf8;
 
     --shadow-overlay: 0 18px 44px rgba(0, 0, 0, 0.62);
     --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5);
@@ -231,15 +229,13 @@
       var(--shadow-popover);
     --atlas-dim-detail-opacity: 0.62;
     --atlas-edge-dependency: #f59e0b;
-    --atlas-running-blue: #3b82f6;
-    --atlas-running-blue-soft: rgba(59, 130, 246, 0.12);
-    --atlas-running-blue-border: rgba(96, 165, 250, 0.45);
-    --atlas-running-blue-glow: 0 0 0 1px rgba(59, 130, 246, 0.14), 0 10px 28px -10px rgba(59, 130, 246, 0.36);
+    --atlas-running-blue: var(--status-dispatched-fg);
+    --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 13%, transparent);
+    --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 45%, transparent);
+    --atlas-running-blue-glow: 0 0 0 1px color-mix(in srgb, var(--status-dispatched-fg) 14%, transparent), 0 10px 28px -10px color-mix(in srgb, var(--status-dispatched-fg) 34%, transparent);
     --atlas-queued-amber: #f59e0b;
     --atlas-queued-amber-soft: rgba(245, 158, 11, 0.09);
     --atlas-queued-amber-border: rgba(245, 158, 11, 0.42);
-    --atlas-finished-green: #4ade80;
-    --atlas-finished-green-bg: rgba(74, 222, 128, 0.14);
     --atlas-hatch-stripe: rgba(255, 255, 255, 0.08);
     --atlas-held-border: #64748b;
 
@@ -291,7 +287,7 @@
   --bg-subtle: #181c25;
   --bg-hover: #171c25;
   --bg-active: #1d232e;
-  --bg-selected: #132629;
+  --bg-selected: #1b1e36;
   --bg-overlay: rgba(0, 0, 0, 0.68);
 
   --border-subtle: #232936;
@@ -303,16 +299,16 @@
   --text-muted: #828c9d;
   --text-inverse: #0b0d11;
 
-  --accent: #2dd4bf;
-  --accent-hover: #5ce4d3;
-  --accent-fg: #062420;
-  --accent-soft: #132629;
+  --accent: #818cf8;
+  --accent-hover: #a5b4fc;
+  --accent-fg: #0b0d11;
+  --accent-soft: #1b1e36;
 
   --control-primary-bg: #edf0f5;
   --control-primary-bg-hover: #ffffff;
   --control-primary-fg: #0b0d11;
 
-  --focus-ring: #2dd4bf;
+  --focus-ring: #818cf8;
 
   --shadow-overlay: 0 18px 44px rgba(0, 0, 0, 0.62);
   --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5);
@@ -323,15 +319,13 @@
     var(--shadow-popover);
   --atlas-dim-detail-opacity: 0.62;
   --atlas-edge-dependency: #f59e0b;
-  --atlas-running-blue: #3b82f6;
-  --atlas-running-blue-soft: rgba(59, 130, 246, 0.12);
-  --atlas-running-blue-border: rgba(96, 165, 250, 0.45);
-  --atlas-running-blue-glow: 0 0 0 1px rgba(59, 130, 246, 0.14), 0 10px 28px -10px rgba(59, 130, 246, 0.36);
+  --atlas-running-blue: var(--status-dispatched-fg);
+  --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 13%, transparent);
+  --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 45%, transparent);
+  --atlas-running-blue-glow: 0 0 0 1px color-mix(in srgb, var(--status-dispatched-fg) 14%, transparent), 0 10px 28px -10px color-mix(in srgb, var(--status-dispatched-fg) 34%, transparent);
   --atlas-queued-amber: #f59e0b;
   --atlas-queued-amber-soft: rgba(245, 158, 11, 0.09);
   --atlas-queued-amber-border: rgba(245, 158, 11, 0.42);
-  --atlas-finished-green: #4ade80;
-  --atlas-finished-green-bg: rgba(74, 222, 128, 0.14);
   --atlas-hatch-stripe: rgba(255, 255, 255, 0.08);
   --atlas-held-border: #64748b;
 

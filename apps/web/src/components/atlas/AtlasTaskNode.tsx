@@ -129,8 +129,8 @@ function signalFact(task: SnapshotTaskSummary): SignalFact {
       const summary = task.progressSummary;
       if (summary === null) {
         return {
-          text: "Running · progress not reported yet",
-          ariaText: "Progress not reported yet",
+          text: "Claimed · no progress reported",
+          ariaText: "Claimed, no progress reported",
           tone: "missing",
           summary: null,
         };
@@ -194,8 +194,8 @@ function RunningProgressBar({
         data-indeterminate="true"
         data-static={animated ? undefined : "true"}
         role="progressbar"
-        aria-label="Running"
-        aria-valuetext="Running"
+        aria-label="Reported progress"
+        aria-valuetext="Claimed, no progress reported"
       >
         <span className="atlas-progress-shimmer" aria-hidden="true" />
       </span>

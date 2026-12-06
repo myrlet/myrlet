@@ -54,24 +54,6 @@
   color: var(--text-muted);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .workers-telemetry-dot {
-    animation: workers-telemetry-pulse 2.4s ease-in-out infinite;
-  }
-}
-
-@keyframes workers-telemetry-pulse {
-  0%,
-  100% {
-    opacity: 1;
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-online-fg) 45%, transparent);
-  }
-  50% {
-    opacity: 0.7;
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--status-online-fg) 0%, transparent);
-  }
-}
-
 .workers-pending-chip {
   display: inline-flex;
   align-items: center;
@@ -161,9 +143,8 @@
 }
 
 .workers-detail-drawer {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
+  position: relative;
+  flex: 0 0 468px;
   width: 468px;
   max-width: min(468px, 88vw);
   min-height: 0;
@@ -171,8 +152,25 @@
   flex-direction: column;
   border-inline-start: 1px solid var(--border-default);
   background: var(--bg-surface);
-  box-shadow: -14px 0 36px color-mix(in srgb, #000 22%, transparent);
   z-index: 4;
+}
+
+.workers-overview-stage[data-drawer-open="true"] .workers-overview-head {
+  grid-template-columns: minmax(180px, 1.25fr) minmax(110px, 0.7fr) minmax(130px, 0.85fr);
+  gap: 14px;
+}
+
+.workers-overview-stage[data-drawer-open="true"] .workers-overview-head > :nth-child(4) {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .workers-detail-drawer {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    box-shadow: -14px 0 36px color-mix(in srgb, #000 22%, transparent);
+  }
 }
 
 @media (max-width: 780px) {

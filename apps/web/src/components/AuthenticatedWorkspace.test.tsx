@@ -158,8 +158,8 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     fireEvent.keyDown(document, { key: "?" });
     const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
     expect(within(sheet).queryByText(/command palette/i)).toBeNull();
-    expect(within(sheet).queryByText("⌘K")).toBeNull();
-    expect(within(sheet).getByText("Fit the Board to the current workspace")).toBeTruthy();
+    expect(within(sheet).getByText("⌘K / Ctrl+K")).toBeTruthy();
+    expect(within(sheet).getByText("Fit the Canvas to the current workspace")).toBeTruthy();
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();

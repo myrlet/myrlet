@@ -11,6 +11,7 @@
 import { useState } from "react";
 import type { RefObject } from "react";
 
+import { useEscapeLayer } from "../state/useEscapeLayer";
 import { useModalFocus } from "../state/useModalFocus";
 import type {
   CreateEnrollmentCodeRequest,
@@ -72,6 +73,7 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
   } = props;
 
   const [pairingOpen, setPairingOpen] = useState(false);
+  useEscapeLayer(true, onClose);
   const { panelRef, onKeyDown } = useModalFocus({
     open: true,
     trapTab: true,
@@ -90,6 +92,7 @@ export function WorkersDrawer(props: WorkersDrawerProps) {
       <aside
         ref={panelRef}
         className="workers-panel"
+        data-submodal-open={pairingOpen ? "true" : undefined}
         role="dialog"
         aria-modal="true"
         aria-label="Workers and pairing"

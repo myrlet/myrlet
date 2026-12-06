@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse } from "../../api/types";
 import { buildPairCommand, formatTimestamp } from "../../format";
 import { describeIssueError } from "../../api/errors";
+import { useEscapeLayer } from "../../state/useEscapeLayer";
 
 export interface PairingCardProps {
   readonly baseUrl: string;
@@ -28,6 +29,7 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now);
   const seenCode = useRef(false);
+  useEscapeLayer(true, onClose);
   useLayoutEffect(() => {
     const dialog = dialogRef.current!;
     const opener = document.activeElement;
@@ -82,7 +84,7 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
         <label className="field"><span className="field-label">Code lifetime (seconds)</span><input ref={lifetimeRef} type="number" step="1" className="input input-mono" value={lifetime} onChange={e=>setLifetime(e.target.value)} disabled={busy}/></label>
         <label className="field"><span className="field-label">Suggested Worker ID (optional)</span><input placeholder="wkr_…" className="input input-mono" value={suggestedId} onChange={e=>setSuggestedId(e.target.value)} disabled={busy}/></label>
         {error && <p role="alert" className="alert alert-error">{error}</p>}
-        <div className="pairing-action"><button type="submit" className="button button-primary" disabled={busy}>{busy ? "Generating…" : "Generate Pairing Code"}</button></div>
+        <div className="pairing-action"><button type="button" className="button button-ghost" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>{busy ? "Generating…" : "Generate Pairing Code"}</button></div>
       </form>}
     </div>
   </dialog>;

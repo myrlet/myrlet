@@ -102,12 +102,20 @@ export function WorkerDetailCanvas({
   });
   const detail = useWorkerDetail(worker.workerId, onFetchWorkerDetail);
   const moreRef = useRef<HTMLDetailsElement>(null);
+  const editWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     void detail.loadOnce();
   }, [detail.loadOnce]);
 
   const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    if (!editing) return;
+    if (typeof editWrapRef.current?.scrollIntoView === "function") {
+      editWrapRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [editing]);
   const [draftName, setDraftName] = useState(worker.name ?? "");
   const [draftRoles, setDraftRoles] = useState<string[]>(worker.roles);
   const [draftRole, setDraftRole] = useState("");
@@ -239,6 +247,7 @@ export function WorkerDetailCanvas({
                 <button
                   type="button"
                   className="button button-sm"
+                  data-active={editing ? "true" : undefined}
                   aria-expanded={editing}
                   aria-controls="worker-edit-form"
                   disabled={busy}
@@ -305,22 +314,24 @@ export function WorkerDetailCanvas({
         ) : null}
 
         {editing && canEdit ? (
-          <WorkerEditForm
-            workerId={worker.workerId}
-            draftName={draftName}
-            onDraftNameChange={setDraftName}
-            draftRoles={draftRoles}
-            onDraftRolesChange={setDraftRoles}
-            draftRole={draftRole}
-            onDraftRoleChange={setDraftRole}
-            draftTier={draftTier}
-            onDraftTierChange={setDraftTier}
-            busy={busy}
-            onSubmit={() => {
-              void saveEdit();
-            }}
-            onCancel={() => setEditing(false)}
-          />
+          <div ref={editWrapRef}>
+            <WorkerEditForm
+              workerId={worker.workerId}
+              draftName={draftName}
+              onDraftNameChange={setDraftName}
+              draftRoles={draftRoles}
+              onDraftRolesChange={setDraftRoles}
+              draftRole={draftRole}
+              onDraftRoleChange={setDraftRole}
+              draftTier={draftTier}
+              onDraftTierChange={setDraftTier}
+              busy={busy}
+              onSubmit={() => {
+                void saveEdit();
+              }}
+              onCancel={() => setEditing(false)}
+            />
+          </div>
         ) : null}
 
         {canEdit && (pending === "rotate" || pending === "revoke") ? (

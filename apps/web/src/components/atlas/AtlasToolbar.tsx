@@ -1,5 +1,7 @@
 /** Floating canvas controls: overview map, zoom, fit, isolate, tools, legend. */
 
+import { GitFork, LayoutGrid, Maximize2, RotateCcw } from "lucide-react";
+
 import { AtlasMinimap } from "./AtlasMinimap";
 import type { AtlasLayout } from "../workAtlasLayout";
 import type { AtlasEdge, AtlasFramingBounds, AtlasPosition } from "../workAtlasLayout";
@@ -69,6 +71,7 @@ export function AtlasToolbar({
             type="button"
             className="atlas-zoom-value tabular"
             aria-label="Reset zoom to 100%"
+            title="Click to reset zoom to 100% (0)"
             onClick={resetZoom}
           >
             {zoomPercent}%
@@ -82,8 +85,15 @@ export function AtlasToolbar({
             +
           </button>
         </div>
-        <button type="button" className="atlas-floating-btn" title="Fit canvas (F)" onClick={onFit}>
-          Fit
+        <button
+          type="button"
+          className="atlas-floating-btn"
+          aria-label="Fit canvas"
+          title="Fit canvas (F)"
+          onClick={onFit}
+        >
+          <Maximize2 size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>Fit</span>
         </button>
         {selectedTaskId !== null || isolated ? (
           <button
@@ -91,28 +101,34 @@ export function AtlasToolbar({
             className="atlas-floating-btn"
             data-active={isolated}
             aria-pressed={isolated}
+            aria-label="Related nodes"
             title="Show only the current Task and its directly related nodes"
             onClick={onIsolateSelected}
           >
-            Related nodes
+            <GitFork size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>Related nodes</span>
           </button>
         ) : null}
         <button
           type="button"
           className="atlas-floating-btn"
+          aria-label="Rearrange"
           title="Reset manual card positions to auto layout"
           onClick={onArrange}
         >
-          Rearrange
+          <LayoutGrid size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>Rearrange</span>
         </button>
         {restoreSnapshot ? (
           <button
             type="button"
             className="atlas-floating-btn"
+            aria-label="Restore layout"
             title="Restore previous manual layout"
             onClick={onRestore}
           >
-            Restore
+            <RotateCcw size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>Restore</span>
           </button>
         ) : null}
         {edges.length === 0 ? null : (

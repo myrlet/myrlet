@@ -27,6 +27,7 @@ import type { AtlasEdge, AtlasNode, AtlasPosition } from "./workAtlasLayout";
 /** Gaps inside a group frame: header band, side padding, and inter-card spacing. */
 export const GROUP_HEADER_HEIGHT = 44;
 export const GROUP_PADDING = 16;
+export const GROUP_GAP_X = 32;
 export const GROUP_GAP_Y = 24;
 export const ZONE_GAP_Y = 44;
 export const STANDALONE_HEADER_HEIGHT = 38;
@@ -34,9 +35,11 @@ export const STANDALONE_HEADER_HEIGHT = 38;
 const STANDALONE_GAP_X = 14;
 const STANDALONE_GAP_Y = 14;
 /** Vertical gap between sibling cards inside a DAG tree. */
-const TREE_GAP_Y = 16;
+const TREE_GAP_Y = 22;
 /** Horizontal gap between tree depth columns. */
 const TREE_GAP_X = 64;
+/** Extra right-side gutter inside a group frame for cross-row dependency curves. */
+const GROUP_DEP_GUTTER_RIGHT = 32;
 /** Standalone cards per row: `1` is the single column a narrow stage falls back to. */
 export const DEFAULT_STANDALONE_COLUMNS = 3;
 export const MAX_STANDALONE_COLUMNS = 8;
@@ -256,45 +259,82 @@ export function buildSpatialLayout(
   const groups: SpatialGroup[] = [];
   const nodes: AtlasNode[] = [];
   const positions = new Map<string, AtlasPosition>();
-  let workflowY = 0;
-  let workflowWidth = 0;
+  const useTwoColumns = columns > 1 && groupDrafts.length + (standalone.length > 0 ? 1 : 0) >= 3;
+
+  // Pack groups into balanced columns (2 columns when multiple zones exist on
+  // desktop, 1 column on narrow stages or tiny 1-group boards) so Fit stays in
+  // a readable 55%–75% zoom range instead of shrinking a tall single tower.
+  const colY = useTwoColumns ? [0, 0] : [0];
+  const colWidth = useTwoColumns ? [0, 0] : [0];
+  const groupPlacements: { draft: GroupDraft; col: number; y: number }[] = [];
 
   for (const draft of groupDrafts) {
+    const hasDeps = draft.tasks.some((task) => task.dependencies.length > 0);
+    const frameWidth = draft.width + (hasDeps ? GROUP_DEP_GUTTER_RIGHT : 0);
+    const col = useTwoColumns && colY[1] < colY[0] ? 1 : 0;
+    const y = colY[col];
+    groupPlacements.push({
+      draft: { ...draft, width: frameWidth },
+      col,
+      y,
+    });
+    colY[col] = y + draft.height + GROUP_GAP_Y;
+    colWidth[col] = Math.max(colWidth[col], frameWidth);
+  }
+
+  const colX = useTwoColumns ? [0, colWidth[0] + GROUP_GAP_X] : [0];
+  for (const { draft, col, y } of groupPlacements) {
+    const x = colX[col];
     groups.push({
       rootId: draft.rootId,
       title: taskDisplayTitle({ id: draft.rootId, title: draft.root.title }),
       root: draft.root,
       tasks: draft.tasks,
-      x: 0,
-      y: workflowY,
+      x,
+      y,
       width: draft.width,
       height: draft.height,
       counts: countStatuses(draft.tasks),
       collapsed: collapsedGroups.has(draft.rootId),
     });
     for (const node of draft.nodes) {
-      const placed = { task: node.task, x: node.x, y: workflowY + node.y };
+      const placed = { task: node.task, x: x + node.x, y: y + node.y };
       nodes.push(placed);
       positions.set(node.task.id, { x: placed.x, y: placed.y });
     }
-    workflowY += draft.height + GROUP_GAP_Y;
-    workflowWidth = Math.max(workflowWidth, draft.width);
   }
 
-  const workflowBottom = workflowY > 0 ? workflowY - GROUP_GAP_Y : 0;
+  const colBottom = colY.map((y) => (y > 0 ? y - GROUP_GAP_Y : 0));
+  const workflowBottom = Math.max(0, ...colBottom);
+  const workflowWidth = useTwoColumns
+    ? colWidth[1] > 0
+      ? colX[1] + colWidth[1]
+      : colWidth[0]
+    : colWidth[0];
+
   let standaloneZone: StandaloneZone | null = null;
   let totalHeight = workflowBottom;
   let totalWidth = workflowWidth;
 
   if (standalone.length > 0) {
-    const zoneY = workflowBottom > 0 ? workflowBottom + ZONE_GAP_Y : 0;
-    const usedColumns = Math.min(columns, standalone.length);
-    const gridStartX = GROUP_PADDING;
+    const placeSideBySide = useTwoColumns && groupDrafts.length > 0;
+    const targetCol = placeSideBySide ? (colBottom[1] <= colBottom[0] ? 1 : 0) : 0;
+    const effectiveColumns = placeSideBySide ? Math.min(columns, 3) : columns;
+    const zoneX = placeSideBySide ? colX[targetCol] : 0;
+    const zoneY = placeSideBySide
+      ? colBottom[targetCol] > 0
+        ? colBottom[targetCol] + GROUP_GAP_Y
+        : 0
+      : workflowBottom > 0
+        ? workflowBottom + ZONE_GAP_Y
+        : 0;
+    const usedColumns = Math.min(effectiveColumns, standalone.length);
+    const gridStartX = zoneX + GROUP_PADDING;
     const gridStartY = zoneY + STANDALONE_HEADER_HEIGHT + GROUP_PADDING / 2;
 
     let rowY = gridStartY;
-    for (let start = 0; start < standalone.length; start += columns) {
-      const rowTasks = standalone.slice(start, start + columns);
+    for (let start = 0; start < standalone.length; start += effectiveColumns) {
+      const rowTasks = standalone.slice(start, start + effectiveColumns);
       let rowHeight = 0;
       rowTasks.forEach((task, column) => {
         const placed = {
@@ -312,19 +352,20 @@ export function buildSpatialLayout(
     const contentHeight = Math.max(0, rowY - STANDALONE_GAP_Y - gridStartY);
     const contentWidth =
       usedColumns * NODE_WIDTH + Math.max(0, usedColumns - 1) * STANDALONE_GAP_X;
-    const zoneWidth = Math.max(contentWidth + GROUP_PADDING * 2, workflowWidth);
+    const minZoneWidth = placeSideBySide ? colWidth[targetCol] : workflowWidth;
+    const zoneWidth = Math.max(contentWidth + GROUP_PADDING * 2, minZoneWidth);
     const zoneHeight = STANDALONE_HEADER_HEIGHT + contentHeight + GROUP_PADDING * 1.5;
 
     standaloneZone = {
-      x: 0,
+      x: zoneX,
       y: zoneY,
       width: zoneWidth,
       height: zoneHeight,
       count: standalone.length,
       counts: countStatuses(standalone),
     };
-    totalWidth = Math.max(totalWidth, zoneWidth);
-    totalHeight = zoneY + zoneHeight;
+    totalWidth = Math.max(totalWidth, zoneX + zoneWidth);
+    totalHeight = Math.max(totalHeight, zoneY + zoneHeight);
   }
 
   return {

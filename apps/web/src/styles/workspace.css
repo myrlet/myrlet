@@ -588,8 +588,8 @@
 }
 
 .workspace-list-panel {
-  width: min(640px, 100%);
-  max-height: min(76vh, 660px);
+  width: min(780px, 100%);
+  max-height: min(78vh, 680px);
   min-height: 280px;
   display: flex;
   flex-direction: column;
@@ -791,13 +791,110 @@
   white-space: nowrap;
 }
 
-.list-panel-row-meta {
-  display: inline-flex;
+.list-panel-col-head {
+  display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  padding: 5px 14px 5px 40px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.list-panel-col-head-meta {
+  display: inline-grid;
+  grid-template-columns: 96px 18px 40px 52px 22px;
+  align-items: center;
+  gap: 6px;
+}
+
+.list-panel-slot-worker {
+  color: var(--text-muted);
+  text-align: right;
+  font-size: 11px;
+}
+
+.list-panel-col-head .list-panel-slot-worker {
+  font-size: 10px;
+}
+
+.list-panel-slot-action {
+  width: 22px;
+}
+
+.list-panel-row-meta {
+  display: inline-grid;
+  grid-template-columns: 96px 18px 40px 52px auto;
+  align-items: center;
+  gap: 6px;
   flex: none;
   color: var(--text-muted);
   font-size: 11px;
+}
+
+@media (max-width: 680px) {
+  .list-panel-col-head {
+    display: none;
+  }
+
+  .list-panel-slot-worker {
+    display: none;
+  }
+
+  .list-panel-row-meta {
+    grid-template-columns: 18px 36px 48px auto;
+  }
+}
+
+.list-panel-slot-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+}
+
+.list-panel-slot-steps {
+  text-align: right;
+  color: var(--text-secondary);
+}
+
+.list-panel-slot-time {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.list-panel-detail-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0.45;
+  transition: var(--transition-colors), opacity var(--duration-fast) var(--ease-out);
+}
+
+.list-panel-row:hover .list-panel-detail-btn,
+.list-panel-row[data-selected="true"] .list-panel-detail-btn,
+.list-panel-detail-btn:focus-visible {
+  opacity: 1;
+}
+
+.list-panel-detail-btn:hover {
+  background: var(--bg-well);
+  color: var(--text-primary);
 }
 
 .task-report-backdrop {
