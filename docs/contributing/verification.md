@@ -20,6 +20,18 @@ cargo test --workspace --all-targets
 
 CI uses Clippy for type and borrow checking. Report only checks that actually ran on the commit being reviewed; never claim a skipped check passed. The Rust and Web workflow is [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml); for pushes to `main`, it skips changes confined to its ignored paths.
 
+### CI change routing
+
+The `Rust` job remains present on every pull request to preserve the repository's required status-check context. It detects changed paths and runs only the relevant steps:
+
+| Changed paths | Checks |
+| --- | --- |
+| `apps/web/**` only | Web typecheck, Vitest, and Vite build; Rust workspace commands are skipped. |
+| Rust source, Cargo/toolchain configuration, CI workflow, or any unclassified path | Web checks and the full Rust format, Clippy, build, and workspace test sequence. |
+| Documentation, site, Skills, brand assets, root Markdown, or the Pages workflow only | Rust and Web steps are skipped; the independent `Docs` job still builds and validates the documentation. |
+
+The Hub embeds `apps/web/dist` at compile time, so Rust-affecting changes still build the Web UI before Cargo runs. Unknown paths deliberately default to the full checks. If change detection cannot compare the event SHAs, it also falls back to the full checks rather than silently skipping verification.
+
 ## Documentation checks
 
 The public documentation site is built from `docs/guides/` only. From the repository root:
@@ -91,5 +103,3 @@ The capture and read rules are owned by [Prompt and Skill Context — Claim snap
 - Local Worker signaling and its acknowledgment boundary: a duplicate `done` for an old Task leaves a newer Task on the same Slot untouched.
 - Digest inputs are the exact Markdown bytes; the Hub enforces Task ownership and the monotonic `observedAtMs` stamp at its write boundary.
 - Global reads and operator bootstrap: a Harness can read Tasks but cannot cancel one or rotate a credential. Bearer, Task ownership, current-connection, and file-safety checks are preserved.
-
-Pre-release formats can change directly, with no shims.
