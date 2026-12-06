@@ -80,13 +80,13 @@ pub async fn web_login(
         .map_err(|_| ApiError::bad_request("the login form is not valid UTF-8"))?;
     let token = form_field(form, "token")
         .ok_or_else(|| ApiError::bad_request("the login form must carry one `token` field"))?;
-    let authenticated = state
+    if state
         .store
-        .authenticate_web_token(token.to_string())
+        .authenticate_web_token(token.clone())
         .await
         .map_err(ApiError::from)?
-        .is_some();
-    if !authenticated {
+        .is_none()
+    {
         return Err(ApiError::unauthorized());
     }
     let mut response = StatusCode::SEE_OTHER.into_response();

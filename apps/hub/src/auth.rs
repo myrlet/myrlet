@@ -218,8 +218,8 @@ async fn authenticate_worker(
 ///
 /// A CLI bearer is checked before the Worker verifier; the same-origin Web Admin cookie is
 /// accepted last, so a browser session reaches the read and coordination routes exactly as
-/// an Admin CLI credential does. Admin CLI routes still use [`authenticate_admin`], which
-/// refuses the cookie where a bearer is required.
+/// an Admin CLI credential does. The cookie is accepted here and in [`require_admin`];
+/// [`require_admin_cli`] is the one route family that refuses it.
 pub async fn authenticate(state: &HubState, headers: &HeaderMap) -> Result<Caller, ApiError> {
     match bearer_token(headers) {
         Ok(token) => {
