@@ -66,7 +66,7 @@ async fn health_and_snapshot_match_the_contract() {
     let app = Router::new()
         .route(
             "/v1/health",
-            get(|| async { Json(json!({ "status": "ok", "version": "0.1.0" })) }),
+            get(|| async { Json(json!({ "status": "ok", "hubId": "hub_test" })) }),
         )
         .route(
             "/v1/snapshot",
@@ -76,7 +76,7 @@ async fn health_and_snapshot_match_the_contract() {
 
     let health = client.health().await.unwrap();
     assert_eq!(health.status, "ok");
-    assert_eq!(health.version, "0.1.0");
+    assert_eq!(health.hub_id, "hub_test");
 
     let snapshot = client.snapshot().await.unwrap();
     assert_eq!(snapshot.schema_version, SNAPSHOT_SCHEMA_VERSION);

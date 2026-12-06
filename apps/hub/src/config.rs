@@ -1,4 +1,4 @@
-//! Hub configuration: `MYRLET_HOME`, the optional `hub/hub.yaml`, and the Admin token.
+//! Hub configuration: `MYRLET_HOME` and the optional `hub/hub.yaml`.
 //!
 //! Only `bindAddr`, `uiEnabled`, and `shutdownTimeoutMs` are configurable, and they come
 //! from `hub/hub.yaml` alone; every other bound is a fixed constant from
@@ -29,27 +29,14 @@ pub(crate) const ARTIFACT_UPLOAD_RETENTION_MS: i64 = myrlet_protocol::ARTIFACT_U
 pub(crate) const SNAPSHOT_MAX_TASKS: usize = 500;
 pub(crate) const HEARTBEAT_INTERVAL_MS: u64 = 5_000;
 
-const ENV_ADMIN_TOKEN: &str = "MYRLET_ADMIN_TOKEN";
-
-#[derive(Clone)]
+/// The Hub requires no Admin environment variable: Admin credentials live in SQLite and
+/// Local Root is an operating-system capability.
+#[derive(Clone, Debug)]
 pub struct HubConfig {
     pub bind_addr: SocketAddr,
-    pub admin_token: String,
     pub home: MyrletHome,
     pub shutdown_timeout_ms: u64,
     pub ui_enabled: bool,
-}
-
-impl std::fmt::Debug for HubConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HubConfig")
-            .field("bind_addr", &self.bind_addr)
-            .field("admin_token", &"<redacted>")
-            .field("home", &self.home)
-            .field("shutdown_timeout_ms", &self.shutdown_timeout_ms)
-            .field("ui_enabled", &self.ui_enabled)
-            .finish_non_exhaustive()
-    }
 }
 
 /// The three keys `hub/hub.yaml` accepts; any other key is rejected.
@@ -70,7 +57,7 @@ impl HubConfig {
     /// Resolve against an explicit data root and environment lookup, for tests.
     pub fn load(
         root: Option<&Path>,
-        env: impl Fn(&str) -> Option<String>,
+        _env: impl Fn(&str) -> Option<String>,
     ) -> Result<Self, ConfigError> {
         let home = MyrletHome::resolve(root)?;
         let file = read_file_config(&home)?;
@@ -80,7 +67,6 @@ impl HubConfig {
         };
         Ok(Self {
             bind_addr,
-            admin_token: env(ENV_ADMIN_TOKEN).ok_or(ConfigError::MissingAdminToken)?,
             home,
             shutdown_timeout_ms: file.shutdown_timeout_ms.unwrap_or(SHUTDOWN_TIMEOUT_MS),
             ui_enabled: file.ui_enabled.unwrap_or(true),
@@ -152,7 +138,7 @@ mod tests {
     fn accepts_the_three_keys() {
         let home =
             write_home("bindAddr: 127.0.0.1:5150\nuiEnabled: false\nshutdownTimeoutMs: 4500\n");
-        let config = load(home.path(), &[("MYRLET_ADMIN_TOKEN", "token")]).unwrap();
+        let config = load(home.path(), &[]).unwrap();
         assert_eq!(config.bind_addr, "127.0.0.1:5150".parse().unwrap());
         assert!(!config.ui_enabled);
         assert_eq!(config.shutdown_timeout_ms, 4_500);
@@ -163,7 +149,7 @@ mod tests {
     fn rejects_unknown_keys() {
         let home = write_home("bindAddr: 127.0.0.1:5150\nmaxBodyBytes: 1024\n");
         assert!(matches!(
-            load(home.path(), &[("MYRLET_ADMIN_TOKEN", "token")]),
+            load(home.path(), &[]),
             Err(ConfigError::Yaml { .. })
         ));
     }
@@ -173,7 +159,7 @@ mod tests {
     fn rejects_fixed_bounds_as_keys() {
         let home = write_home("heartbeatIntervalMs: 1000\n");
         assert!(matches!(
-            load(home.path(), &[("MYRLET_ADMIN_TOKEN", "token")]),
+            load(home.path(), &[]),
             Err(ConfigError::Yaml { .. })
         ));
     }
@@ -186,7 +172,6 @@ mod tests {
         let config = load(
             home.path(),
             &[
-                ("MYRLET_ADMIN_TOKEN", "token"),
                 ("MYRLET_HUB_BIND", "127.0.0.1:6160"),
                 ("MYRLET_HUB_UI", "false"),
                 ("MYRLET_HUB_SHUTDOWN_TIMEOUT_MS", "9000"),
@@ -198,23 +183,14 @@ mod tests {
         assert_eq!(config.shutdown_timeout_ms, 4_500);
     }
 
-    /// With no file, the documented defaults apply.
+    /// With no file, the documented defaults apply, and no Admin environment variable is
+    /// required.
     #[test]
-    fn defaults_without_a_file() {
+    fn defaults_without_a_file_or_admin_token() {
         let home = tempfile::tempdir().unwrap();
-        let config = load(home.path(), &[("MYRLET_ADMIN_TOKEN", "token")]).unwrap();
+        let config = load(home.path(), &[]).unwrap();
         assert_eq!(config.bind_addr, BIND_ADDR.parse().unwrap());
         assert!(config.ui_enabled);
         assert_eq!(config.shutdown_timeout_ms, SHUTDOWN_TIMEOUT_MS);
-    }
-
-    /// A missing Admin token still fails closed whatever the file says.
-    #[test]
-    fn requires_admin_token() {
-        let home = tempfile::tempdir().unwrap();
-        assert!(matches!(
-            load(home.path(), &[]),
-            Err(ConfigError::MissingAdminToken)
-        ));
     }
 }

@@ -21,11 +21,11 @@ use crate::wakeup::spawn_wakeup;
 /// Claimable Tasks considered per Worker detail read.
 const CLAIMABLE_LIMIT: usize = 50;
 
-/// `GET /health`, `GET /v1/health`: unauthenticated liveness probe.
-pub async fn health() -> Json<HealthResponse> {
+/// `GET /health`, `GET /v1/health`: unauthenticated liveness plus the stable `hubId`.
+pub async fn health(State(state): State<HubState>) -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok".to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        hub_id: state.hub_id.clone(),
     })
 }
 

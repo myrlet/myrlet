@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use futures::{Stream, StreamExt};
 use myrlet_protocol::{HubEventEnvelope, WorkerId};
+use myrlet_store::admin::{EVENT_ADMIN_CREDENTIAL_REVOKED, EVENT_ADMIN_WEB_TOKEN_CHANGED};
 use myrlet_store::workers::{
     EVENT_WORKER_APPROVED, EVENT_WORKER_PAIRED, EVENT_WORKER_REVOKED, EVENT_WORKER_ROTATED,
     EVENT_WORKER_UPDATED,
@@ -59,9 +60,9 @@ pub async fn events(
     let cursor = resume_cursor(&headers, query.as_deref())?;
     // Retain the original credential and identity now that the headers are still available.
     let stream_auth = match &caller {
-        auth::Caller::Admin => None,
+        auth::Caller::Admin(credential) => Some(StreamAuth::Admin(credential.clone())),
         auth::Caller::Worker { worker_id, .. } => {
-            auth::extract_bearer(&headers).map(|token| StreamAuth {
+            auth::extract_bearer(&headers).map(|token| StreamAuth::Worker {
                 worker_id: worker_id.clone(),
                 token: token.to_owned(),
             })
@@ -143,7 +144,9 @@ fn event_stream(
                 if state.is_shutting_down() {
                     return;
                 }
-                if stream_auth.is_some() && Instant::now() >= deadline {
+                if stream_auth.as_ref().is_some_and(StreamAuth::needs_revalidation)
+                    && Instant::now() >= deadline
+                {
                     deadline = Instant::now() + interval;
                     tick.as_mut().reset(deadline);
                     if !reauthorized(&state, stream_auth.as_ref()).await {
@@ -164,7 +167,7 @@ fn event_stream(
                         break;
                     }
                 }
-                () = &mut tick, if stream_auth.is_some() => {
+                () = &mut tick, if stream_auth.as_ref().is_some_and(StreamAuth::needs_revalidation) => {
                     deadline = Instant::now() + interval;
                     tick.as_mut().reset(deadline);
                     if !reauthorized(&state, stream_auth.as_ref()).await {
@@ -190,7 +193,7 @@ fn event_stream(
 }
 
 /// Whether the stream may emit `event`, revalidating first if it is a trust event about
-/// the stream's own Worker. Admin streams and unrelated events never revalidate.
+/// the stream's own Worker or an Admin credential change. Unrelated events never revalidate.
 async fn authorized_to_emit(
     state: &HubState,
     stream_auth: Option<&StreamAuth>,
@@ -202,7 +205,7 @@ async fn authorized_to_emit(
     }
 }
 
-/// Revalidate an optional stream credential: always true for an Admin stream.
+/// Revalidate an optional stream credential: true when the stream carries none.
 async fn reauthorized(state: &HubState, stream_auth: Option<&StreamAuth>) -> bool {
     match stream_auth {
         Some(auth) => reauthorize(state, auth).await,
@@ -210,10 +213,18 @@ async fn reauthorized(state: &HubState, stream_auth: Option<&StreamAuth>) -> boo
     }
 }
 
-/// One Worker stream's original credential, retained only for revalidation.
-struct StreamAuth {
-    worker_id: WorkerId,
-    token: String,
+/// One stream's original credential, retained only for revalidation.
+#[derive(Clone)]
+enum StreamAuth {
+    Worker { worker_id: WorkerId, token: String },
+    Admin(auth::AdminCredential),
+}
+
+impl StreamAuth {
+    /// Whether this stream must be checked against a shrinking credential.
+    fn needs_revalidation(&self) -> bool {
+        true
+    }
 }
 
 /// Whether one event changes a Worker's trust state or global-read authorization.
@@ -240,8 +251,21 @@ fn is_trust_event(event: &HubEventEnvelope) -> bool {
 
 /// Whether `event` is a trust-state change for this stream's own Worker.
 fn is_trust_event_for(event: &HubEventEnvelope, auth: &StreamAuth) -> bool {
-    is_trust_event(event)
-        && event.payload.get("workerId").and_then(|id| id.as_str()) == Some(auth.worker_id.as_str())
+    match auth {
+        StreamAuth::Worker { worker_id, .. } => {
+            is_trust_event(event)
+                && event.payload.get("workerId").and_then(|id| id.as_str())
+                    == Some(worker_id.as_str())
+        }
+        // Any Admin credential change revalidates every Admin stream. A stream whose
+        // credential is unaffected keeps validating and continues; a revoked or rotated one
+        // ends. Revoke-all emits both kinds, so both CLI and Web streams are rechecked.
+        StreamAuth::Admin(_) => matches!(
+            event.kind.as_str(),
+            kind if kind == EVENT_ADMIN_CREDENTIAL_REVOKED
+                || kind == EVENT_ADMIN_WEB_TOKEN_CHANGED
+        ),
+    }
 }
 
 /// Re-read the original credential and confirm it still grants global-read authority.
@@ -249,10 +273,15 @@ fn is_trust_event_for(event: &HubEventEnvelope, auth: &StreamAuth) -> bool {
 /// It must still authenticate, still be the same Worker, and still carry the `owner` tier.
 /// Any store error is treated as a lost credential.
 async fn reauthorize(state: &HubState, auth: &StreamAuth) -> bool {
-    matches!(
-        state.store.reauthenticate_worker(auth.token.clone()).await,
-        Ok(Some(worker)) if worker.worker_id == auth.worker_id && worker.permission_tier.is_global()
-    )
+    match auth {
+        StreamAuth::Worker { worker_id, token } => matches!(
+            state.store.reauthenticate_worker(token.clone()).await,
+            Ok(Some(worker)) if worker.worker_id == *worker_id && worker.permission_tier.is_global()
+        ),
+        StreamAuth::Admin(credential) => crate::auth::revalidate_admin(state, credential)
+            .await
+            .is_some(),
+    }
 }
 
 fn sse_event(event: &HubEventEnvelope) -> Event {

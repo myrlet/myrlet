@@ -6,12 +6,13 @@ use std::fs;
 use std::io::{self, Write};
 
 use myrlet_client::{Client, ClientError};
-use myrlet_protocol::load_worker_credentials;
 
 use crate::args::Command;
 use crate::CliError;
 
+mod auth;
 mod context;
+mod credential;
 mod local;
 mod setup;
 mod tasks;
@@ -19,6 +20,7 @@ mod watch;
 mod workers;
 mod workspaces;
 
+use credential::{CredentialSource, SelectedCredential};
 use local::run_local;
 
 /// Environment access shared by every command.
@@ -27,6 +29,18 @@ pub struct Env<'a> {
     pub hub_ca_file: Option<&'a str>,
     pub admin_token: Option<&'a str>,
     pub home: Option<&'a str>,
+}
+
+impl Env<'_> {
+    /// The credential-selection view of this environment.
+    pub(super) fn source(&self) -> CredentialSource<'_> {
+        CredentialSource {
+            hub_url: self.hub_url,
+            hub_ca_file: self.hub_ca_file,
+            admin_token: self.admin_token,
+            home: self.home,
+        }
+    }
 }
 
 /// Execute one command, writing structured output to `stdout`.
@@ -39,65 +53,39 @@ pub async fn execute<W: Write>(
     match command {
         Command::Help => Ok(()),
         Command::Local(command) => run_local(env, command, json, stdout),
+        Command::Auth(command) => auth::execute(env, command, json, stdout).await,
         Command::Tasks(command) => {
-            let client = authorize(env, command.requires_admin(), command.label())?;
+            let client = authorize(env, command.requires_admin()).await?;
             tasks::execute(&client, command, json, stdout).await
         }
         Command::Workers(command) => {
-            let client = authorize(env, command.requires_admin(), command.label())?;
+            let client = authorize(env, command.requires_admin()).await?;
             workers::execute(&client, command, json, stdout).await
         }
         Command::Setup(command) => {
-            let client = authorize(env, command.requires_admin(), command.label())?;
+            let client = authorize(env, command.requires_admin()).await?;
             setup::execute(&client, command, json, stdout).await
         }
     }
 }
 
-/// Select the credential a command presents.
+/// Select the credential a command presents and build the native client.
 ///
-/// Admin commands use `MYRLET_ADMIN_TOKEN` and never fall back to a Worker credential.
-/// Worker and Owner commands use the Hub-issued Worker credential from `MYRLET_HOME`,
-/// unless an Admin token is present, in which case the Admin credential is preferred and
-/// gains the full administration surface. The CLI never inspects or selects a permission
-/// tier; the Hub decides.
-fn authorize(env: &Env<'_>, requires_admin: bool, label: &str) -> Result<Client, CliError> {
-    let bearer = if requires_admin {
-        env.admin_token.map(str::to_string).ok_or_else(|| {
-            CliError::Usage(format!(
-                "{label} requires MYRLET_ADMIN_TOKEN (Admin credential)"
-            ))
-        })?
-    } else if let Some(token) = env.admin_token {
-        token.to_string()
-    } else {
-        worker_credential(env)?
+/// An Admin command never falls back to a Worker credential; a Worker or Owner command uses
+/// the selected Admin credential when present, else its Worker credential. The CLI never
+/// inspects or selects a permission tier; the Hub decides.
+async fn authorize(env: &Env<'_>, requires_admin: bool) -> Result<Client, CliError> {
+    let selected = credential::select(&env.source(), requires_admin).await?;
+    let token = match &selected {
+        SelectedCredential::Admin { token, .. } | SelectedCredential::Worker { token } => {
+            token.clone()
+        }
     };
-    Client::new_with_ca(
-        env.hub_url,
-        bearer,
-        env.hub_ca_file.map(std::path::Path::new),
-    )
-    .map_err(|error| CliError::Runtime(error.to_string()))
-}
-
-/// Read the Worker's own Hub-issued credential from `MYRLET_HOME`, failing closed.
-fn worker_credential(env: &Env<'_>) -> Result<String, CliError> {
-    let home = env.home.ok_or_else(|| {
-        CliError::Usage(
-            "a Worker or Owner command needs MYRLET_HOME (for worker/credentials.json) or \
-             MYRLET_ADMIN_TOKEN"
-                .to_string(),
-        )
-    })?;
-    let home = resolve_home(home)?;
-    load_worker_credentials(&home.worker_credentials())
-        .map(|credentials| credentials.credential)
-        .map_err(|error| CliError::Runtime(error.to_string()))
-}
-
-fn resolve_home(home: &str) -> Result<myrlet_protocol::MyrletHome, CliError> {
-    myrlet_protocol::MyrletHome::resolve(Some(std::path::Path::new(home)))
+    let base_url = match &selected {
+        SelectedCredential::Admin { origin, .. } => origin.clone(),
+        SelectedCredential::Worker { .. } => env.hub_url.to_string(),
+    };
+    Client::new_with_ca(&base_url, token, env.hub_ca_file.map(std::path::Path::new))
         .map_err(|error| CliError::Runtime(error.to_string()))
 }
 

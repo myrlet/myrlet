@@ -47,12 +47,14 @@ pub struct ErrorResponse {
     pub current_tier: Option<String>,
 }
 
-/// Process liveness probe body.
+/// `GET /v1/health` body: process liveness plus the stable Hub installation identity.
+///
+/// `hubId` binds a stored Admin CLI credential to the Hub that issued it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthResponse {
     pub status: String,
-    pub version: String,
+    pub hub_id: String,
 }
 
 /// `POST /v1/enrollment-codes` request.

@@ -36,6 +36,8 @@ macro_rules! store_facade {
 
 pub mod access;
 pub mod activity;
+pub mod admin;
+pub mod admin_api;
 pub mod api_tasks;
 pub mod api_workers;
 pub mod archive;
@@ -68,6 +70,7 @@ pub mod workers;
 pub mod workspace;
 pub mod workspace_api;
 
+pub use admin::AuthenticatedAdmin;
 pub use api_tasks::RetentionSweep;
 pub use archive::ArchiveDownload;
 pub use deliverable::ArtifactDownload;

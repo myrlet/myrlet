@@ -10,6 +10,7 @@ use myrlet_protocol::{
 
 use crate::CliError;
 
+mod auth;
 mod flags;
 mod flagsets;
 mod local;
@@ -37,6 +38,7 @@ const TOP_LEVEL_COMMANDS: &[&str] = &[
     "stats",
     "policy",
     "events",
+    "auth",
     "context",
     "result",
     "progress",
@@ -67,7 +69,33 @@ pub enum Command {
     Tasks(TasksCommand),
     Workers(WorkersCommand),
     Setup(SetupCommand),
+    Auth(AuthCommand),
     Local(myrlet_protocol::LocalCommand),
+}
+
+/// Remote Admin onboarding plus the Hub-local Root command family.
+pub enum AuthCommand {
+    Login,
+    Status,
+    Logout,
+    DevicesList,
+    DevicesApprove {
+        request_id: String,
+    },
+    DevicesDeny {
+        request_id: String,
+    },
+    DevicesRevoke {
+        credential_id: String,
+    },
+    WebTokenRotate,
+    /// A Hub-local Root operation, dispatched over `hub/admin.sock`.
+    Local(LocalAuthCommand),
+}
+
+/// One already-parsed Hub-local Root operation.
+pub struct LocalAuthCommand {
+    pub command: myrlet_protocol::LocalAdminCommand,
 }
 
 /// Hub Task reads and Owner coordination writes.
@@ -137,23 +165,6 @@ pub enum TasksCommand {
 }
 
 impl TasksCommand {
-    pub(crate) fn label(&self) -> &'static str {
-        match self {
-            Self::List { .. } => "tasks list",
-            Self::Show { .. } => "tasks show",
-            Self::Tree { .. } => "tasks tree",
-            Self::Activity { .. } => "tasks activity",
-            Self::Eligibility { .. } => "tasks eligibility",
-            Self::Submit { .. } => "tasks submit",
-            Self::Retry { .. } => "tasks retry",
-            Self::Import { .. } => "tasks import",
-            Self::Update { .. } => "tasks update",
-            Self::Cancel { .. } => "tasks cancel",
-            Self::Finish { .. } => "tasks finish",
-            Self::Take { .. } => "tasks take",
-        }
-    }
-
     pub(crate) fn requires_admin(&self) -> bool {
         false
     }
@@ -189,18 +200,6 @@ pub enum WorkersCommand {
 }
 
 impl WorkersCommand {
-    pub(crate) fn label(&self) -> &'static str {
-        match self {
-            Self::List => "workers list",
-            Self::Show { .. } => "workers show",
-            Self::Enroll { .. } => "workers enroll",
-            Self::Rotate { .. } => "workers rotate",
-            Self::Revoke { .. } => "workers revoke",
-            Self::Approve { .. } => "workers approve",
-            Self::Update { .. } => "workers update",
-        }
-    }
-
     pub(crate) fn requires_admin(&self) -> bool {
         matches!(
             self,
@@ -242,22 +241,6 @@ pub enum SetupCommand {
 }
 
 impl SetupCommand {
-    pub(crate) fn label(&self) -> &'static str {
-        match self {
-            Self::Workspaces(command) => command.label(),
-            Self::Prompts(command) => command.label(),
-            Self::Skills(command) => command.label(),
-            Self::Bindings(command) => command.label(),
-            Self::Stats => "stats",
-            Self::PolicyShow => "policy show",
-            Self::PolicySet { .. } => "policy set",
-            Self::CapabilitiesList => "capabilities list",
-            Self::CapabilitiesAdd { .. } => "capabilities add",
-            Self::CapabilitiesRemove { .. } => "capabilities remove",
-            Self::EventsWatch { .. } => "events watch",
-        }
-    }
-
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
             Self::Workspaces(command) => command.requires_admin(),
@@ -282,23 +265,12 @@ pub enum WorkspacesCommand {
     Update { id: String, name: Option<String> },
     Remove { id: String },
 }
-
 impl WorkspacesCommand {
-    pub(crate) fn label(&self) -> &'static str {
-        match self {
-            Self::List => "workspaces list",
-            Self::Show { .. } => "workspaces show",
-            Self::Add { .. } => "workspaces add",
-            Self::Update { .. } => "workspaces update",
-            Self::Remove { .. } => "workspaces remove",
-        }
-    }
-
     pub(crate) fn requires_admin(&self) -> bool {
-        matches!(
-            self,
-            Self::Add { .. } | Self::Update { .. } | Self::Remove { .. }
-        )
+        match self {
+            Self::List | Self::Show { .. } => false,
+            Self::Add { .. } | Self::Update { .. } | Self::Remove { .. } => true,
+        }
     }
 }
 
@@ -308,16 +280,7 @@ pub enum PromptsCommand {
     Read { name: String },
     Put { name: String, file: String },
 }
-
 impl PromptsCommand {
-    pub(crate) fn label(&self) -> &'static str {
-        match self {
-            Self::List => "prompts list",
-            Self::Read { .. } => "prompts read",
-            Self::Put { .. } => "prompts put",
-        }
-    }
-
     pub(crate) fn requires_admin(&self) -> bool {
         matches!(self, Self::Put { .. })
     }
@@ -329,16 +292,7 @@ pub enum SkillsCommand {
     Read { name: String },
     Put { name: String, directory: String },
 }
-
 impl SkillsCommand {
-    pub(crate) fn label(&self) -> &'static str {
-        match self {
-            Self::List => "skills list",
-            Self::Read { .. } => "skills read",
-            Self::Put { .. } => "skills put",
-        }
-    }
-
     pub(crate) fn requires_admin(&self) -> bool {
         matches!(self, Self::Put { .. })
     }
@@ -355,15 +309,7 @@ pub enum BindingsCommand {
         skills: Vec<String>,
     },
 }
-
 impl BindingsCommand {
-    pub(crate) fn label(&self) -> &'static str {
-        match self {
-            Self::Show { .. } => "bindings show",
-            Self::Set { .. } => "bindings set",
-        }
-    }
-
     pub(crate) fn requires_admin(&self) -> bool {
         matches!(self, Self::Set { .. })
     }
@@ -478,6 +424,7 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
         return Ok(Command::Help);
     }
     match scanner.take_token().as_deref() {
+        Some("auth") => parse_group(scanner, auth::parse, Command::Auth),
         Some("tasks") => parse_group(scanner, tasks::parse, Command::Tasks),
         Some("workers") => parse_group(scanner, workers::parse, Command::Workers),
         Some("workspaces") => parse_group(scanner, setup::parse_workspaces, |command| {

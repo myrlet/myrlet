@@ -267,6 +267,11 @@ impl HubStore {
                     now_ms,
                     artifact_retention_ms,
                 )?;
+                crate::admin::prune_device_requests(
+                    conn,
+                    now_ms,
+                    myrlet_protocol::DEVICE_TERMINAL_RETENTION_MS,
+                )?;
                 Ok(RetentionSweep {
                     events,
                     pairing_codes,

@@ -272,12 +272,14 @@ async fn insufficient_credentials_are_distinguished_from_invalid_ones() {
 
 #[tokio::test]
 async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
-    // Configure the Hub Admin token and a stored Worker credential to the same value.
-    let hub = start_with_config(|config| {
-        config.admin_token = COLLIDING_TOKEN.to_string();
-    })
-    .await;
+    // An Admin CLI credential and a stored Worker credential share the same value.
+    let hub = start_with_config(|_| {}).await;
     let state = hub.state();
+    state
+        .store
+        .seed_admin_credential("adm_collision".to_string(), COLLIDING_TOKEN.to_string(), 0)
+        .await
+        .unwrap();
     state
         .store
         .pair_with_credential(

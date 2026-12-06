@@ -11,7 +11,6 @@ fn test_state() -> (HubState, WorkerId) {
     let home = tempfile::tempdir().unwrap();
     let config = HubConfig {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
-        admin_token: "admin".into(),
         home: MyrletHome::resolve(Some(home.path())).unwrap(),
         shutdown_timeout_ms: 1_000,
         ui_enabled: false,
@@ -82,7 +81,7 @@ async fn owner(state: &HubState, worker_id: &WorkerId) -> StreamAuth {
         )
         .await
         .unwrap();
-    StreamAuth {
+    StreamAuth::Worker {
         worker_id: worker_id.clone(),
         token,
     }

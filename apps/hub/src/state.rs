@@ -10,7 +10,6 @@ use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
 
 use myrlet_protocol::HubEventEnvelope;
 
-use crate::auth::AdminVerifier;
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS};
 use crate::wakeup::{WakeupRotation, WakeupScanCursor};
 
@@ -39,7 +38,9 @@ type Fence = Arc<AsyncMutex<()>>;
 pub struct HubState {
     pub hub_id: String,
     pub store: Arc<HubStore>,
-    pub admin: AdminVerifier,
+    /// The concrete origin this Hub is reached at, used to build Device Authorization
+    /// verification URLs. Never secret.
+    pub public_origin: String,
     /// A commit wakes subscribers to re-read the ordered event log.
     pub events_tx: watch::Sender<u64>,
     connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
@@ -59,13 +60,13 @@ pub struct HubState {
 }
 
 impl HubState {
-    /// Build the shared state, including the constant-time Admin verifier.
+    /// Build the shared state. Admin credentials live in the store, never in this struct.
     pub fn new(config: HubConfig, store: Arc<HubStore>, hub_id: String) -> Self {
         let (events_tx, _) = watch::channel(0u64);
         Self {
             hub_id,
             store,
-            admin: AdminVerifier::new(&config.admin_token),
+            public_origin: format!("http://{}", config.bind_addr),
             events_tx,
             connections: Arc::default(),
             fences: Arc::default(),
@@ -254,7 +255,6 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let config = HubConfig {
             bind_addr: "127.0.0.1:0".parse().unwrap(),
-            admin_token: "admin".into(),
             home: MyrletHome::resolve(Some(home.path())).unwrap(),
             shutdown_timeout_ms: 1_000,
             ui_enabled: false,

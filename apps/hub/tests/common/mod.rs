@@ -17,8 +17,13 @@ pub use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 pub use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
-/// Operator-provisioned Admin token used by every test Hub.
+/// Admin CLI credential seeded into every test Hub's store.
+///
+/// The Hub no longer accepts a Hub-wide environment token; each test Hub seeds this
+/// ordinary revocable credential so existing scenarios exercise the real per-device path.
 pub const ADMIN: &str = "hub-test-admin-token";
+/// The stable credential ID seeded alongside [`ADMIN`].
+pub const ADMIN_CREDENTIAL_ID: &str = "adm_test_000000000";
 
 /// The `Myrlet-Connection-Id` header a Worker HTTP write must carry.
 pub const CONNECTION_HEADER: &str = "Myrlet-Connection-Id";
@@ -40,7 +45,6 @@ pub struct Hub {
 fn config(ui_enabled: bool, home: &tempfile::TempDir) -> HubConfig {
     HubConfig {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
-        admin_token: ADMIN.to_string(),
         home: MyrletHome::resolve(Some(home.path())).unwrap(),
         shutdown_timeout_ms: 1_000,
         ui_enabled,
@@ -62,11 +66,13 @@ pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
     let home = tempfile::tempdir().unwrap();
     let mut config = config(true, &home);
     adjust(&mut config);
-    let state = HubState::new(
-        config,
-        Arc::new(HubStore::open_in_memory().unwrap()),
-        "hub_test".to_string(),
-    );
+    let store = Arc::new(HubStore::open_in_memory().unwrap());
+    let state = HubState::new(config, store, "hub_test".to_string());
+    state
+        .store
+        .seed_admin_credential(ADMIN_CREDENTIAL_ID.to_string(), ADMIN.to_string(), 0)
+        .await
+        .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let _wakeup = myrlet_hub::wakeup::spawn_wakeup_loop(&state);

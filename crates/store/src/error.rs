@@ -61,6 +61,18 @@ pub enum StoreError {
     CursorExpired,
     #[error("unauthorized")]
     Unauthorized,
+    #[error("device authorization was denied")]
+    DeviceDenied,
+    #[error("device authorization expired")]
+    DeviceExpired,
+    #[error("device authorization was already redeemed")]
+    DeviceConsumed,
+    #[error("device authorization creation rate exceeded")]
+    RateLimited,
+    #[error("a remote admin cannot revoke its own credential")]
+    CannotRevokeOwnCredential,
+    #[error("no Web Admin Token is provisioned")]
+    WebAdminTokenNotProvisioned,
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]

@@ -218,11 +218,38 @@ CREATE TABLE IF NOT EXISTS capabilities (
 CREATE TABLE IF NOT EXISTS hub_settings (
     singleton               INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
     require_worker_approval INTEGER NOT NULL,
-    hub_id                  TEXT NOT NULL
+    hub_id                  TEXT NOT NULL,
+    web_admin_token_hash    TEXT
 );
 
-INSERT OR IGNORE INTO hub_settings (singleton, require_worker_approval, hub_id)
-VALUES (1, 1, 'hub_' || lower(hex(randomblob(16))));
+INSERT OR IGNORE INTO hub_settings (singleton, require_worker_approval, hub_id, web_admin_token_hash)
+VALUES (1, 1, 'hub_' || lower(hex(randomblob(16))), NULL);
+
+-- Independently revocable remote Admin CLI credentials: one SHA-256 verifier each,
+-- never plaintext. Local Root is an OS capability and has no row here.
+CREATE TABLE IF NOT EXISTS admin_credentials (
+    credential_id TEXT PRIMARY KEY NOT NULL,
+    token_sha256  TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL
+);
+
+-- Short-lived one-time Device Authorization requests. The polling device code is stored
+-- only as a SHA-256 verifier; the user code is a non-secret display identifier the
+-- approving operator matches. `status` distinguishes pending, approved, denied, and
+-- consumed requests.
+CREATE TABLE IF NOT EXISTS admin_device_requests (
+    request_id       TEXT PRIMARY KEY NOT NULL,
+    device_code_hash TEXT NOT NULL,
+    user_code        TEXT NOT NULL,
+    status           TEXT NOT NULL,
+    created_at_ms    INTEGER NOT NULL,
+    expires_at_ms    INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_device_requests_created
+    ON admin_device_requests(created_at_ms);
+CREATE INDEX IF NOT EXISTS idx_admin_device_requests_expiry
+    ON admin_device_requests(expires_at_ms);
 
 CREATE TABLE IF NOT EXISTS enrollment_codes (
     code_sha256         TEXT PRIMARY KEY NOT NULL,
