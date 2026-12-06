@@ -8,8 +8,7 @@
 //! bypasses the single writer, and no request is served over TCP or HTTP.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::FileTypeExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
@@ -24,17 +23,25 @@ use crate::state::{now_ms, HubState};
 ///
 /// The caller must already hold `hub/hub.lock`; a stale socket is unlinked only then.
 pub fn spawn_admin_socket(state: HubState) -> Result<tokio::task::JoinHandle<()>, std::io::Error> {
-    let path = state.config.home.hub_admin_socket();
-    remove_stale_socket(&path)?;
-    let listener = UnixListener::bind(&path)?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    let (path, listener) = bind_admin_socket(&state.config.home.hub_admin_socket())?;
     tracing::info!(socket = %path.display(), "hub-local admin socket listening");
-    let handle = tokio::spawn(async move {
-        if let Err(error) = accept_loop(listener, state).await {
+    let handle = tokio::task::spawn_blocking(move || {
+        if let Err(error) = serve_admin(listener, state) {
             tracing::error!(%error, "hub-local admin socket stopped");
         }
     });
     Ok(handle)
+}
+
+/// Remove any stale socket, bind it, and restrict it to the service identity.
+///
+/// The caller must already hold `hub/hub.lock`; a non-socket entry at the path is refused
+/// rather than replaced.
+fn bind_admin_socket(path: &Path) -> Result<(PathBuf, UnixListener), std::io::Error> {
+    remove_stale_socket(path)?;
+    let listener = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok((path.to_path_buf(), listener))
 }
 
 /// Unlink a leftover socket after the instance lock is held; a non-socket entry is refused.
@@ -50,42 +57,37 @@ fn remove_stale_socket(path: &Path) -> Result<(), std::io::Error> {
     }
 }
 
-/// Blocking accept loop on a dedicated thread so a local operator tool never contends with
-/// the async runtime; each connection is handled with the single writer.
-async fn accept_loop(listener: UnixListener, state: HubState) -> std::io::Result<()> {
-    // The socket work runs on a blocking thread, exactly like the store's single-writer
-    // bridge. A nonblocking listener lets that thread observe the Hub's shutdown drain and
-    // exit, so a local operator tool can never keep the process alive past its drain.
+/// Accept local Root connections until the Hub begins its shutdown drain.
+///
+/// A nonblocking listener lets the loop observe the drain and exit, so a local operator tool
+/// can never keep the process alive past it. Each verified connection runs one request
+/// through the single writer; an unauthorized peer is dropped without a reply.
+fn serve_admin(listener: UnixListener, state: HubState) -> std::io::Result<()> {
     listener.set_nonblocking(true)?;
-    tokio::task::spawn_blocking(move || {
-        loop {
-            if state.is_shutting_down() {
-                return;
+    loop {
+        if state.is_shutting_down() {
+            return Ok(());
+        }
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                if !peer_is_root(&stream) {
+                    // Deny without reading a request: an unauthorized peer learns nothing.
+                    drop(stream);
+                    continue;
+                }
+                if let Err(error) = handle_connection(stream, &state) {
+                    tracing::warn!(%error, "hub-local admin request failed");
+                }
             }
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    let _ = stream.set_nonblocking(false);
-                    if !peer_is_root(&stream) {
-                        // Deny without reading a request: an unauthorized peer learns nothing.
-                        drop(stream);
-                        continue;
-                    }
-                    if let Err(error) = handle_connection(stream, &state) {
-                        tracing::warn!(%error, "hub-local admin request failed");
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-                Err(_) => {
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(_) => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
             }
         }
-    })
-    .await
-    .map_err(|error| std::io::Error::other(error.to_string()))?;
-    Ok(())
+    }
 }
 
 /// Whether the connecting process runs as the OS administrator identity.
@@ -228,9 +230,10 @@ mod tests {
     /// A Local Root socket rejects an unprivileged peer without reading a request.
     ///
     /// The suite runs as the invoking user, so this is the real refusal path; as root the
-    /// peer would be accepted and the check is not meaningful.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_non_root_peer_is_refused_before_any_request_is_read() {
+    /// peer would be accepted and the check is not meaningful. The accept loop runs on a
+    /// dedicated thread, independent of any async runtime, so this test needs no runtime.
+    #[test]
+    fn a_non_root_peer_is_refused_before_any_request_is_read() {
         // SAFETY: geteuid takes no arguments and only reads the process credential.
         if unsafe { libc::geteuid() } == 0 {
             return;
@@ -248,10 +251,17 @@ mod tests {
             std::sync::Arc::new(myrlet_store::HubStore::open_in_memory().unwrap()),
             "hub_test".to_string(),
         );
-        let _socket = spawn_admin_socket(state.clone()).unwrap();
+        let socket = home.path().join("hub/admin.sock");
+        let (address, listener) = bind_admin_socket(&socket).unwrap();
+        let serving = state.clone();
+        // A plain OS thread, so this test never needs (or blocks) a Tokio worker.
+        let handle = std::thread::spawn(move || {
+            let _ = serve_admin(listener, serving);
+        });
+        let _ = address;
 
         let reply = myrlet_protocol::send_local_admin(
-            &home.path().join("hub/admin.sock"),
+            &socket,
             &myrlet_protocol::LocalAdminCommand::DeviceRequestsList,
         );
         assert!(
@@ -262,5 +272,6 @@ mod tests {
             "an unprivileged peer must be refused: {reply:?}"
         );
         state.begin_shutdown();
+        handle.join().expect("the local socket thread exits");
     }
 }
