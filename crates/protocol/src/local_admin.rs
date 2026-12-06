@@ -151,6 +151,13 @@ pub fn send_local_admin(
             path: socket.to_path_buf(),
             source,
         })?;
+    // The Hub closes a connection from a peer it did not authorize without reading a
+    // request, so an empty reply is a rejected peer, not a malformed answer.
+    if reply.trim().is_empty() {
+        return Err(LocalAdminChannelError::PeerRejected {
+            path: socket.to_path_buf(),
+        });
+    }
     serde_json::from_str(reply.trim()).map_err(LocalAdminChannelError::Decode)
 }
 
@@ -190,6 +197,11 @@ pub enum LocalAdminChannelError {
     },
     #[error("local Admin request could not be encoded")]
     Encode(#[source] serde_json::Error),
+    #[error(
+        "the Hub at {path:?} closed the local connection: Local Root accepts only the OS \
+         administrator identity (run this as UID 0, for example with `sudo`)"
+    )]
+    PeerRejected { path: PathBuf },
     #[error("local Admin reply was not a valid reply")]
     Decode(#[source] serde_json::Error),
     #[error("local Admin reply is {size} bytes, exceeding the {limit}-byte limit")]

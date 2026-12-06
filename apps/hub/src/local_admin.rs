@@ -219,3 +219,47 @@ pub fn remove_socket(home: &myrlet_protocol::MyrletHome) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myrlet_protocol::MyrletHome;
+
+    /// A Local Root socket rejects an unprivileged peer without reading a request.
+    ///
+    /// The suite runs as the invoking user, so this is the real refusal path; as root the
+    /// peer would be accepted and the check is not meaningful.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_non_root_peer_is_refused_before_any_request_is_read() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        myrlet_protocol::ensure_private_dir(&home.path().join("hub")).unwrap();
+        let config = crate::config::HubConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            home: MyrletHome::resolve(Some(home.path())).unwrap(),
+            shutdown_timeout_ms: 1_000,
+            ui_enabled: false,
+        };
+        let state = crate::state::HubState::new(
+            config,
+            std::sync::Arc::new(myrlet_store::HubStore::open_in_memory().unwrap()),
+            "hub_test".to_string(),
+        );
+        let _socket = spawn_admin_socket(state.clone()).unwrap();
+
+        let reply = myrlet_protocol::send_local_admin(
+            &home.path().join("hub/admin.sock"),
+            &myrlet_protocol::LocalAdminCommand::DeviceRequestsList,
+        );
+        assert!(
+            matches!(
+                reply,
+                Err(myrlet_protocol::LocalAdminChannelError::PeerRejected { .. })
+            ),
+            "an unprivileged peer must be refused: {reply:?}"
+        );
+        state.begin_shutdown();
+    }
+}
