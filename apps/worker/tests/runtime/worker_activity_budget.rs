@@ -94,7 +94,16 @@ async fn start_worker(
     .expect("run");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
-    hub.complete_handshake().await;
+    // A long lease keeps a loaded runner from expiring the session mid-upload: these tests
+    // exercise Activity batching, not lease handling, and a reconnect would change the
+    // connection token under an in-flight batch.
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame_with(
+        support::CONNECTION_ID,
+        5_000,
+        300_000,
+    ));
     (worker, shutdown)
 }
 
@@ -111,7 +120,11 @@ async fn collect_until_finish(hub: &mut support::StubHub) -> Vec<Report> {
         if let Ok(frame) = tokio::time::timeout(Duration::from_millis(150), hub.next_frame()).await
         {
             if frame["kind"] == "worker.hello" {
-                hub.send_frame(support::welcome_frame());
+                hub.send_frame(support::welcome_frame_with(
+                    support::CONNECTION_ID,
+                    5_000,
+                    300_000,
+                ));
             }
             continue;
         }

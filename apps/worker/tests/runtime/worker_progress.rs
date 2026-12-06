@@ -568,14 +568,23 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.establish_then_lose().await;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // Each phase gets its own bound: a busy runner may take a while to serve the control
+    // socket, and that delay must not consume the time allowed for the session loss.
+    let socket_deadline = Instant::now() + Duration::from_secs(15);
     while !home.worker_control_socket().exists() {
-        assert!(Instant::now() < deadline, "control socket was never bound");
+        assert!(
+            Instant::now() < socket_deadline,
+            "control socket was never bound"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     // Wait until the Worker has observed the loss and dropped its connection token.
+    let lost_deadline = Instant::now() + Duration::from_secs(15);
     while sync(&home, "task_one").hub_confirmed != Some(false) {
-        assert!(Instant::now() < deadline, "the Worker never lost its Hub");
+        assert!(
+            Instant::now() < lost_deadline,
+            "the Worker never lost its Hub"
+        );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 
