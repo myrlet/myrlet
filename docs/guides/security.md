@@ -12,6 +12,28 @@ Myrlet launches Harnesses in one unrestricted mode. A Harness can reach everythi
 
 The boundary is owned by [Non-Invasive Harness Boundary](../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 
+## Keep Hub and Workers on separate data roots
+
+A Worker that uses the same `MYRLET_HOME` as a Hub is a shared-host deployment: the Hub and its Worker typically run under one OS identity, so every Harness the Worker launches can read Hub-managed files. Prefer a Worker on its own VM or Host with its own `MYRLET_HOME` for anything untrusted.
+
+The Worker refuses to start when it finds Hub state (`hub/hub.sqlite`, `hub/hub.yaml`, `hub/hub.lock`, or `hub/artifacts/`) under its own data root and the operator has not accepted the risk. Accept it explicitly:
+
+```bash
+export MYRLET_WORKER_EXECUTION_BOUNDARY=shared
+```
+
+Set it in the Worker service environment (for example a systemd unit, or the service `environment:` in Compose). Only the exact value `shared` is accepted; an empty value is treated as unset and any other value is a configuration error. The variable is read by the Worker only.
+
+What the guard does and does not do:
+
+- It inspects the Worker's own data root. It does not detect a Hub on the same physical machine that uses a different data root, container, namespace, or network, and it does not prove that a Hub is running. An unreadable marker path fails startup instead of counting as "no Hub".
+- It runs before the Worker connects and again in each WSS session before the connection is used, so a Hub created under the same root after startup still refuses the session with a fatal error rather than a retried connection.
+- `shared` records that the operator accepts this deployment. It creates no sandbox, changes no file ownership, and gives the Worker no additional isolation; the Harness can still reach whatever the Worker user can.
+- Setting `shared` on a standalone Worker with no Hub footprint changes nothing: it starts silently and prints no warning.
+- `worker pair`, `worker check-config`, and the `myrlet` CLI are unaffected, so setup and diagnostics keep working before the daemon starts.
+
+The all-in-one image (`ghcr.io/myrlet/myrlet`) always shares one data root, so its entrypoint refuses to start unless the service environment sets exactly `MYRLET_WORKER_EXECUTION_BOUNDARY=shared`. See [Deployment — Containers](deployment.md#containers). The rule is owned by [Authorization — Non-Invasive Harness Boundary](../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
+
 ## Keep Admin credentials on trusted operator machines
 
 Admin has three credential surfaces, owned by [Authorization — Admin credential lifecycle](../architecture/authorization.md#admin-credential-lifecycle):

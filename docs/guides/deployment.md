@@ -152,14 +152,18 @@ docker run --rm \
   -p 127.0.0.1:4140:4140 \
   ghcr.io/myrlet/hub:edge
 
-# All-in-one local/homelab: Hub, Web UI, and an auto-paired local Worker
+# All-in-one local/homelab: Hub, Web UI, and an auto-paired local Worker.
+# The shared data root needs the operator's explicit acknowledgement.
 docker run --rm \
+  -e MYRLET_WORKER_EXECUTION_BOUNDARY=shared \
   -v /var/lib/myrlet:/var/lib/myrlet \
   -p 127.0.0.1:4140:4140 \
   ghcr.io/myrlet/myrlet:edge
 ```
 
 No shared Admin token is passed to either image. For a Hub-only container, bootstrap the first Admin as described in [Bootstrap the first Admin](#1a-bootstrap-the-first-admin) with `docker exec --user 0`. The all-in-one entrypoint bootstraps its own Admin credential over Local Root on first boot (see below).
+
+The all-in-one image always gives its Hub and local Worker one `MYRLET_HOME`, so it refuses to start unless the service environment sets exactly `MYRLET_WORKER_EXECUTION_BOUNDARY=shared`; the value is never defaulted. In a Compose file, add `MYRLET_WORKER_EXECUTION_BOUNDARY: shared` to the service `environment:`. See [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots).
 
 The all-in-one image leaves the approval policy untouched. Its entrypoint approves only the Worker it enrolled, converging again on every restart; any other Worker stays subject to the configured gate. The local Worker runs `slots: 2` with a single `process` Executor for a visible first Task. The `process` Executor is for tests, demos, and custom bridges only: it captures no Activity and has no session. Production Workers run a real Harness in an isolated VM or container.
 

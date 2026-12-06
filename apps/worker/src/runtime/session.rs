@@ -26,6 +26,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
 use super::{RuntimeCore, RuntimeError};
+use crate::boundary::{self, Boundary};
 use crate::wss::{self, HubSink, HubSource, WssError};
 
 /// How one WSS session ended.
@@ -47,6 +48,20 @@ enum Step {
 }
 
 impl RuntimeCore {
+    /// Re-apply the execution-boundary rule before a new session is used.
+    ///
+    /// Runs on every connection, including a reconnect, so a footprint created after startup
+    /// is caught before any connection token is published. The warning prints once per process
+    /// (`boundary::warn_shared`), so reconnects are silent.
+    fn recheck_boundary(&self) -> Result<(), RuntimeError> {
+        let boundary = boundary::resolve(&self.home).map_err(RuntimeError::Boundary)?;
+        if boundary == Boundary::Shared {
+            // `warn_shared` prints at most once per process, so a reconnect is silent.
+            boundary::warn_shared();
+        }
+        Ok(())
+    }
+
     /// Serve one connection until shutdown or loss.
     pub(super) async fn session(
         &self,
@@ -96,6 +111,11 @@ impl RuntimeCore {
         if welcome.connection_id.is_empty() {
             return Err(RuntimeError::NoConnectionId);
         }
+        // The Worker may have started before its local Hub created `MYRLET_HOME/hub/*`. The
+        // first check runs before the Worker touches any Hub, so a footprint that appeared
+        // since then is only visible here; re-apply the rule before this session is used, so
+        // no connection token is published for an unacknowledged shared data root.
+        self.recheck_boundary()?;
         {
             // The config writer invalidates the token under this same inventory lock.
             let state = self.state();

@@ -79,6 +79,7 @@ Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`
 | `410 CursorExpired` | The SSE cursor is older than the retained event window. Restart from the current Snapshot `eventCursor`. |
 | Hub fails to start | Another process holds `hub/hub.lock`. The error names its PID. Do not delete a live lock; stop the other process. |
 | Worker fails to start | Another process holds `worker/worker.lock`, or `MYRLET_HOME`/`worker.yaml` failed a path, symlink, or permission check. Myrlet fails closed rather than changing operator files. |
+| `SECURITY ERROR: Co-located Hub detected` | The Worker's `MYRLET_HOME` also holds Hub state. Run the Worker on its own data root, or set `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` to accept the shared-host risk; see [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots). |
 | `403 NotTaskOwner` | The Worker is not the effective owner of the Task or an ancestor. Take ownership or act as Admin; see [Task ownership](../architecture/authorization.md#task-ownership). |
 
 ## Keep Hub and Workers aligned

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::harness::{
     binaries, cli, enroll_and_pair, free_port, hub_url, spawn_daemon, start_hub_on_port,
-    ADMIN_TOKEN,
+    ADMIN_TOKEN, SHARED_BOUNDARY,
 };
 
 /// Run a command to completion with captured output.
@@ -134,7 +134,7 @@ async fn a_second_worker_and_worker_pair_fail_closed_while_a_worker_runs() {
     )
     .expect("write worker.yaml");
 
-    let mut first = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home_env)]);
+    let mut first = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home_env), SHARED_BOUNDARY]);
     let holder = first.0.id();
     // Wait until the Worker is serving its control socket, which it binds only after the
     // lock is held, rather than racing its startup.
@@ -156,13 +156,17 @@ async fn a_second_worker_and_worker_pair_fail_closed_while_a_worker_runs() {
         "the running worker is the recorded holder"
     );
 
-    let second = run_bounded(&worker_bin, &[], &[("MYRLET_HOME", home_env)]);
+    let second = run_bounded(
+        &worker_bin,
+        &[],
+        &[("MYRLET_HOME", home_env), SHARED_BOUNDARY],
+    );
     assert_held_by(&second, holder, "a second worker");
 
     let paired = run_bounded(
         &worker_bin,
         &["pair", "--hub-url", "http://127.0.0.1:1"],
-        &[("MYRLET_HOME", home_env)],
+        &[("MYRLET_HOME", home_env), SHARED_BOUNDARY],
     );
     assert_held_by(&paired, holder, "worker pair");
 

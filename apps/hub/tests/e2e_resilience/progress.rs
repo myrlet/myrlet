@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use crate::fixtures::{clear_trust_gates, create_task, show, show_status, summary_of};
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_worker,
-    shutdown, spawn_daemon, start_hub, write_script, Cli, ADMIN_TOKEN,
+    shutdown, spawn_daemon, start_hub, write_script, Cli, ADMIN_TOKEN, SHARED_BOUNDARY,
 };
 
 /// One done step, one still running step, and one deliberately skipped step.
@@ -192,6 +192,7 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
         &[
             ("MYRLET_HOME", env_home.as_str()),
             ("MYRLET_CLI", cli_path.as_str()),
+            SHARED_BOUNDARY,
         ],
     );
     poll("worker online", Duration::from_secs(10), || online(&client));

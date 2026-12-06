@@ -110,6 +110,7 @@ impl Entrypoint {
         home: &Path,
         bind: &str,
         log_path: &Path,
+        boundary: Option<&str>,
     ) -> Self {
         let port = bind.rsplit(':').next().expect("port");
         let hub_url = format!("http://127.0.0.1:{port}");
@@ -121,9 +122,17 @@ impl Entrypoint {
         let log = std::fs::File::create(log_path).expect("create entrypoint log");
         // Configuration is YAML only: the test points the Hub at `hub/hub.yaml` before the
         // entrypoint starts, so no environment variable configures the bind address.
-        let child = Command::new(supported_bash())
-            .process_group(0)
-            .arg(entrypoint())
+        let mut command = Command::new(supported_bash());
+        command.process_group(0).arg(entrypoint());
+        match boundary {
+            Some(value) => {
+                command.env("MYRLET_WORKER_EXECUTION_BOUNDARY", value);
+            }
+            None => {
+                command.env_remove("MYRLET_WORKER_EXECUTION_BOUNDARY");
+            }
+        }
+        let child = command
             .env("MYRLET_HOME", home)
             .env("MYRLET_HUB_BIN", hub)
             .env("MYRLET_WORKER_BIN", worker)
@@ -436,11 +445,27 @@ impl Fixture {
         bind: &str,
         log_name: &str,
     ) -> Entrypoint {
+        self.start_with_boundary((hub, worker, cli), home, bind, log_name, Some("shared"))
+    }
+
+    /// Start the entrypoint with an explicit, or deliberately absent, boundary opt-in.
+    ///
+    /// The all-in-one image always shares one data root, so `None` here models an operator
+    /// who never acknowledged that risk and expects a refused startup.
+    pub(crate) fn start_with_boundary(
+        &self,
+        binaries: (&Path, &Path, &Path),
+        home: &Path,
+        bind: &str,
+        log_name: &str,
+        boundary: Option<&str>,
+    ) -> Entrypoint {
+        let (hub, worker, cli) = binaries;
         // The test chooses the port by writing `hub/hub.yaml` before the entrypoint starts;
         // that file is the Hub's only bind-address source, so the entrypoint never has to
         // invent one (and never reads a bind environment variable).
         crate::harness::write_hub_yaml(home, bind.rsplit(':').next().unwrap().parse().unwrap());
-        Entrypoint::start(hub, worker, cli, home, bind, &self.path(log_name))
+        Entrypoint::start(hub, worker, cli, home, bind, &self.path(log_name), boundary)
     }
 }
 

@@ -176,6 +176,12 @@ pub(crate) fn shutdown(child: &mut Child, name: &str) {
     wait_clean_exit(child, name, Duration::from_secs(5));
 }
 
+/// The explicit execution-boundary acknowledgement a Worker sharing a home with its Hub needs.
+///
+/// Every scenario in this suite runs a Hub and a Worker on one home, so its Worker daemon
+/// carries this pair; the guard's own behavior is covered by the Worker suite.
+pub(crate) const SHARED_BOUNDARY: (&str, &str) = ("MYRLET_WORKER_EXECUTION_BOUNDARY", "shared");
+
 /// Spawn a long-running daemon with detached output, guarded against leaks.
 pub(crate) fn spawn_daemon(bin: &Path, envs: &[(&str, &str)]) -> ChildGuard {
     let mut command = Command::new(bin);
