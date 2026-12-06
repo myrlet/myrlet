@@ -191,6 +191,7 @@
 .atlas-floating-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   height: 28px;
   padding: 0 9px;
@@ -203,6 +204,11 @@
   line-height: 1;
   white-space: nowrap;
   transition: var(--transition-colors);
+}
+
+.atlas-floating-btn[data-icon-only="true"] {
+  width: 28px;
+  padding: 0;
 }
 
 .atlas-floating-btn:hover {
