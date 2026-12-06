@@ -231,6 +231,7 @@ mod tests {
     /// peer would be accepted and the check is not meaningful.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_non_root_peer_is_refused_before_any_request_is_read() {
+        // SAFETY: geteuid takes no arguments and only reads the process credential.
         if unsafe { libc::geteuid() } == 0 {
             return;
         }
