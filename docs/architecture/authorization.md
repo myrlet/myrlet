@@ -94,7 +94,7 @@ Hub Local Root provides first-run bootstrap and recovery without requiring an ex
   ```
 
   For a container, run the same command inside the Hub container as UID 0, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet auth local devices approve <request-id>`.
-- Local Root can approve or deny any pending Admin Device Authorization request, create the initial Web Admin Token, rotate it, revoke an individual Admin CLI credential, and revoke all remote Admin credentials. All mutations go through the Hub's existing single-writer path; the CLI never writes SQLite directly.
+- Local Root can approve or deny any pending Admin Device Authorization request, create the initial Web Admin Token, rotate it, revoke an individual Admin CLI credential, and revoke all remote Admin credentials. A newly created or rotated Web token is displayed once to the operator's terminal and is never persisted by the CLI or written to logs. All mutations go through the Hub's existing single-writer path; the CLI never writes SQLite directly.
 - Local Root is never stored in the Hub database and cannot be issued, rotated, disabled, or revoked through HTTP or by a remote Admin. If the Hub-local socket is unavailable, Local Root operations fail closed; there is no HTTP fallback.
 
 ### Admin CLI credentials
@@ -115,7 +115,7 @@ Device Authorization requests are unauthenticated to create, but the Hub bounds 
 
 There is exactly one Web Admin Token per Hub, shared by every browser. It is separate from all Admin CLI credentials.
 
-- Hub Local Root creates the initial Web Admin Token. An authenticated Admin CLI credential or Local Root may rotate it; the Web Admin cookie cannot invoke rotation, so the shared token is never returned to frontend JavaScript.
+- Hub Local Root creates the initial Web Admin Token. An authenticated Admin CLI credential or Local Root may rotate it; the Web Admin cookie cannot invoke rotation, so the shared token is never returned to frontend JavaScript. The CLI displays a newly created/rotated token once to the operator's terminal and does not persist or log it.
 - The Hub stores only the token's SHA-256 verifier in the existing `hub_settings` row. The Web login page submits the token once through a native same-origin HTML form; the Hub validates it and sets a persistent `HttpOnly` cookie containing the same token. The form is not intercepted by application JavaScript, and the token is not copied into JS state or browser storage.
 - The cookie is named `myrlet_admin`, scoped to `/`, and uses `Max-Age=31536000` (365 days), `HttpOnly`, `SameSite=Strict`, and `Secure` on HTTPS. This is browser persistence only: the Hub does not impose a two-hour or other application expiry on the Web Admin Token. Browsers may evict persistent cookies earlier under their own storage policies.
 - Rotating or clearing the Web Admin Token invalidates the server-side verifier immediately; all existing cookies are rejected on their next request and must be replaced by logging in with the new token. The Hub cannot erase cookies from other browsers proactively.
