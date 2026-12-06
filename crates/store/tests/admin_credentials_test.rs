@@ -402,3 +402,69 @@ async fn issue(store: &HubStore, now: i64) -> (String, String) {
     };
     (credential_id, credential)
 }
+
+/// A file-backed store, so a test can close and reopen it as a Hub restart would.
+fn file_store(dir: &tempfile::TempDir) -> HubStore {
+    HubStore::open(&dir.path().join("hub").join("hub.sqlite")).unwrap()
+}
+
+#[tokio::test]
+async fn a_pending_request_survives_a_hub_restart() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("hub")).unwrap();
+    std::fs::set_permissions(
+        dir.path().join("hub"),
+        std::fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+    let (request_id, device_code) = {
+        let store = file_store(&dir);
+        let (request_id, device_code, _) = request(&store, T0).await;
+        approve(&store, request_id.clone(), T0 + 1).await;
+        // Drop the store: this closes SQLite as a Hub process exit would.
+        drop(store);
+        (request_id, device_code)
+    };
+
+    let restarted = file_store(&dir);
+    let approved = restarted
+        .redeem_device_code("hub_1".into(), device_code, T0 + 2)
+        .await
+        .unwrap();
+    assert!(
+        matches!(approved, DeviceTokenResponse::Approved { .. }),
+        "an approved request survives a Hub restart: {approved:?}"
+    );
+    let _ = request_id;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_redemption_mints_exactly_one_credential() {
+    let store = std::sync::Arc::new(store().await);
+    let (request_id, device_code, _) = request(&store, T0).await;
+    approve(&store, request_id, T0 + 1).await;
+
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let store = store.clone();
+        let device_code = device_code.clone();
+        handles.push(tokio::spawn(async move {
+            store
+                .redeem_device_code("hub_1".into(), device_code, T0 + 2)
+                .await
+        }));
+    }
+    let mut approved = 0;
+    let mut consumed = 0;
+    for handle in handles {
+        match handle.await.unwrap() {
+            Ok(DeviceTokenResponse::Approved { .. }) => approved += 1,
+            Err(StoreError::DeviceConsumed) => consumed += 1,
+            other => panic!("unexpected concurrent outcome: {other:?}"),
+        }
+    }
+    assert_eq!(approved, 1, "exactly one poll may mint a credential");
+    assert_eq!(consumed, 7);
+    assert_eq!(store.list_admin_credentials().await.unwrap().len(), 1);
+}
