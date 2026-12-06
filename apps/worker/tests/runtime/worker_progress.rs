@@ -89,7 +89,13 @@ async fn start_worker(
 ) {
     write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("run");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -123,7 +129,13 @@ async fn restart_worker_with_persisted_task(
 ) {
     write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("run");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.expect_authorized().await;
@@ -541,18 +553,30 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
         &home.worker_tasks_dir().join("task_one/progress.json"),
         r#"{"progress":[{"index":1,"title":"Offline","status":"running","estimateMin":1}]}"#,
     );
-    write_config(
-        &home,
-        &support::process_yaml("http://127.0.0.1:1", 1, &["sleep 60"]),
-    );
+    // The first authenticated session is a startup requirement, so connect once and then
+    // drop the transport: the Worker keeps running in its ordinary reconnecting state.
+    let mut hub = support::start().await;
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("run");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.establish_then_lose().await;
     let deadline = Instant::now() + Duration::from_secs(5);
     while !home.worker_control_socket().exists() {
         assert!(Instant::now() < deadline, "control socket was never bound");
         tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Wait until the Worker has observed the loss and dropped its connection token.
+    while sync(&home, "task_one").hub_confirmed != Some(false) {
+        assert!(Instant::now() < deadline, "the Worker never lost its Hub");
+        tokio::time::sleep(Duration::from_millis(25)).await;
     }
 
     let reply = sync(&home, "task_one");
@@ -591,7 +615,13 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
     )
     .expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("run");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.expect_authorized().await;
@@ -750,7 +780,13 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
     let mut hub = support::start().await;
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("run");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 

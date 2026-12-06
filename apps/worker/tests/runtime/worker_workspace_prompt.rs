@@ -66,8 +66,13 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
     write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("Worker configuration");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 

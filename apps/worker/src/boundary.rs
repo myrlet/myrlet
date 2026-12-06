@@ -46,27 +46,31 @@ enum HubFootprint {
     Present,
 }
 
-/// What the Worker does after evaluating the footprint and the configuration.
+/// The resolved execution boundary of this Worker's data root.
+///
+/// `Shared` exists only when a Hub footprint is actually present *and* the operator supplied
+/// `shared`; a standalone Worker is `Standalone` whether or not the variable is set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Decision {
-    Start,
-    StartShared,
+pub enum Boundary {
+    Standalone,
+    Shared,
 }
 
-/// Enforce the startup guard in the Worker daemon `run` path, before any Worker state or Hub
-/// connection is touched. The security block is written to stderr unmodified, because
-/// `tracing` defaults to error-only and a supervisor may set no `RUST_LOG` filter.
-pub fn enforce(home: &MyrletHome) -> Result<(), String> {
-    // Parse first so an invalid value always reports the configuration error, even when the
-    // data root cannot be inspected.
-    let shared = parse(std::env::var_os(ENV_EXECUTION_BOUNDARY))?;
-    match decide(hub_footprint(home)?, shared)? {
-        Decision::Start => Ok(()),
-        Decision::StartShared => {
-            eprintln!("{SECURITY_WARNING}");
-            Ok(())
-        }
-    }
+/// Resolve the execution boundary of `home`: parse the operator's choice and inspect the
+/// canonical Hub-owned paths. A footprint without the exact `shared` opt-in fails closed.
+///
+/// This never prints; the caller decides when the security warning is visible, so a
+/// standalone Worker that happens to set `shared` is silent.
+pub fn resolve(home: &MyrletHome) -> Result<Boundary, String> {
+    let consent = parse(std::env::var_os(ENV_EXECUTION_BOUNDARY))?;
+    decide(hub_footprint(home)?, consent)
+}
+
+/// Emit the co-location warning. The caller prints it once it knows a shared root is in use.
+pub fn warn_shared() {
+    // `tracing` defaults to error-only, so the warning goes to stderr directly to stay
+    // visible under a supervisor that sets no `RUST_LOG` filter.
+    eprintln!("{SECURITY_WARNING}");
 }
 
 /// Parse the configured boundary. An empty value is exactly like an unset one; any other
@@ -82,12 +86,14 @@ fn parse(configured: Option<OsString>) -> Result<bool, String> {
     }
 }
 
-/// Apply the startup rule to a parsed configuration and an observed footprint.
-fn decide(footprint: HubFootprint, shared: bool) -> Result<Decision, String> {
-    match (footprint, shared) {
-        (_, true) => Ok(Decision::StartShared),
+/// Apply the startup rule to a parsed consent and an observed footprint. Only a present
+/// footprint can make the boundary `Shared`, so an explicit `shared` value on a standalone
+/// Worker changes nothing and warns about nothing.
+fn decide(footprint: HubFootprint, consent: bool) -> Result<Boundary, String> {
+    match (footprint, consent) {
+        (HubFootprint::Absent, _) => Ok(Boundary::Standalone),
+        (HubFootprint::Present, true) => Ok(Boundary::Shared),
         (HubFootprint::Present, false) => Err(SECURITY_ERROR.to_owned()),
-        (HubFootprint::Absent, false) => Ok(Decision::Start),
     }
 }
 
@@ -131,7 +137,7 @@ mod tests {
         fs::write(path, b"").expect("marker");
     }
 
-    fn evaluate(configured: Option<&str>, footprint: HubFootprint) -> Result<Decision, String> {
+    fn evaluate(configured: Option<&str>, footprint: HubFootprint) -> Result<Boundary, String> {
         decide(footprint, parse(configured.map(OsString::from))?)
     }
 
@@ -139,7 +145,20 @@ mod tests {
     fn a_standalone_home_starts_without_configuration() {
         let (_directory, home) = temp_home();
         assert_eq!(hub_footprint(&home).expect("scan"), HubFootprint::Absent);
-        assert_eq!(evaluate(None, HubFootprint::Absent), Ok(Decision::Start));
+        assert_eq!(
+            evaluate(None, HubFootprint::Absent),
+            Ok(Boundary::Standalone)
+        );
+    }
+
+    #[test]
+    fn a_standalone_home_with_explicit_shared_stays_standalone() {
+        // `shared` is consent for a co-located root; without a footprint it is inert, so no
+        // co-location warning may be emitted.
+        assert_eq!(
+            evaluate(Some("shared"), HubFootprint::Absent),
+            Ok(Boundary::Standalone)
+        );
     }
 
     #[test]
@@ -174,15 +193,10 @@ mod tests {
     }
 
     #[test]
-    fn an_explicit_shared_value_allows_startup_with_a_warning() {
+    fn an_explicit_shared_value_allows_a_shared_root() {
         assert_eq!(
             evaluate(Some("shared"), HubFootprint::Present),
-            Ok(Decision::StartShared)
-        );
-        assert_eq!(
-            evaluate(Some("shared"), HubFootprint::Absent),
-            Ok(Decision::StartShared),
-            "a standalone Worker may still set the variable"
+            Ok(Boundary::Shared)
         );
     }
 
@@ -190,7 +204,7 @@ mod tests {
     fn an_empty_value_is_treated_as_unset() {
         assert_eq!(
             evaluate(Some(""), HubFootprint::Absent),
-            Ok(Decision::Start)
+            Ok(Boundary::Standalone)
         );
         assert_eq!(
             evaluate(Some(""), HubFootprint::Present),

@@ -28,9 +28,20 @@ What the guard does and does not do:
 
 - It detects the supported shared-data-root layout on the Worker's own filesystem. It does not detect a Hub on the same physical machine that uses a different data root, container, namespace, or network, and it does not prove that a Hub is running.
 - `shared` records that the operator accepts this deployment. It creates no sandbox, changes no file ownership, and gives the Worker no additional isolation; the Harness can still reach whatever the Worker user can.
+- Setting `shared` on a standalone Worker with no Hub footprint changes nothing: it starts silently, and the co-location warning appears only when a footprint really exists.
 - `worker pair`, `worker check-config`, and the `myrlet` CLI are unaffected, so setup and diagnostics keep working before the daemon starts.
 
-The rule is owned by [Authorization — Non-Invasive Harness Boundary](../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
+The all-in-one image (`ghcr.io/myrlet/myrlet`) always shares one data root, so its entrypoint refuses to start unless the service environment sets exactly `MYRLET_WORKER_EXECUTION_BOUNDARY=shared`. See [Deployment — Containers](deployment.md#containers).
+
+## Start the Worker only against a reachable Hub
+
+A Worker becomes ready only after it has authenticated with its Hub: startup must complete one `worker.hello` / `hub.welcome` exchange with a matching Hub and Worker identity, and the execution boundary is re-checked first. Until then it binds no control socket and runs no Task.
+
+- An unavailable Hub, a TLS or DNS failure, a rejected credential, or a mismatched identity stops the Worker with a non-zero exit. Startup is not retried; fix the Hub or the Worker configuration and start it again.
+- This ordering also closes a race: a Worker that started before its local Hub could not observe the boundary change, so the re-check happens immediately before the first session is used.
+- After the first session, an ordinary disconnect keeps the Worker running. It reconnects with backoff and preserves in-flight work and recovery; do not restart it for a transient Hub outage.
+
+The rule is owned by [Worker protocol — Startup, reconnection, and readiness](../architecture/worker-protocol.md#startup-reconnection-and-readiness); the boundary rule by [Authorization — Non-Invasive Harness Boundary](../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 
 ## Separate the Admin token
 

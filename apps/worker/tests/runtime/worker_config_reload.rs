@@ -34,7 +34,13 @@ async fn a_scheduling_change_reconnects_with_the_new_inventory() {
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .unwrap();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -76,7 +82,13 @@ async fn a_model_list_change_reconnects_with_the_new_inventory() {
     write_config(&home, &yaml("model-a"));
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .unwrap();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -107,7 +119,13 @@ async fn a_scheduling_change_between_hello_and_welcome_reconnects_with_the_new_i
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .unwrap();
     let observer = runtime.clone();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
@@ -154,7 +172,13 @@ async fn a_local_only_change_keeps_the_live_connection() {
     );
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .unwrap();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -187,7 +211,13 @@ async fn an_invalid_worker_yaml_edit_keeps_the_last_valid_configuration() {
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .unwrap();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -216,7 +246,13 @@ async fn a_committed_task_keeps_its_adapter_across_a_config_reload() {
     );
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .unwrap();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -269,7 +305,13 @@ async fn a_claim_response_across_a_reload_uses_the_claimed_adapter() {
     );
     save_credentials(&home.worker_credentials(), &support::credentials()).unwrap();
     let config = WorkerConfig::load(&home.worker_config()).unwrap();
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .unwrap();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -337,8 +379,13 @@ async fn a_claim_selected_before_a_default_reorder_admits_the_snapshotted_adapte
     };
     write_config(&home, &config_yaml(&process_block, &codex_block));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 

@@ -108,7 +108,7 @@ fn prune_removes_the_record_and_the_task_directory() {
 /// The runtime prunes a settled, expired Task but keeps one whose handling is not settled.
 #[tokio::test(flavor = "multi_thread")]
 async fn runtime_prunes_only_settled_expired_directories() {
-    let hub = support::start().await;
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_private_file_atomic(
         &home.worker_config(),
@@ -130,11 +130,7 @@ async fn runtime_prunes_only_settled_expired_directories() {
     store.register_if_absent(running).expect("seed running");
     drop(store);
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = tokio::sync::watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = spawn_runtime(&home, &mut hub).await;
 
     // The first maintenance tick runs immediately; the settled directory goes.
     let settled_dir = tasks_dir(&home).join("task_done");
@@ -155,7 +151,7 @@ async fn runtime_prunes_only_settled_expired_directories() {
 /// record carries that confirmation, the same retention sweep prunes it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
-    let hub = support::start().await;
+    let mut hub = support::start().await;
 
     let (_unconfirmed_dir, unconfirmed_home) = temp_home();
     write_private_file_atomic(
@@ -180,10 +176,16 @@ async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
         store.register_if_absent(task).expect("seed unconfirmed");
     }
     let config = WorkerConfig::load(&unconfirmed_home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(unconfirmed_home.clone(), config, support::credentials())
-        .expect("runtime");
+    let runtime = WorkerRuntime::new(
+        unconfirmed_home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("runtime");
     let (shutdown, rx) = tokio::sync::watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.complete_restart_handshake().await;
     let unconfirmed = tasks_dir(&unconfirmed_home).join("task_unconfirmed");
     assert!(
         !eventually(|| !unconfirmed.exists(), Duration::from_secs(2)).await,
@@ -215,10 +217,16 @@ async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
         store.register_if_absent(task).expect("seed confirmed");
     }
     let config = WorkerConfig::load(&confirmed_home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(confirmed_home.clone(), config, support::credentials())
-        .expect("runtime");
+    let runtime = WorkerRuntime::new(
+        confirmed_home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("runtime");
     let (shutdown, rx) = tokio::sync::watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
+    hub.complete_restart_handshake().await;
     let confirmed = tasks_dir(&confirmed_home).join("task_confirmed");
     assert!(
         eventually(|| !confirmed.exists(), Duration::from_secs(10)).await,
@@ -241,8 +249,13 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
     )
     .expect("config");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("runtime");
     let (shutdown, rx) = tokio::sync::watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -299,24 +312,34 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
 }
 
 /// Start one runtime for `home`; the Worker keeps running until the returned signal fires.
-fn spawn_runtime(
+async fn spawn_runtime(
     home: &MyrletHome,
+    hub: &mut support::StubHub,
 ) -> (
     tokio::task::JoinHandle<Result<(), myrlet_worker_daemon::RuntimeError>>,
     tokio::sync::watch::Sender<bool>,
 ) {
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("runtime");
     let (shutdown, rx) = tokio::sync::watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
+    // The first authenticated session is a startup requirement, so every runtime under test
+    // must be welcomed before its retention sweep is observed. A restart may leave frames
+    // from the previous session queued, so the restart handshake skips them.
+    hub.complete_restart_handshake().await;
     (worker, shutdown)
 }
 
 /// A settled record that has not learned a Hub archive stamp is never pruned.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_settled_task_is_retained_until_the_hub_archives_it() {
-    let hub = support::start().await;
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_private_file_atomic(
         &home.worker_config(),
@@ -332,7 +355,7 @@ async fn a_settled_task_is_retained_until_the_hub_archives_it() {
     store.register_if_absent(task).expect("seed settled");
     drop(store);
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = spawn_runtime(&home, &mut hub).await;
     let dir = tasks_dir(&home).join("task_not_archived");
     assert!(
         !eventually(|| !dir.exists(), Duration::from_secs(2)).await,
@@ -352,7 +375,7 @@ async fn a_settled_task_is_retained_until_the_hub_archives_it() {
 /// Before 72 hours from the Hub stamp, a settled Task directory stays even if fully settled.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_task_is_retained_inside_the_72_hour_archive_window() {
-    let hub = support::start().await;
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_private_file_atomic(
         &home.worker_config(),
@@ -369,7 +392,7 @@ async fn a_task_is_retained_inside_the_72_hour_archive_window() {
     store.register_if_absent(task).expect("seed settled");
     drop(store);
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = spawn_runtime(&home, &mut hub).await;
     let dir = tasks_dir(&home).join("task_archived_recently");
     assert!(
         !eventually(|| !dir.exists(), Duration::from_secs(2)).await,
@@ -381,7 +404,7 @@ async fn a_task_is_retained_inside_the_72_hour_archive_window() {
 /// The Worker learns the Hub's stamp through the existing Task read and prunes at the boundary.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_worker_reads_the_hub_archive_stamp_and_prunes_when_due() {
-    let hub = support::start().await;
+    let mut hub = support::start().await;
     hub.set_archived_at_ms("task_hub_archived", 1);
     let (_directory, home) = temp_home();
     write_private_file_atomic(
@@ -398,7 +421,7 @@ async fn the_worker_reads_the_hub_archive_stamp_and_prunes_when_due() {
     store.register_if_absent(task).expect("seed settled");
     drop(store);
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = spawn_runtime(&home, &mut hub).await;
     let dir = tasks_dir(&home).join("task_hub_archived");
     assert!(
         eventually(|| !dir.exists(), Duration::from_secs(10)).await,
@@ -410,7 +433,7 @@ async fn the_worker_reads_the_hub_archive_stamp_and_prunes_when_due() {
 /// A stamp learned from the Hub is persisted, so a later restart does not need the Hub again.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_hub_archive_stamp_survives_a_worker_restart() {
-    let hub = support::start().await;
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_private_file_atomic(
         &home.worker_config(),
@@ -428,7 +451,7 @@ async fn the_hub_archive_stamp_survives_a_worker_restart() {
     store.register_if_absent(task).expect("seed settled");
     drop(store);
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = spawn_runtime(&home, &mut hub).await;
     let dir = tasks_dir(&home).join("task_restart_due");
     assert!(
         eventually(|| !dir.exists(), Duration::from_secs(10)).await,
@@ -441,7 +464,7 @@ async fn the_hub_archive_stamp_survives_a_worker_restart() {
 /// comes back; cleanup is deferred until then.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_offline_during_archival_receives_the_stamp_after_reconnecting() {
-    let hub = support::start().await;
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_private_file_atomic(
         &home.worker_config(),
@@ -458,7 +481,7 @@ async fn a_worker_offline_during_archival_receives_the_stamp_after_reconnecting(
     drop(store);
 
     // First run: the Hub has not archived it yet, so the directory stays.
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = spawn_runtime(&home, &mut hub).await;
     let dir = tasks_dir(&home).join("task_offline_archived");
     assert!(
         !eventually(|| !dir.exists(), Duration::from_secs(2)).await,
@@ -468,7 +491,7 @@ async fn a_worker_offline_during_archival_receives_the_stamp_after_reconnecting(
 
     // Later the Hub has archived it and the Worker is running again.
     hub.set_archived_at_ms("task_offline_archived", 1);
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = spawn_runtime(&home, &mut hub).await;
     assert!(
         eventually(|| !dir.exists(), Duration::from_secs(10)).await,
         "the reconnected Worker reads the authoritative stamp and prunes"
@@ -479,7 +502,7 @@ async fn a_worker_offline_during_archival_receives_the_stamp_after_reconnecting(
 /// An outstanding Progress intent keeps an archived Task directory, even past 72 hours.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pending_reconciliation_defers_archived_cleanup() {
-    let hub = support::start().await;
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_private_file_atomic(
         &home.worker_config(),
@@ -501,7 +524,7 @@ async fn a_pending_reconciliation_defers_archived_cleanup() {
     store.register_if_absent(task).expect("seed settled");
     drop(store);
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = spawn_runtime(&home, &mut hub).await;
     let dir = tasks_dir(&home).join("task_pending_intent");
     assert!(
         !eventually(|| !dir.exists(), Duration::from_secs(2)).await,
@@ -513,7 +536,7 @@ async fn a_pending_reconciliation_defers_archived_cleanup() {
 /// Cleanup removes only the Worker runtime directory; storage outside it survives.
 #[tokio::test(flavor = "multi_thread")]
 async fn local_cleanup_never_removes_storage_outside_the_task_directory() {
-    let hub = support::start().await;
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_private_file_atomic(
         &home.worker_config(),
@@ -538,7 +561,7 @@ async fn local_cleanup_never_removes_storage_outside_the_task_directory() {
     ensure_private_dir(&artifacts).expect("artifact dir");
     write_private_file_atomic(&artifacts.join("report.md"), b"deliverable").expect("artifact");
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = spawn_runtime(&home, &mut hub).await;
     let task_dir = tasks_dir(&home).join("task_with_artifact");
     assert!(
         eventually(|| !task_dir.exists(), Duration::from_secs(10)).await,
@@ -554,7 +577,7 @@ async fn local_cleanup_never_removes_storage_outside_the_task_directory() {
 /// Pending Deliverable Artifact staging inside the Task directory blocks cleanup.
 #[tokio::test(flavor = "multi_thread")]
 async fn staged_artifacts_inside_the_task_directory_defer_cleanup() {
-    let hub = support::start().await;
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_private_file_atomic(
         &home.worker_config(),
@@ -574,7 +597,7 @@ async fn staged_artifacts_inside_the_task_directory_defer_cleanup() {
     store.register_if_absent(task).expect("seed settled");
     drop(store);
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = spawn_runtime(&home, &mut hub).await;
     let task_dir = tasks_dir(&home).join("task_staged_artifact");
     assert!(
         !eventually(|| !task_dir.exists(), Duration::from_secs(2)).await,

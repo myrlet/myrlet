@@ -90,11 +90,22 @@ async fn start_worker(
 ) {
     support::write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("run");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
+    // The first authenticated session is a startup requirement, so the handshake always
+    // completes first; a scenario that needs the disconnected state then loses the Hub and
+    // waits for the Worker to observe the loss before issuing a command.
     if complete_handshake {
         hub.complete_handshake().await;
+    } else {
+        hub.establish_then_lose().await;
     }
     let socket = home.worker_control_socket();
     assert!(

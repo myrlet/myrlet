@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use myrlet_protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 
+use crate::support;
+
 /// The execution-boundary variable every invocation controls explicitly, so the ambient
 /// environment can never decide a test's outcome.
 const ENV_BOUNDARY: &str = "MYRLET_WORKER_EXECUTION_BOUNDARY";
@@ -37,8 +39,11 @@ fn write_startable_home(home: &MyrletHome) {
     let yaml =
         "hub: http://127.0.0.1:1\nslots: 0\nexecutors:\n  - kind: process\n    path: /bin/true\n";
     write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("worker.yaml");
-    let credentials =
-        r#"{"hubId":"hub_test","workerId":"wkr_000000000000","credential":"test-credential"}"#;
+    let credentials = format!(
+        r#"{{"hubId":"hub_stub","workerId":"{}","credential":"{}"}}"#,
+        support::WORKER_ID,
+        support::CREDENTIAL
+    );
     write_private_file_atomic(&home.worker_credentials(), credentials.as_bytes())
         .expect("credentials.json");
 }
@@ -117,6 +122,33 @@ impl Daemon {
     fn stderr(&self) -> String {
         std::fs::read_to_string(&self.stderr).unwrap_or_default()
     }
+
+    /// Wait for the daemon to exit within `limit` and return its status.
+    fn wait_exit_within(&mut self, limit: Duration) -> ExitStatus {
+        let deadline = Instant::now() + limit;
+        while Instant::now() < deadline {
+            if let Some(status) = self.child.try_wait().expect("poll the daemon") {
+                return status;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!(
+            "the Worker did not exit within {limit:?}: {}",
+            self.stderr()
+        );
+    }
+
+    /// Whether the daemon is still running after `window`.
+    fn wait_running(&mut self, window: Duration) -> bool {
+        let deadline = Instant::now() + window;
+        while Instant::now() < deadline {
+            if self.child.try_wait().expect("poll the daemon").is_some() {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        true
+    }
 }
 
 impl Drop for Daemon {
@@ -126,13 +158,29 @@ impl Drop for Daemon {
     }
 }
 
-#[test]
-fn a_standalone_worker_starts_without_the_variable() {
+/// Start a stub Hub and pair the real binary to it, so a daemon start can succeed.
+async fn paired_home(hub: &support::StubHub) -> (tempfile::TempDir, MyrletHome) {
     let directory = tempfile::tempdir().expect("temp dir");
     let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
+    ensure_private_dir(&home.worker_dir()).expect("worker dir");
     write_startable_home(&home);
+    write_private_file_atomic(&home.worker_config(), config_for(&hub.url).as_bytes())
+        .expect("worker.yaml");
+    (directory, home)
+}
+
+/// A `worker.yaml` pointing at the stub Hub with one idle Slot.
+fn config_for(hub_url: &str) -> String {
+    format!("hub: {hub_url}\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/true\n")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_standalone_worker_starts_without_the_variable() {
+    let mut hub = support::start().await;
+    let (directory, home) = paired_home(&hub).await;
 
     let mut daemon = Daemon::spawn(directory.path(), &directory.path().join("stderr.log"), None);
+    hub.complete_handshake().await;
     daemon.wait_started(&home.worker_control_socket());
     assert!(daemon.terminate().success(), "a clean SIGTERM shutdown");
     assert!(
@@ -141,11 +189,36 @@ fn a_standalone_worker_starts_without_the_variable() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_standalone_worker_with_an_explicit_shared_value_still_warns_about_nothing() {
+    let mut hub = support::start().await;
+    let (directory, home) = paired_home(&hub).await;
+
+    let mut daemon = Daemon::spawn(
+        directory.path(),
+        &directory.path().join("stderr.log"),
+        Some("shared"),
+    );
+    hub.complete_handshake().await;
+    daemon.wait_started(&home.worker_control_socket());
+    assert!(daemon.terminate().success(), "a clean SIGTERM shutdown");
+    let message = daemon.stderr();
+    assert!(
+        !message.contains("Co-located Hub"),
+        "a standalone Worker is never warned about a co-located Hub, even with `shared`: {message}"
+    );
+}
+
 #[test]
 fn a_shared_data_root_is_refused_without_the_opt_in() {
     let directory = tempfile::tempdir().expect("temp dir");
     let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
     write_startable_home(&home);
+    write_private_file_atomic(
+        &home.worker_config(),
+        config_for("http://127.0.0.1:1").as_bytes(),
+    )
+    .expect("worker.yaml");
     seed_hub_marker(&home, MyrletHome::hub_database);
 
     let output = run_worker(directory.path(), &[], None);
@@ -170,6 +243,11 @@ fn an_empty_value_is_refused_like_unset() {
     let directory = tempfile::tempdir().expect("temp dir");
     let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
     write_startable_home(&home);
+    write_private_file_atomic(
+        &home.worker_config(),
+        config_for("http://127.0.0.1:1").as_bytes(),
+    )
+    .expect("worker.yaml");
     seed_hub_marker(&home, MyrletHome::hub_artifacts_dir);
 
     let output = run_worker(directory.path(), &[], Some(""));
@@ -177,11 +255,10 @@ fn an_empty_value_is_refused_like_unset() {
     assert!(combined(&output).contains("SECURITY ERROR"));
 }
 
-#[test]
-fn a_shared_opt_in_starts_and_warns() {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
-    write_startable_home(&home);
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_opt_in_starts_and_warns() {
+    let mut hub = support::start().await;
+    let (directory, home) = paired_home(&hub).await;
     seed_hub_marker(&home, MyrletHome::hub_lock);
 
     let mut daemon = Daemon::spawn(
@@ -189,6 +266,7 @@ fn a_shared_opt_in_starts_and_warns() {
         &directory.path().join("stderr.log"),
         Some("shared"),
     );
+    hub.complete_handshake().await;
     daemon.wait_started(&home.worker_control_socket());
     assert!(daemon.terminate().success(), "a clean SIGTERM shutdown");
     let message = daemon.stderr();
@@ -207,6 +285,11 @@ fn an_unsupported_value_is_a_configuration_error() {
     let directory = tempfile::tempdir().expect("temp dir");
     let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
     write_startable_home(&home);
+    write_private_file_atomic(
+        &home.worker_config(),
+        config_for("http://127.0.0.1:1").as_bytes(),
+    )
+    .expect("worker.yaml");
 
     for value in ["isolated", "Shared", "yes"] {
         let output = run_worker(directory.path(), &[], Some(value));
@@ -224,6 +307,11 @@ fn setup_and_diagnostic_commands_ignore_the_shared_data_root() {
     let directory = tempfile::tempdir().expect("temp dir");
     let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
     write_startable_home(&home);
+    write_private_file_atomic(
+        &home.worker_config(),
+        config_for("http://127.0.0.1:1").as_bytes(),
+    )
+    .expect("worker.yaml");
     seed_hub_marker(&home, MyrletHome::hub_database);
 
     // `check-config` validates the file and never reaches the guard.
@@ -250,4 +338,125 @@ fn setup_and_diagnostic_commands_ignore_the_shared_data_root() {
         !message.contains("Co-located Hub"),
         "pair is unaffected by the execution-boundary guard: {message}"
     );
+}
+
+/// A data root that gains a Hub footprint while the Worker is connecting must still refuse
+/// to become operational without the explicit consent.
+///
+/// Startup resolves the boundary, then opens the Hub connection, and re-applies the rule
+/// before the first authenticated session is served. The Hub appears here after the Worker's
+/// first check but before `hub.welcome`, which is exactly the ordering the race needs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_footprint_that_appears_during_startup_refuses_the_session() {
+    let mut hub = support::start().await;
+    let (directory, home) = paired_home(&hub).await;
+
+    // The Worker starts with no footprint and passes its first check, then blocks on the
+    // handshake until the stub deliberately answers.
+    let mut daemon = Daemon::spawn(directory.path(), &directory.path().join("stderr.log"), None);
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+
+    // The Hub now materializes under the same `.` data root.
+    seed_hub_marker(&home, MyrletHome::hub_database);
+    hub.send_frame(support::welcome_frame());
+
+    let status = daemon.wait_exit_within(Duration::from_secs(10));
+    assert!(
+        !status.success(),
+        "a shared root discovered before the first welcome must fail startup"
+    );
+    let message = daemon.stderr();
+    assert!(
+        message.contains("SECURITY ERROR: Co-located Hub detected."),
+        "the refusal names the co-located Hub: {message}"
+    );
+    assert!(
+        !home.worker_control_socket().exists(),
+        "the refused Worker never exposes its control channel"
+    );
+}
+
+/// The first authenticated session is a startup requirement, not a retrying background task.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unavailable_hub_fails_startup_without_exposing_readiness() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
+    write_startable_home(&home);
+    write_private_file_atomic(
+        &home.worker_config(),
+        config_for("http://127.0.0.1:1").as_bytes(),
+    )
+    .expect("worker.yaml");
+
+    let mut daemon = Daemon::spawn(directory.path(), &directory.path().join("stderr.log"), None);
+    let status = daemon.wait_exit_within(Duration::from_secs(10));
+    assert!(!status.success(), "an unavailable Hub must exit non-zero");
+    assert!(
+        !home.worker_control_socket().exists(),
+        "no control socket is exposed before the first session"
+    );
+    let tasks = std::fs::read_dir(home.worker_tasks_dir())
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    assert_eq!(tasks, 0, "no Task execution starts without a Hub");
+}
+
+/// A mismatched Hub identity is a fatal startup failure, exactly as it is later.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mismatched_hub_identity_fails_startup() {
+    let mut hub = support::start().await;
+    let (directory, _home) = paired_home(&hub).await;
+
+    let mut daemon = Daemon::spawn(directory.path(), &directory.path().join("stderr.log"), None);
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::wrong_hub_welcome());
+
+    let status = daemon.wait_exit_within(Duration::from_secs(10));
+    assert!(!status.success(), "a mismatched Hub must exit non-zero");
+    let message = daemon.stderr();
+    assert!(
+        message.contains("hub_other"),
+        "the failure names the mismatched Hub: {message}"
+    );
+}
+
+/// After the first session, a disconnect keeps the process alive and it reconnects.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_runtime_disconnect_keeps_the_worker_and_it_reconnects() {
+    let mut hub = support::start().await;
+    let (directory, home) = paired_home(&hub).await;
+
+    let mut daemon = Daemon::spawn(directory.path(), &directory.path().join("stderr.log"), None);
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame_with(
+        support::CONNECTION_ID,
+        100,
+        1_000,
+    ));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let frame = hub.next_frame().await;
+        if frame["kind"] == "worker.heartbeat" {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the first session was never served"
+        );
+    }
+
+    // Ordinary transport loss: the daemon must survive and reconnect, not exit.
+    hub.abort();
+    assert!(
+        daemon.wait_running(Duration::from_secs(2)),
+        "a runtime disconnect must not terminate the Worker"
+    );
+    assert!(
+        home.worker_control_socket().exists(),
+        "the running Worker keeps its control channel across the disconnect"
+    );
+    assert!(daemon.terminate().success(), "a clean SIGTERM shutdown");
 }

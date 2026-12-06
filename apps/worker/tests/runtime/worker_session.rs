@@ -38,7 +38,8 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
+        .expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -103,7 +104,8 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
+        .expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -159,7 +161,8 @@ async fn a_worker_with_zero_slots_never_claims() {
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
+        .expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -180,7 +183,8 @@ async fn a_wakeup_with_no_free_slot_claims_nothing() {
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
+        .expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -207,7 +211,8 @@ async fn two_slots_claim_two_tasks_on_distinct_slots() {
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
+        .expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -249,7 +254,8 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
     );
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
+        .expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -330,7 +336,8 @@ async fn the_process_executor_uploads_no_activity() {
     );
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
+        .expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -359,7 +366,8 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     let socket_path = home.worker_control_socket();
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
+        .expect("runtime");
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -430,7 +438,8 @@ async fn a_welcome_from_the_wrong_hub_stops_the_worker() {
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
+        .expect("runtime");
     let (_shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
 
@@ -456,8 +465,13 @@ async fn a_committed_claim_replays_until_local_registration_succeeds() {
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -492,7 +506,7 @@ async fn a_committed_claim_replays_until_local_registration_succeeds() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_hub_that_never_welcomes_the_worker_gets_a_new_handshake() {
+async fn a_hub_that_keeps_a_live_session_is_not_rehandshaked() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["true"]));
@@ -500,15 +514,18 @@ async fn a_hub_that_never_welcomes_the_worker_gets_a_new_handshake() {
         home.clone(),
         WorkerConfig::load(&home.worker_config()).unwrap(),
         support::credentials(),
+        support::boundary(),
     )
     .unwrap();
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
-    assert_eq!(
-        hub.next_frame_within(Duration::from_secs(20)).await["kind"],
-        "worker.hello"
-    );
+    let welcome = support::welcome_frame_with(support::CONNECTION_ID, 100, 1_000);
+    hub.send_frame(welcome);
+    // The next frames are heartbeats for the one live session; the Worker must not re-send
+    // `worker.hello` while the session is healthy.
+    let frame = hub.next_frame_within(Duration::from_secs(5)).await;
+    assert_eq!(frame["kind"], "worker.heartbeat", "{frame}");
     shutdown.send(true).unwrap();
     tokio::time::timeout(Duration::from_secs(3), worker)
         .await
@@ -548,7 +565,8 @@ async fn a_reconnect_flush_keeps_heartbeating_during_a_slow_upload() {
         .expect("seed pending Result");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
+        .expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -593,8 +611,13 @@ async fn a_mismatched_claim_reply_is_retried_instead_of_stranding_the_claim() {
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
@@ -636,7 +659,7 @@ async fn a_mismatched_claim_reply_is_retried_instead_of_stranding_the_claim() {
 /// A control-socket bind failure is a runtime error, not a silently missing local channel.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_control_socket_bind_failure_stops_the_worker() {
-    let hub = support::start().await;
+    let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
     save_credentials(&home.worker_credentials(), &support::credentials()).expect("credentials");
@@ -646,11 +669,21 @@ async fn a_control_socket_bind_failure_stops_the_worker() {
     std::fs::create_dir(&socket).expect("block the socket path");
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(
+        home.clone(),
+        config,
+        support::credentials(),
+        support::boundary(),
+    )
+    .expect("runtime");
     let (_shutdown, rx) = watch::channel(false);
-    let result = tokio::time::timeout(Duration::from_secs(5), runtime.run(rx))
+    let run = tokio::spawn(async move { runtime.run(rx).await });
+    // The control socket is bound only after the first authenticated session.
+    hub.complete_handshake().await;
+    let result = tokio::time::timeout(Duration::from_secs(5), run)
         .await
-        .expect("the runtime fails closed instead of serving without a control socket");
+        .expect("the runtime fails closed instead of serving without a control socket")
+        .expect("runtime task joined");
     let error = result.expect_err("a bind failure is a runtime error");
     assert!(
         error.to_string().contains("control socket"),
@@ -671,12 +704,23 @@ async fn an_oversized_control_request_is_bounded_and_rejected() {
     let socket = home.worker_control_socket();
 
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let runtime = WorkerRuntime::new(home, config, support::credentials(), support::boundary())
+        .expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
 
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    hub.send_frame(support::welcome_frame());
+    // The control socket is bound only after the first authenticated session.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !socket.exists() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the Worker never bound its control socket"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
     let mut stream = tokio::net::UnixStream::connect(&socket)
         .await
