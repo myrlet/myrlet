@@ -86,7 +86,7 @@ async fn authorize(env: &Env<'_>, requires_admin: bool) -> Result<Client, CliErr
         SelectedCredential::Worker { .. } => env.hub_url.to_string(),
     };
     Client::new_with_ca(&base_url, token, env.hub_ca_file.map(std::path::Path::new))
-        .map_err(|error| CliError::Runtime(error.to_string()))
+        .map_err(runtime)
 }
 
 pub(super) fn new_key() -> String {

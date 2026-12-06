@@ -67,7 +67,7 @@ pub async fn select(
     let home = resolve_home(home)?;
     match load_admin_credentials(&home.admin_credentials()) {
         Ok(admin) => {
-            check_origin(source, &configured_origin, &admin.hub_origin)?;
+            check_origin(&configured_origin, &admin.hub_origin)?;
             bind_admin(
                 source,
                 &configured_origin,
@@ -94,12 +94,7 @@ pub async fn select(
 }
 
 /// Reject a stored Admin credential whose origin differs from the configured Hub.
-fn check_origin(
-    source: &CredentialSource<'_>,
-    configured_origin: &str,
-    stored_origin: &str,
-) -> Result<(), CliError> {
-    let _ = source;
+fn check_origin(configured_origin: &str, stored_origin: &str) -> Result<(), CliError> {
     if canonical_origin(stored_origin).as_deref() != Some(configured_origin) {
         return Err(CliError::Runtime(format!(
             "the stored Admin credential is bound to {stored_origin}, not {configured_origin}; \
