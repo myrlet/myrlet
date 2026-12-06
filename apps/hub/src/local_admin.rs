@@ -8,7 +8,6 @@
 //! bypasses the single writer, and no request is served over TCP or HTTP.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
@@ -101,7 +100,7 @@ fn peer_is_root(stream: &std::os::unix::net::UnixStream) -> bool {
 fn peer_uid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
-        use std::os::unix::io::AsRawFd;
+        use std::os::fd::AsRawFd;
         let mut credentials = libc::ucred {
             pid: 0,
             uid: 0,
@@ -129,6 +128,7 @@ fn peer_uid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
         target_os = "netbsd"
     ))]
     {
+        use std::os::fd::AsRawFd;
         let mut uid: libc::uid_t = 0;
         let mut gid: libc::gid_t = 0;
         // SAFETY: getpeereid writes the peer's uid and gid through the given pointers; both
