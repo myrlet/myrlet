@@ -272,3 +272,64 @@ async fn the_entrypoint_converges_its_local_worker_on_fresh_boot_and_restart() {
 
     restarted.stop();
 }
+
+/// The all-in-one entrypoint never invents the shared-root acknowledgement.
+#[tokio::test]
+async fn an_unset_execution_boundary_refuses_the_all_in_one_startup() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let fixture = Fixture::new();
+    let home = fixture.home();
+    let bind = format!("127.0.0.1:{}", free_port());
+
+    let mut entry = fixture.start_with_boundary(
+        (&hub_bin, &worker_bin, &cli_bin),
+        &home,
+        &bind,
+        "unset.log",
+        None,
+    );
+    let status = entry.wait_exit(Duration::from_secs(15));
+    assert!(!status.success(), "an unset boundary must refuse startup");
+    let log = entry.log();
+    assert!(
+        log.contains("MYRLET_WORKER_EXECUTION_BOUNDARY must be set"),
+        "the entrypoint names the missing opt-in: {log}"
+    );
+    assert!(
+        entry.logged_daemon_pids().is_none(),
+        "no daemon starts before the acknowledgement: {log}"
+    );
+    assert!(
+        !home.join("worker/control.sock").exists(),
+        "a refused deployment never reaches the Worker control channel"
+    );
+}
+
+/// An explicit, empty or unsupported value is never treated as consent.
+#[tokio::test]
+async fn an_unsupported_execution_boundary_refuses_the_all_in_one_startup() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    for value in ["", "isolated", "Shared"] {
+        let fixture = Fixture::new();
+        let home = fixture.home();
+        let bind = format!("127.0.0.1:{}", free_port());
+
+        let mut entry = fixture.start_with_boundary(
+            (&hub_bin, &worker_bin, &cli_bin),
+            &home,
+            &bind,
+            "unsupported.log",
+            Some(value),
+        );
+        let status = entry.wait_exit(Duration::from_secs(15));
+        assert!(
+            !status.success(),
+            "{value:?} must refuse the all-in-one startup"
+        );
+        let log = entry.log();
+        assert!(
+            log.contains("MYRLET_WORKER_EXECUTION_BOUNDARY must be"),
+            "{value:?}: {log}"
+        );
+    }
+}

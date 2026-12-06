@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::fixtures::{clear_trust_gates, show_status, status, submit_task};
 use crate::harness::{
     binaries, cli, enroll_and_pair, poll, register_capability, run_worker, shutdown, spawn_daemon,
-    start_hub, write_script,
+    start_hub, write_script, SHARED_BOUNDARY,
 };
 
 /// A Worker whose `process` Executor relays optional Progress and writes a Result.
@@ -74,7 +74,10 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     run_worker(&worker_bin, &home, &["check-config"]);
 
     // 5. Start the daemon and wait until the hub reports it online.
-    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
+    let mut worker_guard = spawn_daemon(
+        &worker_bin,
+        &[("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY],
+    );
     poll("the worker to come online", Duration::from_secs(10), || {
         let listed = cli.run(&["--json", "workers", "list"]);
         (listed["workers"][0]["online"] == serde_json::json!(true)).then_some(())
@@ -202,7 +205,10 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
         done_yaml(&hub_url, &cli_bin, &home).as_bytes(),
     )
     .expect("write worker.yaml");
-    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
+    let mut worker_guard = spawn_daemon(
+        &worker_bin,
+        &[("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY],
+    );
     poll("the worker to come online", Duration::from_secs(10), || {
         let listed = cli.run(&["--json", "workers", "list"]);
         (listed["workers"][0]["online"] == serde_json::json!(true)).then_some(())
@@ -302,7 +308,10 @@ async fn harness_cli_registers_an_artifact_and_link() {
     .expect("write worker.yaml");
     run_worker(&worker_bin, &home, &["check-config"]);
 
-    let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
+    let mut worker_guard = spawn_daemon(
+        &worker_bin,
+        &[("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY],
+    );
     poll("the worker to come online", Duration::from_secs(10), || {
         let listed = cli.run(&["--json", "workers", "list"]);
         (listed["workers"][0]["online"] == serde_json::json!(true)).then_some(())

@@ -315,9 +315,12 @@ impl RuntimeCore {
                 Ok(session::Outcome::Shutdown) => return Ok(()),
                 Ok(session::Outcome::Lost) => backoff = INITIAL_BACKOFF,
                 Err(
-                    error
-                    @ (RuntimeError::HubMismatch { .. } | RuntimeError::WorkerMismatch { .. }),
+                    error @ (RuntimeError::HubMismatch { .. }
+                    | RuntimeError::WorkerMismatch { .. }
+                    | RuntimeError::Boundary(_)),
                 ) => {
+                    // Identity and execution-boundary failures are not transport failures:
+                    // retrying can never fix them, so the Worker stops instead.
                     return Err(error);
                 }
                 Err(error) => tracing::warn!(%error, "worker session ended with an error"),
@@ -375,4 +378,6 @@ pub enum RuntimeError {
     },
     #[error("worker control socket task failed: {0}")]
     ControlTask(String),
+    #[error("{0}")]
+    Boundary(String),
 }

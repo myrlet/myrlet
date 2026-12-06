@@ -20,6 +20,10 @@
 # Environment:
 #   MYRLET_ADMIN_TOKEN   required, non-empty (the Hub fails closed without it)
 #   MYRLET_HOME          data root (default: /var/lib/myrlet)
+#   MYRLET_WORKER_EXECUTION_BOUNDARY
+#                        required to be exactly `shared`: this image always gives its Hub
+#                        and local Worker one data root, and the Worker refuses that layout
+#                        without the operator's explicit risk acceptance
 #   MYRLET_HUB_BIN, MYRLET_WORKER_BIN, MYRLET_CLI_BIN
 #                        optional binary paths; default to the image layout, and let an
 #                        integration test run this exact script against freshly built
@@ -83,6 +87,18 @@ export MYRLET_ADMIN_TOKEN
 
 MYRLET_HOME="${MYRLET_HOME:-/var/lib/myrlet}"
 export MYRLET_HOME
+
+# This image always gives its Hub and its local Worker one `MYRLET_HOME`, so the Worker's
+# execution-boundary guard needs the operator's explicit risk acceptance. Never substitute it
+# here: an unset or empty value is refused before any daemon starts, exactly as a standalone
+# Worker on a shared data root would be.
+if [ -z "${MYRLET_WORKER_EXECUTION_BOUNDARY:-}" ]; then
+  die "MYRLET_WORKER_EXECUTION_BOUNDARY must be set to \`shared\` because this image gives the Hub and its local Worker one MYRLET_HOME. The Worker refuses that shared data root without explicit risk acceptance; run the Hub and Worker separately for untrusted Harnesses."
+fi
+if [ "$MYRLET_WORKER_EXECUTION_BOUNDARY" != "shared" ]; then
+  die "MYRLET_WORKER_EXECUTION_BOUNDARY must be exactly \`shared\` (got '${MYRLET_WORKER_EXECUTION_BOUNDARY}'); only a shared data root is possible in this image."
+fi
+export MYRLET_WORKER_EXECUTION_BOUNDARY
 
 # The Hub reads bindAddr from `hub/hub.yaml` alone (environment variables never override
 # it). Write a default file only when none is mounted; otherwise read the port the operator

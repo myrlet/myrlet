@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crate::fixtures::{clear_trust_gates, create_task, show, show_status};
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_worker,
-    shutdown, spawn_daemon, start_hub, write_script,
+    shutdown, spawn_daemon, start_hub, write_script, SHARED_BOUNDARY,
 };
 
 /// A Process executor that writes one Result, waits for the Hub to hold it, then atomically
@@ -75,7 +75,11 @@ async fn an_unreadable_result_file_never_clears_the_hub_copy() {
     let cli_path = cli_bin.to_str().expect("cli path").to_owned();
     let mut worker_guard = spawn_daemon(
         &worker_bin,
-        &[("MYRLET_HOME", env_home), ("MYRLET_CLI", cli_path.as_str())],
+        &[
+            ("MYRLET_HOME", env_home),
+            ("MYRLET_CLI", cli_path.as_str()),
+            SHARED_BOUNDARY,
+        ],
     );
     poll("worker online", Duration::from_secs(10), || online(&client));
     clear_trust_gates(&client);
