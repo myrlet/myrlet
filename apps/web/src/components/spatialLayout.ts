@@ -319,7 +319,7 @@ export function buildSpatialLayout(
   if (standalone.length > 0) {
     const placeSideBySide = useTwoColumns && groupDrafts.length > 0;
     const targetCol = placeSideBySide ? (colBottom[1] <= colBottom[0] ? 1 : 0) : 0;
-    const effectiveColumns = placeSideBySide ? Math.min(columns, 3) : columns;
+    const effectiveColumns = placeSideBySide ? Math.min(columns, 4) : columns;
     const zoneX = placeSideBySide ? colX[targetCol] : 0;
     const zoneY = placeSideBySide
       ? colBottom[targetCol] > 0

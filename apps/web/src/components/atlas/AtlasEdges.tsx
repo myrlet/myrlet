@@ -50,7 +50,7 @@ function AtlasEdgeMarkers() {
         <path d="M0 0 L8 4 L0 8 Z" fill="var(--atlas-running-blue)" />
       </marker>
       <marker id="atlas-arrow-solid-blocked" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M0 0 L8 4 L0 8 Z" fill="var(--atlas-queued-amber)" />
+        <path d="M0 0 L8 4 L0 8 Z" fill="var(--atlas-edge-dependency)" />
       </marker>
       <marker id="atlas-arrow-open" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto">
         <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--text-muted)" strokeWidth="1.3" />
@@ -59,7 +59,7 @@ function AtlasEdgeMarkers() {
         <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--atlas-running-blue)" strokeWidth="1.4" />
       </marker>
       <marker id="atlas-arrow-open-blocked" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--atlas-queued-amber)" strokeWidth="1.5" />
+        <path d="M1 1 L7 4 L1 7" fill="none" stroke="var(--atlas-edge-dependency)" strokeWidth="1.5" />
       </marker>
     </defs>
   );
@@ -93,7 +93,7 @@ export function AtlasEdgeLayer({ width, height, edges, subgraph }: AtlasEdgeLaye
           highlighted || tone === "running"
             ? "var(--atlas-running-blue)"
             : tone === "blocked"
-              ? "var(--atlas-queued-amber)"
+              ? "var(--atlas-edge-dependency)"
               : "var(--text-muted)";
 
         const strokeWidth =

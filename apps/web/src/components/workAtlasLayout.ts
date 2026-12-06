@@ -101,8 +101,8 @@ export function fitAtlasFrame(
   return {
     view: {
       scale,
-      panX: padLeft + (availW - bounds.width * scale) / 2 - bounds.minX * scale,
-      panY: options.padTop + (availH - bounds.height * scale) / 2 - bounds.minY * scale,
+      panX: padLeft + Math.max(0, (availW - bounds.width * scale) / 2) - bounds.minX * scale,
+      panY: options.padTop + Math.max(0, (availH - bounds.height * scale) / 2) - bounds.minY * scale,
     },
     zoomToFit,
   };

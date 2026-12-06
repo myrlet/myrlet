@@ -128,7 +128,7 @@
   --atlas-card-selected-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 10%, transparent),
     0 8px 22px -14px rgba(17, 24, 39, 0.24);
   --atlas-dim-detail-opacity: 0.72;
-  --atlas-edge-dependency: #b45309;
+  --atlas-edge-dependency: var(--text-secondary);
   --atlas-running-blue: var(--status-dispatched-fg);
   --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 9%, transparent);
   --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 40%, transparent);
@@ -228,7 +228,7 @@
     --atlas-card-selected-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent),
       var(--shadow-popover);
     --atlas-dim-detail-opacity: 0.62;
-    --atlas-edge-dependency: #f59e0b;
+    --atlas-edge-dependency: var(--text-secondary);
     --atlas-running-blue: var(--status-dispatched-fg);
     --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 13%, transparent);
     --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 45%, transparent);
@@ -318,7 +318,7 @@
   --atlas-card-selected-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent),
     var(--shadow-popover);
   --atlas-dim-detail-opacity: 0.62;
-  --atlas-edge-dependency: #f59e0b;
+  --atlas-edge-dependency: var(--text-secondary);
   --atlas-running-blue: var(--status-dispatched-fg);
   --atlas-running-blue-soft: color-mix(in srgb, var(--status-dispatched-fg) 13%, transparent);
   --atlas-running-blue-border: color-mix(in srgb, var(--status-dispatched-fg) 45%, transparent);
