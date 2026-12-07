@@ -105,11 +105,11 @@ impl RuntimeCore {
             return unavailable(ControlReason::ControlChannelLost);
         };
         let mutating = request.operation != ControlOperation::Status;
-        let expired = entry.wait_expired()
+        let stale = entry.wait_expired()
             || record
                 .interactive_wait_deadline_ms
                 .is_some_and(|deadline| deadline <= crate::now_ms());
-        if mutating && expired {
+        if mutating && stale && self.resolve_stale_wait(&record, entry).await {
             return ControlAnswer::bare(ControlOutcome::Rejected, ControlReason::WaitExpired);
         }
         let answer = bounded_control(adapter.as_ref(), execution_ref, request).await;
@@ -140,8 +140,48 @@ impl RuntimeCore {
         match self.save_deadline(&record.task_id, deadline).await {
             Ok(true) => answer,
             Ok(false) => unavailable(ControlReason::NoLiveExecution),
-            Err(()) => uncertain_delivery(),
+            Err(()) => {
+                // The native wait is already in effect but its durable copy failed. The
+                // answer stays `uncertain`, and an in-memory timer still bounds the wait so
+                // a paused Task can never occupy its Slot indefinitely. The next answer or
+                // status read retries the durable write. A Worker restart ends every
+                // re-adopted interactive execution, which is the durability boundary here.
+                if let Some(deadline) = deadline {
+                    self.arm_wait_expiry(record.task_id.clone(), deadline);
+                }
+                uncertain_delivery()
+            }
         }
+    }
+
+    /// Resolve a persisted deadline that looks expired against the live machine state.
+    ///
+    /// Returns `true` only when the machine still reports an expired wait (the request must
+    /// be rejected). A continuation observed after the deadline was persisted, or a stale
+    /// deadline whose clear failed earlier, is corrected here: the in-memory expiry flag is
+    /// cleared and the persisted deadline is rewritten (best effort) so later controls are
+    /// not blocked forever.
+    async fn resolve_stale_wait(
+        self: &Arc<Self>,
+        record: &LocalTaskRecord,
+        entry: &TaskEntry,
+    ) -> bool {
+        let live = live_state(entry, record).await;
+        let current = live
+            .as_ref()
+            .and_then(|state| next_deadline(record.interactive_wait_deadline_ms, state));
+        if current.is_some_and(|deadline| deadline <= crate::now_ms()) {
+            return true;
+        }
+        entry.clear_wait_expired();
+        if current != record.interactive_wait_deadline_ms {
+            if let Err(()) = self.save_deadline(&record.task_id, current).await {
+                if let Some(deadline) = current {
+                    self.arm_wait_expiry(record.task_id.clone(), deadline);
+                }
+            }
+        }
+        false
     }
 
     /// Persist `deadline` and arm its expiry; `Ok(false)` when the Task is no longer held.
@@ -175,7 +215,7 @@ impl RuntimeCore {
         tokio::spawn(async move {
             let wait = u64::try_from(deadline_ms - crate::now_ms()).unwrap_or(0);
             tokio::time::sleep(Duration::from_millis(wait)).await;
-            core.expire_wait(&task_id).await;
+            core.expire_wait(&task_id, deadline_ms).await;
         });
     }
 
@@ -186,7 +226,7 @@ impl RuntimeCore {
     /// The live state is read first: a continuation the machine observed after the deadline
     /// was persisted (for example a Resume answered `uncertain` that later landed) clears the
     /// deadline instead of killing a running execution. An unreadable state ends it.
-    async fn expire_wait(self: &Arc<Self>, task_id: &TaskId) {
+    async fn expire_wait(self: &Arc<Self>, task_id: &TaskId, fired_at_ms: i64) {
         let Some(entry) = self.registry.get(task_id) else {
             return;
         };
@@ -194,17 +234,35 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return;
         };
-        let Some(deadline) = record.interactive_wait_deadline_ms else {
-            return;
+        // The persisted deadline may be missing (its write failed) or already cleared: the
+        // timer's own deadline is still a valid bound for this wait.
+        let deadline = match record.interactive_wait_deadline_ms {
+            Some(deadline) if deadline > crate::now_ms() => {
+                return; // a later deadline has its own timer
+            }
+            Some(deadline) => deadline,
+            None => fired_at_ms,
         };
         if deadline > crate::now_ms() {
-            return; // a later deadline has its own timer
+            return;
         }
         if !handling_ended(&record) {
             let live = live_state(&entry, &record).await;
-            if live.is_some_and(|state| next_deadline(Some(deadline), &state).is_none()) {
+            let current = live
+                .as_ref()
+                .and_then(|state| next_deadline(Some(deadline), state));
+            if current.is_none() {
                 tracing::info!(task = %task_id, "interactive wait ended by a native continuation");
-                let _ = self.save_deadline(task_id, None).await;
+                entry.clear_wait_expired();
+                self.clear_deadline_best_effort(task_id).await;
+                return;
+            }
+            if let Some(current) = current.filter(|current| *current > crate::now_ms()) {
+                // The machine reports a later wait (for example a new Pause): persist and
+                // arm it instead of ending an execution that is legitimately waiting.
+                if let Err(()) = self.save_deadline(task_id, Some(current)).await {
+                    self.arm_wait_expiry(task_id.clone(), current);
+                }
                 return;
             }
             entry.mark_wait_expired();
@@ -221,7 +279,15 @@ impl RuntimeCore {
                 }
             }
         }
-        let _ = self.save_deadline(task_id, None).await;
+        self.clear_deadline_best_effort(task_id).await;
+    }
+
+    /// Clear the durable deadline; a failed clear is retried by the next control answer and
+    /// never blocks a continuation by itself (stale deadlines are resolved against live state).
+    async fn clear_deadline_best_effort(self: &Arc<Self>, task_id: &TaskId) {
+        if let Err(()) = self.save_deadline(task_id, None).await {
+            tracing::warn!(task = %task_id, "expired interactive wait deadline was not cleared");
+        }
     }
 }
 

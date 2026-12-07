@@ -84,6 +84,11 @@ impl TaskEntry {
         self.wait_expired.load(Ordering::SeqCst)
     }
 
+    /// A continuation the machine observed cleared the wait: later controls must apply.
+    pub(super) fn clear_wait_expired(&self) {
+        self.wait_expired.store(false, Ordering::SeqCst);
+    }
+
     pub(super) fn pin_adapter(&self, adapter: Arc<dyn ExecutorAdapter>) {
         *self.adapter.lock().unwrap_or_else(PoisonError::into_inner) = Some(adapter);
     }

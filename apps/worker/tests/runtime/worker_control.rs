@@ -462,3 +462,216 @@ async fn a_slow_submit_never_stops_heartbeats_control_or_cancellation() {
     assert_eq!(adapter.cancels(), 1);
     running.stop().await;
 }
+
+/// The Task's local directory, where `task.json` is written atomically.
+fn task_dir(running: &support::Running) -> std::path::PathBuf {
+    running.home.worker_tasks_dir().join(TASK)
+}
+
+/// Make the Task directory unwritable (a failing Store write) or writable again.
+fn set_writable(running: &support::Running, writable: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if writable { 0o700 } else { 0o500 };
+    std::fs::set_permissions(task_dir(running), std::fs::Permissions::from_mode(mode))
+        .expect("chmod the Task directory");
+}
+
+/// A Pause whose deadline cannot be persisted still gets an in-memory expiry, and expiry
+/// works while the Store is unavailable; the record then converges once writes succeed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_survives_a_failed_deadline_write_and_still_expires() {
+    let at = myrlet_protocol::now_ms() + 2_500;
+    let adapter = FakeInteractive::new(
+        30,
+        responder(move |operation| match operation {
+            ControlOperation::Pause | ControlOperation::Status => (
+                Duration::ZERO,
+                accepted(state(ExecutionCondition::Paused, Some(at))),
+            ),
+            _ => (
+                Duration::ZERO,
+                accepted(state(ExecutionCondition::Running, None)),
+            ),
+        }),
+    );
+    let (mut hub, running) = claimed(Arc::clone(&adapter)).await;
+    set_writable(&running, false);
+
+    let (frame, _) = control_frame("req_pause", "pause");
+    hub.send_frame(frame);
+    let reply = frame_of(&mut hub, "task.control_result", Duration::from_secs(5))
+        .await
+        .expect("the Worker answers even when the deadline cannot be stored");
+    assert_eq!(
+        reply["payload"]["outcome"], "uncertain",
+        "an unpersisted wait is never exposed as accepted: {reply}"
+    );
+    assert_eq!(reply["payload"]["reason"], "nativeDeliveryUnknown");
+    assert_eq!(
+        support::stored_record(&running.home, TASK)
+            .expect("record")
+            .interactive_wait_deadline_ms,
+        None,
+        "the failed write changed nothing durable"
+    );
+
+    // The fallback timer still ends the execution while the Store stays unavailable.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while adapter.cancels() == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the in-memory expiry must end a wait whose deadline could not be persisted"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    set_writable(&running, true);
+    assert!(
+        support::eventually(
+            || support::stored_record(&running.home, TASK)
+                .is_some_and(|record| record.group_observed_gone || record.finish_acked()),
+            Duration::from_secs(15),
+        )
+        .await,
+        "the ended execution converges once the Store is writable again"
+    );
+}
+
+/// A failed deadline clear does not block the continuation or leave a stale kill: the next
+/// expiry re-reads the live state, observes the running execution and clears the deadline.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_deadline_clear_never_blocks_the_next_control() {
+    let at = myrlet_protocol::now_ms() + 60_000;
+    let resumed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&resumed);
+    let adapter = FakeInteractive::new(
+        30,
+        responder(move |operation| match operation {
+            ControlOperation::Pause => (
+                Duration::ZERO,
+                accepted(state(ExecutionCondition::Paused, Some(at))),
+            ),
+            ControlOperation::Resume => {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                (
+                    Duration::ZERO,
+                    accepted(state(ExecutionCondition::Running, None)),
+                )
+            }
+            _ => (
+                Duration::ZERO,
+                accepted(state(
+                    if flag.load(std::sync::atomic::Ordering::SeqCst) {
+                        ExecutionCondition::Running
+                    } else {
+                        ExecutionCondition::Paused
+                    },
+                    None,
+                )),
+            ),
+        }),
+    );
+    let (mut hub, running) = claimed(Arc::clone(&adapter)).await;
+
+    let (frame, _) = control_frame("req_pause", "pause");
+    hub.send_frame(frame);
+    let reply = frame_of(&mut hub, "task.control_result", Duration::from_secs(5))
+        .await
+        .expect("pause answered");
+    assert_eq!(reply["payload"]["outcome"], "accepted");
+
+    // The clear fails; the request still proceeds on the machine's live answer.
+    set_writable(&running, false);
+    let (frame, message_id) = control_frame("req_resume", "resume");
+    hub.send_frame(frame);
+    let reply = frame_of(&mut hub, "task.control_result", Duration::from_secs(5))
+        .await
+        .expect("resume answered");
+    assert_eq!(reply["replyTo"], message_id);
+    assert_eq!(reply["payload"]["outcome"], "uncertain");
+    assert_eq!(reply["payload"]["reason"], "nativeDeliveryUnknown");
+    set_writable(&running, true);
+
+    // The failed clear left the bound in place; the next answer persists the continuation
+    // once the Store is writable again, and the execution is never killed.
+    let (frame, _) = control_frame("req_status", "status");
+    hub.send_frame(frame);
+    let reply = frame_of(&mut hub, "task.control_result", Duration::from_secs(5))
+        .await
+        .expect("status answered");
+    assert_eq!(reply["payload"]["outcome"], "accepted");
+    assert!(
+        support::eventually(
+            || support::stored_record(&running.home, TASK)
+                .is_some_and(|record| record.interactive_wait_deadline_ms.is_none()),
+            Duration::from_secs(10),
+        )
+        .await,
+        "the stale deadline is cleared once the Store accepts writes again"
+    );
+    assert_eq!(adapter.cancels(), 0, "a running execution is not killed");
+}
+
+/// A shorter deadline reported later is persisted only when the Store accepts it; a failed
+/// update answers `uncertain` and leaves the previous deadline intact.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_deadline_update_keeps_the_previous_bound_and_recovers() {
+    let first = myrlet_protocol::now_ms() + 60_000;
+    let second = myrlet_protocol::now_ms() + 30_000;
+    let adapter = FakeInteractive::new(
+        30,
+        responder(move |operation| match operation {
+            ControlOperation::Pause => (
+                Duration::ZERO,
+                accepted(state(ExecutionCondition::Paused, Some(first))),
+            ),
+            _ => (
+                Duration::ZERO,
+                accepted(state(ExecutionCondition::Paused, Some(second))),
+            ),
+        }),
+    );
+    let (mut hub, running) = claimed(Arc::clone(&adapter)).await;
+
+    let (frame, _) = control_frame("req_pause", "pause");
+    hub.send_frame(frame);
+    let reply = frame_of(&mut hub, "task.control_result", Duration::from_secs(5))
+        .await
+        .expect("pause answered");
+    assert_eq!(reply["payload"]["outcome"], "accepted");
+    assert_eq!(
+        support::stored_record(&running.home, TASK)
+            .expect("record")
+            .interactive_wait_deadline_ms,
+        Some(first)
+    );
+
+    set_writable(&running, false);
+    let (frame, _) = control_frame("req_status", "status");
+    hub.send_frame(frame);
+    let reply = frame_of(&mut hub, "task.control_result", Duration::from_secs(5))
+        .await
+        .expect("status answered");
+    assert_eq!(reply["payload"]["outcome"], "uncertain");
+    assert_eq!(
+        support::stored_record(&running.home, TASK)
+            .expect("record")
+            .interactive_wait_deadline_ms,
+        Some(first),
+        "a failed update never widens or loses the previous bound"
+    );
+
+    set_writable(&running, true);
+    let (frame, _) = control_frame("req_status_2", "status");
+    hub.send_frame(frame);
+    let reply = frame_of(&mut hub, "task.control_result", Duration::from_secs(5))
+        .await
+        .expect("status answered");
+    assert_eq!(reply["payload"]["outcome"], "accepted");
+    assert_eq!(
+        support::stored_record(&running.home, TASK)
+            .expect("record")
+            .interactive_wait_deadline_ms,
+        Some(second),
+        "the next answer persists the shorter bound"
+    );
+}
