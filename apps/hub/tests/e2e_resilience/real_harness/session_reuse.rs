@@ -150,7 +150,7 @@ async fn unauthorized_owner(env: &RealEnv, session: &str, secret: &str) {
     myrlet_protocol::ensure_private_dir(&other).expect("owner home");
     let (worker_bin, cli_bin) = env.paths();
     crate::harness::enroll_and_pair(&env.cli(), worker_bin, &other, &env.hub_url);
-    let listed = env.cli().run(&["--json", "workers", "list"]);
+    let listed = env.cli().run(&["--json", "list", "workers"]);
     let owner_id = listed["workers"]
         .as_array()
         .into_iter()
@@ -159,19 +159,18 @@ async fn unauthorized_owner(env: &RealEnv, session: &str, secret: &str) {
         .find(|id| *id != env.worker_id)
         .expect("second worker")
         .to_owned();
-    env.cli().run(&["--json", "workers", "approve", &owner_id]);
+    env.cli()
+        .run(&["--json", "approve", &format!("worker:{owner_id}")]);
     env.cli().run(&[
         "--json",
-        "workers",
         "update",
-        &owner_id,
+        &format!("worker:{owner_id}"),
         "--permission-tier",
         "owner",
     ]);
     let output = Command::new(cli_bin)
         .args([
             "--json",
-            "tasks",
             "submit",
             "--title",
             "Unauthorized",
@@ -383,7 +382,7 @@ async fn session_busy(kind: &'static str) {
         writers.is_empty(),
         "no second writer was launched with --resume"
     );
-    let cancelled = env.cli().run(&["--json", "tasks", "cancel", &a]);
+    let cancelled = env.cli().run(&["--json", "cancel", &a]);
     eprintln!("[evidence] {kind}: cancel A -> {}", cancelled["status"]);
     env.wait(
         "A cancelled and its group gone",

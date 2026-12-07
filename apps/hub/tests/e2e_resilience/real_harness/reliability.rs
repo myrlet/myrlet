@@ -155,7 +155,7 @@ async fn cancel_races(kind: &'static str) {
     let pgid = group(&env, &id);
     let (pause, cancel) = std::thread::scope(|scope| {
         let pause = scope.spawn(|| env.control(&["pause", &id, "--request-id", "race-p"]));
-        let cancel = scope.spawn(|| env.cli().run(&["--json", "tasks", "cancel", &id]));
+        let cancel = scope.spawn(|| env.cli().run(&["--json", "cancel", &id]));
         (pause.join().expect("pause"), cancel.join().expect("cancel"))
     });
     let resume = env.control(&["resume", &id]);

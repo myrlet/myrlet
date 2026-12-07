@@ -79,10 +79,10 @@ impl RealEnv {
         enroll_and_pair(&env.cli(), &env.worker_bin, &env.home, &env.hub_url);
         env.write_worker_yaml(executor_extra);
         env.spawn_worker();
-        let worker = env.cli().run(&["--json", "workers", "list"])["workers"][0].clone();
+        let worker = env.cli().run(&["--json", "list", "workers"])["workers"][0].clone();
         env.worker_id = worker["workerId"].as_str().expect("worker id").to_owned();
         env.cli()
-            .run(&["--json", "workers", "approve", &env.worker_id]);
+            .run(&["--json", "approve", &format!("worker:{}", env.worker_id)]);
         env
     }
 
@@ -146,7 +146,7 @@ impl RealEnv {
 
     /// Whether this scenario's Worker (the first paired one) is online.
     pub(crate) fn online(&self) -> bool {
-        let workers = self.cli().run(&["--json", "workers", "list"]);
+        let workers = self.cli().run(&["--json", "list", "workers"]);
         workers["workers"]
             .as_array()
             .into_iter()
@@ -187,9 +187,7 @@ impl RealEnv {
 
     /// Submit one Task and return its ID.
     pub(crate) fn submit(&self, title: &str, prompt: &str, extra: &[&str]) -> String {
-        let mut args = vec![
-            "--json", "tasks", "submit", "--title", title, "--prompt", prompt,
-        ];
+        let mut args = vec!["--json", "submit", "--title", title, "--prompt", prompt];
         args.extend(extra);
         let created = self.cli().run(&args);
         created["id"].as_str().expect("task id").to_owned()
@@ -197,7 +195,7 @@ impl RealEnv {
 
     /// The full Task record.
     pub(crate) fn task(&self, id: &str) -> serde_json::Value {
-        self.cli().run(&["--json", "tasks", "show", id])["task"].clone()
+        self.cli().run(&["--json", "show", id])["task"].clone()
     }
 
     pub(crate) fn status(&self, id: &str) -> String {
@@ -210,7 +208,6 @@ impl RealEnv {
         let started = Instant::now();
         let output = Command::new(&self.cli_bin)
             .arg("--json")
-            .arg("tasks")
             .args(args)
             .env("MYRLET_HOME", &self.home)
             .env("MYRLET_HUB_URL", &self.hub_url)
@@ -297,7 +294,7 @@ impl RealEnv {
         let mut after: Option<i64> = None;
         loop {
             let after_arg = after.map(|seq| seq.to_string());
-            let mut args = vec!["--json", "tasks", "activity", id, "--limit", "200"];
+            let mut args = vec!["--json", "activity", id, "--limit", "200"];
             if let Some(after) = after_arg.as_deref() {
                 args.extend(["--after", after]);
             }
