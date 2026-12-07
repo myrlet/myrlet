@@ -717,3 +717,101 @@ fn the_pause_confirmation_bound_counts_from_the_request() {
         "armed before the queue withdrawal write: {actions:?}"
     );
 }
+
+#[test]
+fn a_resume_write_failure_clears_resuming_and_keeps_accepted_messages() {
+    let mut machine = paused_pi(vec!["held".into()]);
+    let actions = machine.control(2, &request("r1", ControlOperation::Resume, Some("go")), NOW);
+    let (op, command) = commands(&actions)[0].clone();
+    assert_eq!(command, Command::Prompt("held".into()));
+
+    // The stdin write fails. The Harness may or may not have seen a partial line, so the
+    // answer is `uncertain`, but no accepted message may be lost and `resuming` must clear.
+    let failed = machine.written(op, Written::Failed, NOW);
+    let answer = reply(&failed, 2);
+    assert_eq!(
+        (answer.outcome, answer.reason),
+        (
+            ControlOutcome::Uncertain,
+            Some(ControlReason::NativeDeliveryUnknown)
+        )
+    );
+    let state = answer.state.expect("live state");
+    assert_eq!(state.condition, ExecutionCondition::Paused);
+    assert_eq!(
+        state.held_messages, 1,
+        "the popped message is restored; the Resume message that never left is dropped"
+    );
+
+    // No stale `resuming`: the next Resume is attempted instead of `requestInFlight`.
+    let again = machine.control(3, &request("r2", ControlOperation::Resume, None), NOW);
+    assert!(no_reply(&again), "the retry is delivered, not refused");
+    let (_, command) = commands(&again)[0].clone();
+    assert_eq!(command, Command::Prompt("held".into()));
+}
+
+#[test]
+fn a_late_resume_rejection_keeps_a_follow_up_accepted_meanwhile() {
+    let mut machine = paused_pi(vec!["first".into()]);
+    let actions = machine.control(
+        2,
+        &request("r", ControlOperation::Resume, Some("resume-msg")),
+        NOW,
+    );
+    let (op, command) = commands(&actions)[0].clone();
+    assert_eq!(command, Command::Prompt("first".into()));
+
+    // The native response times out; the Resume message stays queued behind `first`.
+    let timed_out = machine.timer(
+        Timer::Response(op),
+        NOW + i64::try_from(RESPONSE_BOUND.as_millis()).expect("bound"),
+    );
+    assert_eq!(
+        reply(&timed_out, 2).reason,
+        Some(ControlReason::NativeDeliveryUnknown)
+    );
+    assert_eq!(machine.state().held_messages, 1);
+
+    // A follow-up accepted while the original response is in flight joins the queue.
+    let follow = machine.control(3, &append("f", "follow-up", AppendDelivery::FollowUp), NOW);
+    let answer = reply(&follow, 3);
+    assert_eq!(answer.outcome, ControlOutcome::Accepted);
+    assert_eq!(answer.reason, Some(ControlReason::HeldByWorker));
+    assert_eq!(machine.state().held_messages, 2);
+
+    // The late rejection rolls back only the Resume's own appended entry.
+    let late = machine.native(
+        Native::Response {
+            op,
+            result: Err("no".into()),
+        },
+        NOW,
+    );
+    assert!(
+        no_reply(&late),
+        "the call was already answered as uncertain"
+    );
+    let state = machine.state();
+    assert_eq!(state.condition, ExecutionCondition::Paused);
+    assert_eq!(
+        state.held_messages, 2,
+        "the restored message and the later follow-up are both held"
+    );
+
+    // FIFO: the restored message runs first, then the follow-up on the next turn.
+    let resumed = machine.control(4, &request("r2", ControlOperation::Resume, None), NOW);
+    let (op, command) = commands(&resumed)[0].clone();
+    assert_eq!(command, Command::Prompt("first".into()));
+    let _ = machine.written(op, Written::Ok, NOW);
+    let _ = machine.native(Native::TurnStarted, NOW);
+    let _ = machine.native(
+        Native::Response {
+            op,
+            result: Ok(NativeReply::default()),
+        },
+        NOW,
+    );
+    let settled = machine.native(Native::Settled, NOW);
+    let (_, command) = commands(&settled)[0].clone();
+    assert_eq!(command, Command::Prompt("follow-up".into()));
+}

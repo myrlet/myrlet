@@ -39,9 +39,34 @@ impl Machine {
                     Some(ControlReason::NoActiveTurn),
                 );
             }
-            Purpose::Resume { call, .. }
-            | Purpose::Steer { call }
-            | Purpose::FollowUp { call, .. } => {
+            Purpose::Resume {
+                call,
+                popped,
+                appended,
+            } => {
+                // A failed write is ambiguous: the Harness may have received a partial line
+                // (which its line framing discards) or nothing. Never drop accepted work:
+                // put the popped message back and remove exactly the appended Resume text,
+                // then clear `resuming` so a retry is not blocked by stale state. The
+                // driver closes the control channel after a failed write, so this restore
+                // cannot double-deliver a truncated frame.
+                if let Some(id) = appended {
+                    self.remove_held(id);
+                }
+                if let Some(text) = popped {
+                    self.push_held_front(text);
+                }
+                if let Pause::Paused { resuming, .. } = &mut self.pause {
+                    *resuming = false;
+                }
+                self.reply(
+                    call,
+                    ControlOutcome::Uncertain,
+                    None,
+                    Some(ControlReason::NativeDeliveryUnknown),
+                );
+            }
+            Purpose::Steer { call } | Purpose::FollowUp { call, .. } => {
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,
@@ -91,11 +116,13 @@ impl Machine {
                     }
                 }
                 Err(_) => {
-                    if appended {
-                        self.held.pop_back();
+                    // Roll back by identity: a Follow-up accepted while this response was
+                    // in flight must stay queued behind the restored message.
+                    if let Some(id) = appended {
+                        self.remove_held(id);
                     }
                     if let Some(text) = popped {
-                        self.held.push_front(text);
+                        self.push_held_front(text);
                     }
                     if let Pause::Paused { resuming, .. } = &mut self.pause {
                         *resuming = false;
@@ -136,7 +163,9 @@ impl Machine {
                 ),
                 Ok(_) => {}
                 // The Harness refused to queue it: the Worker holds it for the next turn.
-                Err(_) if timed_out => self.held.push_back(text),
+                Err(_) if timed_out => {
+                    self.push_held_back(text);
+                }
                 Err(_) => self.hold(call, text),
             },
             Purpose::ClearForPause => match result {
@@ -244,9 +273,17 @@ impl Machine {
         }
         flight.timed_out = true;
         match flight.purpose.clone() {
-            Purpose::Resume { call, .. }
-            | Purpose::Steer { call }
-            | Purpose::FollowUp { call, .. } => {
+            Purpose::Resume { call, .. } => {
+                // The answer may still arrive; keep the operation in flight (marked timed
+                // out) so a late rejection or success is applied to the same call.
+                self.reply(
+                    call,
+                    ControlOutcome::Uncertain,
+                    None,
+                    Some(ControlReason::NativeDeliveryUnknown),
+                );
+            }
+            Purpose::Steer { call } | Purpose::FollowUp { call, .. } => {
                 self.reply(
                     call,
                     ControlOutcome::Uncertain,
@@ -296,7 +333,7 @@ impl Machine {
     /// Natively queued texts withdrawn by `clear_queue` run before anything held later.
     fn restore_cleared(&mut self, cleared: Vec<String>) {
         for text in cleared.into_iter().rev() {
-            self.held.push_front(text);
+            self.push_held_front(text);
         }
         self.native_queued = 0;
     }

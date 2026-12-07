@@ -9,7 +9,8 @@
  * Every user action carries a fresh Client-chosen `requestId`. An `uncertain`
  * answer is never retried automatically: retrying re-sends the SAME request
  * (same ID, operation and message), which the Worker answers from its recorded
- * window instead of applying twice.
+ * window instead of applying twice. An action reports `true` only for a
+ * definitive answer, so a caller holding a draft keeps it on `uncertain`.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -67,8 +68,10 @@ export interface TaskControlState {
   readonly retryable: boolean;
   /**
    * Each action resolves to `true` only when the request reached the Hub and its
-   * answer is definitive; an ambiguous transport failure resolves `false` and
-   * keeps the same request for an explicit same-ID retry.
+   * answer is definitive (`accepted`, `rejected`, `unsupported`, `unavailable`).
+   * An `uncertain` answer — whether the Hub reported it or a transport failure
+   * was ambiguous (status 0 or 5xx) — resolves `false` and keeps the exact
+   * request for an explicit same-ID retry.
    */
   readonly pause: () => Promise<boolean>;
   readonly resume: (message?: string) => Promise<boolean>;
@@ -242,7 +245,9 @@ export function useTaskControl({
         /* The answer's own state can be stale by the next tick; read again now
            (the contract asks for an immediate status read after each action). */
         void readStatus();
-        return true;
+        /* Only a definitive answer may release a caller's draft; an `uncertain`
+           one is retried with the same request ID. */
+        return reply.outcome !== "uncertain";
       } catch (sendError) {
         if (isAbortError(sendError) || token !== actionTokenRef.current) return false;
         /* A network failure (status 0) or a 5xx may arrive after the Hub or the

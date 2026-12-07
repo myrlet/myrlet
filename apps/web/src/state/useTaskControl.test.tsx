@@ -134,9 +134,11 @@ describe("useTaskControl", () => {
       useTaskControl({ taskId: "task-live", active: true, clientRef }),
     );
 
+    let sent: boolean | undefined;
     await act(async () => {
-      await result.current.pause();
+      sent = await result.current.pause();
     });
+    expect(sent).toBe(false);
     expect(fake.sendTaskControl).toHaveBeenCalledTimes(1);
     const first = fake.sendTaskControl.mock.calls[0][1];
     expect(first).toMatchObject({ operation: "pause" });
@@ -191,6 +193,35 @@ describe("createControlRequestId", () => {
       operation: "append",
       message: "Keep this text",
     });
+  });
+
+  it("resolves true only for a definitive Hub answer", async () => {
+    const fake = fakeClient();
+    const clientRef = { current: fake.client };
+    const { result } = renderHook(() =>
+      useTaskControl({ taskId: "task-live", active: true, clientRef }),
+    );
+
+    let accepted: boolean | undefined;
+    await act(async () => {
+      accepted = await result.current.pause();
+    });
+    expect(accepted).toBe(true);
+
+    fake.sendTaskControl.mockResolvedValueOnce({
+      taskId: "task-live",
+      requestId: "req",
+      operation: "pause",
+      outcome: "rejected",
+      reason: "notPaused",
+    } satisfies TaskControlReply);
+    let rejected: boolean | undefined;
+    await act(async () => {
+      rejected = await result.current.pause();
+    });
+    expect(rejected).toBe(true);
+    expect(result.current.answer?.reply.outcome).toBe("rejected");
+    expect(result.current.retryable).toBe(false);
   });
 
   it("never sends an action while the live control is inactive", async () => {

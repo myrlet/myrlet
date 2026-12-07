@@ -42,8 +42,11 @@ enum Purpose {
     Next,
     Resume {
         call: Call,
+        /// The held message this Resume removed to send first; restored on rejection.
         popped: Option<String>,
-        appended: bool,
+        /// The exact held entry this Resume appended for delivery after it; removed by
+        /// identity on rejection or write failure so a later Follow-up is never touched.
+        appended: Option<u64>,
     },
     Steer {
         call: Call,
@@ -94,12 +97,14 @@ pub struct Machine {
     turn_active: bool,
     turn_ready: bool,
     pause: Pause,
-    held: VecDeque<String>,
+    held: VecDeque<Held>,
     native_queued: u32,
     closing: bool,
     ended: bool,
     inflight: HashMap<Op, InFlight>,
     next_op: Op,
+    /// Monotonic identity of held entries, so a rollback removes exactly its own entry.
+    next_held: u64,
     pause_gen: u64,
     /// Outstanding calls and the request ID each answers.
     calls: HashMap<Call, String>,
@@ -111,6 +116,15 @@ pub struct Machine {
 mod control;
 mod handlers;
 mod turns;
+
+/// One message held by the Worker for a later turn. The identity is internal to the
+/// machine: it lets a Resume roll back only the entry it inserted, even when later
+/// follow-ups were accepted while its native response was still in flight.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Held {
+    id: u64,
+    text: String,
+}
 
 impl Machine {
     pub fn new(profile: Profile) -> Self {
@@ -126,6 +140,7 @@ impl Machine {
             ended: false,
             inflight: HashMap::new(),
             next_op: 0,
+            next_held: 0,
             pause_gen: 0,
             calls: HashMap::new(),
             recent: Recent::default(),
@@ -338,6 +353,33 @@ impl Machine {
             },
         );
         self.out.push(Action::Native { op, command });
+    }
+
+    /// Hold a message at the back and return its identity.
+    fn push_held_back(&mut self, text: String) -> u64 {
+        self.next_held += 1;
+        let id = self.next_held;
+        self.held.push_back(Held { id, text });
+        id
+    }
+
+    /// Hold a message at the front (a withdrawn or restored earlier message).
+    fn push_held_front(&mut self, text: String) {
+        self.next_held += 1;
+        let id = self.next_held;
+        self.held.push_front(Held { id, text });
+    }
+
+    /// Remove the next message to run.
+    fn take_held_front(&mut self) -> Option<String> {
+        self.held.pop_front().map(|held| held.text)
+    }
+
+    /// Remove exactly the entry `id`, leaving every later accepted message in place.
+    fn remove_held(&mut self, id: u64) {
+        if let Some(index) = self.held.iter().position(|held| held.id == id) {
+            self.held.remove(index);
+        }
     }
 }
 
