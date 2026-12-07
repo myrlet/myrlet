@@ -31,6 +31,8 @@ pub const LOCAL_ADMIN_TIMEOUT: Duration = Duration::from_secs(30);
 pub enum LocalAdminCommand {
     /// Pending Device Authorization requests.
     DeviceRequestsList,
+    /// Both pending requests and issued credentials, for `auth local devices list`.
+    DevicesList,
     /// Approve one pending request so the CLI may redeem it once.
     DeviceRequestApprove { request_id: String },
     /// Deny one pending request.
@@ -52,6 +54,7 @@ impl LocalAdminCommand {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::DeviceRequestsList => "device_requests_list",
+            Self::DevicesList => "devices_list",
             Self::DeviceRequestApprove { .. } => "device_request_approve",
             Self::DeviceRequestDeny { .. } => "device_request_deny",
             Self::CredentialRevoke { .. } => "credential_revoke",

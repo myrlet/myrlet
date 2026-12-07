@@ -43,9 +43,14 @@ async fn run_remote<W: Write>(
         AuthCommand::Logout => logout(env, json, stdout),
         AuthCommand::DevicesList => {
             let admin = admin(env).await?;
-            let list = admin.list_device_requests().await.map_err(runtime)?;
-            render(stdout, &list, json, |out| {
-                output::device_request_list(out, &list)
+            let requests = admin.list_device_requests().await.map_err(runtime)?;
+            let credentials = admin.list_credentials().await.map_err(runtime)?;
+            let view = DevicesListView {
+                requests: requests.requests,
+                credentials: credentials.credentials,
+            };
+            render(stdout, &view, json, |out| {
+                super::super::output::auth::devices_list(out, &view)
             })
         }
         AuthCommand::DevicesApprove { request_id } => {
@@ -81,6 +86,16 @@ async fn run_remote<W: Write>(
         }
         AuthCommand::Local(_) => unreachable!("local commands are dispatched before this call"),
     }
+}
+
+/// Both device-side reads `auth devices list` shows: pending requests and issued
+/// credentials. An issued credential no longer appears as a pending request, so the
+/// operator needs the credential IDs to revoke one with Web disabled.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DevicesListView {
+    pub(crate) requests: Vec<myrlet_protocol::AdminDeviceRequestSummary>,
+    pub(crate) credentials: Vec<myrlet_protocol::AdminCredentialSummary>,
 }
 
 /// Build an Admin-authenticated remote client, verifying Hub binding first.

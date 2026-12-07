@@ -20,9 +20,12 @@ pub fn run_local_admin(
     let mut events = Vec::new();
     let mut reply = LocalAdminReply::ok(command, "");
     match command {
-        LocalAdminCommand::DeviceRequestsList => {
+        LocalAdminCommand::DeviceRequestsList | LocalAdminCommand::DevicesList => {
             reply.requests = list_pending_device_requests(conn, now_ms)?;
-            reply.message = "pending device requests".to_string();
+            if matches!(command, LocalAdminCommand::DevicesList) {
+                reply.credentials = list_admin_credentials(conn)?;
+            }
+            reply.message = "device requests".to_string();
         }
         LocalAdminCommand::DeviceRequestApprove { request_id } => {
             let tx = conn.transaction()?;

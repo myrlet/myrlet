@@ -24,23 +24,6 @@ pub(super) fn ensure_same_origin(headers: &HeaderMap) -> Result<(), ApiError> {
     }
 }
 
-/// Logout checks the `Origin` only when the browser sent one: a command-line client with
-/// no cookie has nothing to protect.
-pub(super) fn ensure_same_origin_or_absent(headers: &HeaderMap) -> Result<(), ApiError> {
-    match headers
-        .get(axum::http::header::ORIGIN)
-        .and_then(|value| value.to_str().ok())
-    {
-        None => Ok(()),
-        Some(origin) if origin_matches(origin, headers) => Ok(()),
-        Some(_) => Err(ApiError::forbidden(
-            "the request origin does not match this Hub",
-            "admin",
-            "admin",
-        )),
-    }
-}
-
 /// Whether `origin` names this request's own scheme and authority.
 pub(super) fn origin_matches(origin: &str, headers: &HeaderMap) -> bool {
     let Some(host) = headers

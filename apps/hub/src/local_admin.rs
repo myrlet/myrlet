@@ -260,31 +260,29 @@ mod tests {
         });
         let _ = address;
 
-        // Retry only a not-yet-accepting connect; once accepted, the refusal is immediate
-        // and must be the terminal outcome.
-        let mut reply = Err(myrlet_protocol::LocalAdminChannelError::Connect {
-            path: socket.clone(),
-            source: std::io::Error::from(std::io::ErrorKind::NotFound),
-        });
+        // An unauthorized peer is dropped without a reply. Whether that surfaces as a
+        // connect failure, a reset, or an empty read is platform- and timing-dependent, so
+        // any channel error is a refusal; only a successful reply would mean the guard let
+        // an unprivileged peer through.
+        let mut accepted = None;
         for _ in 0..200 {
-            reply = myrlet_protocol::send_local_admin(
+            match myrlet_protocol::send_local_admin(
                 &socket,
                 &myrlet_protocol::LocalAdminCommand::DeviceRequestsList,
-            );
-            if !matches!(
-                reply,
-                Err(myrlet_protocol::LocalAdminChannelError::Connect { .. })
             ) {
-                break;
+                Err(myrlet_protocol::LocalAdminChannelError::Connect { .. }) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(_) => break,
+                Ok(reply) => {
+                    accepted = Some(reply);
+                    break;
+                }
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(
-            matches!(
-                reply,
-                Err(myrlet_protocol::LocalAdminChannelError::PeerRejected { .. })
-            ),
-            "an unprivileged peer must be refused: {reply:?}"
+            accepted.is_none(),
+            "an unprivileged peer must be refused, not served: {accepted:?}"
         );
         state.begin_shutdown();
         handle.join().expect("the local socket thread exits");

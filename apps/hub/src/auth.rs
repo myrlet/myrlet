@@ -176,6 +176,11 @@ async fn cli_admin(state: &HubState, token: &str) -> Result<Option<AdminCredenti
 
 /// Resolve the remote Admin principal from the Web cookie.
 async fn web_admin(state: &HubState, token: &str) -> Result<Option<AdminCredential>, ApiError> {
+    // With the Web UI disabled, the browser surface does not authenticate at all, even with
+    // a previously issued cookie or the still-provisioned Web token.
+    if !state.config.ui_enabled {
+        return Ok(None);
+    }
     let found = state
         .store
         .authenticate_web_token(token.to_string())

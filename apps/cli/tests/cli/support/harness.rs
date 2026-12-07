@@ -148,6 +148,29 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/health",
             get(|| async { Json(json!({ "status": "ok", "hubId": "hub_cli_stub" })) }),
         )
+        .route(
+            "/v1/admin/device-requests",
+            get(|| async {
+                Json(json!({ "requests": [{
+                    "requestId": "req_1", "userCode": "7K3M9QZX",
+                    "createdAtMs": 1, "expiresAtMs": 2
+                }] }))
+            }),
+        )
+        .route(
+            "/v1/admin/credentials",
+            get(|| async {
+                Json(json!({ "credentials": [{
+                    "credentialId": "adm_1", "createdAtMs": 1
+                }] }))
+            }),
+        )
+        .route(
+            "/v1/admin/credentials/:id",
+            axum::routing::delete(|axum::extract::Path(_id): axum::extract::Path<String>| async {
+                StatusCode::NO_CONTENT
+            }),
+        )
         .route("/v1/snapshot", get(|| async { Json(snapshot_value()) }))
         .route("/v1/stats", get(|| async { Json(stats_value()) }))
         .route(

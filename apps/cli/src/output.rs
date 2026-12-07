@@ -7,15 +7,15 @@ use std::io::{self, Write};
 use myrlet_protocol::{ContextPage, GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressSummary};
 use serde::Serialize;
 
-mod auth;
+pub(crate) mod auth;
 mod context;
 mod setup;
 mod tasks;
 mod workers;
 
 pub use self::auth::{
-    approved_device, credential_list, denied_device, device_request_list, local_admin_reply,
-    login_complete, login_started, logout, revoked_credential, rotated_web_token, status,
+    approved_device, denied_device, local_admin_reply, login_complete, login_started, logout,
+    revoked_credential, rotated_web_token, status,
 };
 pub use self::context::{binding_record, prompt_list, prompt_record, skill_list, skill_record};
 pub use self::setup::{

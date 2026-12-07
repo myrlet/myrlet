@@ -555,3 +555,111 @@ async fn issue_device_credential(hub: &Hub) -> (String, String) {
         approved["credential"].as_str().unwrap().to_string(),
     )
 }
+
+#[tokio::test]
+async fn logout_requires_a_same_origin_request_even_without_an_origin_header() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    let cookie = login(&hub, &token).await;
+
+    let missing = reqwest::Client::new()
+        .post(format!("{}/v1/auth/web/logout", hub.base))
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status().as_u16(), 403);
+
+    let cross = reqwest::Client::new()
+        .post(format!("{}/v1/auth/web/logout", hub.base))
+        .header(ORIGIN, "https://evil.example")
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cross.status().as_u16(), 403);
+
+    // The cookie still works: the refused logouts changed nothing.
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
+            .await
+            .0,
+        200
+    );
+}
+
+#[tokio::test]
+async fn disabling_the_ui_rejects_web_login_and_an_existing_cookie() {
+    let hub = start_with_ui(false).await;
+    let token = create_web_token(&hub).await;
+
+    let (status, _) = post_login(&hub, &token, Some(&hub.base)).await;
+    assert_eq!(status, 404, "Web login is unavailable with the UI disabled");
+
+    // Any Web cookie is rejected on an API-only Hub.
+    let cookie = format!("myrlet_admin={token}");
+    let read = hub
+        .request_with_cookie("GET", "/v1/snapshot", &cookie)
+        .await;
+    assert_eq!(read.0, 401, "{}", read.1);
+
+    // CLI Admin and Local Root still work with the UI disabled.
+    assert_eq!(hub.get_admin("/v1/snapshot").await.0, 200);
+    let (reply, _) = hub
+        .store()
+        .run_local_admin(
+            myrlet_protocol::LocalAdminCommand::DevicesList,
+            myrlet_hub::state::now_ms(),
+        )
+        .await
+        .unwrap();
+    assert!(reply.ok);
+}
+
+#[tokio::test]
+async fn listing_devices_includes_issued_credentials_for_headless_revoke() {
+    let hub = start().await;
+    let (credential_id, token) = issue_device_credential(&hub).await;
+
+    let (status, credentials) = hub.get_admin("/v1/admin/credentials").await;
+    assert_eq!(status, 200, "{credentials}");
+    let ids: Vec<&str> = credentials["credentials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["credentialId"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&credential_id.as_str()), "{credentials}");
+
+    // Revoke by the ID the list reported, then confirm the credential is dead.
+    let revoked = hub
+        .delete_admin(&format!("/v1/admin/credentials/{credential_id}"))
+        .await;
+    assert_eq!(revoked.0, 204, "{}", revoked.1);
+    assert_eq!(
+        hub.request("GET", "/v1/snapshot", Some(&token), None, None)
+            .await
+            .0,
+        401
+    );
+}
+
+#[tokio::test]
+async fn a_revoked_credential_is_rejected_before_any_new_stream_opens() {
+    let hub = start().await;
+    let (credential_id, token) = issue_device_credential(&hub).await;
+    for index in 0..20 {
+        publish_task(&hub, &format!("backfill-{index}")).await;
+    }
+    let response = hub
+        .delete_admin(&format!("/v1/admin/credentials/{credential_id}"))
+        .await;
+    assert_eq!(response.0, 204, "{}", response.1);
+    publish_task(&hub, "after-revoke").await;
+
+    // The revoked credential cannot open a new stream, replay included.
+    let denied = hub
+        .request("GET", "/v1/events", Some(&token), None, None)
+        .await;
+    assert_eq!(denied.0, 401, "{}", denied.1);
+}

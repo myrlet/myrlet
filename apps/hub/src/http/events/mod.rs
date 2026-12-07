@@ -144,13 +144,45 @@ fn event_stream(
                 if state.is_shutting_down() {
                     return;
                 }
-                if stream_auth.as_ref().is_some_and(StreamAuth::needs_revalidation)
-                    && Instant::now() >= deadline
-                {
-                    deadline = Instant::now() + interval;
-                    tick.as_mut().reset(deadline);
-                    if !reauthorized(&state, stream_auth.as_ref()).await {
-                        return;
+                // A credential change committed since the last wakeup may sit *ahead* of this
+                // pending frame in sequence order, so the per-event check below would not see
+                // it yet — an already-loaded batch would replay past it. Re-read the durable
+                // log after `last_sent` on each wakeup and revalidate before yielding another
+                // pending frame, so a revocation ends the stream before any later protected
+                // frame is written. This runs mid-replay, not only between batches.
+                if stream_auth.as_ref().is_some_and(StreamAuth::needs_revalidation) {
+                    let Some(auth) = stream_auth.as_ref() else { unreachable!() };
+                    match state
+                        .store
+                        .list_events_after(
+                            last_sent,
+                            EVENT_RETENTION_WINDOW,
+                            EVENT_RETENTION_WINDOW,
+                        )
+                        .await
+                    {
+                        Ok(committed) => {
+                            if committed
+                                .iter()
+                                .any(|row| is_trust_event_for(row, auth))
+                                && !reauthorize(&state, auth).await
+                            {
+                                return;
+                            }
+                        }
+                        // Lost retention or a store failure: end fail-closed.
+                        Err(_) => return,
+                    }
+                    if Instant::now() >= deadline {
+                        deadline = Instant::now() + interval;
+                        tick.as_mut().reset(deadline);
+                        if !reauthorize(&state, auth).await {
+                            return;
+                        }
+                    }
+                    // Keep the batch position honest: a wakeup only says "the log advanced".
+                    if let Ok(true) = wakeup.has_changed() {
+                        let _ = wakeup.borrow_and_update();
                     }
                 }
                 if !authorized_to_emit(&state, stream_auth.as_ref(), &event).await {

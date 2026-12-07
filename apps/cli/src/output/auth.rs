@@ -5,10 +5,9 @@
 
 use std::io::{self, Write};
 
-use myrlet_protocol::{
-    AdminCredentialListResponse, AdminDeviceRequestListResponse, LocalAdminReply,
-    RotateWebAdminTokenResponse,
-};
+use myrlet_protocol::{LocalAdminReply, RotateWebAdminTokenResponse};
+
+use crate::commands::auth::DevicesListView;
 
 /// `auth login` start: the operator approves `requestId`/`userCode` elsewhere.
 pub fn login_started<W: Write>(
@@ -74,17 +73,44 @@ pub fn logout<W: Write>(out: &mut W, removed: bool, _json: bool) -> io::Result<(
 /// `auth devices list`: pending Device Authorization requests.
 pub fn device_request_list<W: Write>(
     out: &mut W,
-    response: &AdminDeviceRequestListResponse,
+    requests: &[myrlet_protocol::AdminDeviceRequestSummary],
 ) -> io::Result<()> {
-    if response.requests.is_empty() {
+    if requests.is_empty() {
         return writeln!(out, "No pending device authorization requests.");
     }
     writeln!(out, "REQUEST ID | USER CODE | EXPIRES AT (MS)")?;
-    for request in &response.requests {
+    for request in requests {
         writeln!(
             out,
             "{}  {}  {}",
             request.request_id, request.user_code, request.expires_at_ms
+        )?;
+    }
+    Ok(())
+}
+
+/// `auth devices list`: pending requests, then issued credentials (with the IDs to revoke).
+pub(crate) fn devices_list<W: Write>(out: &mut W, view: &DevicesListView) -> io::Result<()> {
+    device_request_list(out, &view.requests)?;
+    writeln!(out)?;
+    credential_list(out, &view.credentials)
+}
+
+/// `auth devices list` also shows issued credentials so an operator can find the ID to
+/// revoke. Used by the Hub-local list, which pairs both reads in one operation.
+pub fn credential_list<W: Write>(
+    out: &mut W,
+    credentials: &[myrlet_protocol::AdminCredentialSummary],
+) -> io::Result<()> {
+    if credentials.is_empty() {
+        return writeln!(out, "No Admin CLI credentials are issued.");
+    }
+    writeln!(out, "CREDENTIAL ID | CREATED AT (MS)")?;
+    for credential in credentials {
+        writeln!(
+            out,
+            "{}  {}",
+            credential.credential_id, credential.created_at_ms
         )?;
     }
     Ok(())
@@ -134,46 +160,15 @@ pub fn local_admin_reply<W: Write>(out: &mut W, reply: &LocalAdminReply) -> io::
         return Ok(());
     }
     if !reply.requests.is_empty() {
-        writeln!(out, "REQUEST ID | USER CODE | EXPIRES AT (MS)")?;
-        for request in &reply.requests {
-            writeln!(
-                out,
-                "{}  {}  {}",
-                request.request_id, request.user_code, request.expires_at_ms
-            )?;
+        device_request_list(out, &reply.requests)?;
+        if !reply.credentials.is_empty() {
+            writeln!(out)?;
+            credential_list(out, &reply.credentials)?;
         }
         return Ok(());
     }
     if !reply.credentials.is_empty() {
-        writeln!(out, "CREDENTIAL ID | CREATED AT (MS)")?;
-        for credential in &reply.credentials {
-            writeln!(
-                out,
-                "{}  {}",
-                credential.credential_id, credential.created_at_ms
-            )?;
-        }
-        return Ok(());
+        return credential_list(out, &reply.credentials);
     }
     writeln!(out, "{}", reply.message)
-}
-
-/// `auth devices list` credentials view is exposed through `auth devices list` only for
-/// device requests; the credential list shares the same rendering shape.
-pub fn credential_list<W: Write>(
-    out: &mut W,
-    response: &AdminCredentialListResponse,
-) -> io::Result<()> {
-    if response.credentials.is_empty() {
-        return writeln!(out, "No Admin CLI credentials are issued.");
-    }
-    writeln!(out, "CREDENTIAL ID | CREATED AT (MS)")?;
-    for credential in &response.credentials {
-        writeln!(
-            out,
-            "{}  {}",
-            credential.credential_id, credential.created_at_ms
-        )?;
-    }
-    Ok(())
 }

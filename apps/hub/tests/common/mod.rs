@@ -527,18 +527,24 @@ fn find_double_newline(buffer: &[u8]) -> Option<usize> {
 
 /// Open the global SSE stream as `token` and assert it was authorized.
 pub async fn open_events(hub: &Hub, token: &str, cursor: Option<u64>) -> SseStream {
+    open_events_to(hub, &hub.base, token, cursor).await
+}
+
+/// Open the global SSE stream against an alternate base URL (a backpressure proxy).
+pub async fn open_events_to(hub: &Hub, base: &str, token: &str, cursor: Option<u64>) -> SseStream {
     let path = match cursor {
         Some(seq) => format!("/v1/events?cursor={seq}"),
         None => "/v1/events".to_string(),
     };
     let response = reqwest::Client::new()
-        .get(format!("{}{path}", hub.base))
+        .get(format!("{base}{path}"))
         .bearer_auth(token)
         .header("Accept", "text/event-stream")
         .send()
         .await
         .unwrap();
     assert_eq!(response.status().as_u16(), 200, "SSE open rejected");
+    let _ = hub;
     SseStream::new(response)
 }
 

@@ -190,3 +190,40 @@ async fn auth_local_fails_closed_without_a_socket_and_never_uses_http() {
     // The local family never translated into an HTTP request.
     assert!(hub.all().is_empty(), "{:?}", hub.all());
 }
+
+#[tokio::test]
+async fn devices_list_shows_issued_credentials_and_revoke_uses_the_listed_id() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer");
+    save_admin(home.path(), "hub_cli_stub", &url, "{{SECRET_hxhw2ihd}}");
+
+    let (code, out, err) = run_with_home(
+        &["--json", "auth", "devices", "list"],
+        &url,
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let listed: Value = serde_json::from_str(&out).unwrap();
+    // Both the pending request and the issued credential (with the ID to revoke) appear.
+    assert_eq!(listed["requests"][0]["requestId"], "req_1");
+    let credential_id = listed["credentials"][0]["credentialId"].as_str().unwrap();
+    assert_eq!(credential_id, "adm_1");
+
+    let (code, _, err) = run_with_home(
+        &["auth", "devices", "revoke", credential_id],
+        &url,
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let revoked = hub
+        .all()
+        .into_iter()
+        .find(|request| request.method == "DELETE")
+        .expect("a DELETE request");
+    assert_eq!(revoked.path, "/v1/admin/credentials/adm_1");
+}

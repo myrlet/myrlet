@@ -118,7 +118,31 @@ impl Entrypoint {
         // over Local Root, which accepts only UID 0; an unprivileged test process cannot
         // claim that, so the fixture supplies the same kind of revocable per-device
         // credential the operator bootstrap produces.
+        // Pre-seed the same root-only Admin home the entrypoint reads, because an
+        // unprivileged test process cannot be the UID-0 peer Local Root requires. The seed
+        // creates the schema and the credential in one SQLite file, so it must precede the
+        // Hub's first start. The entrypoint itself writes hub.yaml; create it here so the
+        // seed's store opens the same file the Hub will.
+        // Seed the Hub database with the SAME writer the Hub uses, so the schema, the
+        // stable hubId, and the credential row are created together before first start.
+        let admin_home = home.join("operator-home");
+        myrlet_protocol::ensure_private_dir(&admin_home).expect("admin home");
         crate::harness::prepare_seeded_home(home, &hub_url);
+        // Copy the entrypoint's own credential into its root-only home.
+        std::fs::copy(
+            home.join("credentials.json"),
+            admin_home.join("credentials.json"),
+        )
+        .expect("copy admin credential into the root-only home");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                admin_home.join("credentials.json"),
+                std::fs::Permissions::from_mode(0o600),
+            )
+            .expect("admin credential mode");
+        }
         let log = std::fs::File::create(log_path).expect("create entrypoint log");
         // Configuration is YAML only: the test points the Hub at `hub/hub.yaml` before the
         // entrypoint starts, so no environment variable configures the bind address.
@@ -132,8 +156,10 @@ impl Entrypoint {
                 command.env_remove("MYRLET_WORKER_EXECUTION_BOUNDARY");
             }
         }
+        // The root-only Admin home is under the test's disposable tree, never /var.
         let child = command
             .env("MYRLET_HOME", home)
+            .env("MYRLET_ADMIN_HOME", &admin_home)
             .env("MYRLET_HUB_BIN", hub)
             .env("MYRLET_WORKER_BIN", worker)
             .env("MYRLET_CLI_BIN", cli)
@@ -249,12 +275,12 @@ impl Entrypoint {
     /// The operator credential home for this instance, or `None` before the entrypoint
     /// has bootstrapped its Admin credential.
     ///
-    /// The entrypoint keeps one Admin CLI credential in the data root (root-owned in the
-    /// image; owner-only here). This fixture copies it into a separate operator home so a
-    /// test can never disturb the entrypoint's own copy, exactly as a remote operator's
-    /// `myrlet auth login` produces an independent credential.
+    /// The entrypoint keeps its Admin CLI credential in the root-only `MYRLET_ADMIN_HOME`
+    /// (under the test's disposable tree here). This fixture copies it into a separate
+    /// operator home so a test can never disturb the entrypoint's own copy, exactly as a
+    /// remote operator's `myrlet auth login` produces an independent credential.
     fn operator_home(&self, home: &Path) -> Option<PathBuf> {
-        let source = home.join("credentials.json");
+        let source = home.join("operator-home").join("credentials.json");
         let operator_home = home.join("operator-home");
         let target = operator_home.join("credentials.json");
         if !target.exists() {

@@ -12,8 +12,9 @@ use super::origin::origin_matches;
 /// Middleware: a state-changing request that carries the Admin cookie must present a
 /// matching same-origin `Origin`, so a cross-site form cannot drive the Admin API.
 ///
-/// Logout is exempt: it only clears the calling browser's own cookie and grants nothing, and
-/// its handler already refuses a mismatched `Origin` when one is sent.
+/// Logout is exempt from this cookie-write guard only because its handler enforces the same
+/// same-origin `Origin` check directly (missing or mismatched both refused); it clears one
+/// browser's cookie and grants nothing.
 pub async fn same_origin_guard(
     State(_state): State<HubState>,
     request: axum::extract::Request,

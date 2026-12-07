@@ -10,7 +10,7 @@ use myrlet_protocol::{WEB_ADMIN_COOKIE, WEB_ADMIN_COOKIE_MAX_AGE_SECONDS};
 use crate::error::ApiError;
 use crate::state::HubState;
 
-use super::origin::{ensure_same_origin, ensure_same_origin_or_absent, request_is_https};
+use super::origin::{ensure_same_origin, request_is_https};
 
 /// Largest accepted Web login form body: one field with one token.
 const MAX_LOGIN_BODY_BYTES: usize = 8 * 1024;
@@ -24,23 +24,34 @@ pub async fn web_login(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
+    if !state.config.ui_enabled {
+        return Err(ApiError::not_found());
+    }
     let secure = request_is_https(&headers);
+    // The form cannot be a JSON command, so the origin and content-type checks stay here,
+    // outside the body read. The body itself is read inside `run_bounded`, so the same
+    // timeout and concurrency permit bound a slow or oversized login.
     ensure_same_origin(&headers)?;
     require_form_content_type(&headers)?;
-    let bytes = read_bounded(body, MAX_LOGIN_BODY_BYTES).await?;
-    let form = std::str::from_utf8(&bytes)
-        .map_err(|_| ApiError::bad_request("the login form is not valid UTF-8"))?;
-    let token = form_field(form, "token")
-        .ok_or_else(|| ApiError::bad_request("the login form must carry one `token` field"))?;
-    if state
-        .store
-        .authenticate_web_token(token.clone())
-        .await
-        .map_err(ApiError::from)?
-        .is_none()
-    {
-        return Err(ApiError::unauthorized());
-    }
+    let bounded = state.clone();
+    let token = crate::http::run_bounded(state, async move {
+        let bytes = read_bounded(body, MAX_LOGIN_BODY_BYTES).await?;
+        let form = std::str::from_utf8(&bytes)
+            .map_err(|_| ApiError::bad_request("the login form is not valid UTF-8"))?;
+        let token = form_field(form, "token")
+            .ok_or_else(|| ApiError::bad_request("the login form must carry one `token` field"))?;
+        if bounded
+            .store
+            .authenticate_web_token(token.clone())
+            .await
+            .map_err(ApiError::from)?
+            .is_none()
+        {
+            return Err(ApiError::unauthorized());
+        }
+        Ok(token)
+    })
+    .await?;
     let mut response = StatusCode::SEE_OTHER.into_response();
     response
         .headers_mut()
@@ -58,7 +69,9 @@ pub async fn web_logout(
     State(_state): State<HubState>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    ensure_same_origin_or_absent(&headers)?;
+    // Logout is a same-origin cookie operation; a missing Origin is refused like a
+    // mismatched one, so a bare cross-site form cannot silently clear a session either.
+    ensure_same_origin(&headers)?;
     let secure = request_is_https(&headers);
     let mut response = StatusCode::NO_CONTENT.into_response();
     if let Ok(cookie) = HeaderValue::from_str(&web_cookie("", secure, true)) {

@@ -22,6 +22,8 @@
 #
 # Environment:
 #   MYRLET_HOME          data root (default: /var/lib/myrlet)
+#   MYRLET_ADMIN_HOME    root-only CLI home holding this entrypoint's Admin credential
+#                        (default: /var/lib/myrlet-operator); never the shared data root
 #   MYRLET_WORKER_EXECUTION_BOUNDARY
 #                        required to be exactly `shared`: this image always gives its Hub
 #                        and local Worker one data root, and the Worker refuses that layout
@@ -103,12 +105,21 @@ fi
 
 MYRLET_HOME="${MYRLET_HOME:-/var/lib/myrlet}"
 export MYRLET_HOME
-# A bind-mounted data root may belong to a different owner; the service identity must
-# own what the Hub and Worker write. This is the image's own private root, never an
-# operator file tree.
-if [ "$(id -u)" -eq 0 ] && [ -d "$MYRLET_HOME" ] \
-  && [ "$(stat -c '%u' "$MYRLET_HOME")" != "$SERVICE_UID" ]; then
-  chown "$SERVICE_UID:$SERVICE_GID" "$MYRLET_HOME"
+
+# This entrypoint's Admin CLI credential lives in a root-only home, never in the shared
+# data root that the Worker and every Harness can write. Hub Local Root is reached by
+# passing the Hub's MYRLET_HOME to the explicit `auth local` calls below; the credential
+# file itself stays out of any directory the service user can replace.
+MYRLET_ADMIN_HOME="${MYRLET_ADMIN_HOME:-/var/lib/myrlet-operator}"
+export MYRLET_ADMIN_HOME
+if [ "$(id -u)" -eq 0 ]; then
+  # Root creates and owns the service data root; the Hub and Worker then run as UID 10001.
+  install -d -m 0700 -o "$SERVICE_UID" -g "$SERVICE_GID" "$MYRLET_HOME"
+  install -d -m 0700 -o 0 -g 0 "$MYRLET_ADMIN_HOME"
+else
+  # An unprivileged test run has no second identity to protect; keep the home private to
+  # the invoking user instead.
+  install -d -m 0700 "$MYRLET_ADMIN_HOME"
 fi
 
 # This image always gives its Hub and its local Worker one `MYRLET_HOME`, so the Worker's
@@ -129,7 +140,12 @@ export MYRLET_WORKER_EXECUTION_BOUNDARY
 # of that same port.
 hub_dir="${MYRLET_HOME}/hub"
 hub_config="${hub_dir}/hub.yaml"
-install -d -m 0700 "$hub_dir"
+# The Hub runs as the service identity and must own its state subtree.
+if [ "$(id -u)" -eq 0 ]; then
+  install -d -m 0700 -o "$SERVICE_UID" -g "$SERVICE_GID" "$hub_dir"
+else
+  install -d -m 0700 "$hub_dir"
+fi
 if [ ! -f "$hub_config" ]; then
   log "no hub configuration at ${hub_config}; writing the default bindAddr 0.0.0.0:4140"
   (
@@ -173,7 +189,7 @@ hub_pid=$!
 # Authorization login, approves that request over hub/admin.sock, and stores the
 # resulting per-device credential. Hub and Worker (UID 10001) cannot read it, and
 # no Admin credential is ever passed through the environment.
-login_log="${MYRLET_HOME}/.entrypoint-login.log"
+login_log="${MYRLET_ADMIN_HOME}/.entrypoint-login.log"
 
 # Whether the Hub answers an unauthenticated HTTP request on its loopback port.
 # Bash's /dev/tcp keeps this probe dependency-free, since the image ships no curl.
@@ -196,8 +212,9 @@ hub_is_answering() {
 # credential behind) until the Hub is accepting requests, so the caller retries.
 bootstrap_admin() {
   local login_pid request_id
-  rm -f "$login_log" "${MYRLET_HOME}/credentials.json"
-  MYRLET_HUB_URL="$local_hub_url" "$CLI_BIN" auth login >"$login_log" 2>&1 &
+  rm -f "$login_log" "${MYRLET_ADMIN_HOME}/credentials.json"
+  MYRLET_HOME="$MYRLET_ADMIN_HOME" MYRLET_HUB_URL="$local_hub_url" \
+    "$CLI_BIN" auth login >"$login_log" 2>&1 &
   login_pid=$!
   request_id=""
   for _ in $(seq 1 5); do
@@ -225,12 +242,8 @@ bootstrap_admin() {
     return 1
   fi
   rm -f "$login_log"
-  [ -f "${MYRLET_HOME}/credentials.json" ] || return 1
-  if [ "$(id -u)" -eq 0 ]; then
-    # Keep the Admin credential off the Worker/Harness UID.
-    chown 0:0 "${MYRLET_HOME}/credentials.json"
-  fi
-  chmod 0600 "${MYRLET_HOME}/credentials.json"
+  [ -f "${MYRLET_ADMIN_HOME}/credentials.json" ] || return 1
+  chmod 0600 "${MYRLET_ADMIN_HOME}/credentials.json"
   return 0
 }
 
@@ -248,7 +261,8 @@ while [ "$waited" -lt "$READY_TIMEOUT_SECONDS" ]; do
   # Configuration exists (the fixture preseeded it, or a previous boot stored it) and the
   # Hub answers HTTP, so no new device credential is required on this start. Otherwise
   # Device Authorization bootstraps the first Admin credential over Local Root.
-  if hub_is_answering && { [ -f "${MYRLET_HOME}/credentials.json" ] || bootstrap_admin; }; then
+  if hub_is_answering \
+    && { [ -f "${MYRLET_ADMIN_HOME}/credentials.json" ] || bootstrap_admin; }; then
     ready=1
     break
   fi
@@ -272,7 +286,8 @@ worker_config="${worker_dir}/worker.yaml"
 # bound in this image's credential file — never by position in `workers list`.
 if [ ! -f "$worker_credentials" ]; then
   log "no worker credentials in ${worker_credentials}; enrolling a local worker"
-  if ! enroll_json="$(MYRLET_HUB_URL="$local_hub_url" "$CLI_BIN" --json workers enroll)"; then
+  if ! enroll_json="$(MYRLET_HOME="$MYRLET_ADMIN_HOME" MYRLET_HUB_URL="$local_hub_url" \
+    "$CLI_BIN" --json workers enroll)"; then
     die "workers enroll failed against ${local_hub_url}."
   fi
   # POSIX sed only: the image ships no Python and no jq.
@@ -281,7 +296,11 @@ if [ ! -f "$worker_credentials" ]; then
     die "could not extract an enrollmentCode from the Hub response: ${enroll_json}"
   fi
   # `worker pair` writes the Hub-assigned identity to credentials.json.
-  install -d -m 0700 "$worker_dir"
+  if [ "$(id -u)" -eq 0 ]; then
+    install -d -m 0700 -o "$SERVICE_UID" -g "$SERVICE_GID" "$worker_dir"
+  else
+    install -d -m 0700 "$worker_dir"
+  fi
   if ! pair_out="$(printf '%s\n' "$code" | as_service "$WORKER_BIN" pair --hub-url "$local_hub_url" 2>&1)"; then
     die "pairing the local worker failed: ${pair_out}"
   fi
@@ -311,7 +330,11 @@ log "local worker identity ${local_worker_id}"
 # (`0600`), hence the explicit `umask 077` around the write.
 if [ ! -f "$worker_config" ]; then
   log "writing default worker configuration to ${worker_config}"
-  install -d -m 0700 "$worker_dir"
+  if [ "$(id -u)" -eq 0 ]; then
+    install -d -m 0700 -o "$SERVICE_UID" -g "$SERVICE_GID" "$worker_dir"
+  else
+    install -d -m 0700 "$worker_dir"
+  fi
   (
     umask 077
     {
@@ -368,7 +391,7 @@ worker_pid=$!
 # only gate before it may claim. Repeating approval is harmless, so a container
 # restart re-converges without touching the Hub's policies or any other Worker.
 local_worker_admin() {
-  MYRLET_HUB_URL="$local_hub_url" "$CLI_BIN" --json "$@"
+  MYRLET_HOME="$MYRLET_ADMIN_HOME" MYRLET_HUB_URL="$local_hub_url" "$CLI_BIN" --json "$@"
 }
 
 converge_local_worker() {

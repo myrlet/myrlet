@@ -111,13 +111,16 @@ ENTRYPOINT ["/usr/local/bin/worker"]
 # `docker build .` builds the local all-in-one image. `myrlet-start` runs the Hub,
 # enrolls and pairs a local Worker on first boot, then supervises both under
 # `tini` (PID 1) so `docker stop` reaches both daemons.
+#
+# This entrypoint starts as root because Hub Local Root is the UID-0 peer that
+# bootstraps the first Admin credential; it drops the Hub and Worker to UID/GID
+# 10001 with `setpriv` and keeps its own credential in a root-only home.
 FROM runtime-base AS myrlet
 
 USER root
 RUN apt-get update \
- && apt-get install -y --no-install-recommends tini \
+ && apt-get install -y --no-install-recommends tini util-linux \
  && rm -rf /var/lib/apt/lists/*
-USER myrlet
 
 COPY --from=builder /usr/local/bin/hub /usr/local/bin/hub
 COPY --from=builder /usr/local/bin/worker /usr/local/bin/worker

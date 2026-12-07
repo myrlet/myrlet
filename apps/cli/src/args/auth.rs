@@ -112,7 +112,7 @@ fn parse_local_devices(scanner: &mut Scanner) -> Result<super::AuthCommand, CliE
         Some("list") => {
             RawArgs::parse(scanner, "auth local devices list", &[])?
                 .finish("auth local devices list")?;
-            Ok(local_command(LocalAdminCommand::DeviceRequestsList))
+            Ok(local_command(LocalAdminCommand::DevicesList))
         }
         Some("revoke-all") => {
             RawArgs::parse(scanner, "auth local devices revoke-all", &[])?
