@@ -14,7 +14,8 @@ target/
 apps/web/node_modules/
 apps/web/dist/
 
-# VCS metadata and CI configuration
+# VCS metadata and CI configuration. The Docker smoke test runs on the host after
+# Buildx loads the image; CI scripts are not part of the image build context.
 .git/
 .github/
 
