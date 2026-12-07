@@ -11,6 +11,7 @@ On the operator machine, obtain a per-device Admin CLI credential once:
 ```bash
 export MYRLET_HUB_URL='https://hub.example.com'
 export MYRLET_HOME="$HOME/.local/share/myrlet"   # trusted operator root; login writes here
+install -d -m 0700 "$MYRLET_HOME"
 myrlet auth login
 ```
 
