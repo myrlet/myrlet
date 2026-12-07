@@ -154,7 +154,7 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
     set_policy(&store, false).await;
     list_capability(&store, "shell").await;
     let (worker_id, _credential) = pair(&store).await;
-    connect(&store, inventory("shell")).await;
+    connect(&store, inventory(&["shell"])).await;
     approve(&store).await;
 
     let (task, _, _) = store
@@ -162,7 +162,7 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
         .await
         .unwrap();
     store
-        .claim_task(worker_id.clone(), claim(task.id.as_str()), T0)
+        .claim_task(worker_id.clone(), claim(&task.id), T0)
         .await
         .unwrap();
 

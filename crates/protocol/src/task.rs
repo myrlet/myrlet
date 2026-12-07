@@ -26,6 +26,14 @@ pub const MAX_EXTERNAL_REFERENCES: usize = 32;
 pub const MAX_REQUIRED_CAPABILITIES: usize = 32;
 /// Upper bound on the optional native Session preference string.
 pub const MAX_PREFERRED_SESSION_ID_BYTES: usize = 128;
+/// Upper bound on the optional immutable `clientRef` correlation string, in bytes.
+pub const MAX_CLIENT_REF_BYTES: usize = 128;
+/// Upper bound on the soft `routing.preferredRole` string, in characters; matches the
+/// documented Worker role bound.
+pub const MAX_PREFERRED_ROLE_CHARS: usize = 64;
+/// Upper bound on the soft `execution.preferredModel` string, in bytes; matches the
+/// reported model-name bound.
+pub const MAX_PREFERRED_MODEL_BYTES: usize = 128;
 
 /// The five Hub-owned Task states; no `running` and no success/failure verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -205,6 +213,14 @@ impl TaskDefinition {
         if !is_space_id(self.space_id.as_str()) {
             return Err(TaskValidationError::InvalidSpace);
         }
+        if let Some(client_ref) = &self.client_ref {
+            if client_ref.is_empty() {
+                return Err(TaskValidationError::EmptyClientRef);
+            }
+            if client_ref.len() > MAX_CLIENT_REF_BYTES {
+                return Err(TaskValidationError::ClientRefTooLong);
+            }
+        }
         if self.tags.len() > MAX_TAGS {
             return Err(TaskValidationError::TooManyTags);
         }
@@ -227,6 +243,16 @@ impl TaskDefinition {
         }
         if self.routing.required_capabilities.len() > MAX_REQUIRED_CAPABILITIES {
             return Err(TaskValidationError::TooManyRequiredCapabilities);
+        }
+        if let Some(role) = &self.routing.preferred_role {
+            if role.chars().count() > MAX_PREFERRED_ROLE_CHARS {
+                return Err(TaskValidationError::PreferredRoleTooLong);
+            }
+        }
+        if let Some(model) = &self.execution.preferred_model {
+            if model.len() > MAX_PREFERRED_MODEL_BYTES {
+                return Err(TaskValidationError::PreferredModelTooLong);
+            }
         }
         if let Some(session_id) = &self.execution.preferred_session_id {
             validate_preferred_session_id(session_id)?;
@@ -278,6 +304,10 @@ pub enum TaskValidationError {
     PromptTooLong,
     #[error("spaceId must match the ASCII token format")]
     InvalidSpace,
+    #[error("clientRef must not be empty")]
+    EmptyClientRef,
+    #[error("clientRef exceeds the maximum size")]
+    ClientRefTooLong,
     #[error("too many tags")]
     TooManyTags,
     #[error("tag exceeds the maximum length")]
@@ -290,6 +320,10 @@ pub enum TaskValidationError {
     TooManyExternalReferences,
     #[error("too many required capabilities")]
     TooManyRequiredCapabilities,
+    #[error("routing.preferredRole exceeds the maximum length")]
+    PreferredRoleTooLong,
+    #[error("execution.preferredModel exceeds the maximum size")]
+    PreferredModelTooLong,
     #[error("execution.preferredSessionId must not be empty")]
     EmptyPreferredSessionId,
     #[error("execution.preferredSessionId exceeds the maximum size")]
@@ -519,6 +553,40 @@ mod tests {
             Err(TaskValidationError::PreferredSessionIdInvalidCharacter)
         );
         task.execution.preferred_session_id = None;
+        assert!(task.validate().is_ok());
+    }
+
+    #[test]
+    fn client_ref_and_soft_preferences_are_bounded() {
+        let mut task = definition();
+        task.client_ref = Some("c".repeat(MAX_CLIENT_REF_BYTES));
+        assert!(task.validate().is_ok());
+        task.client_ref = Some("c".repeat(MAX_CLIENT_REF_BYTES + 1));
+        assert_eq!(task.validate(), Err(TaskValidationError::ClientRefTooLong));
+        task.client_ref = Some(String::new());
+        assert_eq!(task.validate(), Err(TaskValidationError::EmptyClientRef));
+        task.client_ref = None;
+
+        task.routing.preferred_role = Some("r".repeat(MAX_PREFERRED_ROLE_CHARS));
+        assert!(task.validate().is_ok());
+        // The role bound counts characters, not bytes.
+        task.routing.preferred_role = Some("é".repeat(MAX_PREFERRED_ROLE_CHARS));
+        assert!(task.validate().is_ok());
+        task.routing.preferred_role = Some("r".repeat(MAX_PREFERRED_ROLE_CHARS + 1));
+        assert_eq!(
+            task.validate(),
+            Err(TaskValidationError::PreferredRoleTooLong)
+        );
+        task.routing.preferred_role = None;
+
+        task.execution.preferred_model = Some("m".repeat(MAX_PREFERRED_MODEL_BYTES));
+        assert!(task.validate().is_ok());
+        task.execution.preferred_model = Some("m".repeat(MAX_PREFERRED_MODEL_BYTES + 1));
+        assert_eq!(
+            task.validate(),
+            Err(TaskValidationError::PreferredModelTooLong)
+        );
+        task.execution.preferred_model = None;
         assert!(task.validate().is_ok());
     }
 

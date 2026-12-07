@@ -144,6 +144,48 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
     support::stop_worker(worker, shutdown).await;
 }
 
+/// A mid-session `hub.wakeup` claim runs on the session loop; while the Hub holds the
+/// claim reply open, the Worker must keep heartbeating or the lease expires first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_wakeup_claim_keeps_heartbeating() {
+    let mut hub = support::start_with_held_claim().await;
+    let run = support::boot(&hub, &support::process_yaml(&hub.url, 1, &["true"]));
+    let home = run.home.clone();
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    // A short lease makes a heartbeat gap visible quickly.
+    hub.send_frame(support::welcome_frame_with(
+        support::CONNECTION_ID,
+        100,
+        1_000,
+    ));
+
+    hub.send_frame(support::wakeup_frame("task_wakeup"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+
+    // The claim reply stays held, so only the wakeup handler keeps the lease alive.
+    let mut heartbeats = 0;
+    while heartbeats < 3 {
+        let frame = hub.next_frame().await;
+        if frame["kind"] == "worker.heartbeat" {
+            heartbeats += 1;
+        }
+    }
+
+    hub.release_claim();
+    assert!(
+        eventually(
+            || home.worker_tasks_dir().join("task_wakeup").exists(),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the held claim is admitted once the Hub answers"
+    );
+
+    run.stop().await;
+}
+
 /// With `slots: 0` the Worker never claims, because it has no Slot to claim with.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_with_zero_slots_never_claims() {

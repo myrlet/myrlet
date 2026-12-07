@@ -107,12 +107,21 @@ fn write_task_state(
 /// archived: inferring one from `updated_at_ms` would archive them prematurely.
 pub fn archive_terminal_tasks(conn: &Connection, now_ms: i64) -> Result<usize, StoreError> {
     let cutoff = now_ms.saturating_sub(myrlet_protocol::TASK_ARCHIVE_AFTER_TERMINAL_MS);
-    let archived = conn.execute(
-        "UPDATE tasks SET archived_at_ms = ?1 \
-         WHERE archived_at_ms IS NULL AND terminal_at_ms IS NOT NULL AND terminal_at_ms <= ?2",
-        params![now_ms, cutoff],
-    )?;
+    let archived = conn.execute(ARCHIVE_SWEEP_SQL, params![now_ms, cutoff])?;
     Ok(archived)
+}
+
+/// The archival sweep statement; the partial `idx_tasks_archive_sweep` index matches it.
+const ARCHIVE_SWEEP_SQL: &str = "UPDATE tasks SET archived_at_ms = ?1 \
+     WHERE archived_at_ms IS NULL AND terminal_at_ms IS NOT NULL AND terminal_at_ms <= ?2";
+
+/// `EXPLAIN QUERY PLAN` for the archival sweep.
+///
+/// Test-only performance guard: the partial index must serve the not-yet-archived terminal
+/// predicate so the periodic sweep never scans every Task.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_archive_sweep(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {ARCHIVE_SWEEP_SQL}"))
 }
 
 /// Apply one legal Task transition.

@@ -15,6 +15,10 @@ pub const MAX_INVENTORY_BYTES: usize = 256 * 1024;
 pub const MAX_WORKER_CAPABILITIES: usize = 16;
 /// Maximum configured Executor kinds on one Worker.
 pub const MAX_EXECUTOR_KINDS: usize = 4;
+/// Maximum model names one Executor may report.
+pub const MAX_MODELS_PER_EXECUTOR: usize = 32;
+/// Maximum size of one reported model name in bytes.
+pub const MAX_MODEL_NAME_BYTES: usize = 128;
 
 /// One configured Harness adapter kind; the plain `process` adapter is not a production Harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -120,11 +124,23 @@ impl WorkerInventory {
             return Err(InventoryValidationError::DuplicateExecutorKind);
         }
         for executor in &self.executors {
+            if executor.models.len() > MAX_MODELS_PER_EXECUTOR {
+                return Err(InventoryValidationError::TooManyModelNames {
+                    kind: executor.kind.as_str(),
+                    reported: executor.models.len(),
+                });
+            }
             let mut models = std::collections::HashSet::with_capacity(executor.models.len());
             for model in &executor.models {
                 if model.trim().is_empty() {
                     return Err(InventoryValidationError::EmptyModelName {
                         kind: executor.kind.as_str(),
+                    });
+                }
+                if model.len() > MAX_MODEL_NAME_BYTES {
+                    return Err(InventoryValidationError::ModelNameTooLong {
+                        kind: executor.kind.as_str(),
+                        bytes: model.len(),
                     });
                 }
                 if !models.insert(model) {
@@ -173,6 +189,22 @@ impl WorkerInventory {
         inventory.validate()?;
         Ok(inventory)
     }
+
+    /// Enforce the encoded 256 KiB cap and the structural bounds on an inventory that was
+    /// already parsed, such as the one carried by a decoded `worker.hello` frame.
+    ///
+    /// [`parse_bounded`](Self::parse_bounded) checks the raw bytes before parsing; a parsed
+    /// frame has no such bytes for the inventory alone, so this re-encodes it in the
+    /// canonical wire shape and measures that.
+    pub fn validate_bounded(&self) -> Result<(), InventoryValidationError> {
+        let encoded = serde_json::to_vec(self).map_err(InventoryValidationError::Encode)?;
+        if encoded.len() > MAX_INVENTORY_BYTES {
+            return Err(InventoryValidationError::TooLarge {
+                reported: encoded.len(),
+            });
+        }
+        self.validate()
+    }
 }
 
 /// Whether `name` matches the capability name format `[a-z0-9][a-z0-9-]*` (≤ 32 chars).
@@ -204,12 +236,18 @@ pub enum InventoryValidationError {
     DuplicateExecutorKind,
     #[error("inventory Executor {kind:?} declares an empty model name")]
     EmptyModelName { kind: &'static str },
+    #[error("inventory Executor {kind:?} declares {reported} model names, maximum is {MAX_MODELS_PER_EXECUTOR}")]
+    TooManyModelNames { kind: &'static str, reported: usize },
+    #[error("inventory Executor {kind:?} declares a model name of {bytes} bytes, maximum is {MAX_MODEL_NAME_BYTES}")]
+    ModelNameTooLong { kind: &'static str, bytes: usize },
     #[error("inventory Executor {kind:?} declares the model {model:?} more than once")]
     DuplicateModelName { kind: &'static str, model: String },
     #[error("inventory is {reported} bytes, maximum is {MAX_INVENTORY_BYTES}")]
     TooLarge { reported: usize },
     #[error("inventory is not valid JSON")]
     InvalidJson(#[source] serde_json::Error),
+    #[error("inventory could not be encoded")]
+    Encode(#[source] serde_json::Error),
 }
 
 #[cfg(test)]
@@ -330,6 +368,62 @@ mod tests {
         let mut empty_models = inventory();
         empty_models.executors[0].models.clear();
         assert!(empty_models.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_bounds_the_model_count_and_name_size() {
+        let mut at_limit = inventory();
+        at_limit.executors[0].models = (0..MAX_MODELS_PER_EXECUTOR)
+            .map(|index| format!("m{index}"))
+            .collect();
+        assert!(at_limit.validate().is_ok());
+
+        let mut too_many = at_limit.clone();
+        too_many.executors[0].models.push("one-more".into());
+        assert!(matches!(
+            too_many.validate(),
+            Err(InventoryValidationError::TooManyModelNames { reported: 33, .. })
+        ));
+
+        let mut longest = inventory();
+        longest.executors[0].models = vec!["m".repeat(MAX_MODEL_NAME_BYTES)];
+        assert!(longest.validate().is_ok());
+        // The bound is byte length: one multi-byte character can be 2 bytes.
+        longest.executors[0].models = vec!["é".repeat(MAX_MODEL_NAME_BYTES / 2)];
+        assert!(longest.validate().is_ok());
+
+        let mut too_long = inventory();
+        too_long.executors[0].models = vec!["m".repeat(MAX_MODEL_NAME_BYTES + 1)];
+        assert!(matches!(
+            too_long.validate(),
+            Err(InventoryValidationError::ModelNameTooLong { bytes: 129, .. })
+        ));
+        too_long.executors[0].models = vec!["é".repeat(MAX_MODEL_NAME_BYTES / 2 + 1)];
+        assert!(matches!(
+            too_long.validate(),
+            Err(InventoryValidationError::ModelNameTooLong { bytes: 130, .. })
+        ));
+    }
+
+    #[test]
+    fn bounded_validation_rejects_an_over_cap_encoded_inventory() {
+        let valid = inventory();
+        assert!(valid.validate_bounded().is_ok());
+        let mut oversized = inventory();
+        oversized.executors[0].models = vec!["m".repeat(MAX_INVENTORY_BYTES)];
+        assert!(matches!(
+            oversized.validate_bounded(),
+            Err(InventoryValidationError::TooLarge { .. })
+        ));
+        // Structural bounds still apply to a parsed inventory that fits the byte cap.
+        let mut too_many = inventory();
+        too_many.executors[0].models = (0..=MAX_MODELS_PER_EXECUTOR)
+            .map(|index| format!("m{index}"))
+            .collect();
+        assert!(matches!(
+            too_many.validate_bounded(),
+            Err(InventoryValidationError::TooManyModelNames { .. })
+        ));
     }
 
     #[test]

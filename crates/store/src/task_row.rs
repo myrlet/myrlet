@@ -249,8 +249,7 @@ pub fn load_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRow, StoreEr
 
 /// Newest Tasks first; the Snapshot page bound is applied by the caller.
 pub fn list_task_rows(conn: &Connection, limit: usize) -> Result<Vec<TaskRow>, StoreError> {
-    let sql =
-        format!("SELECT {TASK_COLUMNS} FROM tasks ORDER BY created_at_ms DESC, id DESC LIMIT ?1");
+    let sql = all_task_rows_sql();
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![i64::try_from(limit).unwrap_or(i64::MAX)], task_row)?;
     let mut tasks = Vec::new();
@@ -258,4 +257,16 @@ pub fn list_task_rows(conn: &Connection, limit: usize) -> Result<Vec<TaskRow>, S
         tasks.push(row?);
     }
     Ok(tasks)
+}
+
+fn all_task_rows_sql() -> String {
+    format!("SELECT {TASK_COLUMNS} FROM tasks ORDER BY created_at_ms DESC, id DESC LIMIT ?1")
+}
+
+/// `EXPLAIN QUERY PLAN` for the unfiltered Snapshot Task page.
+///
+/// Test-only performance guard: the plan must use `idx_tasks_created` and must not sort.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_all_task_rows(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {}", all_task_rows_sql()))
 }

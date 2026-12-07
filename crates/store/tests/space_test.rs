@@ -8,9 +8,9 @@ use myrlet_store::{HubStore, StoreError};
 #[path = "common/mod.rs"]
 mod common;
 
-use common::{claim, definition, enrolled, submit, worker};
-
-const T0: i64 = 1_764_070_000_000;
+use common::task::{claim, definition, submit};
+use common::worker::enrolled;
+use common::T0;
 
 fn space_request(id: &str, name: &str) -> CreateSpaceRequest {
     CreateSpaceRequest {
@@ -142,10 +142,10 @@ async fn task_writes_reject_an_unknown_space_reference() {
 #[tokio::test]
 async fn a_claim_without_prompts_captures_an_empty_immutable_context() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
+    let (worker, _credential) = enrolled(&store).await;
     let task_id = submit(&store, "plain-task", definition("plain")).await;
     let (claimed, _) = store
-        .claim_task(worker(), claim(&task_id), T0)
+        .claim_task(worker.clone(), claim(&task_id), T0)
         .await
         .unwrap();
     assert!(claimed.context.hub_prompt.is_none());
@@ -154,7 +154,7 @@ async fn a_claim_without_prompts_captures_an_empty_immutable_context() {
     assert_eq!(claimed.context.space_id.as_str(), "general");
 
     let (replay, _) = store
-        .claim_task(worker(), claim(&task_id), T0 + 1)
+        .claim_task(worker, claim(&task_id), T0 + 1)
         .await
         .unwrap();
     assert_eq!(replay.context, claimed.context);

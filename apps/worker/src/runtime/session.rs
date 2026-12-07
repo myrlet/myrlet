@@ -206,7 +206,7 @@ impl RuntimeCore {
                 Step::Frame(boxed) => match *boxed {
                     Ok(Some(envelope)) => {
                         match self
-                            .handle_frame(&mut sink, envelope, heartbeat, &control_tx)
+                            .handle_frame(&mut sink, envelope, &mut ticker, heartbeat, &control_tx)
                             .await
                         {
                             Ok(true) => deadline = Instant::now() + lease_ttl,
@@ -236,10 +236,17 @@ impl RuntimeCore {
         Outcome::Lost
     }
 
+    /// Dispatch one inbound frame on the session loop.
+    ///
+    /// `hub.wakeup` can perform an HTTP claim round-trip that outlives the lease, and a
+    /// `task.cancelled` ack can wait on a per-Task reconcile lock held by an HTTP reconcile,
+    /// so both are driven with [`heartbeat_while`](Self::heartbeat_while) on the session's
+    /// own ticker, exactly like the reconnect replay. No other serial work here adds a task.
     async fn handle_frame(
         self: &Arc<Self>,
         sink: &mut HubSink,
         envelope: WorkerWireEnvelope<Value>,
+        ticker: &mut Interval,
         heartbeat: Duration,
         control: &ControlReplies,
     ) -> Result<bool, RuntimeError> {
@@ -258,11 +265,20 @@ impl RuntimeCore {
             }
             WorkerWireKind::TaskCancelledAck => {
                 let ack: TaskCancelledAckPayload = serde_json::from_value(payload)?;
-                self.mark_cancel_acked(&ack.task_id, ack.recorded).await;
+                // The per-Task reconcile lock may be held by an in-flight HTTP reconcile.
+                self.heartbeat_while(
+                    ticker,
+                    sink,
+                    self.mark_cancel_acked(&ack.task_id, ack.recorded),
+                )
+                .await?;
             }
             WorkerWireKind::HubWakeup => {
                 let wakeup: HubWakeupPayload = serde_json::from_value(payload)?;
-                self.handle_wakeup(wakeup).await?;
+                // The claim is an HTTP round-trip on this loop; a slow reply must not let
+                // the Hub lease expire before the claim is admitted or the session drops.
+                self.heartbeat_while(ticker, sink, self.handle_wakeup(wakeup))
+                    .await??;
             }
             WorkerWireKind::TaskCancel => {
                 let cancel: TaskCancelPayload = serde_json::from_value(payload)?;

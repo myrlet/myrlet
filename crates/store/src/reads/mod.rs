@@ -22,7 +22,9 @@ use crate::events::latest_seq;
 use crate::inventory;
 use crate::task_row::{list_task_rows, load_task, TaskRow};
 use crate::tasks::blocked_dependencies;
-use list::{count_filtered_tasks, list_filtered_task_rows};
+use list::count_filtered_tasks;
+#[cfg(any(test, feature = "test-support"))]
+pub use list::{explain_global_task_list, list_filtered_task_rows};
 
 /// Largest number of Task IDs bound into one SQL statement.
 ///
@@ -181,7 +183,7 @@ pub fn list_tasks(
     query: &TaskListQuery,
 ) -> Result<TaskListResponse, StoreError> {
     let total_tasks = count_filtered_tasks(conn, query)?;
-    let (rows, truncated) = list_filtered_task_rows(conn, query)?;
+    let (rows, truncated) = list::list_filtered_task_rows(conn, query)?;
     let next_cursor = truncated
         .then(|| {
             rows.last().map(|row| {

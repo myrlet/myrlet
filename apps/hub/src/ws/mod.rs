@@ -173,21 +173,33 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
         lease_ttl_ms: LEASE_TTL_MS,
     };
     if send_frame(&mut socket, WorkerWireKind::HubWelcome, &worker_id, welcome).await {
-        replay_cancels(&state, &worker_id, retained_task_ids).await;
-        spawn_wakeup(&state);
-        lease_loop(&state, &worker_id, &connection_id, &mut socket, &mut rx).await;
+        match replay_cancels(&state, &worker_id, retained_task_ids, &mut socket).await {
+            Ok(()) => {
+                spawn_wakeup(&state);
+                lease_loop(&state, &worker_id, &connection_id, &mut socket, &mut rx).await;
+            }
+            Err(error) => {
+                // The cancellation replay never fit the socket: return so this session
+                // closes and the Worker retries, where `worker.hello` replays again.
+                tracing::warn!(%error, %worker_id, "cancel replay failed; closing the session");
+            }
+        }
     }
     state.unregister_connection(&worker_id, &connection_id);
 }
 
 /// Replay one `task.cancel` for each retained Task whose cancellation is still unacknowledged.
+///
+/// Frames are written straight to the socket in store order: the outbound queue is not yet
+/// drained here, so queueing them would drop every replay past [`CONNECTION_QUEUE`].
 async fn replay_cancels(
     state: &HubState,
     worker_id: &WorkerId,
     retained_task_ids: Vec<myrlet_protocol::TaskId>,
-) {
+    socket: &mut WebSocket,
+) -> Result<(), axum::Error> {
     if retained_task_ids.is_empty() {
-        return;
+        return Ok(());
     }
     let cancels = match state
         .store
@@ -197,7 +209,7 @@ async fn replay_cancels(
         Ok(cancels) => cancels,
         Err(error) => {
             tracing::warn!(%error, %worker_id, "could not replay pending cancels");
-            return;
+            return Ok(());
         }
     };
     for (task_id, reason) in cancels {
@@ -206,8 +218,9 @@ async fn replay_cancels(
         else {
             continue;
         };
-        let _ = state.send_to_worker(worker_id, frame);
+        send_message(socket, Message::Text(frame)).await?;
     }
+    Ok(())
 }
 
 async fn lease_loop(
@@ -304,11 +317,12 @@ fn parse_hello(text: &str, expected: &WorkerId) -> Result<WorkerHelloPayload, &'
         return Err("worker.hello protocol version mismatch");
     }
     // The payload cap is measured on the encoded inventory, not on the frame:
-    // `validate` enforces both the 256 KiB inventory bound and the Slot bound.
+    // `validate_bounded` enforces both the 256 KiB inventory bound and the structural
+    // bounds (Slots, capabilities, Executor kinds, and model names).
     frame
         .payload
         .inventory
-        .validate()
+        .validate_bounded()
         .map_err(|_| "worker.hello inventory is invalid")?;
     Ok(frame.payload)
 }
@@ -373,6 +387,24 @@ mod tests {
         .is_ok());
     }
 
+    /// A `task.cancel` carrying the maximum accepted reason still fits one WSS frame, so
+    /// the transport bound can never reject a cancellation the protocol accepted.
+    #[test]
+    fn a_maximum_length_cancel_reason_fits_one_wss_frame() {
+        let worker_id = WorkerId::new(WORKER);
+        let payload = TaskCancelPayload {
+            task_id: myrlet_protocol::TaskId::new("task_1"),
+            reason: Some("x".repeat(myrlet_protocol::MAX_CANCEL_REASON_BYTES)),
+        };
+        let frame = build_hub_frame(WorkerWireKind::TaskCancel, &worker_id, 0, payload)
+            .expect("a maximum-length cancel frame encodes");
+        assert!(
+            frame.len() <= MAX_WS_FRAME_BYTES,
+            "{} > {MAX_WS_FRAME_BYTES}",
+            frame.len()
+        );
+    }
+
     /// Each rejection cause keeps a distinct reason for the close frame and the log.
     #[test]
     fn hello_rejections_keep_distinct_reasons() {
@@ -410,6 +442,40 @@ mod tests {
                         "slots": 1,
                         "capabilities": ["not a capability"],
                         "executors": [{"kind": "claude", "models": []}],
+                    }),
+                ),
+                "worker.hello inventory is invalid",
+            ),
+            (
+                hello(
+                    "worker.hello",
+                    WORKER_PROTOCOL_VERSION,
+                    WORKER,
+                    serde_json::json!({
+                        "slots": 1,
+                        "capabilities": [],
+                        "executors": [{
+                            "kind": "claude",
+                            "models": (0..=myrlet_protocol::MAX_MODELS_PER_EXECUTOR)
+                                .map(|index| format!("model-{index}"))
+                                .collect::<Vec<_>>(),
+                        }],
+                    }),
+                ),
+                "worker.hello inventory is invalid",
+            ),
+            (
+                hello(
+                    "worker.hello",
+                    WORKER_PROTOCOL_VERSION,
+                    WORKER,
+                    serde_json::json!({
+                        "slots": 1,
+                        "capabilities": [],
+                        "executors": [{
+                            "kind": "claude",
+                            "models": ["m".repeat(myrlet_protocol::MAX_MODEL_NAME_BYTES + 1)],
+                        }],
                     }),
                 ),
                 "worker.hello inventory is invalid",

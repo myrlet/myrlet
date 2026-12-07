@@ -116,11 +116,19 @@ pub fn prune_idempotency_keys(
     retention_ms: i64,
 ) -> Result<usize, StoreError> {
     let cutoff = now_ms.saturating_sub(retention_ms);
-    let removed = conn.execute(
-        "DELETE FROM idempotency_keys WHERE created_at_ms < ?1",
-        params![cutoff],
-    )?;
+    let removed = conn.execute(PRUNE_IDEMPOTENCY_SQL, params![cutoff])?;
     Ok(removed)
+}
+
+/// The idempotency prune statement; `idx_idempotency_keys_created` serves its age bound.
+const PRUNE_IDEMPOTENCY_SQL: &str = "DELETE FROM idempotency_keys WHERE created_at_ms < ?1";
+
+/// `EXPLAIN QUERY PLAN` for the idempotency-key prune.
+///
+/// Test-only performance guard: the retention sweep must use the age index.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_prune_idempotency_keys(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {PRUNE_IDEMPOTENCY_SQL}"))
 }
 
 #[cfg(test)]

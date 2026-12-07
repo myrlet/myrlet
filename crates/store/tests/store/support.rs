@@ -2,7 +2,6 @@
 //!
 //! Split from the former single `store_test.rs`; every helper is shared by the
 //! module that exercises the corresponding behaviour.
-#![allow(unused_imports)]
 
 pub(crate) use std::collections::HashSet;
 pub(crate) use std::sync::Arc;

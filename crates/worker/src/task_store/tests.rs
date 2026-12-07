@@ -227,36 +227,6 @@ fn task_ids_and_len_do_not_clone_full_records() {
     assert!(!store.is_empty());
 }
 
-/// The poll loops must not keep cloning and re-reading a Task that is only retained for the
-/// archive lifecycle. `settled` implies no pending Progress/Result intent and an acknowledged
-/// Finish, so excluding it loses no owed report.
-#[test]
-fn settled_tasks_are_excluded_from_the_poll_set() {
-    let temp = tempfile::tempdir().unwrap();
-    ensure_private_dir(&temp.path().join("worker")).unwrap();
-    let tasks = temp.path().join("worker/tasks");
-    ensure_private_dir(&tasks).unwrap();
-    let store = TaskStore::open(tasks.clone()).unwrap();
-
-    let mut settled = record("task_settled");
-    settled.task_dir = tasks.join("task_settled");
-    ensure_private_dir(&settled.task_dir).unwrap();
-    settled.mark_finish_acked();
-    store.register_if_absent(settled).unwrap();
-
-    let mut running = record("task_running");
-    running.task_dir = tasks.join("task_running");
-    ensure_private_dir(&running.task_dir).unwrap();
-    store.register_if_absent(running).unwrap();
-
-    assert_eq!(store.task_ids().len(), 2, "both records stay retained");
-    assert_eq!(
-        store.unsettled_task_ids(),
-        vec![TaskId::new("task_running")],
-        "a settled retained Task is not returned for per-poll reconciliation"
-    );
-}
-
 /// Cleanup needs the Hub archive stamp and the full fixed window; local terminal time alone
 /// never makes a directory due.
 #[test]

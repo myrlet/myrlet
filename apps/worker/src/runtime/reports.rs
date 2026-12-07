@@ -95,8 +95,9 @@ impl RuntimeCore {
         }
     }
 
-    /// Poll every retained Task for changed Result and new Activity, and reconcile Progress
-    /// on the low-frequency fallback tick (a missed notification recovers from the file).
+    /// Poll every retained Task, including a settled record still kept for the archive
+    /// lifecycle, for changed Result and new Activity, and reconcile Progress on the
+    /// low-frequency fallback tick (a missed notification recovers from the file).
     async fn run_report_loop(self: Arc<Self>) {
         let mut ticker = tokio::time::interval(REPORT_POLL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -110,7 +111,8 @@ impl RuntimeCore {
                     if self.session.connection_id().is_none() {
                         continue;
                     }
-                    // Finish ACK settles delivery, not future local file observations.
+                    // A Finish ACK settles delivery, not future local file observations,
+                    // so settled records stay in the poll set; an unchanged file is a no-op.
                     for task_id in self.store.task_ids() {
                         self.reconcile_reports(&task_id).await;
                     }

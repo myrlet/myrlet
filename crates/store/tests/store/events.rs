@@ -184,3 +184,85 @@ async fn event_backfill_and_cursor_expiry() {
         Err(StoreError::CursorExpired)
     ));
 }
+
+#[tokio::test]
+async fn cancelling_an_unclaimed_task_keeps_the_operator_reason() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = submit(&store, "unclaimed", definition("unclaimed")).await;
+    assert_eq!(record.status, TaskStatus::Queued);
+    assert_eq!(record.claimed_worker_id, None);
+
+    let reason = "operator stopped the queued Task";
+    let (cancelled, claimed, event, replay) = store
+        .cancel_task(
+            "cancel-unclaimed".into(),
+            record.id.clone(),
+            CancelTaskRequest {
+                reason: Some(reason.into()),
+            },
+            None,
+            T0,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+    assert!(
+        claimed.is_none(),
+        "the unclaimed Task has no Worker to notify"
+    );
+    assert_eq!(event.unwrap().kind, "task.cancelled");
+    assert_eq!(cancelled.status, TaskStatus::Cancelled);
+    assert_eq!(cancelled.cancel_reason.as_deref(), Some(reason));
+
+    let stored = store.get_task(record.id).await.unwrap();
+    assert_eq!(
+        stored.cancel_reason.as_deref(),
+        Some(reason),
+        "an unclaimed Task still records why the operator cancelled it"
+    );
+}
+
+#[tokio::test]
+async fn an_oversized_cancel_reason_is_rejected_before_any_write() {
+    let store = HubStore::open_in_memory().unwrap();
+    let record = submit(&store, "bounded", definition("bounded")).await;
+
+    let oversized = CancelTaskRequest {
+        reason: Some("x".repeat(myrlet_protocol::MAX_CANCEL_REASON_BYTES + 1)),
+    };
+    let rejected = store
+        .cancel_task(
+            "cancel-oversized".into(),
+            record.id.clone(),
+            oversized,
+            None,
+            T0,
+        )
+        .await;
+    assert!(matches!(rejected, Err(StoreError::InvalidInput(_))));
+    let unchanged = store.get_task(record.id.clone()).await.unwrap();
+    assert_eq!(
+        unchanged.status,
+        TaskStatus::Queued,
+        "validation precedes every durable mutation"
+    );
+    assert_eq!(unchanged.cancel_reason, None);
+
+    // The exact byte bound is accepted and stored.
+    let at_bound = "x".repeat(myrlet_protocol::MAX_CANCEL_REASON_BYTES);
+    let (cancelled, _, _, replay) = store
+        .cancel_task(
+            "cancel-boundary".into(),
+            record.id.clone(),
+            CancelTaskRequest {
+                reason: Some(at_bound.clone()),
+            },
+            None,
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+    assert_eq!(cancelled.cancel_reason.as_deref(), Some(at_bound.as_str()));
+}

@@ -1,0 +1,44 @@
+//! The stub WSS upgrade and its one frame pump.
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::response::Response;
+use futures::{SinkExt, StreamExt};
+
+use super::auth::bearer_ok;
+use super::server::HubState;
+
+pub(super) async fn ws_handler(
+    upgrade: WebSocketUpgrade,
+    State(state): State<HubState>,
+    headers: HeaderMap,
+) -> Response {
+    let _ = state.authorized.send(bearer_ok(&headers));
+    upgrade.on_upgrade(move |socket| pump(socket, state))
+}
+
+pub(super) async fn pump(socket: WebSocket, state: HubState) {
+    let (mut sink, mut source) = socket.split();
+    let mut outbound = state.outbound.lock().await;
+    loop {
+        tokio::select! {
+            incoming = source.next() => match incoming {
+                Some(Ok(Message::Text(text))) => {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                        let _ = state.frames.send(value);
+                    }
+                }
+                Some(Ok(_)) => {}
+                Some(Err(_)) | None => break,
+            },
+            outgoing = outbound.recv() => {
+                let Some(value) = outgoing else { break };
+                let Ok(text) = serde_json::to_string(&value) else { break };
+                if sink.send(Message::Text(text)).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}

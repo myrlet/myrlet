@@ -350,6 +350,30 @@ pub(crate) async fn run_bounded<T>(
     outcome.map_err(|_| ApiError::request_timeout())?
 }
 
+/// Run one large download under its own concurrency permit and the request timeout.
+///
+/// Archive and Artifact responses may buffer up to the fixed 128 MiB bounds, so they use
+/// the smaller download pool instead of occupying the general command pool. Decompression,
+/// hashing, and file reads run outside the single-writer Store permit (see the Store
+/// facade); this bound covers the response-preparation future that holds the bytes.
+pub(crate) async fn run_download<T>(
+    state: HubState,
+    download: impl Future<Output = Result<T, ApiError>>,
+) -> Result<T, ApiError> {
+    if state.is_shutting_down() {
+        return Err(ApiError::service_unavailable());
+    }
+    let permit = state
+        .download_permits
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::service_unavailable())?;
+    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
+    let outcome = tokio::time::timeout(timeout, download).await;
+    drop(permit);
+    outcome.map_err(|_| ApiError::request_timeout())?
+}
+
 /// Read one bounded JSON body and run it as a command under [`run_bounded`].
 ///
 /// The caller must authenticate **before** calling this, so an unauthenticated request

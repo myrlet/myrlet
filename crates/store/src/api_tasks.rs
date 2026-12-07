@@ -155,9 +155,6 @@ store_facade! {
     ) -> (ArchiveFinalizeReceipt, Option<HubEventEnvelope>) {
         archive::finalize_archive(conn, &worker_id, &task_id, &request, now_ms)
     }
-    read_archive(task_id: TaskId) -> Option<ArchiveDownload> {
-        archive::read_archive(conn, &task_id)
-    }
 
     // Deliverable Artifacts and Links.
     register_artifact(
@@ -205,11 +202,6 @@ store_facade! {
         deliverable::delete_artifact(conn, &root, &worker_id, &task_id, &artifact_id, now_ms)
             .map(|event| event.into_iter().collect())
     }
-    read_artifact(root: std::path::PathBuf, task_id: TaskId, artifact_id: String)
-        -> Option<ArtifactDownload>
-    {
-        deliverable::read_artifact(conn, &root, &task_id, &artifact_id)
-    }
     register_link(
         worker_id: WorkerId,
         task_id: TaskId,
@@ -242,6 +234,61 @@ store_facade! {
 }
 
 impl HubStore {
+    /// Download one confirmed Task archive.
+    ///
+    /// The single-writer permit covers only loading the compressed prefix and its verified
+    /// metadata. Decompression and hashing run on a blocking worker outside the permit, so a
+    /// large archive download never stalls other store operations; a corrupt stored archive
+    /// remains a concealed store error.
+    pub async fn read_archive(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Option<ArchiveDownload>, StoreError> {
+        let stored = self
+            .db
+            .call(move |conn| archive::load_confirmed_archive(conn, &task_id))
+            .await?;
+        let Some(stored) = stored else {
+            return Ok(None);
+        };
+        let download = tokio::task::spawn_blocking(move || archive::inflate_archive(&stored))
+            .await
+            .map_err(|_| StoreError::internal("archive decompression task failed"))??;
+        Ok(Some(download))
+    }
+
+    /// Download one confirmed Artifact.
+    ///
+    /// Only the metadata row is read under the single-writer permit; the bounded file read
+    /// and hash run outside it. A missing or unverifiable file stays a concealed `None`.
+    pub async fn read_artifact(
+        &self,
+        root: std::path::PathBuf,
+        task_id: TaskId,
+        artifact_id: String,
+    ) -> Result<Option<ArtifactDownload>, StoreError> {
+        let metadata_task = task_id.clone();
+        let metadata_artifact = artifact_id.clone();
+        let metadata = self
+            .db
+            .call(move |conn| {
+                deliverable::load_confirmed_artifact_metadata(
+                    conn,
+                    &metadata_task,
+                    &metadata_artifact,
+                )
+            })
+            .await?;
+        let Some(metadata) = metadata else {
+            return Ok(None);
+        };
+        tokio::task::spawn_blocking(move || {
+            deliverable::read_artifact_file(&root, &task_id, &artifact_id, metadata)
+        })
+        .await
+        .map_err(|_| StoreError::internal("artifact read task failed"))?
+    }
+
     /// Run the periodic Hub sweep: trim the event log, expired bookkeeping rows, and mark
     /// terminal Tasks Archived. Never deletes Task-associated data; abandoned unconfirmed
     /// Artifact uploads are the one bounded exception.

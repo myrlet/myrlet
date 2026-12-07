@@ -1187,3 +1187,242 @@ async fn a_filesystem_cleanup_failure_after_commit_never_restores_metadata() {
         "startup reconciliation removes the orphan file"
     );
 }
+
+/// A Task directory replaced by a symlink is never entered: reconciliation must neither
+/// open its files nor delete anything through the link.
+#[tokio::test]
+#[cfg(unix)]
+async fn restart_never_traverses_a_symlinked_task_artifact_directory() {
+    let store = HubStore::open_in_memory().unwrap();
+    let record = claimed_task(&store, "symlink-task-dir").await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = root(&dir);
+    let bytes = payload();
+    store
+        .register_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_linked".into(),
+            registration("data.bin", &bytes),
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .record_artifact_chunk(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_linked".into(),
+            chunk(0, &bytes[..bytes.len() / 2]),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+
+    let task_dir = root.join(record.id.as_str());
+    std::fs::remove_dir_all(&task_dir).unwrap();
+    let outside = dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("keep.txt"), b"keep").unwrap();
+    std::os::unix::fs::symlink(&outside, &task_dir).unwrap();
+
+    store.reconcile_artifacts(root, T0 + 2).await.unwrap();
+
+    assert_eq!(
+        std::fs::read(outside.join("keep.txt")).unwrap(),
+        b"keep",
+        "no file is read or removed through the Task-directory symlink"
+    );
+    assert!(
+        std::fs::symlink_metadata(&task_dir).unwrap().is_symlink(),
+        "the link itself is left for the operator"
+    );
+}
+
+/// A receiving path replaced by a symlink is never opened or truncated: the link is
+/// unlinked and the acknowledged prefix is reset.
+#[tokio::test]
+#[cfg(unix)]
+async fn restart_unlinks_a_symlinked_receiving_file_and_resets_its_prefix() {
+    let store = HubStore::open_in_memory().unwrap();
+    let record = claimed_task(&store, "symlink-receiving").await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = root(&dir);
+    let bytes = payload();
+    let first = &bytes[..bytes.len() / 2];
+    store
+        .register_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_link".into(),
+            registration("data.bin", &bytes),
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .record_artifact_chunk(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_link".into(),
+            chunk(0, first),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+
+    let temp = root.join(record.id.as_str()).join(".receiving-art_link");
+    std::fs::remove_file(&temp).unwrap();
+    let victim = dir.path().join("victim.bin");
+    let victim_bytes = vec![b'v'; 4096];
+    std::fs::write(&victim, &victim_bytes).unwrap();
+    std::os::unix::fs::symlink(&victim, &temp).unwrap();
+
+    store
+        .reconcile_artifacts(root.clone(), T0 + 2)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read(&victim).unwrap(),
+        victim_bytes,
+        "the link target is never opened or truncated"
+    );
+    assert!(
+        std::fs::symlink_metadata(&temp).is_err(),
+        "the receiving symlink itself is unlinked"
+    );
+    let (receipt, _) = store
+        .register_artifact(
+            root,
+            worker(),
+            record.id,
+            "art_link".into(),
+            registration("data.bin", &bytes),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    assert_eq!(receipt.received_bytes, 0, "the prefix is reset");
+}
+
+/// A group-accessible Task directory is refused: it is not traversed or re-moded, so its
+/// receiving bytes and unreferenced files stay untouched.
+#[tokio::test]
+#[cfg(unix)]
+async fn restart_refuses_a_permissive_task_artifact_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let store = HubStore::open_in_memory().unwrap();
+    let record = claimed_task(&store, "permissive-task-dir").await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = root(&dir);
+    let bytes = payload();
+    let first = &bytes[..bytes.len() / 2];
+    store
+        .register_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_perm".into(),
+            registration("data.bin", &bytes),
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .record_artifact_chunk(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_perm".into(),
+            chunk(0, first),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+
+    let task_dir = root.join(record.id.as_str());
+    let temp = task_dir.join(".receiving-art_perm");
+    let orphan = task_dir.join("orphan.tmp");
+    std::fs::write(&orphan, b"orphan").unwrap();
+    std::fs::set_permissions(&task_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    store
+        .reconcile_artifacts(root.clone(), T0 + 2)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        std::fs::metadata(&task_dir).unwrap().permissions().mode() & 0o777,
+        0o755,
+        "the directory is refused, never chmod-ed"
+    );
+    assert_eq!(
+        std::fs::metadata(&temp).unwrap().len(),
+        first.len() as u64,
+        "the receiving file is left untouched"
+    );
+    assert_eq!(
+        std::fs::read(&orphan).unwrap(),
+        b"orphan",
+        "an unreferenced file inside a refused directory is not removed"
+    );
+
+    std::fs::set_permissions(&task_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (receipt, _) = store
+        .register_artifact(
+            root,
+            worker(),
+            record.id,
+            "art_perm".into(),
+            registration("data.bin", &bytes),
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    assert_eq!(receipt.received_bytes, first.len() as u64);
+}
+
+/// A published path replaced by a symlink is unlinked without following it; the row is
+/// removed because the verified published file is gone.
+#[tokio::test]
+#[cfg(unix)]
+async fn restart_unlinks_a_symlinked_published_file_without_following_it() {
+    let store = HubStore::open_in_memory().unwrap();
+    let record = claimed_task(&store, "symlink-published").await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = root(&dir);
+    let bytes = payload();
+    let published = confirmed_artifact_file(&store, &record, &root, "art_published", &bytes).await;
+
+    std::fs::remove_file(&published).unwrap();
+    let victim_dir = dir.path().join("victim-dir");
+    std::fs::create_dir(&victim_dir).unwrap();
+    std::os::unix::fs::symlink(&victim_dir, &published).unwrap();
+
+    store
+        .reconcile_artifacts(root, T0 + 3)
+        .await
+        .expect("a non-regular published entry is refused, not opened");
+
+    assert!(
+        std::fs::symlink_metadata(&published).is_err(),
+        "the published symlink itself is unlinked"
+    );
+    assert!(victim_dir.is_dir(), "the link target is untouched");
+    assert!(
+        store
+            .get_task(record.id)
+            .await
+            .unwrap()
+            .deliverable
+            .artifacts
+            .is_empty(),
+        "the unverifiable row is removed"
+    );
+}

@@ -160,11 +160,33 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
+/// Maximum accepted [`CancelTaskRequest::reason`] length in UTF-8 bytes.
+///
+/// The reason is stored on the Task row and replayed inside a `task.cancel` frame, so this
+/// bound keeps every accepted cancellation well inside [`crate::MAX_WS_FRAME_BYTES`].
+pub const MAX_CANCEL_REASON_BYTES: usize = 4 * 1024;
+
 /// `POST /v1/tasks/{id}/cancel` request.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CancelTaskRequest {
     pub reason: Option<String>,
+}
+
+impl CancelTaskRequest {
+    /// Reject an oversized reason before any durable mutation.
+    pub fn validate(&self) -> Result<(), String> {
+        if self
+            .reason
+            .as_ref()
+            .is_some_and(|reason| reason.len() > MAX_CANCEL_REASON_BYTES)
+        {
+            return Err(format!(
+                "cancel reason exceeds the {MAX_CANCEL_REASON_BYTES} byte bound"
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// `POST /v1/tasks/{id}/finish` request for a coordination-only Task.
@@ -456,6 +478,30 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<TakeOwnershipRequest>("{}").unwrap(),
             TakeOwnershipRequest {}
+        );
+    }
+
+    #[test]
+    fn cancel_reason_is_bounded_in_utf8_bytes() {
+        // The bound is bytes, not characters: two-byte characters may fill it exactly.
+        let boundary = CancelTaskRequest {
+            reason: Some("é".repeat(MAX_CANCEL_REASON_BYTES / 2)),
+        };
+        assert_eq!(
+            boundary.reason.as_ref().unwrap().len(),
+            MAX_CANCEL_REASON_BYTES
+        );
+        assert!(boundary.validate().is_ok());
+        assert!(CancelTaskRequest::default().validate().is_ok());
+
+        let oversized = CancelTaskRequest {
+            reason: Some("x".repeat(MAX_CANCEL_REASON_BYTES + 1)),
+        };
+        assert_eq!(
+            oversized.validate(),
+            Err(format!(
+                "cancel reason exceeds the {MAX_CANCEL_REASON_BYTES} byte bound"
+            ))
         );
     }
 

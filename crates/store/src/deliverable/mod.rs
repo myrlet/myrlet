@@ -23,10 +23,14 @@ mod recovery;
 mod storage;
 mod upload;
 
+#[cfg(any(test, feature = "test-support"))]
+use crate::error::StoreError;
+
 pub use links::{delete_link, register_link};
 pub use recovery::{prune_artifacts, reconcile_artifacts};
 pub use upload::{
-    delete_artifact, finalize_artifact, read_artifact, record_artifact_chunk, register_artifact,
+    delete_artifact, finalize_artifact, load_confirmed_artifact_metadata, read_artifact_file,
+    record_artifact_chunk, register_artifact,
 };
 
 /// One verified, confirmed Artifact ready to download.
@@ -38,4 +42,26 @@ pub struct ArtifactDownload {
     pub bytes: Vec<u8>,
 }
 
+/// A confirmed Artifact's stored metadata; the file bytes are read separately.
+pub struct ArtifactMetadata {
+    pub name: String,
+    pub media_type: Option<String>,
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
 pub(crate) const EVENT_DELIVERABLE: &str = "task.deliverable";
+
+/// `EXPLAIN QUERY PLAN` for the abandoned-Artifact prune.
+///
+/// Test-only performance guard: `recovery::prune_artifacts` owns the statement; this helper
+/// mirrors it so the partial receiving index is regression-checked without a second
+/// production query path.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_prune_artifacts(conn: &rusqlite::Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(
+        conn,
+        "EXPLAIN QUERY PLAN SELECT task_id, artifact_id FROM task_artifacts \
+         WHERE confirmed_at_ms IS NULL AND created_at_ms <= ?1",
+    )
+}

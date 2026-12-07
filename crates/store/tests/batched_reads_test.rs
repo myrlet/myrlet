@@ -7,90 +7,17 @@
 use std::collections::HashSet;
 
 use myrlet_protocol::{
-    ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest, ClaimTaskRequest,
-    ProgressReportRequest, ResultReportRequest, TaskDefinition, TaskId, TaskListQuery, TaskStatus,
-    TaskTreeDirection, WorkerId, WorkerInventory,
+    ActivityItem, ActivityKind, ActivityStatus, ActivityUploadRequest, ProgressReportRequest,
+    ResultReportRequest, TaskDefinition, TaskId, TaskListQuery, TaskStatus, TaskTreeDirection,
 };
 use myrlet_store::{HubStore, StoreError};
 
 #[path = "common/mod.rs"]
 mod common;
 
-use common::{definition, worker, WORKER};
-
-const T0: i64 = 1_764_070_000_000;
-const SLOT: &str = "slot-1";
-
-fn child(title: &str, parent: &TaskId) -> TaskDefinition {
-    let mut definition = definition(title);
-    definition.parent_task_id = Some(parent.clone());
-    definition
-}
-
-fn inventory(capabilities: &[&str]) -> WorkerInventory {
-    serde_json::from_value(serde_json::json!({
-        "slots": 1,
-        "capabilities": capabilities,
-        "executors": [{"kind": "claude", "models": []}],
-    }))
-    .unwrap()
-}
-
-async fn pair(store: &HubStore) -> (WorkerId, String) {
-    let issued = store
-        .create_enrollment_code(Some(600), None, T0)
-        .await
-        .unwrap();
-    let request = serde_json::from_value(serde_json::json!({
-        "enrollmentCode": issued.enrollment_code,
-        "workerId": WORKER,
-    }))
-    .unwrap();
-    let (paired, _) = store
-        .redeem_pairing_code("hub_1".into(), request, T0)
-        .await
-        .unwrap();
-    (paired.worker_id, paired.credential)
-}
-
-async fn add_capability(store: &HubStore, name: &str) {
-    let request: myrlet_protocol::CreateCapabilityRequest = serde_json::from_value(
-        serde_json::json!({ "name": name, "description": "test capability" }),
-    )
-    .unwrap();
-    store.add_capability(request, T0).await.unwrap();
-}
-
-/// Pair a Worker reporting `capabilities` and approve it, making it schedulable.
-async fn enrolled(store: &HubStore, capabilities: &[&str]) -> WorkerId {
-    for name in capabilities {
-        add_capability(store, name).await;
-    }
-    pair(store).await;
-    store
-        .record_inventory(worker(), inventory(capabilities), T0)
-        .await
-        .unwrap();
-    store.approve_worker(worker(), T0).await.unwrap();
-    worker()
-}
-
-async fn submit(store: &HubStore, key: &str, definition: TaskDefinition, now_ms: i64) -> TaskId {
-    store
-        .create_task(key.into(), definition, None, now_ms)
-        .await
-        .unwrap()
-        .0
-        .id
-}
-
-fn claim(task_id: &TaskId) -> ClaimTaskRequest {
-    ClaimTaskRequest {
-        task_id: task_id.clone(),
-        slot_id: SLOT.into(),
-        executor_kind: None,
-    }
-}
+use common::task::{child, claim, definition, submit_at};
+use common::worker::{enrolled_with, list_capability};
+use common::T0;
 
 fn progress(observed_at_ms: i64, text: &str) -> ProgressReportRequest {
     serde_json::from_value(serde_json::json!({
@@ -146,9 +73,9 @@ struct Graph {
 }
 
 async fn build_graph(store: &HubStore) -> Graph {
-    let worker = enrolled(store, &["shell"]).await;
-    let root = submit(store, "root", definition("root"), T0).await;
-    let claimed = submit(store, "claimed", child("claimed", &root), T0 + 1).await;
+    let (worker, _credential) = enrolled_with(store, &["shell"]).await;
+    let root = submit_at(store, "root", definition("root"), T0).await;
+    let claimed = submit_at(store, "claimed", child("claimed", &root), T0 + 1).await;
     store
         .claim_task(worker.clone(), claim(&claimed), T0 + 2)
         .await
@@ -180,10 +107,10 @@ async fn build_graph(store: &HubStore) -> Graph {
         )
         .await
         .unwrap();
-    let grandchild = submit(store, "grand", child("grand", &claimed), T0 + 6).await;
+    let grandchild = submit_at(store, "grand", child("grand", &claimed), T0 + 6).await;
     let mut blocked = child("blocked", &root);
     blocked.dependencies = vec![claimed.clone()];
-    let blocked = submit(store, "blocked", blocked, T0 + 7).await;
+    let blocked = submit_at(store, "blocked", blocked, T0 + 7).await;
     Graph {
         root,
         claimed,
@@ -340,7 +267,7 @@ async fn reads_are_correct_across_more_than_one_parameter_chunk() {
     // 520 independent Tasks exceed the 500-ID batch chunk used by every derived lookup.
     let count = 520;
     for index in 0..count {
-        submit(&store, &format!("bulk{index:04}"), definition("bulk"), T0).await;
+        submit_at(&store, &format!("bulk{index:04}"), definition("bulk"), T0).await;
     }
     let page = store.list_tasks(list_limit(count + 10)).await.unwrap();
     assert_eq!(page.total_tasks, count as u64);
@@ -375,12 +302,12 @@ fn demanding(title: &str, capability: &str) -> TaskDefinition {
 #[tokio::test]
 async fn claimable_hints_filter_capabilities_before_the_limit() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store, &["shell"]).await;
-    add_capability(&store, "gpu").await;
+    let (worker, _credential) = enrolled_with(&store, &["shell"]).await;
+    list_capability(&store, "gpu").await;
 
     // 260 older Tasks the Worker cannot run: more than one 256-row scan batch.
     for index in 0..260 {
-        submit(
+        submit_at(
             &store,
             &format!("gpu{index:03}"),
             demanding("needs gpu", "gpu"),
@@ -389,21 +316,21 @@ async fn claimable_hints_filter_capabilities_before_the_limit() {
         .await;
     }
     // Three newer Tasks the Worker can run, at distinct stamps so order is deterministic.
-    let first = submit(&store, "ok0", definition("ok0"), T0 + 1_000).await;
-    let second = submit(&store, "ok1", definition("ok1"), T0 + 1_001).await;
-    let third = submit(&store, "ok2", definition("ok2"), T0 + 1_002).await;
+    let first = submit_at(&store, "ok0", definition("ok0"), T0 + 1_000).await;
+    let second = submit_at(&store, "ok1", definition("ok1"), T0 + 1_001).await;
+    let third = submit_at(&store, "ok2", definition("ok2"), T0 + 1_002).await;
 
     // A two-ID limit must skip the entire ineligible prefix and return the oldest eligible
     // Tasks, not the two oldest SQL rows.
     let hints = store
-        .claimable_for_worker(worker(), 2, HashSet::new())
+        .claimable_for_worker(worker.clone(), 2, HashSet::new())
         .await
         .unwrap();
     assert_eq!(hints, vec![first.clone(), second.clone()]);
 
     // A larger limit returns every eligible Task, still oldest-first, capped at the limit.
     let all = store
-        .claimable_for_worker(worker(), 10, HashSet::new())
+        .claimable_for_worker(worker, 10, HashSet::new())
         .await
         .unwrap();
     assert_eq!(all, vec![first, second, third]);
@@ -412,14 +339,17 @@ async fn claimable_hints_filter_capabilities_before_the_limit() {
 #[tokio::test]
 async fn identical_result_content_with_a_newer_stamp_advances_the_watermark() {
     let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store, &["shell"]).await;
-    let task = submit(&store, "result", definition("result"), T0).await;
-    store.claim_task(worker(), claim(&task), T0).await.unwrap();
+    let (worker, _credential) = enrolled_with(&store, &["shell"]).await;
+    let task = submit_at(&store, "result", definition("result"), T0).await;
+    store
+        .claim_task(worker.clone(), claim(&task), T0)
+        .await
+        .unwrap();
 
     // A@100 stores the value.
     let first = store
         .record_result(
-            worker(),
+            worker.clone(),
             task.clone(),
             result(100, Some("# Answer")),
             T0 + 1,
@@ -431,7 +361,7 @@ async fn identical_result_content_with_a_newer_stamp_advances_the_watermark() {
     // Identical A@200 is a duplicate with no content event, but advances the watermark.
     let same = store
         .record_result(
-            worker(),
+            worker.clone(),
             task.clone(),
             result(200, Some("# Answer")),
             T0 + 2,
@@ -446,7 +376,7 @@ async fn identical_result_content_with_a_newer_stamp_advances_the_watermark() {
 
     // A delayed B@150 is now older than the observed watermark and must be rejected.
     let delayed = store
-        .record_result(worker(), task.clone(), result(150, Some("# Stale")), T0 + 3)
+        .record_result(worker, task.clone(), result(150, Some("# Stale")), T0 + 3)
         .await;
     assert!(matches!(delayed, Err(StoreError::StaleWrite)));
 

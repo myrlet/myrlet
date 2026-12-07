@@ -9,7 +9,9 @@ use myrlet_store::HubStore;
 #[path = "common/mod.rs"]
 mod common;
 
-use common::{claim, definition, enrolled, submit, T0};
+use common::task::{claim, definition, submit};
+use common::worker::enrolled;
+use common::T0;
 
 fn artifacts_root() -> std::path::PathBuf {
     std::path::PathBuf::from("/nonexistent-myrlet-artifacts")
@@ -57,7 +59,7 @@ async fn cancelled_task(store: &HubStore, worker: &myrlet_protocol::WorkerId, ke
 #[tokio::test]
 async fn finished_and_cancelled_tasks_store_their_own_terminal_stamp() {
     let store = HubStore::open_in_memory().unwrap();
-    let worker = enrolled(&store).await;
+    let (worker, _credential) = enrolled(&store).await;
     let finished = finished_task(&store, &worker, "finished").await;
     let cancelled = cancelled_task(&store, &worker, "cancelled").await;
 
@@ -81,7 +83,7 @@ async fn finished_and_cancelled_tasks_store_their_own_terminal_stamp() {
 #[tokio::test]
 async fn archival_lands_on_the_exact_boundary_and_the_stamp_never_moves() {
     let store = HubStore::open_in_memory().unwrap();
-    let worker = enrolled(&store).await;
+    let (worker, _credential) = enrolled(&store).await;
     let task_id = finished_task(&store, &worker, "boundary").await;
     let terminal_at_ms = T0 + 100;
 
@@ -196,7 +198,7 @@ async fn legacy_terminal_rows_without_a_stamp_are_never_archived() {
 #[tokio::test]
 async fn global_housekeeping_keeps_working_alongside_archival() {
     let store = HubStore::open_in_memory().unwrap();
-    let worker = enrolled(&store).await;
+    let (worker, _credential) = enrolled(&store).await;
     let task_id = finished_task(&store, &worker, "housekeeping").await;
 
     let later = T0 + 8 * 24 * 60 * 60 * 1_000;

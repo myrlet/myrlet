@@ -7,9 +7,8 @@ use myrlet_store::HubStore;
 #[path = "common/mod.rs"]
 mod common;
 
-use common::definition;
-
-const T0: i64 = 1_764_070_000_000;
+use common::task::definition;
+use common::T0;
 
 fn artifacts_root() -> std::path::PathBuf {
     std::path::PathBuf::from("/nonexistent-myrlet-artifacts")

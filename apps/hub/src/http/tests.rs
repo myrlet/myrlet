@@ -142,3 +142,24 @@ fn worker_write_headers_share_one_reader_and_length_bound() {
     valid.insert(CONNECTION_ID_HEADER, " conn_current ".parse().unwrap());
     assert_eq!(connection_id(&valid).unwrap(), "conn_current");
 }
+
+/// Large downloads have their own small pool; a fifth concurrent download is refused with
+/// `503` instead of buffering another 128 MiB response behind the command permits.
+#[tokio::test]
+async fn large_downloads_are_bounded_by_the_download_pool() {
+    let state = state();
+    let mut held = Vec::new();
+    for _ in 0..crate::state::MAX_CONCURRENT_DOWNLOADS {
+        held.push(state.download_permits.clone().try_acquire_owned().unwrap());
+    }
+    let refused = run_download(state.clone(), async { Ok::<_, ApiError>(()) }).await;
+    assert!(matches!(
+        refused,
+        Err(ref error) if error.status() == axum::http::StatusCode::SERVICE_UNAVAILABLE
+    ));
+
+    held.pop();
+    assert!(run_download(state.clone(), async { Ok::<_, ApiError>(()) })
+        .await
+        .is_ok());
+}

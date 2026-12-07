@@ -17,7 +17,7 @@ use super::storage::{
     decode_chunk, ensure_empty_receiving, ensure_task_dir, final_path, io_error, load_artifact,
     receipt, receiving_path, sync_dir, verifies,
 };
-use super::{ArtifactDownload, EVENT_DELIVERABLE};
+use super::{ArtifactDownload, ArtifactMetadata, EVENT_DELIVERABLE};
 use crate::error::StoreError;
 use crate::events::insert_event;
 use crate::task_row::load_task;
@@ -335,19 +335,39 @@ pub fn delete_artifact(
     Ok(Some(event))
 }
 
-/// Read and re-verify one confirmed Artifact. `None` when it is absent or not verifiable.
-pub fn read_artifact(
+/// Load one confirmed Artifact's verified metadata.
+///
+/// This is the only database work a download needs; the file read and hash run separately,
+/// outside the single-writer permit.
+pub fn load_confirmed_artifact_metadata(
     conn: &Connection,
-    root: &Path,
     task_id: &TaskId,
     artifact_id: &str,
-) -> Result<Option<ArtifactDownload>, StoreError> {
+) -> Result<Option<ArtifactMetadata>, StoreError> {
     let Some(stored) = load_artifact(conn, task_id, artifact_id)? else {
         return Ok(None);
     };
     if !stored.confirmed {
         return Ok(None);
     }
+    Ok(Some(ArtifactMetadata {
+        name: stored.name,
+        media_type: stored.media_type,
+        size_bytes: stored.size_bytes,
+        sha256: stored.sha256,
+    }))
+}
+
+/// Read and re-verify one confirmed Artifact file against its metadata.
+///
+/// `None` when the file is absent, is not private, or no longer matches the metadata; the
+/// same private-path checks and fixed size bound apply as when the upload was confirmed.
+pub fn read_artifact_file(
+    root: &Path,
+    task_id: &TaskId,
+    artifact_id: &str,
+    metadata: ArtifactMetadata,
+) -> Result<Option<ArtifactDownload>, StoreError> {
     let path = final_path(root, task_id, artifact_id)?;
     let mut file = match myrlet_protocol::open_private_read(&path) {
         Ok(file) => file,
@@ -368,14 +388,15 @@ pub fn read_artifact(
         hasher.update(&buffer[..read]);
         bytes.extend_from_slice(&buffer[..read]);
     }
-    if bytes.len() as u64 != stored.size_bytes || hex_lower(hasher.finalize()) != stored.sha256 {
+    if bytes.len() as u64 != metadata.size_bytes || hex_lower(hasher.finalize()) != metadata.sha256
+    {
         return Ok(None);
     }
     Ok(Some(ArtifactDownload {
-        name: stored.name,
-        media_type: stored.media_type,
-        size_bytes: stored.size_bytes,
-        sha256: stored.sha256,
+        name: metadata.name,
+        media_type: metadata.media_type,
+        size_bytes: metadata.size_bytes,
+        sha256: metadata.sha256,
         bytes,
     }))
 }

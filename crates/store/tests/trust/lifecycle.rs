@@ -28,7 +28,7 @@ async fn an_in_flight_claim_survives_a_later_inventory_change() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
     pair(&store).await;
-    connect(&store, inventory("shell")).await;
+    connect(&store, inventory(&["shell"])).await;
     approve(&store).await;
 
     let (first, _, _) = store
@@ -36,13 +36,13 @@ async fn an_in_flight_claim_survives_a_later_inventory_change() {
         .await
         .unwrap();
     let (committed, _) = store
-        .claim_task(worker(), claim(first.id.as_str()), T0)
+        .claim_task(worker(), claim(&first.id), T0)
         .await
         .unwrap();
     assert_eq!(committed.task.slot_id.as_ref().unwrap().as_str(), "slot-1");
 
     // The Worker reconnects with a new inventory; the committed claim is untouched.
-    connect(&store, inventory("shell")).await;
+    connect(&store, inventory(&["shell"])).await;
     store
         .record_progress(
             worker(),

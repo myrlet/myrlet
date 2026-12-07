@@ -112,11 +112,7 @@ pub fn list_filtered_task_rows(
 ) -> Result<(Vec<TaskRow>, bool), StoreError> {
     let limit = query.limit.unwrap_or(usize::MAX);
     let filter = TaskFilter::from(query);
-    let sql = format!(
-        "SELECT {TASK_COLUMNS} FROM tasks t{} \
-         ORDER BY t.created_at_ms DESC, t.id DESC LIMIT ?",
-        filter.page_clause()
-    );
+    let sql = list_sql(&filter);
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(
         rusqlite::params_from_iter(filter.values(true, Some(limit.saturating_add(1)))),
@@ -129,6 +125,25 @@ pub fn list_filtered_task_rows(
     let truncated = tasks.len() > limit;
     tasks.truncate(limit);
     Ok((tasks, truncated))
+}
+
+/// The Task List page statement: user filters plus the cursor continuation, newest first.
+fn list_sql(filter: &TaskFilter) -> String {
+    format!(
+        "SELECT {TASK_COLUMNS} FROM tasks t{} \
+         ORDER BY t.created_at_ms DESC, t.id DESC LIMIT ?",
+        filter.page_clause()
+    )
+}
+
+/// `EXPLAIN QUERY PLAN` for the unfiltered global Task List, the Snapshot read shape.
+///
+/// Test-only performance guard: the plan must use `idx_tasks_created` for its exact
+/// `(created_at_ms DESC, id DESC)` order instead of scanning and sorting every Task.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_global_task_list(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    let filter = TaskFilter::from(&TaskListQuery::default());
+    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {}", list_sql(&filter)))
 }
 
 /// Total Tasks matching the user filters, ignoring both the cursor and the page bound.

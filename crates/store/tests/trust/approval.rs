@@ -26,7 +26,7 @@ async fn the_policy_defaults_on_and_a_pending_worker_cannot_claim() {
     assert!(snapshot[0].inventory.is_none(), "no report yet");
 
     // A pending Worker may still connect, report its inventory, and read; it just cannot claim.
-    connect(&store, inventory("shell")).await;
+    connect(&store, inventory(&["shell"])).await;
     assert_eq!(
         store
             .authenticate_worker(credential)
@@ -41,9 +41,7 @@ async fn the_policy_defaults_on_and_a_pending_worker_cannot_claim() {
         .create_task("pending".into(), definition("shell"), None, T0)
         .await
         .unwrap();
-    let refused = store
-        .claim_task(worker(), claim(record.id.as_str()), T0)
-        .await;
+    let refused = store.claim_task(worker(), claim(&record.id), T0).await;
     assert!(matches!(refused, Err(StoreError::InvalidTransition)));
     assert_eq!(
         store.get_task(record.id).await.unwrap().status,
@@ -56,19 +54,17 @@ async fn approval_alone_admits_a_claim() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
     pair(&store).await;
-    connect(&store, inventory("shell")).await;
+    connect(&store, inventory(&["shell"])).await;
     let (record, _, _) = store
         .create_task("waiting".into(), definition("shell"), None, T0)
         .await
         .unwrap();
-    let gated = store
-        .claim_task(worker(), claim(record.id.as_str()), T0)
-        .await;
+    let gated = store.claim_task(worker(), claim(&record.id), T0).await;
     assert!(matches!(gated, Err(StoreError::InvalidTransition)));
 
     approve(&store).await;
     let (claimed, _) = store
-        .claim_task(worker(), claim(record.id.as_str()), T0)
+        .claim_task(worker(), claim(&record.id), T0)
         .await
         .unwrap();
     assert_eq!(claimed.task.status, TaskStatus::Dispatched);
@@ -78,7 +74,7 @@ async fn approval_alone_admits_a_claim() {
 async fn a_pending_worker_can_be_revoked_and_a_repaired_id_starts_fresh() {
     let store = HubStore::open_in_memory().unwrap();
     let (_id, credential) = pair(&store).await;
-    connect(&store, inventory("shell")).await;
+    connect(&store, inventory(&["shell"])).await;
     store.revoke_worker(worker(), T0).await.unwrap();
     assert_eq!(
         store
@@ -119,7 +115,7 @@ async fn a_pending_worker_can_be_revoked_and_a_repaired_id_starts_fresh() {
 async fn rotation_preserves_approval_and_inventory() {
     let store = HubStore::open_in_memory().unwrap();
     pair(&store).await;
-    connect(&store, inventory("shell")).await;
+    connect(&store, inventory(&["shell"])).await;
     approve(&store).await;
     store
         .rotate_worker_credential("hub_1".into(), worker(), T0)
