@@ -4,9 +4,9 @@
 
 set -euo pipefail
 
-target="\${1:?usage: docker-smoke-test.sh <hub|worker|myrlet>}"
-image="\${IMAGE:?IMAGE must name the locally loaded image}"
-container="myrlet-\${target}-smoke-\${GITHUB_RUN_ID:-local}"
+target="${1:?usage: docker-smoke-test.sh <hub|worker|myrlet>}"
+image="${IMAGE:?IMAGE must name the locally loaded image}"
+container="myrlet-${target}-smoke-${GITHUB_RUN_ID:-local}"
 home="$(mktemp -d)"
 
 cleanup() {
@@ -30,7 +30,7 @@ wait_for_health() {
   local port="$1"
   local response
   for _ in $(seq 1 60); do
-    if response="$(curl -fsS --max-time 2 "http://127.0.0.1:\${port}/v1/health" 2>/dev/null)" \
+    if response="$(curl -fsS --max-time 2 "http://127.0.0.1:${port}/v1/health" 2>/dev/null)" \
       && jq -e '.status == "ok"' >/dev/null <<<"$response"; then
       printf 'Hub health check passed on port %s\n' "$port"
       return 0
@@ -40,14 +40,14 @@ wait_for_health() {
     fi
     sleep 1
   done
-  fail "Hub did not become healthy on port \${port} within 60 seconds"
+  fail "Hub did not become healthy on port ${port} within 60 seconds"
 }
 
 stop_cleanly() {
   docker stop --time 45 "$container" >/dev/null
   local exit_code
   exit_code="$(docker wait "$container")"
-  [[ "$exit_code" == "0" ]] || fail "container exited with status \${exit_code} during shutdown"
+  [[ "$exit_code" == "0" ]] || fail "container exited with status ${exit_code} during shutdown"
   printf 'Container shutdown passed\n'
 }
 
@@ -65,7 +65,7 @@ case "$target" in
     docker run --detach \
       --name "$container" \
       --publish 127.0.0.1:4140:4140 \
-      --mount "type=bind,src=\${home},dst=/var/lib/myrlet" \
+      --mount "type=bind,src=${home},dst=/var/lib/myrlet" \
       "$image" >/dev/null
 
     wait_for_health 4140
@@ -85,7 +85,7 @@ YAML
     prepare_home
 
     docker run --rm \
-      --mount "type=bind,src=\${home},dst=/var/lib/myrlet" \
+      --mount "type=bind,src=${home},dst=/var/lib/myrlet" \
       "$image" check-config
     ;;
 
@@ -96,7 +96,7 @@ YAML
       --name "$container" \
       --publish 127.0.0.1:4141:4140 \
       --env MYRLET_WORKER_EXECUTION_BOUNDARY=shared \
-      --mount "type=bind,src=\${home},dst=/var/lib/myrlet" \
+      --mount "type=bind,src=${home},dst=/var/lib/myrlet" \
       "$image" >/dev/null
 
     wait_for_health 4141
@@ -118,6 +118,6 @@ YAML
     ;;
 
   *)
-    fail "unknown target '\${target}'"
+    fail "unknown target '${target}'"
     ;;
 esac
