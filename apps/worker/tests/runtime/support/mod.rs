@@ -133,6 +133,8 @@ struct HubState {
     lose_first_claim_reply: Arc<Mutex<bool>>,
     /// Commit the first claim but answer with a different Task ID (a mismatched reply).
     mismatch_first_claim: Arc<AtomicBool>,
+    /// Refuse the first claim with `409 ContextSnapshotTooLarge`, committing nothing.
+    oversize_first_claim: Arc<AtomicBool>,
     /// The committed Task, replayed to the owning Worker on a repeated claim.
     committed: Arc<Mutex<Option<TaskRecord>>>,
     /// Hold one successful claim response until `claim_held` is cleared.
@@ -499,6 +501,16 @@ pub async fn start_with_mismatched_first_claim() -> StubHub {
     .await
 }
 
+/// Start a stub Hub that refuses the first claim because its complete Context is too large,
+/// then commits later claims as usual (the operator shortened a Prompt in between).
+pub async fn start_with_oversized_first_claim() -> StubHub {
+    launch(Options {
+        oversize_first_claim: true,
+        ..Options::default()
+    })
+    .await
+}
+
 /// Start a stub Hub whose claims are always refused as already held by another Worker.
 pub async fn start_with_refused_claim() -> StubHub {
     launch(Options {
@@ -699,6 +711,7 @@ struct Options {
     progress_gate: Option<Arc<tokio::sync::Notify>>,
     lose_first_claim_reply: bool,
     mismatch_first_claim: bool,
+    oversize_first_claim: bool,
     claim_gate: Option<Arc<tokio::sync::Notify>>,
     claim_refused: bool,
     finish_fails: bool,
@@ -743,6 +756,7 @@ async fn launch(options: Options) -> StubHub {
         progress_gate: options.progress_gate,
         lose_first_claim_reply: Arc::new(Mutex::new(options.lose_first_claim_reply)),
         mismatch_first_claim: Arc::new(AtomicBool::new(options.mismatch_first_claim)),
+        oversize_first_claim: Arc::new(AtomicBool::new(options.oversize_first_claim)),
         committed: Arc::default(),
         claim_gate: options.claim_gate.clone(),
         claim_held: Arc::clone(&claim_held),
@@ -1465,6 +1479,15 @@ async fn claim(
         return (
             StatusCode::CONFLICT,
             Json(json!({ "error": "AlreadyClaimed", "message": "another worker holds it" })),
+        );
+    }
+    if state.oversize_first_claim.swap(false, Ordering::SeqCst) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "ContextSnapshotTooLarge",
+                "message": "the resolved context snapshot is 200000 bytes, exceeding the 196608 byte limit"
+            })),
         );
     }
     let losing = std::mem::take(&mut *state.lose_first_claim_reply.lock().await);

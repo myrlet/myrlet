@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
 use myrlet_protocol::HubEventEnvelope;
 
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS};
-use crate::wakeup::{WakeupRotation, WakeupScanCursor};
+use crate::wakeup::{OversizedContexts, WakeupRotation, WakeupScanCursor};
 
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
@@ -55,6 +55,8 @@ pub struct HubState {
     pub(crate) wakeup_rotation: Arc<WakeupRotation>,
     /// In-memory page cursor of the bounded wakeup scan; never persisted.
     pub(crate) wakeup_cursor: Arc<AsyncMutex<WakeupScanCursor>>,
+    /// Claims refused as oversized, so wakeups stop until the Context fits; never persisted.
+    pub(crate) oversized_contexts: Arc<OversizedContexts>,
     /// Coalesced wakeup signal; a burst of commands leaves at most one pending scan.
     pub(crate) wakeup_notify: Arc<Notify>,
 }
@@ -75,6 +77,7 @@ impl HubState {
             config,
             wakeup_rotation: Arc::new(WakeupRotation::default()),
             wakeup_cursor: Arc::new(AsyncMutex::new(WakeupScanCursor::default())),
+            oversized_contexts: Arc::new(OversizedContexts::default()),
             wakeup_notify: Arc::new(Notify::new()),
         }
     }

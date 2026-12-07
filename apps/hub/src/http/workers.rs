@@ -6,8 +6,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use myrlet_protocol::{
-    CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest, WorkerDetailView,
-    WorkerListResponse, WorkerUpdateRequest,
+    ClaimTaskRequest, CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest,
+    WorkerDetailView, WorkerListResponse, WorkerUpdateRequest,
 };
 
 use crate::auth::{self, require_global_reader};
@@ -17,6 +17,7 @@ use crate::http::ids;
 use crate::http::{read_bounded_json, reports::worker_write, run_bounded};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
+use myrlet_store::StoreError;
 
 /// Claimable Tasks considered per Worker detail read.
 const CLAIMABLE_LIMIT: usize = 50;
@@ -120,20 +121,39 @@ pub async fn update_worker(
 /// body is read before the fence, and the token re-check plus the claim commit share the
 /// per-Worker connection fence with connection replacement, so a request that passed the
 /// early check but was superseded before its mutation cannot commit.
+///
+/// A refusal because the complete Context exceeds the budget marks the `(task, worker)`
+/// pair so wakeups stop until it fits (see [`crate::wakeup`]); the diagnostic is logged
+/// once per unchanged refusal, and the Worker receives the size and limit in the error.
 pub async fn claim_task(
     State(state): State<HubState>,
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
+    let marks = state.clone();
     worker_write(
         state,
         headers,
         body,
-        |store, worker_id, request, now_ms| async move {
-            Ok(store
-                .claim_task(worker_id, request, now_ms)
-                .await
-                .map(|(response, event)| (response, event.into_iter().collect()))?)
+        move |store, worker_id, request: ClaimTaskRequest, now_ms| async move {
+            let task_id = request.task_id.clone();
+            match store.claim_task(worker_id.clone(), request, now_ms).await {
+                Ok((response, event)) => Ok((response, event.into_iter().collect())),
+                Err(error @ StoreError::ContextSnapshotTooLarge { size, limit }) => {
+                    if crate::wakeup::mark_oversized(&marks, &task_id, &worker_id) {
+                        tracing::warn!(
+                            task = %task_id,
+                            worker = %worker_id,
+                            size,
+                            limit,
+                            "claim refused: the complete Context exceeds the budget; shorten \
+                             a scoped Prompt or edit the Task"
+                        );
+                    }
+                    Err(error.into())
+                }
+                Err(error) => Err(error.into()),
+            }
         },
     )
     .await

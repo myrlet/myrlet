@@ -89,11 +89,7 @@ impl HubReporter {
                 .map_err(|error| ReportError::Decode(format!("invalid claim reply: {error}")));
         }
         if status.as_u16() == 409 {
-            let error = serde_json::from_slice::<ErrorResponse>(&bytes).ok();
-            if error.is_some_and(|error| error.error == "StaleWrite") {
-                return Err(ReportError::StaleWrite(request.task_id.to_string()));
-            }
-            return Ok(None);
+            return claim_conflict(request.task_id.as_str(), &bytes);
         }
         Err(self.classify(request.task_id.as_str(), status.as_u16(), &bytes))
     }
@@ -461,6 +457,30 @@ impl HubReporter {
     }
 }
 
+/// Classify a `409` claim reply by its stable Hub error code.
+///
+/// `StaleWrite` fences a superseded connection. `ContextSnapshotTooLarge` is a definite
+/// refusal that committed nothing but is not a lost race: it keeps the code and the Hub's
+/// size/limit message so the Worker can report it. Every other conflict
+/// (`AlreadyClaimed`, `InvalidTransition`, ...) means another claim or state change won.
+fn claim_conflict(task_id: &str, body: &[u8]) -> Result<Option<ClaimTaskResponse>, ReportError> {
+    let parsed = serde_json::from_slice::<ErrorResponse>(body).ok();
+    match parsed {
+        Some(error) if error.error == "StaleWrite" => {
+            Err(ReportError::StaleWrite(task_id.to_owned()))
+        }
+        Some(error) if error.error == CONTEXT_TOO_LARGE => Err(ReportError::Response {
+            status: 409,
+            code: Some(error.error),
+            message: error.message,
+        }),
+        _ => Ok(None),
+    }
+}
+
+/// Stable Hub code for a claim whose complete Context exceeds the budget.
+const CONTEXT_TOO_LARGE: &str = "ContextSnapshotTooLarge";
+
 /// Progress/Finish/Result/Activity reporting failures.
 #[derive(Debug, thiserror::Error)]
 pub enum ReportError {
@@ -507,6 +527,11 @@ pub enum ReportError {
 
 impl ReportError {
     /// Whether retrying later can plausibly succeed (the Task stays pending).
+    /// The Hub refused a claim because the Task's complete Context exceeds the budget.
+    pub fn is_context_too_large(&self) -> bool {
+        matches!(self, Self::Response { code: Some(code), .. } if code == CONTEXT_TOO_LARGE)
+    }
+
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Transport(_) => true,
@@ -518,7 +543,31 @@ impl ReportError {
 
 #[cfg(test)]
 mod tests {
-    use super::{HubReporter, ReportError};
+    use super::{claim_conflict, HubReporter, ReportError};
+
+    #[test]
+    fn claim_conflicts_keep_the_oversized_context_code_and_message() {
+        let body = br#"{"error":"ContextSnapshotTooLarge","message":"the resolved context snapshot is 200000 bytes, exceeding the 196608 byte limit"}"#;
+        let error =
+            claim_conflict("task_1", body).expect_err("an oversized Context is not a lost race");
+        assert!(error.is_context_too_large());
+        assert!(!error.is_retryable());
+        let text = error.to_string();
+        assert!(text.contains("200000") && text.contains("196608"), "{text}");
+
+        for code in ["AlreadyClaimed", "InvalidTransition"] {
+            let body = format!(r#"{{"error":"{code}","message":"m"}}"#);
+            assert!(
+                matches!(claim_conflict("task_1", body.as_bytes()), Ok(None)),
+                "{code} stays an ordinary claim conflict"
+            );
+        }
+        assert!(matches!(claim_conflict("task_1", b"not json"), Ok(None)));
+        assert!(matches!(
+            claim_conflict("task_1", br#"{"error":"StaleWrite","message":"m"}"#),
+            Err(ReportError::StaleWrite(task)) if task == "task_1"
+        ));
+    }
 
     #[test]
     fn local_preconditions_are_named_without_claiming_a_save_failure() {

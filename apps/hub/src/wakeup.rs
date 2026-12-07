@@ -11,8 +11,14 @@
 //! reached, and wraps to the oldest page once the queue is exhausted. A Task beyond the first
 //! page is therefore reached by later passes instead of being starved behind an ineligible
 //! prefix. Per-Scan work stays bounded to [`WAKEUP_SCAN_LIMIT`] Tasks.
+//!
+//! A claim the Hub refused with `ContextSnapshotTooLarge` marks that `(task, worker)` pair
+//! oversized. The pair receives no further hint while a fresh measurement of the Context
+//! that Worker would capture still exceeds the budget; once a Prompt or the Task is
+//! shortened, the next pass clears the mark and hints it again. Only marked pairs are
+//! re-measured, and the marks live in memory only.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use tokio::task::JoinHandle;
@@ -22,6 +28,7 @@ use crate::ws::build_hub_frame;
 use myrlet_protocol::{
     HubWakeupPayload, SnapshotWorker, TaskCursor, TaskDefinition, TaskId, WorkerId, WorkerWireKind,
 };
+use myrlet_store::StoreError;
 
 const WAKEUP_SCAN_LIMIT: usize = 100;
 const WAKEUP_INTERVAL: Duration = Duration::from_secs(1);
@@ -30,6 +37,20 @@ const HINT_INTERVAL: Duration = Duration::from_secs(1);
 
 /// One in-memory cursor per scanned Task. The lock also serializes wakeup passes.
 pub(crate) type WakeupRotation = tokio::sync::Mutex<HashMap<TaskId, (WorkerId, Instant)>>;
+
+/// `(task, worker)` pairs whose claim was refused because the complete Context exceeded the
+/// budget. In memory only; a restarted Hub simply measures again on the next claim.
+pub(crate) type OversizedContexts = std::sync::Mutex<HashSet<(TaskId, WorkerId)>>;
+
+/// Record one oversized refusal; `true` when the pair was not already marked, so the
+/// caller logs the diagnostic once per unchanged refusal instead of on every attempt.
+pub(crate) fn mark_oversized(state: &HubState, task_id: &TaskId, worker_id: &WorkerId) -> bool {
+    state
+        .oversized_contexts
+        .lock()
+        .expect("oversized-context marks")
+        .insert((task_id.clone(), worker_id.clone()))
+}
 
 /// The bounded scan's position in `(created_at_ms, id)` order, held in memory (never
 /// persisted) so successive passes walk the whole queue instead of the same first page.
@@ -85,6 +106,11 @@ async fn wake_eligible(state: &HubState) {
         // A full scan wrapped: rotation state is retained for every Task the sweep found
         // queued, including Tasks on pages other than this one.
         rotation.retain(|id, _| keep.contains(id));
+        state
+            .oversized_contexts
+            .lock()
+            .expect("oversized-context marks")
+            .retain(|(id, _)| keep.contains(id));
     }
     let queued = page.tasks;
     if queued.is_empty() {
@@ -107,10 +133,15 @@ async fn wake_eligible(state: &HubState) {
         if last.is_some_and(|(_, sent)| sent.elapsed() < HINT_INTERVAL) {
             continue;
         }
-        let eligible: Vec<&SnapshotWorker> = workers
+        let mut eligible: Vec<&SnapshotWorker> = workers
             .iter()
             .filter(|worker| can_run(worker, &definition))
             .collect();
+        for worker_id in marked_oversized(state, &task_id, &eligible) {
+            if !context_now_fits(state, &task_id, &worker_id, &definition).await {
+                eligible.retain(|worker| worker.worker_id != worker_id);
+            }
+        }
         let next = match last {
             Some((id, _)) => next_in_rotation(&eligible, id),
             None => Some(first_choice(&eligible, &definition)),
@@ -129,6 +160,57 @@ async fn wake_eligible(state: &HubState) {
         ) {
             let _ = state.send_to_worker(&worker.worker_id, frame);
             rotation.insert(task_id, (worker.worker_id.clone(), Instant::now()));
+        }
+    }
+}
+
+/// Eligible Workers whose earlier claim of `task_id` was refused as oversized.
+fn marked_oversized(
+    state: &HubState,
+    task_id: &TaskId,
+    eligible: &[&SnapshotWorker],
+) -> Vec<WorkerId> {
+    let marks = state
+        .oversized_contexts
+        .lock()
+        .expect("oversized-context marks");
+    eligible
+        .iter()
+        .filter(|worker| marks.contains(&(task_id.clone(), worker.worker_id.clone())))
+        .map(|worker| worker.worker_id.clone())
+        .collect()
+}
+
+/// Re-measure one marked pair. A Context that now fits clears the mark so the pair is
+/// hinted again; one that still exceeds the budget, or cannot be measured, stays skipped.
+async fn context_now_fits(
+    state: &HubState,
+    task_id: &TaskId,
+    worker_id: &WorkerId,
+    definition: &TaskDefinition,
+) -> bool {
+    match state
+        .store
+        .check_claim_context(worker_id.clone(), definition.clone())
+        .await
+    {
+        Ok(()) => {
+            state
+                .oversized_contexts
+                .lock()
+                .expect("oversized-context marks")
+                .remove(&(task_id.clone(), worker_id.clone()));
+            tracing::info!(
+                task = %task_id,
+                worker = %worker_id,
+                "the Task's Context now fits the claim budget; hinting it again"
+            );
+            true
+        }
+        Err(StoreError::ContextSnapshotTooLarge { .. }) => false,
+        Err(error) => {
+            tracing::warn!(%error, task = %task_id, "could not re-measure an oversized Context");
+            false
         }
     }
 }
