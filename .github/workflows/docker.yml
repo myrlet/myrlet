@@ -38,6 +38,7 @@ on:
       - "rust-toolchain"
       - "rust-toolchain.toml"
       - ".github/workflows/docker.yml"
+      - ".github/scripts/docker-smoke-test.sh"
   workflow_dispatch:
 
 permissions:
