@@ -32,7 +32,9 @@ The `Rust` job remains present on every pull request to preserve the repository'
 
 The Hub embeds `apps/web/dist` at compile time, so Rust-affecting changes still build the Web UI before Cargo runs. Unknown paths deliberately default to the full checks. If change detection cannot compare the event SHAs, it also falls back to the full checks rather than silently skipping verification.
 
-The Docker workflow runs on pull requests that change any image input: `Dockerfile`, `.dockerignore`, `docker/**`, `apps/**`, `crates/**`, workspace Cargo files, `.cargo/**`, Rust toolchain files, or the Docker workflow itself. Each PR builds all three targets (`hub`, `worker`, and `myrlet`) for `linux/amd64` without publishing them, then runs [Docker runtime smoke tests](../../.github/scripts/docker-smoke-test.sh): Hub health and shutdown, Worker configuration validation, and All-in-One Hub startup plus local Worker pairing/approval and clean shutdown. Pushes to `main` and version tags retain the native `amd64` + `arm64` image publishing matrix.
+The Docker workflow starts on every pull request and uses a fail-closed change detector. It builds images when the PR changes an image input: `Dockerfile`, `.dockerignore`, `docker/**`, `apps/**`, `crates/**`, workspace Cargo files, `.cargo/**`, Rust toolchain files, or the Docker workflow/smoke-test script. Documentation-only changes report the detector check but skip image builds. If the detector cannot read or compare the PR SHAs, it builds rather than silently skipping the gate.
+
+For an image-affecting PR, all three targets (`hub`, `worker`, and `myrlet`) are built for `linux/amd64` without publishing, then [Docker runtime smoke tests](../../.github/scripts/docker-smoke-test.sh) verify the CLI, Hub health and shutdown, Worker configuration validation, and All-in-One Hub startup plus local Worker pairing/approval and clean shutdown. Pushes to `main` and version tags retain the native `amd64` + `arm64` image publishing matrix.
 
 ## Documentation checks
 
