@@ -216,7 +216,7 @@ fn event_stream(
 }
 
 /// When the log has advanced since the last drain, read the rows after `next_from`, end the
-/// stream fail-closed if a credential change revokes it, and prepend the rows to `pending`.
+/// stream fail-closed if a credential change revokes it, and append the rows to `pending`.
 ///
 /// Returns `false` when the stream must end (lost retention or a store failure).
 async fn refresh_pending(
@@ -237,7 +237,7 @@ async fn refresh_pending(
         return true;
     }
     // Mark the observed value as accounted for so `has_changed` reports only later advances.
-    let _observed = *wakeup.borrow_and_update();
+    let _ = wakeup.borrow_and_update();
     *notified = false;
     let fresh = match state
         .store
