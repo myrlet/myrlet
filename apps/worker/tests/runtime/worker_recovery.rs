@@ -298,10 +298,10 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     record.execution_ref = None;
     record.activity = ActivityCheckpoint {
         offset: accepted.len() as u64,
-        next_seq: 2,
+        next_seq: 3,
         pending: vec![PendingCorrelation {
             key: "tool:t1".to_owned(),
-            seq: 1,
+            seq: 2,
             kind: ActivityKind::FileRead,
         }],
         facts: RunFacts {
@@ -358,20 +358,20 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     // update that same row (`Running` → `Completed`) rather than take a new sequence.
     assert!(
         seqs.iter()
-            .any(|(seq, status)| *seq == 1 && status.contains("Completed")),
-        "the post-restart completion reuses seq 1 and marks it Completed: {seqs:?}"
+            .any(|(seq, status)| *seq == 2 && status.contains("Completed")),
+        "the post-restart completion reuses seq 2 and marks it Completed: {seqs:?}"
     );
     // Everything else parsed after the restart takes a fresh sequence (the checkpoint's
     // `nextSeq`), never one the accepted prefix already spent.
     assert!(
         seqs.iter()
-            .any(|(seq, status)| *seq >= 2 && status.contains("None")),
+            .any(|(seq, status)| *seq >= 3 && status.contains("None")),
         "the rest of the stream is parsed from the checkpoint, not replayed: {seqs:?}"
     );
     // The accepted prefix is never re-parsed: only the paired completion at its accepted
     // sequence and genuinely new items may be uploaded.
     assert!(
-        seqs.iter().all(|(seq, _)| *seq >= 1),
+        seqs.iter().all(|(seq, _)| *seq >= 2),
         "no accepted sequence is reused: {seqs:?}"
     );
     let run = run.expect("run facts survive the restart");

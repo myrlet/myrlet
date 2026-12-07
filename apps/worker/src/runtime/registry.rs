@@ -12,8 +12,12 @@
 //! the entry's held facts, and removes both. A reconciliation that already holds the lock
 //! finishes its Result/Activity/Finish work before prune can proceed, and one that starts
 //! after prune finds no store record and does nothing.
+//!
+//! Live control (`control.rs`) uses a **separate** per-Task lock, so a slow native control
+//! confirmation never holds the lock cancellation and reconciliation need.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use myrlet_protocol::TaskId;
@@ -37,6 +41,16 @@ pub(super) struct TaskEntry {
     archive: Mutex<Option<Arc<CompressedArchive>>>,
     /// The one independent async lock serializing all reconciliation of this Task.
     pub(super) reconcile: tokio::sync::Mutex<()>,
+    /// Held while the registered Task is being launched (`admission.rs`), so cancellation
+    /// waits for the execution it must cancel.
+    pub(super) admission: Arc<tokio::sync::Mutex<()>>,
+    /// Serializes live control acceptance and wait expiry for this Task; never taken by
+    /// cancellation or reconciliation.
+    pub(super) control: tokio::sync::Mutex<()>,
+    /// The native control channel is gone (the execution was re-adopted after a restart).
+    control_lost: AtomicBool,
+    /// The bounded interactive wait expired and the execution is being ended locally.
+    wait_expired: AtomicBool,
 }
 
 impl TaskEntry {
@@ -47,7 +61,27 @@ impl TaskEntry {
             started_at: Mutex::new(None),
             archive: Mutex::new(None),
             reconcile: tokio::sync::Mutex::new(()),
+            admission: Arc::default(),
+            control: tokio::sync::Mutex::new(()),
+            control_lost: AtomicBool::new(false),
+            wait_expired: AtomicBool::new(false),
         }
+    }
+
+    pub(super) fn mark_control_lost(&self) {
+        self.control_lost.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn control_lost(&self) -> bool {
+        self.control_lost.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn mark_wait_expired(&self) {
+        self.wait_expired.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn wait_expired(&self) -> bool {
+        self.wait_expired.load(Ordering::SeqCst)
     }
 
     pub(super) fn pin_adapter(&self, adapter: Arc<dyn ExecutorAdapter>) {

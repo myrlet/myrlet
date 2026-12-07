@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::auth::require_worker;
 use crate::config::HEARTBEAT_INTERVAL_MS;
 use crate::error::ApiError;
-use crate::state::{now_ms, HubState, LiveWorker, CONNECTION_QUEUE};
+use crate::state::{now_ms, HubState, LiveWorker, Outbound, CONNECTION_QUEUE};
 use crate::wakeup::spawn_wakeup;
 use myrlet_protocol::LEASE_TTL_MS;
 
@@ -76,10 +76,27 @@ pub fn build_hub_frame<T: Serialize>(
     sent_at_ms: i64,
     payload: T,
 ) -> Option<String> {
+    encode_hub_frame(kind, worker_id, sent_at_ms, &new_message_id(), payload)
+}
+
+/// A fresh random frame `messageId`.
+pub fn new_message_id() -> String {
+    format!("msg_{}", Uuid::new_v4().simple())
+}
+
+/// Encode one Hub frame envelope with a caller-chosen `messageId`, so a request can be
+/// correlated with the reply that names it in `replyTo`.
+pub fn encode_hub_frame<T: Serialize>(
+    kind: WorkerWireKind,
+    worker_id: &WorkerId,
+    sent_at_ms: i64,
+    message_id: &str,
+    payload: T,
+) -> Option<String> {
     let envelope = WorkerWireEnvelope {
         v: WORKER_PROTOCOL_VERSION.to_string(),
         kind,
-        message_id: format!("msg_{}", Uuid::new_v4().simple()),
+        message_id: message_id.to_owned(),
         worker_id: worker_id.clone(),
         slot_id: None,
         sent_at_ms,
@@ -198,7 +215,7 @@ async fn lease_loop(
     worker_id: &WorkerId,
     connection_id: &str,
     socket: &mut WebSocket,
-    rx: &mut mpsc::Receiver<String>,
+    rx: &mut mpsc::Receiver<Outbound>,
 ) {
     let lease = Duration::from_millis(LEASE_TTL_MS);
     let mut deadline = tokio::time::Instant::now() + lease;
@@ -228,8 +245,13 @@ async fn lease_loop(
                 }
             }
             outgoing = rx.recv() => {
-                let Some(frame) = outgoing else { break };
-                if send_message(socket, Message::Text(frame)).await.is_err() {
+                let Some(outbound) = outgoing else { break };
+                // A live control frame whose pending entry is gone (timed out, abandoned,
+                // or its connection changed) is discarded, never delivered late.
+                if !outbound.writable() {
+                    continue;
+                }
+                if send_message(socket, Message::Text(outbound.frame)).await.is_err() {
                     break;
                 }
             }

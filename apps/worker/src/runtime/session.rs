@@ -2,6 +2,11 @@
 //! and inbound control-frame dispatch. A lost session never proves that local execution
 //! stopped. There is no epoch and no resync: `hub.welcome` carries the in-memory
 //! `connectionId` every HTTP write must present.
+//!
+//! `task.control` is answered off this loop (`control.rs`); its replies come back through a
+//! channel owned by this one session and are written here with `replyTo` set to the request
+//! frame's `messageId`. The channel dies with the session, so a late answer is never sent on
+//! a newer connection.
 
 use std::future::Future;
 use std::time::Duration;
@@ -13,6 +18,7 @@ use myrlet_protocol::HubWelcomePayload;
 use myrlet_protocol::SlotId;
 use myrlet_protocol::TaskCancelPayload;
 use myrlet_protocol::TaskCancelledAckPayload;
+use myrlet_protocol::TaskControlPayload;
 use myrlet_protocol::WorkerByePayload;
 use myrlet_protocol::WorkerHeartbeatPayload;
 use myrlet_protocol::WorkerHelloPayload;
@@ -22,9 +28,12 @@ use myrlet_protocol::WorkerWireKind;
 use myrlet_protocol::WORKER_PROTOCOL_VERSION;
 use serde::Serialize;
 use serde_json::Value;
-use tokio::sync::watch;
+use std::sync::Arc;
+
+use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
+use super::control::{ControlReplies, ControlReplyOut, CONTROL_REPLY_QUEUE};
 use super::{RuntimeCore, RuntimeError};
 use crate::boundary::{self, Boundary};
 use crate::wss::{self, HubSink, HubSource, WssError};
@@ -45,6 +54,7 @@ enum Step {
     LeaseExpired,
     Reconnect,
     Frame(Box<Result<Option<WorkerWireEnvelope<Value>>, WssError>>),
+    ControlReply(Box<ControlReplyOut>),
 }
 
 impl RuntimeCore {
@@ -64,7 +74,7 @@ impl RuntimeCore {
 
     /// Serve one connection until shutdown or loss.
     pub(super) async fn session(
-        &self,
+        self: &Arc<Self>,
         shutdown: &mut watch::Receiver<bool>,
     ) -> Result<Outcome, RuntimeError> {
         let hub_url = self.hub_url();
@@ -139,6 +149,7 @@ impl RuntimeCore {
         self.flush_pending(&mut sink, &mut ticker).await?;
 
         let mut deadline = Instant::now() + lease_ttl;
+        let (control_tx, mut control_rx) = mpsc::channel(CONTROL_REPLY_QUEUE);
 
         loop {
             let step = tokio::select! {
@@ -152,6 +163,7 @@ impl RuntimeCore {
                     }
                 }
                 frame = wss::next(&mut source) => Step::Frame(Box::new(frame)),
+                Some(reply) = control_rx.recv() => Step::ControlReply(Box::new(reply)),
             };
             match step {
                 Step::Signal(closed) => {
@@ -185,9 +197,18 @@ impl RuntimeCore {
                         return Ok(self.lost());
                     }
                 }
+                Step::ControlReply(reply) => {
+                    if let Err(error) = self.send_control_reply(&mut sink, *reply).await {
+                        tracing::warn!(%error, "task.control_result could not be sent");
+                        return Ok(self.lost());
+                    }
+                }
                 Step::Frame(boxed) => match *boxed {
                     Ok(Some(envelope)) => {
-                        match self.handle_frame(&mut sink, envelope, heartbeat).await {
+                        match self
+                            .handle_frame(&mut sink, envelope, heartbeat, &control_tx)
+                            .await
+                        {
                             Ok(true) => deadline = Instant::now() + lease_ttl,
                             Ok(false) => {}
                             Err(error) => {
@@ -216,15 +237,21 @@ impl RuntimeCore {
     }
 
     async fn handle_frame(
-        &self,
+        self: &Arc<Self>,
         sink: &mut HubSink,
         envelope: WorkerWireEnvelope<Value>,
         heartbeat: Duration,
+        control: &ControlReplies,
     ) -> Result<bool, RuntimeError> {
         if envelope.worker_id != self.creds.worker_id {
             return Ok(false);
         }
-        let WorkerWireEnvelope { kind, payload, .. } = envelope;
+        let WorkerWireEnvelope {
+            kind,
+            payload,
+            message_id,
+            ..
+        } = envelope;
         match kind {
             WorkerWireKind::HubHeartbeatAck => {
                 let _: HubHeartbeatAckPayload = serde_json::from_value(payload)?;
@@ -255,6 +282,13 @@ impl RuntimeCore {
             }
             WorkerWireKind::HubWelcome => {
                 tracing::debug!("ignoring a duplicate hub.welcome within a live session");
+            }
+            WorkerWireKind::TaskControl => {
+                let request: TaskControlPayload = serde_json::from_value(payload)?;
+                self.spawn_control(message_id, request, control.clone());
+            }
+            WorkerWireKind::TaskControlResult => {
+                tracing::debug!("ignoring a Worker-direction task.control_result from the Hub");
             }
         }
         Ok(true)
@@ -300,6 +334,18 @@ impl RuntimeCore {
             WorkerHeartbeatPayload {},
         )
         .await
+    }
+
+    /// Write one control answer on the session its request arrived on.
+    async fn send_control_reply(
+        &self,
+        sink: &mut HubSink,
+        out: ControlReplyOut,
+    ) -> Result<(), RuntimeError> {
+        let mut envelope = self.envelope(WorkerWireKind::TaskControlResult, None, out.reply);
+        envelope.reply_to = Some(out.reply_to);
+        wss::send(sink, &envelope).await?;
+        Ok(())
     }
 
     async fn send_bye(&self, sink: &mut HubSink) {

@@ -16,5 +16,6 @@ mod idempotency;
 mod lock;
 mod long_task;
 mod progress;
+mod real_harness;
 mod result_boundary;
 mod sse_shutdown;

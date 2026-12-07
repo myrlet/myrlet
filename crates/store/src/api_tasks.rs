@@ -69,6 +69,11 @@ store_facade! {
     {
         commands::finish_coordination_task(conn, &idempotency_key, &task_id, &request, caller.as_ref(), now_ms)
     }
+    control_target(task_id: TaskId, caller: Option<CoordinationCredential>)
+        -> commands::ControlTarget
+    {
+        commands::control_target(conn, &task_id, caller.as_ref())
+    }
     take_ownership(idempotency_key: String, task_id: TaskId, caller: Option<CoordinationCredential>, now_ms: i64)
         -> TaskMutation
     {

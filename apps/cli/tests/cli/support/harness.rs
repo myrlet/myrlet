@@ -240,6 +240,26 @@ pub(crate) fn router(hub: Hub) -> Router {
             }),
         )
         .route(
+            "/v1/tasks/:id/control",
+            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                Json(control_reply(&id, "hub_status", "status", "accepted", None))
+            })
+            .post(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 Json(body): Json<Value>| async move {
+                    let request_id = body["requestId"].as_str().unwrap_or_default().to_owned();
+                    let operation = body["operation"].as_str().unwrap_or_default().to_owned();
+                    // Resume answers `rejected notPaused`, so a non-accepted outcome is covered.
+                    let (outcome, reason) = match operation.as_str() {
+                        "resume" => ("rejected", Some("notPaused")),
+                        "append" => ("accepted", Some("heldByWorker")),
+                        _ => ("accepted", None),
+                    };
+                    Json(control_reply(&id, &request_id, &operation, outcome, reason))
+                },
+            ),
+        )
+        .route(
             "/v1/tasks",
             get(|| async { Json(task_list()) }).post(move || {
                 let submit_reply = Arc::clone(&submit_reply);

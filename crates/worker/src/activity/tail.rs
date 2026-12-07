@@ -93,6 +93,7 @@ struct OpenItem {
 }
 
 pub struct ActivityTailer {
+    kind: HarnessKind,
     parser: ActivityParser,
     /// Correlation key → the `seq` first assigned to it.
     seq_by_key: HashMap<String, u64>,
@@ -113,6 +114,7 @@ impl ActivityTailer {
             .map(|pending| (pending.key.clone(), pending.seq))
             .collect();
         Self {
+            kind,
             parser: ActivityParser::with_facts(kind, checkpoint.facts),
             seq_by_key,
             open: HashMap::new(),
@@ -185,6 +187,9 @@ impl ActivityTailer {
             .iter()
             .rposition(|byte| *byte == b'\n')
             .map_or(0, |i| i + 1);
+        // Replay from a fresh parser so the accepted prefix recomputes run facts (including
+        // cumulative usage) exactly once, instead of adding them to the persisted totals.
+        self.parser = ActivityParser::new(self.kind);
         let mut events = Vec::new();
         for line in bytes[..complete].split_inclusive(|byte| *byte == b'\n') {
             if line.len() as u64 > POLL_READ_LIMIT {

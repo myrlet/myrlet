@@ -1,7 +1,14 @@
-//! Inbound Worker WSS frames: liveness heartbeats and cancellation answers.
+//! Inbound Worker WSS frames: liveness heartbeats, cancellation answers, and live control
+//! replies.
 //!
-//! The frame set is the closed 9-kind matrix; `worker.hello` is consumed by the handshake,
-//! and inventory arrives only by reconnect, so no frame mutates the stored inventory here.
+//! The frame set is the closed 11-kind matrix (the nine base kinds plus the `task.control` /
+//! `task.control_result` pair); `worker.hello` is consumed by the handshake, and inventory
+//! arrives only by reconnect, so no frame mutates the stored inventory here.
+//!
+//! A `task.control_result` writes nothing: it is handed to the in-memory request waiting for
+//! it ([`crate::control_relay`]) only when this session is still current and the reply
+//! matches that request's `messageId`, `requestId`, `operation` and connection; any other
+//! reply is ignored.
 //!
 //! Every state-mutating frame is fenced: it takes the per-Worker connection fence, re-checks
 //! that this session is still the Worker's current connection, and performs its one Hub
@@ -14,8 +21,8 @@
 
 use axum::extract::ws::{Message, WebSocket};
 use myrlet_protocol::{
-    HubHeartbeatAckPayload, TaskCancelledAckPayload, TaskCancelledPayload, WorkerHeartbeatPayload,
-    WorkerId, WorkerWireEnvelope, WorkerWireKind, WORKER_PROTOCOL_VERSION,
+    HubHeartbeatAckPayload, TaskCancelledAckPayload, TaskCancelledPayload, TaskControlReply,
+    WorkerHeartbeatPayload, WorkerId, WorkerWireEnvelope, WorkerWireKind, WORKER_PROTOCOL_VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -65,6 +72,15 @@ pub(super) async fn handle_frame(
         Ok(frame) => frame,
         Err(outcome) => return outcome,
     };
+    if frame.kind == WorkerWireKind::TaskControlResult {
+        return control_result(
+            state,
+            worker_id,
+            connection_id,
+            frame.reply_to,
+            frame.payload,
+        );
+    }
     let now = now_ms();
     match dispatch(
         state,
@@ -224,6 +240,35 @@ async fn cancelled(
             task_id: cancelled.task_id,
             recorded,
         }),
+    }
+}
+
+/// Hand one control reply to the request still waiting for it on this connection.
+pub(super) fn control_result(
+    state: &HubState,
+    worker_id: &WorkerId,
+    connection_id: &str,
+    reply_to: Option<String>,
+    payload: Value,
+) -> FrameOutcome {
+    let Some(reply) = decode::<TaskControlReply>(payload) else {
+        tracing::warn!(%worker_id, "task.control_result payload is invalid");
+        return FrameOutcome::ProtocolError("task.control_result payload is invalid");
+    };
+    let Some(reply_to) = reply_to else {
+        return FrameOutcome::Ignored;
+    };
+    if !state.is_current_connection(worker_id, connection_id) {
+        return FrameOutcome::Ignored;
+    }
+    if state
+        .control
+        .deliver(worker_id, connection_id, &reply_to, reply)
+    {
+        FrameOutcome::Accepted
+    } else {
+        tracing::debug!(%worker_id, "ignoring a task.control_result that matches no outstanding request");
+        FrameOutcome::Ignored
     }
 }
 

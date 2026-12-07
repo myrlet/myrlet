@@ -177,6 +177,12 @@ pub enum TasksCommand {
         id: String,
         idempotency_key: Option<String>,
     },
+    /// Live control of a dispatched Task: Pause, Resume or Append Message when `request` is
+    /// present, otherwise the live status read.
+    Control {
+        id: String,
+        request: Option<myrlet_protocol::TaskControlRequest>,
+    },
 }
 
 /// Administration and credential lifecycle commands.

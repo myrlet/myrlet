@@ -46,6 +46,8 @@ fn submit_request_with(task_dir: &Path, task_id: &str) -> SubmitRequest {
         startup_prompt: String::new(),
         hub_url: None,
         hub_ca_file: None,
+        native_session: Default::default(),
+        previous_task: None,
     }
 }
 
@@ -757,6 +759,43 @@ fn activity_tailer_resumes_from_a_persisted_offset() {
         resumed.poll(&events).items.is_empty(),
         "no re-upload after resume"
     );
+}
+
+#[test]
+fn startup_prompt_names_an_authorized_previous_task_after_the_bootstrap() {
+    let dir = Path::new("/var/lib/myrlet/worker/tasks/task_new");
+    let mut req = submit_request_with(dir, "task_new");
+    let plain = build_startup_prompt(&req);
+    req.previous_task = Some(myrlet_worker::PreviousTask {
+        task_id: TaskId::new("task_old"),
+        task_dir: Some(PathBuf::from("/var/lib/myrlet/worker/tasks/task_old")),
+    });
+    let prompt = build_startup_prompt(&req);
+    assert!(
+        prompt.starts_with(&plain),
+        "the continuation block follows the unchanged bootstrap: {prompt}"
+    );
+    assert!(prompt.contains("This Task continues earlier work from Myrlet Task task_old."));
+    assert!(
+        prompt.contains("Its previous working directory is /var/lib/myrlet/worker/tasks/task_old.")
+    );
+    assert!(prompt.contains(
+        "This Task's ID and its `myrlet context` output supersede any earlier Session context."
+    ));
+
+    // A missing previous directory changes only the location sentence.
+    req.previous_task = Some(myrlet_worker::PreviousTask {
+        task_id: TaskId::new("task_gone"),
+        task_dir: None,
+    });
+    let prompt = build_startup_prompt(&req);
+    assert!(prompt.contains("This Task continues earlier work from Myrlet Task task_gone."));
+    assert!(prompt.contains("Its previous working directory is no longer available."));
+    assert!(!prompt.contains("Its previous working directory is /"));
+
+    // No previous Task leaves the prompt byte-identical to the plain form.
+    assert!(!plain.contains("This Task continues earlier work"));
+    assert!(!plain.contains("supersede any earlier Session context"));
 }
 
 #[cfg(unix)]

@@ -58,8 +58,12 @@ async fn hub_with_worker() -> (tempfile::TempDir, HubState, WorkerId) {
 }
 
 /// Install a current connection and keep its receiver alive so the queue is open.
-async fn install(state: &HubState, worker_id: &WorkerId, token: &str) -> mpsc::Receiver<String> {
-    let (tx, rx) = mpsc::channel::<String>(CONNECTION_QUEUE);
+async fn install(
+    state: &HubState,
+    worker_id: &WorkerId,
+    token: &str,
+) -> mpsc::Receiver<crate::state::Outbound> {
+    let (tx, rx) = mpsc::channel::<crate::state::Outbound>(CONNECTION_QUEUE);
     state
         .register_connection(
             worker_id.clone(),

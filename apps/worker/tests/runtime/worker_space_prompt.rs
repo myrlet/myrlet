@@ -1,6 +1,6 @@
 //! Issue #200: the claim-captured Context served by `myrlet context`, the minimal startup
 //! bootstrap, and the explicit refusal of an oversized Context. Stand-ins record the actual
-//! final argv and stdin, so no paid model is invoked.
+//! argv and the native stdin frame carrying the prompt, so no paid model is invoked.
 #![cfg(unix)]
 
 use crate::support;
@@ -340,7 +340,7 @@ async fn an_oversized_context_is_rejected_explicitly_and_never_started() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn every_executor_kind_receives_the_same_minimal_bootstrap_on_argv() {
+async fn every_executor_kind_receives_the_same_minimal_bootstrap_on_its_native_input() {
     for kind in [ExecutorKind::Claude, ExecutorKind::Codex, ExecutorKind::Pi] {
         assert_bootstrap(kind).await;
     }
@@ -353,7 +353,7 @@ async fn assert_bootstrap(kind: ExecutorKind) {
     ensure_private_dir(&home.worker_dir()).expect("worker dir");
     let capture = dir.path().join("capture");
     std::fs::create_dir(&capture).expect("capture dir");
-    let program = stand_in(dir.path(), &capture);
+    let program = stand_in(kind, dir.path(), &capture);
     let yaml = format!(
         "hub: {}\nslots: 1\nexecutors:\n  - kind: {}\n    path: {}\n",
         hub.url,
@@ -391,17 +391,24 @@ async fn assert_bootstrap(kind: ExecutorKind) {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let captured = std::fs::read_to_string(capture.join("prompt")).expect("captured final argv");
-    assert_eq!(captured, expected_bootstrap(TASK_ID));
-    let stdin = std::fs::read(capture.join("stdin")).expect("captured stdin");
-    match kind {
-        ExecutorKind::Claude | ExecutorKind::Codex | ExecutorKind::Pi => assert!(
-            stdin.is_empty(),
-            "{} receives the bootstrap on argv with stdin at /dev/null",
-            kind.as_str()
-        ),
+    // The startup prompt arrives once in the Harness's native stdin frame, never on argv.
+    let frame = std::fs::read_to_string(capture.join("prompt")).expect("captured stdin frame");
+    let frame: serde_json::Value = serde_json::from_str(&frame).expect("one JSON frame");
+    let captured = match kind {
+        ExecutorKind::Pi => &frame["message"],
+        ExecutorKind::Claude => &frame["message"]["content"],
+        ExecutorKind::Codex => &frame["params"]["input"][0]["text"],
         ExecutorKind::Process => unreachable!("only Harness kinds here"),
     }
+    .as_str()
+    .expect("prompt text in the native frame");
+    assert_eq!(captured, expected_bootstrap(TASK_ID));
+    let argv = std::fs::read_to_string(capture.join("argv")).expect("captured argv");
+    assert!(
+        !argv.contains(TASK_ID),
+        "{} must not receive the startup prompt on argv",
+        kind.as_str()
+    );
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
@@ -418,12 +425,25 @@ async fn assert_bootstrap(kind: ExecutorKind) {
     support::stop_worker(worker, shutdown).await;
 }
 
-/// Executable stand-in that records the final argv element and drains stdin.
-fn stand_in(dir: &Path, capture: &Path) -> PathBuf {
+/// Executable stand-in that records its argv and the first prompt frame on stdin. The Codex
+/// stand-in first answers `initialize` (id 1) and `thread/start` (id 2); the Pi stand-in
+/// skips the `get_state` query.
+fn stand_in(kind: ExecutorKind, dir: &Path, capture: &Path) -> PathBuf {
     let path = dir.join("stand-in");
     let capture = capture.display().to_string().replace('\'', "'\\''");
+    let handshake = match kind {
+        ExecutorKind::Codex => {
+            "IFS= read -r line\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nIFS= read -r line\n\
+             IFS= read -r line\nprintf '%s\\n' '{\"id\":2,\"result\":{\"thread\":{\"id\":\"th\"}}}'\n"
+        }
+        // Pi is asked for its state (`get_state`) before the prompt.
+        ExecutorKind::Pi => "IFS= read -r line\n",
+        _ => "",
+    };
     let script = format!(
-        "#!/bin/sh\ncat > '{capture}/stdin'\nfor arg in \"$@\"; do last=\"$arg\"; done\nprintf '%s' \"$last\" > '{capture}/prompt'\nsleep 1\n"
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{capture}/argv'\n{handshake}\
+         IFS= read -r frame\nprintf '%s' \"$frame\" > '{capture}/prompt.tmp'\n\
+         mv '{capture}/prompt.tmp' '{capture}/prompt'\nsleep 1\n"
     );
     std::fs::write(&path, script).expect("write stand-in");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");

@@ -9,6 +9,7 @@ mod local;
 mod prompts;
 mod support;
 mod tasks;
+mod tasks_control;
 mod tasks_read;
 mod tasks_update;
 mod tls;

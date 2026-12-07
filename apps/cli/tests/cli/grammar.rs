@@ -50,6 +50,11 @@ fn label(command: &Command) -> &'static str {
         Command::Tasks(TasksCommand::Tree { .. }) => "tree",
         Command::Tasks(TasksCommand::Activity { .. }) => "activity",
         Command::Tasks(TasksCommand::Eligibility { .. }) => "eligibility",
+        Command::Tasks(TasksCommand::Control { request: None, .. }) => "control",
+        Command::Tasks(TasksCommand::Control {
+            request: Some(request),
+            ..
+        }) => request.operation.as_str(),
         Command::Watch { .. } => "watch",
         Command::Stats => "stats",
         Command::Auth(AuthCommand::Login) => "login",
@@ -138,6 +143,13 @@ fn every_command_parses_to_its_operation() {
         (&["tree", "task_01", "--direction", "ancestors"], "tree"),
         (&["activity", "task_01", "--after", "4"], "activity"),
         (&["eligibility", "task_01"], "eligibility"),
+        (&["pause", "task_01"], "pause"),
+        (&["resume", "task_01", "--message", "go on"], "resume"),
+        (
+            &["append", "task_01", "--message", "also this", "--steer"],
+            "append",
+        ),
+        (&["control", "task_01"], "control"),
         (&["watch", "--limit", "0"], "watch"),
         (&["stats"], "stats"),
         (&["context", "task_01"], "context"),

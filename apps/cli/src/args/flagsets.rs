@@ -37,6 +37,7 @@ pub(super) const SUBMIT: &[FlagDef] = &[
     flag("--preferred-role"),
     flag("--preferred-executor-kind"),
     flag("--preferred-model"),
+    flag("--preferred-session-id"),
     flag("--timeout-seconds"),
 ];
 
@@ -89,3 +90,9 @@ pub(super) const RESULT: &[FlagDef] = &[switch("--check"), switch("--status")];
 pub(super) const LOCAL_SWITCH: &[FlagDef] = &[switch("--local")];
 
 pub(super) const REVOKE: &[FlagDef] = &[switch("--all"), switch("--local")];
+
+pub(super) const PAUSE: &[FlagDef] = &[flag("--request-id")];
+
+pub(super) const RESUME: &[FlagDef] = &[flag("--request-id"), flag("--message")];
+
+pub(super) const APPEND: &[FlagDef] = &[flag("--request-id"), flag("--message"), switch("--steer")];

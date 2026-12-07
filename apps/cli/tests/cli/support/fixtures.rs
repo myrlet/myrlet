@@ -33,6 +33,7 @@ pub(crate) fn task(status: &str, claim: Value) -> Value {
         "task":{
             "title":"Verify the build","prompt":"Run the test suite.",
             "routing": routing_value(),
+            "execution":{"preferredSessionId":"sess_1"},
         },
         "blockedBy":[],
         "deliverable":{
@@ -167,4 +168,32 @@ pub(crate) fn temp_json(name: &str, contents: &str) -> tempfile::NamedTempFile {
         .unwrap();
     file.write_all(contents.as_bytes()).unwrap();
     file
+}
+
+/// One `TaskControlReply` carrying a paused live state.
+pub(crate) fn control_reply(
+    task_id: &str,
+    request_id: &str,
+    operation: &str,
+    outcome: &str,
+    reason: Option<&str>,
+) -> Value {
+    let mut reply = json!({
+        "taskId": task_id,
+        "requestId": request_id,
+        "operation": operation,
+        "outcome": outcome,
+        "state": {
+            "capabilities": { "pause": true, "resume": true, "steer": false, "followUp": true, "pauseStopsTools": true },
+            "condition": "paused", "turnActive": false, "waitDeadlineMs": 2_000_000, "waitRemainingMs": 90_000,
+            "queuedMessages": 0, "heldMessages": 1
+        }
+    });
+    if let Some(reason) = reason {
+        reply["reason"] = json!(reason);
+    }
+    if operation == "append" {
+        reply["delivery"] = json!("followUp");
+    }
+    reply
 }

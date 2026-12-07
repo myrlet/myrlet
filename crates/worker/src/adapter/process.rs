@@ -13,7 +13,7 @@ use myrlet_protocol::ExecutionRef;
 use tokio::sync::mpsc::Sender;
 
 use super::runner::ProcessRunner;
-use super::{AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, SubmitRequest};
+use super::{AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, StdinMode, SubmitRequest};
 use crate::task_store::TaskPaths;
 
 /// Runs `path` (default `/bin/sh`) + `args` with the startup prompt on stdin.
@@ -48,14 +48,17 @@ impl ExecutorAdapter for ProcessAdapter {
         let spec = SpawnSpec {
             program: &self.program,
             args: self.args.as_slice(),
-            stdin_prompt: Some(prompt.as_str()),
+            stdin: StdinMode::Prompt(prompt.as_str()),
+            current_dir: None,
             stdout_path: &events,
             stderr_path: &stderr,
             timeout: req.task.execution.timeout_seconds.map(Duration::from_secs),
             hub_url: req.hub_url.as_deref(),
             hub_ca_file: req.hub_ca_file.as_deref(),
         };
-        self.runner.spawn("process", &req.task_id, spec, on_exit)
+        self.runner
+            .spawn("process", &req.task_id, spec, on_exit)
+            .map(|spawned| spawned.execution_ref)
     }
 
     async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState {

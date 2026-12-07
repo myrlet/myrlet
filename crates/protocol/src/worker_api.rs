@@ -31,6 +31,23 @@ pub struct ClaimTaskRequest {
 pub struct ClaimTaskResponse {
     pub task: TaskRecord,
     pub context: ClaimContextSnapshot,
+    /// The Hub-authorized native Session preference for this claim, resolved from the
+    /// latest matching source Task run on this Worker and Executor kind. Absent when the
+    /// Task names no preference or no authorized matching run exists; the Worker then starts
+    /// a fresh Session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_reuse: Option<AuthorizedSessionReuse>,
+}
+
+/// One authorized native Session preference delivered with a claim. The Session ID is not
+/// a credential; the Worker still verifies native availability locally.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AuthorizedSessionReuse {
+    pub session_id: String,
+    /// The latest Task whose run reported this Session on this Worker and kind. Distinct
+    /// from a definition's retry lineage `sourceTaskId`.
+    pub session_source_task_id: TaskId,
 }
 
 /// Whether a Task may be claimed right now, and why not.
@@ -183,6 +200,7 @@ mod tests {
                 space_prompt: None,
                 worker_prompt: None,
             },
+            session_reuse: None,
         })
         .unwrap();
         assert_eq!(value["task"]["status"], "queued");

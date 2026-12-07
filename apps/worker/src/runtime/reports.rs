@@ -83,6 +83,8 @@ impl RuntimeCore {
                         record.execution_ref = Some(execution_ref);
                         record.mark_finish_pending_at(crate::now_ms());
                         record.group_observed_gone = true;
+                        // Handling ended, so no interactive wait remains to expire.
+                        record.interactive_wait_deadline_ms = None;
                     }
                 })
                 .await
@@ -300,6 +302,34 @@ impl RuntimeCore {
             && upload.request.summary.is_none()
         {
             return entry.activity_drained();
+        }
+        // A Session this execution started fresh is admitted only once its ID is observed in
+        // the Harness output, and it must be recorded locally *before* that ID reaches the Hub
+        // in the run record. A restored Session was already recorded before launch.
+        if let Some(session_id) = upload
+            .request
+            .run
+            .as_ref()
+            .and_then(|run| run.session_id.clone())
+        {
+            let known = record.native_session_id.as_deref() == Some(session_id.as_str());
+            if !known {
+                let persisted = session_id.clone();
+                if let Err(error) = blocking::update_record(
+                    Arc::clone(&self.store),
+                    record.task_id.clone(),
+                    move |record| record.native_session_id = Some(persisted),
+                )
+                .await
+                {
+                    tracing::warn!(
+                        task = %record.task_id,
+                        %error,
+                        "observed Session ID was not recorded; deferring its run record"
+                    );
+                    return false;
+                }
+            }
         }
         match self
             .reporter

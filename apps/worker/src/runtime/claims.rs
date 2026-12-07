@@ -1,5 +1,5 @@
 //! Wakeup handling and Claim admission: pick a free Slot, register the Task durably, and
-//! submit exactly once.
+//! submit exactly once (the submission itself runs off the session loop, `admission.rs`).
 //!
 //! `hub.wakeup` is only a hint: it names a `taskId` and reserves nothing. The Worker picks
 //! any locally free Slot and claims explicitly with `slotId`; the Hub resolves the Executor
@@ -15,11 +15,9 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use myrlet_protocol::{ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId, TaskId};
-use myrlet_worker::ActivityCheckpoint;
-use myrlet_worker::ActivityTailer;
-use myrlet_worker::{build_startup_prompt, HarnessKind, LocalTaskRecord, SubmitRequest};
+use myrlet_worker::LocalTaskRecord;
 
-use super::activity::ActivityTracker;
+use super::admission::Launch;
 use super::blocking;
 use super::context;
 use super::session_coordinator::{AdapterSnapshot, PendingClaim};
@@ -31,7 +29,10 @@ enum ClaimDropped {
 }
 
 impl RuntimeCore {
-    pub(super) async fn handle_wakeup(&self, wakeup: HubWakeupPayload) -> Result<(), RuntimeError> {
+    pub(super) async fn handle_wakeup(
+        self: &Arc<Self>,
+        wakeup: HubWakeupPayload,
+    ) -> Result<(), RuntimeError> {
         // A draining Worker takes no new work: the wakeup hint reserves nothing, so
         // ignoring it simply lets another eligible Worker claim the Task.
         if self.shutting_down.load(Ordering::SeqCst) || self.session.is_draining() {
@@ -75,7 +76,7 @@ impl RuntimeCore {
     /// - A never-attempted claim is dropped when drain is observed before its first poll,
     ///   without touching the Hub.
     /// - If no connection token exists, the claim stays unsent, so drain can still drop it.
-    pub(super) async fn retry_pending_claim(&self) -> Result<(), RuntimeError> {
+    pub(super) async fn retry_pending_claim(self: &Arc<Self>) -> Result<(), RuntimeError> {
         // Select the attempt synchronously; whether it is actually sent is decided by the
         // first poll below.
         let Some(attempt) = self.session.begin_attempt() else {
@@ -141,8 +142,12 @@ impl RuntimeCore {
     }
 
     /// Durably register the committed Task, then submit exactly once.
-    async fn admit_claim(&self, response: ClaimTaskResponse) {
-        let ClaimTaskResponse { task, context } = response;
+    async fn admit_claim(self: &Arc<Self>, response: ClaimTaskResponse) {
+        let ClaimTaskResponse {
+            task,
+            context,
+            session_reuse,
+        } = response;
         let Some((pending_request, adapters)) = self.session.pending_admission() else {
             tracing::warn!(task = %task.id, "committed claim has no pending admission");
             return;
@@ -230,10 +235,6 @@ impl RuntimeCore {
         // cancellation path even when the configuration changes.
         let entry = self.registry.entry(&task.id);
         entry.pin_adapter(Arc::clone(&adapter));
-        let (hub_url, hub_ca_file) = {
-            let state = self.state();
-            (state.config.hub.clone(), state.config.hub_ca_file.clone())
-        };
         // Render the complete Context once before launching anything: a Harness must never
         // start without a Context the local CLI can return in full. The record cannot change
         // after this point, so the rendered Context is exactly what `myrlet context` reads.
@@ -243,79 +244,26 @@ impl RuntimeCore {
         };
         let complete =
             complete.and_then(|context| context::context_fits(&context).map(|()| context));
-        match complete {
-            Ok(_) => {}
-            Err(diagnostic) => {
-                tracing::warn!(task = %task.id, %diagnostic, "complete Context does not fit");
-                self.record_start_failure(&task.id, diagnostic).await;
-                return;
-            }
+        if let Err(diagnostic) = complete {
+            tracing::warn!(task = %task.id, %diagnostic, "complete Context does not fit");
+            self.record_start_failure(&task.id, diagnostic).await;
+            return;
         }
-        let mut request = SubmitRequest {
-            task_id: task.id.clone(),
-            task: task.task,
-            task_dir: task_dir.clone(),
-            executor_kind: kind,
-            startup_prompt: String::new(),
-            hub_url: Some(hub_url),
-            hub_ca_file,
-        };
-        // Compose the one byte-stable bootstrap exactly once, so every Harness receives the
-        // same minimal prompt with this Task's registered ID.
-        request.startup_prompt = build_startup_prompt(&request);
-        let started_at_ms = crate::now_ms();
-        if let Err(error) = blocking::update_record(Arc::clone(&self.store), task.id.clone(), {
-            move |record| record.started_at_ms = Some(started_at_ms)
-        })
-        .await
-        {
-            tracing::warn!(
-                task = %task.id,
-                %error,
-                "observed start time was not saved"
-            );
-        }
-        if let Some(harness) = HarnessKind::for_kind(kind) {
-            entry.seed_activity(ActivityTracker::new(
-                ActivityTailer::new(harness, ActivityCheckpoint::fresh()),
+        // The rest (Session admission, prompt, submit) can take tens of seconds, so it runs
+        // off the session loop; heartbeats, cancellation and control keep flowing meanwhile.
+        self.spawn_launch(
+            &entry,
+            Launch {
+                task_id: task.id,
+                task: task.task,
+                kind,
+                adapter,
+                task_dir,
                 events_path,
-            ));
-        }
-        entry.set_started_at(started_at_ms);
-        match adapter.submit(request, self.on_exit.clone()).await {
-            Ok(execution_ref) => {
-                if let Err(error) = blocking::update_record(
-                    Arc::clone(&self.store),
-                    task.id.clone(),
-                    move |record| record.execution_ref = Some(execution_ref),
-                )
-                .await
-                {
-                    // The Harness was started, but its identity now exists only in memory. If
-                    // this process exits before the end-of-handling event is saved, a restart
-                    // cannot prove the group: the record stays without an `execution_ref`, the
-                    // Slot stays occupied, and recovery reports it as uncertain rather than
-                    // inventing a Finish or a cancellation answer.
-                    tracing::warn!(
-                        task = %task.id,
-                        %error,
-                        "execution reference was not saved; process identity is unproven after a restart"
-                    );
-                }
-            }
-            Err(error) => {
-                // Registration already happened, so the claim stands; this local start
-                // failure is reported as the end of handling through the ordinary Finish
-                // path, never as a fabricated success/failure verdict.
-                tracing::warn!(
-                    task = %task.id,
-                    kind = kind.as_str(),
-                    %error,
-                    "adapter submission failed after registration; converging handling"
-                );
-                self.record_start_failure(&task.id, error.to_string()).await;
-            }
-        }
+                session_reuse,
+            },
+        )
+        .await;
     }
 
     /// Persist a post-registration start failure and drop any seeded Activity.
@@ -324,7 +272,7 @@ impl RuntimeCore {
     /// ordinary Finish path. No Harness received the startup prompt, so no Activity or
     /// archive is uploaded, and the Slot is released once observing the group gone or the
     /// Finish acknowledgement lands.
-    async fn record_start_failure(&self, task_id: &TaskId, message: String) {
+    pub(super) async fn record_start_failure(&self, task_id: &TaskId, message: String) {
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
             record.submit_error = Some(message);
             record.mark_finish_pending_at(crate::now_ms());

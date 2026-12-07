@@ -302,6 +302,17 @@ impl Hub {
     ///
     /// Returns the socket and the opaque `connectionId` every write must present.
     pub async fn connect(&self, worker_id: &str, credential: &str) -> (Socket, String) {
+        self.connect_with_inventory(worker_id, credential, inventory())
+            .await
+    }
+
+    /// Connect a Worker that reports an explicit inventory (for example a `process` Executor).
+    pub async fn connect_with_inventory(
+        &self,
+        worker_id: &str,
+        credential: &str,
+        inventory: Value,
+    ) -> (Socket, String) {
         let mut request = self.connect_url.clone().into_client_request().unwrap();
         let bearer = HeaderValue::from_str(&format!("Bearer {credential}")).unwrap();
         request.headers_mut().insert("authorization", bearer);
@@ -312,7 +323,7 @@ impl Hub {
             "messageId": "msg_hello",
             "workerId": worker_id,
             "sentAtMs": 1,
-            "payload": { "inventory": inventory(), "retainedTaskIds": [] },
+            "payload": { "inventory": inventory, "retainedTaskIds": [] },
         });
         socket.send(Message::Text(hello.to_string())).await.unwrap();
         let welcome = read_frame(&mut socket).await;
@@ -563,4 +574,12 @@ pub async fn collect_until_end(stream: &mut SseStream, timeout: Duration) -> Vec
             Err(outcome) => panic!("the stream must end with EOF, not {outcome:?}"),
         }
     }
+}
+
+/// Send one Worker-direction JSON frame on a test socket.
+pub async fn send_json(socket: &mut Socket, frame: Value) {
+    socket
+        .send(Message::Text(frame.to_string()))
+        .await
+        .expect("send worker frame");
 }

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { HubClient } from "../../api/client";
 import type { TaskRecord } from "../../api/types";
 import { makeTaskRecord } from "../../test/fixtures";
 import { UnifiedTaskPanel } from "./UnifiedTaskPanel";
@@ -112,5 +113,51 @@ describe("UnifiedTaskPanel", () => {
     expect(view.container.textContent).toContain("Result unconfirmed");
     expect(view.container.querySelector(".exec-summary-status")?.getAttribute("data-tone")).toBe("warn");
     expect(view.container.textContent).toContain("Worker did not report a process outcome.");
+  });
+
+  it("shows live control only for a dispatched interactive Task", () => {
+    const claude = makeTaskRecord("live", {
+      status: "dispatched",
+      claimedWorkerId: "worker-a",
+      executorKind: "claude",
+      run: {
+        executorKind: "claude",
+        model: null,
+        sessionId: null,
+        startedAtMs: 1_000,
+        endedAtMs: null,
+        usage: null,
+      },
+    });
+    const client = {
+      getTaskControl: vi.fn(() => new Promise(() => undefined)),
+      sendTaskControl: vi.fn(),
+    } as unknown as HubClient;
+    const panel = (record: TaskRecord) => (
+      <UnifiedTaskPanel
+        task={record}
+        progressSummary={null}
+        tree={null}
+        onOpenReport={vi.fn()}
+        activityClient={client}
+        clientRef={{ current: client }}
+      />
+    );
+    const view = render(panel(claude));
+    const region = screen.getByRole("region", { name: "Live control" });
+    expect(region).toBeTruthy();
+    expect(screen.getByText("Reading live condition…")).toBeTruthy();
+
+    view.rerender(panel({ ...claude, status: "finished" }));
+    expect(screen.queryByRole("region", { name: "Live control" })).toBeNull();
+
+    view.rerender(
+      panel({
+        ...claude,
+        executorKind: "process",
+        run: { ...claude.run!, executorKind: "process" },
+      }),
+    );
+    expect(screen.queryByRole("region", { name: "Live control" })).toBeNull();
   });
 });

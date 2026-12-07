@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use myrlet_protocol::{ExecutionRef, TaskId};
 use myrlet_worker::ProcessIdentity;
-use myrlet_worker::{HandlingEnded, ProcessRunner, SpawnSpec};
+use myrlet_worker::{HandlingEnded, ProcessRunner, SpawnSpec, StdinMode};
 use tokio::sync::mpsc;
 
 mod support;
@@ -29,7 +29,8 @@ fn spec<'a>(
     SpawnSpec {
         program,
         args,
-        stdin_prompt: None,
+        stdin: StdinMode::Null,
+        current_dir: None,
         stdout_path: events,
         stderr_path: stderr,
         timeout: None,
@@ -67,7 +68,8 @@ async fn a_surviving_same_group_child_keeps_handling_open_after_the_leader_exits
             ),
             tx,
         )
-        .expect("spawn the leader");
+        .expect("spawn the leader")
+        .execution_ref;
     let pgid = pgid_of(&execution_ref);
 
     // The leader exits almost immediately; the descendant keeps the group alive. Give the
@@ -152,7 +154,8 @@ async fn a_leader_exit_with_no_descendants_reports_handling_ended() {
             ),
             tx,
         )
-        .expect("spawn the leader");
+        .expect("spawn the leader")
+        .execution_ref;
 
     let ended = tokio::time::timeout(Duration::from_secs(5), rx.recv())
         .await

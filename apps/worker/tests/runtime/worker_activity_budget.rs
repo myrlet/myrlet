@@ -469,6 +469,8 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
         "task_huge_line",
         "prompt",
         &[
+            r#"{"type":"system","subtype":"init","model":"model-a","session_id":"session-a"}"#
+                .to_owned(),
             message_line(&huge),
             message_line("later"),
             result_line("final summary"),
@@ -483,17 +485,24 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
         .collect();
     assert_eq!(
         items.iter().map(|item| item.seq).collect::<Vec<_>>(),
-        vec![0, 1, 2],
-        "the omitted record, the next message, and the closing lifecycle boundary"
+        vec![0, 1, 2, 3, 4],
+        "the Session and Turn starts, the omitted record, the next message, and the \
+         closing Turn End"
     );
     assert!(matches!(
-        &items[0].data,
+        &items[2].data,
         myrlet_protocol::ActivityData::Message(data)
             if data.text.contains("exceeds the 4 MiB event read limit")
     ));
     assert!(matches!(
-        &items[1].data,
+        &items[3].data,
         myrlet_protocol::ActivityData::Message(data) if data.text == "later"
+    ));
+    assert!(matches!(
+        &items[4].data,
+        myrlet_protocol::ActivityData::Lifecycle(data)
+            if data.scope == myrlet_protocol::LifecycleScope::Turn
+                && data.phase == myrlet_protocol::LifecyclePhase::End
     ));
     assert!(reports.iter().any(|report| matches!(
         report,
