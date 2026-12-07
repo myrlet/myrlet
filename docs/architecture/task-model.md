@@ -96,7 +96,7 @@ Task mutations (submit, edit, cancel, coordination-only finish) accept an `Idemp
 
 ## Business Retry
 
-A business retry creates a new `held`/`queued` Task linked via `sourceTaskId` and submits it explicitly. Copying or retrying never cancels, replaces, or overwrites the source Task. A new Task starts a new native Session unless an explicit usable preference is supplied, as defined in [Native Sessions](harness-integration.md#native-sessions). Pause and Resume within a dispatched Task are not business retries.
+A business retry creates a new `held`/`queued` Task linked via `sourceTaskId` and submits it explicitly. Copying or retrying never cancels, replaces, or overwrites the source Task. A new Task starts a new native Session by default. An explicit preference follows the authorization, lookup and restore outcomes in [Native Sessions](harness-integration.md#native-sessions). Pause and Resume within a dispatched Task are not business retries.
 
 ## Coordination-only Parents
 
