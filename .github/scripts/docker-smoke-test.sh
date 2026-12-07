@@ -11,7 +11,7 @@ home="$(mktemp -d)"
 
 cleanup() {
   docker rm -f "$container" >/dev/null 2>&1 || true
-  rm -rf "$home"
+  sudo rm -rf "$home"
 }
 trap cleanup EXIT
 
