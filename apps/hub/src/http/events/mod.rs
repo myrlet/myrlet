@@ -93,18 +93,21 @@ pub async fn events(
     Ok(Sse::new(stream).keep_alive(keepalive).into_response())
 }
 
-/// Replay the committed rows after `cursor`, then re-read the durable event log whenever a
-/// commit is announced, emitting rows in sequence order.
+/// Replay the committed rows after `cursor`, then keep re-reading the durable log as commits
+/// are announced, emitting rows in sequence order.
 ///
-/// Replay and live delivery are one path: a wakeup only says "the log advanced", never what
-/// to emit. Concurrent handlers that announce the newest sequence first therefore cannot
-/// hide an earlier committed row, and a coalesced or reordered wakeup costs at most a
-/// redundant read. One deadline covers the whole lifecycle: replay and every live batch
-/// consult it between frames, so a long catch-up cannot defer a due recheck. A Worker
-/// stream's tick rechecks its credential; an Admin stream has no credential and ignores it.
-/// Both kinds end as soon as the Hub begins its shutdown drain. A cursor that falls outside
-/// retention ends the stream; the client's reconnect then surfaces `410 CursorExpired` so it
-/// reloads the Snapshot.
+/// Replay and live delivery are one path. The pending batch is walked one frame at a time;
+/// when a wakeup arrives it is consumed first and the batch is refreshed from `next_from` (the
+/// sequence the batch is known to reach) before the next frame is taken, so a row committed
+/// during a partial replay is delivered without waiting for a second wakeup, and coalesced or
+/// out-of-order wakeups still drain the log completely. The refresh reads only the rows after
+/// `next_from`, never the whole remaining log, so replay cost stays linear in the rows sent.
+/// One deadline covers the whole lifecycle: it is consulted between frames and on the tick,
+/// so a long catch-up cannot defer a due recheck. A trust event for the stream's own credential
+/// revalidates before it is emitted; any earlier invalidation stays queued ahead of later
+/// protected frames. Both kinds end as soon as the Hub begins its shutdown drain. A cursor that
+/// falls outside retention ends the stream; the client's reconnect then surfaces
+/// `410 CursorExpired` so it reloads the Snapshot.
 fn event_stream(
     state: HubState,
     stream_auth: Option<StreamAuth>,
@@ -134,8 +137,36 @@ fn event_stream(
         let mut deadline = Instant::now() + interval;
         let mut tick = Box::pin(tokio::time::sleep_until(deadline));
         let mut pending = backfill.into_iter();
+        // The last sequence the durable-log refresh has brought in. It only moves forward, so
+        // a refresh reads strictly the rows past it and never re-queues an already pending
+        // row. A wakeup can arrive during a partial batch; consuming it before the next frame
+        // is what delivers a contemporaneous row without waiting for a second wakeup.
+        let mut next_from = {
+            let reached = pending.clone().map(|event| event.seq).max();
+            merge_reached(cursor, reached)
+        };
+        // Set when the stream's `changed()` arm consumed a notification. That arm marks the
+        // new value seen, so the per-frame `has_changed()` peek cannot see it again; this flag
+        // carries that fact into the next refresh. `has_changed()` still catches a commit that
+        // arrives while a frame is being written.
+        let mut notified = false;
         loop {
-            for event in pending.by_ref() {
+            loop {
+                // A burst can commit several rows after one announcement; keep refreshing
+                // until the durable log is exhausted, then stop blocking on the batch.
+                if !refresh_pending(
+                    &state,
+                    &mut wakeup,
+                    &stream_auth,
+                    &mut pending,
+                    &mut next_from,
+                    &mut notified,
+                )
+                .await
+                {
+                    return;
+                }
+                let Some(event) = pending.next() else { break };
                 if event.seq <= last_sent {
                     continue;
                 }
@@ -144,47 +175,19 @@ fn event_stream(
                 if state.is_shutting_down() {
                     return;
                 }
-                // A credential change committed since the last wakeup may sit *ahead* of this
-                // pending frame in sequence order, so the per-event check below would not see
-                // it yet — an already-loaded batch would replay past it. Re-read the durable
-                // log after `last_sent` on each wakeup and revalidate before yielding another
-                // pending frame, so a revocation ends the stream before any later protected
-                // frame is written. This runs mid-replay, not only between batches.
-                if stream_auth.as_ref().is_some_and(StreamAuth::needs_revalidation) {
-                    let Some(auth) = stream_auth.as_ref() else { unreachable!() };
-                    match state
-                        .store
-                        .list_events_after(
-                            last_sent,
-                            EVENT_RETENTION_WINDOW,
-                            EVENT_RETENTION_WINDOW,
-                        )
-                        .await
-                    {
-                        Ok(committed) => {
-                            if committed
-                                .iter()
-                                .any(|row| is_trust_event_for(row, auth))
-                                && !reauthorize(&state, auth).await
-                            {
-                                return;
-                            }
-                        }
-                        // Lost retention or a store failure: end fail-closed.
-                        Err(_) => return,
-                    }
-                    if Instant::now() >= deadline {
-                        deadline = Instant::now() + interval;
-                        tick.as_mut().reset(deadline);
-                        if !reauthorize(&state, auth).await {
-                            return;
-                        }
-                    }
-                    // Keep the batch position honest: a wakeup only says "the log advanced".
-                    if let Ok(true) = wakeup.has_changed() {
-                        let _ = wakeup.borrow_and_update();
+                // The periodic backstop runs between frames and never queries the log.
+                if stream_auth.as_ref().is_some_and(StreamAuth::needs_revalidation)
+                    && Instant::now() >= deadline
+                {
+                    deadline = Instant::now() + interval;
+                    tick.as_mut().reset(deadline);
+                    if !reauthorized(&state, stream_auth.as_ref()).await {
+                        return;
                     }
                 }
+                // A trust event for this stream's own credential revalidates before it is
+                // emitted; an invalidation not yet reached stays in `pending`, ahead of the
+                // frames it must still precede.
                 if !authorized_to_emit(&state, stream_auth.as_ref(), &event).await {
                     return;
                 }
@@ -198,6 +201,7 @@ fn event_stream(
                     if changed.is_err() {
                         break;
                     }
+                    notified = true;
                 }
                 () = &mut tick, if stream_auth.as_ref().is_some_and(StreamAuth::needs_revalidation) => {
                     deadline = Instant::now() + interval;
@@ -205,23 +209,68 @@ fn event_stream(
                     if !reauthorized(&state, stream_auth.as_ref()).await {
                         return;
                     }
-                    continue;
                 }
-            }
-            // The wakeup is only a hint: read every committed row after `last_sent`, in
-            // durable sequence order, so a newer notification reveals earlier rows too.
-            match state
-                .store
-                .list_events_after(last_sent, EVENT_RETENTION_WINDOW, EVENT_RETENTION_WINDOW)
-                .await
-            {
-                Ok(events) => pending = events.into_iter(),
-                // Lost retention or a store failure: end the stream. Reconnecting lets the
-                // Hub answer `410 CursorExpired` so the client reloads the Snapshot.
-                Err(_) => break,
             }
         }
     }
+}
+
+/// When the log has advanced since the last drain, read the rows after `next_from`, end the
+/// stream fail-closed if a credential change revokes it, and prepend the rows to `pending`.
+///
+/// Returns `false` when the stream must end (lost retention or a store failure).
+async fn refresh_pending(
+    state: &HubState,
+    wakeup: &mut watch::Receiver<u64>,
+    stream_auth: &Option<StreamAuth>,
+    pending: &mut std::vec::IntoIter<HubEventEnvelope>,
+    next_from: &mut u64,
+    notified: &mut bool,
+) -> bool {
+    // Refresh when the `changed()` arm set `notified`, or when a commit landed since the last
+    // frame. The receiver's own initial value counts as seen, so an idle stream never spins.
+    let advanced = match wakeup.has_changed() {
+        Ok(advanced) => advanced,
+        Err(_) => return false,
+    };
+    if !*notified && !advanced {
+        return true;
+    }
+    // Mark the observed value as accounted for so `has_changed` reports only later advances.
+    let _observed = *wakeup.borrow_and_update();
+    *notified = false;
+    let fresh = match state
+        .store
+        .list_events_after(*next_from, EVENT_RETENTION_WINDOW, EVENT_RETENTION_WINDOW)
+        .await
+    {
+        Ok(fresh) => fresh,
+        Err(_) => return false,
+    };
+    if let Some(auth) = stream_auth.as_ref() {
+        if fresh.iter().any(|row| is_trust_event_for(row, auth)) && !reauthorize(state, auth).await
+        {
+            return false;
+        }
+    }
+    // `next_from` is a read cursor: every refresh reads strictly past it, so `fresh` holds
+    // only rows newer than everything already queued. Appending them after the queued rows
+    // preserves durable order; prepending would deliver a newer row before an older one still
+    // waiting. The cursor then advances to the last row actually read.
+    let reached = fresh.iter().map(|event| event.seq).max();
+    let queued = std::mem::replace(pending, Vec::new().into_iter()).collect::<Vec<_>>();
+    *pending = queued
+        .into_iter()
+        .chain(fresh)
+        .collect::<Vec<_>>()
+        .into_iter();
+    *next_from = merge_reached(*next_from, reached);
+    true
+}
+
+/// The larger of two event cursors, so a batch refresh never moves `next_from` backwards.
+fn merge_reached(current: u64, reached: Option<u64>) -> u64 {
+    reached.map_or(current, |seq| current.max(seq))
 }
 
 /// Whether the stream may emit `event`, revalidating first if it is a trust event about

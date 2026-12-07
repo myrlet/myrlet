@@ -683,9 +683,15 @@ async fn a_stale_cookie_does_not_block_a_fresh_login() {
     // A cookie left over from another Hub instance (or an earlier token) must not be able
     // to block signing in: login sets the cookie and the handler itself enforces Origin.
     let stale = "myrlet_admin=stale-value-from-a-previous-instance";
-    let (status, cookie) = post_login_with_existing_cookie(&hub, &token, Some(&hub.base), Some(stale)).await;
+    let (status, cookie) =
+        post_login_with_existing_cookie(&hub, &token, Some(&hub.base), Some(stale)).await;
     assert_eq!(status, 303, "a stale cookie must not block login");
     let cookie = cookie.expect("a fresh cookie");
     assert_ne!(cookie, stale);
-    assert_eq!(hub.request_with_cookie("GET", "/v1/snapshot", &cookie).await.0, 200);
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
+            .await
+            .0,
+        200
+    );
 }

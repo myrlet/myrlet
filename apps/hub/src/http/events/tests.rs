@@ -294,6 +294,135 @@ async fn an_out_of_order_wakeup_still_emits_every_committed_row() {
     assert!(stale.is_err(), "a stale wakeup emits no further frame");
 }
 
+/// A row committed while an earlier batch is only partly delivered must reach the stream
+/// without waiting for a second wakeup.
+///
+/// The stream starts replaying a two-row batch and delivers only its first frame. A new row
+/// is then committed and its wakeup announced; the very next frame the stream produces must
+/// be that row, with no second wakeup. The old loop consumed the wakeup inside the pending
+/// `for` and never refreshed, so the new row waited for an unrelated commit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_row_committed_during_partial_replay_is_delivered_without_another_wakeup() {
+    let (state, _) = test_state();
+    let (_, seed, _) = state
+        .store
+        .create_task("seed".into(), task_definition("seed"), None, 1)
+        .await
+        .unwrap();
+    assert_eq!(seed.len(), 2, "the seed commits two rows");
+    let cursor = seed[0].seq.saturating_sub(1);
+    // The backfill is exactly the rows after `cursor`, as the Hub would read it.
+    let backfill: Vec<_> = seed.clone();
+
+    let stream = event_stream(
+        state.clone(),
+        None,
+        cursor,
+        backfill,
+        state.events_tx.subscribe(),
+        state.shutdown_signal(),
+        Duration::from_secs(300),
+    );
+    tokio::pin!(stream);
+
+    // Deliver the first backfill frame, leaving the second still pending.
+    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("the first backfill frame arrives")
+        .expect("the stream stays open");
+    assert_eq!(first.seq, seed[0].seq);
+
+    // Commit a new row and announce it. The next frame must be the pending seed row and
+    // then the new row — both from the wakeup's refresh, without another announcement.
+    let (_, live, _) = state
+        .store
+        .create_task("live".into(), task_definition("live"), None, 2)
+        .await
+        .unwrap();
+    state.publish_events(live.clone());
+
+    let second = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("the second seed row arrives")
+        .expect("the stream stays open");
+    assert_eq!(second.seq, seed[1].seq, "no committed row is skipped");
+    let third = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("the mid-replay row arrives without another wakeup")
+        .expect("the stream stays open");
+    assert_eq!(
+        third.seq, live[0].seq,
+        "the row committed during replay is delivered from the first wakeup"
+    );
+}
+
+/// A credential change that revokes the stream, committed while an earlier batch is only
+/// partly delivered, must end it before the next protected frame — with no further wakeup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_revocation_committed_during_replay_ends_the_stream_before_the_next_frame() {
+    let (state, _) = test_state();
+    // An Admin CLI credential whose revocation this stream watches for.
+    let (credential_id, token) = ("adm_stream_one", "stream-admin-token");
+    state
+        .store
+        .seed_admin_credential(credential_id.into(), token.into(), 0)
+        .await
+        .unwrap();
+    let auth = StreamAuth::Admin(auth::AdminCredential::Cli {
+        credential_id: credential_id.into(),
+        token: token.into(),
+    });
+
+    // Two committed rows to replay; deliver only the first before revoking.
+    let (_, seed, _) = state
+        .store
+        .create_task("seed".into(), task_definition("seed"), None, 1)
+        .await
+        .unwrap();
+    let cursor = seed[0].seq.saturating_sub(1);
+    let backfill: Vec<_> = seed.clone();
+    let receiver = state.events_tx.subscribe();
+    let stream = event_stream(
+        state.clone(),
+        Some(auth),
+        cursor,
+        backfill,
+        receiver,
+        state.shutdown_signal(),
+        Duration::from_secs(300),
+    );
+    tokio::pin!(stream);
+
+    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("the first frame arrives")
+        .expect("the stream stays open");
+    assert_eq!(first.seq, seed[0].seq);
+
+    // Revoke the credential, then announce it (and a later protected row) so the stream's
+    // refresh reads the invalidation from the durable log while the seed row is still queued.
+    state
+        .store
+        .revoke_admin_credential(credential_id.into(), None, 2)
+        .await
+        .unwrap();
+    let (_, later, _) = state
+        .store
+        .create_task("later".into(), task_definition("later"), None, 3)
+        .await
+        .unwrap();
+    state.publish_events(later.clone());
+
+    // The stream must end before emitting the pending seed row or the later row.
+    let ended = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("the revocation is observed mid-replay");
+    assert!(
+        ended.is_none(),
+        "a revoked stream ends before another protected frame: {ended:?}"
+    );
+}
+
 /// An Admin stream (no credential) ignores the periodic tick and keeps running.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_admin_stream_ignores_the_safety_tick() {

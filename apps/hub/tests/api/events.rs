@@ -322,3 +322,76 @@ async fn write_chunk(socket: &mut tokio::net::TcpStream, body: &[u8]) {
     socket.write_all(body).await.unwrap();
     socket.write_all(b"\r\n").await.unwrap();
 }
+
+#[tokio::test]
+async fn a_row_committed_during_partial_replay_reaches_a_live_stream() {
+    let hub = start().await;
+    // A batch already waiting to be replayed.
+    for index in 0..5 {
+        publish_task(&hub, &format!("seed-{index}")).await;
+    }
+    let cursor = 0;
+    let mut stream = open_events(&hub, common::ADMIN, Some(cursor)).await;
+    // Read one backfilled frame, leaving the batch partially delivered.
+    let first = stream.next(Duration::from_secs(5)).await;
+    assert!(
+        matches!(first, Ok(Some(_))),
+        "the first backfill frame: {first:?}"
+    );
+
+    // Commit a new row; the stream must deliver it from its next wakeup, not stall.
+    let late = publish_task(&hub, "late").await;
+    wait_for_task(&mut stream, &late, DELIVERY_BOUND).await;
+}
+
+#[tokio::test]
+async fn an_unaffected_stream_keeps_receiving_while_another_is_revoked() {
+    let hub = start().await;
+    let (revoked_id, revoked_token) = {
+        let issued = hub
+            .request("POST", "/v1/auth/device-requests", None, None, None)
+            .await;
+        assert_eq!(issued.0, 201, "{}", issued.1);
+        let request_id = issued.1["requestId"].as_str().unwrap().to_string();
+        hub.store()
+            .run_local_admin(
+                myrlet_protocol::LocalAdminCommand::DeviceRequestApprove { request_id },
+                myrlet_hub::state::now_ms(),
+            )
+            .await
+            .unwrap();
+        let polled = reqwest::Client::new()
+            .post(format!("{}/v1/auth/device-token", hub.base))
+            .header(
+                "Authorization",
+                format!("Device {}", issued.1["deviceCode"].as_str().unwrap()),
+            )
+            .send()
+            .await
+            .unwrap();
+        let body: Value = polled.json().await.unwrap();
+        (
+            body["credentialId"].as_str().unwrap().to_string(),
+            body["credential"].as_str().unwrap().to_string(),
+        )
+    };
+    let cursor = hub.store().latest_seq().await.unwrap();
+    let mut revoked_stream = open_events(&hub, &revoked_token, Some(cursor)).await;
+    let mut other_stream = open_events(&hub, common::ADMIN, Some(cursor)).await;
+
+    let revoked = hub
+        .delete_admin(&format!("/v1/admin/credentials/{revoked_id}"))
+        .await;
+    assert_eq!(revoked.0, 204, "{}", revoked.1);
+
+    // The unaffected Admin stream still delivers; the revoked one does not.
+    let marker = publish_task(&hub, "after-revoke").await;
+    wait_for_task(&mut other_stream, &marker, DELIVERY_BOUND).await;
+    let frames = collect_until_end(&mut revoked_stream, REVOCATION_BOUND).await;
+    assert!(
+        !frames
+            .iter()
+            .any(|event| event["payload"]["taskId"] == marker),
+        "a revoked stream must not receive a later frame"
+    );
+}
