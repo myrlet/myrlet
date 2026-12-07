@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 #
 # Myrlet V1 (0.1.0) runtime images. Four stages produce three published targets
-# that map 1:1 to `ghcr.io/myrlet/{hub,worker,myrlet}`:
+# that map 1:1 to `ghcr.io/myrlet/{hub,worker,myrlet}`. PR CI builds each target
+# and runs a host-side runtime smoke test before the change can be merged:
 #
 #   docker build --target hub    -t myrlet/hub:0.1.0 .
 #   docker build --target worker -t myrlet/worker:0.1.0 .

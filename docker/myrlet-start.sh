@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 #
 # All-in-one Myrlet entrypoint for `ghcr.io/myrlet/myrlet`.
+# Its image-level startup, Worker pairing/approval, and shutdown path are exercised by
+# the host-side PR smoke test in `.github/scripts/docker-smoke-test.sh`.
 #
 # One container runs the Hub (with the built-in Web UI), auto-pairs a local
 # Worker on first boot, and supervises both daemons until one of them exits or

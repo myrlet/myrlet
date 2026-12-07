@@ -30,7 +30,11 @@ The `Rust` job remains present on every pull request to preserve the repository'
 | Rust source, Cargo/toolchain configuration, CI workflow, or any unclassified path | Web checks and the full Rust format, Clippy, build, and workspace test sequence. |
 | Documentation, site, Skills, brand assets, Markdown files, or the Pages workflow only | Rust and Web steps are skipped; the independent `Docs` job still builds and validates the documentation. |
 
-The Hub embeds `apps/web/dist` at compile time, so Rust-affecting changes still build the Web UI before Cargo runs. Unknown paths deliberately default to the full checks. If change detection cannot compare the event SHAs, it also falls back to the full checks rather than silently skipping verification. The PR Docker image workflow is reserved for changes to `Dockerfile`, `.dockerignore`, `docker/**`, or its own workflow; Web-only changes are covered by the checks above. Pushes to `main` still rebuild and publish the images after a Web change is merged.
+The Hub embeds `apps/web/dist` at compile time, so Rust-affecting changes still build the Web UI before Cargo runs. Unknown paths deliberately default to the full checks. If change detection cannot compare the event SHAs, it also falls back to the full checks rather than silently skipping verification.
+
+The Docker workflow starts on every pull request and uses a fail-closed change detector. It builds images when the PR changes an image input: `Dockerfile`, `.dockerignore`, `docker/**`, `apps/**`, `crates/**`, workspace Cargo files, `.cargo/**`, Rust toolchain files, or the Docker workflow/smoke-test script. Documentation-only changes report the detector check but skip image builds. Unknown paths, missing SHAs, and failed diffs default to building rather than silently skipping the gate.
+
+For an image-affecting PR, all three targets (`hub`, `worker`, and `myrlet`) are built for `linux/amd64` without publishing, then [Docker runtime smoke tests](../../.github/scripts/docker-smoke-test.sh) verify the CLI, Hub health and shutdown, Worker configuration validation, and All-in-One Hub startup plus local Worker pairing/approval and clean shutdown. Pushes to `main` and version tags retain the native `amd64` + `arm64` image publishing matrix.
 
 ## Documentation checks
 
@@ -61,7 +65,17 @@ The cross-process suite uses disposable data roots and loopback ports. To run it
 cargo test -p myrlet-hub --test e2e_resilience
 ```
 
-The Process fixture exercises dispatch and reporting without an LLM. To verify an installed Claude Code, Codex, or Pi executor, run a real invocation in the isolated Worker environment using the [Harness setup guide](../guides/harness-setup.md).
+The Process fixture exercises dispatch and reporting without an LLM. The default `cargo test --workspace --all-targets` run includes the cross-process E2E suite.
+
+Real-Harness acceptance against installed Claude Code, Codex, and Pi is intentionally opt-in: those tests require real Harness installations and provider credentials, and spend model tokens. They are marked `#[ignore]` so ordinary PR CI does not silently consume those credentials or budgets. Run them explicitly in an isolated Worker environment, using the [Harness setup guide](../guides/harness-setup.md):
+
+```bash
+cargo build --workspace --bins
+MYRLET_REAL_HARNESS=pi,claude,codex cargo test -p myrlet-hub --test e2e_resilience \
+  real_harness -- --ignored --nocapture --test-threads=1
+```
+
+A real-Harness result must be from the exact PR head being reviewed; evidence from a pre-rebase or earlier commit does not verify the current head.
 
 ## Cross-process acceptance scenarios
 

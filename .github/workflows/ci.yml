@@ -170,7 +170,9 @@ jobs:
         if: steps.changes.outputs.rust == 'true'
         run: cargo build --workspace --bins
 
-      - name: Test workspace
+      # Includes the cross-process E2E suite. Real-Harness tests are #[ignore]
+      # and remain an explicit opt-in because they require provider credentials and spend tokens.
+      - name: Unit, integration, and cross-process E2E tests
         if: steps.changes.outputs.rust == 'true'
         run: cargo test --workspace --all-targets
 
