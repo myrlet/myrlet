@@ -16,8 +16,12 @@
 
 ## Verification
 <!-- Report only commands that actually ran on this commit SHA -->
+Report every command from [Development verification](../docs/contributing/verification.md#local-checks) that applies:
 - `cargo fmt --all -- --check`:
+- `npm --prefix apps/web run typecheck`, `npm --prefix apps/web test`, `npm --prefix apps/web run build`:
 - `cargo check --workspace --all-targets`:
 - `cargo clippy --workspace --all-targets -- -D warnings`:
+- `cargo build --workspace --bins`:
 - `cargo test --workspace --all-targets`:
+- `node site/build-docs.mjs` and `node --test site/tests/*.test.mjs` (docs/site changes):
 - Additional runtime/visual evidence (if applicable):

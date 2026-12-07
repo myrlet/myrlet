@@ -8,12 +8,13 @@ Choose how you want to start:
 
 - **From source** — follow this page.
 - **With containers** — see [Deployment](deployment.md).
-- **With an agent** — give it [llms.txt](https://myrlet.fabian4.site/llms.txt) and ask it to set up Myrlet.
+- **With an agent** — give it the [repository](https://github.com/myrlet/myrlet) and this guide, and ask it to set up Myrlet.
 
 ## Prerequisites
 
 - Git, stable Rust, Node.js 22 with npm, `curl`, and `jq`.
 - Port `4140` available on loopback.
+- OS administrator rights on the Hub host for the first Admin bootstrap. Hub Local Root accepts only the local administrator identity (UID 0), so the `myrlet auth local …` commands below need `sudo`.
 - An isolated VM or container for this walkthrough. The local example runs Hub and Worker on one machine with the same data root, and Myrlet launches Harnesses without its own sandbox. Verify the chosen Harness works under the Worker account; see [Harness setup](harness-setup.md).
 
 ## 1. Build the Web UI
@@ -45,19 +46,23 @@ Leave the Hub running. From a second terminal, check liveness:
 curl --fail-with-body http://127.0.0.1:4140/v1/health
 ```
 
-In this same terminal, use Hub Local Root to approve the first Admin CLI and create the Web token. Local Root is a local OS capability over `$MYRLET_HOME/hub/admin.sock`; on macOS/Linux it accepts only UID 0, so prefix these with `sudo` on a real service account (they run unprivileged here because this terminal owns the data root):
+In this same terminal, use Hub Local Root to approve the first Admin CLI and create the Web token. Local Root is a local OS capability over `$MYRLET_HOME/hub/admin.sock`; it accepts only the OS administrator identity (UID 0 on macOS/Linux), so run these commands as root on the Hub host. In this walkthrough the operator terminal is the Hub host, so prefix them with `sudo env MYRLET_HOME="$MYRLET_HOME"`:
 
 ```bash
-# In the operator terminal, start a Device Authorization login:
+export MYRLET_HOME="$HOME/.local/share/myrlet"     # the same data root from step 2
+
+# Start a Device Authorization login:
 myrlet auth login
 # It prints a Request ID. Approve it over Local Root:
-myrlet auth local devices approve <request-id>
+sudo env MYRLET_HOME="$MYRLET_HOME" myrlet auth local devices approve <request-id>
 
 # Create the Web Admin Token for browser access (shown once):
-myrlet auth local web-token create
+sudo env MYRLET_HOME="$MYRLET_HOME" myrlet auth local web-token create
 ```
 
-Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that Web Admin Token. The browser stores it only in a persistent HttpOnly cookie. To grant another machine Admin access later, run `myrlet auth login` there and approve its request with `myrlet auth devices approve <request-id>`.
+If `myrlet` is not on the administrator `PATH` (for example it lives in a Cargo `bin` directory), use its absolute path after `sudo env MYRLET_HOME=…`.
+
+`myrlet auth login` stores the new credential at `$MYRLET_HOME/credentials.json` (`0600`), so `MYRLET_HOME` must be set in that terminal. Do not run it under a Worker or Harness identity. Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that Web Admin Token. The browser stores it only in a persistent HttpOnly cookie. To grant another machine Admin access later, run `myrlet auth login` there and approve its request with `myrlet auth devices approve <request-id>`.
 
 ## 3. Pair and start a Worker
 

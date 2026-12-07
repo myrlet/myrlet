@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const roots = [];
 
-async function fixture(sections, files) {
+async function fixture(sections, files, extraConfig = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'myrlet-docs-governance-'));
   roots.push(root);
   await mkdir(path.join(root, 'site'));
@@ -21,7 +21,11 @@ async function fixture(sections, files) {
   await cp(new URL('../build-docs.mjs', import.meta.url), path.join(root, 'site/build-docs.mjs'));
   await writeFile(
     path.join(root, 'site/docs-config.json'),
-    JSON.stringify({ githubRepo: 'https://example.invalid/blob/main', sections })
+    JSON.stringify({
+      githubRepo: 'https://example.invalid/blob/main',
+      ...extraConfig,
+      sections,
+    })
   );
   for (const [rel, content] of Object.entries(files)) {
     const abs = path.join(root, rel);
@@ -122,6 +126,19 @@ test('generated navigation matches the published Guide set', async () => {
   const llms = await readFile(path.join(root, 'site/llms.txt'), 'utf8');
   const entries = llms.split('\n').filter((line) => line.startsWith('- [') && line.includes('source:'));
   assert.equal(entries.length, 2, llms);
+});
+
+test('llms.txt uses absolute links when a site origin is configured', async () => {
+  const root = await fixture(
+    [{ title: 'Guides', dir: 'docs/guides', recursive: true, indexFile: 'start.md' }],
+    { 'docs/guides/start.md': '# Start\n', 'docs/guides/next.md': '# Next\n' },
+    { siteOrigin: 'https://docs.example.invalid/' }
+  );
+  build(root);
+  const llms = await readFile(path.join(root, 'site/llms.txt'), 'utf8');
+  assert.match(llms, /\(https:\/\/docs\.example\.invalid\/docs\/\)/);
+  assert.match(llms, /\(https:\/\/docs\.example\.invalid\/docs\/next\)/);
+  assert.doesNotMatch(llms, /\(\.[\/]docs\//);
 });
 
 test('a broken guide link fails the build', async () => {

@@ -14,7 +14,7 @@
       run: 'claude · 4,210 tok',
       traceLabel: 'Activity timeline (native stdout)',
       trace: [
-        ['seq 0', 'Startup prompt: inspect base..head commits'],
+        ['seq 0', 'message: Inspecting base..head commits'],
         ['seq 6', 'toolCall: git diff 91f2a..c4e81 auth/'],
         ['seq 14', 'message: Found refresh-token race in revoke()'],
       ],

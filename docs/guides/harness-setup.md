@@ -34,6 +34,27 @@ Replace the placeholder Hub URL with the Worker's real Hub. The example then mat
 
 Each kind appears at most once. The `process` kind is for tests, demos, and custom bridges; it captures no Activity and has no session.
 
+## What a Harness does inside a Task
+
+Once the Worker launches the Harness, the Harness reports through the execution-local `myrlet` CLI on the Worker's control socket; it never receives Hub credentials and never talks to the Hub directly. Every command names the Task ID from the startup prompt. Exact flags and reply semantics are owned by the [CLI reference](../../skills/myrlet/references/cli.md); the reporting contract by [Harness integration](../architecture/harness-integration.md).
+
+```bash
+myrlet context show '<task-id>'                 # claim-captured prompt and skill index
+myrlet context prompts read '<task-id>'         # effective prompt texts in order
+myrlet context skills read '<task-id>' '<name>' [path]
+myrlet progress sync '<task-id>'                # after each complete progress.json write
+myrlet done '<task-id>'                         # last command; requests Result sync, not Finish
+myrlet result check '<task-id>'                 # advisory Markdown feedback
+myrlet result status '<task-id>'                # compare the local and Hub Result copies
+myrlet deliverable artifact add '<task-id>' ./dist/report.pdf
+myrlet deliverable link add '<task-id>' https://example.com/report
+```
+
+- **Progress** is one complete JSON plan written to `progress.json`; the Worker validates it and reconciles the latest snapshot. Progress never changes Task status.
+- **Result** is the latest Markdown written to `result.md`; the Worker is the only component that reads and syncs it. `done` asks for a Result sync, but the Worker's observation of the process ending is what reports Finish; a missing `done` does not block Finish.
+- **Deliverables** are explicit: a file becomes an Artifact only after `deliverable artifact add`, and a URL becomes a Link only after `deliverable link add`. The Worker stages the file and uploads it; the Hub verifies length and SHA-256 before it is downloadable.
+- The local receipt and Hub confirmation are separate facts; a printed local receipt does not prove the Hub stored the value. `hubConfirmed` is true only for a confirmed write.
+
 ## Run it in the Worker environment
 
 A Harness must be installed and authenticated under the same OS account and container or VM that runs the Worker. Myrlet launches it in one unrestricted mode, so the Worker itself must be isolated externally; see [Security operations](security.md) and [Authorization — Non-Invasive Harness Boundary](../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).

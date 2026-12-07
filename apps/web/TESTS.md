@@ -8,7 +8,7 @@ in CI from `.github/workflows/ci.yml`. There is no second, parallel suite.
 | Area | Files |
 | --- | --- |
 | Transport | `src/api/events.test.ts` (SSE headers, frame parsing, 401/410 outcomes), `src/api/health.test.ts` |
-| Session and refresh | `src/state/useHub.test.tsx` (Snapshot ordering, SSE invalidation scope, `task.updated` Tree refresh, coalescing, retry, auth failure), `src/state/useSnapshotRefresh.test.tsx` (intent merging and retry scope), `src/state/useHub.session.test.tsx` |
+| Session and refresh | `src/state/useHub.test.tsx` (session establishment, Snapshot ordering, SSE invalidation scope, `task.updated` Tree refresh, coalescing, retry, auth failure), `src/state/useSnapshotRefresh.test.tsx` (intent merging and retry scope) |
 | Authorization | `src/state/useSecurityTrust.test.tsx` (confirmed/denied/unknown Admin authority, 403 vs transient, session fence), connect authority cases in `useHub.test.tsx`, Owner/Admin behavior in `AuthenticatedWorkspace.test.tsx` |
 | Selected Task | `src/state/useTaskDetail.test.tsx` (request fencing, abort, full-vs-detail cancellation, tree convergence, 401), `src/state/useTaskActivity.test.tsx` (paging, same-seq correction, failure retry, session/selection fences), `src/state/useCancelReasons.test.tsx` (dedup, concurrency cap, negative caching, reuse, retry) |
 | Workspace model | `src/state/useWorkspaceModel.test.tsx` (ancestor context under status/Active narrowing), `src/state/useTaskWorkspaces.test.tsx`, `src/state/ActivityUiCacheContext.test.tsx` (Workspace-scoped UI state) |

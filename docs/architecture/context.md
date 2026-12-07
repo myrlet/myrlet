@@ -68,6 +68,6 @@ Index and content reads fit the complete serialized local reply budget, includin
 
 ## Adoption, non-goals, and security
 
-Before this contract, a reusable prompt could live on a Workspace row or in `worker.yaml`. Those fields are removed so there is only one authoritative source. An operator adopting existing content publishes each former Workspace prompt and binds it at `workspace:<id>`, and publishes each former Worker prompt and binds it at `worker:<id>`. The Task goal remains on the Task. Machine-local settings such as the Hub connection, Slots, and Executors remain in `worker.yaml`.
+There is one authoritative source for reusable text: the Hub catalog and its bindings. Workspace rows carry no prompt field, `worker.yaml` carries no prompt field, and the Task goal remains on the Task. Machine-local settings such as the Hub connection, Slots, and Executors remain in `worker.yaml`.
 
 Catalog administration is not a revision-management feature. The snapshot introduces no automatic script execution, new permission, new Task state, or live Hub dependency for Harness reads. The Harness chooses which skills to consult. Prompt and skill bodies must not contain secrets or credentials because the Harness can read them locally for a claimed Task. Existing authorization, safe-path, and symlink-rejection rules still apply.

@@ -119,7 +119,7 @@
 
     if (query.trim().length === 0) {
       input.removeAttribute('aria-activedescendant');
-      results.innerHTML = '<div class="search-empty">Type to search guides, commands, and architecture.</div>';
+      results.innerHTML = '<div class="search-empty">Type to search the guides and their commands.</div>';
       return;
     }
 

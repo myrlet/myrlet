@@ -2,9 +2,10 @@
 
 ## Supported versions
 
-Security support follows the release lines published in GitHub Releases.
-When reporting an issue against a source checkout or development build, identify
-the affected commit, deployment mode, and any locally modified components.
+Myrlet is pre-release `0.1.0` and has no published release lines yet; treat
+`main` as the only supported source. When reporting an issue against a source
+checkout or development build, identify the affected commit, deployment mode,
+and any locally modified components.
 
 ## Reporting a vulnerability
 

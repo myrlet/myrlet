@@ -7,18 +7,22 @@ This guide covers backing up Myrlet, restoring it, and upgrading or rolling back
 | Item | Why | Notes |
 | --- | --- | --- |
 | Hub `hub/hub.sqlite` | Tasks, Workers, credentials (as hashes), catalogs, events | Back up online; treat as sensitive. |
+| Hub `hub/artifacts/` | Confirmed Deliverable Artifact files | Must be restored with the database. See the warning below. |
 | Hub and Worker YAML | Reproducible configuration | `hub/hub.yaml`, `worker/worker.yaml`. |
 | Worker `worker/credentials.json` | Preserves Worker identity | Mode `0600`; back up separately. |
 | Worker `worker/tasks/` | Local Task records, pending reports, Progress/Result content | Needed to reconcile after a restore. |
 
 The Hub database contains token verifiers, so protect backups with the same care as the live data root.
 
-## Back up the Hub database
+**Confirmed Artifacts are database rows plus files.** The Hub keeps Artifact metadata in `hub.sqlite` and the confirmed bytes under `hub/artifacts/<taskId>/<artifactId>`. At startup it removes any confirmed Artifact row whose file is missing or no longer verifies, so a database-only restore silently deletes those Deliverables. Back up and restore the directory with the database.
 
-Use SQLite's online backup while the Hub is running:
+## Back up the Hub database and Artifacts
+
+Use SQLite's online backup while the Hub is running, then copy the Artifact directory:
 
 ```bash
 sqlite3 /var/lib/myrlet/hub/hub.sqlite ".backup '/path/to/backup.sqlite'"
+tar -C /var/lib/myrlet -czf /path/to/hub-artifacts.tar.gz hub/artifacts
 ```
 
 Back up each Worker's `credentials.json` separately with mode `0600`:
@@ -33,10 +37,10 @@ Copy `worker/tasks/` or snapshot the Worker data volume. Reuse the same data dir
 
 Restoring each Worker's `worker/tasks/` directory matters for Result reconciliation. A missing volume, failed read, or incomplete restore cannot establish that an operator cleared a Result, so it preserves the Hub copy; only confirmed absence or emptiness after recovery clears it.
 
-Order: stop Workers, stop the Hub, restore the Hub database and Worker data roots, start the Hub, then start the Workers.
+Order: stop Workers, stop the Hub, restore the Hub database and Artifact directory, restore Worker data roots, start the Hub, then start the Workers. Restore the database and `hub/artifacts/` together; a database restored without its Artifact files drops every confirmed Artifact at the next Hub startup.
 
 1. Stop Workers and the Hub cleanly (`SIGTERM`).
-2. Restore `hub/hub.sqlite` into `$MYRLET_HOME/hub/`.
+2. Restore `hub/hub.sqlite` and the `hub/artifacts/` directory into `$MYRLET_HOME/hub/`.
 3. Restore each Worker's `worker/` directory, including `credentials.json` and `tasks/`.
 4. Restore `hub.yaml` and `worker.yaml`, keeping file modes private.
 5. Start the Hub, then the Workers.
@@ -50,7 +54,7 @@ Myrlet `0.1.0` is pre-release and has no mixed-version wire compatibility. Upgra
 
 1. Stop Workers.
 2. Stop the Hub.
-3. Back up the Hub database, service configuration, Worker credentials, and per-Task directories.
+3. Back up the Hub database, the Hub Artifact directory, service configuration, Worker credentials, and per-Task directories.
 4. Deploy the new binaries or images.
 5. Start the Hub, then the Workers.
 6. Verify the handshake and one submitted Task being claimed to `finished`.

@@ -60,7 +60,7 @@ myrlet --json tasks activity '<task-id>' --limit 200
 
 - `tasks show` returns the full Task when you may read it in full, including status, claim, `blockedBy`, latest Progress steps, the one `deliverable` object (Summary, Result Markdown, Artifact metadata, and Links), the run record, and `activityCount`.
 - `tasks tree` returns a bounded hierarchy; `tasks eligibility` explains whether a Task is claimable now and what is missing.
-- `tasks activity` reads the ordered Activity timeline: the startup prompt at `seq 0`, assistant messages, and tool calls.
+- `tasks activity` reads the ordered Activity timeline projected from the Harness's own stdout: assistant messages, reasoning, commands, file reads and changes, tool calls, and lifecycle or error records, starting at `seq 0`. Empty stdout yields no items; the Task prompt is not an Activity item.
 
 A `held` Task is not claimable. Fix it by finishing a prerequisite (`finished` releases waiting siblings) or by editing its dependencies. A `cancelled` prerequisite keeps dependents `held`.
 
@@ -128,6 +128,10 @@ myrlet deliverable link remove '<task-id>' '<link-id>'
 The Worker validates and stages the file, then uploads it in bounded chunks; the Hub verifies its exact length and SHA-256 before the Artifact becomes visible or downloadable. `hubConfirmed: true` means the Hub verified and stored it; a staged file awaiting upload reports pending. `deliverableOutcome` distinguishes `confirmed`, `pending` (retryable, including while disconnected), and `rejected` (the Hub permanently refused it and the local intent was discarded); `hubConfirmed` is true only for `confirmed`. The Worker retains its staged copy until the Hub confirms, so a restart resumes the upload. Artifacts persist with the Task and are independent of raw-log archive expiry. A Harness never receives Hub credentials and never writes Hub storage directly.
 
 Read the metadata through `tasks show`; download a confirmed Artifact from `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}` with the same full-Task read authorization as other private Task content. The Hub never fetches, proxies, or caches a Link.
+
+## Download the raw Harness stdout archive
+
+The Worker keeps the exact uncompressed Harness stdout as a separate per-Task archive, independent of the parsed Activity and the local log. A client with full Task visibility (Owner, Admin, or the claiming Worker) downloads it from `GET /v1/tasks/{id}/archive`; an absent or unconfirmed archive is `404`. The Hub never expires a confirmed archive, and the parse can differ from the raw bytes when the Harness emits unknown or malformed records. Raw output can contain secrets, so it follows the Task's read scope and never appears in summaries, the Snapshot, or related-Task reads. Bounds and upload mechanics are owned by [Harness integration — Raw Task archive](../architecture/harness-integration.md#raw-task-archive).
 
 ## Interpret status honestly
 
