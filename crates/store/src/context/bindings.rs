@@ -1,4 +1,4 @@
-//! Scope bindings: ordered prompt names and a skill name set per Hub, Workspace, Worker.
+//! Scope bindings: ordered prompt names and a skill name set per Hub, Space, Worker.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -23,10 +23,10 @@ pub fn set_bindings(
     let tx = conn.transaction()?;
     match &parsed {
         BindingScope::Hub => {}
-        BindingScope::Workspace(id) => {
+        BindingScope::Space(id) => {
             let exists: Option<i64> = tx
                 .query_row(
-                    "SELECT 1 FROM workspaces WHERE id = ?1",
+                    "SELECT 1 FROM spaces WHERE id = ?1",
                     params![id.as_str()],
                     |row| row.get(0),
                 )
@@ -96,12 +96,12 @@ pub fn get_bindings(conn: &Connection, scope: &str) -> Result<Binding, StoreErro
     }
 }
 
-/// Delete the binding belonging to a Workspace that is being removed.
-pub(crate) fn remove_workspace_binding(
+/// Delete the binding belonging to a Space that is being removed.
+pub(crate) fn remove_space_binding(
     tx: &rusqlite::Transaction<'_>,
-    id: &myrlet_protocol::WorkspaceId,
+    id: &myrlet_protocol::SpaceId,
 ) -> Result<(), StoreError> {
-    let scope = BindingScope::Workspace(id.clone()).as_str();
+    let scope = BindingScope::Space(id.clone()).as_str();
     tx.execute(
         "DELETE FROM context_bindings WHERE scope = ?1",
         params![scope],

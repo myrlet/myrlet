@@ -1,7 +1,7 @@
 //! Hub-managed prompt and skill catalogs, scope bindings, and the claim snapshot.
 //!
 //! Prompts and skills are separate namespaces. A binding names catalog entries in order;
-//! the first claim resolves the Hub, Workspace, and claiming Worker scopes into one
+//! the first claim resolves the Hub, Space, and claiming Worker scopes into one
 //! immutable snapshot (`docs/architecture/context.md`).
 
 mod bindings;

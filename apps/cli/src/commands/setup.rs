@@ -6,7 +6,7 @@ use std::io::Write;
 use myrlet_client::Client;
 
 use super::watch::watch;
-use super::{context, workspaces};
+use super::{context, spaces};
 use super::{render, runtime};
 use crate::args::SetupCommand;
 use crate::output;
@@ -21,8 +21,8 @@ pub(super) async fn execute<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     match command {
-        SetupCommand::Workspaces(command) => {
-            workspaces::execute(client, command, json, stdout).await
+        SetupCommand::Spaces(command) => {
+            spaces::execute(client, command, json, stdout).await
         }
         SetupCommand::Prompts(command) => context::prompts(client, command, json, stdout).await,
         SetupCommand::Skills(command) => context::skills(client, command, json, stdout).await,

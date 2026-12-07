@@ -9,7 +9,7 @@ pub(super) const TASKS_LIST: &[FlagDef] = &[
     flag("--limit"),
     flag("--status"),
     flag("--parent-task-id"),
-    flag("--workspace"),
+    flag("--space"),
     flag("--claimed-worker-id"),
     flag("--owner-worker-id"),
     flag("--cursor"),
@@ -28,7 +28,7 @@ pub(super) const TASKS_SUBMIT: &[FlagDef] = &[
     flag("--parent-task-id"),
     flag("--source-task-id"),
     flag("--depends-on"),
-    flag("--workspace"),
+    flag("--space"),
     flag("--tag"),
     flag("--input"),
     flag("--expected-output"),
@@ -50,7 +50,7 @@ pub(super) const TASKS_UPDATE: &[FlagDef] = &[
     flag("--depends-on"),
     flag("--title"),
     flag("--prompt"),
-    flag("--workspace"),
+    flag("--space"),
     flag("--file"),
     flag("--capability"),
     switch("--clear-capabilities"),
@@ -74,7 +74,7 @@ pub(super) const WORKERS_ENROLL: &[FlagDef] =
 pub(super) const WORKERS_UPDATE: &[FlagDef] =
     &[flag("--permission-tier"), flag("--name"), flag("--role")];
 
-pub(super) const WORKSPACES_NAME: &[FlagDef] = &[flag("--name")];
+pub(super) const SPACES_NAME: &[FlagDef] = &[flag("--name")];
 
 pub(super) const CAPABILITIES_ADD: &[FlagDef] = &[flag("--description")];
 

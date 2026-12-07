@@ -69,8 +69,8 @@ pub mod tasks;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod workers;
-pub mod workspace;
-pub mod workspace_api;
+pub mod space;
+pub mod space_api;
 
 pub use admin::AuthenticatedAdmin;
 pub use api_tasks::RetentionSweep;

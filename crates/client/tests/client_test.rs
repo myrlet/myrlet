@@ -12,7 +12,7 @@ use axum::{Json, Router};
 use futures::StreamExt;
 use myrlet_client::{Client, ClientError};
 use myrlet_protocol::{
-    PermissionTier, TaskDefinition, TaskId, WorkerId, WorkerUpdateRequest, WorkspaceId,
+    PermissionTier, TaskDefinition, TaskId, WorkerId, WorkerUpdateRequest, SpaceId,
     SNAPSHOT_SCHEMA_VERSION,
 };
 use serde_json::{json, Value};
@@ -359,11 +359,11 @@ async fn path_segments_that_could_escape_the_route_are_rejected_client_side() {
         );
         assert_eq!(
             client
-                .get_workspace(&WorkspaceId::new(raw.as_str()))
+                .get_space(&SpaceId::new(raw.as_str()))
                 .await
                 .map(|_| ()),
             rejected(),
-            "Workspace ID {raw:?}"
+            "Space ID {raw:?}"
         );
         assert_eq!(
             client.remove_capability(raw.as_str()).await.map(|_| ()),
@@ -447,8 +447,8 @@ async fn context_names_and_binding_scopes_are_validated_before_any_request() {
     for scope in [
         "hub?x=1",
         "hub#fragment",
-        "workspace:..",
-        "workspace:",
+        "space:..",
+        "space:",
         "worker:not-a-worker",
     ] {
         assert_eq!(
@@ -472,7 +472,7 @@ async fn context_names_and_binding_scopes_are_validated_before_any_request() {
     );
 }
 
-/// Valid IDs and capability names still reach the Hub unchanged, including Workspace IDs
+/// Valid IDs and capability names still reach the Hub unchanged, including Space IDs
 /// with the `+` and `:` characters their own identifier rule allows.
 #[tokio::test]
 async fn valid_ids_and_capability_names_still_reach_the_hub() {
@@ -514,7 +514,7 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
             ),
         )
         .route(
-            "/v1/workspaces/:id",
+            "/v1/spaces/:id",
             get(
                 |State(seen): State<SeenPaths>, uri: axum::http::Uri| async move {
                     seen.0
@@ -555,11 +555,11 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
         .await
         .unwrap();
     assert_eq!(worker.worker.worker_id, WorkerId::new("wkr_000000000000"));
-    let workspace = client
-        .get_workspace(&WorkspaceId::new("build+ops:prod"))
+    let space = client
+        .get_space(&SpaceId::new("build+ops:prod"))
         .await
         .unwrap();
-    assert_eq!(workspace.id, WorkspaceId::new("build+ops:prod"));
+    assert_eq!(space.id, SpaceId::new("build+ops:prod"));
     let removed = client.remove_capability("docker-build").await.unwrap();
     assert!(removed.removed);
 
@@ -580,7 +580,7 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
             ),
             (
                 "GET".to_string(),
-                "/v1/workspaces/build+ops:prod".to_string()
+                "/v1/spaces/build+ops:prod".to_string()
             ),
             (
                 "DELETE".to_string(),
@@ -790,7 +790,7 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
 
     let query = myrlet_protocol::TaskListQuery {
         status: Some(myrlet_protocol::TaskStatus::Queued),
-        workspace_id: Some(myrlet_protocol::WorkspaceId::new("build+ops:prod")),
+        space_id: Some(myrlet_protocol::SpaceId::new("build+ops:prod")),
         claimed_worker_id: Some(WorkerId::new("wkr_000000000000")),
         limit: Some(25),
         cursor: Some("1764070000000:task_01".into()),
@@ -804,7 +804,7 @@ async fn list_tasks_builds_a_filtered_cursor_query_and_reads_stats() {
     assert!(recorded.1.starts_with("/v1/tasks?"), "{}", recorded.1);
     assert!(recorded.1.contains("status=queued"), "{}", recorded.1);
     assert!(
-        recorded.1.contains("workspaceId=build%2Bops%3Aprod"),
+        recorded.1.contains("spaceId=build%2Bops%3Aprod"),
         "`+` and `:` are percent-encoded and stay one filter value: {}",
         recorded.1
     );

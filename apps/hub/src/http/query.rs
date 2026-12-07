@@ -46,7 +46,7 @@ pub(crate) fn task_list(query: Vec<(String, String)>) -> Result<TaskListQuery, A
                 request.parent_task_id =
                     Some(ids::task_id(value).map_err(|error| error.with_param("parentTaskId"))?)
             }
-            "workspaceId" => request.workspace_id = Some(ids::workspace_id(value)?),
+            "spaceId" => request.space_id = Some(ids::space_id(value)?),
             "claimedWorkerId" => {
                 request.claimed_worker_id = Some(
                     ids::worker_id(value).map_err(|error| error.with_param("claimedWorkerId"))?,

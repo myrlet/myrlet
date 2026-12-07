@@ -3,7 +3,7 @@
 #![allow(unused_imports)]
 
 use myrlet_protocol::{
-    ClaimContextSnapshot, ContextPrompt, WorkspaceId, MAX_CONTEXT_SNAPSHOT_BYTES,
+    ClaimContextSnapshot, ContextPrompt, SpaceId, MAX_CONTEXT_SNAPSHOT_BYTES,
 };
 use serde_json::{json, Value};
 
@@ -21,7 +21,7 @@ async fn admin_manages_separate_catalogs_and_bindings_and_claims_the_snapshot() 
 
     let created = hub
         .post_admin(
-            "/v1/workspaces",
+            "/v1/spaces",
             None,
             Some(r#"{"id":"release-1","name":"Release 1"}"#),
         )
@@ -71,14 +71,14 @@ async fn admin_manages_separate_catalogs_and_bindings_and_claims_the_snapshot() 
 
     let binding = put(
         &hub,
-        "/v1/bindings/workspace:release-1",
+        "/v1/bindings/space:release-1",
         r#"{"prompts":["review"],"skills":["review"]}"#,
     )
     .await;
     assert_eq!(binding.0, 200, "{}", binding.1);
-    assert_eq!(binding.1["scope"], "workspace:release-1");
+    assert_eq!(binding.1["scope"], "space:release-1");
     assert_eq!(binding.1["prompts"], json!(["review"]));
-    let read_binding = hub.get_admin("/v1/bindings/workspace:release-1").await;
+    let read_binding = hub.get_admin("/v1/bindings/space:release-1").await;
     assert_eq!(read_binding.1, binding.1);
     assert_eq!(
         put(
@@ -113,7 +113,7 @@ async fn admin_manages_separate_catalogs_and_bindings_and_claims_the_snapshot() 
         .post_admin(
             "/v1/tasks",
             Some("context-task"),
-            Some(r#"{"title":"Context","prompt":"goal","workspaceId":"release-1"}"#),
+            Some(r#"{"title":"Context","prompt":"goal","spaceId":"release-1"}"#),
         )
         .await;
     assert_eq!(task.0, 201, "{}", task.1);
@@ -129,7 +129,7 @@ async fn admin_manages_separate_catalogs_and_bindings_and_claims_the_snapshot() 
     assert_eq!(claimed.1["context"]["prompts"][0]["name"], "review");
     assert_eq!(
         claimed.1["context"]["prompts"][0]["source"],
-        "workspace:release-1"
+        "space:release-1"
     );
     assert_eq!(
         claimed.1["context"]["prompts"][0]["text"],
@@ -160,7 +160,7 @@ async fn admin_manages_separate_catalogs_and_bindings_and_claims_the_snapshot() 
 
 fn snapshot_size(text_len: usize) -> usize {
     serde_json::to_vec(&ClaimContextSnapshot {
-        workspace_id: WorkspaceId::new("general"),
+        space_id: SpaceId::new("general"),
         prompts: vec![ContextPrompt {
             name: "big".into(),
             source: "hub".into(),

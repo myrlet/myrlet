@@ -549,7 +549,7 @@ pub async fn start_with_held_codex_claim() -> StubHub {
 
 fn empty_context() -> myrlet_protocol::ClaimContextSnapshot {
     myrlet_protocol::ClaimContextSnapshot {
-        workspace_id: myrlet_protocol::WorkspaceId::new("general"),
+        space_id: myrlet_protocol::SpaceId::new("general"),
         prompts: Vec::new(),
         skills: Vec::new(),
     }
@@ -557,15 +557,15 @@ fn empty_context() -> myrlet_protocol::ClaimContextSnapshot {
 
 fn scoped_context(claim: ScopedClaim) -> myrlet_protocol::ClaimContextSnapshot {
     myrlet_protocol::ClaimContextSnapshot {
-        workspace_id: claim.workspace_id.into(),
+        space_id: claim.space_id.into(),
         prompts: vec![myrlet_protocol::ContextPrompt {
-            name: "workspace".to_string(),
-            source: format!("workspace:{}", claim.workspace_id),
-            text: claim.workspace_prompt.to_string(),
+            name: "space".to_string(),
+            source: format!("space:{}", claim.space_id),
+            text: claim.space_prompt.to_string(),
         }],
         skills: vec![myrlet_protocol::ContextSkill {
             name: "review".to_string(),
-            sources: vec![format!("workspace:{}", claim.workspace_id)],
+            sources: vec![format!("space:{}", claim.space_id)],
             description: "Review safely.".to_string(),
             files: vec![
                 myrlet_protocol::ContextSkillFile {
@@ -583,8 +583,8 @@ fn scoped_context(claim: ScopedClaim) -> myrlet_protocol::ClaimContextSnapshot {
 
 #[derive(Clone, Copy)]
 pub struct ScopedClaim {
-    pub workspace_id: &'static str,
-    pub workspace_prompt: &'static str,
+    pub space_id: &'static str,
+    pub space_prompt: &'static str,
     pub skill_body: &'static str,
     pub task_prompt: &'static str,
 }
@@ -1489,7 +1489,7 @@ async fn claim(
     }
     let mut task = stub_task(&body.task_id, &body.slot_id, state.executor_kind);
     if let Some(claim) = state.scoped_claim {
-        task.task.workspace_id = claim.workspace_id.into();
+        task.task.space_id = claim.space_id.into();
         task.task.prompt = claim.task_prompt.into();
     }
     let gate_this_claim = !losing && state.claim_held.load(Ordering::SeqCst);

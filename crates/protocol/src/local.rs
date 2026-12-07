@@ -238,7 +238,7 @@ pub fn context_index_reply(
     let mut skill_len = skill_total;
     loop {
         let candidate = ContextIndex {
-            workspace_id: index.workspace_id.clone(),
+            space_id: index.space_id.clone(),
             prompts: index.prompts[..prompt_len].to_vec(),
             skills: index.skills[..skill_len].to_vec(),
             truncated: original_truncated || prompt_len < prompt_total || skill_len < skill_total,
@@ -483,7 +483,7 @@ mod tests {
 
         let context = LocalReply {
             context: Some(ContextIndex {
-                workspace_id: crate::WorkspaceId::new("ops"),
+                space_id: crate::SpaceId::new("ops"),
                 prompts: Vec::new(),
                 skills: Vec::new(),
                 truncated: false,
@@ -491,7 +491,7 @@ mod tests {
             ..LocalReply::accepted(&command, "context")
         };
         let value = serde_json::to_value(&context).unwrap();
-        assert_eq!(value["context"]["workspaceId"], "ops");
+        assert_eq!(value["context"]["spaceId"], "ops");
         assert_eq!(value["context"]["prompts"], serde_json::json!([]));
     }
 
@@ -538,18 +538,18 @@ mod tests {
         use crate::context::{ContextPrompt, ContextSkill, MAX_CONTEXT_INDEX_ENTRIES};
 
         let snapshot = ClaimContextSnapshot {
-            workspace_id: crate::WorkspaceId::new("ops"),
+            space_id: crate::SpaceId::new("ops"),
             prompts: (0..MAX_CONTEXT_INDEX_ENTRIES)
                 .map(|index| ContextPrompt {
                     name: format!("prompt-{index}"),
-                    source: "workspace:ops".into(),
+                    source: "space:ops".into(),
                     text: "p".repeat(64),
                 })
                 .collect(),
             skills: (0..MAX_CONTEXT_INDEX_ENTRIES)
                 .map(|index| ContextSkill {
                     name: format!("skill-{index}"),
-                    sources: vec!["hub".into(), "workspace:ops".into()],
+                    sources: vec!["hub".into(), "space:ops".into()],
                     description: "d".repeat(1024),
                     files: Vec::new(),
                 })

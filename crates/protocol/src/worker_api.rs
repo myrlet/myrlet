@@ -97,7 +97,7 @@ pub struct WorkerDetailView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::id::{WorkerId, WorkspaceId};
+    use crate::id::{WorkerId, SpaceId};
     use crate::task::{TaskDefinition, TaskStatus};
     use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
@@ -118,7 +118,7 @@ mod tests {
                 parent_task_id: None,
                 source_task_id: None,
                 dependencies: Vec::new(),
-                workspace_id: WorkspaceId::new("general"),
+                space_id: SpaceId::new("general"),
                 tags: Vec::new(),
                 title: "t".into(),
                 prompt: "p".into(),
@@ -177,14 +177,14 @@ mod tests {
         let value = serde_json::to_value(ClaimTaskResponse {
             task: record(),
             context: ClaimContextSnapshot {
-                workspace_id: WorkspaceId::new("general"),
+                space_id: SpaceId::new("general"),
                 prompts: Vec::new(),
                 skills: Vec::new(),
             },
         })
         .unwrap();
         assert_eq!(value["task"]["status"], "queued");
-        assert_eq!(value["context"]["workspaceId"], "general");
+        assert_eq!(value["context"]["spaceId"], "general");
     }
 
     #[test]

@@ -71,7 +71,7 @@ async fn catalog_and_binding_commands_send_the_canonical_routes() {
             "--json",
             "bindings",
             "set",
-            "workspace:release-1",
+            "space:release-1",
             "--prompt",
             "review",
             "--skill",
@@ -82,13 +82,13 @@ async fn catalog_and_binding_commands_send_the_canonical_routes() {
     .await;
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "PUT");
-    assert_eq!(recorded.path, "/v1/bindings/workspace:release-1");
+    assert_eq!(recorded.path, "/v1/bindings/space:release-1");
     assert_eq!(recorded.body["prompts"], json!(["review"]));
     assert_eq!(recorded.body["skills"], json!(["review"]));
 
-    let (raw, _) = ok(&["--json", "bindings", "show", "workspace:release-1"], &url).await;
+    let (raw, _) = ok(&["--json", "bindings", "show", "space:release-1"], &url).await;
     let value: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(value["scope"], "workspace:release-1");
+    assert_eq!(value["scope"], "space:release-1");
 }
 
 #[cfg(unix)]

@@ -202,7 +202,7 @@ async fn tasks_list_filters_and_stats_render() {
             "list",
             "--status",
             "queued",
-            "--workspace",
+            "--space",
             "build",
             "--limit",
             "5",
@@ -217,7 +217,7 @@ async fn tasks_list_filters_and_stats_render() {
     assert!(recorded.path.starts_with("/v1/tasks?"), "{}", recorded.path);
     assert!(recorded.path.contains("status=queued"), "{}", recorded.path);
     assert!(
-        recorded.path.contains("workspaceId=build"),
+        recorded.path.contains("spaceId=build"),
         "{}",
         recorded.path
     );

@@ -4,84 +4,158 @@ Executable: `myrlet`.
 
 This is the authoritative reference for exact CLI syntax and behavior. The [Myrlet agent skill](../SKILL.md) and the public [Guides](https://github.com/myrlet/myrlet/blob/main/docs/guides/getting-started.md) show task-oriented examples and link here instead of restating the full surface. Authorization semantics remain owned by [Authorization](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#principals-and-permission-tiers); this file records which credential each command needs.
 
-## Commands
+## Grammar
+
+```text
+myrlet [--json] <command> [<target>] [<argument>...] [--flag <value>...]
+```
+
+- Every command is **one English word**. There are no subcommands, hyphenated command names, or aliases.
+- A **target** names what the command acts on. A bare target is a Task ID. Other resources use a typed locator:
+
+| Locator | Resource |
+| --- | --- |
+| `<task-id>` | A Task (`task_…`). |
+| `worker:<worker-id>` | A Worker (`wkr_…`). |
+| `space:<space-id>` | A [Space](https://github.com/myrlet/myrlet/blob/main/docs/architecture/spaces.md). |
+| `prompt:hub`, `prompt:space:<space-id>`, `prompt:worker:<worker-id>` | The one optional [scoped Prompt](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md#scoped-prompts) of a scope; the part after `prompt:` is the Prompt ID. |
+| `capability:<name>` | One entry of the Hub capability list. |
+| `device:<request-id>` | One pending Admin CLI Device Authorization request (`req_…`). |
+| `credential:<credential-id>` | One issued Admin CLI credential (`adm_…`). |
+| `policy` | The Hub Worker approval policy. |
+| `web-token` | The shared Web Admin Token. |
+
+- `list` takes a plural kind: `tasks`, `workers`, `spaces`, `prompts`, `capabilities`, or `devices`.
+- `--json` may appear anywhere a flag is accepted. Results write to `stdout`; diagnostics write to `stderr`. `--help` (or `-h`) prints the grouped command summary.
+- `--local` selects Hub Local Root for the commands marked **Local Root**. It connects only to `$MYRLET_HOME/hub/admin.sock`, ignores `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never falls back to HTTP; the Hub accepts it only from the OS administrator. `--local` on any other command is a usage error.
+- Routine commands are non-interactive. `--idempotency-key` is optional on Task mutations; when omitted the CLI generates a fresh key. Supply an explicit key when you may retry the same request after a lost response.
+
+## Resource management
 
 | Command | Credential | Purpose |
 | --- | --- | --- |
-| `myrlet [--json] tasks list [--limit <n>] [--status <s>] [--parent-task-id <id>] [--workspace <id>] [--claimed-worker-id <wkr_…>] [--owner-worker-id <wkr_…>] [--cursor <c>]` | Owner or Admin | Global Task summaries, newest-first; filters combine with `AND`, `--cursor` continues from a prior page's `nextCursor` |
-| `myrlet [--json] tasks show <id>` | Worker, Owner, or Admin | One Task: full for the Worker's claimed Task, Owner/Admin, or a one-hop summary for a directly related Task |
-| `myrlet [--json] tasks tree <id> [--direction ancestors\|descendants] [--max-depth <n>] [--limit <n>]` | Worker, Owner, or Admin | Bounded ancestors/descendants for Owner/Admin; Worker access anchors to its claimed Task and returns one-hop related summaries |
-| `myrlet [--json] tasks eligibility <id>` | Worker, Owner, or Admin | Whether a Task is claimable right now and which unfinished prerequisites block it; Owner/Admin for any Task, a Worker for its claimed or directly related Task |
-| `myrlet [--json] tasks activity <id> [--after <seq>] [--limit <n>]` | Worker, Owner, or Admin | The Task's ordered Activity timeline; the claiming Worker for its own Task, Owner/Admin for any Task |
-| `myrlet [--json] workers list` | Owner or Admin | Enrolled Workers, tier, approval, and scheduling inventory |
-| `myrlet [--json] workers show <id>` | Owner or Admin | One Worker, tier, approval, scheduling inventory (with derived `unknownCapabilities`), and claimable Task IDs |
-| `myrlet [--json] events watch [--cursor <seq>] [--limit <n>]` | Owner or Admin | Long-running Snapshot and event lines plus the SSE event stream; `--json` emits NDJSON, the default is human-readable; reconnects on EOF and transient errors (see [Events Watch](#events-watch)) |
-| `myrlet [--json] tasks submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--workspace <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <wkr_…>] [--preferred-role <role>] [--preferred-executor-kind claude\|codex\|pi\|process] [--preferred-model <model>] [--timeout-seconds <n>]` | Owner or Admin | Submit inline; `--workspace` defaults to `general`, `--capability` names come from the Hub capability list, `--input`/`--expected-output` take JSON values, and the `--preferred-*` flags set soft routing preferences. Omit `--preferred-model` for the Harness default; an explicit value passes through verbatim and need not appear in the Worker's advisory Executor model list |
-| `myrlet [--json] tasks submit --file <def.json> [--idempotency-key <key>]` | Owner or Admin | Submit from a full `TaskDefinition` |
-| `myrlet [--json] tasks retry <id> [--idempotency-key <key>]` | Owner or Admin | Business retry: read `<id>`'s definition and submit a **new** Task with the same definition and `sourceTaskId` = `<id>`; never cancels or replaces the source |
-| `myrlet [--json] tasks import --file <bundle> [--idempotency-key <key>]` | Owner or Admin | Atomically submit up to 100 Tasks from a Bundle |
-| `myrlet [--json] tasks update <id> [--title <t>] [--prompt <p>] [--workspace <id>] [--depends-on <id>…] [--capability <name>…] [--clear-capabilities] [--preferred-worker-id <wkr_…>] [--clear-preferred-worker] [--preferred-role <r>] [--clear-preferred-role] [--preferred-executor-kind claude\|codex\|pi\|process] [--clear-preferred-executor-kind] [--file <update.json>] [--idempotency-key <key>]` | Owner or Admin | Edit an unclaimed Task. Every omitted field stays unchanged; `--workspace` must reference an existing Workspace; `--capability` replaces `requiredCapabilities` and `--clear-capabilities` empties it; the `--preferred-*` flags set a soft preference and their `--clear-preferred-*` counterparts clear it (`null`). A value flag and its `--clear-…` flag conflict, and at least one option is required. `--file` takes a JSON object of fields to change and may supply the base routing. Never editable: `parentTaskId`, `sourceTaskId`, `clientRef` |
-| `myrlet [--json] tasks cancel <id> [--reason <t>] [--idempotency-key <key>]` | Owner or Admin | Cancel a non-terminal Task |
-| `myrlet [--json] tasks finish <id> [--idempotency-key <key>]` | Owner or Admin | Finish a coordination-only Task that was never claimed |
-| `myrlet [--json] tasks take <id> [--idempotency-key <key>]` | Owner or Admin | Take ownership of a Task; emits `task.owner_changed` |
-| `myrlet progress sync <task-id>` | local socket | Ask the Worker to reconcile the Harness-written `progress.json`; the CLI supplies no path or body |
-| `myrlet done <task-id>` | local socket | Harness finished its work; requests Result sync and Finish |
-| `myrlet result check <task-id>` | local socket | Advisory Markdown feedback; never blocks |
-| `myrlet result sync <task-id>` | local socket | Reconcile the Hub Result copy now |
-| `myrlet result status <task-id>` | local socket | Compare local and Hub copies without writing |
-| `myrlet deliverable artifact add <task-id> <path>` | local socket | Stage one local file and register it as an Artifact; a relative path is resolved against the Harness working directory |
-| `myrlet deliverable artifact remove <task-id> <artifact-id>` | local socket | Remove one pending or confirmed Artifact; affects only that Artifact |
-| `myrlet deliverable link add <task-id> <url> [--title <title>]` | local socket | Register one external HTTP(S) Link |
-| `myrlet deliverable link remove <task-id> <link-id>` | local socket | Remove one Link |
-| `myrlet [--json] workers enroll [--ttl-seconds <n>] [--suggested-worker-id <wkr_…>]` | Admin | Operator bootstrap: issue a one-time pairing code; `--suggested-worker-id` supplies a default Worker ID when pairing omits one |
-| `myrlet [--json] workers rotate <id>` / `workers revoke <id>` | Admin | Operator credential administration |
-| `myrlet [--json] workers approve <id>` | Admin | Admit a pending Worker to scheduling; repeating it succeeds |
-| `myrlet [--json] workers update <id> [--permission-tier worker\|owner] [--name <t>] [--role <r>]...` | Admin | Set any present Worker attribute (permission tier, display `name`, `roles`); never creates a credential or Agent identity |
-| `myrlet [--json] capabilities list` | Any authenticated tier | The Hub's Admin-managed capability list |
-| `myrlet [--json] stats` | Owner or Admin | Read-only Hub operations overview: online/offline/pending Workers, Task counts per status, and the queued backlog |
-| `myrlet [--json] capabilities add <name> --description <text>` | Admin | Add a capability name to the list |
-| `myrlet [--json] capabilities remove <name>` | Admin | Remove a capability name; fails while a non-terminal Task still requires it |
-| `myrlet [--json] workspaces list` | Owner or Admin | The logical Workspace catalog, id-ordered |
-| `myrlet [--json] workspaces show <id>` | Owner or Admin | One Workspace |
-| `myrlet [--json] workspaces add <id> --name <name>` | Admin | Create a Workspace; a duplicate id is a conflict |
-| `myrlet [--json] workspaces update <id> --name <name>` | Admin | Rename a Workspace |
-| `myrlet [--json] workspaces remove <id>` | Admin | Delete an unreferenced Workspace; `general` and referenced Workspaces are protected |
-| `myrlet [--json] prompts list` | Owner or Admin | The current Hub-managed prompt catalog |
-| `myrlet [--json] prompts read <name>` | Owner or Admin | One current prompt and its text |
-| `myrlet [--json] prompts put <name> --file <path>` | Admin | Publish or replace one prompt |
-| `myrlet [--json] skills list` | Owner or Admin | The current Hub-managed skill catalog with file metadata |
-| `myrlet [--json] skills read <name>` | Owner or Admin | One current skill directory and every file |
-| `myrlet [--json] skills put <name> <directory>` | Admin | Publish or replace one skill directory; symlinks and non-UTF-8 files are rejected |
-| `myrlet [--json] bindings show <scope>` | Owner or Admin | One scope's ordered prompts and skill set |
-| `myrlet [--json] bindings set <scope> [--prompt <name>]... [--skill <name>]...` | Admin | Replace both binding lists at `hub`, `workspace:<id>`, or `worker:<id>` |
-| `myrlet [--json] context show <task-id>` | None; local Worker socket | Bounded claim-captured prompt/skill index for one registered Task |
-| `myrlet [--json] context prompts read <task-id> [name] [--cursor <c>]` | None; local Worker socket | Effective claim-captured prompt texts in order, or one named prompt, as a bounded page |
-| `myrlet [--json] context skills read <task-id> <name> [path] [--cursor <c>]` | None; local Worker socket | The selected skill's `SKILL.md` or one relative file, as a bounded page |
-| `myrlet [--json] policy show` | Owner or Admin | Read the Worker approval policy |
-| `myrlet [--json] policy set --auto-approve <bool>` | Admin | Enable or disable automatic Worker approval |
-| `myrlet [--json] auth login` | None; Device Authorization | Start Device Authorization, show the request ID/user code/verification URL, poll, and store the one-time credential at `$MYRLET_HOME/credentials.json` (`0600`) |
-| `myrlet [--json] auth status` | None | Show the stored Admin credential's Hub origin and credential ID without sending it |
-| `myrlet [--json] auth logout` | None | Clear the local Admin credential file; does not revoke the server-side credential |
-| `myrlet [--json] auth devices list` | Admin | Pending Admin CLI Device Authorization requests and issued Admin CLI credentials (their IDs are what `auth devices revoke` takes); device codes are never shown |
-| `myrlet [--json] auth devices approve <request-id>` | Admin | Approve one pending Device Authorization request |
-| `myrlet [--json] auth devices deny <request-id>` | Admin | Deny one pending Device Authorization request |
-| `myrlet [--json] auth devices revoke <credential-id>` | Admin | Revoke another Admin CLI credential; self-revocation is refused |
-| `myrlet [--json] auth web-token rotate` | Admin CLI only | Rotate the shared Web Admin Token; prints the new token once |
-| `myrlet [--json] auth local devices list` | Local Root | Pending Device Authorization requests and issued credentials over `$MYRLET_HOME/hub/admin.sock` |
-| `myrlet [--json] auth local devices approve <request-id>` | Local Root | Approve one request over the local socket |
-| `myrlet [--json] auth local devices deny <request-id>` | Local Root | Deny one request over the local socket |
-| `myrlet [--json] auth local devices revoke <credential-id>` | Local Root | Revoke one Admin CLI credential over the local socket |
-| `myrlet [--json] auth local devices revoke-all` | Local Root | Revoke every remote Admin credential, clear the Web token, and invalidate pending requests |
-| `myrlet [--json] auth local web-token create` | Local Root | Create the initial Web Admin Token; prints it once |
-| `myrlet [--json] auth local web-token rotate` | Local Root | Replace the Web Admin Token; prints it once |
+| `myrlet list tasks [--status <s>] [--parent-task-id <id>] [--space <id>] [--claimed-worker-id <wkr_…>] [--owner-worker-id <wkr_…>] [--limit <n>] [--cursor <c>]` | Owner or Admin | Global Task summaries, newest-first; filters combine with `AND`, `--cursor` continues from a prior page's `nextCursor` |
+| `myrlet list workers` | Owner or Admin | Enrolled Workers, tier, approval, and scheduling inventory |
+| `myrlet list spaces` | Owner or Admin | The Space catalog, id-ordered |
+| `myrlet list prompts` | Owner or Admin | Configured scoped Prompts: `id`, `name`, byte length, timestamps |
+| `myrlet list capabilities` | Any authenticated tier | The Hub's Admin-managed capability list |
+| `myrlet list devices [--local]` | Admin, or Local Root with `--local` | Pending Device Authorization requests and issued Admin CLI credentials; device codes are never shown |
+| `myrlet show <task-id>` | Worker, Owner, or Admin | One Task: full for the Worker's claimed Task, Owner/Admin, or a one-hop summary for a directly related Task |
+| `myrlet show worker:<id>` | Owner or Admin | One Worker, tier, approval, scheduling inventory (with derived `unknownCapabilities`), and claimable Task IDs |
+| `myrlet show space:<id>` | Owner or Admin | One Space |
+| `myrlet show prompt:<scope>` | Owner or Admin | One Prompt; prints its Markdown text, or the full record with `--json` |
+| `myrlet show policy` | Owner or Admin | The Worker approval policy |
+| `myrlet create space:<id> --name <name>` | Admin | Create a Space; a duplicate id is a conflict |
+| `myrlet create capability:<name> --description <text>` | Admin | Add a capability name to the list |
+| `myrlet create web-token --local` | Local Root | Create the initial Web Admin Token; prints it once |
+| `myrlet update <task-id> [--title <t>] [--prompt <p>] [--space <id>] [--depends-on <id>…] [--capability <name>…] [--clear-capabilities] [--preferred-worker-id <wkr_…>] [--clear-preferred-worker] [--preferred-role <r>] [--clear-preferred-role] [--preferred-executor-kind claude\|codex\|pi\|process] [--clear-preferred-executor-kind] [--file <update.json>] [--idempotency-key <key>]` | Owner or Admin | Edit an unclaimed Task. Every omitted field stays unchanged; `--space` must reference an existing Space; `--capability` replaces `requiredCapabilities` and `--clear-capabilities` empties it; the `--preferred-*` flags set a soft preference and their `--clear-preferred-*` counterparts clear it (`null`). A value flag and its `--clear-…` flag conflict, and at least one option is required. `--file` takes a JSON object of fields to change and may supply the base routing. Never editable: `parentTaskId`, `sourceTaskId`, `clientRef` |
+| `myrlet update worker:<id> [--permission-tier worker\|owner] [--name <t>] [--role <r>]...` | Admin | Set any present Worker attribute; never creates a credential or Agent identity |
+| `myrlet update space:<id> --name <name>` | Admin | Rename a Space |
+| `myrlet update prompt:<scope> --file <path>` | Admin | Create or replace the scope's one Prompt from a UTF-8 Markdown file; the Space or Worker must exist |
+| `myrlet update policy --auto-approve <bool>` | Admin | Enable or disable automatic Worker approval |
+| `myrlet delete space:<id>` | Admin | Delete an unreferenced Space and its Prompt; `general` and referenced Spaces are protected |
+| `myrlet delete prompt:<scope>` | Admin | Delete the scope's Prompt; an unconfigured Prompt is `404` |
+| `myrlet delete capability:<name>` | Admin | Remove a capability name; fails while a non-terminal Task still requires it |
 
-`--json` may appear before or after the subcommand. Diagnostics write to `stderr`; structured output writes to `stdout`.
+`create` applies only to resources that are created with their own identity. A scope's Prompt slot already exists with the scope, so `update prompt:…` both creates and replaces it, and `create prompt:…` is a usage error.
 
-`--idempotency-key` is optional on Task mutations; when omitted the CLI generates a fresh key. Supply an explicit key when you may retry the same request after a lost response.
+## Task coordination
 
-## Events Watch
+| Command | Credential | Purpose |
+| --- | --- | --- |
+| `myrlet submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--space <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <wkr_…>] [--preferred-role <role>] [--preferred-executor-kind claude\|codex\|pi\|process] [--preferred-model <model>] [--timeout-seconds <n>]` | Owner or Admin | Submit inline; `--space` defaults to `general`, `--capability` names come from the Hub capability list, `--input`/`--expected-output` take JSON values, and the `--preferred-*` flags set soft routing preferences. Omit `--preferred-model` for the Harness default; an explicit value passes through verbatim |
+| `myrlet submit --file <def.json> [--idempotency-key <key>]` | Owner or Admin | Submit from a full `TaskDefinition` |
+| `myrlet import --file <bundle> [--idempotency-key <key>]` | Owner or Admin | Atomically submit up to 100 Tasks from a Bundle |
+| `myrlet retry <task-id> [--idempotency-key <key>]` | Owner or Admin | Business retry: submit a **new** Task with the same definition and `sourceTaskId` = `<task-id>`; never cancels or replaces the source |
+| `myrlet cancel <task-id> [--reason <t>] [--idempotency-key <key>]` | Owner or Admin | Cancel a non-terminal Task |
+| `myrlet finish <task-id> [--idempotency-key <key>]` | Owner or Admin | Finish a coordination-only Task that was never claimed |
+| `myrlet take <task-id> [--idempotency-key <key>]` | Owner or Admin | Take ownership of a Task; emits `task.owner_changed` |
+| `myrlet tree <task-id> [--direction ancestors\|descendants] [--max-depth <n>] [--limit <n>]` | Worker, Owner, or Admin | Bounded ancestors/descendants for Owner/Admin; Worker access anchors to its claimed Task and returns one-hop related summaries |
+| `myrlet activity <task-id> [--after <seq>] [--limit <n>]` | Worker, Owner, or Admin | The Task's ordered Activity timeline; the claiming Worker for its own Task, Owner/Admin for any Task |
+| `myrlet eligibility <task-id>` | Worker, Owner, or Admin | Whether a Task is claimable right now and which unfinished prerequisites block it |
+| `myrlet watch [--cursor <seq>] [--limit <n>]` | Owner or Admin | Long-running Snapshot and event lines from the SSE event stream (see [Watch](#watch)) |
+| `myrlet stats` | Owner or Admin | Read-only Hub operations overview: online/offline/pending Workers, Task counts per status, and the queued backlog |
 
-`myrlet events watch` is a long-running Owner or Admin command that follows the Hub event log. It prints one Snapshot line, then one line per event, and keeps streaming until `--limit` is reached or the process is stopped. The current end of the log is not an exit condition.
+## Execution
+
+These commands run inside a Harness started by a Worker. They take **no Hub credential**: each writes one JSON request to `$MYRLET_HOME/worker/control.sock` and reads one `LocalReply` that separates `localReceipt` from `hubConfirmed`. A Task ID this Worker never registered is rejected locally. The control-socket rule is owned by [Worker protocol — Worker local state, control socket, and shutdown](https://github.com/myrlet/myrlet/blob/main/docs/architecture/worker-protocol.md#worker-local-state-control-socket-and-shutdown).
+
+| Command | Purpose |
+| --- | --- |
+| `myrlet context <task-id>` | The complete claim-captured Context: `# Hub`, `# Space`, `# Worker`, and `# Task` sections as Markdown, or the structured `context` object with `--json`. Works while the Hub is unreachable and after a Worker restart |
+| `myrlet progress <task-id>` | Ask the Worker to reconcile the Harness-written `progress.json`; the CLI supplies no path or body |
+| `myrlet result <task-id>` | Reconcile the Hub Result copy now |
+| `myrlet result <task-id> --check` | Advisory Markdown feedback on `result.md`; never blocks |
+| `myrlet result <task-id> --status` | Compare local and Hub copies without writing |
+| `myrlet attach <task-id> <path>` | Stage one local file and register it as an Artifact; a relative path is resolved against the Harness working directory |
+| `myrlet detach <task-id> <artifact-id>` | Remove one pending or confirmed Artifact; affects only that Artifact |
+| `myrlet link <task-id> <url> [--title <title>]` | Register one external HTTP(S) Link |
+| `myrlet unlink <task-id> <link-id>` | Remove one Link |
+| `myrlet done <task-id>` | The Harness finished its work; requests Result sync and Finish |
+
+`context` prints Prompt texts verbatim and never paginates or truncates. When the Worker cannot return the complete Context (unknown Task, missing snapshot, or a reply over the bound), it prints nothing on `stdout`, reports the reason as an ordinary error on `stderr` (a JSON error object with `--json`), and exits `1`. The other execution commands keep printing their `LocalReply`, including `localReceipt: false`, and exit `0`. Its format and budget are owned by [Scoped Prompts and Context](https://github.com/myrlet/myrlet/blob/main/docs/architecture/context.md#context).
+
+`attach` copies the file into the Worker's private Task staging directory, persists the pending intent, and returns `artifactId`. It rejects a missing path, a symlink, a non-regular file, an invalid display filename, or a file over the fixed Artifact bound. `deliverableOutcome` states the Hub result: `confirmed` (the Hub acknowledged the operation), `pending` (not yet acknowledged but still retryable, including while disconnected), or `rejected` (the Hub permanently refused it and the Worker discarded the local intent). `hubConfirmed` is true only for `confirmed`. `link` stores only the URL and optional title; Myrlet never fetches the resource. `detach` and `unlink` remove exactly one entry and leave the other Deliverable parts untouched. The complete operation, retention, and authorization rules are owned by [Deliverables](https://github.com/myrlet/myrlet/blob/main/docs/architecture/deliverables.md).
+
+`progress <task-id>` asks the Worker to reread its recorded `progress.json`, validate and normalize the whole report, and send it only if it changed. It never requests Finish. A local receipt alone does not confirm Hub storage: `hubConfirmed` is true only for the current normalized value with a known Hub acknowledgement, and a valid report awaiting delivery is pending and unconfirmed. On invalid input the `outcome` names the validation failure and the Worker makes no Hub write; if the socket is unavailable there is no local receipt at all. See [Worker protocol — Progress sync](https://github.com/myrlet/myrlet/blob/main/docs/architecture/worker-protocol.md#progress-sync).
+
+## Administration
+
+| Command | Credential | Purpose |
+| --- | --- | --- |
+| `myrlet login` | None; Device Authorization | Start Device Authorization, show the request ID/user code/verification URL, poll, and store the one-time credential at `$MYRLET_HOME/credentials.json` (`0600`) |
+| `myrlet logout` | None | Clear the local Admin credential file; does not revoke the server-side credential |
+| `myrlet whoami` | None | Show the stored Admin credential's Hub origin and credential ID without sending it |
+| `myrlet enroll [--ttl-seconds <n>] [--suggested-worker-id <wkr_…>]` | Admin | Operator bootstrap: issue a one-time pairing code; `--suggested-worker-id` supplies a default Worker ID when pairing omits one |
+| `myrlet approve worker:<id>` | Admin | Admit a pending Worker to scheduling; repeating it succeeds |
+| `myrlet approve device:<request-id> [--local]` | Admin, or Local Root with `--local` | Approve one pending Device Authorization request |
+| `myrlet deny device:<request-id> [--local]` | Admin, or Local Root with `--local` | Deny one pending Device Authorization request |
+| `myrlet rotate worker:<id>` | Admin | Rotate a Worker credential |
+| `myrlet rotate web-token [--local]` | Admin CLI credential, or Local Root with `--local` | Replace the shared Web Admin Token; prints the new token once |
+| `myrlet revoke worker:<id>` | Admin | Revoke a Worker credential |
+| `myrlet revoke credential:<credential-id> [--local]` | Admin, or Local Root with `--local` | Revoke one Admin CLI credential; remote self-revocation is refused |
+| `myrlet revoke --all --local` | Local Root | Revoke every remote Admin credential, clear the Web token, and invalidate pending requests |
+
+## Command mapping
+
+Every operation of the previous nested CLI maps to exactly one flat command. Removed operations belonged to the deleted Prompt catalog, Skill catalog, bindings, and paged Context reads.
+
+| Previous command | Command |
+| --- | --- |
+| `tasks list …` / `tasks show <id>` | `list tasks …` / `show <task-id>` |
+| `tasks tree` / `tasks activity` / `tasks eligibility <id>` | `tree` / `activity` / `eligibility <task-id>` |
+| `tasks submit` / `tasks import` / `tasks retry` | `submit` / `import` / `retry` |
+| `tasks update <id> …` | `update <task-id> …` (`--workspace` is now `--space`) |
+| `tasks cancel` / `tasks finish` / `tasks take <id>` | `cancel` / `finish` / `take <task-id>` |
+| `workers list` / `workers show <id>` | `list workers` / `show worker:<id>` |
+| `workers enroll` | `enroll` |
+| `workers approve` / `workers rotate` / `workers revoke <id>` | `approve` / `rotate` / `revoke worker:<id>` |
+| `workers update <id> …` | `update worker:<id> …` |
+| `workspaces list` / `show <id>` | `list spaces` / `show space:<id>` |
+| `workspaces add <id> --name` / `update <id> --name` / `remove <id>` | `create space:<id> --name` / `update space:<id> --name` / `delete space:<id>` |
+| `capabilities list` / `add <name> --description` / `remove <name>` | `list capabilities` / `create capability:<name> --description` / `delete capability:<name>` |
+| `policy show` / `policy set --auto-approve` | `show policy` / `update policy --auto-approve` |
+| `stats` / `events watch` | `stats` / `watch` |
+| `prompts list` / `prompts read <name>` / `prompts put <name> --file` | Removed with the named catalog; scoped Prompts use `list prompts` / `show prompt:<scope>` / `update prompt:<scope> --file`, plus `delete prompt:<scope>` |
+| `skills list` / `skills read` / `skills put` | Removed (Skill catalog deferred) |
+| `bindings show` / `bindings set` | Removed (no bindings; one Prompt per scope) |
+| `context show` / `context prompts read` / `context skills read` | `context <task-id>` (complete, unpaged) |
+| `progress sync <task-id>` | `progress <task-id>` |
+| `result sync` / `result check` / `result status <task-id>` | `result <task-id>` / `result <task-id> --check` / `result <task-id> --status` |
+| `deliverable artifact add` / `remove` | `attach` / `detach` |
+| `deliverable link add` / `remove` | `link` / `unlink` |
+| `done <task-id>` | `done <task-id>` |
+| `auth login` / `auth logout` / `auth status` | `login` / `logout` / `whoami` |
+| `auth devices list` / `approve` / `deny <request-id>` | `list devices` / `approve device:<request-id>` / `deny device:<request-id>` |
+| `auth devices revoke <credential-id>` | `revoke credential:<credential-id>` |
+| `auth web-token rotate` | `rotate web-token` |
+| `auth local devices list` / `approve` / `deny` / `revoke` | `list devices --local` / `approve device:… --local` / `deny device:… --local` / `revoke credential:… --local` |
+| `auth local devices revoke-all` | `revoke --all --local` |
+| `auth local web-token create` / `rotate` | `create web-token --local` / `rotate web-token --local` |
+
+## Watch
+
+`myrlet watch` is a long-running Owner or Admin command that follows the Hub event log. It prints one Snapshot line, then one line per event, and keeps streaming until `--limit` is reached or the process is stopped. The current end of the log is not an exit condition.
 
 - **Output.** `--json` prints one JSON object per line: `{"type":"snapshot","snapshot":…}` first, then `{"type":"event","event":…}`. Without `--json` the lines are `snapshot: <n> task(s), <n> worker(s), eventCursor <seq>` and `event <seq> <kind> at <createdAtMs>`. Snapshot lines are never events and never count toward `--limit`.
 - **Start and cursor.** The command always reads `GET /v1/snapshot` first and prints that Snapshot line. `--cursor <seq>` resumes after that sequence (sent as `Last-Event-ID`); without it, the initial Snapshot's `eventCursor` is the starting point. A failure to read a Snapshot is fatal (`exit 1`), even when the underlying error would be retryable on the event stream.
@@ -97,34 +171,25 @@ This is the authoritative reference for exact CLI syntax and behavior. The [Myrl
 The CLI presents the credential the command needs and never selects or infers a tier; the Hub decides.
 
 - Credential lookup order is: explicit `MYRLET_ADMIN_TOKEN`, a readable root-level `$MYRLET_HOME/credentials.json`, then `$MYRLET_HOME/worker/credentials.json` only when the root-level file is absent or unreadable. A readable but Hub-rejected or Hub-mismatched Admin credential fails closed; it never silently downgrades to Worker authority.
-- Admin commands (`workers enroll/rotate/revoke/approve/update`, `capabilities add/remove`, `workspaces add/update/remove`, `prompts put`, `skills put`, `bindings set`, `policy set`, and the `auth` family) require an Admin credential. They never fall back to a Worker credential.
+- Admin commands (`enroll`, `approve`, `deny`, `rotate`, `revoke`, every `create`, `delete`, and `update` of a non-Task target, and `list devices`) require an Admin credential. They never fall back to a Worker credential.
 - A Worker or Owner Agent uses the Hub-issued Worker credential at `$MYRLET_HOME/worker/credentials.json`. A `worker`-tier credential is limited to its claimed Task and one-hop related summaries; an `owner`-tier credential adds global reads and Task coordination under the Task ownership rules.
-- `myrlet auth login` obtains a per-device Admin CLI credential through Device Authorization; it stores `hubId`, the canonical Hub origin, a credential ID, and the token at `$MYRLET_HOME/credentials.json` (`0600`). `myrlet auth logout` clears that file but does not revoke the server-side credential.
+- `myrlet login` obtains a per-device Admin CLI credential through Device Authorization; it stores `hubId`, the canonical Hub origin, a credential ID, and the token at `$MYRLET_HOME/credentials.json` (`0600`). `myrlet logout` clears that file but does not revoke the server-side credential.
 - Before sending a stored Admin credential, the CLI checks that the configured Hub origin matches the stored origin and probes `GET /v1/health` for the stored `hubId`; a mismatch fails locally without sending the token. `MYRLET_ADMIN_TOKEN`, when set, is an ordinary revocable Admin credential and is sent only to the configured Hub.
-- `myrlet auth local ...` selects Hub Local Root only. It connects to `$MYRLET_HOME/hub/admin.sock`, ignores `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never falls back to HTTP; the Hub accepts it only from the OS administrator.
 - A valid credential with an insufficient tier receives `403 Forbidden` with `requiredTier` and `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. An invalid or missing credential receives `401`. A Task outside a Worker's visibility boundary reads as `404`.
 
 The tier model is owned by [Authorization — Principals and permission tiers](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#principals-and-permission-tiers); read visibility by [Authorization — Task read visibility](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#task-read-visibility).
 
-`tasks show` returns the full record when the caller may read it in full; a Worker reading a directly related Task receives only a limited `{ "summary": … }` object (no `task`, `related`, or `relatedTruncated`), and a full read has no `summary` key. Task writes require authority on the Task (effective ownership of the Task or an ancestor); the CLI never decides whether the write is allowed and always lets the Hub answer. A related list reports `relatedTruncated: true` when a Task has more direct relatives than the bounded page shows. Owner/Admin read Activity item bodies through `GET /v1/tasks/{id}/activity?after=<seq>&limit=<n>`.
+`show <task-id>` returns the full record when the caller may read it in full; a Worker reading a directly related Task receives only a limited `{ "summary": … }` object (no `task`, `related`, or `relatedTruncated`), and a full read has no `summary` key. Task writes require authority on the Task (effective ownership of the Task or an ancestor); the CLI never decides whether the write is allowed and always lets the Hub answer. A related list reports `relatedTruncated: true` when a Task has more direct relatives than the bounded page shows.
 
 ## Task Ownership
 
-Ownership authority is owned by [Authorization — Task ownership](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#task-ownership): a Worker may manage a Task only if it is the effective owner of that Task or of an ancestor. A Task submitted with a Worker credential is owned by that Worker; an Admin-submitted Task has no owner. Any owner-tier Worker may take ownership with `POST /v1/tasks/{id}/owner` (or `myrlet tasks take <id>`), which emits `task.owner_changed`. The executing Worker gains no authority from its claim.
+Ownership authority is owned by [Authorization — Task ownership](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#task-ownership): a Worker may manage a Task only if it is the effective owner of that Task or of an ancestor. A Task submitted with a Worker credential is owned by that Worker; an Admin-submitted Task has no owner. Any owner-tier Worker may take ownership with `myrlet take <task-id>` (`POST /v1/tasks/{id}/owner`), which emits `task.owner_changed`. The executing Worker gains no authority from its claim.
 
 ## Worker Trust
 
-The Hub enables the `requireWorkerApproval` gate by default. A newly paired Worker is `pending` and claims nothing until an Admin runs `workers approve`; the gate is owned by [Authorization — Worker trust and approval](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#worker-trust-and-approval). The Hub schedules against the latest inventory the Worker reports in `worker.hello`, so there is no separate configuration-apply step. The policy is readable and editable through the Hub API (`GET`/`PATCH /v1/settings/security-trust`), the Web Settings **Security & Trust** group, and `myrlet policy show` / `myrlet policy set --auto-approve <bool>`.
+The Hub enables the `requireWorkerApproval` gate by default. A newly paired Worker is `pending` and claims nothing until an Admin runs `myrlet approve worker:<id>`; the gate is owned by [Authorization — Worker trust and approval](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#worker-trust-and-approval). The Hub schedules against the latest inventory the Worker reports in `worker.hello`, so there is no separate configuration-apply step. The policy is readable and editable through the Hub API (`GET`/`PATCH /v1/settings/security-trust`), the Web Settings **Security & Trust** group, and `myrlet show policy` / `myrlet update policy --auto-approve <bool>`.
 
 Task `requiredCapabilities` and a Worker's `worker.yaml` `capabilities` must name entries in the Hub's Admin-managed list; see [Authorization — Capability list](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#capability-list).
-
-## Execution-local Commands
-
-`context show`, `context prompts read`, `context skills read`, `progress sync`, `done`, `result check`, `result sync`, `result status`, `deliverable artifact add`, `deliverable artifact remove`, `deliverable link add`, and `deliverable link remove` take **no Hub credential**. They write one JSON request to `$MYRLET_HOME/worker/control.sock` and print a `LocalReply` that separates `localReceipt` from `hubConfirmed`. A Task ID this Worker never registered is rejected locally. The context commands read the complete prompts and skill files captured by that Task's first committed claim; they never reread the mutable Hub catalog and keep working while the Hub is unreachable. A partial page returns `nextCursor` and `done: false`; the final page returns `nextCursor: null` and `done: true`. The control-socket rule is owned by [Worker protocol — Worker local state, control socket, and shutdown](https://github.com/myrlet/myrlet/blob/main/docs/architecture/worker-protocol.md#worker-local-state-control-socket-and-shutdown).
-
-`deliverable artifact add` copies the file into the Worker's private Task staging directory, persists the pending intent, and returns `artifactId`. It rejects a missing path, a symlink, a non-regular file, an invalid display filename, or a file over the fixed Artifact bound. `deliverableOutcome` states the Hub result: `confirmed` (the Hub acknowledged the operation), `pending` (not yet acknowledged but still retryable, including while disconnected), or `rejected` (the Hub permanently refused it and the Worker discarded the local intent). `hubConfirmed` is true only for `confirmed`. `deliverable link add` stores only the URL and optional title; Myrlet never fetches the resource. `deliverable artifact remove` and `deliverable link remove` remove exactly one entry and leave the other Deliverable parts untouched. The complete operation, retention, and authorization rules are owned by [Deliverables](https://github.com/myrlet/myrlet/blob/main/docs/architecture/deliverables.md).
-
-`progress sync <task-id>` asks the Worker to reread its recorded `progress.json`, validate and normalize the whole report, and send it only if it changed. It never requests Finish. A local receipt alone does not confirm Hub storage: `hubConfirmed` is true only for the current normalized value with a known Hub acknowledgement, and a valid report awaiting delivery is pending and unconfirmed. On invalid input the `outcome` names the validation failure and the Worker makes no Hub write; if the socket is unavailable there is no local receipt at all. See [Worker protocol — Progress sync](https://github.com/myrlet/myrlet/blob/main/docs/architecture/worker-protocol.md#progress-sync).
 
 ## Environment & Exit Codes
 
@@ -132,4 +197,4 @@ Task `requiredCapabilities` and a Worker's `worker.yaml` `capabilities` must nam
 - `MYRLET_HUB_CA_FILE`: optional additional PEM CA bundle for a private-CA Hub; the CLI still verifies the chain and hostname.
 - `MYRLET_ADMIN_TOKEN`: optional CLI-only Admin override for non-interactive use (never printed, never grants Local Root); sent only to the configured Hub.
 - `MYRLET_HOME`: data root; supplies the stored Admin credential and the Worker credential, and locates the Worker control socket and the Hub-local `hub/admin.sock`.
-- Exit codes: `0` success, `1` Hub/network/decode/IO error, `2` CLI usage or missing env.
+- Exit codes: `0` success, `1` Hub/network/decode/IO error or a `context` the Worker cannot return, `2` CLI usage or missing env.

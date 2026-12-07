@@ -2,7 +2,7 @@
 
 use myrlet_protocol::{
     is_capability_name, ExecutorKind, TaskDefinition, TaskExecution, TaskId, TaskRouting,
-    TaskStatus, TaskTreeDirection, WorkerId, WorkspaceId, MAX_REQUIRED_CAPABILITIES,
+    TaskStatus, TaskTreeDirection, WorkerId, SpaceId, MAX_REQUIRED_CAPABILITIES,
 };
 
 use crate::CliError;
@@ -84,7 +84,7 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
                 Some(raw_status) => Some(parse_status(raw_status)?),
             };
             let parent_task_id = raw.single("--parent-task-id")?.map(TaskId::new);
-            let workspace_id = raw.single("--workspace")?.map(WorkspaceId::new);
+            let space_id = raw.single("--space")?.map(SpaceId::new);
             let claimed_worker_id = raw.single("--claimed-worker-id")?.map(WorkerId::new);
             let owner_worker_id = raw.single("--owner-worker-id")?.map(WorkerId::new);
             let cursor = raw.single("--cursor")?;
@@ -93,7 +93,7 @@ pub(super) fn parse(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
                 limit,
                 status,
                 parent_task_id,
-                workspace_id,
+                space_id,
                 claimed_worker_id,
                 owner_worker_id,
                 cursor,
@@ -182,10 +182,10 @@ fn parse_submit(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
                     .into_iter()
                     .map(TaskId::new)
                     .collect(),
-                workspace_id: raw
-                    .single("--workspace")?
-                    .map(WorkspaceId::new)
-                    .unwrap_or_else(myrlet_protocol::default_workspace_id),
+                space_id: raw
+                    .single("--space")?
+                    .map(SpaceId::new)
+                    .unwrap_or_else(myrlet_protocol::default_space_id),
                 tags: raw.list("--tag"),
                 title,
                 prompt,
@@ -256,19 +256,19 @@ fn parse_update(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
     };
     let title = raw.single("--title")?;
     let prompt = raw.single("--prompt")?;
-    let workspace_id = raw.single("--workspace")?.map(WorkspaceId::new);
+    let space_id = raw.single("--space")?.map(SpaceId::new);
     let routing = parse_routing_update(&mut raw)?;
     let file = raw.single("--file")?;
     raw.finish("tasks update")?;
     if dependencies.is_none()
         && title.is_none()
         && prompt.is_none()
-        && workspace_id.is_none()
+        && space_id.is_none()
         && routing.is_empty()
         && file.is_none()
     {
         return Err(usage(
-            "tasks update requires at least one of --title, --prompt, --workspace, \
+            "tasks update requires at least one of --title, --prompt, --space, \
              --depends-on, --file, or a routing flag (see `myrlet --help`)",
         ));
     }
@@ -276,7 +276,7 @@ fn parse_update(scanner: &mut Scanner) -> Result<TasksCommand, CliError> {
         id,
         idempotency_key,
         dependencies,
-        workspace_id,
+        space_id,
         title,
         prompt,
         routing,

@@ -4,16 +4,16 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{WorkerId, WorkspaceId};
+use crate::id::{WorkerId, SpaceId};
 
 use super::validation::{validate_name, ContextValidationError};
 
-/// A binding scope. Its canonical wire/path token is `hub`, `workspace:<id>`, or
+/// A binding scope. Its canonical wire/path token is `hub`, `space:<id>`, or
 /// `worker:<id>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BindingScope {
     Hub,
-    Workspace(WorkspaceId),
+    Space(SpaceId),
     Worker(WorkerId),
 }
 
@@ -23,9 +23,9 @@ impl BindingScope {
         if raw == "hub" {
             return Some(Self::Hub);
         }
-        if let Some(id) = raw.strip_prefix("workspace:") {
-            let id = WorkspaceId::new(id);
-            return id.is_canonical().then_some(Self::Workspace(id));
+        if let Some(id) = raw.strip_prefix("space:") {
+            let id = SpaceId::new(id);
+            return id.is_canonical().then_some(Self::Space(id));
         }
         if let Some(id) = raw.strip_prefix("worker:") {
             let id = WorkerId::new(id);
@@ -38,7 +38,7 @@ impl BindingScope {
     pub fn as_str(&self) -> String {
         match self {
             Self::Hub => "hub".to_string(),
-            Self::Workspace(id) => format!("workspace:{id}"),
+            Self::Space(id) => format!("space:{id}"),
             Self::Worker(id) => format!("worker:{id}"),
         }
     }
@@ -93,12 +93,12 @@ mod tests {
             Some("hub".into())
         );
         assert_eq!(
-            BindingScope::parse("workspace:release-1").map(|scope| scope.as_str()),
-            Some("workspace:release-1".into())
+            BindingScope::parse("space:release-1").map(|scope| scope.as_str()),
+            Some("space:release-1".into())
         );
-        assert!(BindingScope::parse("workspace:..").is_none());
+        assert!(BindingScope::parse("space:..").is_none());
         assert!(BindingScope::parse("worker:not-a-worker").is_none());
         assert!(BindingScope::parse("hub?x=1").is_none());
-        assert!(BindingScope::parse("workspace:release-1#fragment").is_none());
+        assert!(BindingScope::parse("space:release-1#fragment").is_none());
     }
 }

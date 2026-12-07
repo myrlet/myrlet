@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::WorkspaceId;
+use crate::id::SpaceId;
 
 use super::local::{
     ContextIndex, ContextIndexPrompt, ContextIndexSkill, MAX_CONTEXT_INDEX_ENTRIES,
@@ -31,7 +31,7 @@ pub struct ContextSkillFile {
 #[serde(rename_all = "camelCase")]
 pub struct ContextSkill {
     pub name: String,
-    /// Every scope that bound this skill, in Hub, Workspace, Worker order.
+    /// Every scope that bound this skill, in Hub, Space, Worker order.
     pub sources: Vec<String>,
     pub description: String,
     pub files: Vec<ContextSkillFile>,
@@ -41,7 +41,7 @@ pub struct ContextSkill {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaimContextSnapshot {
-    pub workspace_id: WorkspaceId,
+    pub space_id: SpaceId,
     pub prompts: Vec<ContextPrompt>,
     pub skills: Vec<ContextSkill>,
 }
@@ -72,7 +72,7 @@ impl ClaimContextSnapshot {
         let truncated = self.prompts.len() > MAX_CONTEXT_INDEX_ENTRIES
             || self.skills.len() > MAX_CONTEXT_INDEX_ENTRIES;
         ContextIndex {
-            workspace_id: self.workspace_id.clone(),
+            space_id: self.space_id.clone(),
             prompts,
             skills,
             truncated,
@@ -121,7 +121,7 @@ mod tests {
     #[test]
     fn snapshot_index_omits_bodies_and_supports_named_reads() {
         let snapshot = ClaimContextSnapshot {
-            workspace_id: WorkspaceId::new("general"),
+            space_id: SpaceId::new("general"),
             prompts: vec![ContextPrompt {
                 name: "review".into(),
                 source: "hub".into(),

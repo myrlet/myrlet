@@ -56,7 +56,7 @@ Hub-local Root (never HTTP; run on the Hub host as the OS administrator):
                                sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local ...
 
 Hub reads (Owner or Admin; Worker only for its own Task and direct related Tasks):
-  tasks list [--limit <n>] [--status <s>] [--parent-task-id <id>] [--workspace <id>]
+  tasks list [--limit <n>] [--status <s>] [--parent-task-id <id>] [--space <id>]
              [--claimed-worker-id <wkr_…>] [--owner-worker-id <wkr_…>] [--cursor <c>]
                                            Filtered, keyset-paginated Task summaries
   tasks show <id>                          One Task with its claim, Result, run record, and Summary
@@ -66,14 +66,14 @@ Hub reads (Owner or Admin; Worker only for its own Task and direct related Tasks
   workers list                             Enrolled Workers, approval, inventory, and roles
   workers show <id>                        One Worker with inventory, unknownCapabilities, and claimable Tasks
   capabilities list                        The Hub's Admin-managed capability list
-  workspaces list                          The Workspace catalog (Owner or Admin)
-  workspaces show <id>                     One Workspace
+  spaces list                          The Space catalog (Owner or Admin)
+  spaces show <id>                     One Space
   stats                                    Hub operations overview: Workers, Task counts, queue backlog
   events watch [--cursor <seq>] [--limit <n>]
 
 Task coordination (Owner or Admin):
   tasks submit --file <def.json> | --title <t> --prompt <p> [--idempotency-key <k>]
-               [--parent-task-id <id>] [--source-task-id <id>] [--workspace <id>]
+               [--parent-task-id <id>] [--source-task-id <id>] [--space <id>]
                [--depends-on <id>]... [--tag <tag>]... [--input <json>]
                [--expected-output <json>] [--ref <string>]... [--capability <name>]...
                [--preferred-worker-id <wkr_…>] [--preferred-role <role>]
@@ -83,7 +83,7 @@ Task coordination (Owner or Admin):
                Resubmit <id>'s definition as a new Task linked by sourceTaskId
   tasks import --file <bundle.json> [--idempotency-key <k>]
   tasks update <id> [options]             Edit an unclaimed Task; omitted fields stay unchanged
-      Content:  [--title <t>] [--prompt <p>] [--workspace <id>] [--depends-on <id>]...
+      Content:  [--title <t>] [--prompt <p>] [--space <id>] [--depends-on <id>]...
                 [--file <update.json>]
       Routing:  [--capability <name>]...       Replace requiredCapabilities
                 [--clear-capabilities]          Clear requiredCapabilities
@@ -110,9 +110,9 @@ Admin (Worker and system administration):
                                            Set any present Worker attribute
   capabilities add <name> --description <text>
   capabilities remove <name>               Remove a capability name
-  workspaces add <id> --name <name>         Create a Workspace (Admin)
-  workspaces update <id> --name <name>      Rename a Workspace (Admin)
-  workspaces remove <id>                   Delete an unreferenced Workspace (Admin)
+  spaces add <id> --name <name>         Create a Space (Admin)
+  spaces update <id> --name <name>      Rename a Space (Admin)
+  spaces remove <id>                   Delete an unreferenced Space (Admin)
   prompts list                             The Hub-managed prompt catalog
   prompts read <name>                      One current prompt
   prompts put <name> --file <path>         Publish/replace one prompt (Admin)
@@ -122,7 +122,7 @@ Admin (Worker and system administration):
   bindings show <scope>                    Read one scope binding (Owner/Admin)
   bindings set <scope> [--prompt <name>]... [--skill <name>]...
                                            Replace both binding lists (Admin);
-                                           scope is hub, workspace:<id>, or worker:<id>
+                                           scope is hub, space:<id>, or worker:<id>
   policy show                              Read the Worker approval policy
   policy set --auto-approve <bool>         Enable/disable automatic Worker approval
 

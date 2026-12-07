@@ -19,8 +19,8 @@ use tokio::sync::watch;
 use support::Report;
 
 const TASK_ID: &str = "task_prompt_96";
-const WORKSPACE_ID: &str = "workspace_96";
-const WORKSPACE_PROMPT: &str = "WORKSPACE-CONTEXT-96: follow the shared workspace rules.";
+const SPACE_ID: &str = "space_96";
+const SPACE_PROMPT: &str = "SPACE-CONTEXT-96: follow the shared space rules.";
 const CHECKLIST_96: &str = "CHECKLIST-96: open this previously unread file offline.";
 const TASK_PROMPT: &str =
     "\n  ORIGINAL-TASK-PROMPT-96: preserve this text byte for byte.\n\n\tKeep the trailing whitespace:   \n";
@@ -44,8 +44,8 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
     let mut hub = support::start_with_scoped_claim(
         kind,
         support::ScopedClaim {
-            workspace_id: WORKSPACE_ID,
-            workspace_prompt: WORKSPACE_PROMPT,
+            space_id: SPACE_ID,
+            space_prompt: SPACE_PROMPT,
             skill_body: CHECKLIST_96,
             task_prompt: TASK_PROMPT,
         },
@@ -80,8 +80,8 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
     );
     let reported = hello.to_string();
     assert!(
-        !reported.contains(WORKSPACE_PROMPT),
-        "the Workspace prompt must not enter inventory"
+        !reported.contains(SPACE_PROMPT),
+        "the Space prompt must not enter inventory"
     );
 
     hub.send_frame(support::welcome_frame_with(
@@ -109,16 +109,16 @@ async fn assert_scoped_prompt(kind: ExecutorKind) {
     .expect("control socket reachable");
     assert!(context.local_receipt);
     let context = context.context.expect("claim-captured prompt context");
-    assert_eq!(context.workspace_id.as_str(), WORKSPACE_ID);
+    assert_eq!(context.space_id.as_str(), SPACE_ID);
     assert_eq!(context.prompts.len(), 1);
-    assert_eq!(context.prompts[0].name, "workspace");
+    assert_eq!(context.prompts[0].name, "space");
     assert_eq!(
         context.prompts[0].source,
-        format!("workspace:{WORKSPACE_ID}")
+        format!("space:{SPACE_ID}")
     );
     assert_eq!(
         context.prompts[0].byte_length,
-        WORKSPACE_PROMPT.len() as u64
+        SPACE_PROMPT.len() as u64
     );
 
     // The stand-in emits no stdout, so the Activity timeline stays empty: there is no
@@ -184,7 +184,7 @@ fn assert_startup_prompt(prompt: &str) {
         operational < done && done < context && context < task,
         "operational instructions, context read command, then the Task prompt:\n{prompt}"
     );
-    assert!(!prompt.contains(WORKSPACE_PROMPT));
+    assert!(!prompt.contains(SPACE_PROMPT));
     assert!(
         prompt.ends_with(TASK_PROMPT),
         "the original Task prompt must be preserved verbatim, including whitespace:\n{prompt:?}"

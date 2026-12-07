@@ -5,7 +5,7 @@
 
 use myrlet_protocol::{
     ExecutorKind, PermissionTier, TaskDefinition, TaskId, TaskStatus, TaskTreeDirection, WorkerId,
-    WorkspaceId,
+    SpaceId,
 };
 
 use crate::CliError;
@@ -30,7 +30,7 @@ pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 const TOP_LEVEL_COMMANDS: &[&str] = &[
     "tasks",
     "workers",
-    "workspaces",
+    "spaces",
     "prompts",
     "skills",
     "bindings",
@@ -104,7 +104,7 @@ pub enum TasksCommand {
         limit: Option<usize>,
         status: Option<TaskStatus>,
         parent_task_id: Option<TaskId>,
-        workspace_id: Option<WorkspaceId>,
+        space_id: Option<SpaceId>,
         claimed_worker_id: Option<WorkerId>,
         owner_worker_id: Option<WorkerId>,
         cursor: Option<String>,
@@ -143,7 +143,7 @@ pub enum TasksCommand {
         id: String,
         idempotency_key: Option<String>,
         dependencies: Option<Vec<String>>,
-        workspace_id: Option<WorkspaceId>,
+        space_id: Option<SpaceId>,
         title: Option<String>,
         prompt: Option<String>,
         routing: TaskRoutingUpdate,
@@ -212,9 +212,9 @@ impl WorkersCommand {
     }
 }
 
-/// Hub setup, Workspace, capability, and event commands.
+/// Hub setup, Space, capability, and event commands.
 pub enum SetupCommand {
-    Workspaces(WorkspacesCommand),
+    Spaces(SpacesCommand),
     Prompts(PromptsCommand),
     Skills(SkillsCommand),
     Bindings(BindingsCommand),
@@ -243,7 +243,7 @@ pub enum SetupCommand {
 impl SetupCommand {
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
-            Self::Workspaces(command) => command.requires_admin(),
+            Self::Spaces(command) => command.requires_admin(),
             Self::Prompts(command) => command.requires_admin(),
             Self::Skills(command) => command.requires_admin(),
             Self::Bindings(command) => command.requires_admin(),
@@ -257,15 +257,15 @@ impl SetupCommand {
     }
 }
 
-/// Workspace catalog commands; writes are Admin system configuration.
-pub enum WorkspacesCommand {
+/// Space catalog commands; writes are Admin system configuration.
+pub enum SpacesCommand {
     List,
     Show { id: String },
     Add { id: String, name: String },
     Update { id: String, name: Option<String> },
     Remove { id: String },
 }
-impl WorkspacesCommand {
+impl SpacesCommand {
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
             Self::List | Self::Show { .. } => false,
@@ -427,8 +427,8 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
         Some("auth") => parse_group(scanner, auth::parse, Command::Auth),
         Some("tasks") => parse_group(scanner, tasks::parse, Command::Tasks),
         Some("workers") => parse_group(scanner, workers::parse, Command::Workers),
-        Some("workspaces") => parse_group(scanner, setup::parse_workspaces, |command| {
-            Command::Setup(SetupCommand::Workspaces(command))
+        Some("spaces") => parse_group(scanner, setup::parse_spaces, |command| {
+            Command::Setup(SetupCommand::Spaces(command))
         }),
         Some("prompts") => parse_group(scanner, setup::parse_prompts, |command| {
             Command::Setup(SetupCommand::Prompts(command))

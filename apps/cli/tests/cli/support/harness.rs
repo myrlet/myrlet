@@ -249,19 +249,19 @@ pub(crate) fn router(hub: Hub) -> Router {
             ),
         )
         .route(
-            "/v1/workspaces",
+            "/v1/spaces",
             get(|| async {
-                Json(json!({ "workspaces": [workspace_value("general", "General")] }))
+                Json(json!({ "spaces": [space_value("general", "General")] }))
             })
-            .post(|| async { Json(workspace_value("ops", "Operations")) }),
+            .post(|| async { Json(space_value("ops", "Operations")) }),
         )
         .route(
-            "/v1/workspaces/:id",
+            "/v1/spaces/:id",
             get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
-                Json(workspace_value(&id, "Operations"))
+                Json(space_value(&id, "Operations"))
             })
             .patch(|axum::extract::Path(id): axum::extract::Path<String>| async move {
-                Json(workspace_value(&id, "Operations"))
+                Json(space_value(&id, "Operations"))
             })
             .delete(|axum::extract::Path(id): axum::extract::Path<String>| async move {
                 Json(json!({ "id": id, "removed": true }))

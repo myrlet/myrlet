@@ -94,7 +94,7 @@ fn task_definition(title: &str) -> myrlet_protocol::TaskDefinition {
         parent_task_id: None,
         source_task_id: None,
         dependencies: Vec::new(),
-        workspace_id: myrlet_protocol::WorkspaceId::new("general"),
+        space_id: myrlet_protocol::SpaceId::new("general"),
         tags: Vec::new(),
         title: title.into(),
         prompt: "p".into(),

@@ -1,6 +1,6 @@
 //! Shared fixtures for the standalone in-memory store test binaries.
 //!
-//! `batched_reads_test`, `context_test`, and `workspace_test` are separate Cargo test
+//! `batched_reads_test`, `context_test`, and `space_test` are separate Cargo test
 //! binaries, so each used to re-declare the same small fixture set. They now share this
 //! module through `#[path = "common/mod.rs"] mod common;`. The module carries
 //! `#![allow(dead_code)]` because a given binary uses only the subset it needs.

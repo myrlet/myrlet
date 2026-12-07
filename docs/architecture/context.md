@@ -1,73 +1,104 @@
-# Prompt and Skill Context
+# Scoped Prompts and Context
 
-Myrlet owns reusable instructions and complete skill directories at three binding scopes. A Task still carries its own goal in `TaskDefinition.prompt`; the Hub-managed context supplies reusable delivery and review guidance. Routing roles and authorization remain independent of prompt text, skill contents, and catalog administration.
+Every Task needs at most three reusable instructions besides its own goal: one for the Hub, one for its Space, and one for the claiming Worker. Myrlet stores each as one optional Markdown Prompt, captures the three at the first committed claim, and returns them together with the Task in one local `myrlet context <task-id>` call. Routing roles and authorization remain independent of Prompt text.
 
-## Two catalogs and three binding scopes
+## Scoped Prompts
 
-`prompts/` contains named instruction texts. `skills/` contains named directories with a `SKILL.md` entry point and any relative references, assets, or scripts. The names `prompts/review` and `skills/review` are separate resources and can coexist.
+There are exactly three independent Prompt scopes. Each scope holds **at most one** Prompt.
 
-A prompt or skill name is one safe ASCII token of 1–64 characters: ASCII alphanumerics and `.`, `_`, `:`, `+`, `-`; the exact values `.` and `..` are rejected because they cannot round-trip as one URL path segment. Skill file paths are relative, non-empty, use `/` separators, contain no `.` or `..` component, and never name an absolute path. Published skill files are regular UTF-8 files; symlinks are rejected at collection time.
+| Scope | Prompt ID | Prompt name | Applies to | Typical content |
+| --- | --- | --- | --- | --- |
+| Hub | `hub` | `myrlet` | Every Task claim. | Global Myrlet usage, collaboration, progress, and delivery behavior. |
+| Space | `space:<spaceId>` | the Space `id` | Claims for Tasks in that existing [Space](spaces.md). | Business or project context, workflows, quality conventions, authoritative document references. |
+| Worker | `worker:<workerId>` | the canonical `workerId` | Claims made by that existing Worker. | Execution environment, tools, paths, and constraints. |
 
-The Hub owns catalog content and bindings at exactly three scopes:
+- The Prompt ID is derived from the scope and the canonical resource ID; there is no separate Prompt UUID, revision, content hash, or display label in the identity. A mutable Space or Worker display `name` never appears in a Prompt ID.
+- Scopes are independent namespaces. The Hub Prompt `myrlet`, a Space `myrlet`, and a Worker whose display name is `myrlet` are all legal together. There is no inheritance, override, ordering, binding, or cross-scope deduplication: each scope contributes its own text, verbatim, in its own Context section.
+- Prompt text is UTF-8 Markdown of 1 byte to 64 KiB, not whitespace-only, and contains no NUL. Prompts must not contain credentials or secrets; they are execution context readable by the Harness. A Prompt is not a security boundary.
+- An operator may keep the source files in any layout. The recommended layout is one file per scope with no manifest, front matter, or template engine:
 
-| Scope token | Applies to |
-| --- | --- |
-| `hub` | Every Task claim. |
-| `workspace:<workspaceId>` | Claims for Tasks in that existing Workspace. |
-| `worker:<workerId>` | Claims made by that existing Worker. |
+```text
+prompts/
+├── myrlet.md            # hub
+├── spaces/
+│   ├── general.md       # space:general
+│   └── homelab.md       # space:homelab
+└── workers/
+    └── wkr_….md         # worker:wkr_…
+```
 
-Each binding has separate ordered `prompts` and `skills` name lists. A binding write replaces both lists at that scope. Updates replace the current catalog content in place. This release exposes current content only: there is no revision catalog, history browser, retention policy, or user-facing revision identifier.
+### Storage
 
-## Resolution and duplicate handling
+The Hub SQLite `prompts` table is the only authoritative copy of current Prompt text: one row per configured scope (`id`, `text`, timestamps). An absent row means the scope has no Prompt. Source files are operator inputs that the CLI reads with `--file`; the Hub never reads, watches, or writes them. Deleting a Space deletes its Space Prompt in the same transaction. Workers are revoked rather than deleted, so a Worker Prompt remains until an Admin deletes it.
 
-On the first committed claim the Hub resolves the three scopes in order: Hub, the Task's Workspace, then the claiming Worker. Within a scope, prompt names keep binding order.
-
-- A repeated prompt name appears once at its most specific position: a Worker binding suppresses the Workspace and Hub occurrences, and a Workspace binding suppresses the Hub occurrence. Different prompt names retain their own text and source.
-- Skills form a set by name. A repeated skill is listed once and records every scope that bound it, in Hub → Workspace → Worker order. Skill listing order has no instruction precedence.
-
-Each resolved prompt carries its name, the canonical binding scope that supplied it, and the full text. Each resolved skill carries its name, all binding sources, a short description derived from `SKILL.md` (or supplied explicitly), and every file with its full text.
-
-## Claim snapshot and budget
-
-The **first committed claim** resolves the context and stores the complete snapshot on the Task row in the same single-writer transaction as the claim. The snapshot includes ordered prompt texts, sources, skill metadata, paths, and all bound file contents, including references the Harness may open later. Editing or replacing catalog content changes what a future first claim receives; it never changes an existing claim.
-
-A replayed claim for the same Task, Worker, and Slot returns the stored snapshot byte for byte. The captured snapshot is a private claim artifact: it is absent from Task reads, Task lists, the Global Snapshot, Worker inventory, and SSE payloads.
-
-The serialized snapshot is measured with `serde_json` over the complete object, including metadata, paths, JSON encoding overhead, and file contents. The fixed budget is **1 MiB per snapshot** ([Fixed constants](storage.md#fixed-constants)). The Hub checks the budget before writing any claim field. An oversized snapshot leaves the Task `queued` and unclaimed and returns `409 ContextSnapshotTooLarge` with the measured size and limit in the message, so an Admin can reduce the bindings.
-
-The Worker stages the snapshot under its private Task directory and makes it available atomically only after a complete, validated write. It submits the Task to the Harness only after that durable registration. An interrupted handoff recovers the same snapshot through claim replay, and the existing at-most-once submission rule still applies. The snapshot contains no credentials.
-
-## Catalog API and CLI
+### Management
 
 Reads require an Owner or Admin global reader; every write requires Admin.
 
 | Operation | CLI | Hub API |
 | --- | --- | --- |
-| List current prompts | `myrlet prompts list` | `GET /v1/prompts` |
-| Read a prompt | `myrlet prompts read review` | `GET /v1/prompts/review` |
-| Publish/replace a prompt | `myrlet prompts put review --file review.md` | `PUT /v1/prompts/review` with `{ "text": "…" }` |
-| List current skills | `myrlet skills list` | `GET /v1/skills` |
-| Read a skill directory | `myrlet skills read review` | `GET /v1/skills/review` |
-| Publish/replace a skill | `myrlet skills put review ./review` | `PUT /v1/skills/review` with `{ "files": [{ "path": "SKILL.md", "text": "…" }] }` |
-| Read a scope binding | `myrlet bindings show workspace:release-1` | `GET /v1/bindings/workspace:release-1` |
-| Replace both binding lists | `myrlet bindings set workspace:release-1 --prompt review --skill review` | `PUT /v1/bindings/workspace:release-1` with `{ "prompts": ["review"], "skills": ["review"] }` |
+| List configured Prompts | `myrlet list prompts` | `GET /v1/prompts` |
+| Read one Prompt | `myrlet show prompt:hub` | `GET /v1/prompts/hub` |
+| Create or replace one Prompt | `myrlet update prompt:space:homelab --file prompts/spaces/homelab.md` | `PUT /v1/prompts/space:homelab` with `{ "text": "…" }` |
+| Delete one Prompt | `myrlet delete prompt:worker:wkr_…` | `DELETE /v1/prompts/worker:wkr_…` |
 
-The skill write replaces the whole directory atomically and must include `SKILL.md`. Binding writes reject an unknown scope, an unknown prompt or skill, and duplicate names inside one list. The Workspace and Worker scope references must already exist. Prompt lists return only metadata (`name`, UTF-8 `byteLength`, timestamps); reading a named prompt returns its full text.
+- A scope has one optional Prompt slot, so setting it is one operation: `update` (`PUT`) creates the Prompt when absent and replaces it otherwise. There is no separate Prompt create command.
+- The list returns configured Prompts only, id-ordered, as metadata (`id`, `name`, UTF-8 `byteLength`, timestamps). Reading or writing returns the full Prompt (`id`, `name`, `text`, timestamps).
+- A malformed Prompt ID or invalid text is `400 InvalidInput`. A `space:` or `worker:` scope whose Space or Worker does not exist, reading an unconfigured Prompt, and deleting an unconfigured Prompt are `404 NotFound`.
 
-## Local reads and paging
+## Claim snapshot
 
-The Harness uses only the [execution-local CLI](platform.md#execution-local-cli-commands) for context reads. Each command reads the registered Task's local snapshot and never contacts the Hub, so it works while the Hub is unreachable and after a Worker restart.
+The **first committed claim** reads the Hub Prompt, the Task's Space Prompt, and the claiming Worker's Prompt and stores them as one snapshot on the Task row (`claimed_context_json`) in the same single-writer transaction as the claim. The snapshot records `spaceId`, `workerId`, and the three optional texts; their scope IDs follow from those identifiers. Editing or deleting a Prompt changes what a future first claim receives; it never changes an existing claim. A Task's own definition cannot change after its claim, so the snapshot together with the claimed definition is the complete, immutable Hub-side input to its Context.
 
-| Command | Result |
-| --- | --- |
-| `myrlet context show <task-id>` | Bounded index: effective prompts (`name`, `source`, UTF-8 byte length) and skills (`name`, `sources`, short description). |
-| `myrlet context prompts read <task-id> [name]` | Effective prompt texts in order, or one named prompt. |
-| `myrlet context skills read <task-id> <name> [path]` | The selected skill's `SKILL.md` by default, or one relative file from the same snapshot. |
+A replayed claim for the same Task, Worker, and Slot returns the stored snapshot byte for byte. The snapshot is a private claim artifact: it is absent from Task reads, Task lists, the Global Snapshot, Worker inventory, and SSE payloads. It contains no credentials.
 
-Index and content reads fit the complete serialized local reply budget, including envelope fields and JSON escaping. The index reports `truncated` when either the fixed entry bound or the reply-size budget clips it; it is never silently presented as complete. Content reads are explicitly paged: a partial page returns `nextCursor` and `done: false`; the final page returns `nextCursor: null` and `done: true`. Page text ends on UTF-8 boundaries and is further reduced when JSON escaping would exceed the reply limit, so concatenating pages reconstructs the original text exactly. The CLI prints the concrete, shell-safe continuation command with `--cursor`, using the plural `context skills read` form and preserving the exact relative skill path. Reading a script returns its contents; executing it remains a separate Harness action under the Harness's existing permissions.
+**Budget.** Before writing any claim field, the Hub measures the serialized snapshot plus the serialized `TaskDefinition` with `serde_json`. The fixed bound is **192 KiB** ([Fixed constants](storage.md#fixed-constants)). A larger Context leaves the Task `queued` and unclaimed and returns `409 ContextSnapshotTooLarge` with the measured size and limit, so an Admin can shorten a Prompt or the Task can be edited. The bound leaves room for the Worker-local facts below within the 256 KiB local reply.
 
-## Adoption, non-goals, and security
+The Worker stores the snapshot and the claimed `TaskDefinition` in the Task's `task.json` in the same durable registration that precedes Harness submission. Before launching the Harness it renders the complete Context once; if the reply cannot fit the local reply bound, the Task follows the ordinary [post-registration start failure](worker-protocol.md#wakeup-and-claim) path with an explicit diagnostic instead of starting a Harness that cannot read its Context. An interrupted handoff recovers the same snapshot through claim replay, and the at-most-once submission rule still applies.
 
-There is one authoritative source for reusable text: the Hub catalog and its bindings. Workspace rows carry no prompt field, `worker.yaml` carries no prompt field, and the Task goal remains on the Task. Machine-local settings such as the Hub connection, Slots, and Executors remain in `worker.yaml`.
+## Context
 
-Catalog administration is not a revision-management feature. The snapshot introduces no automatic script execution, new permission, new Task state, or live Hub dependency for Harness reads. The Harness chooses which skills to consult. Prompt and skill bodies must not contain secrets or credentials because the Harness can read them locally for a claimed Task. Existing authorization, safe-path, and symlink-rejection rules still apply.
+```sh
+myrlet context <task-id>
+```
+
+This is the one mandatory Context read for a Harness starting a Task. It uses the [execution-local](platform.md#execution-local-cli-commands) control socket, reads only the registered Task's `task.json`, and never contacts the Hub or needs a Hub credential. It therefore works while the Hub is unreachable and after a Worker restart, and returns the same Prompt texts for the life of the Task.
+
+The default output is Markdown with four top-level sections in this fixed order:
+
+```markdown
+# Hub
+
+{Hub Prompt, verbatim}
+
+# Space
+
+{Space Prompt, verbatim}
+
+# Worker
+
+{Worker Prompt, verbatim}
+
+# Task
+
+{Task information}
+```
+
+- Prompt texts appear byte for byte. An absent optional Prompt renders as one line naming the scope (for example `_No Space Prompt is set for space:general._`), so every section is always present.
+- The **Task** section lists the Task ID, title, Space, claiming Worker, parent, source, dependencies, and tags when present, then the original Task `prompt` verbatim, then `input`, `expectedOutput` (pretty-printed JSON), `externalReferences`, and non-empty `metadata` when present, and finally the system-owned execution instructions: the Task directory, the absolute Progress and Result paths, the [Progress format](harness-integration.md#progress-steps), the Deliverable commands, and `myrlet done <task-id>`. These operational requirements come from the Worker, not from an optional Prompt, so they are present even when no Prompt is configured.
+- `myrlet --json context <task-id>` prints the same information as one `LocalReply` whose `context` object has `taskId`, `hub`, `space`, and `worker` sections (`id`, `name`, `prompt` or `null`) and a `task` object (`definition`, `taskDirectory`, `progressFile`, `resultFile`, `instructions`). The Markdown is a rendering of exactly this object.
+- There is no index, pagination, cursor, second mandatory read, or truncation. The complete serialized reply must fit the 256 KiB local reply bound; a Context that does not fit is rejected explicitly with its size and the limit, never returned in part. A Task ID the Worker never registered is rejected locally.
+
+### Inline delivery
+
+One tool call is the target. Harnesses apply their own inline limits to command output, measured on the supported versions: Claude Code shows about 30,000 characters inline and above that saves the full output to a file with a 2 KB preview; Codex keeps about 10,000 tokens and marks the elided middle; Pi shows the last 50 KB and saves the full output to a file. Each marks clipping explicitly. Keep the three Prompts and the Task concise — about 24 KiB of rendered Context in total — so all supported Harnesses receive the complete Context inline in one call. Larger Contexts up to the fixed bound remain complete and readable through the Harness's own saved output, but may cost the Harness an extra read.
+
+## Removed Catalog and Skills
+
+The named Prompt catalog, the Skill catalog, ordered bindings, and paged Context reads are removed. A redesign of reusable Catalog or Skill content is deferred; until then Myrlet stores no Skill content. Harnesses own their skills: install a skill, including the shipped [Myrlet Agent Skill](../../skills/myrlet/SKILL.md), through each Harness's native mechanism, or fold the guidance a Task needs into the relevant scoped Prompt.
+
+Operator content is never silently discarded. A Hub database created before this cutover is neither rewritten nor deleted: the Hub refuses to start on it ([Storage — Pre-release schema policy](storage.md#tables)). Before upgrading, export the effective content with the previous CLI (`myrlet prompts read <name>`, `myrlet skills read <name>`, `myrlet bindings show <scope>`), start the new Hub from a fresh `hub.sqlite`, and write one Prompt per scope with `myrlet update prompt:<scope> --file <path>`.
+
+## Non-goals
+
+No Prompt revision history, template engine, inheritance, override, ordered Prompt lists, content-based deduplication, automatic Prompt injection, token-budget manager, Skill catalog, binding abstraction, or Hub-side rendering. The snapshot introduces no automatic script execution, new permission, new Task state, or live Hub dependency for Harness reads. Existing authorization, private local storage, and safe-path rules still apply.

@@ -14,7 +14,7 @@ mod stream;
 mod transport;
 mod wire;
 mod workers;
-mod workspaces;
+mod spaces;
 
 pub use admin::{
     poll_device_token, probe_hub_identity, start_device_authorization, transport_for, HubAdmin,

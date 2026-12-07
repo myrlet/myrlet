@@ -29,7 +29,7 @@ pub mod stats;
 pub mod tasks;
 pub mod ui;
 pub mod workers;
-pub mod workspaces;
+pub mod spaces;
 
 /// Upper bound of an accepted `Idempotency-Key` or `Myrlet-Connection-Id` value.
 const MAX_IDEMPOTENCY_KEY_BYTES: usize = 200;
@@ -106,14 +106,14 @@ pub fn build_router(state: HubState) -> Router {
             get(context::get_bindings).put(context::set_bindings),
         )
         .route(
-            "/v1/workspaces",
-            get(workspaces::list_workspaces).post(workspaces::create_workspace),
+            "/v1/spaces",
+            get(spaces::list_spaces).post(spaces::create_space),
         )
         .route(
-            "/v1/workspaces/:id",
-            get(workspaces::get_workspace)
-                .patch(workspaces::update_workspace)
-                .delete(workspaces::remove_workspace),
+            "/v1/spaces/:id",
+            get(spaces::get_space)
+                .patch(spaces::update_space)
+                .delete(spaces::remove_space),
         )
         .route(
             "/v1/enrollment-codes",

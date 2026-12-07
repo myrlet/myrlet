@@ -18,7 +18,7 @@ mod setup;
 mod tasks;
 mod watch;
 mod workers;
-mod workspaces;
+mod spaces;
 
 use credential::{CredentialSource, SelectedCredential};
 use local::run_local;

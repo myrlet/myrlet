@@ -1,15 +1,15 @@
 //! Parser for Hub setup/administration commands (`stats`, `policy`, `capabilities`,
-//! `workspaces`, `events`).
+//! `spaces`, `events`).
 
-use myrlet_protocol::is_workspace_id;
+use myrlet_protocol::is_space_id;
 
 use super::{
     flagsets, unknown_subcommand, usage, BindingsCommand, PromptsCommand, RawArgs, Scanner,
-    SetupCommand, SkillsCommand, WorkspacesCommand,
+    SetupCommand, SkillsCommand, SpacesCommand,
 };
 use crate::CliError;
 
-const WORKSPACES_COMMANDS: &[&str] = &["list", "show", "add", "update", "remove"];
+const SPACES_COMMANDS: &[&str] = &["list", "show", "add", "update", "remove"];
 const CAPABILITIES_COMMANDS: &[&str] = &["list", "add", "remove"];
 const POLICY_COMMANDS: &[&str] = &["show", "set"];
 const EVENTS_COMMANDS: &[&str] = &["watch"];
@@ -17,52 +17,52 @@ const PROMPTS_COMMANDS: &[&str] = &["list", "read", "put"];
 const SKILLS_COMMANDS: &[&str] = &["list", "read", "put"];
 const BINDINGS_COMMANDS: &[&str] = &["show", "set"];
 
-pub(super) fn parse_workspaces(scanner: &mut Scanner) -> Result<WorkspacesCommand, CliError> {
+pub(super) fn parse_spaces(scanner: &mut Scanner) -> Result<SpacesCommand, CliError> {
     match scanner.take_token().as_deref() {
         Some("list") => {
-            RawArgs::parse(scanner, "workspaces list", &[])?.finish("workspaces list")?;
-            Ok(WorkspacesCommand::List)
+            RawArgs::parse(scanner, "spaces list", &[])?.finish("spaces list")?;
+            Ok(SpacesCommand::List)
         }
         Some("show") => {
-            let mut raw = RawArgs::parse(scanner, "workspaces show", &[])?;
-            let id = raw.positional("workspaces show <id>")?;
-            raw.finish("workspaces show")?;
-            Ok(WorkspacesCommand::Show { id })
+            let mut raw = RawArgs::parse(scanner, "spaces show", &[])?;
+            let id = raw.positional("spaces show <id>")?;
+            raw.finish("spaces show")?;
+            Ok(SpacesCommand::Show { id })
         }
         Some("add") => {
-            let mut raw = RawArgs::parse(scanner, "workspaces add", flagsets::WORKSPACES_NAME)?;
-            let id = validate_id(raw.positional("workspaces add <id>")?)?;
+            let mut raw = RawArgs::parse(scanner, "spaces add", flagsets::SPACES_NAME)?;
+            let id = validate_id(raw.positional("spaces add <id>")?)?;
             let name = raw.required("--name")?;
-            raw.finish("workspaces add")?;
-            Ok(WorkspacesCommand::Add { id, name })
+            raw.finish("spaces add")?;
+            Ok(SpacesCommand::Add { id, name })
         }
         Some("update") => {
-            let mut raw = RawArgs::parse(scanner, "workspaces update", flagsets::WORKSPACES_NAME)?;
-            let id = validate_id(raw.positional("workspaces update <id>")?)?;
+            let mut raw = RawArgs::parse(scanner, "spaces update", flagsets::SPACES_NAME)?;
+            let id = validate_id(raw.positional("spaces update <id>")?)?;
             let name = raw.single("--name")?;
-            raw.finish("workspaces update")?;
+            raw.finish("spaces update")?;
             if name.is_none() {
-                return Err(usage("workspaces update requires --name"));
+                return Err(usage("spaces update requires --name"));
             }
-            Ok(WorkspacesCommand::Update { id, name })
+            Ok(SpacesCommand::Update { id, name })
         }
         Some("remove") => {
-            let mut raw = RawArgs::parse(scanner, "workspaces remove", &[])?;
-            let id = validate_id(raw.positional("workspaces remove <id>")?)?;
-            raw.finish("workspaces remove")?;
-            Ok(WorkspacesCommand::Remove { id })
+            let mut raw = RawArgs::parse(scanner, "spaces remove", &[])?;
+            let id = validate_id(raw.positional("spaces remove <id>")?)?;
+            raw.finish("spaces remove")?;
+            Ok(SpacesCommand::Remove { id })
         }
-        Some(other) => Err(unknown_subcommand("workspaces", other, WORKSPACES_COMMANDS)),
+        Some(other) => Err(unknown_subcommand("spaces", other, SPACES_COMMANDS)),
         None => Err(usage(
-            "workspaces requires list, show, add, update, or remove".to_string(),
+            "spaces requires list, show, add, update, or remove".to_string(),
         )),
     }
 }
 
 fn validate_id(id: String) -> Result<String, CliError> {
-    if !is_workspace_id(&id) {
+    if !is_space_id(&id) {
         return Err(usage(format!(
-            "workspace id must be an ASCII token of at most 64 characters, got {id:?}"
+            "space id must be an ASCII token of at most 64 characters, got {id:?}"
         )));
     }
     Ok(id)

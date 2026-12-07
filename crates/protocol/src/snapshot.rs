@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::id::{SlotId, TaskId, WorkerId, WorkspaceId};
+use crate::id::{SlotId, TaskId, WorkerId, SpaceId};
 use crate::inventory::ExecutorKind;
 use crate::inventory::WorkerInventory;
 use crate::progress::ProgressSummary;
@@ -65,7 +65,7 @@ pub struct SnapshotTaskSummary {
     /// Dependencies that are not `finished`, so the reason a Task is still `held` is visible.
     #[serde(default)]
     pub blocked_by: Vec<BlockingDependency>,
-    pub workspace_id: WorkspaceId,
+    pub space_id: SpaceId,
     pub title: String,
     pub status: TaskStatus,
     pub created_at_ms: i64,
@@ -167,7 +167,7 @@ mod tests {
             source_task_id: None,
             dependencies: Vec::new(),
             blocked_by: Vec::new(),
-            workspace_id: WorkspaceId::new("general"),
+            space_id: SpaceId::new("general"),
             title: "t".into(),
             status: TaskStatus::Dispatched,
             created_at_ms: 1,

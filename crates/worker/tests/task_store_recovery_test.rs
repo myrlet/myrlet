@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use myrlet_protocol::ExecutorKind;
 use myrlet_protocol::{ensure_private_dir, write_private_file_atomic};
 use myrlet_protocol::{
-    page_text, ClaimContextSnapshot, ContextPrompt, ContextSkill, ContextSkillFile, WorkspaceId,
+    page_text, ClaimContextSnapshot, ContextPrompt, ContextSkill, ContextSkillFile, SpaceId,
     MAX_CONTEXT_PAGE_BYTES,
 };
 use myrlet_protocol::{SlotId, TaskId};
@@ -46,11 +46,11 @@ fn claim_context_snapshot_survives_a_worker_restart() {
     let tasks = support::tasks_dir(temp.path());
     let mut task = record(&tasks, "task_prompt_context");
     task.claim_context_snapshot = Some(ClaimContextSnapshot {
-        workspace_id: WorkspaceId::new("ops"),
+        space_id: SpaceId::new("ops"),
         prompts: vec![ContextPrompt {
             name: "ops".into(),
-            source: "workspace:ops".into(),
-            text: "workspace snapshot".into(),
+            source: "space:ops".into(),
+            text: "space snapshot".into(),
         }],
         skills: Vec::new(),
     });
@@ -70,7 +70,7 @@ fn captured_context_pages_and_unopened_skill_files_survive_a_restart() {
     let mut task = record(&tasks, "task_context");
     let long_prompt = format!("{}{}", "a".repeat(MAX_CONTEXT_PAGE_BYTES + 20), "é");
     task.claim_context_snapshot = Some(ClaimContextSnapshot {
-        workspace_id: WorkspaceId::new("ops"),
+        space_id: SpaceId::new("ops"),
         prompts: vec![ContextPrompt {
             name: "review".into(),
             source: "hub".into(),
@@ -78,7 +78,7 @@ fn captured_context_pages_and_unopened_skill_files_survive_a_restart() {
         }],
         skills: vec![ContextSkill {
             name: "review".into(),
-            sources: vec!["hub".into(), "workspace:ops".into()],
+            sources: vec!["hub".into(), "space:ops".into()],
             description: "Review safely.".into(),
             files: vec![ContextSkillFile {
                 path: "references/checklist.md".into(),

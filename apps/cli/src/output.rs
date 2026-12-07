@@ -19,8 +19,8 @@ pub use self::auth::{
 };
 pub use self::context::{binding_record, prompt_list, prompt_record, skill_list, skill_record};
 pub use self::setup::{
-    capability_added, capability_list, capability_removed, policy, stats, workspace_list,
-    workspace_record, workspace_removed,
+    capability_added, capability_list, capability_removed, policy, stats, space_list,
+    space_record, space_removed,
 };
 pub use self::workers::{
     approved, enrollment, revoked, rotate, worker_detail, worker_list, worker_updated,
@@ -121,7 +121,7 @@ pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply) -> io::Result<()> 
         writeln!(out, "HubSha256: {hub}")?;
     }
     if let Some(context) = &reply.context {
-        writeln!(out, "Workspace: {}", context.workspace_id)?;
+        writeln!(out, "Space: {}", context.space_id)?;
         writeln!(out, "Prompts: {}", context.prompts.len())?;
         for prompt in &context.prompts {
             writeln!(

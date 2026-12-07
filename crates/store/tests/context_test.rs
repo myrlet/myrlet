@@ -1,8 +1,8 @@
 //! Hub-managed prompt/skill catalogs, bindings, claim snapshots, and the 1 MiB budget.
 
 use myrlet_protocol::{
-    ClaimContextSnapshot, ContextPrompt, CreateWorkspaceRequest, PutPromptRequest, PutSkillRequest,
-    SetBindingsRequest, SkillFile, TaskStatus, WorkspaceId, MAX_CONTEXT_SNAPSHOT_BYTES,
+    ClaimContextSnapshot, ContextPrompt, CreateSpaceRequest, PutPromptRequest, PutSkillRequest,
+    SetBindingsRequest, SkillFile, TaskStatus, SpaceId, MAX_CONTEXT_SNAPSHOT_BYTES,
 };
 use myrlet_store::{HubStore, StoreError};
 
@@ -60,11 +60,11 @@ async fn bind(store: &HubStore, scope: &str, prompts: &[&str], skills: &[&str]) 
 async fn same_name_resources_resolve_once_with_most_specific_provenance_and_replay() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
-    let workspace = WorkspaceId::new("release-1");
+    let space = SpaceId::new("release-1");
     store
-        .create_workspace(
-            CreateWorkspaceRequest {
-                id: workspace.clone(),
+        .create_space(
+            CreateSpaceRequest {
+                id: space.clone(),
                 name: "Release 1".into(),
             },
             T0,
@@ -74,16 +74,16 @@ async fn same_name_resources_resolve_once_with_most_specific_provenance_and_repl
 
     put_prompt(&store, "review", "review v1").await;
     put_prompt(&store, "hub-only", "hub text").await;
-    put_prompt(&store, "workspace-only", "workspace text").await;
+    put_prompt(&store, "space-only", "space text").await;
     put_prompt(&store, "worker-only", "worker text").await;
     put_skill(&store, "review", "skill v1").await;
-    put_skill(&store, "workspace-skill", "workspace skill").await;
+    put_skill(&store, "space-skill", "space skill").await;
     bind(&store, "hub", &["hub-only", "review"], &["review"]).await;
     bind(
         &store,
-        "workspace:release-1",
-        &["workspace-only", "review"],
-        &["review", "workspace-skill"],
+        "space:release-1",
+        &["space-only", "review"],
+        &["review", "space-skill"],
     )
     .await;
     bind(
@@ -99,7 +99,7 @@ async fn same_name_resources_resolve_once_with_most_specific_provenance_and_repl
     put_skill(&store, "review", "skill v2").await;
 
     let mut task = definition("release work");
-    task.workspace_id = workspace.clone();
+    task.space_id = space.clone();
     let task_id = submit(&store, "release-task", task).await;
     let (claimed, _) = store
         .claim_task(worker(), claim(&task_id), T0 + 10)
@@ -114,10 +114,10 @@ async fn same_name_resources_resolve_once_with_most_specific_provenance_and_repl
         .collect();
     assert_eq!(
         prompt_names,
-        ["hub-only", "workspace-only", "review", "worker-only"]
+        ["hub-only", "space-only", "review", "worker-only"]
     );
     assert_eq!(claimed.context.prompts[0].source, "hub");
-    assert_eq!(claimed.context.prompts[1].source, "workspace:release-1");
+    assert_eq!(claimed.context.prompts[1].source, "space:release-1");
     assert_eq!(
         claimed.context.prompts[2].source, "worker:wkr_000000000000",
         "a repeated prompt appears once at its most specific position"
@@ -130,10 +130,10 @@ async fn same_name_resources_resolve_once_with_most_specific_provenance_and_repl
         .iter()
         .map(|skill| skill.name.as_str())
         .collect();
-    assert_eq!(skill_names, ["review", "workspace-skill"]);
+    assert_eq!(skill_names, ["review", "space-skill"]);
     assert_eq!(
         claimed.context.skills[0].sources,
-        ["hub", "workspace:release-1", "worker:wkr_000000000000"]
+        ["hub", "space:release-1", "worker:wkr_000000000000"]
     );
     assert!(claimed.context.skills[0]
         .files
@@ -157,7 +157,7 @@ async fn same_name_resources_resolve_once_with_most_specific_provenance_and_repl
 
 fn snapshot_size(text_len: usize) -> usize {
     let snapshot = ClaimContextSnapshot {
-        workspace_id: WorkspaceId::new("general"),
+        space_id: SpaceId::new("general"),
         prompts: vec![ContextPrompt {
             name: "big".into(),
             source: "hub".into(),

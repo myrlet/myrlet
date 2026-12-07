@@ -26,7 +26,7 @@ pub(super) async fn execute<W: Write>(
             limit,
             status,
             parent_task_id,
-            workspace_id,
+            space_id,
             claimed_worker_id,
             owner_worker_id,
             cursor,
@@ -34,7 +34,7 @@ pub(super) async fn execute<W: Write>(
             let query = myrlet_protocol::TaskListQuery {
                 status,
                 parent_task_id,
-                workspace_id,
+                space_id,
                 claimed_worker_id,
                 owner_worker_id,
                 limit,
@@ -146,7 +146,7 @@ pub(super) async fn execute<W: Write>(
             id,
             idempotency_key,
             dependencies,
-            workspace_id,
+            space_id,
             title,
             prompt,
             routing,
@@ -162,8 +162,8 @@ pub(super) async fn execute<W: Write>(
             if let Some(ids) = dependencies {
                 update.dependencies = Some(ids.into_iter().map(TaskId::new).collect());
             }
-            if workspace_id.is_some() {
-                update.workspace_id = workspace_id;
+            if space_id.is_some() {
+                update.space_id = space_id;
             }
             if title.is_some() {
                 update.title = title;

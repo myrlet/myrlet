@@ -48,7 +48,7 @@ async fn context_show_reads_the_claim_snapshot_from_the_worker_socket() {
                     "outcome": "claim-captured prompt context",
                     "warnings": [],
                     "context": {
-                        "workspaceId": "ops",
+                        "spaceId": "ops",
                         "prompts": [{"name":"review","source":"worker:wkr_000000000000","byteLength":18}],
                         "skills": [{"name":"review","sources":["hub"],"description":"Review safely."}],
                         "truncated": false
@@ -70,7 +70,7 @@ async fn context_show_reads_the_claim_snapshot_from_the_worker_socket() {
     .await;
     assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
     let reply: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(reply["context"]["workspaceId"], "ops");
+    assert_eq!(reply["context"]["spaceId"], "ops");
     assert_eq!(reply["context"]["prompts"][0]["name"], "review");
     assert_eq!(reply["context"]["prompts"][0]["byteLength"], 18);
     assert_eq!(reply["context"]["skills"][0]["sources"][0], "hub");

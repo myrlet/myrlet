@@ -4,9 +4,9 @@
 use std::io::{self, Write};
 
 use myrlet_protocol::{
-    CapabilityListResponse, CreateCapabilityResponse, DeleteWorkspaceResponse,
-    RemoveCapabilityResponse, SecurityTrustSettings, StatsResponse, Workspace,
-    WorkspaceListResponse,
+    CapabilityListResponse, CreateCapabilityResponse, DeleteSpaceResponse,
+    RemoveCapabilityResponse, SecurityTrustSettings, StatsResponse, Space,
+    SpaceListResponse,
 };
 
 /// Print the Hub-wide Worker approval policy.
@@ -72,37 +72,37 @@ pub fn capability_added<W: Write>(
     writeln!(out, "Description: {}", capability.description)
 }
 
-/// Print the Workspace catalog.
-pub fn workspace_list<W: Write>(out: &mut W, list: &WorkspaceListResponse) -> io::Result<()> {
+/// Print the Space catalog.
+pub fn space_list<W: Write>(out: &mut W, list: &SpaceListResponse) -> io::Result<()> {
     writeln!(out, "ID | UPDATED-AT-MS | NAME")?;
-    for workspace in &list.workspaces {
+    for space in &list.spaces {
         writeln!(
             out,
             "{:<24} {:>14}  {}",
-            workspace.id,
-            workspace.updated_at_ms,
-            super::sanitize_terminal(&workspace.name)
+            space.id,
+            space.updated_at_ms,
+            super::sanitize_terminal(&space.name)
         )?;
     }
     Ok(())
 }
 
-/// Print one Workspace.
-pub fn workspace_record<W: Write>(out: &mut W, workspace: &Workspace) -> io::Result<()> {
-    writeln!(out, "Workspace: {}", workspace.id)?;
-    writeln!(out, "Name: {}", super::sanitize_terminal(&workspace.name))?;
-    writeln!(out, "CreatedAtMs: {}", workspace.created_at_ms)?;
-    writeln!(out, "UpdatedAtMs: {}", workspace.updated_at_ms)
+/// Print one Space.
+pub fn space_record<W: Write>(out: &mut W, space: &Space) -> io::Result<()> {
+    writeln!(out, "Space: {}", space.id)?;
+    writeln!(out, "Name: {}", super::sanitize_terminal(&space.name))?;
+    writeln!(out, "CreatedAtMs: {}", space.created_at_ms)?;
+    writeln!(out, "UpdatedAtMs: {}", space.updated_at_ms)
 }
 
-/// Print one removed Workspace.
-pub fn workspace_removed<W: Write>(
+/// Print one removed Space.
+pub fn space_removed<W: Write>(
     out: &mut W,
-    response: &DeleteWorkspaceResponse,
+    response: &DeleteSpaceResponse,
 ) -> io::Result<()> {
     writeln!(
         out,
-        "Removed workspace {} (removed: {})",
+        "Removed space {} (removed: {})",
         response.id, response.removed
     )
 }

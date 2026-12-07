@@ -53,7 +53,7 @@ fn related_summary<W: Write>(out: &mut W, summary: &RelatedTaskSummary) -> io::R
 pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
     writeln!(out, "Task: {}", record.id)?;
     writeln!(out, "Title: {}", sanitize_terminal(&record.task.title))?;
-    writeln!(out, "Workspace: {}", record.task.workspace_id)?;
+    writeln!(out, "Space: {}", record.task.space_id)?;
     writeln!(out, "Status: {}", record.status.as_str())?;
     writeln!(out, "Owner: {}", optional(record.owner_worker_id.as_ref()))?;
     writeln!(out, "Root: {}", record.root_task_id)?;
@@ -212,7 +212,7 @@ fn write_claim<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()> {
 
 /// Print the bounded Task summary page.
 pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<()> {
-    writeln!(out, "ID | STATUS | CLAIM | ACTIVITY | WORKSPACE | TITLE")?;
+    writeln!(out, "ID | STATUS | CLAIM | ACTIVITY | SPACE | TITLE")?;
     for task in &page.tasks {
         let claim = task
             .claimed_worker_id
@@ -236,7 +236,7 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<(
             task.status.as_str(),
             claim,
             task.activity_count,
-            task.workspace_id,
+            task.space_id,
             truncate(&sanitize_terminal(&task.title), 24),
             progress,
             blocked

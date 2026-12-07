@@ -16,7 +16,7 @@ pub(crate) fn claim() -> Value {
     })
 }
 
-pub(crate) fn workspace_value(id: &str, name: &str) -> Value {
+pub(crate) fn space_value(id: &str, name: &str) -> Value {
     json!({
         "id": id,
         "name": name,
@@ -104,7 +104,7 @@ pub(crate) fn task_list() -> Value {
     json!({
         "tasks":[{
             "id":"task_01","parentTaskId":null,"rootTaskId":"task_01","depth":1,
-            "sourceTaskId":null,"dependencies":[],"blockedBy":[],"workspaceId":"general",
+            "sourceTaskId":null,"dependencies":[],"blockedBy":[],"spaceId":"general",
             "title":"Verify the build","status":"held","createdAtMs":10,
             "updatedAtMs":20,"finishedAtMs":null,
             "claimedWorkerId":null,"slotId":null,"executorKind":null,

@@ -18,4 +18,4 @@ mod reports;
 mod sessions;
 mod trust;
 mod ui;
-mod workspaces;
+mod spaces;

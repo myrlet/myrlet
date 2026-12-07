@@ -150,7 +150,7 @@ fn truncate_description(value: &str) -> String {
 pub enum ContextValidationError {
     #[error("prompt and skill names must be ASCII tokens of at most 64 characters")]
     InvalidName,
-    #[error("a binding scope must be hub, workspace:<id>, or worker:<id>")]
+    #[error("a binding scope must be hub, space:<id>, or worker:<id>")]
     InvalidScope,
     #[error("a binding list must not repeat a name")]
     DuplicateBinding,

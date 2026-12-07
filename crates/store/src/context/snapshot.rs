@@ -6,21 +6,21 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use myrlet_protocol::{
     Binding, BindingScope, ClaimContextSnapshot, ContextPrompt, ContextSkill, ContextSkillFile,
-    TaskId, WorkerId, WorkspaceId, MAX_CONTEXT_SNAPSHOT_BYTES,
+    TaskId, WorkerId, SpaceId, MAX_CONTEXT_SNAPSHOT_BYTES,
 };
 
 use crate::context::catalog::load_files;
 use crate::error::StoreError;
 
-/// Resolve Hub, Workspace, and claiming Worker bindings, then enforce the fixed 1 MiB budget.
+/// Resolve Hub, Space, and claiming Worker bindings, then enforce the fixed 1 MiB budget.
 pub fn resolve_context_snapshot(
     conn: &Connection,
-    workspace_id: &WorkspaceId,
+    space_id: &SpaceId,
     worker_id: &WorkerId,
 ) -> Result<ClaimContextSnapshot, StoreError> {
     let scopes = [
         BindingScope::Hub,
-        BindingScope::Workspace(workspace_id.clone()),
+        BindingScope::Space(space_id.clone()),
         BindingScope::Worker(worker_id.clone()),
     ];
     let mut bindings = Vec::with_capacity(scopes.len());
@@ -28,14 +28,14 @@ pub fn resolve_context_snapshot(
         bindings.push(load_binding(conn, &scope.as_str())?);
     }
     let worker_prompts: HashSet<&str> = bindings[2].prompts.iter().map(String::as_str).collect();
-    let workspace_prompts: HashSet<&str> = bindings[1].prompts.iter().map(String::as_str).collect();
+    let space_prompts: HashSet<&str> = bindings[1].prompts.iter().map(String::as_str).collect();
 
     let mut prompts = Vec::new();
     for (index, binding) in bindings.iter().enumerate() {
         for name in &binding.prompts {
             // A repeated name appears once at its most specific position.
             if (index == 0
-                && (workspace_prompts.contains(name.as_str())
+                && (space_prompts.contains(name.as_str())
                     || worker_prompts.contains(name.as_str())))
                 || (index == 1 && worker_prompts.contains(name.as_str()))
             {
@@ -81,7 +81,7 @@ pub fn resolve_context_snapshot(
     }
 
     let snapshot = ClaimContextSnapshot {
-        workspace_id: workspace_id.clone(),
+        space_id: space_id.clone(),
         prompts,
         skills,
     };

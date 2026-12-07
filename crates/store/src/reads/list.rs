@@ -32,10 +32,10 @@ impl TaskFilter {
                 rusqlite::types::Value::Text(parent.as_str().to_owned()),
             ));
         }
-        if let Some(workspace_id) = &query.workspace_id {
+        if let Some(space_id) = &query.space_id {
             predicates.push((
-                "t.workspace_id = ?",
-                rusqlite::types::Value::Text(workspace_id.as_str().to_owned()),
+                "t.space_id = ?",
+                rusqlite::types::Value::Text(space_id.as_str().to_owned()),
             ));
         }
         if let Some(worker) = &query.claimed_worker_id {

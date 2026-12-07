@@ -1,4 +1,4 @@
-//! Task submission, show, cancellation, activity, retry, and workspace catalog commands.
+//! Task submission, show, cancellation, activity, retry, and space catalog commands.
 
 use crate::support::*;
 
@@ -377,19 +377,19 @@ async fn retry_resubmits_the_source_definition_as_a_new_linked_task() {
 }
 
 #[tokio::test]
-async fn workspaces_manage_the_catalog_and_tasks_filter_by_workspace() {
+async fn spaces_manage_the_catalog_and_tasks_filter_by_space() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
 
-    let (raw, _) = ok(&["--json", "workspaces", "list"], &url).await;
+    let (raw, _) = ok(&["--json", "spaces", "list"], &url).await;
     let value: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(value["workspaces"][0]["id"], "general");
+    assert_eq!(value["spaces"][0]["id"], "general");
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "GET");
-    assert_eq!(recorded.path, "/v1/workspaces");
+    assert_eq!(recorded.path, "/v1/spaces");
 
     let (raw, _) = ok(
-        &["--json", "workspaces", "add", "ops", "--name", "Operations"],
+        &["--json", "spaces", "add", "ops", "--name", "Operations"],
         &url,
     )
     .await;
@@ -397,14 +397,14 @@ async fn workspaces_manage_the_catalog_and_tasks_filter_by_workspace() {
     assert_eq!(value["id"], "ops");
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "POST");
-    assert_eq!(recorded.path, "/v1/workspaces");
+    assert_eq!(recorded.path, "/v1/spaces");
     assert_eq!(recorded.body["id"], "ops");
     assert_eq!(recorded.body["name"], "Operations");
 
     let (_raw, _) = ok(
         &[
             "--json",
-            "workspaces",
+            "spaces",
             "update",
             "ops",
             "--name",
@@ -415,13 +415,13 @@ async fn workspaces_manage_the_catalog_and_tasks_filter_by_workspace() {
     .await;
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "PATCH");
-    assert_eq!(recorded.path, "/v1/workspaces/ops");
+    assert_eq!(recorded.path, "/v1/spaces/ops");
     assert_eq!(recorded.body["name"], "Build Ops");
 
-    let (raw, _) = ok(&["--json", "workspaces", "remove", "ops"], &url).await;
+    let (raw, _) = ok(&["--json", "spaces", "remove", "ops"], &url).await;
     let value: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(value["removed"], true);
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.method, "DELETE");
-    assert_eq!(recorded.path, "/v1/workspaces/ops");
+    assert_eq!(recorded.path, "/v1/spaces/ops");
 }

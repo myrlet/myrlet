@@ -53,20 +53,20 @@ impl From<StoreError> for ApiError {
                 "CapabilityInUse",
                 "a non-terminal task still requires this capability",
             ),
-            StoreError::WorkspaceExists => (
+            StoreError::SpaceExists => (
                 StatusCode::CONFLICT,
-                "WorkspaceExists",
-                "a workspace with this id already exists",
+                "SpaceExists",
+                "a space with this id already exists",
             ),
-            StoreError::WorkspaceInUse => (
+            StoreError::SpaceInUse => (
                 StatusCode::CONFLICT,
-                "WorkspaceInUse",
-                "a task still references this workspace",
+                "SpaceInUse",
+                "a task still references this space",
             ),
-            StoreError::WorkspaceProtected => (
+            StoreError::SpaceProtected => (
                 StatusCode::CONFLICT,
-                "WorkspaceProtected",
-                "the general workspace cannot be deleted",
+                "SpaceProtected",
+                "the general space cannot be deleted",
             ),
             StoreError::OwnerTierRequired => {
                 return Self::forbidden(

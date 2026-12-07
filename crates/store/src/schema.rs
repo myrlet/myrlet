@@ -57,14 +57,14 @@ fn apply(conn: &Connection, sql: &str) -> Result<(), rusqlite::Error> {
 }
 
 const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS workspaces (
+CREATE TABLE IF NOT EXISTS spaces (
     id            TEXT PRIMARY KEY NOT NULL,
     name          TEXT NOT NULL,
     created_at_ms INTEGER NOT NULL,
     updated_at_ms INTEGER NOT NULL
 );
 
-INSERT OR IGNORE INTO workspaces (id, name, created_at_ms, updated_at_ms)
+INSERT OR IGNORE INTO spaces (id, name, created_at_ms, updated_at_ms)
 VALUES ('general', 'General', 0, 0);
 
 CREATE TABLE IF NOT EXISTS prompts (
@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     root_task_id           TEXT NOT NULL,
     depth                  INTEGER NOT NULL,
     source_task_id         TEXT,
-    workspace_id           TEXT NOT NULL REFERENCES workspaces(id),
+    space_id           TEXT NOT NULL REFERENCES spaces(id),
     title                  TEXT NOT NULL,
     definition_json        TEXT NOT NULL,
     status                 TEXT NOT NULL,
@@ -279,7 +279,7 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at_ms);
-CREATE INDEX IF NOT EXISTS idx_tasks_workspace ON tasks(workspace_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_space ON tasks(space_id);
 -- Worker-scoped reads and task reads authorize by the committing claim.
 CREATE INDEX IF NOT EXISTS idx_tasks_claimed ON tasks(claimed_worker_id);
 -- Reverse dependency lookups (a Task's direct dependents) need their own index.
@@ -315,19 +315,19 @@ mod tests {
         )
         .unwrap();
 
-        let error = initialize(&conn).expect_err("the legacy tasks table has no workspace_id");
-        assert!(error.to_string().contains("workspace_id"), "{error}");
+        let error = initialize(&conn).expect_err("the legacy tasks table has no space_id");
+        assert!(error.to_string().contains("space_id"), "{error}");
 
         // The failed DDL batch left no new table or seed row behind.
-        assert!(!table_names(&conn).contains(&"workspaces".to_string()));
-        let workspaces: i64 = conn
+        assert!(!table_names(&conn).contains(&"spaces".to_string()));
+        let spaces: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'workspaces'",
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'spaces'",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(workspaces, 0);
+        assert_eq!(spaces, 0);
 
         // The operator's legacy data is untouched: no destructive rewrite or drop.
         let mut stmt = conn.prepare("PRAGMA table_info(tasks)").unwrap();
@@ -337,7 +337,7 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert!(columns.contains(&"category".to_string()));
-        assert!(!columns.contains(&"workspace_id".to_string()));
+        assert!(!columns.contains(&"space_id".to_string()));
     }
 
     #[test]
@@ -350,7 +350,7 @@ mod tests {
                  id TEXT PRIMARY KEY,
                  parent_task_id TEXT,
                  root_task_id TEXT,
-                 workspace_id TEXT,
+                 space_id TEXT,
                  claimed_worker_id TEXT,
                  status TEXT,
                  created_at_ms INTEGER,
@@ -363,17 +363,17 @@ mod tests {
         let error = initialize(&conn).expect_err("the previous schema must fail closed");
         assert!(error.to_string().contains("terminal_at_ms"), "{error}");
         // The whole initialization rolled back: no partial catalog or seed rows.
-        assert!(!table_names(&conn).contains(&"workspaces".to_string()));
+        assert!(!table_names(&conn).contains(&"spaces".to_string()));
     }
 
     #[test]
     fn a_fresh_database_gets_the_catalog_and_seed_in_one_commit() {
         let conn = Connection::open_in_memory().unwrap();
         initialize(&conn).unwrap();
-        assert!(table_names(&conn).contains(&"workspaces".to_string()));
+        assert!(table_names(&conn).contains(&"spaces".to_string()));
         let general: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM workspaces WHERE id = 'general'",
+                "SELECT COUNT(*) FROM spaces WHERE id = 'general'",
                 [],
                 |row| row.get(0),
             )

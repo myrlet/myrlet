@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{TaskId, WorkspaceId};
+use crate::id::{TaskId, SpaceId};
 
 /// Maximum bytes of text returned by one paged local context read.
 pub const MAX_CONTEXT_PAGE_BYTES: usize = 64 * 1024;
@@ -31,7 +31,7 @@ pub struct ContextIndexSkill {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextIndex {
-    pub workspace_id: WorkspaceId,
+    pub space_id: SpaceId,
     pub prompts: Vec<ContextIndexPrompt>,
     pub skills: Vec<ContextIndexSkill>,
     /// `true` when the entry or serialized-reply bound clipped either list.
