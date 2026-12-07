@@ -53,11 +53,30 @@ readonly SERVICE_GID=10001
 # provides; keeping Hub and Worker off root preserves the documented image boundary.
 # Outside the image (an integration test run by an ordinary user) there is no root to
 # drop from, so the command runs as the invoking user.
+#
+# This is the only way the entrypoint writes or configures anything inside the shared
+# service data root: as root, a write or chown through a service-controlled path would let
+# the service user redirect it, so service-data initialization runs under this identity.
 as_service() {
   if [ "$(id -u)" -eq 0 ] && command -v setpriv >/dev/null 2>&1; then
     setpriv --reuid="$SERVICE_UID" --regid="$SERVICE_GID" --clear-groups "$@"
   else
     "$@"
+  fi
+}
+
+# Run one command as the invoking (service) user, failing closed rather than escalating.
+is_root() { [ "$(id -u)" -eq 0 ]; }
+
+# Refuse a managed path that is a symlink, so a configuration write or bind-mount cannot be
+# redirected outside the intended directory. An existing non-directory is refused too.
+refuse_symlinked_dir() {
+  local path="$1"
+  if [ -L "$path" ]; then
+    die "refusing to use ${path}: it is a symlink; the entrypoint only writes real directories under MYRLET_HOME."
+  fi
+  if [ -e "$path" ] && [ ! -d "$path" ]; then
+    die "refusing to use ${path}: it exists and is not a directory."
   fi
 }
 
@@ -112,9 +131,14 @@ export MYRLET_HOME
 # file itself stays out of any directory the service user can replace.
 MYRLET_ADMIN_HOME="${MYRLET_ADMIN_HOME:-/var/lib/myrlet-operator}"
 export MYRLET_ADMIN_HOME
-if [ "$(id -u)" -eq 0 ]; then
-  # Root creates and owns the service data root; the Hub and Worker then run as UID 10001.
-  install -d -m 0700 -o "$SERVICE_UID" -g "$SERVICE_GID" "$MYRLET_HOME"
+# Root does exactly one privileged data-root step: create the service data root itself
+# (0700, owned by the service identity) when it is absent. Every directory and file beneath
+# it is then created by the service identity, never by root, so no privileged write or chown
+# ever follows a path the service user can replace. The operator's own files (a mounted
+# hub.yaml or worker.yaml) are never owned or chmod-ed.
+if is_root; then
+  [ -e "$MYRLET_HOME" ] || install -d -m 0700 -o "$SERVICE_UID" -g "$SERVICE_GID" "$MYRLET_HOME"
+  # The private Admin credential home is root-owned and lives outside the shared data root.
   install -d -m 0700 -o 0 -g 0 "$MYRLET_ADMIN_HOME"
 else
   # An unprivileged test run has no second identity to protect; keep the home private to
@@ -140,21 +164,12 @@ export MYRLET_WORKER_EXECUTION_BOUNDARY
 # of that same port.
 hub_dir="${MYRLET_HOME}/hub"
 hub_config="${hub_dir}/hub.yaml"
-# The Hub runs as the service identity and must own its state subtree.
-if [ "$(id -u)" -eq 0 ]; then
-  install -d -m 0700 -o "$SERVICE_UID" -g "$SERVICE_GID" "$hub_dir"
-else
-  install -d -m 0700 "$hub_dir"
-fi
+# The Hub's state subtree and default configuration are created by the service identity.
+refuse_symlinked_dir "$hub_dir"
+as_service install -d -m 0700 "$hub_dir"
 if [ ! -f "$hub_config" ]; then
   log "no hub configuration at ${hub_config}; writing the default bindAddr 0.0.0.0:4140"
-  (
-    umask 077
-    printf 'bindAddr: 0.0.0.0:4140\n' >"$hub_config"
-  )
-  if [ "$(id -u)" -eq 0 ]; then
-    chown "$SERVICE_UID:$SERVICE_GID" "$hub_config"
-  fi
+  as_service sh -c 'umask 077 && printf "bindAddr: 0.0.0.0:4140\n" > "$1"' _ "$hub_config"
 fi
 if [ ! -r "$hub_config" ]; then
   die "cannot read the hub configuration at ${hub_config}."
@@ -296,11 +311,8 @@ if [ ! -f "$worker_credentials" ]; then
     die "could not extract an enrollmentCode from the Hub response: ${enroll_json}"
   fi
   # `worker pair` writes the Hub-assigned identity to credentials.json.
-  if [ "$(id -u)" -eq 0 ]; then
-    install -d -m 0700 -o "$SERVICE_UID" -g "$SERVICE_GID" "$worker_dir"
-  else
-    install -d -m 0700 "$worker_dir"
-  fi
+  refuse_symlinked_dir "$worker_dir"
+as_service install -d -m 0700 "$worker_dir"
   if ! pair_out="$(printf '%s\n' "$code" | as_service "$WORKER_BIN" pair --hub-url "$local_hub_url" 2>&1)"; then
     die "pairing the local worker failed: ${pair_out}"
   fi
@@ -330,17 +342,13 @@ log "local worker identity ${local_worker_id}"
 # (`0600`), hence the explicit `umask 077` around the write.
 if [ ! -f "$worker_config" ]; then
   log "writing default worker configuration to ${worker_config}"
-  if [ "$(id -u)" -eq 0 ]; then
-    install -d -m 0700 -o "$SERVICE_UID" -g "$SERVICE_GID" "$worker_dir"
-  else
-    install -d -m 0700 "$worker_dir"
-  fi
-  (
-    umask 077
-    {
-      printf 'hub: %s\n' "$local_hub_url"
-      # Quoted heredoc: the shell snippet below must reach the file verbatim.
-      cat <<'WORKER_YAML'
+  as_service install -d -m 0700 "$worker_dir"
+  # The default configuration is generated into a private service-owned temp file, then
+  # renamed into place. The quoted heredoc keeps the demo executor's shell verbatim, and the
+  # Hub URL is substituted afterwards so the body is not re-expanded by this shell.
+  worker_config_tmp="${worker_dir}/.worker.yaml.tmp.$$"
+  as_service sh -c 'umask 077 && cat > "$1"' _ "$worker_config_tmp" <<'WORKER_YAML'
+hub: __HUB_URL__
 slots: 2
 capabilities: [shell]
 executors:
@@ -367,11 +375,9 @@ executors:
           "${MYRLET_CLI_BIN:-myrlet}" progress sync "$task" >&2 || echo "demo harness: progress sync was not confirmed" >&2
         fi
 WORKER_YAML
-    } >"$worker_config"
-  )
-  if [ "$(id -u)" -eq 0 ]; then
-    chown "$SERVICE_UID:$SERVICE_GID" "$worker_config"
-  fi
+  # Substitute the Hub URL and rename into place under the service umask, so the final
+  # worker.yaml stays `0600` (a separate write would reset the mode).
+  as_service sh -c 'set -e; umask 077; f="$1"; u="$2"; tmp="$f.sub"; sed "s|__HUB_URL__|$u|g" "$f" > "$tmp"; mv -f "$tmp" "$f"; mv -f "$f" "$3"' _ "$worker_config_tmp" "$local_hub_url" "$worker_config"
 fi
 
 # Fail fast on a user-mounted, invalid `worker.yaml` instead of crash-looping

@@ -127,15 +127,19 @@ impl Entrypoint {
         // stable hubId, and the credential row are created together before first start.
         let admin_home = home.join("operator-home");
         myrlet_protocol::ensure_private_dir(&admin_home).expect("admin home");
-        crate::harness::prepare_seeded_home(home, &hub_url);
+        // A deliberately hostile layout (a symlinked managed directory) is refused before any
+        // credential is needed; seeding it would only trip the same path safety the entrypoint
+        // is being tested for.
+        if !home.join("hub").is_symlink() {
+            crate::harness::prepare_seeded_home(home, &hub_url);
+        }
         // Copy the entrypoint's own credential into its root-only home.
-        std::fs::copy(
-            home.join("credentials.json"),
-            admin_home.join("credentials.json"),
-        )
-        .expect("copy admin credential into the root-only home");
+        if let Ok(bytes) = std::fs::read(home.join("credentials.json")) {
+            std::fs::write(admin_home.join("credentials.json"), bytes)
+                .expect("copy admin credential into the root-only home");
+        }
         #[cfg(unix)]
-        {
+        if admin_home.join("credentials.json").exists() {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(
                 admin_home.join("credentials.json"),
