@@ -27,7 +27,7 @@ Pre-release formats carry **no backward-compatibility obligation**. Change canon
 | [Workspaces](workspaces.md) | Logical Workspace catalog, Task `workspaceId` reference, catalog CRUD and authorization |
 | [Prompt and Skill Context](context.md) | Hub prompt/skill catalogs, Hub/Workspace/Worker bindings, claim snapshots, local index and paged reads |
 | [Authorization, Worker trust, and security](authorization.md) | Principals and three permission tiers, Admin Local Root and remote credential lifecycle, Device Authorization, Web authentication, Task ownership and per-Task authority, Task read visibility, Worker/Agent observability, Worker pairing and approval, the capability list, transport/filesystem safety, untrusted input, and the explicit no-sandbox Harness boundary |
-| [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the 9-frame matrix, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, local control socket, Deliverable staging/retry, and shutdown |
+| [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the closed WSS frame matrix, live Harness control, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, local control socket, Deliverable staging/retry, and shutdown |
 | [Harness integration](harness-integration.md) | Non-invasive adapter principles, the minimal adapter contract, native Session access and interaction, executors, the single unrestricted launch mode, startup prompt, Progress and Result files, `done`, Activity capture, run record, raw Task archive, reporting convergence |
 | [Hub API](hub-api.md) | HTTP/SSE wire contract: conventions, route tables, request/response DTO shapes, Deliverable Artifact/Link routes and errors, SSE mechanics and invalidation events, Global Snapshot shape, ingress bounds and shutdown behavior |
 | [Storage, configuration, and runtime state](storage.md) | `MYRLET_HOME` layout, single-instance locks, Hub SQLite concurrency model and tables, Hub Artifact files, Worker per-Task directory and `task.json`, `hub.yaml`, `worker.yaml`, environment variables, fixed constants, and overridable defaults |
@@ -59,6 +59,7 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Explicit no-sandbox Harness boundary and secrets handling | [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox) |
 | Worker topology, enrollment flow, WSS transport and frames | [Worker protocol](worker-protocol.md) |
 | Current connection | [Worker protocol — Current connection](worker-protocol.md#current-connection) |
+| Live Harness control and pending input transport | [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control) |
 | Wakeup and claim, handoff and idempotency | [Worker protocol — Wakeup and claim](worker-protocol.md#wakeup-and-claim) |
 | Restart recovery | [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery) |
 | Scheduling-change reload | [Worker protocol — Scheduling-change reload](worker-protocol.md#scheduling-change-reload) |
