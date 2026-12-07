@@ -1,6 +1,6 @@
 //! Local Worker command channel: the `myrlet` CLI's execution-local operations.
 //!
-//! A `done <task-id>`, `result check/sync/status <task-id>` call never touches the Hub
+//! A `context`, `progress`, `done`, or `result <task-id>` call never touches the Hub
 //! directly. It writes one line to the Worker's private control socket; the Worker
 //! resolves the recorded Task ID and rereads its own files. A Task ID from an old
 //! execution therefore cannot affect a newer Task that happens to reuse the same Slot.

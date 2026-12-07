@@ -12,7 +12,7 @@ use super::snapshot::{ContextSection, TaskContext};
 ///
 /// They come from the Worker, never from an optional Prompt, so they are present even when
 /// no Prompt is configured (`harness-integration.md#task-section-instructions`).
-pub fn task_instructions(
+pub(super) fn task_instructions(
     task_id: &TaskId,
     task_directory: &str,
     progress_file: &str,

@@ -84,7 +84,7 @@ pub(crate) fn free_port() -> u16 {
     }
 }
 
-/// The full Task record returned by `tasks show` (or the bare record when nested).
+/// The full Task record returned by `show` (or the bare record when nested).
 pub(crate) fn record(value: &serde_json::Value) -> Option<&serde_json::Value> {
     value.get("task").filter(|task| task.get("id").is_some())
 }
@@ -306,7 +306,7 @@ pub(crate) fn prepare_seeded_home(home: &Path, hub_url: &str) {
 
 /// Seed one Admin CLI credential into a fresh Hub data root before the Hub starts.
 ///
-/// The production bootstrap is `myrlet auth login` plus Local Root approval over
+/// The production bootstrap is `myrlet login` plus Local Root approval over
 /// `hub/admin.sock`; Local Root accepts only UID 0, and the cross-process suite runs as an
 /// ordinary user. This precondition therefore inserts an ordinary revocable credential row
 /// of exactly the kind Device Authorization issues. The full Device Authorization and Local

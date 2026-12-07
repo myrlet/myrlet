@@ -52,7 +52,7 @@ pub fn login_complete<W: Write>(
     writeln!(out, "  Stored at:     $MYRLET_HOME/credentials.json (0600)")
 }
 
-/// `auth status`.
+/// `whoami`.
 pub fn status<W: Write>(
     out: &mut W,
     hub_origin: &str,
@@ -67,7 +67,7 @@ pub fn status<W: Write>(
     Ok(())
 }
 
-/// `auth logout`.
+/// `logout`.
 pub fn logout<W: Write>(out: &mut W, removed: bool, _json: bool) -> io::Result<()> {
     if removed {
         writeln!(out, "Local Admin credential cleared.")
@@ -76,7 +76,7 @@ pub fn logout<W: Write>(out: &mut W, removed: bool, _json: bool) -> io::Result<(
     }
 }
 
-/// `auth devices list`: pending Device Authorization requests.
+/// `list devices`: pending Device Authorization requests.
 pub fn device_request_list<W: Write>(
     out: &mut W,
     requests: &[myrlet_protocol::AdminDeviceRequestSummary],
@@ -95,14 +95,14 @@ pub fn device_request_list<W: Write>(
     Ok(())
 }
 
-/// `auth devices list`: pending requests, then issued credentials (with the IDs to revoke).
+/// `list devices`: pending requests, then issued credentials (with the IDs to revoke).
 pub(crate) fn devices_list<W: Write>(out: &mut W, view: &DevicesListView) -> io::Result<()> {
     device_request_list(out, &view.requests)?;
     writeln!(out)?;
     credential_list(out, &view.credentials)
 }
 
-/// `auth devices list` also shows issued credentials so an operator can find the ID to
+/// `list devices` also shows issued credentials so an operator can find the ID to
 /// revoke. Used by the Hub-local list, which pairs both reads in one operation.
 pub fn credential_list<W: Write>(
     out: &mut W,
@@ -122,17 +122,17 @@ pub fn credential_list<W: Write>(
     Ok(())
 }
 
-/// `auth devices approve`.
+/// `approve device:<request-id>`.
 pub fn approved_device<W: Write>(out: &mut W, request_id: &str, _json: bool) -> io::Result<()> {
     writeln!(out, "Approved device request {request_id}.")
 }
 
-/// `auth devices deny`.
+/// `deny device:<request-id>`.
 pub fn denied_device<W: Write>(out: &mut W, request_id: &str, _json: bool) -> io::Result<()> {
     writeln!(out, "Denied device request {request_id}.")
 }
 
-/// `auth devices revoke`.
+/// `revoke credential:<credential-id>`.
 pub fn revoked_credential<W: Write>(
     out: &mut W,
     credential_id: &str,
@@ -141,7 +141,7 @@ pub fn revoked_credential<W: Write>(
     writeln!(out, "Revoked Admin credential {credential_id}.")
 }
 
-/// `auth web-token rotate`: shows the new token exactly once.
+/// `rotate web-token`: shows the new token exactly once.
 pub fn rotated_web_token<W: Write>(
     out: &mut W,
     response: &RotateWebAdminTokenResponse,

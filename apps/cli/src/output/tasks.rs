@@ -277,7 +277,7 @@ pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse) -> io::Result<(
     writeln!(out, "truncated: {}", tree.truncated)
 }
 
-/// Print one Task's claimability diagnostics (`tasks eligibility`).
+/// Print one Task's claimability diagnostics (`eligibility`).
 pub fn task_eligibility<W: Write>(out: &mut W, eligibility: &TaskEligibility) -> io::Result<()> {
     writeln!(out, "Task: {}", eligibility.task_id)?;
     writeln!(out, "Claimable: {}", eligibility.claimable)?;

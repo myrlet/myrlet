@@ -9,12 +9,12 @@ use std::path::Path;
 
 use crate::harness::{worker_json, Cli};
 
-/// The status of a Task record returned by `tasks submit` or `tasks cancel`.
+/// The status of a Task record returned by `submit` or `cancel`.
 pub(crate) fn status(value: &serde_json::Value) -> &str {
     value["status"].as_str().unwrap_or("")
 }
 
-/// The status inside a `tasks show` response, which wraps the record under `task`.
+/// The status inside a `show` response, which wraps the record under `task`.
 pub(crate) fn show_status(value: &serde_json::Value) -> &str {
     value["task"]["status"].as_str().unwrap_or("")
 }
@@ -52,8 +52,8 @@ pub(crate) fn finished_with_result(cli: &Cli<'_>, id: &str, expected: &str) -> O
 /// The Task once it has finished with the expected Progress relayed.
 ///
 /// Finish and Progress are reconciled independently (Finish first, then Activity, Progress,
-/// and Result), so `finished` alone does not prove Progress arrived. The full `tasks show`
-/// record carries the ordered steps; `tasks list` returns the derived summary, so both
+/// and Result), so `finished` alone does not prove Progress arrived. The full `show`
+/// record carries the ordered steps; `list tasks` returns the derived summary, so both
 /// facts are read from the two authoritative views in one pass.
 pub(crate) fn finished_with_progress(
     cli: &Cli<'_>,
@@ -74,7 +74,7 @@ pub(crate) fn finished_with_progress(
     (title == expected_title).then_some(summary)
 }
 
-/// The `tasks list` summary for one Task, when the page carries it.
+/// The `list tasks` summary for one Task, when the page carries it.
 pub(crate) fn summary_of(cli: &Cli<'_>, id: &str) -> Option<serde_json::Value> {
     let page = cli.run(&["--json", "list", "tasks"]);
     page["tasks"]

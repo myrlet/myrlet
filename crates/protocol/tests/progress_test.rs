@@ -1,5 +1,5 @@
 //! Progress contract coverage: file validation, normalization, stable digest bytes,
-//! summary derivation, flat wire envelope, step estimates, and the local `progress sync`
+//! summary derivation, flat wire envelope, step estimates, and the local `progress`
 //! command.
 
 use myrlet_protocol::{LocalCommand, ProgressStep, TaskId};

@@ -122,7 +122,7 @@ Every operation of the previous nested CLI maps to exactly one flat command. Rem
 
 | Previous command | Command |
 | --- | --- |
-| `tasks list …` / `tasks show <id>` | `list tasks …` / `show <task-id>` |
+| `tasks list …` / `tasks show <id>` | `list tasks …` (`--workspace` is now `--space`) / `show <task-id>` |
 | `tasks tree` / `tasks activity` / `tasks eligibility <id>` | `tree` / `activity` / `eligibility <task-id>` |
 | `tasks submit` / `tasks import` / `tasks retry` | `submit` / `import` / `retry` |
 | `tasks update <id> …` | `update <task-id> …` (`--workspace` is now `--space`) |

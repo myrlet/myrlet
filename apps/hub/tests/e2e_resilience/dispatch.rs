@@ -229,7 +229,7 @@ async fn a_task_preferring_the_non_default_executor_runs_on_that_kind() {
         "stop preferred-kind task",
     ]);
     assert_eq!(status(&cancelled), "cancelled", "cancel: {cancelled}");
-    // `tasks cancel` returns once the Hub marks the Task cancelled, but the Worker only
+    // `cancel` returns once the Hub marks the Task cancelled, but the Worker only
     // learns about it over WSS. SIGTERM before the Worker has reported the cancellation
     // leaves a genuinely running execution that `drain` correctly waits on up to its
     // configured `shutdownTimeoutMs`, which exceeds the harness's 5s clean-exit bound.

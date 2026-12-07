@@ -155,7 +155,7 @@ export function AdminAccessPanel({ open, onClose, client }: AdminAccessPanelProp
               Admin access
             </h2>
             <p className="dialog-description">
-              Approve CLI devices that ran <code>myrlet auth login</code>, and revoke
+              Approve CLI devices that ran <code>myrlet login</code>, and revoke
               any issued Admin CLI credential. The shared Web Admin Token is never shown.
             </p>
           </div>

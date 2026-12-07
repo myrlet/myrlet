@@ -97,7 +97,7 @@ One tool call is the target. Harnesses apply their own inline limits to command 
 
 The named Prompt catalog, the Skill catalog, ordered bindings, and paged Context reads are removed. A redesign of reusable Catalog or Skill content is deferred; until then Myrlet stores no Skill content. Harnesses own their skills: install a skill, including the shipped [Myrlet Agent Skill](../../skills/myrlet/SKILL.md), through each Harness's native mechanism, or fold the guidance a Task needs into the relevant scoped Prompt.
 
-Operator content is never silently discarded. A Hub database created before this cutover is neither rewritten nor deleted: the Hub refuses to start on it ([Storage — Pre-release schema policy](storage.md#tables)). Before upgrading, export the effective content with the previous CLI (`myrlet prompts read <name>`, `myrlet skills read <name>`, `myrlet bindings show <scope>`), start the new Hub from a fresh `hub.sqlite`, and write one Prompt per scope with `myrlet update prompt:<scope> --file <path>`.
+Operator content is never silently discarded. A Hub database created before this cutover is neither rewritten nor deleted: the Hub refuses to start on it ([Storage — Schema cutover](storage.md#schema-cutover)). Before upgrading, export the effective content with the previous CLI (`myrlet prompts read <name>`, `myrlet skills read <name>`, `myrlet bindings show <scope>`), start the new Hub from a fresh `hub.sqlite`, move each Worker's pre-cutover `worker/tasks/` aside (the Worker refuses to load old `task.json` records), and write one Prompt per scope with `myrlet update prompt:<scope> --file <path>`.
 
 ## Non-goals
 

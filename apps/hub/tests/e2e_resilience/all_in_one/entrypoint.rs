@@ -282,7 +282,7 @@ impl Entrypoint {
     /// The entrypoint keeps its Admin CLI credential in the root-only `MYRLET_ADMIN_HOME`
     /// (under the test's disposable tree here). This fixture copies it into a separate
     /// operator home so a test can never disturb the entrypoint's own copy, exactly as a
-    /// remote operator's `myrlet auth login` produces an independent credential.
+    /// remote operator's `myrlet login` produces an independent credential.
     fn operator_home(&self, home: &Path) -> Option<PathBuf> {
         let source = home.join("operator-home").join("credentials.json");
         let operator_home = home.join("operator-home");

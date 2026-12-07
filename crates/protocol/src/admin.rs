@@ -198,7 +198,7 @@ impl AdminCredentials {
 /// Failure to load the Admin credential document.
 #[derive(Debug, thiserror::Error)]
 pub enum AdminCredentialsError {
-    #[error("no Admin credential at {0:?}; run `myrlet auth login` first")]
+    #[error("no Admin credential at {0:?}; run `myrlet login` first")]
     Missing(PathBuf),
     #[error("Admin credential at {path:?} is unreadable: {source}")]
     Unreadable {

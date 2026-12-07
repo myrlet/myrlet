@@ -158,7 +158,7 @@ async fn snapshot_progress(hub_url: &str, task: &str) -> Option<Value> {
         .cloned()
 }
 
-/// The full `progress` step array from `tasks show`.
+/// The full `progress` step array from `show`.
 fn detail_steps(cli: &Cli<'_>, task: &str) -> Option<Value> {
     record(&show(cli, task))?.get("progress").cloned()
 }

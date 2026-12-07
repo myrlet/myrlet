@@ -1,8 +1,8 @@
 //! Logical Spaces: a stable Task grouping and display name.
 //!
-//! A Space is a logical Task context only. It is not a filesystem space,
-//! worktree, Harness Session, sandbox, or security boundary (`spaces.md`). Reusable
-//! prompt content lives only in the Hub-managed prompt catalog and its bindings.
+//! A Space is a logical Task grouping only. It is not a filesystem workspace,
+//! worktree, Harness Session, sandbox, or security boundary (`spaces.md`). Its optional
+//! Space Prompt is a scoped Prompt (`space:<id>`), not a Space field.
 
 use serde::{Deserialize, Serialize};
 

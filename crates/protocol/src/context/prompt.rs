@@ -51,15 +51,6 @@ impl PromptScope {
             Self::Worker(id) => id.to_string(),
         }
     }
-
-    /// Human scope label used in Context placeholders.
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Hub => "Hub",
-            Self::Space(_) => "Space",
-            Self::Worker(_) => "Worker",
-        }
-    }
 }
 
 /// One configured scoped Prompt with its full text.
@@ -124,11 +115,9 @@ pub fn validate_prompt_text(text: &str) -> Result<(), PromptValidationError> {
     Ok(())
 }
 
-/// Rejection reasons for a Prompt ID or text.
+/// Rejection reasons for Prompt text.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PromptValidationError {
-    #[error("a Prompt ID must be hub, space:<space-id>, or worker:<worker-id>")]
-    InvalidId,
     #[error("prompt text must not be empty")]
     Empty,
     #[error("prompt text must not contain NUL")]

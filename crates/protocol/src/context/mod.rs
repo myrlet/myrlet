@@ -13,7 +13,6 @@ pub use prompt::{
     validate_prompt_text, DeletePromptResponse, Prompt, PromptListResponse, PromptScope,
     PromptSummary, PromptValidationError, PutPromptRequest, HUB_PROMPT_NAME, MAX_PROMPT_TEXT_BYTES,
 };
-pub use render::task_instructions;
 pub use snapshot::{
     ClaimContextSnapshot, ContextSection, ContextTask, TaskContext, MAX_CONTEXT_BYTES,
 };

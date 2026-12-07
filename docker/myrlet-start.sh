@@ -127,7 +127,7 @@ export MYRLET_HOME
 
 # This entrypoint's Admin CLI credential lives in a root-only home, never in the shared
 # data root that the Worker and every Harness can write. Hub Local Root is reached by
-# passing the Hub's MYRLET_HOME to the explicit `auth local` calls below; the credential
+# passing the Hub's MYRLET_HOME to the explicit `--local` calls below; the credential
 # file itself stays out of any directory the service user can replace.
 MYRLET_ADMIN_HOME="${MYRLET_ADMIN_HOME:-/var/lib/myrlet-operator}"
 export MYRLET_ADMIN_HOME
@@ -298,12 +298,12 @@ worker_config="${worker_dir}/worker.yaml"
 # Security & Trust policies, so any other Worker enrolled with the same Hub keeps
 # whatever approval and review rules the operator set. Instead it approves and
 # applies configuration for this one local Worker, identified by the `workerId`
-# bound in this image's credential file — never by position in `workers list`.
+# bound in this image's credential file — never by position in `list workers`.
 if [ ! -f "$worker_credentials" ]; then
   log "no worker credentials in ${worker_credentials}; enrolling a local worker"
   if ! enroll_json="$(MYRLET_HOME="$MYRLET_ADMIN_HOME" MYRLET_HUB_URL="$local_hub_url" \
     "$CLI_BIN" --json enroll)"; then
-    die "workers enroll failed against ${local_hub_url}."
+    die "enroll failed against ${local_hub_url}."
   fi
   # POSIX sed only: the image ships no Python and no jq.
   code="$(printf '%s' "$enroll_json" | sed -n 's/.*"enrollmentCode"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
@@ -323,7 +323,7 @@ fi
 # The credential binding this image wrote is the authoritative, restart-stable local
 # identity. Resolving it here — not only inside the first-boot branch — is what lets a
 # restarted container converge its own Worker. It is read from the local file, never
-# inferred from `workers list` order.
+# inferred from `list workers` order.
 if [ ! -f "$worker_credentials" ]; then
   die "no worker credentials at ${worker_credentials}; the local worker was never paired"
 fi
@@ -371,7 +371,7 @@ executors:
         done
         progress=""
         if [ -n "$task" ]; then
-          progress="$("$cli" context "$task" | sed -n 's/^Progress file: //p' | head -n 1)"
+          progress="$("$cli" context "$task" | sed -n 's/^Progress file: //p' | tail -n 1)"
         fi
         if [ -n "$task" ] && [ -n "$progress" ]; then
           printf '{"progress":[{"index":1,"title":"Handled by the local shell executor","status":"done","estimateMin":1}]}\n' >"$progress"
