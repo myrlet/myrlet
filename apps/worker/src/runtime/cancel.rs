@@ -47,6 +47,10 @@ impl RuntimeCore {
         heartbeat: Duration,
     ) -> Result<(), RuntimeError> {
         let entry = self.registry.entry(&cancel.task_id);
+        // A Task still being launched has no execution to cancel yet: wait for its launch,
+        // keeping the lease alive, so the answer is about the real execution.
+        let launched = Arc::clone(&entry.admission).lock_owned();
+        let _launched = self.heartbeat_until(sink, launched, heartbeat).await?;
         let _guard = entry.reconcile.lock().await;
         let Some(record) = self.store.get(&cancel.task_id) else {
             return self
@@ -95,11 +99,21 @@ impl RuntimeCore {
         execution_ref: &ExecutionRef,
         heartbeat: Duration,
     ) -> Result<CancelState, RuntimeError> {
-        let cancel = adapter.cancel(execution_ref);
-        tokio::pin!(cancel);
+        self.heartbeat_until(sink, adapter.cancel(execution_ref), heartbeat)
+            .await
+    }
+
+    /// Drive `future` to completion, sending a heartbeat every `heartbeat` meanwhile.
+    async fn heartbeat_until<T>(
+        &self,
+        sink: &mut HubSink,
+        future: impl std::future::Future<Output = T>,
+        heartbeat: Duration,
+    ) -> Result<T, RuntimeError> {
+        tokio::pin!(future);
         loop {
             tokio::select! {
-                state = &mut cancel => return Ok(state),
+                value = &mut future => return Ok(value),
                 () = tokio::time::sleep(heartbeat) => self.send_heartbeat(sink).await?,
             }
         }
@@ -190,19 +204,31 @@ impl RuntimeCore {
     pub(super) async fn drain(&self) {
         let budget = ShutdownBudget::new(Duration::from_millis(self.shutdown_timeout_ms()));
         let cancel_at = budget.cancel_at();
+        let mut cancelled = std::collections::HashSet::new();
         loop {
-            let pending = self.running_executions();
-            if pending.is_empty() {
+            // A launch still in flight may yet record an execution, so it is waited for too.
+            let launching = self.admissions_in_flight();
+            let pending: Vec<_> = self
+                .running_executions()
+                .into_iter()
+                .filter(|record| !cancelled.contains(&record.task_id))
+                .collect();
+            if pending.is_empty() && !launching {
                 return;
             }
             let now = tokio::time::Instant::now();
             if now >= cancel_at || budget.expired() {
-                self.cancel_executions(pending, budget).await;
-                return;
+                cancelled.extend(pending.iter().map(|record| record.task_id.clone()));
+                if !pending.is_empty() {
+                    self.cancel_executions(pending, budget).await;
+                }
+                if !launching || budget.expired() {
+                    return;
+                }
             }
             tokio::select! {
                 () = tokio::time::sleep(DRAIN_POLL) => {}
-                () = tokio::time::sleep_until(cancel_at) => {}
+                () = tokio::time::sleep_until(cancel_at), if now < cancel_at => {}
             }
         }
     }

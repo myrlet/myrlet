@@ -20,6 +20,7 @@ pub mod allow;
 pub mod auth;
 pub mod capabilities;
 pub mod context;
+pub mod control;
 pub mod events;
 pub mod ids;
 pub mod query;
@@ -75,6 +76,10 @@ pub fn build_router(state: HubState) -> Router {
         .route("/v1/tasks/:id/cancel", post(tasks::cancel_task))
         .route("/v1/tasks/:id/finish", post(tasks::finish_task))
         .route("/v1/tasks/:id/owner", post(tasks::take_ownership))
+        .route(
+            "/v1/tasks/:id/control",
+            get(control::task_control_status).post(control::task_control),
+        )
         .route("/v1/tasks/:id/eligibility", get(tasks::task_eligibility))
         .route("/v1/tasks/:id/activity", get(tasks::task_activity))
         .route("/v1/tasks/:id/archive", get(tasks::task_archive))
@@ -192,8 +197,18 @@ pub(crate) async fn authorize_command(
     state: &HubState,
     headers: &HeaderMap,
 ) -> Result<(String, Option<myrlet_store::access::CoordinationCredential>), ApiError> {
+    let credential = coordination_credential(state, headers).await?;
+    Ok((idempotency_key(headers)?, credential))
+}
+
+/// Authenticate a Task coordination caller (Admin or `owner`-tier Worker) without an
+/// `Idempotency-Key`: the identity is rechecked at the Store boundary.
+pub(crate) async fn coordination_credential(
+    state: &HubState,
+    headers: &HeaderMap,
+) -> Result<Option<myrlet_store::access::CoordinationCredential>, ApiError> {
     let caller = crate::auth::require_global_reader(state, headers).await?;
-    let credential = caller
+    caller
         .worker_id()
         .map(|worker_id| {
             let bearer = crate::auth::extract_bearer(headers).ok_or_else(ApiError::unauthorized)?;
@@ -202,8 +217,7 @@ pub(crate) async fn authorize_command(
                 bearer,
             ))
         })
-        .transpose()?;
-    Ok((idempotency_key(headers)?, credential))
+        .transpose()
 }
 
 fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {

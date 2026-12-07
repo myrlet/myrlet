@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod config;
+pub mod control_relay;
 pub mod error;
 pub mod http;
 pub mod local_admin;

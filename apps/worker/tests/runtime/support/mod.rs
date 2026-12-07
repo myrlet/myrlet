@@ -36,6 +36,8 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex;
 
 use myrlet_worker::TaskStore;
+
+pub mod interactive;
 use myrlet_worker_daemon::credentials::{save_credentials, WorkerCredentials};
 use myrlet_worker_daemon::runtime::WorkerRuntime;
 use myrlet_worker_daemon::WorkerConfig;
@@ -148,6 +150,8 @@ struct HubState {
     claim_fixture: Arc<Mutex<Option<ClaimFixture>>>,
     /// The Executor kind the Hub resolves for a claim.
     executor_kind: myrlet_protocol::ExecutorKind,
+    /// An authorized Session preference the claim reply carries, if any.
+    session_reuse: Option<myrlet_protocol::AuthorizedSessionReuse>,
     /// Return a server error for the first N Progress writes (a lost acknowledgement).
     progress_failures: Arc<AtomicUsize>,
     /// Reject or ambiguously fail the Nth Activity request (1-based attempt index).
@@ -414,10 +418,38 @@ impl Running {
 pub fn boot(hub: &StubHub, yaml: &str) -> Running {
     assert!(!hub.url.is_empty(), "the stub Hub has a URL");
     let (directory, home) = temp_home();
+    boot_in(directory, home, yaml, None)
+}
+
+/// Like [`boot`], with `adapter` installed for `kind` before the runtime starts.
+pub fn boot_with_adapter(
+    hub: &StubHub,
+    yaml: &str,
+    kind: myrlet_protocol::ExecutorKind,
+    adapter: Arc<dyn myrlet_worker::ExecutorAdapter>,
+) -> Running {
+    assert!(!hub.url.is_empty(), "the stub Hub has a URL");
+    let (directory, home) = temp_home();
+    boot_in(directory, home, yaml, Some((kind, adapter)))
+}
+
+/// Start one Worker runtime over an existing home (for example one seeded with records).
+pub fn boot_in(
+    directory: tempfile::TempDir,
+    home: MyrletHome,
+    yaml: &str,
+    adapter: Option<(
+        myrlet_protocol::ExecutorKind,
+        Arc<dyn myrlet_worker::ExecutorAdapter>,
+    )>,
+) -> Running {
     write_config(&home, yaml);
     save_credentials(&home.worker_credentials(), &credentials()).expect("credentials");
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime = WorkerRuntime::new(home.clone(), config, credentials()).expect("runtime");
+    if let Some((kind, adapter)) = adapter {
+        runtime.install_adapter(kind, adapter);
+    }
     let (shutdown, shutdown_rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
     Running {
@@ -627,6 +659,20 @@ pub async fn start_with_claim_fixture(
     .await
 }
 
+/// Start a stub Hub whose committed claim resolves `claude` and carries an authorized
+/// `sessionReuse` for `session_id`.
+pub async fn start_with_claude_session_reuse(session_id: &str) -> StubHub {
+    launch(Options {
+        executor_kind: Some(myrlet_protocol::ExecutorKind::Claude),
+        session_reuse: Some(myrlet_protocol::AuthorizedSessionReuse {
+            session_id: session_id.to_owned(),
+            session_source_task_id: myrlet_protocol::TaskId::new("task_source"),
+        }),
+        ..Options::default()
+    })
+    .await
+}
+
 /// Resolve claims as the `claude` Executor kind.
 pub async fn start_with_claude_executor() -> StubHub {
     launch(Options {
@@ -716,6 +762,8 @@ struct Options {
     claim_refused: bool,
     finish_fails: bool,
     executor_kind: Option<myrlet_protocol::ExecutorKind>,
+    /// An authorized Session preference the claim reply carries, if any.
+    session_reuse: Option<myrlet_protocol::AuthorizedSessionReuse>,
     progress_failures: usize,
     activity_fail_at: Option<(usize, StatusCode)>,
     /// A Result the stub already holds, so a replay is answered as a duplicate.
@@ -766,6 +814,7 @@ async fn launch(options: Options) -> StubHub {
         executor_kind: options
             .executor_kind
             .unwrap_or(myrlet_protocol::ExecutorKind::Process),
+        session_reuse: options.session_reuse,
         progress_failures: Arc::new(AtomicUsize::new(options.progress_failures)),
         activity_fail_at: options.activity_fail_at,
         activity_attempts: Arc::new(AtomicUsize::new(0)),
@@ -1507,6 +1556,7 @@ async fn claim(
                 serde_json::to_value(ClaimTaskResponse {
                     task: mismatched,
                     context: claim_snapshot(&state).await,
+                    session_reuse: None,
                 })
                 .expect("claim response json"),
             ),
@@ -1518,6 +1568,7 @@ async fn claim(
             let response = ClaimTaskResponse {
                 task: committed,
                 context: claim_snapshot(&state).await,
+                session_reuse: None,
             };
             return (
                 StatusCode::OK,
@@ -1553,6 +1604,7 @@ async fn claim(
             serde_json::to_value(ClaimTaskResponse {
                 task,
                 context: claim_snapshot(&state).await,
+                session_reuse: state.session_reuse.clone(),
             })
             .expect("claim response json"),
         ),

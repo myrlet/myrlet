@@ -19,16 +19,18 @@
 //! Executor `path` / `args`) applies without reconnecting.
 //!
 //! `RuntimeCore` methods live beside their concern under `runtime/`: session, claims,
-//! reports, progress, results, recovery, maintenance, cancel, shutdown, local, config_watch,
+//! reports, progress, results, recovery, maintenance, cancel, control, shutdown, local, config_watch,
 //! and the shared pending-intent/stamp rules in `intent`.
 
 mod activity;
+mod admission;
 mod archive_sync;
 mod blocking;
 mod cancel;
 mod claims;
 mod config_watch;
 mod context;
+mod control;
 mod deliverables;
 mod intent;
 mod local;
@@ -40,11 +42,12 @@ mod reports;
 mod results;
 mod session;
 mod session_coordinator;
+mod session_reuse;
 mod shutdown;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -108,6 +111,11 @@ pub(super) struct RuntimeCore {
     /// Bounded: end-of-handling is never dropped under backpressure.
     pub(super) on_exit: mpsc::Sender<HandlingEnded>,
     pub(super) on_exit_rx: Mutex<Option<mpsc::Receiver<HandlingEnded>>>,
+    /// Serializes native-Session admission: the busy check plus the persistence of the
+    /// Session being restored, so two Slots can never admit the same Session at once.
+    pub(super) session_admission: tokio::sync::Mutex<()>,
+    /// Registered Tasks whose launch is still running off the session loop.
+    pub(super) admitting: AtomicUsize,
 }
 
 impl WorkerRuntime {
@@ -157,6 +165,8 @@ impl WorkerRuntime {
                 registry: ActiveTaskRegistry::default(),
                 on_exit,
                 on_exit_rx: Mutex::new(Some(on_exit_rx)),
+                session_admission: tokio::sync::Mutex::new(()),
+                admitting: AtomicUsize::new(0),
             }),
         })
     }
@@ -203,6 +213,19 @@ impl WorkerRuntime {
         probe_task.abort();
         maintenance.abort();
         result
+    }
+
+    /// Replace the adapter for one Executor kind before [`WorkerRuntime::run`] starts, so an
+    /// embedding (or a test) can supply its own bridge. A later `worker.yaml` reload rebuilds
+    /// the configured adapters.
+    #[doc(hidden)]
+    pub fn install_adapter(&self, kind: ExecutorKind, adapter: Arc<dyn ExecutorAdapter>) {
+        self.core
+            .state
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .adapters
+            .insert(kind, adapter);
     }
 
     /// Operator-configured graceful shutdown drain bound.
@@ -306,7 +329,10 @@ impl RuntimeCore {
     }
 
     /// Connect, serve one session, and back off before reconnecting.
-    async fn connect_loop(&self, shutdown: &mut watch::Receiver<bool>) -> Result<(), RuntimeError> {
+    async fn connect_loop(
+        self: &Arc<Self>,
+        shutdown: &mut watch::Receiver<bool>,
+    ) -> Result<(), RuntimeError> {
         let mut backoff = INITIAL_BACKOFF;
         loop {
             if *shutdown.borrow() {

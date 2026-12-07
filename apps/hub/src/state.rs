@@ -4,13 +4,17 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use myrlet_protocol::WorkerId;
+use myrlet_protocol::{
+    ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload, WorkerId,
+    CONTROL_REPLY_TIMEOUT_MS,
+};
 use myrlet_store::HubStore;
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
 
 use myrlet_protocol::HubEventEnvelope;
 
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS};
+use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
 use crate::wakeup::{OversizedContexts, WakeupRotation, WakeupScanCursor};
 
 /// Outbound frame queue depth of one live Worker session.
@@ -20,7 +24,30 @@ pub const CONNECTION_QUEUE: usize = 256;
 /// every Worker HTTP write must present; a superseded session is dropped and closed.
 pub struct LiveWorker {
     pub connection_id: String,
-    pub tx: mpsc::Sender<String>,
+    pub tx: mpsc::Sender<Outbound>,
+}
+
+/// One queued outbound frame. A live control request carries its [`ControlGuard`], so the
+/// socket discards the frame instead of writing it once its pending entry is gone.
+pub struct Outbound {
+    pub frame: String,
+    pub control: Option<ControlGuard>,
+}
+
+impl Outbound {
+    /// Whether this frame may be written now (always, unless it is a stale control frame).
+    pub fn writable(&self) -> bool {
+        self.control.as_ref().is_none_or(ControlGuard::claim_write)
+    }
+}
+
+impl From<String> for Outbound {
+    fn from(frame: String) -> Self {
+        Self {
+            frame,
+            control: None,
+        }
+    }
 }
 
 /// Per-Worker serialization fence that orders connection replacement against a session's
@@ -59,6 +86,8 @@ pub struct HubState {
     pub(crate) oversized_contexts: Arc<OversizedContexts>,
     /// Coalesced wakeup signal; a burst of commands leaves at most one pending scan.
     pub(crate) wakeup_notify: Arc<Notify>,
+    /// Outstanding live control requests; in memory only, never persisted.
+    pub control: Arc<ControlRelay>,
 }
 
 impl HubState {
@@ -79,6 +108,9 @@ impl HubState {
             wakeup_cursor: Arc::new(AsyncMutex::new(WakeupScanCursor::default())),
             oversized_contexts: Arc::new(OversizedContexts::default()),
             wakeup_notify: Arc::new(Notify::new()),
+            control: Arc::new(ControlRelay::new(std::time::Duration::from_millis(
+                CONTROL_REPLY_TIMEOUT_MS,
+            ))),
         }
     }
 
@@ -164,11 +196,17 @@ impl HubState {
     /// inside the same fence, so inventory and current connection always come from one
     /// session and a rotate/revoke that committed first is observed before admission.
     pub(crate) fn install_connection(&self, worker_id: WorkerId, live: LiveWorker) {
-        let mut guard = self
-            .connections
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        drop(guard.insert(worker_id, live));
+        let replaced = {
+            let mut guard = self
+                .connections
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.insert(worker_id.clone(), live)
+        };
+        if let Some(replaced) = replaced {
+            self.control
+                .connection_ended(&worker_id, &replaced.connection_id);
+        }
     }
 
     /// Run `f` while holding the per-Worker fence and confirming `connection_id` is still
@@ -195,26 +233,37 @@ impl HubState {
     }
 
     /// Remove a session only while it is still the Worker's current one.
+    ///
+    /// Live control requests queued on that session settle either way: the session ended.
     pub fn unregister_connection(&self, worker_id: &WorkerId, connection_id: &str) {
-        let mut guard = self
-            .connections
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        if guard
-            .get(worker_id)
-            .is_some_and(|live| live.connection_id == connection_id)
         {
-            drop(guard.remove(worker_id));
+            let mut guard = self
+                .connections
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            if guard
+                .get(worker_id)
+                .is_some_and(|live| live.connection_id == connection_id)
+            {
+                drop(guard.remove(worker_id));
+            }
         }
+        self.control.connection_ended(worker_id, connection_id);
     }
 
     /// Drop a Worker's session so its WSS loop closes cleanly.
     pub fn disconnect_worker(&self, worker_id: &WorkerId) {
-        let mut guard = self
-            .connections
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        drop(guard.remove(worker_id));
+        let removed = {
+            let mut guard = self
+                .connections
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.remove(worker_id)
+        };
+        if let Some(removed) = removed {
+            self.control
+                .connection_ended(worker_id, &removed.connection_id);
+        }
     }
 
     /// Queue one frame for the Worker's current connection; `false` means no bytes were sent.
@@ -224,9 +273,44 @@ impl HubState {
             .read()
             .unwrap_or_else(PoisonError::into_inner);
         match guard.get(worker_id) {
-            Some(live) => live.tx.try_send(frame).is_ok(),
+            Some(live) => live.tx.try_send(frame.into()).is_ok(),
             None => false,
         }
+    }
+
+    /// Register one live control request and queue its frame on the Worker's current
+    /// connection only. The connection is read, the entry registered and the frame queued
+    /// under one read of the connection map, so a replacement installed afterwards always
+    /// settles this entry. A frame that cannot be queued answers `unavailable`: nothing
+    /// was sent.
+    pub(crate) fn queue_control(
+        &self,
+        worker_id: &WorkerId,
+        request: &TaskControlPayload,
+        message_id: &str,
+        frame: String,
+    ) -> Result<ControlWaiter, ControlAnswer> {
+        let offline =
+            || ControlAnswer::bare(ControlOutcome::Unavailable, ControlReason::WorkerOffline);
+        let guard = self
+            .connections
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(live) = guard.get(worker_id) else {
+            return Err(offline());
+        };
+        let (control, waiter) =
+            self.control
+                .begin(worker_id, &live.connection_id, request, message_id)?;
+        let outbound = Outbound {
+            frame,
+            control: Some(control),
+        };
+        if live.tx.try_send(outbound).is_err() {
+            drop(waiter); // removes the entry
+            return Err(offline());
+        }
+        Ok(waiter)
     }
 
     /// Begin the shutdown drain: refuse new mutations and end open SSE streams.
@@ -276,7 +360,7 @@ mod tests {
     fn poisoning_the_connection_lock_does_not_disable_disconnect() {
         let (_home, state) = state();
         let worker_id = WorkerId::new("wkr_000000000000");
-        let (tx, _rx) = mpsc::channel(CONNECTION_QUEUE);
+        let (tx, _rx) = mpsc::channel::<Outbound>(CONNECTION_QUEUE);
         state.install_connection(
             worker_id.clone(),
             LiveWorker {

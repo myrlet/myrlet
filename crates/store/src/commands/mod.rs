@@ -6,7 +6,8 @@
 //! no version fence; the single writer checks the unclaimed precondition in the transaction.
 //!
 //! The implementations live beside this module, grouped by responsibility: `editing`
-//! (creation and pending edits), `lifecycle` (cancel, coordination finish, dependent
+//! (creation and pending edits), `control` (the write-authority read of a live control
+//! request), `lifecycle` (cancel, coordination finish, dependent
 //! promotion), and `ownership` (takeover). This module is the one public surface.
 
 use rusqlite::Transaction;
@@ -18,10 +19,12 @@ use crate::events::insert_event;
 use crate::task_row::TaskRow;
 use crate::tasks::{EVENT_TASK_CREATED, EVENT_TASK_QUEUED};
 
+mod control;
 mod editing;
 mod lifecycle;
 mod ownership;
 
+pub use control::{control_target, ControlTarget};
 pub use editing::{create_task, update_task};
 pub use lifecycle::{cancel_task, finish_coordination_task, promote_siblings};
 pub use ownership::take_ownership;
