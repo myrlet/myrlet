@@ -107,7 +107,7 @@ jobs:
             type=sha,prefix=sha-
             type=semver,pattern={{version}}
 
-      # Pull requests (and forks) only prove that the image builds.
+      # Pull requests build and load the image for the runtime smoke test; forks never publish.
       - name: Build (no push)
         if: github.event_name == 'pull_request' || github.repository != 'myrlet/myrlet'
         uses: docker/build-push-action@v6
