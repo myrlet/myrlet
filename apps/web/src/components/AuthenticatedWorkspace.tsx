@@ -524,18 +524,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         canManage={hub.adminAuthorization === "confirmed"}
       />
 
-      {adminAccessOpen ? (
-        <section className="modal-surface" role="dialog" aria-label="Admin access">
-          <AdminAccessPanel client={hub.clientRef.current} />
-          <button
-            type="button"
-            className="button button-ghost"
-            onClick={() => setAdminAccessOpen(false)}
-          >
-            Close
-          </button>
-        </section>
-      ) : null}
+      <AdminAccessPanel
+        open={adminAccessOpen}
+        onClose={() => setAdminAccessOpen(false)}
+        client={hub.clientRef.current}
+      />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       </div>

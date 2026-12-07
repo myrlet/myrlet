@@ -333,3 +333,75 @@ async fn an_unsupported_execution_boundary_refuses_the_all_in_one_startup() {
         );
     }
 }
+
+/// The entrypoint refuses a symlinked managed directory instead of writing through it.
+#[tokio::test]
+async fn a_symlinked_hub_directory_is_refused() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let fixture = Fixture::new();
+    let home = fixture.home();
+    let elsewhere = fixture.path("elsewhere");
+    std::fs::create_dir(&elsewhere).expect("elsewhere");
+    // Replace the managed hub/ directory with a symlink to another location.
+    std::os::unix::fs::symlink(&elsewhere, home.join("hub")).expect("symlink");
+    let bind = format!("127.0.0.1:{}", free_port());
+
+    let mut entry = fixture.start_with_boundary(
+        (&hub_bin, &worker_bin, &cli_bin),
+        &home,
+        &bind,
+        "symlink.log",
+        Some("shared"),
+    );
+    let status = entry.wait_exit(Duration::from_secs(15));
+    assert!(
+        !status.success(),
+        "a symlinked hub/ directory must refuse startup"
+    );
+    let log = entry.log();
+    assert!(
+        log.contains("it is a symlink"),
+        "the entrypoint names the symlinked path: {log}"
+    );
+    assert!(
+        entry.logged_daemon_pids().is_none(),
+        "no daemon starts for a symlinked managed directory: {log}"
+    );
+}
+
+/// A fresh first boot writes its generated configuration as the service identity, not root.
+#[tokio::test]
+async fn generated_configuration_is_owned_by_the_service_identity() {
+    use std::os::unix::fs::MetadataExt;
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let fixture = Fixture::new();
+    let home = fixture.home();
+    let bind = format!("127.0.0.1:{}", free_port());
+    let mut entry = fixture.start(&hub_bin, &worker_bin, &cli_bin, &home, &bind, "owner.log");
+    wait_worker_approved(&entry, &cli_bin, &home, "the local worker approved");
+
+    // The running user owns every generated service file (there is no second identity in a
+    // test run, so this is the entrypoint never using a privileged writer).
+    for path in [
+        home.join("hub/hub.yaml"),
+        home.join("worker/worker.yaml"),
+        home.join("worker/credentials.json"),
+    ] {
+        let metadata = std::fs::metadata(&path).expect("generated file");
+        // SAFETY: geteuid takes no arguments and only reads the process credential.
+        let euid = unsafe { libc::geteuid() };
+        assert_eq!(
+            metadata.uid(),
+            euid,
+            "{} is owned by the invoking service identity",
+            path.display()
+        );
+        assert_eq!(
+            metadata.mode() & 0o077,
+            0,
+            "{} is owner-only",
+            path.display()
+        );
+    }
+    entry.stop();
+}

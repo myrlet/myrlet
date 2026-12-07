@@ -517,6 +517,15 @@ async fn post_login_with_cookie(
     token: &str,
     origin: Option<&str>,
 ) -> (u16, Option<String>) {
+    post_login_with_existing_cookie(hub, token, origin, None).await
+}
+
+async fn post_login_with_existing_cookie(
+    hub: &Hub,
+    token: &str,
+    origin: Option<&str>,
+    existing_cookie: Option<&str>,
+) -> (u16, Option<String>) {
     // A login redirect must be observed, not followed: following it would lose the
     // Set-Cookie header and turn the 303 into a 200 page load.
     let http = reqwest::Client::builder()
@@ -529,6 +538,9 @@ async fn post_login_with_cookie(
         .body(format!("token={token}"));
     if let Some(origin) = origin {
         request = request.header(ORIGIN, origin);
+    }
+    if let Some(cookie) = existing_cookie {
+        request = request.header(COOKIE, cookie);
     }
     let response = request.send().await.unwrap();
     let status = response.status().as_u16();
@@ -662,4 +674,24 @@ async fn a_revoked_credential_is_rejected_before_any_new_stream_opens() {
         .request("GET", "/v1/events", Some(&token), None, None)
         .await;
     assert_eq!(denied.0, 401, "{}", denied.1);
+}
+
+#[tokio::test]
+async fn a_stale_cookie_does_not_block_a_fresh_login() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    // A cookie left over from another Hub instance (or an earlier token) must not be able
+    // to block signing in: login sets the cookie and the handler itself enforces Origin.
+    let stale = "myrlet_admin=stale-value-from-a-previous-instance";
+    let (status, cookie) =
+        post_login_with_existing_cookie(&hub, &token, Some(&hub.base), Some(stale)).await;
+    assert_eq!(status, 303, "a stale cookie must not block login");
+    let cookie = cookie.expect("a fresh cookie");
+    assert_ne!(cookie, stale);
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
+            .await
+            .0,
+        200
+    );
 }
