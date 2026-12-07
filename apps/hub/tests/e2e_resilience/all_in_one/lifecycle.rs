@@ -389,9 +389,10 @@ async fn generated_configuration_is_owned_by_the_service_identity() {
     ] {
         let metadata = std::fs::metadata(&path).expect("generated file");
         // SAFETY: geteuid takes no arguments and only reads the process credential.
+        let euid = unsafe { libc::geteuid() };
         assert_eq!(
             metadata.uid(),
-            unsafe { libc::geteuid() },
+            euid,
             "{} is owned by the invoking service identity",
             path.display()
         );
