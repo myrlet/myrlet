@@ -108,6 +108,32 @@ pub(crate) fn patch_file_counts(patch: &str) -> Vec<PatchStat> {
     files
 }
 
+/// Count added and removed **hunk body** lines in a diff with no file headers.
+///
+/// Codex reports a per-file `diff` that contains only hunks (`@@ ... @@`); the path is carried
+/// by the item's `path` field, so there is no `+++` header to attribute lines to. Only hunk
+/// body lines count, and a replacement contributes to both sides.
+pub(crate) fn hunk_body_counts(patch: &str) -> (u64, u64) {
+    let mut added = 0;
+    let mut deleted = 0;
+    let mut in_hunk = false;
+    for line in patch.lines() {
+        if line.starts_with("@@") {
+            in_hunk = true;
+            continue;
+        }
+        if line.starts_with('\\') || !in_hunk {
+            continue;
+        }
+        match line.as_bytes().first() {
+            Some(b'+') => added += 1,
+            Some(b'-') => deleted += 1,
+            _ => {}
+        }
+    }
+    (added, deleted)
+}
+
 /// Strip a `diff --git`-style prefix and a trailing tab timestamp from a diff path.
 fn normalize_diff_path(raw: &str) -> String {
     let path = raw.split('\t').next().unwrap_or(raw).trim();

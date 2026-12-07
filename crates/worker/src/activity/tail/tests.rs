@@ -576,3 +576,213 @@ fn an_interrupted_tool_keeps_its_bounded_progress_and_becomes_incomplete() {
                 && data.command == "sleep"
     ));
 }
+
+// ---------------------------------------------------------------------------
+// Restart replay: a persisted checkpoint must not double-count usage or duplicate
+// items for any native Harness stream.
+// ---------------------------------------------------------------------------
+
+/// Run one full poll over the file and return the last batch.
+fn drain(tailer: &mut ActivityTailer, events: &Path) -> ActivityBatch {
+    let mut batch = tailer.poll(events);
+    while !batch.is_empty() && batch.offset > 0 {
+        let next = tailer.poll(events);
+        if next.items.is_empty() && next.summary.is_none() {
+            break;
+        }
+        batch = next;
+    }
+    batch
+}
+
+/// Simulate a restart: persist the candidate checkpoint, build a new tailer, and absorb the
+/// accepted prefix exactly as the Worker does on startup.
+fn restart(kind: HarnessKind, tailer: &ActivityTailer, events: &Path) -> ActivityTailer {
+    let checkpoint = tailer.checkpoint();
+    let mut resumed = ActivityTailer::new(kind, checkpoint);
+    resumed.absorb_accepted(events);
+    resumed
+}
+
+fn assert_pi_usage(
+    tailer: &ActivityTailer,
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+) {
+    let usage = tailer.facts().usage;
+    assert_eq!(usage.input_tokens, Some(input));
+    assert_eq!(usage.output_tokens, Some(output));
+    assert_eq!(usage.cache_read_tokens, Some(cache_read));
+    assert_eq!(usage.cache_write_tokens, Some(cache_write));
+}
+
+#[test]
+fn pi_restart_preserves_usage_and_does_not_duplicate_items() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Pi, ActivityCheckpoint::fresh());
+    append(&events, &json!({"type": "session", "id": "s"}));
+    append(
+        &events,
+        &json!({"type": "message_end", "message": {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "one"}],
+            "model": "m",
+            "usage": {"input": 10, "output": 2, "cacheRead": 3, "cacheWrite": 1}
+        }}),
+    );
+    let first = drain(&mut tailer, &events);
+    assert!(first
+        .items
+        .iter()
+        .any(|item| item.kind == myrlet_protocol::ActivityKind::Message));
+    assert_eq!(tailer.facts().usage.input_tokens, Some(10));
+
+    // Restart with the accepted prefix, then observe a second turn.
+    let mut resumed = restart(HarnessKind::Pi, &tailer, &events);
+    assert_eq!(
+        resumed.facts().usage.input_tokens,
+        Some(10),
+        "absorbing the accepted prefix recomputes the total once"
+    );
+    append(
+        &events,
+        &json!({"type": "message_end", "message": {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "two"}],
+            "model": "m",
+            "usage": {"input": 5, "output": 1, "cacheRead": 2, "cacheWrite": 0}
+        }}),
+    );
+    let next = drain(&mut resumed, &events);
+    assert_eq!(next.items.len(), 1, "only the new message is uploaded");
+    assert!(matches!(
+        &next.items[0].data,
+        ActivityData::Message(data) if data.text == "two"
+    ));
+    assert_pi_usage(&resumed, 15, 3, 5, 1);
+}
+
+#[test]
+fn claude_restart_sums_result_usage_once_across_turns() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+    );
+    append(
+        &events,
+        &json!({"type":"result","subtype":"success","is_error":false,"result":"one","session_id":"s",
+                "usage":{"input_tokens":10,"output_tokens":2,"cache_read_input_tokens":4,"cache_creation_input_tokens":1}}),
+    );
+    let first = drain(&mut tailer, &events);
+    assert_eq!(first.summary.as_deref(), Some("one"));
+
+    let mut resumed = restart(HarnessKind::Claude, &tailer, &events);
+    assert_eq!(resumed.facts().usage.input_tokens, Some(10));
+    // A second turn's result adds to the total, and its Summary is the latest.
+    append(
+        &events,
+        &json!({"type":"result","subtype":"success","is_error":false,"result":"two","session_id":"s",
+                "usage":{"input_tokens":7,"output_tokens":3,"cache_read_input_tokens":2,"cache_creation_input_tokens":0}}),
+    );
+    let next = drain(&mut resumed, &events);
+    assert_eq!(next.summary.as_deref(), Some("two"));
+    let finished = resumed.finish(&events);
+    assert!(
+        finished
+            .items
+            .iter()
+            .all(|item| item.kind != myrlet_protocol::ActivityKind::Message),
+        "result records are not message items"
+    );
+    let usage = resumed.facts().usage;
+    assert_eq!(usage.input_tokens, Some(17));
+    assert_eq!(usage.output_tokens, Some(5));
+    assert_eq!(usage.cache_read_tokens, Some(6));
+    assert_eq!(usage.cache_write_tokens, Some(1));
+}
+
+#[test]
+fn codex_restart_counts_last_usage_once_and_ignores_the_resumed_baseline() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+    );
+    // A resumed thread's first event already carries the whole history in `total`; only
+    // `last` counts.
+    append(
+        &events,
+        &json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"t0","items":[]}}}),
+    );
+    append(
+        &events,
+        &json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"t1","items":[]}}}),
+    );
+    append(
+        &events,
+        &json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":"t0",
+        "tokenUsage":{"total":{"totalTokens":9000,"inputTokens":9000,"cachedInputTokens":4000,"cacheWriteInputTokens":0,"outputTokens":50,"reasoningOutputTokens":7},
+                      "last":{"totalTokens":9000,"inputTokens":9000,"cachedInputTokens":4000,"cacheWriteInputTokens":0,"outputTokens":50,"reasoningOutputTokens":7}}}}),
+    );
+    drain(&mut tailer, &events);
+    assert_eq!(tailer.facts().usage.input_tokens, Some(5000));
+
+    let mut resumed = restart(HarnessKind::Codex, &tailer, &events);
+    assert_eq!(
+        resumed.facts().usage.input_tokens,
+        Some(5000),
+        "the accepted prefix is replayed exactly once"
+    );
+    // A second call on the same thread: `total` grows, `last` is this call only.
+    append(
+        &events,
+        &json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":"t1",
+        "tokenUsage":{"total":{"totalTokens":15000,"inputTokens":15000,"cachedInputTokens":9000,"cacheWriteInputTokens":0,"outputTokens":80,"reasoningOutputTokens":9},
+                      "last":{"totalTokens":6000,"inputTokens":6000,"cachedInputTokens":5000,"cacheWriteInputTokens":0,"outputTokens":30,"reasoningOutputTokens":2}}}}),
+    );
+    drain(&mut resumed, &events);
+    let usage = resumed.facts().usage;
+    // (9000-4000) + (6000-5000); never the successive `total`s.
+    assert_eq!(usage.input_tokens, Some(6000));
+    assert_eq!(usage.output_tokens, Some(80));
+    assert_eq!(usage.cache_read_tokens, Some(9000));
+    assert_eq!(usage.reasoning_tokens, Some(9));
+}
+
+#[test]
+fn restart_before_the_accepted_prefix_does_not_drop_a_later_completion() {
+    let temp = tempfile::tempdir().unwrap();
+    let events = temp.path().join("events.jsonl");
+    let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
+    append(
+        &events,
+        &json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"long"}}
+        ]},"parent_tool_use_id":null}),
+    );
+    let start = tailer.poll(&events);
+    let seq = start.items[0].seq;
+
+    let mut resumed = restart(HarnessKind::Claude, &tailer, &events);
+    append(
+        &events,
+        &json!({"type":"user","message":{"content":[
+            {"type":"tool_result","tool_use_id":"t1","content":"done","is_error":false}
+        ]},"parent_tool_use_id":null}),
+    );
+    let done = resumed.poll(&events);
+    assert_eq!(done.items.len(), 1);
+    assert_eq!(
+        done.items[0].seq, seq,
+        "the completion reuses the accepted seq"
+    );
+    assert_eq!(status(&done.items[0]), Some(ActivityStatus::Completed));
+}

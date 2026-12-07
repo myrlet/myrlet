@@ -5,6 +5,13 @@ use myrlet_protocol as p;
 use myrlet_worker::{ActivityEvent, ActivityParser, Projected, RunFacts, Usage};
 use serde_json::json;
 
+// Fixtures are real captures sanitized for the repository:
+//   claude.jsonl  claude 2.1.337  `claude -p --input-format stream-json --output-format
+//                                 stream-json --verbose --replay-user-messages` (two turns,
+//                                 plus a control_request/control_response interrupt exchange)
+//   codex.jsonl   codex-cli 0.172.0  `codex app-server` JSON-RPC (initialize, thread/start,
+//                                    two turn/start turns, a real fileChange item)
+//   pi.jsonl      pi 1.6.0  `pi --mode rpc` (two prompt turns, a get_state reply)
 const CLAUDE: &str = include_str!("fixtures/activity/claude.jsonl");
 const CODEX: &str = include_str!("fixtures/activity/codex.jsonl");
 const PI: &str = include_str!("fixtures/activity/pi.jsonl");
@@ -60,140 +67,119 @@ fn claude_stream_projects_the_typed_kinds_with_evidence_based_file_counts() {
     let (projected, facts) = parse(myrlet_worker::HarnessKind::Claude, CLAUDE);
     let events = events(projected.clone());
 
-    // Session boundary from `system/init`, and the closing boundary from `result`.
+    // One session boundary from the first `system/init`, even though the process re-emits init
+    // every turn, and a closing boundary from each `result`.
     assert!(matches!(
         events[0].data,
         p::ActivityData::Lifecycle(ref data)
             if data.scope == p::LifecycleScope::Session && data.phase == p::LifecyclePhase::Start
     ));
-    assert!(events.iter().any(|event| matches!(
-        event.data,
-        p::ActivityData::Lifecycle(ref data) if data.phase == p::LifecyclePhase::End
-    )));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event.data,
+                p::ActivityData::Lifecycle(ref data)
+                    if data.phase == p::LifecyclePhase::Start
+            ))
+            .count(),
+        1,
+        "a repeated init does not reopen the session"
+    );
 
-    // Assistant text.
-    assert!(events.iter().any(|event| matches!(
-        &event.data,
-        p::ActivityData::Message(data)
-            if data.role == p::MessageRole::Assistant && data.text == "I'll inspect the file."
-    )));
+    // Assistant text, one per turn.
+    let assistant_text: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) if data.role == p::MessageRole::Assistant => {
+                Some(data.text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(assistant_text, vec!["DONE", "BYE"]);
 
-    // Shell command: running, progress heartbeat, then completion on the same key.
+    // Shell commands: running, then completion on the same key, for both turns.
     let command_runs: Vec<_> = events
         .iter()
-        .filter(|event| {
-            matches!(&event.data, p::ActivityData::Command(data) if data.command == "ls -la /work")
-        })
+        .filter(|event| matches!(&event.data, p::ActivityData::Command(_)))
         .collect();
-    assert_eq!(command_runs.len(), 3);
+    assert_eq!(command_runs.len(), 4, "start and completion per turn");
     assert_eq!(command_runs[0].status, Some(p::ActivityStatus::Running));
-    assert_eq!(command_runs[1].status, Some(p::ActivityStatus::Running));
+    assert_eq!(command_runs[1].status, Some(p::ActivityStatus::Completed));
+    assert!(matches!(
+        &command_runs[0].data,
+        p::ActivityData::Command(data) if data.command == "rtk echo hi"
+    ));
     assert!(matches!(
         &command_runs[1].data,
-        p::ActivityData::Command(data) if data.progress.as_deref() == Some("elapsed 2s")
+        p::ActivityData::Command(data) if data.output.as_deref() == Some("hi")
     ));
-    assert_eq!(command_runs[2].status, Some(p::ActivityStatus::Completed));
-    assert!(command_runs
+    assert_eq!(command_runs[0].key, command_runs[1].key);
+    assert_eq!(command_runs[2].key, command_runs[3].key);
+
+    // Thinking is metadata only: the raw reasoning never appears.
+    let reasoning = events
         .iter()
-        .all(|event| event.key == command_runs[0].key));
+        .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
+        .expect("a reasoning item");
     assert!(matches!(
-        &command_runs[2].data,
-        p::ActivityData::Command(data) if data.output.as_deref() == Some("notes.txt\n")
+        &reasoning.data,
+        p::ActivityData::Reasoning(data) if data.display_summary.as_deref() == Some("Reason about the request")
     ));
 
-    // An Edit keeps only paths and evidence-based counts (old/new are one line each).
-    let edit = events
-        .iter()
-        .find(|event| {
-            matches!(&event.data, p::ActivityData::FileChange(data)
-                if data.status == p::ActivityStatus::Completed
-                    && data.files.first().is_some_and(|file| file.path == "/work/notes.txt"))
-        })
-        .expect("completed edit");
-    match &edit.data {
-        p::ActivityData::FileChange(data) => {
-            assert_eq!(data.files[0].action, p::FileAction::Modify);
-            assert_eq!(data.files[0].added_lines, Some(1));
-            assert_eq!(data.files[0].deleted_lines, Some(1));
-        }
-        _ => unreachable!(),
-    }
+    // Control exchanges and connection-state notices never become Activity or `unknown`.
+    assert!(!events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::Unknown(_) if event.source_type.as_deref() == Some("control_response")
+            || event.source_type.as_deref() == Some("system") && event.source_subtype.as_deref() == Some("session_state_changed")
+    )));
 
-    // A Write keeps only its path and content-derived count, never the body.
-    let write = events
+    // Replayed user inputs: the first is the startup prompt (excluded), the second is genuine.
+    let user_text: Vec<&str> = events
         .iter()
-        .find(|event| {
-            matches!(&event.data, p::ActivityData::FileChange(data)
-                if data.status == p::ActivityStatus::Completed
-                    && data.files.first().is_some_and(|file| file.path == "/work/new.txt"))
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) if data.role == p::MessageRole::User => {
+                Some(data.text.as_str())
+            }
+            _ => None,
         })
-        .expect("completed write");
-    match &write.data {
-        p::ActivityData::FileChange(data) => {
-            assert_eq!(data.files[0].action, p::FileAction::Create);
-            assert_eq!(data.files[0].added_lines, Some(1));
-            assert_eq!(data.files[0].deleted_lines, Some(0));
-        }
-        _ => unreachable!(),
-    }
-
-    // A dedicated Read becomes `fileRead`, with its range fields.
-    let read = events
-        .iter()
-        .find(|event| {
-            matches!(&event.data, p::ActivityData::FileRead(data)
-                if data.status == p::ActivityStatus::Completed)
-        })
-        .expect("file read");
-    match &read.data {
-        p::ActivityData::FileRead(data) => {
-            assert_eq!(data.path.as_deref(), Some("/work/missing.txt"));
-            assert_eq!(data.is_error, Some(true));
-        }
-        _ => unreachable!(),
-    }
-
-    // A nested assistant event is projected with parent-tool attribution.
-    let nested = events
-        .iter()
-        .find(|event| {
-            matches!(&event.data, p::ActivityData::Message(data)
-                if data.text == "Nested agent result.")
-        })
-        .expect("nested message is projected, not silently dropped");
-    assert_eq!(nested.parent_key.as_deref(), Some("tool:toolu_agent"));
-
-    // Background start/completion pair by task ID, a publication notice, and an unknown event.
-    let background: Vec<_> = events
-        .iter()
-        .filter(|event| matches!(&event.data, p::ActivityData::BackgroundTask(_)))
         .collect();
-    assert_eq!(background.len(), 2);
-    assert_eq!(background[0].key, background[1].key);
-    assert!(matches!(
-        &background[1].data,
-        p::ActivityData::BackgroundTask(data)
-            if data.status == p::ActivityStatus::Completed && data.duration_ms == Some(1500)
-    ));
-    assert!(events.iter().any(|event| matches!(
-        &event.data,
-        p::ActivityData::Notification(data)
-            if data.url.as_deref() == Some("https://example.com/pr/42")
-    )));
-    assert!(events.iter().any(|event| matches!(
-        &event.data,
-        p::ActivityData::Unknown(_) if event.source_type.as_deref() == Some("mystery_event")
-    )));
+    assert!(
+        !user_text.iter().any(|text| text.contains("echo hi")),
+        "the echoed startup prompt is not Activity: {user_text:?}"
+    );
+    assert!(
+        user_text
+            .iter()
+            .any(|text| text.contains("echo bye") || text.contains("[Request interrupted by user]")),
+        "later genuine input is projected: {user_text:?}"
+    );
 
-    assert_eq!(summaries(&projected), vec!["Updated notes.txt."]);
-    assert_eq!(facts.model.as_deref(), Some("claude-sonnet-5-5"));
+    // The latest successful result supplies the Summary; the earlier one is superseded.
+    assert_eq!(
+        summaries(&projected).last().map(String::as_str),
+        Some("BYE")
+    );
+    assert!(events
+        .iter()
+        .any(|event| matches!(&event.data, p::ActivityData::Error(_))));
+
+    assert_eq!(facts.model.as_deref(), Some("group/deepseek"));
     assert_eq!(
         facts.session_id.as_deref(),
-        Some("00000000-0000-4000-8000-000000000001")
+        Some("8f92c685-eeb7-4c0a-9cd8-6c8a9d74a09d")
     );
+    // Two `result.usage` deltas are summed; the interrupted turn's zero usage adds nothing.
+    // Turn 1: 18201/133 + 19584 read. Turn 2: 207/101 + 37760 read.
     assert_eq!(
         facts.usage,
-        usage(Some(1200), Some(90), Some(800), Some(30), None)
+        usage(Some(18408), Some(234), Some(57344), Some(0), None)
+    );
+    assert_eq!(
+        facts.session_id.as_deref(),
+        Some("8f92c685-eeb7-4c0a-9cd8-6c8a9d74a09d"),
+        "the first init fixes the run session; later records do not move it"
     );
 }
 
@@ -202,16 +188,23 @@ fn codex_stream_projects_turns_items_and_command_exit() {
     let (projected, facts) = parse(myrlet_worker::HarnessKind::Codex, CODEX);
     let events = events(projected.clone());
 
-    assert!(events.iter().any(|event| matches!(
-        event.data,
-        p::ActivityData::Lifecycle(ref data)
-            if data.scope == p::LifecycleScope::Turn && data.phase == p::LifecyclePhase::End
-    )));
+    // Two turns: started and completed each.
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event.data,
+                p::ActivityData::Lifecycle(ref data)
+                    if data.scope == p::LifecycleScope::Turn && data.phase == p::LifecyclePhase::End
+            ))
+            .count(),
+        2
+    );
 
     let ls = events
         .iter()
         .filter(|event| {
-            matches!(&event.data, p::ActivityData::Command(data) if data.command.contains("ls -la /work"))
+            matches!(&event.data, p::ActivityData::Command(data) if data.command.contains("echo hi"))
         })
         .collect::<Vec<_>>();
     assert_eq!(ls.len(), 2);
@@ -219,82 +212,63 @@ fn codex_stream_projects_turns_items_and_command_exit() {
         &ls[1].data,
         p::ActivityData::Command(data)
             if data.exit_code == Some(0) && data.is_error == Some(false)
+                && data.output.as_deref() == Some("hi\n")
     ));
+    assert_eq!(ls[0].key, ls[1].key);
 
-    let cat = events
-        .iter()
-        .find(|event| {
-            matches!(&event.data, p::ActivityData::Command(data)
-                if data.command.contains("cat /work/missing.txt")
-                    && data.status == p::ActivityStatus::Completed)
-        })
-        .expect("failed command");
-    assert!(matches!(
-        &cat.data,
-        p::ActivityData::Command(data)
-            if data.exit_code == Some(1) && data.is_error == Some(true)
-    ));
+    // The second turn's command.
+    assert!(events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::Command(data) if data.command.contains("echo bye")
+    )));
 
-    // A `file_change` keeps per-path actions; no line counts are invented.
+    // A `fileChange` keeps its path, nested kind, and hunk-body line counts.
     let change = events
         .iter()
-        .find(|event| matches!(&event.data, p::ActivityData::FileChange(_)))
-        .expect("file change");
+        .find(|event| {
+            matches!(&event.data, p::ActivityData::FileChange(data)
+                if data.status == p::ActivityStatus::Completed)
+        })
+        .expect("completed file change");
     match &change.data {
         p::ActivityData::FileChange(data) => {
             assert_eq!(data.files[0].path, "/work/notes.txt");
             assert_eq!(data.files[0].action, p::FileAction::Modify);
-            assert_eq!(data.files[0].added_lines, None);
-            assert_eq!(data.files[0].deleted_lines, None);
+            assert_eq!(data.files[0].added_lines, Some(1));
+            assert_eq!(data.files[0].deleted_lines, Some(1));
         }
         _ => unreachable!(),
     }
 
-    // Reasoning is projected without its verbatim text or a fabricated duration.
-    let reasoning = events
+    // The echoed startup prompt is excluded; the second user turn is projected once.
+    let user_text: Vec<&str> = events
         .iter()
-        .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
-        .expect("reasoning item");
-    assert!(matches!(
-        &reasoning.data,
-        p::ActivityData::Reasoning(data)
-            if data.duration_ms.is_none() && data.display_summary.is_none()
-    ));
-    assert!(!serde_json::to_string(&reasoning.data)
-        .unwrap()
-        .contains("RAW-REASONING"));
-
-    // A multi-file change keeps per-path actions and leaves counts unknown.
-    let multi = events
-        .iter()
-        .find_map(|event| match &event.data {
-            p::ActivityData::FileChange(data) if data.files.len() == 2 => Some(data),
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) if data.role == p::MessageRole::User => {
+                Some(data.text.as_str())
+            }
             _ => None,
         })
-        .expect("multi-file change");
-    assert_eq!(multi.files[0].path, "/work/a.txt");
-    assert_eq!(multi.files[0].action, p::FileAction::Modify);
-    assert_eq!(multi.files[1].path, "/work/b.txt");
-    assert_eq!(multi.files[1].action, p::FileAction::Create);
-    assert!(multi
-        .files
-        .iter()
-        .all(|file| file.added_lines.is_none() && file.deleted_lines.is_none()));
+        .collect();
+    assert_eq!(
+        user_text,
+        vec!["Now run `echo bye` with bash and reply BYE."],
+        "startup prompt excluded, later user input kept"
+    );
 
-    assert!(events.iter().any(|event| matches!(
-        &event.data,
-        p::ActivityData::Unknown(_) if event.source_type.as_deref() == Some("mystery_item")
-    )));
-
-    assert_eq!(summaries(&projected), vec!["Updated notes.txt."]);
-    assert_eq!(facts.model, None);
+    // The latest completed agent message is the Summary.
+    assert_eq!(summaries(&projected), vec!["BYE"]);
+    assert_eq!(facts.model.as_deref(), Some("group/deepseek"));
     assert_eq!(
         facts.session_id.as_deref(),
-        Some("00000000-0000-4000-8000-000000000002")
+        Some("01a24fca-dc77-78f1-b9c6-6591bcce9dea")
     );
+    // Sum of every `tokenUsage.last` (four model calls across two turns), never the
+    // successive `total`s: non-cached input is (14856-6144) + (24877-6144) + (24897-24832)
+    // + (25001-24832).
     assert_eq!(
         facts.usage,
-        usage(Some(400), Some(50), Some(600), Some(20), Some(10))
+        usage(Some(27679), Some(116), Some(61952), Some(0), Some(0))
     );
 }
 
@@ -315,122 +289,123 @@ fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
         )));
     }
 
-    // The assistant message's tool block and the standalone execution event share one key.
-    let bash = events
-        .iter()
-        .filter(|event| {
-            matches!(&event.data, p::ActivityData::Command(data) if data.command.contains("ls -la /work"))
-        })
-        .collect::<Vec<_>>();
-    assert!(!bash.is_empty());
-    assert!(bash
-        .iter()
-        .all(|event| event.key.as_deref() == Some("pi-tool:call_bash")));
-    assert!(bash.iter().any(|event| matches!(
-        &event.data,
-        p::ActivityData::Command(data)
-            if data.status == p::ActivityStatus::Completed
-                && data.output.as_deref() == Some("notes.txt\n")
-                && data.duration_ms == Some(120)
-    )));
-
-    // Thinking is projected as metadata only, with its display summary.
-    let reasoning = events
-        .iter()
-        .find(|event| matches!(event.data, p::ActivityData::Reasoning(_)))
-        .expect("reasoning item");
-    assert!(matches!(
-        &reasoning.data,
-        p::ActivityData::Reasoning(data)
-            if data.status == p::ActivityStatus::Completed
-                && data.display_summary.as_deref() == Some("Consider the notes file")
-    ));
-    assert!(!serde_json::to_string(&reasoning.data)
-        .unwrap()
-        .contains("RAW-PI-THINKING"));
-
-    assert!(events.iter().any(|event| matches!(
-        &event.data,
-        p::ActivityData::Unknown(_) if event.source_type.as_deref() == Some("mystery_pi")
-    )));
-
-    let read = events
-        .iter()
-        .find(|event| matches!(&event.data, p::ActivityData::FileRead(_)))
-        .expect("file read");
-    assert!(matches!(
-        &read.data,
-        p::ActivityData::FileRead(data) if data.path.as_deref() == Some("/work/missing.txt")
-    ));
-
-    let edit = events
-        .iter()
-        .find(|event| {
-            matches!(&event.data, p::ActivityData::FileChange(data)
+    // Bash runs in both turns; the assistant tool block, `tool_execution_*` and the
+    // `toolResult` message all collapse onto one row per call.
+    for command in ["echo hi", "echo bye"] {
+        let runs: Vec<_> = events
+            .iter()
+            .filter(|event| {
+                matches!(&event.data, p::ActivityData::Command(data) if data.command == command)
+            })
+            .collect();
+        assert!(!runs.is_empty(), "{command}");
+        let key = runs[0].key.clone();
+        assert!(runs.iter().all(|event| event.key == key), "{command}");
+        assert!(runs.iter().any(|event| matches!(
+            &event.data,
+            p::ActivityData::Command(data)
                 if data.status == p::ActivityStatus::Completed
-                    && data.files.first().is_some_and(|file| file.path == "/work/notes.txt"))
-        })
-        .expect("completed edit");
-    match &edit.data {
-        p::ActivityData::FileChange(data) => {
-            assert_eq!(data.files[0].added_lines, Some(1));
-            assert_eq!(data.files[0].deleted_lines, Some(1));
-        }
-        _ => unreachable!(),
+                    && data.is_error == Some(false)
+                    && data.duration_ms.is_some()
+        )));
     }
 
-    let write = events
+    // The native text delta stream coalesces into one completed assistant message per turn.
+    let completed_assistant: Vec<&str> = events
         .iter()
-        .find(|event| {
-            matches!(&event.data, p::ActivityData::FileChange(data)
-                if data.status == p::ActivityStatus::Completed
-                    && data.files.first().is_some_and(|file| file.path == "/work/new.txt"))
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data)
+                if data.role == p::MessageRole::Assistant
+                    && data.status == p::ActivityStatus::Completed =>
+            {
+                Some(data.text.as_str())
+            }
+            _ => None,
         })
-        .expect("completed write");
-    match &write.data {
-        p::ActivityData::FileChange(data) => {
-            assert_eq!(data.files[0].action, p::FileAction::Create);
-            assert_eq!(data.files[0].added_lines, Some(1));
-            assert_eq!(data.files[0].deleted_lines, Some(0));
-        }
-        _ => unreachable!(),
-    }
+        .collect();
+    assert!(
+        completed_assistant.contains(&"DONE"),
+        "{completed_assistant:?}"
+    );
+    assert!(
+        completed_assistant.contains(&"BYE"),
+        "{completed_assistant:?}"
+    );
 
-    assert_eq!(summaries(&projected), vec!["Updated notes.txt."]);
-    assert_eq!(facts.model.as_deref(), Some("pi-test-model"));
+    // The echoed startup prompt is excluded; later user input is projected once.
+    let user_text: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) if data.role == p::MessageRole::User => {
+                Some(data.text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        user_text,
+        vec!["Now run `echo bye` with bash and reply BYE."],
+        "startup prompt excluded, later input kept"
+    );
+
+    // A `toolResult` message is a tool completion, never a user message or an unknown.
+    assert!(!events.iter().any(|event| matches!(
+        &event.data,
+        p::ActivityData::Unknown(_) if event.source_type.as_deref() == Some("message")
+    )));
+    assert!(
+        !events.iter().any(|event| matches!(
+            &event.data,
+            p::ActivityData::Unknown(_) if matches!(
+                event.source_type.as_deref(),
+                Some("response") | Some("queue_update") | Some("extension_ui_request")
+            )
+        )),
+        "protocol records are not Activity"
+    );
+
+    // The Summary is the latest assistant message, across turns.
+    assert_eq!(summaries(&projected), vec!["BYE"]);
+    assert_eq!(facts.model.as_deref(), Some("group/deepseek"));
+    // The session id comes from the `get_state` reply.
     assert_eq!(
         facts.session_id.as_deref(),
-        Some("00000000-0000-4000-8000-000000000003")
+        Some("01a24fcf-8abe-735a-99b6-64a53747ad2e")
     );
+    // Sum of per-message usage across both turns (cacheRead 1536 + 1536 + 1536).
     assert_eq!(
         facts.usage,
-        usage(Some(1200), Some(50), Some(100), Some(5), None)
+        usage(Some(1744), Some(82), Some(4608), Some(0), None)
     );
 }
 
 #[test]
-fn pi_message_roles_follow_the_native_role_and_summary_stays_assistant_only() {
-    // Synthetic Pi-shaped JSONL: a user message streamed as a content snapshot plus a delta,
-    // an assistant message streamed the same way, system and user snapshots delivered only by
-    // `message_end`, and an end-only assistant message that supplies the Summary.
+fn pi_message_roles_follow_the_native_role_and_the_startup_prompt_is_excluded() {
+    // Synthetic Pi-shaped JSONL: the echoed startup prompt (excluded), a streamed assistant
+    // reply with text deltas, a later genuine user turn, a system snapshot, and end-only
+    // messages that supply the Summary.
     let stream = [
-        json!({"type":"session","version":3,"id":"s-role","cwd":"/work"}),
-        json!({"type":"agent_start"}),
-        json!({"type":"turn_start"}),
-        json!({"type":"message_start","message":{"role":"user"}}),
-        json!({"type":"message_update","message":{"role":"user","content":[{"type":"text","text":"Please "}]}}),
-        json!({"type":"message_update","message":{"role":"user"},"delta":{"type":"text_delta","text":"update notes.txt."},"contentIndex":0}),
-        json!({"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Please update notes.txt."}]}}),
-        json!({"type":"message_start","message":{"role":"assistant"}}),
-        json!({"type":"message_update","message":{"role":"assistant","content":[{"type":"text","text":"Drafting "}]}}),
-        json!({"type":"message_update","message":{"role":"assistant"},"delta":{"type":"text_delta","text":"the change."},"contentIndex":0}),
-        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Drafting the change."}],"model":"pi-synthetic-model","usage":{"input":10,"output":4,"cacheRead":0,"cacheWrite":0}}}),
-        json!({"type":"message_end","message":{"role":"system","content":[{"type":"text","text":"Context loaded."}]}}),
-        json!({"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Follow-up question."}]}}),
-        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"All done."}],"model":"pi-synthetic-model"}}),
-        json!({"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Thanks."}]}}),
-        json!({"type":"turn_end"}),
-        json!({"type":"agent_end","messages":[]}),
+        json!({"type": "session", "version": 3, "id": "s-role", "cwd": "/work"}),
+        json!({"type": "agent_start"}),
+        json!({"type": "turn_start"}),
+        json!({"type": "message_start", "message": {"role": "user"}}),
+        json!({"type": "message_update", "message": {"role": "user", "content": [{"type": "text", "text": "Please update notes.txt."}]}}),
+        json!({"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "Please update notes.txt."}]}}),
+        json!({"type": "message_start", "message": {"role": "assistant"}}),
+        json!({"type": "message_update", "message": {"role": "assistant"}, "assistantMessageEvent": {"type": "text_start", "contentIndex": 0}}),
+        json!({"type": "message_update", "message": {"role": "assistant"}, "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "Drafting "}}),
+        json!({"type": "message_update", "message": {"role": "assistant"}, "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "the change."}}),
+        json!({"type": "message_update", "message": {"role": "assistant"}, "assistantMessageEvent": {"type": "text_end", "contentIndex": 0, "content": "Drafting the change."}}),
+        json!({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Drafting the change."}], "model": "pi-synthetic-model", "usage": {"input": 10, "output": 4, "cacheRead": 0, "cacheWrite": 0}}}),
+        json!({"type": "turn_end"}),
+        json!({"type": "turn_start"}),
+        json!({"type": "message_start", "message": {"role": "user"}}),
+        json!({"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "Follow-up question."}]}}),
+        json!({"type": "message_end", "message": {"role": "system", "content": [{"type": "text", "text": "Context loaded."}]}}),
+        json!({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "All done."}], "model": "pi-synthetic-model"}}),
+        json!({"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "Thanks."}]}}),
+        json!({"type": "turn_end"}),
+        json!({"type": "agent_end", "messages": []}),
     ]
     .iter()
     .map(ToString::to_string)
@@ -449,35 +424,48 @@ fn pi_message_roles_follow_the_native_role_and_summary_stays_assistant_only() {
             .collect::<Vec<_>>()
     };
 
-    // Snapshot and streamed delta observations both retain the native role.
-    assert_eq!(
-        roles("Please "),
-        vec![p::MessageRole::User],
-        "a streamed user snapshot"
+    // The first user message (the startup prompt) is not an Activity item at all.
+    assert!(
+        !events.iter().any(|event| matches!(
+            &event.data,
+            p::ActivityData::Message(data) if data.text.contains("Please update")
+        )),
+        "the echoed startup prompt is excluded"
     );
-    assert_eq!(
-        roles("Please update notes.txt."),
-        vec![p::MessageRole::User, p::MessageRole::User],
-        "a streamed user delta and its final snapshot"
-    );
+
+    // Native text deltas and the final snapshot reuse one key; the running delta and the
+    // completed snapshot both carry the assistant role. The tailer keeps one row per key.
     assert_eq!(
         roles("Drafting "),
         vec![p::MessageRole::Assistant],
-        "a streamed assistant snapshot"
+        "a streamed assistant delta"
     );
+    let final_message_text: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            matches!(&event.data, p::ActivityData::Message(data) if data.text == "Drafting the change.")
+        })
+        .collect();
+    assert!(!final_message_text.is_empty());
     assert_eq!(
-        roles("Drafting the change."),
-        vec![p::MessageRole::Assistant, p::MessageRole::Assistant],
-        "a streamed assistant delta and its final snapshot"
+        final_message_text.last().unwrap().status,
+        Some(p::ActivityStatus::Completed),
+        "the final snapshot supersedes the delta on the same item"
+    );
+    assert!(
+        final_message_text
+            .iter()
+            .all(|event| event.key == final_message_text[0].key),
+        "every observation of one block shares a key"
     );
 
-    // End-only messages and the system role keep their native role too.
+    // Later genuine user input and the system role keep their native role.
     assert_eq!(roles("Context loaded."), vec![p::MessageRole::System]);
     assert_eq!(roles("Follow-up question."), vec![p::MessageRole::User]);
     assert_eq!(roles("All done."), vec![p::MessageRole::Assistant]);
     assert_eq!(roles("Thanks."), vec![p::MessageRole::User]);
 
-    // Only assistant text is eligible as the Deliverable Summary.
+    // Only the latest assistant text is eligible as the Deliverable Summary.
     assert_eq!(summaries(&projected), vec!["All done."]);
 }
 
@@ -635,11 +623,11 @@ fn claude_background_tasks_publish_and_errors_map_to_their_kinds() {
 #[test]
 fn codex_errors_and_unknown_item_types_are_projected_without_becoming_a_summary() {
     let stream = [
-        json!({"type":"thread.started","thread_id":"th"}),
-        json!({"type":"item.completed","item":{"id":"e1","type":"error","message":"bad tool"}}),
-        json!({"type":"item.completed","item":{"id":"u1","type":"mystery","payload":1}}),
-        json!({"type":"turn.failed","error":{"message":"turn broke"}}),
-        json!({"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":2,"reasoning_output_tokens":1}}),
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"gpt-1"}}}),
+        json!({"method":"item/completed","params":{"item":{"id":"e1","type":"error","message":"bad tool"},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"u1","type":"mystery","payload":1},"threadId":"th","turnId":"tu"}}),
+        json!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"tu","status":"failed","items":[],"error":{"message":"turn broke"}}}}),
+        json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":"tu","tokenUsage":{"total":{"totalTokens":100,"inputTokens":100,"cachedInputTokens":40,"cacheWriteInputTokens":0,"outputTokens":2,"reasoningOutputTokens":1},"last":{"totalTokens":6,"inputTokens":10,"cachedInputTokens":4,"cacheWriteInputTokens":0,"outputTokens":2,"reasoningOutputTokens":1}}}}),
     ]
     .iter()
     .map(ToString::to_string)
@@ -662,7 +650,12 @@ fn codex_errors_and_unknown_item_types_are_projected_without_becoming_a_summary(
             && event.source_type.as_deref() == Some("mystery")
     )));
     assert_eq!(facts.session_id.as_deref(), Some("th"));
-    assert_eq!(facts.usage, usage(Some(6), Some(2), Some(4), None, Some(1)));
+    assert_eq!(facts.model.as_deref(), Some("gpt-1"));
+    // Only `last` is counted: non-cached input is 10 - 4.
+    assert_eq!(
+        facts.usage,
+        usage(Some(6), Some(2), Some(4), Some(0), Some(1))
+    );
 }
 
 #[test]
@@ -701,7 +694,7 @@ fn claude_reasoning_exposes_metadata_only_and_keeps_verbatim_text_in_the_archive
 #[test]
 fn codex_reasoning_has_unknown_duration_and_never_projects_lying_text() {
     let stream = [
-        json!({"type":"item.completed","item":{"id":"r1","type":"reasoning","text":"secret reasoning"}}),
+        json!({"method":"item/completed","params":{"item":{"id":"r1","type":"reasoning","summary":[{"type":"summary_text","text":"Provider summary"}]},"threadId":"th","turnId":"tu"}}),
     ]
     .iter()
     .map(ToString::to_string)
@@ -715,14 +708,13 @@ fn codex_reasoning_has_unknown_duration_and_never_projects_lying_text() {
     match &reasoning.data {
         p::ActivityData::Reasoning(data) => {
             assert_eq!(data.status, p::ActivityStatus::Completed);
+            // Codex exposes no reasoning duration for an item.
             assert_eq!(data.duration_ms, None);
-            assert_eq!(data.display_summary, None);
+            // Only the provider's summary text is projected, never verbatim reasoning.
+            assert_eq!(data.display_summary.as_deref(), Some("Provider summary"));
         }
         _ => unreachable!(),
     }
-    assert!(!serde_json::to_string(&reasoning.data)
-        .unwrap()
-        .contains("secret reasoning"));
 }
 
 #[test]
@@ -844,4 +836,174 @@ fn ambiguous_keyless_observations_stay_independent() {
         .collect();
     assert_eq!(messages.len(), 2, "keyless observations are never merged");
     assert!(messages.iter().all(|event| event.key.is_none()));
+}
+
+// ---------------------------------------------------------------------------
+// Protocol control is never Activity and never counted as `unknown`.
+// ---------------------------------------------------------------------------
+
+fn assert_no_control_activity(events: &[ActivityEvent]) {
+    for event in events {
+        if let p::ActivityData::Unknown(_) = event.data {
+            let source = event.source_type.as_deref().unwrap_or("");
+            assert!(
+                !source.starts_with("control")
+                    && source != "response"
+                    && source != "queue_update"
+                    && source != "extension_ui_request"
+                    && !source.starts_with("item/")
+                    && source != "thread/status/changed",
+                "protocol record became an unknown Activity item: {event:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pi_protocol_records_supply_facts_but_never_become_activity() {
+    let stream = [
+        json!({"type": "response", "id": "p1", "command": "prompt", "success": true,
+               "data": {"disposition": "started"}}),
+        json!({"type": "queue_update", "steering": [], "followUp": ["more"]}),
+        json!({"type": "extension_ui_request", "id": "u1", "method": "select"}),
+        json!({"type": "response", "id": "p2", "command": "get_state", "success": true,
+               "data": {"model": {"id": "group/deepseek"}, "sessionId": "session-42"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, facts) = parse(myrlet_worker::HarnessKind::Pi, &stream);
+    let events = events(projected);
+    assert_no_control_activity(&events);
+    assert_eq!(
+        facts.session_id.as_deref(),
+        Some("session-42"),
+        "a get_state reply supplies the session id"
+    );
+    assert_eq!(facts.model.as_deref(), Some("group/deepseek"));
+    // Opening the session is a lifecycle item, not a fabricated tool/message.
+    assert!(events
+        .iter()
+        .all(|event| matches!(event.data, p::ActivityData::Lifecycle(_))));
+}
+
+#[test]
+fn codex_responses_and_server_requests_never_become_activity() {
+    let stream = [
+        json!({"id": 1, "result": {"userAgent": "codex-cli/0.172.0"}}),
+        json!({"id": 2, "result": {"thread": {"id": "th", "model": "gpt-1"}, "model": "gpt-1"}}),
+        json!({"id": 3, "result": {"turn": {"id": "tu", "status": "inProgress"}}}),
+        // A server-to-client request has an id and a method but no result.
+        json!({"id": 4, "method": "item/tool/requestUserInput", "params": {"threadId": "th"}}),
+        json!({"method": "thread/status/changed", "params": {"threadId": "th", "status": {"type": "idle"}}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, facts) = parse(myrlet_worker::HarnessKind::Codex, &stream);
+    let events = events(projected);
+    assert_no_control_activity(&events);
+    assert!(events.is_empty(), "no Activity from protocol records");
+    assert_eq!(facts.session_id.as_deref(), Some("th"));
+    assert_eq!(facts.model.as_deref(), Some("gpt-1"));
+}
+
+#[test]
+fn claude_control_exchanges_never_become_activity() {
+    let stream = [
+        json!({"type": "control_request", "request_id": "int-1",
+               "request": {"subtype": "interrupt"}}),
+        json!({"type": "control_response", "response": {"subtype": "success",
+               "request_id": "int-1", "response": {"still_queued": []}}}),
+        json!({"type": "system", "subtype": "session_state_changed", "state": "idle"}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (projected, facts) = parse(myrlet_worker::HarnessKind::Claude, &stream);
+    let events = events(projected);
+    assert_no_control_activity(&events);
+    assert!(events.is_empty(), "no Activity from protocol records");
+    assert_eq!(facts, RunFacts::default());
+}
+
+/// `thread/resume` re-announces the resumed thread's latest usage under the earlier Task's
+/// turn before this Task starts its own; only this Task's turns count (real Codex 0.172.0
+/// capture, Issue #197 acceptance).
+#[test]
+fn codex_resume_replay_of_an_earlier_turn_usage_is_not_this_tasks_usage() {
+    let usage_record = |turn: &str, input: u64, cached: u64, output: u64| {
+        json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","turnId":turn,"tokenUsage":{
+            "total":{"totalTokens":0,"inputTokens":0,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":0,"reasoningOutputTokens":0},
+            "last":{"totalTokens":input + output,"inputTokens":input,"cachedInputTokens":cached,"cacheWriteInputTokens":0,"outputTokens":output,"reasoningOutputTokens":0}}}})
+    };
+    let stream = [
+        json!({"id":2,"result":{"thread":{"id":"th","model":"m"}}}),
+        // Replayed by `thread/resume`: the earlier Task's last turn.
+        usage_record("earlier", 15093, 0, 290),
+        json!({"id":3,"result":{"turn":{"id":"mine","status":"inProgress","items":[]}}}),
+        json!({"method":"turn/started","params":{"threadId":"th","turn":{"id":"mine","status":"inProgress","items":[]}}}),
+        usage_record("mine", 16701, 14976, 96),
+        json!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"mine","status":"completed","items":[]}}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (_, facts) = parse(myrlet_worker::HarnessKind::Codex, &stream);
+    assert_eq!(
+        facts.usage,
+        usage(Some(16701 - 14976), Some(96), Some(14976), Some(0), Some(0))
+    );
+}
+
+#[test]
+fn codex_run_facts_follow_only_the_opened_thread() {
+    let lines = [
+        json!({"id": 2, "result": {"thread": {"id": "th_main", "model": "m-main"}}}),
+        json!({"method": "thread/started", "params": {"thread": {"id": "th_main"}}}),
+        json!({"method": "turn/started", "params": {"threadId": "th_main", "turn": {"id": "tu1"}}}),
+        // A nested agent opens its own thread inside the turn.
+        json!({"method": "thread/started", "params": {"thread": {"id": "th_sub", "model": "m-sub"}}}),
+        json!({"method": "turn/started", "params": {"threadId": "th_sub", "turn": {"id": "tu9"}}}),
+        json!({"method": "item/completed", "params": {"threadId": "th_sub", "turnId": "tu9",
+            "item": {"type": "agentMessage", "id": "sub_msg", "text": "nested"}}}),
+        json!({"method": "thread/tokenUsage/updated", "params": {"threadId": "th_sub",
+            "tokenUsage": {"last": {"inputTokens": 500, "outputTokens": 50}}}}),
+        json!({"method": "thread/tokenUsage/updated", "params": {"threadId": "th_main",
+            "tokenUsage": {"last": {"inputTokens": 10, "outputTokens": 2}}}}),
+        json!({"method": "item/completed", "params": {"threadId": "th_main", "turnId": "tu1",
+            "item": {"type": "agentMessage", "id": "main_msg", "text": "DONE"}}}),
+    ]
+    .map(|line| line.to_string())
+    .join("\n");
+    let (projected, facts) = parse(myrlet_worker::HarnessKind::Codex, &lines);
+    assert_eq!(facts.session_id.as_deref(), Some("th_main"));
+    assert_eq!(facts.model.as_deref(), Some("m-main"));
+    assert_eq!(
+        facts.usage.input_tokens,
+        Some(10),
+        "only this thread's usage"
+    );
+    assert_eq!(facts.usage.output_tokens, Some(2));
+    let events = events(projected);
+    let turn_starts = events
+        .iter()
+        .filter(|event| {
+            matches!(&event.data, p::ActivityData::Lifecycle(data)
+                if data.scope == p::LifecycleScope::Turn && data.phase == p::LifecyclePhase::Start)
+        })
+        .count();
+    assert_eq!(turn_starts, 1, "the nested turn is not this run's");
+    let texts: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) => Some(data.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, vec!["DONE".to_owned()]);
 }

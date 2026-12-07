@@ -144,11 +144,17 @@ impl ActivityParser {
     }
 
     /// A parser resuming from persisted run facts.
+    ///
+    /// Each parser keeps its own running usage total seeded from `facts.usage`, so a delta
+    /// observed after a restart adds to the persisted total instead of replacing it. A full
+    /// replay of the accepted prefix starts from a fresh parser instead (see
+    /// [`tail::ActivityTailer::absorb_accepted`]), which recomputes the same total once.
     pub fn with_facts(kind: HarnessKind, facts: RunFacts) -> Self {
+        let usage = facts.usage;
         let inner = match kind {
-            HarnessKind::Claude => Inner::Claude(claude::ClaudeParser::default()),
-            HarnessKind::Codex => Inner::Codex(codex::CodexParser::default()),
-            HarnessKind::Pi => Inner::Pi(pi::PiParser::default()),
+            HarnessKind::Claude => Inner::Claude(claude::ClaudeParser::new(usage)),
+            HarnessKind::Codex => Inner::Codex(codex::CodexParser::new(usage)),
+            HarnessKind::Pi => Inner::Pi(pi::PiParser::new(usage)),
         };
         Self { facts, inner }
     }
@@ -203,6 +209,17 @@ fn string_field<'a>(obj: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
 /// String field of a JSON value; non-objects yield `None`.
 fn value_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
+}
+
+/// Content blocks of a `user`/`assistant` record whose `message.content` is either an array of
+/// typed blocks or a bare string (a replayed user message).
+fn content_blocks(obj: &Map<String, Value>) -> Option<Vec<Value>> {
+    let content = obj.get("message")?.as_object()?.get("content")?;
+    match content {
+        Value::Array(blocks) => Some(blocks.clone()),
+        Value::String(text) => Some(vec![serde_json::json!({ "type": "text", "text": text })]),
+        _ => None,
+    }
 }
 
 /// Unsigned integer field of a JSON object.
