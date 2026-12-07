@@ -65,7 +65,7 @@ export function WorkspaceViewStack({
     allExpanded,
     hasTreeRows,
     filterActive,
-    currentWorkspace,
+    currentSpace,
     perspective,
     statuses,
     toggleExpand,
@@ -108,7 +108,7 @@ export function WorkspaceViewStack({
               selectedTaskId={hub.selectedTaskId}
               inspectorOpen={inspector.open && !inspector.expanded}
               activeStatusLabel={activeStatusLabel}
-              scopeKey={`${currentWorkspace ?? "none"}::${perspective}::${
+              scopeKey={`${currentSpace ?? "none"}::${perspective}::${
                 activeStatusLabel ?? "all"
               }::${focusWorkerId ?? "any"}`}
               onToggleInspector={onToggleInspector}

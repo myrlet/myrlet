@@ -127,7 +127,7 @@ export MYRLET_HOME
 
 # This entrypoint's Admin CLI credential lives in a root-only home, never in the shared
 # data root that the Worker and every Harness can write. Hub Local Root is reached by
-# passing the Hub's MYRLET_HOME to the explicit `auth local` calls below; the credential
+# passing the Hub's MYRLET_HOME to the explicit `--local` calls below; the credential
 # file itself stays out of any directory the service user can replace.
 MYRLET_ADMIN_HOME="${MYRLET_ADMIN_HOME:-/var/lib/myrlet-operator}"
 export MYRLET_ADMIN_HOME
@@ -229,7 +229,7 @@ bootstrap_admin() {
   local login_pid request_id
   rm -f "$login_log" "${MYRLET_ADMIN_HOME}/credentials.json"
   MYRLET_HOME="$MYRLET_ADMIN_HOME" MYRLET_HUB_URL="$local_hub_url" \
-    "$CLI_BIN" auth login >"$login_log" 2>&1 &
+    "$CLI_BIN" login >"$login_log" 2>&1 &
   login_pid=$!
   request_id=""
   for _ in $(seq 1 5); do
@@ -246,7 +246,7 @@ bootstrap_admin() {
     rm -f "$login_log"
     return 1
   fi
-  if ! MYRLET_HOME="$MYRLET_HOME" "$CLI_BIN" auth local devices approve "$request_id" >/dev/null; then
+  if ! MYRLET_HOME="$MYRLET_HOME" "$CLI_BIN" approve "device:$request_id" --local >/dev/null; then
     kill "$login_pid" 2>/dev/null || true
     wait "$login_pid" 2>/dev/null || true
     rm -f "$login_log"
@@ -298,12 +298,12 @@ worker_config="${worker_dir}/worker.yaml"
 # Security & Trust policies, so any other Worker enrolled with the same Hub keeps
 # whatever approval and review rules the operator set. Instead it approves and
 # applies configuration for this one local Worker, identified by the `workerId`
-# bound in this image's credential file — never by position in `workers list`.
+# bound in this image's credential file — never by position in `list workers`.
 if [ ! -f "$worker_credentials" ]; then
   log "no worker credentials in ${worker_credentials}; enrolling a local worker"
   if ! enroll_json="$(MYRLET_HOME="$MYRLET_ADMIN_HOME" MYRLET_HUB_URL="$local_hub_url" \
-    "$CLI_BIN" --json workers enroll)"; then
-    die "workers enroll failed against ${local_hub_url}."
+    "$CLI_BIN" --json enroll)"; then
+    die "enroll failed against ${local_hub_url}."
   fi
   # POSIX sed only: the image ships no Python and no jq.
   code="$(printf '%s' "$enroll_json" | sed -n 's/.*"enrollmentCode"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
@@ -323,7 +323,7 @@ fi
 # The credential binding this image wrote is the authoritative, restart-stable local
 # identity. Resolving it here — not only inside the first-boot branch — is what lets a
 # restarted container converge its own Worker. It is read from the local file, never
-# inferred from `workers list` order.
+# inferred from `list workers` order.
 if [ ! -f "$worker_credentials" ]; then
   die "no worker credentials at ${worker_credentials}; the local worker was never paired"
 fi
@@ -357,22 +357,25 @@ executors:
     args:
       - "-c"
       - |
-        # Demo Harness: take the Task ID and Progress path from the anchors the Worker
-        # puts in the startup prompt, write one complete report with an honest `done`
-        # step, ask the Worker to relay it, and exit. The process ending is what completes
-        # handling, so this fixture writes no Result and never calls done.
+        # Demo Harness: take the Task ID from the startup prompt, read the Progress path
+        # from the one-call `myrlet context`, write one complete report with an honest
+        # `done` step, ask the Worker to relay it, and exit. The process ending is what
+        # completes handling, so this fixture writes no Result and never calls done.
         umask 077
+        cli="${MYRLET_CLI_BIN:-myrlet}"
         task=""
-        progress=""
         while IFS= read -r line; do
           case "$line" in
-            'Myrlet Task ID: '*) task="${line#Myrlet Task ID: }" ;;
-            'Progress file: '*) progress="${line#Progress file: }" ;;
+            'You are executing Myrlet Task '*) task="${line#You are executing Myrlet Task }"; task="${task%.}" ;;
           esac
         done
+        progress=""
+        if [ -n "$task" ]; then
+          progress="$("$cli" context "$task" | sed -n 's/^Progress file: //p' | tail -n 1)"
+        fi
         if [ -n "$task" ] && [ -n "$progress" ]; then
-          printf '{"progress":[{"index":1,"title":"Handled by the local shell executor","status":"done"}]}\n' >"$progress"
-          "${MYRLET_CLI_BIN:-myrlet}" progress sync "$task" >&2 || echo "demo harness: progress sync was not confirmed" >&2
+          printf '{"progress":[{"index":1,"title":"Handled by the local shell executor","status":"done","estimateMin":1}]}\n' >"$progress"
+          "$cli" progress "$task" >&2 || echo "demo harness: progress sync was not confirmed" >&2
         fi
 WORKER_YAML
   # Substitute the Hub URL and rename into place under the service umask, so the final
@@ -402,7 +405,7 @@ local_worker_admin() {
 
 converge_local_worker() {
   local show approval
-  if ! show="$(local_worker_admin workers show "$local_worker_id")"; then
+  if ! show="$(local_worker_admin show "worker:$local_worker_id")"; then
     return 1
   fi
   approval="$(printf '%s' "$show" | sed -n 's/.*"approval"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
@@ -411,7 +414,7 @@ converge_local_worker() {
     return 1
   fi
   if [ "$approval" != "approved" ]; then
-    if ! local_worker_admin workers approve "$local_worker_id" >/dev/null 2>&1; then
+    if ! local_worker_admin approve "worker:$local_worker_id" >/dev/null 2>&1; then
       return 1
     fi
     log "approved the local worker (approval is required by this Hub)"

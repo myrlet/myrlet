@@ -165,7 +165,7 @@ async fn legacy_terminal_rows_without_a_stamp_are_never_archived() {
     {
         let conn = rusqlite::Connection::open(&database).unwrap();
         conn.execute(
-            "INSERT INTO tasks (id, root_task_id, depth, workspace_id, title, definition_json, \
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
              status, created_at_ms, updated_at_ms, finished_at_ms, terminal_at_ms, archived_at_ms) \
              VALUES (?1, ?1, 1, 'general', 'legacy', ?2, 'cancelled', 1, 2, NULL, NULL, NULL)",
             rusqlite::params![legacy_id.as_str(), definition_json],

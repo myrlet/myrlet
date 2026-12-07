@@ -3,7 +3,7 @@
 //! `storage.md#tables` is the contract: there is no Delivery table, the claim, Result,
 //! owner, activity summary, and run record live on the Task row itself.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 /// Apply the durability pragmas and create the V1 schema on a fresh file.
 ///
@@ -19,33 +19,74 @@ pub fn initialize(conn: &Connection) -> Result<(), rusqlite::Error> {
         apply(conn, pragma)?;
     }
     let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(SCHEMA)?;
     reject_previous_schema(&tx)?;
+    tx.execute_batch(SCHEMA)?;
     tx.commit()
 }
 
-/// Fail closed when an existing `tasks` table predates the current lifecycle columns.
+/// Fail closed when an existing database predates the current schema.
 ///
-/// `CREATE TABLE IF NOT EXISTS` never alters an existing table, so the immediately previous
-/// schema would otherwise open successfully and fail later on every Task read. The
-/// documented no-migration policy stays in force: the operator must start from a fresh
-/// `hub.sqlite`.
+/// `CREATE TABLE IF NOT EXISTS` never alters an existing table, so a database from an
+/// earlier cutover would otherwise open and fail later on the first read. The documented
+/// no-migration policy stays in force: the check runs before the DDL, changes nothing, and
+/// rolls the whole initialization back. The operator must export content with the previous
+/// CLI and start the Hub from a fresh `hub.sqlite`.
 fn reject_previous_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let mut stmt = conn.prepare("PRAGMA table_info(tasks)")?;
-    let columns: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<_, _>>()?;
-    for required in ["terminal_at_ms", "archived_at_ms"] {
-        if !columns.iter().any(|column| column == required) {
-            return Err(rusqlite::Error::SqliteFailure(
-                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
-                Some(format!(
-                    "existing tasks table lacks {required}; start the Hub from a fresh hub.sqlite"
-                )),
+    for legacy in ["workspaces", "skills", "skill_files", "context_bindings"] {
+        if table_exists(conn, legacy)? {
+            return Err(previous_schema(format!(
+                "existing {legacy} table predates the scoped Prompt schema"
+            )));
+        }
+    }
+    if table_exists(conn, "tasks")? {
+        let columns = columns(conn, "tasks")?;
+        for required in ["space_id", "terminal_at_ms", "archived_at_ms"] {
+            if !columns.iter().any(|column| column == required) {
+                return Err(previous_schema(format!(
+                    "existing tasks table lacks {required}"
+                )));
+            }
+        }
+    }
+    if table_exists(conn, "prompts")? {
+        let columns = columns(conn, "prompts")?;
+        if !columns.iter().any(|column| column == "id") {
+            return Err(previous_schema(
+                "existing prompts table lacks the id column".to_string(),
             ));
         }
     }
     Ok(())
+}
+
+fn previous_schema(detail: String) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+        Some(format!(
+            "{detail}; export content with the previous CLI and start the Hub from a fresh hub.sqlite"
+        )),
+    )
+}
+
+fn table_exists(conn: &Connection, table: &str) -> Result<bool, rusqlite::Error> {
+    let exists: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [table],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(exists.is_some())
+}
+
+fn columns(conn: &Connection, table: &str) -> Result<Vec<String>, rusqlite::Error> {
+    let sql = format!("PRAGMA table_info({table})");
+    let mut stmt = conn.prepare(&sql)?;
+    let columns = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<_, _>>()?;
+    Ok(columns)
 }
 
 /// Execute one statement and drain any result rows, since pragmas differ in what they report.
@@ -57,41 +98,20 @@ fn apply(conn: &Connection, sql: &str) -> Result<(), rusqlite::Error> {
 }
 
 const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS workspaces (
+CREATE TABLE IF NOT EXISTS spaces (
     id            TEXT PRIMARY KEY NOT NULL,
     name          TEXT NOT NULL,
     created_at_ms INTEGER NOT NULL,
     updated_at_ms INTEGER NOT NULL
 );
 
-INSERT OR IGNORE INTO workspaces (id, name, created_at_ms, updated_at_ms)
+INSERT OR IGNORE INTO spaces (id, name, created_at_ms, updated_at_ms)
 VALUES ('general', 'General', 0, 0);
 
 CREATE TABLE IF NOT EXISTS prompts (
-    name          TEXT PRIMARY KEY NOT NULL,
+    id            TEXT PRIMARY KEY NOT NULL,
     text          TEXT NOT NULL,
     created_at_ms INTEGER NOT NULL,
-    updated_at_ms INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS skills (
-    name          TEXT PRIMARY KEY NOT NULL,
-    description   TEXT NOT NULL,
-    created_at_ms INTEGER NOT NULL,
-    updated_at_ms INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS skill_files (
-    skill_name TEXT NOT NULL REFERENCES skills(name) ON DELETE CASCADE,
-    path       TEXT NOT NULL,
-    text       TEXT NOT NULL,
-    PRIMARY KEY (skill_name, path)
-);
-
-CREATE TABLE IF NOT EXISTS context_bindings (
-    scope         TEXT PRIMARY KEY NOT NULL,
-    prompts_json  TEXT NOT NULL,
-    skills_json   TEXT NOT NULL,
     updated_at_ms INTEGER NOT NULL
 );
 
@@ -101,7 +121,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     root_task_id           TEXT NOT NULL,
     depth                  INTEGER NOT NULL,
     source_task_id         TEXT,
-    workspace_id           TEXT NOT NULL REFERENCES workspaces(id),
+    space_id           TEXT NOT NULL REFERENCES spaces(id),
     title                  TEXT NOT NULL,
     definition_json        TEXT NOT NULL,
     status                 TEXT NOT NULL,
@@ -279,7 +299,7 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_root ON tasks(root_task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at_ms);
-CREATE INDEX IF NOT EXISTS idx_tasks_workspace ON tasks(workspace_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_space ON tasks(space_id);
 -- Worker-scoped reads and task reads authorize by the committing claim.
 CREATE INDEX IF NOT EXISTS idx_tasks_claimed ON tasks(claimed_worker_id);
 -- Reverse dependency lookups (a Task's direct dependents) need their own index.
@@ -315,19 +335,19 @@ mod tests {
         )
         .unwrap();
 
-        let error = initialize(&conn).expect_err("the legacy tasks table has no workspace_id");
-        assert!(error.to_string().contains("workspace_id"), "{error}");
+        let error = initialize(&conn).expect_err("the legacy tasks table has no space_id");
+        assert!(error.to_string().contains("space_id"), "{error}");
 
         // The failed DDL batch left no new table or seed row behind.
-        assert!(!table_names(&conn).contains(&"workspaces".to_string()));
-        let workspaces: i64 = conn
+        assert!(!table_names(&conn).contains(&"spaces".to_string()));
+        let spaces: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'workspaces'",
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'spaces'",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(workspaces, 0);
+        assert_eq!(spaces, 0);
 
         // The operator's legacy data is untouched: no destructive rewrite or drop.
         let mut stmt = conn.prepare("PRAGMA table_info(tasks)").unwrap();
@@ -337,7 +357,7 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert!(columns.contains(&"category".to_string()));
-        assert!(!columns.contains(&"workspace_id".to_string()));
+        assert!(!columns.contains(&"space_id".to_string()));
     }
 
     #[test]
@@ -350,7 +370,7 @@ mod tests {
                  id TEXT PRIMARY KEY,
                  parent_task_id TEXT,
                  root_task_id TEXT,
-                 workspace_id TEXT,
+                 space_id TEXT,
                  claimed_worker_id TEXT,
                  status TEXT,
                  created_at_ms INTEGER,
@@ -363,17 +383,74 @@ mod tests {
         let error = initialize(&conn).expect_err("the previous schema must fail closed");
         assert!(error.to_string().contains("terminal_at_ms"), "{error}");
         // The whole initialization rolled back: no partial catalog or seed rows.
-        assert!(!table_names(&conn).contains(&"workspaces".to_string()));
+        assert!(!table_names(&conn).contains(&"spaces".to_string()));
+    }
+
+    #[test]
+    fn a_legacy_table_fails_closed_with_a_migration_instruction() {
+        for legacy in ["workspaces", "skills", "skill_files", "context_bindings"] {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(&format!(
+                "CREATE TABLE {legacy} (id TEXT PRIMARY KEY NOT NULL);"
+            ))
+            .unwrap();
+
+            let error = initialize(&conn).expect_err("a legacy table must fail closed");
+            assert!(error.to_string().contains(legacy), "{legacy}: {error}");
+            assert!(
+                error.to_string().contains("fresh hub.sqlite"),
+                "{legacy}: {error}"
+            );
+            // The whole initialization rolled back: no partial catalog or seed rows.
+            assert!(
+                !table_names(&conn).contains(&"spaces".to_string()),
+                "{legacy}"
+            );
+            let prompts: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'prompts'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(prompts, 0, "{legacy}");
+        }
+    }
+
+    #[test]
+    fn an_old_prompts_table_without_an_id_column_is_rejected() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE prompts (
+                 name TEXT PRIMARY KEY NOT NULL,
+                 text TEXT NOT NULL,
+                 created_at_ms INTEGER NOT NULL,
+                 updated_at_ms INTEGER NOT NULL
+             );",
+        )
+        .unwrap();
+
+        let error = initialize(&conn).expect_err("the named prompt catalog must fail closed");
+        assert!(error.to_string().contains("prompts"), "{error}");
+        assert!(error.to_string().contains("fresh hub.sqlite"), "{error}");
+        // No rewrite: the operator's prompts table keeps its original shape.
+        let mut stmt = conn.prepare("PRAGMA table_info(prompts)").unwrap();
+        let columns: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(columns, ["name", "text", "created_at_ms", "updated_at_ms"]);
     }
 
     #[test]
     fn a_fresh_database_gets_the_catalog_and_seed_in_one_commit() {
         let conn = Connection::open_in_memory().unwrap();
         initialize(&conn).unwrap();
-        assert!(table_names(&conn).contains(&"workspaces".to_string()));
+        assert!(table_names(&conn).contains(&"spaces".to_string()));
         let general: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM workspaces WHERE id = 'general'",
+                "SELECT COUNT(*) FROM spaces WHERE id = 'general'",
                 [],
                 |row| row.get(0),
             )

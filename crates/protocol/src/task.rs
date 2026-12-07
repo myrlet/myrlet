@@ -5,7 +5,7 @@
 
 use crate::activity::RunRecord;
 use crate::deliverable::Deliverable;
-use crate::id::{is_workspace_id, SlotId, TaskId, WorkerId, WorkspaceId};
+use crate::id::{is_space_id, SlotId, SpaceId, TaskId, WorkerId};
 use crate::inventory::{ExecutorKind, WorkerInventory};
 use crate::progress::ProgressStep;
 use serde::{Deserialize, Serialize};
@@ -163,8 +163,8 @@ pub struct TaskDefinition {
     pub source_task_id: Option<TaskId>,
     #[serde(default)]
     pub dependencies: Vec<TaskId>,
-    #[serde(default = "default_workspace_id")]
-    pub workspace_id: WorkspaceId,
+    #[serde(default = "default_space_id")]
+    pub space_id: SpaceId,
     #[serde(default)]
     pub tags: Vec<String>,
     pub title: String,
@@ -196,8 +196,8 @@ impl TaskDefinition {
         if self.prompt.len() > MAX_PROMPT_BYTES {
             return Err(TaskValidationError::PromptTooLong);
         }
-        if !is_workspace_id(self.workspace_id.as_str()) {
-            return Err(TaskValidationError::InvalidWorkspace);
+        if !is_space_id(self.space_id.as_str()) {
+            return Err(TaskValidationError::InvalidSpace);
         }
         if self.tags.len() > MAX_TAGS {
             return Err(TaskValidationError::TooManyTags);
@@ -226,9 +226,9 @@ impl TaskDefinition {
     }
 }
 
-/// The default Workspace for a Task definition that omits `workspaceId`.
-pub fn default_workspace_id() -> WorkspaceId {
-    WorkspaceId::new("general")
+/// The default Space for a Task definition that omits `spaceId`.
+pub fn default_space_id() -> SpaceId {
+    SpaceId::new("general")
 }
 
 /// Rejection reasons for an invalid [`TaskDefinition`].
@@ -242,8 +242,8 @@ pub enum TaskValidationError {
     EmptyPrompt,
     #[error("prompt exceeds the maximum size")]
     PromptTooLong,
-    #[error("workspaceId must match the ASCII token format")]
-    InvalidWorkspace,
+    #[error("spaceId must match the ASCII token format")]
+    InvalidSpace,
     #[error("too many tags")]
     TooManyTags,
     #[error("tag exceeds the maximum length")]
@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn definitions_default_validate_and_reject_bad_values() {
         let task = definition();
-        assert_eq!(task.workspace_id.as_str(), "general");
+        assert_eq!(task.space_id.as_str(), "general");
         assert!(task.validate().is_ok());
         let unknown = serde_json::from_str::<TaskDefinition>(
             r#"{"title":"t","prompt":"p","unknownField":7}"#,
@@ -434,8 +434,8 @@ mod tests {
         task.title = "  ".into();
         assert_eq!(task.validate(), Err(TaskValidationError::EmptyTitle));
         let mut task = definition();
-        task.workspace_id = WorkspaceId::new("not valid");
-        assert_eq!(task.validate(), Err(TaskValidationError::InvalidWorkspace));
+        task.space_id = SpaceId::new("not valid");
+        assert_eq!(task.validate(), Err(TaskValidationError::InvalidSpace));
         let mut task = definition();
         task.dependencies = vec![TaskId::new("task_a"), TaskId::new("task_a")];
         let duplicate = task.validate();

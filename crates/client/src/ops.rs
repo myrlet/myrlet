@@ -104,8 +104,8 @@ impl Client {
             if let Some(parent) = &query.parent_task_id {
                 pairs.append_pair("parentTaskId", parent.as_str());
             }
-            if let Some(workspace_id) = &query.workspace_id {
-                pairs.append_pair("workspaceId", workspace_id.as_str());
+            if let Some(space_id) = &query.space_id {
+                pairs.append_pair("spaceId", space_id.as_str());
             }
             if let Some(worker) = &query.claimed_worker_id {
                 pairs.append_pair("claimedWorkerId", worker.as_str());

@@ -128,13 +128,10 @@ async fn malformed_path_ids_are_rejected_before_lookup() {
     assert_eq!(worker.1["param"], "workerId");
     assert!(worker.1["hint"].as_str().unwrap().contains("wkr_"));
 
-    let workspace = hub.get_admin("/v1/workspaces/bad%20id").await;
-    assert_eq!(workspace.0, 400, "{}", workspace.1);
-    assert_eq!(workspace.1["param"], "workspaceId");
-    assert!(workspace.1["hint"]
-        .as_str()
-        .unwrap()
-        .contains("A-Z a-z 0-9"));
+    let space = hub.get_admin("/v1/spaces/bad%20id").await;
+    assert_eq!(space.0, 400, "{}", space.1);
+    assert_eq!(space.1["param"], "spaceId");
+    assert!(space.1["hint"].as_str().unwrap().contains("A-Z a-z 0-9"));
 
     // A syntactically valid but out-of-scope Task still follows concealment, not validation.
     let (_, credential) = hub.pair().await;
@@ -305,7 +302,7 @@ async fn task_list_filters_are_validated_before_lookup() {
 
     for (path, param) in [
         ("/v1/tasks?parentTaskId=bad!id", "parentTaskId"),
-        ("/v1/tasks?workspaceId=bad%20id", "workspaceId"),
+        ("/v1/tasks?spaceId=bad%20id", "spaceId"),
         ("/v1/tasks?claimedWorkerId=not-canonical", "claimedWorkerId"),
         ("/v1/tasks?ownerWorkerId=not-canonical", "ownerWorkerId"),
         ("/v1/tasks?limit=1&limit=2", "limit"),

@@ -1,8 +1,7 @@
-//! Workspace catalog and Task reference tests over an in-memory Hub.
+//! Space catalog and Task reference tests over an in-memory Hub.
 
 use myrlet_protocol::{
-    CreateWorkspaceRequest, PendingTaskUpdate, TaskBundleImportRequest, UpdateWorkspaceRequest,
-    WorkspaceId,
+    CreateSpaceRequest, PendingTaskUpdate, SpaceId, TaskBundleImportRequest, UpdateSpaceRequest,
 };
 use myrlet_store::{HubStore, StoreError};
 
@@ -13,9 +12,9 @@ use common::{claim, definition, enrolled, submit, worker};
 
 const T0: i64 = 1_764_070_000_000;
 
-fn workspace_request(id: &str, name: &str) -> CreateWorkspaceRequest {
-    CreateWorkspaceRequest {
-        id: WorkspaceId::new(id),
+fn space_request(id: &str, name: &str) -> CreateSpaceRequest {
+    CreateSpaceRequest {
+        id: SpaceId::new(id),
         name: name.into(),
     }
 }
@@ -25,51 +24,51 @@ fn cancel_request() -> myrlet_protocol::CancelTaskRequest {
 }
 
 #[tokio::test]
-async fn direct_store_calls_cannot_bypass_workspace_validation() {
+async fn direct_store_calls_cannot_bypass_space_validation() {
     let store = HubStore::open_in_memory().unwrap();
     for id in [".", "..", "not valid"] {
         let error = store
-            .create_workspace(workspace_request(id, "Name"), T0)
+            .create_space(space_request(id, "Name"), T0)
             .await
             .unwrap_err();
         assert!(matches!(error, StoreError::InvalidInput(_)), "{id}");
     }
-    let empty = UpdateWorkspaceRequest::default();
+    let empty = UpdateSpaceRequest::default();
     let error = store
-        .update_workspace(WorkspaceId::new("general"), empty, T0)
+        .update_space(SpaceId::new("general"), empty, T0)
         .await
         .unwrap_err();
     assert!(matches!(error, StoreError::InvalidInput(_)));
 }
 
 #[tokio::test]
-async fn workspace_catalog_crud_protects_general_and_referenced_entries() {
+async fn space_catalog_crud_protects_general_and_referenced_entries() {
     let store = HubStore::open_in_memory().unwrap();
-    let general = WorkspaceId::new("general");
-    let ops = WorkspaceId::new("ops");
+    let general = SpaceId::new("general");
+    let ops = SpaceId::new("ops");
 
-    let list = store.list_workspaces().await.unwrap();
-    assert_eq!(list.workspaces.len(), 1);
-    assert_eq!(list.workspaces[0].id, general);
+    let list = store.list_spaces().await.unwrap();
+    assert_eq!(list.spaces.len(), 1);
+    assert_eq!(list.spaces[0].id, general);
 
     let created = store
-        .create_workspace(workspace_request("ops", "Operations"), T0)
+        .create_space(space_request("ops", "Operations"), T0)
         .await
         .unwrap()
         .0;
     assert_eq!(created.name, "Operations");
-    assert_eq!(store.get_workspace(ops.clone()).await.unwrap(), created);
+    assert_eq!(store.get_space(ops.clone()).await.unwrap(), created);
 
     let duplicate = store
-        .create_workspace(workspace_request("ops", "Again"), T0)
+        .create_space(space_request("ops", "Again"), T0)
         .await
         .unwrap_err();
-    assert!(matches!(duplicate, StoreError::WorkspaceExists));
+    assert!(matches!(duplicate, StoreError::SpaceExists));
 
-    let update: UpdateWorkspaceRequest =
+    let update: UpdateSpaceRequest =
         serde_json::from_value(serde_json::json!({ "name": "Build Ops" })).unwrap();
     let updated = store
-        .update_workspace(ops.clone(), update, T0 + 1)
+        .update_space(ops.clone(), update, T0 + 1)
         .await
         .unwrap()
         .0;
@@ -78,32 +77,29 @@ async fn workspace_catalog_crud_protects_general_and_referenced_entries() {
 
     // Creating a Task in `ops` makes it in use; deletion is refused.
     let mut task = definition("ops task");
-    task.workspace_id = ops.clone();
+    task.space_id = ops.clone();
     let task_id = submit(&store, "ops-task", task).await;
-    let in_use = store
-        .remove_workspace(ops.clone(), T0 + 2)
-        .await
-        .unwrap_err();
-    assert!(matches!(in_use, StoreError::WorkspaceInUse));
+    let in_use = store.remove_space(ops.clone(), T0 + 2).await.unwrap_err();
+    assert!(matches!(in_use, StoreError::SpaceInUse));
 
     // Finishing the Task does not release the reference: in-use means any Task.
     store
         .cancel_task("cancel".into(), task_id, cancel_request(), None, T0 + 3)
         .await
         .unwrap();
-    let still_in_use = store.remove_workspace(ops, T0 + 4).await.unwrap_err();
-    assert!(matches!(still_in_use, StoreError::WorkspaceInUse));
+    let still_in_use = store.remove_space(ops, T0 + 4).await.unwrap_err();
+    assert!(matches!(still_in_use, StoreError::SpaceInUse));
 
-    let protected = store.remove_workspace(general, T0 + 5).await.unwrap_err();
-    assert!(matches!(protected, StoreError::WorkspaceProtected));
+    let protected = store.remove_space(general, T0 + 5).await.unwrap_err();
+    assert!(matches!(protected, StoreError::SpaceProtected));
 
     let unused = store
-        .create_workspace(workspace_request("unused", "Unused"), T0)
+        .create_space(space_request("unused", "Unused"), T0)
         .await
         .unwrap();
     assert!(
         store
-            .remove_workspace(unused.0.id, T0 + 6)
+            .remove_space(unused.0.id, T0 + 6)
             .await
             .unwrap()
             .0
@@ -112,10 +108,10 @@ async fn workspace_catalog_crud_protects_general_and_referenced_entries() {
 }
 
 #[tokio::test]
-async fn task_writes_reject_an_unknown_workspace_reference() {
+async fn task_writes_reject_an_unknown_space_reference() {
     let store = HubStore::open_in_memory().unwrap();
     let mut task = definition("bad reference");
-    task.workspace_id = WorkspaceId::new("missing");
+    task.space_id = SpaceId::new("missing");
 
     let create = store
         .create_task("bad".into(), task, None, T0)
@@ -125,7 +121,7 @@ async fn task_writes_reject_an_unknown_workspace_reference() {
 
     let task_id = submit(&store, "good", definition("good")).await;
     let update: PendingTaskUpdate =
-        serde_json::from_value(serde_json::json!({ "workspaceId": "missing" })).unwrap();
+        serde_json::from_value(serde_json::json!({ "spaceId": "missing" })).unwrap();
     let edit = store
         .update_task("edit".into(), task_id, update, None, T0 + 1)
         .await
@@ -133,7 +129,7 @@ async fn task_writes_reject_an_unknown_workspace_reference() {
     assert!(matches!(edit, StoreError::InvalidInput(_)));
 
     let bundle: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
-        "tasks": [{ "title": "bundle", "prompt": "p", "workspaceId": "missing" }]
+        "tasks": [{ "title": "bundle", "prompt": "p", "spaceId": "missing" }]
     }))
     .unwrap();
     let import = store
@@ -144,7 +140,7 @@ async fn task_writes_reject_an_unknown_workspace_reference() {
 }
 
 #[tokio::test]
-async fn a_claim_without_bindings_captures_an_empty_immutable_context() {
+async fn a_claim_without_prompts_captures_an_empty_immutable_context() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let task_id = submit(&store, "plain-task", definition("plain")).await;
@@ -152,9 +148,10 @@ async fn a_claim_without_bindings_captures_an_empty_immutable_context() {
         .claim_task(worker(), claim(&task_id), T0)
         .await
         .unwrap();
-    assert!(claimed.context.prompts.is_empty());
-    assert!(claimed.context.skills.is_empty());
-    assert_eq!(claimed.context.workspace_id.as_str(), "general");
+    assert!(claimed.context.hub_prompt.is_none());
+    assert!(claimed.context.space_prompt.is_none());
+    assert!(claimed.context.worker_prompt.is_none());
+    assert_eq!(claimed.context.space_id.as_str(), "general");
 
     let (replay, _) = store
         .claim_task(worker(), claim(&task_id), T0 + 1)

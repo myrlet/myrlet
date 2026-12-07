@@ -2,7 +2,7 @@
 //!
 //! This is an operating-system capability, not a bearer credential: the Hub accepts one
 //! request per connection only from the OS administrator identity it verified through
-//! peer credentials, and the CLI selects this path only through `myrlet auth local ...`.
+//! peer credentials, and the CLI selects this path only through a command with `--local`.
 //! It is never translated into HTTP and it ignores `MYRLET_HUB_URL` / `MYRLET_ADMIN_TOKEN`.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -31,7 +31,7 @@ pub const LOCAL_ADMIN_TIMEOUT: Duration = Duration::from_secs(30);
 pub enum LocalAdminCommand {
     /// Pending Device Authorization requests.
     DeviceRequestsList,
-    /// Both pending requests and issued credentials, for `auth local devices list`.
+    /// Both pending requests and issued credentials, for `list devices --local`.
     DevicesList,
     /// Approve one pending request so the CLI may redeem it once.
     DeviceRequestApprove { request_id: String },

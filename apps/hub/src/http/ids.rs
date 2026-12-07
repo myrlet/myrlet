@@ -4,7 +4,7 @@
 //! a syntactically valid but out-of-scope one still follows the handler's concealment rule
 //! (`404` for a Worker outside its read boundary). Every helper runs after authentication.
 
-use myrlet_protocol::{is_deliverable_id, is_workspace_id, TaskId, WorkerId};
+use myrlet_protocol::{is_deliverable_id, is_space_id, TaskId, WorkerId};
 
 use crate::error::ApiError;
 
@@ -34,15 +34,15 @@ pub fn worker_id(raw: String) -> Result<WorkerId, ApiError> {
     ))
 }
 
-/// Bound one path segment to a stable Workspace identifier.
-pub fn workspace_id(raw: String) -> Result<myrlet_protocol::WorkspaceId, ApiError> {
-    if is_workspace_id(&raw) {
-        return Ok(myrlet_protocol::WorkspaceId::new(raw));
+/// Bound one path segment to a stable Space identifier.
+pub fn space_id(raw: String) -> Result<myrlet_protocol::SpaceId, ApiError> {
+    if is_space_id(&raw) {
+        return Ok(myrlet_protocol::SpaceId::new(raw));
     }
     Err(ApiError::invalid_param(
-        "workspaceId",
-        "workspaceId is not a valid workspace identifier",
-        "workspace ids are 1-64 characters of A-Z a-z 0-9 . _ : + -",
+        "spaceId",
+        "spaceId is not a valid space identifier",
+        "space ids are 1-64 characters of A-Z a-z 0-9 . _ : + -",
     ))
 }
 

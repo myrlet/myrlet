@@ -24,7 +24,7 @@ pub struct ClaimTaskRequest {
 
 /// `POST /v1/workers/claim` response: the one committed claim, written onto the Task.
 ///
-/// `context` is the complete prompt/skill snapshot captured by the first committed claim
+/// `context` is the scoped Prompt snapshot captured by the first committed claim
 /// and returned unchanged on replay; it is never part of a Task read or the Snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,7 +97,7 @@ pub struct WorkerDetailView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::id::{WorkerId, WorkspaceId};
+    use crate::id::{SpaceId, WorkerId};
     use crate::task::{TaskDefinition, TaskStatus};
     use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
@@ -118,7 +118,7 @@ mod tests {
                 parent_task_id: None,
                 source_task_id: None,
                 dependencies: Vec::new(),
-                workspace_id: WorkspaceId::new("general"),
+                space_id: SpaceId::new("general"),
                 tags: Vec::new(),
                 title: "t".into(),
                 prompt: "p".into(),
@@ -177,14 +177,18 @@ mod tests {
         let value = serde_json::to_value(ClaimTaskResponse {
             task: record(),
             context: ClaimContextSnapshot {
-                workspace_id: WorkspaceId::new("general"),
-                prompts: Vec::new(),
-                skills: Vec::new(),
+                space_id: SpaceId::new("general"),
+                worker_id: crate::id::WorkerId::new("wkr_0123456789AB"),
+                hub_prompt: Some("hub".into()),
+                space_prompt: None,
+                worker_prompt: None,
             },
         })
         .unwrap();
         assert_eq!(value["task"]["status"], "queued");
-        assert_eq!(value["context"]["workspaceId"], "general");
+        assert_eq!(value["context"]["spaceId"], "general");
+        assert_eq!(value["context"]["hubPrompt"], "hub");
+        assert!(value["context"]["spacePrompt"].is_null());
     }
 
     #[test]

@@ -5,12 +5,12 @@ import type { RefObject } from "react";
 
 import type { SecurityTrustSettings, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
 import type { TaskPerspective } from "../../model/taskFilters";
-import type { TaskWorkspaceSummary } from "../../model/taskWorkspaces";
+import type { TaskSpaceSummary } from "../../model/taskSpaces";
 import type { WorkspaceMode } from "../../model/workspaceMode";
 import type { Theme } from "../../state/useAppearance";
 import type { ConnectionStatus } from "../../state/useHub";
 import { CenterIsland, LeftIsland, RightIsland } from "../CanvasIslands";
-import { WorkspacePicker } from "../WorkspacePicker";
+import { SpacePicker } from "../SpacePicker";
 
 export interface WorkspaceChromeProps {
   readonly elementRef?: RefObject<HTMLElement | null>;
@@ -45,11 +45,11 @@ export interface WorkspaceChromeProps {
   readonly onClearWorker: () => void;
   readonly isolated: boolean;
   readonly onClearIsolation: () => void;
-  readonly workspaces: readonly TaskWorkspaceSummary[];
-  readonly currentWorkspace: string | null;
+  readonly spaces: readonly TaskSpaceSummary[];
+  readonly currentSpace: string | null;
   readonly totalTaskCount: number;
-  readonly onSelectWorkspace: (workspace: string) => void;
-  readonly workspacesError: string | null;
+  readonly onSelectSpace: (space: string) => void;
+  readonly spacesError: string | null;
   readonly mode: WorkspaceMode;
   readonly onSelectMode: (mode: WorkspaceMode) => void;
 }
@@ -87,11 +87,11 @@ export function WorkspaceChrome({
   onClearWorker,
   isolated,
   onClearIsolation,
-  workspaces,
-  currentWorkspace,
+  spaces,
+  currentSpace,
   totalTaskCount,
-  onSelectWorkspace,
-  workspacesError,
+  onSelectSpace,
+  spacesError,
   mode,
   onSelectMode,
 }: WorkspaceChromeProps) {
@@ -160,19 +160,19 @@ export function WorkspaceChrome({
           onClearIsolation={onClearIsolation}
         />
         <div className="workspace-filter-scope">
-          <WorkspacePicker
-            workspaces={workspaces}
-            currentWorkspace={currentWorkspace}
+          <SpacePicker
+            spaces={spaces}
+            currentSpace={currentSpace}
             totalTaskCount={totalTaskCount}
-            onSelectWorkspace={onSelectWorkspace}
+            onSelectSpace={onSelectSpace}
           />
-          {workspacesError ? (
+          {spacesError ? (
             <span
               className="workspace-catalog-error"
               role="status"
-              title={workspacesError}
+              title={spacesError}
             >
-              Workspace catalog unavailable; showing Task Workspaces.
+              Space catalog unavailable; showing Task Spaces.
             </span>
           ) : null}
         </div>

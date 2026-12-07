@@ -94,28 +94,25 @@ async fn task_list_filters_paginates_and_validates_input() {
     let hub = start().await;
     for id in ["build", "deploy"] {
         let body = json!({ "id": id, "name": id }).to_string();
-        assert_eq!(
-            hub.post_admin("/v1/workspaces", None, Some(&body)).await.0,
-            201
-        );
+        assert_eq!(hub.post_admin("/v1/spaces", None, Some(&body)).await.0, 201);
     }
-    for (key, workspace_id) in [("a", "build"), ("b", "build"), ("c", "deploy")] {
-        let body = json!({ "title": key, "prompt": "p", "workspaceId": workspace_id }).to_string();
+    for (key, space_id) in [("a", "build"), ("b", "build"), ("c", "deploy")] {
+        let body = json!({ "title": key, "prompt": "p", "spaceId": space_id }).to_string();
         assert_eq!(
             hub.post_admin("/v1/tasks", Some(key), Some(&body)).await.0,
             201
         );
     }
 
-    // A Workspace filter narrows the page and reports the filtered total.
-    let filtered = hub.get_admin("/v1/tasks?workspaceId=build").await;
+    // A Space filter narrows the page and reports the filtered total.
+    let filtered = hub.get_admin("/v1/tasks?spaceId=build").await;
     assert_eq!(filtered.0, 200, "{}", filtered.1);
     assert_eq!(filtered.1["totalTasks"], 2);
     assert!(filtered.1["tasks"]
         .as_array()
         .unwrap()
         .iter()
-        .all(|task| task["workspaceId"] == "build"));
+        .all(|task| task["spaceId"] == "build"));
 
     // Paging with `limit` yields a `nextCursor` that continues without repeating a Task,
     // and `totalTasks` stays the full match count on every page.

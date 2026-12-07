@@ -4,11 +4,11 @@
 
 use std::io::{self, Write};
 
-use myrlet_protocol::{ContextPage, GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressSummary};
+use myrlet_protocol::{GlobalSnapshot, HubEventEnvelope, LocalReply, ProgressSummary};
 use serde::Serialize;
 
 pub(crate) mod auth;
-mod context;
+mod prompts;
 mod setup;
 mod tasks;
 mod workers;
@@ -17,10 +17,10 @@ pub use self::auth::{
     approved_device, denied_device, local_admin_reply, login_complete, login_started, logout,
     revoked_credential, rotated_web_token, status,
 };
-pub use self::context::{binding_record, prompt_list, prompt_record, skill_list, skill_record};
+pub use self::prompts::{prompt_list, prompt_removed, prompt_saved};
 pub use self::setup::{
-    capability_added, capability_list, capability_removed, policy, stats, workspace_list,
-    workspace_record, workspace_removed,
+    capability_added, capability_list, capability_removed, policy, space_list, space_record,
+    space_removed, stats,
 };
 pub use self::workers::{
     approved, enrollment, revoked, rotate, worker_detail, worker_list, worker_updated,
@@ -97,6 +97,9 @@ pub(super) fn progress_summary(summary: &ProgressSummary) -> String {
 }
 
 /// Print the result of one execution-local command.
+///
+/// The `context` command never uses this renderer: it prints the Context Markdown, or the
+/// full `LocalReply` with `--json`.
 pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply) -> io::Result<()> {
     writeln!(out, "Operation: {}", reply.operation)?;
     writeln!(out, "Task: {}", reply.task_id)?;
@@ -120,101 +123,13 @@ pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply) -> io::Result<()> 
     if let Some(hub) = &reply.hub_sha256 {
         writeln!(out, "HubSha256: {hub}")?;
     }
-    if let Some(context) = &reply.context {
-        writeln!(out, "Workspace: {}", context.workspace_id)?;
-        writeln!(out, "Prompts: {}", context.prompts.len())?;
-        for prompt in &context.prompts {
-            writeln!(
-                out,
-                "  {} [{}] {} bytes",
-                sanitize_terminal(&prompt.name),
-                sanitize_terminal(&prompt.source),
-                prompt.byte_length
-            )?;
-        }
-        writeln!(out, "Skills: {}", context.skills.len())?;
-        for skill in &context.skills {
-            writeln!(
-                out,
-                "  {} [{}] {}",
-                sanitize_terminal(&skill.name),
-                list(&skill.sources),
-                sanitize_terminal(&skill.description)
-            )?;
-        }
-        if context.truncated {
-            writeln!(out, "Index truncated at the fixed entry bound")?;
-        }
-    }
-    if let Some(page) = &reply.page {
-        write!(out, "{}", sanitize_terminal(&page.text))?;
-        if !page.text.ends_with('\n') {
-            writeln!(out)?;
-        }
-        writeln!(
-            out,
-            "Page: {} {}{} (done: {})",
-            page.kind,
-            page.name.as_deref().unwrap_or("all"),
-            page.path
-                .as_deref()
-                .map(|path| format!(" {path}"))
-                .unwrap_or_default(),
-            page.done
-        )?;
-        if let Some(command) = continuation_command(page) {
-            writeln!(out, "Continue: {command}")?;
-        }
-    }
     for warning in &reply.warnings {
         writeln!(out, "Warning: {warning}")?;
     }
     Ok(())
 }
 
-/// Build the concrete, shell-safe continuation command for one partial page.
-fn continuation_command(page: &ContextPage) -> Option<String> {
-    let cursor = page.next_cursor.as_deref()?;
-    let command = match page.kind.as_str() {
-        "prompts" => "prompts",
-        "skill" | "skills" => "skills",
-        other => other,
-    };
-    let mut parts = vec![
-        "myrlet".to_string(),
-        "context".to_string(),
-        command.to_string(),
-        "read".to_string(),
-        shell_quote(page.task_id.as_str()),
-    ];
-    if let Some(name) = &page.name {
-        parts.push(shell_quote(name));
-    }
-    if let Some(path) = &page.path {
-        parts.push(shell_quote(path));
-    }
-    parts.push("--cursor".to_string());
-    parts.push(shell_quote(cursor));
-    Some(parts.join(" "))
-}
-
-/// Quote one argument for a POSIX shell only when it is not a plain safe token.
-fn shell_quote(raw: &str) -> String {
-    if !raw.is_empty()
-        && raw.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric()
-                || matches!(
-                    byte,
-                    b'.' | b'_' | b'-' | b'/' | b':' | b'+' | b',' | b'@' | b'='
-                )
-        })
-    {
-        return raw.to_string();
-    }
-    format!("'{}'", raw.replace('\'', "'\\''"))
-}
-
-/// Print one NDJSON Snapshot line for `events watch`.
+/// Print one NDJSON Snapshot line for `watch`.
 pub fn snapshot_line<W: Write>(
     out: &mut W,
     snapshot: &GlobalSnapshot,
@@ -233,7 +148,7 @@ pub fn snapshot_line<W: Write>(
     )
 }
 
-/// Print one NDJSON event line for `events watch`.
+/// Print one NDJSON event line for `watch`.
 pub fn event_line<W: Write>(
     out: &mut W,
     event: &HubEventEnvelope,

@@ -1,12 +1,12 @@
-//! Hub-managed prompt and skill catalog routes plus scope bindings.
+//! Scoped Prompt routes: Owner/Admin reads and Admin-only writes (`context.md`).
 
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
-use myrlet_protocol::{PutPromptRequest, PutSkillRequest, SetBindingsRequest};
+use myrlet_protocol::PutPromptRequest;
 
 use crate::auth::{require_admin, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
@@ -25,80 +25,36 @@ pub async fn list_prompts(
 pub async fn get_prompt(
     State(state): State<HubState>,
     headers: HeaderMap,
-    Path(name): Path<String>,
+    Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
-    Ok(Json(state.store.get_prompt(name).await?).into_response())
+    Ok(Json(state.store.get_prompt(id).await?).into_response())
 }
 
 pub async fn put_prompt(
     State(state): State<HubState>,
     headers: HeaderMap,
-    Path(name): Path<String>,
+    Path(id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
         let request: PutPromptRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let prompt = state.store.put_prompt(name, request, now_ms()).await?;
+        let prompt = state.store.put_prompt(id, request, now_ms()).await?;
         Ok(Json(prompt).into_response())
     })
     .await
 }
 
-pub async fn list_skills(
+pub async fn delete_prompt(
     State(state): State<HubState>,
     headers: HeaderMap,
-) -> Result<Response, ApiError> {
-    require_global_reader(&state, &headers).await?;
-    Ok(Json(state.store.list_skills().await?).into_response())
-}
-
-pub async fn get_skill(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(name): Path<String>,
-) -> Result<Response, ApiError> {
-    require_global_reader(&state, &headers).await?;
-    Ok(Json(state.store.get_skill(name).await?).into_response())
-}
-
-pub async fn put_skill(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(name): Path<String>,
-    body: Body,
+    Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let request: PutSkillRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let skill = state.store.put_skill(name, request, now_ms()).await?;
-        Ok(Json(skill).into_response())
-    })
-    .await
-}
-
-pub async fn get_bindings(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(scope): Path<String>,
-) -> Result<Response, ApiError> {
-    require_global_reader(&state, &headers).await?;
-    Ok(Json(state.store.get_bindings(scope).await?).into_response())
-}
-
-pub async fn set_bindings(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(scope): Path<String>,
-    body: Body,
-) -> Result<Response, ApiError> {
-    require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let request: SetBindingsRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let binding = state.store.set_bindings(scope, request, now_ms()).await?;
-        let response = (StatusCode::OK, Json(binding)).into_response();
-        Ok(response)
+        let response = state.store.delete_prompt(id).await?;
+        Ok(Json(response).into_response())
     })
     .await
 }

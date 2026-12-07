@@ -5,22 +5,21 @@
 
 use super::flags::{flag, switch, FlagDef};
 
-pub(super) const TASKS_LIST: &[FlagDef] = &[
+pub(super) const LIST_TASKS: &[FlagDef] = &[
     flag("--limit"),
     flag("--status"),
     flag("--parent-task-id"),
-    flag("--workspace"),
+    flag("--space"),
     flag("--claimed-worker-id"),
     flag("--owner-worker-id"),
     flag("--cursor"),
 ];
 
-pub(super) const TASKS_TREE: &[FlagDef] =
-    &[flag("--direction"), flag("--max-depth"), flag("--limit")];
+pub(super) const TREE: &[FlagDef] = &[flag("--direction"), flag("--max-depth"), flag("--limit")];
 
-pub(super) const TASKS_ACTIVITY: &[FlagDef] = &[flag("--after"), flag("--limit")];
+pub(super) const ACTIVITY: &[FlagDef] = &[flag("--after"), flag("--limit")];
 
-pub(super) const TASKS_SUBMIT: &[FlagDef] = &[
+pub(super) const SUBMIT: &[FlagDef] = &[
     flag("--idempotency-key"),
     flag("--file"),
     flag("--title"),
@@ -28,7 +27,7 @@ pub(super) const TASKS_SUBMIT: &[FlagDef] = &[
     flag("--parent-task-id"),
     flag("--source-task-id"),
     flag("--depends-on"),
-    flag("--workspace"),
+    flag("--space"),
     flag("--tag"),
     flag("--input"),
     flag("--expected-output"),
@@ -41,16 +40,16 @@ pub(super) const TASKS_SUBMIT: &[FlagDef] = &[
     flag("--timeout-seconds"),
 ];
 
-pub(super) const TASKS_RETRY: &[FlagDef] = &[flag("--idempotency-key")];
+pub(super) const RETRY: &[FlagDef] = &[flag("--idempotency-key")];
 
-pub(super) const TASKS_IMPORT: &[FlagDef] = &[flag("--file"), flag("--idempotency-key")];
+pub(super) const IMPORT: &[FlagDef] = &[flag("--file"), flag("--idempotency-key")];
 
-pub(super) const TASKS_UPDATE: &[FlagDef] = &[
+pub(super) const UPDATE_TASK: &[FlagDef] = &[
     flag("--idempotency-key"),
     flag("--depends-on"),
     flag("--title"),
     flag("--prompt"),
-    flag("--workspace"),
+    flag("--space"),
     flag("--file"),
     flag("--capability"),
     switch("--clear-capabilities"),
@@ -62,30 +61,31 @@ pub(super) const TASKS_UPDATE: &[FlagDef] = &[
     switch("--clear-preferred-executor-kind"),
 ];
 
-pub(super) const TASKS_CANCEL: &[FlagDef] = &[flag("--idempotency-key"), flag("--reason")];
+pub(super) const CANCEL: &[FlagDef] = &[flag("--idempotency-key"), flag("--reason")];
 
-pub(super) const TASKS_FINISH: &[FlagDef] = &[flag("--idempotency-key")];
+pub(super) const FINISH: &[FlagDef] = &[flag("--idempotency-key")];
 
-pub(super) const TASKS_TAKE: &[FlagDef] = &[flag("--idempotency-key")];
+pub(super) const TAKE: &[FlagDef] = &[flag("--idempotency-key")];
 
-pub(super) const WORKERS_ENROLL: &[FlagDef] =
-    &[flag("--ttl-seconds"), flag("--suggested-worker-id")];
+pub(super) const ENROLL: &[FlagDef] = &[flag("--ttl-seconds"), flag("--suggested-worker-id")];
 
-pub(super) const WORKERS_UPDATE: &[FlagDef] =
+pub(super) const UPDATE_WORKER: &[FlagDef] =
     &[flag("--permission-tier"), flag("--name"), flag("--role")];
 
-pub(super) const WORKSPACES_NAME: &[FlagDef] = &[flag("--name")];
+pub(super) const SPACE_NAME: &[FlagDef] = &[flag("--name")];
 
-pub(super) const CAPABILITIES_ADD: &[FlagDef] = &[flag("--description")];
+pub(super) const CAPABILITY_ADD: &[FlagDef] = &[flag("--description")];
 
-pub(super) const POLICY_SET: &[FlagDef] = &[flag("--auto-approve")];
+pub(super) const UPDATE_POLICY: &[FlagDef] = &[flag("--auto-approve")];
 
-pub(super) const EVENTS_WATCH: &[FlagDef] = &[flag("--cursor"), flag("--limit")];
+pub(super) const WATCH: &[FlagDef] = &[flag("--cursor"), flag("--limit")];
 
-pub(super) const PROMPTS_PUT: &[FlagDef] = &[flag("--file")];
+pub(super) const UPDATE_PROMPT: &[FlagDef] = &[flag("--file")];
 
-pub(super) const BINDINGS_SET: &[FlagDef] = &[flag("--prompt"), flag("--skill")];
+pub(super) const LINK: &[FlagDef] = &[flag("--title")];
 
-pub(super) const CONTEXT_READ: &[FlagDef] = &[flag("--cursor")];
+pub(super) const RESULT: &[FlagDef] = &[switch("--check"), switch("--status")];
 
-pub(super) const DELIVERABLE_LINK_ADD: &[FlagDef] = &[flag("--title")];
+pub(super) const LOCAL_SWITCH: &[FlagDef] = &[switch("--local")];
+
+pub(super) const REVOKE: &[FlagDef] = &[switch("--all"), switch("--local")];

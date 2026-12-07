@@ -133,7 +133,7 @@ export function AuthGate(props: AuthGateProps) {
               </div>
               <span className="field-hint">
                 Create or rotate it on the Hub host with{" "}
-                <code>myrlet auth local web-token create</code>.
+                <code>myrlet create web-token --local</code>.
               </span>
             </div>
 

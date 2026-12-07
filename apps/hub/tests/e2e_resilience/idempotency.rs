@@ -14,7 +14,6 @@ fn submit(cli: &Cli<'_>, key: &str, title: &str) -> Result<serde_json::Value, (u
     let output = Command::new(cli.bin)
         .args([
             "--json",
-            "tasks",
             "submit",
             "--idempotency-key",
             key,
@@ -49,7 +48,7 @@ fn submit(cli: &Cli<'_>, key: &str, title: &str) -> Result<serde_json::Value, (u
 }
 
 fn task_count(cli: &Cli<'_>) -> usize {
-    cli.run(&["--json", "tasks", "list"])["tasks"]
+    cli.run(&["--json", "list", "tasks"])["tasks"]
         .as_array()
         .map_or(0, Vec::len)
 }

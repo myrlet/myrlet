@@ -11,7 +11,6 @@ import type {
   AdminCredentialListResponse,
   AdminDeviceRequestListResponse,
   CapabilityListResponse,
-  ContextBinding,
   CreateCapabilityRequest,
   CreateCapabilityResponse,
   CreateEnrollmentCodeRequest,
@@ -21,17 +20,19 @@ import type {
   PromptListResponse,
   PromptRecord,
   RemoveCapabilityResponse,
+  RemovePromptResponse,
   RotateWorkerResponse,
   SecurityTrustSettings,
+  SpaceListResponse,
   TaskActivityResponse,
   TaskReadResponse,
   TaskTreeDirection,
   TaskTreeResponse,
+  UpdatePromptRequest,
   UpdateSecurityTrustRequest,
   WorkerDetail,
   WorkerUpdateRequest,
   WorkerUpdateResponse,
-  WorkspaceListResponse,
 } from "./types";
 import { openEventStream } from "./events";
 import type { EventStreamHandlers, EventStreamOutcome } from "./events";
@@ -51,7 +52,7 @@ export interface HubClientOptions {
   readonly baseUrl: string;
 }
 
-type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
+type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 interface RequestOptions {
   readonly body?: unknown;
@@ -215,26 +216,37 @@ export class HubClient {
 
   /* ------------------------------- Prompts ----------------------------- */
 
-  /** Current Hub-managed prompt catalog (metadata only, name-ordered). */
+  /** Configured Prompts only (metadata, id-ordered), one per configured scope. */
   async listPrompts(signal?: AbortSignal): Promise<PromptListResponse> {
     return this.request<PromptListResponse>("GET", "/v1/prompts", { signal });
   }
 
-  /** One Hub-managed prompt's full instruction text. */
-  async getPrompt(name: string, signal?: AbortSignal): Promise<PromptRecord> {
+  /** One scoped Prompt's full Markdown text; `404` when the scope is not configured. */
+  async getPrompt(promptId: string, signal?: AbortSignal): Promise<PromptRecord> {
     return this.request<PromptRecord>(
       "GET",
-      `/v1/prompts/${encodeURIComponent(name)}`,
+      `/v1/prompts/${encodeURIComponent(promptId)}`,
       { signal },
     );
   }
 
-  /** Prompt and skill bindings for one canonical scope (`hub`, `workspace:<id>`, `worker:<id>`). */
-  async getBindings(scope: string, signal?: AbortSignal): Promise<ContextBinding> {
-    return this.request<ContextBinding>(
-      "GET",
-      `/v1/bindings/${encodeURIComponent(scope)}`,
-      { signal },
+  /** Create or replace the one Prompt for a scope (Admin only). */
+  async updatePrompt(
+    promptId: string,
+    request: UpdatePromptRequest,
+  ): Promise<PromptRecord> {
+    return this.request<PromptRecord>(
+      "PUT",
+      `/v1/prompts/${encodeURIComponent(promptId)}`,
+      { body: request },
+    );
+  }
+
+  /** Delete the Prompt configured for a scope; `404` when it is not configured. */
+  async deletePrompt(promptId: string): Promise<RemovePromptResponse> {
+    return this.request<RemovePromptResponse>(
+      "DELETE",
+      `/v1/prompts/${encodeURIComponent(promptId)}`,
     );
   }
 
@@ -294,9 +306,9 @@ export class HubClient {
     return this.request<CapabilityListResponse>("GET", "/v1/capabilities");
   }
 
-  /** The Workspace catalog (Owner/Admin). */
-  async listWorkspaces(): Promise<WorkspaceListResponse> {
-    return this.request<WorkspaceListResponse>("GET", "/v1/workspaces");
+  /** The Space catalog (Owner/Admin). */
+  async listSpaces(): Promise<SpaceListResponse> {
+    return this.request<SpaceListResponse>("GET", "/v1/spaces");
   }
 
   /** Add one capability; a duplicate name returns `409`. */

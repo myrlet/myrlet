@@ -33,7 +33,7 @@ function summary(
     sourceTaskId: null,
     dependencies: [],
     blockedBy: [],
-    workspaceId: "general",
+    spaceId: "general",
     title,
     status: "cancelled",
     createdAtMs: CREATED_MS,

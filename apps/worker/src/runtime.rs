@@ -28,6 +28,7 @@ mod blocking;
 mod cancel;
 mod claims;
 mod config_watch;
+mod context;
 mod deliverables;
 mod intent;
 mod local;
@@ -64,7 +65,7 @@ use session_coordinator::SessionCoordinator;
 
 /// Result and Activity poll interval.
 const REPORT_POLL: Duration = Duration::from_millis(500);
-/// Low-frequency fallback poll for Progress, covering a missed `progress sync` command.
+/// Low-frequency fallback poll for Progress, covering a missed `myrlet progress` notification.
 /// Kept slower than the rest so a periodic read never delays Result/Activity/Finish flushes.
 const PROGRESS_FALLBACK_POLL: Duration = Duration::from_secs(2);
 const INITIAL_BACKOFF: Duration = Duration::from_millis(500);

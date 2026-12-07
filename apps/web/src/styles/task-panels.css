@@ -85,8 +85,8 @@
 .detail-tools-trigger { list-style: none; cursor: pointer; }
 .detail-tools-trigger::-webkit-details-marker { display: none; }
 .detail-cli-menu-item { display: flex; align-items: center; gap: 6px; }
-.detail-header-workspace { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.detail-header-workspace::before { content: "·"; margin-inline-end: 6px; }
+.detail-header-space { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.detail-header-space::before { content: "·"; margin-inline-end: 6px; }
 .detail-header:has(.detail-tools-trigger) { padding: 10px 18px var(--space-3); border-bottom: 0; }
 .detail-header:has(.detail-tools-trigger) .detail-title { font-size: var(--type-panel-title); line-height: 1.4; }
 .overview-prompt { min-width: 0; border-top: 1px solid var(--border-subtle); }

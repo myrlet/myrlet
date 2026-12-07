@@ -32,7 +32,7 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
-        silent_long_yaml(&hub_url, &launches).as_bytes(),
+        silent_long_yaml(&hub_url, &launches, &cli_bin, &home).as_bytes(),
     )
     .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
@@ -51,7 +51,7 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
         "finished",
         "task: {shown}"
     );
-    let summary = cli.run(&["--json", "tasks", "list"]);
+    let summary = cli.run(&["--json", "list", "tasks"]);
     let listed = summary["tasks"]
         .as_array()
         .expect("task summaries")
@@ -97,7 +97,7 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
-        silent_long_yaml(&hub_url, &launches).as_bytes(),
+        silent_long_yaml(&hub_url, &launches, &cli_bin, &home).as_bytes(),
     )
     .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
@@ -165,8 +165,8 @@ async fn a_real_duration_long_task_runs_and_finishes_once() {
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     // The YAML sleep is the real duration; the Task timeout stays comfortably above it.
-    let yaml =
-        silent_long_yaml(&hub_url, &launches).replace("sleep 2", &format!("sleep {seconds}"));
+    let yaml = silent_long_yaml(&hub_url, &launches, &cli_bin, &home)
+        .replace("sleep 2", &format!("sleep {seconds}"));
     myrlet_protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
         .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
@@ -215,7 +215,7 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
-        silent_long_yaml(&hub_url, &launches).as_bytes(),
+        silent_long_yaml(&hub_url, &launches, &cli_bin, &home).as_bytes(),
     )
     .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);

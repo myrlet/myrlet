@@ -9,12 +9,12 @@ import { useCallback, useMemo, useState } from "react";
 import type { RefObject } from "react";
 
 import type { HubClient } from "../api/client";
-import type { SnapshotTaskSummary, TaskRecord, WorkerRecord, Workspace } from "../api/types";
+import type { SnapshotTaskSummary, Space, TaskRecord, WorkerRecord } from "../api/types";
 import { buildTaskContextIndex } from "../model/taskContext";
 import { taskDisplayTitle } from "../model/taskDisplay";
 import { isWorkerOnline } from "../model/workerPresence";
 import { useTaskFilters } from "./useTaskFilters";
-import { useTaskWorkspaces } from "./useTaskWorkspaces";
+import { useTaskSpaces } from "./useTaskSpaces";
 import { useCancelReasons } from "./useCancelReasons";
 import { useWorkspaceOutline } from "./useWorkspaceOutline";
 import type { ConnectionStatus } from "./useHub";
@@ -30,19 +30,19 @@ export function useWorkspaceModel({
 }: {
   readonly tasks: readonly SnapshotTaskSummary[];
   readonly workers: readonly WorkerRecord[];
-  readonly catalog: readonly Workspace[] | null;
+  readonly catalog: readonly Space[] | null;
   readonly selectedTaskId: string | null;
   readonly selectedTask?: TaskRecord | null;
   readonly clientRef: RefObject<HubClient | null>;
   readonly connection: ConnectionStatus;
 }) {
   const {
-    workspaces,
-    workspaceIdByTaskId,
-    currentWorkspace,
-    setWorkspace,
+    spaces,
+    spaceIdByTaskId,
+    currentSpace,
+    setSpace,
     scopedTasks,
-  } = useTaskWorkspaces(tasks, catalog);
+  } = useTaskSpaces(tasks, catalog);
 
   const filters = useTaskFilters(scopedTasks);
   const {
@@ -84,16 +84,16 @@ export function useWorkspaceModel({
     [focusWorkerId, scopedTasks],
   );
   const { rows, allExpanded, hasTreeRows, toggleExpand, toggleExpandAll } =
-    useWorkspaceOutline(focusOutlineTasks, currentWorkspace, selection, sort);
+    useWorkspaceOutline(focusOutlineTasks, currentSpace, selection, sort);
 
   /* Switching scope clears the status narrowing: the new set is a fresh view,
-     not the old workspace's filter applied to unfamiliar Tasks. */
-  const changeWorkspace = useCallback(
-    (workspace: string) => {
+     not the old Space's filter applied to unfamiliar Tasks. */
+  const changeSpace = useCallback(
+    (space: string) => {
       clearStatuses();
-      setWorkspace(workspace);
+      setSpace(space);
     },
-    [clearStatuses, setWorkspace],
+    [clearStatuses, setSpace],
   );
   const clearFilter = useCallback(() => {
     clearStatuses();
@@ -150,10 +150,10 @@ export function useWorkspaceModel({
   return {
     tasks,
     workers,
-    workspaces,
-    workspaceIdByTaskId,
-    currentWorkspace,
-    setWorkspace,
+    spaces,
+    spaceIdByTaskId,
+    currentSpace,
+    setSpace,
     scopedTasks,
     allTasksCount: tasks.length,
     perspective,
@@ -178,7 +178,7 @@ export function useWorkspaceModel({
     hasTreeRows,
     toggleExpand,
     toggleExpandAll,
-    changeWorkspace,
+    changeSpace,
     clearFilter,
     visibleTaskIds,
     selectedSummary,

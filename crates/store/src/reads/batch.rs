@@ -75,7 +75,7 @@ impl Derived {
             source_task_id: row.source_task_id.clone(),
             dependencies: self.dependencies.remove(id).unwrap_or_default(),
             blocked_by: self.blocked_by.remove(id).unwrap_or_default(),
-            workspace_id: row.workspace_id.clone(),
+            space_id: row.space_id.clone(),
             title: row.title.clone(),
             status: row.status,
             created_at_ms: row.created_at_ms,

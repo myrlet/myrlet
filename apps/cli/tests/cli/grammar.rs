@@ -1,0 +1,193 @@
+//! Every flat command parses to the intended operation (table-driven).
+
+use myrlet_cli::args::{
+    parse_args, AuthCommand, Command, CreateCommand, DeleteCommand, ListCommand, ShowCommand,
+    TasksCommand, UpdateCommand,
+};
+use myrlet_protocol::LocalCommand;
+
+fn parsed(argv: &[&str]) -> Command {
+    let args: Vec<String> = argv.iter().map(|arg| arg.to_string()).collect();
+    match parse_args(&args) {
+        Ok(parsed) => parsed.command,
+        Err(failure) => panic!("{argv:?} failed to parse: {:?}", failure.error),
+    }
+}
+
+/// A stable label for the operation a command selects.
+fn label(command: &Command) -> &'static str {
+    match command {
+        Command::Help(_) => "help",
+        Command::List(ListCommand::Tasks { .. }) => "list tasks",
+        Command::List(ListCommand::Workers) => "list workers",
+        Command::List(ListCommand::Spaces) => "list spaces",
+        Command::List(ListCommand::Prompts) => "list prompts",
+        Command::List(ListCommand::Capabilities) => "list capabilities",
+        Command::List(ListCommand::Devices { local: false }) => "list devices",
+        Command::List(ListCommand::Devices { local: true }) => "list devices --local",
+        Command::Show(ShowCommand::Task { .. }) => "show task",
+        Command::Show(ShowCommand::Worker { .. }) => "show worker",
+        Command::Show(ShowCommand::Space { .. }) => "show space",
+        Command::Show(ShowCommand::Prompt { .. }) => "show prompt",
+        Command::Show(ShowCommand::Policy) => "show policy",
+        Command::Create(CreateCommand::Space { .. }) => "create space",
+        Command::Create(CreateCommand::Capability { .. }) => "create capability",
+        Command::Create(CreateCommand::WebToken) => "create web-token",
+        Command::Update(UpdateCommand::Task { .. }) => "update task",
+        Command::Update(UpdateCommand::Worker { .. }) => "update worker",
+        Command::Update(UpdateCommand::Space { .. }) => "update space",
+        Command::Update(UpdateCommand::Prompt { .. }) => "update prompt",
+        Command::Update(UpdateCommand::Policy { .. }) => "update policy",
+        Command::Delete(DeleteCommand::Space { .. }) => "delete space",
+        Command::Delete(DeleteCommand::Prompt { .. }) => "delete prompt",
+        Command::Delete(DeleteCommand::Capability { .. }) => "delete capability",
+        Command::Tasks(TasksCommand::Submit { .. }) => "submit",
+        Command::Tasks(TasksCommand::Import { .. }) => "import",
+        Command::Tasks(TasksCommand::Retry { .. }) => "retry",
+        Command::Tasks(TasksCommand::Cancel { .. }) => "cancel",
+        Command::Tasks(TasksCommand::Finish { .. }) => "finish",
+        Command::Tasks(TasksCommand::Take { .. }) => "take",
+        Command::Tasks(TasksCommand::Tree { .. }) => "tree",
+        Command::Tasks(TasksCommand::Activity { .. }) => "activity",
+        Command::Tasks(TasksCommand::Eligibility { .. }) => "eligibility",
+        Command::Watch { .. } => "watch",
+        Command::Stats => "stats",
+        Command::Auth(AuthCommand::Login) => "login",
+        Command::Auth(AuthCommand::Logout) => "logout",
+        Command::Auth(AuthCommand::Whoami) => "whoami",
+        Command::Auth(AuthCommand::Enroll { .. }) => "enroll",
+        Command::Auth(AuthCommand::ApproveWorker { .. }) => "approve worker",
+        Command::Auth(AuthCommand::ApproveDevice { local: false, .. }) => "approve device",
+        Command::Auth(AuthCommand::ApproveDevice { local: true, .. }) => "approve device --local",
+        Command::Auth(AuthCommand::DenyDevice { local: false, .. }) => "deny device",
+        Command::Auth(AuthCommand::DenyDevice { local: true, .. }) => "deny device --local",
+        Command::Auth(AuthCommand::RotateWorker { .. }) => "rotate worker",
+        Command::Auth(AuthCommand::RotateWebToken { local: false }) => "rotate web-token",
+        Command::Auth(AuthCommand::RotateWebToken { local: true }) => "rotate web-token --local",
+        Command::Auth(AuthCommand::RevokeWorker { .. }) => "revoke worker",
+        Command::Auth(AuthCommand::RevokeCredential { local: false, .. }) => "revoke credential",
+        Command::Auth(AuthCommand::RevokeCredential { local: true, .. }) => {
+            "revoke credential --local"
+        }
+        Command::Auth(AuthCommand::RevokeAll) => "revoke --all --local",
+        Command::Local(LocalCommand::Context { .. }) => "context",
+        Command::Local(LocalCommand::Progress { .. }) => "progress",
+        Command::Local(LocalCommand::ResultSync { .. }) => "result",
+        Command::Local(LocalCommand::ResultCheck { .. }) => "result --check",
+        Command::Local(LocalCommand::ResultStatus { .. }) => "result --status",
+        Command::Local(LocalCommand::Attach { .. }) => "attach",
+        Command::Local(LocalCommand::Detach { .. }) => "detach",
+        Command::Local(LocalCommand::Link { .. }) => "link",
+        Command::Local(LocalCommand::Unlink { .. }) => "unlink",
+        Command::Local(LocalCommand::Done { .. }) => "done",
+    }
+}
+
+#[test]
+fn every_command_parses_to_its_operation() {
+    let cases: &[(&[&str], &str)] = &[
+        (&["list", "tasks"], "list tasks"),
+        (&["list", "workers"], "list workers"),
+        (&["list", "spaces"], "list spaces"),
+        (&["list", "prompts"], "list prompts"),
+        (&["list", "capabilities"], "list capabilities"),
+        (&["list", "devices"], "list devices"),
+        (&["list", "devices", "--local"], "list devices --local"),
+        (&["show", "task_01"], "show task"),
+        (&["show", "worker:wkr_000000000000"], "show worker"),
+        (&["show", "space:myrlet"], "show space"),
+        (&["show", "prompt:hub"], "show prompt"),
+        (&["show", "prompt:space:myrlet"], "show prompt"),
+        (&["show", "policy"], "show policy"),
+        (
+            &["create", "space:ops", "--name", "Operations"],
+            "create space",
+        ),
+        (
+            &["create", "capability:docker", "--description", "containers"],
+            "create capability",
+        ),
+        (&["create", "web-token", "--local"], "create web-token"),
+        (&["update", "task_01", "--title", "Renamed"], "update task"),
+        (
+            &["update", "worker:wkr_000000000000", "--name", "builder"],
+            "update worker",
+        ),
+        (
+            &["update", "space:ops", "--name", "Renamed"],
+            "update space",
+        ),
+        (
+            &["update", "prompt:hub", "--file", "hub.md"],
+            "update prompt",
+        ),
+        (
+            &["update", "policy", "--auto-approve", "true"],
+            "update policy",
+        ),
+        (&["delete", "space:ops"], "delete space"),
+        (&["delete", "prompt:hub"], "delete prompt"),
+        (&["delete", "capability:docker"], "delete capability"),
+        (&["submit", "--title", "T", "--prompt", "P"], "submit"),
+        (&["submit", "--file", "def.json"], "submit"),
+        (&["import", "--file", "bundle.json"], "import"),
+        (&["retry", "task_01"], "retry"),
+        (&["cancel", "task_01", "--reason", "stop"], "cancel"),
+        (&["finish", "task_01"], "finish"),
+        (&["take", "task_01"], "take"),
+        (&["tree", "task_01", "--direction", "ancestors"], "tree"),
+        (&["activity", "task_01", "--after", "4"], "activity"),
+        (&["eligibility", "task_01"], "eligibility"),
+        (&["watch", "--limit", "0"], "watch"),
+        (&["stats"], "stats"),
+        (&["context", "task_01"], "context"),
+        (&["progress", "task_01"], "progress"),
+        (&["result", "task_01"], "result"),
+        (&["result", "task_01", "--check"], "result --check"),
+        (&["result", "task_01", "--status"], "result --status"),
+        (&["attach", "task_01", "report.pdf"], "attach"),
+        (&["detach", "task_01", "art_1"], "detach"),
+        (&["link", "task_01", "https://example.test"], "link"),
+        (&["unlink", "task_01", "link_1"], "unlink"),
+        (&["done", "task_01"], "done"),
+        (&["login"], "login"),
+        (&["logout"], "logout"),
+        (&["whoami"], "whoami"),
+        (&["enroll", "--ttl-seconds", "60"], "enroll"),
+        (&["approve", "worker:wkr_000000000000"], "approve worker"),
+        (&["approve", "device:req_1"], "approve device"),
+        (
+            &["approve", "device:req_1", "--local"],
+            "approve device --local",
+        ),
+        (&["deny", "device:req_1"], "deny device"),
+        (&["deny", "device:req_1", "--local"], "deny device --local"),
+        (&["rotate", "worker:wkr_000000000000"], "rotate worker"),
+        (&["rotate", "web-token"], "rotate web-token"),
+        (
+            &["rotate", "web-token", "--local"],
+            "rotate web-token --local",
+        ),
+        (&["revoke", "worker:wkr_000000000000"], "revoke worker"),
+        (&["revoke", "credential:adm_1"], "revoke credential"),
+        (
+            &["revoke", "credential:adm_1", "--local"],
+            "revoke credential --local",
+        ),
+        (&["revoke", "--all", "--local"], "revoke --all --local"),
+    ];
+    for (argv, expected) in cases {
+        assert_eq!(label(&parsed(argv)), *expected, "{argv:?}");
+    }
+}
+
+#[test]
+fn result_check_and_status_are_mutually_exclusive() {
+    let args = ["result", "task_01", "--check", "--status"];
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    let failure = match parse_args(&args) {
+        Ok(_) => panic!("--check and --status must conflict"),
+        Err(failure) => failure,
+    };
+    assert_eq!(failure.error.exit_code(), 2);
+}

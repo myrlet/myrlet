@@ -6,14 +6,14 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use myrlet_protocol::{
-    CancelState, ExecutorKind, RunRecord, SlotId, TaskDefinition, TaskId, TaskStatus, Usage,
-    WorkerId, WorkspaceId,
+    CancelState, ExecutorKind, RunRecord, SlotId, SpaceId, TaskDefinition, TaskId, TaskStatus,
+    Usage, WorkerId,
 };
 
 use crate::error::StoreError;
 
 pub(crate) const TASK_COLUMNS: &str =
-    "id, parent_task_id, root_task_id, depth, source_task_id, workspace_id, \
+    "id, parent_task_id, root_task_id, depth, source_task_id, space_id, \
      title, definition_json, status, owner_worker_id, claimed_worker_id, slot_id, executor_kind, \
      claimed_at_ms, cancel_state, cancel_reason, deliverable_summary, \
      deliverable_result_markdown, deliverable_result_sha256, deliverable_result_observed_at_ms, \
@@ -76,7 +76,7 @@ pub struct TaskRow {
     pub root_task_id: TaskId,
     pub depth: u8,
     pub source_task_id: Option<TaskId>,
-    pub workspace_id: WorkspaceId,
+    pub space_id: SpaceId,
     pub title: String,
     pub definition_json: String,
     pub status: TaskStatus,
@@ -149,7 +149,7 @@ pub(crate) fn task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
         source_task_id: row
             .get::<_, Option<String>>("source_task_id")?
             .map(TaskId::new),
-        workspace_id: WorkspaceId::new(row.get::<_, String>("workspace_id")?),
+        space_id: SpaceId::new(row.get::<_, String>("space_id")?),
         title: row.get("title")?,
         definition_json: row.get("definition_json")?,
         status,

@@ -1,49 +1,72 @@
 //! Hand-written argument parser (no external parser crate).
 //!
-//! Shared scanning primitives live here; each command domain (`tasks`, `workers`, `setup`,
-//! `local`) parses its own flags so the grammar stays next to the behavior it selects.
+//! Every command is one English word. Shared scanning primitives and the flat command
+//! table live here; each command family parses its own flags next to the behavior it
+//! selects. A bare target is a Task ID; other resources use a typed locator such as
+//! `worker:<id>`, `space:<id>`, `prompt:<scope>`, `capability:<name>`, `device:<id>`,
+//! `credential:<id>`, `policy`, or `web-token`.
 
-use myrlet_protocol::{
-    ExecutorKind, PermissionTier, TaskDefinition, TaskId, TaskStatus, TaskTreeDirection, WorkerId,
-    WorkspaceId,
-};
+use myrlet_protocol::{ExecutorKind, PermissionTier};
 
 use crate::CliError;
 
 mod auth;
+mod command;
 mod flags;
 mod flagsets;
 mod local;
-mod setup;
+mod locator;
+mod resources;
 mod tasks;
-mod workers;
 
 use flags::suggest;
 pub(crate) use flags::RawArgs;
+
+pub use command::{
+    AuthCommand, Command, CreateCommand, DeleteCommand, ListCommand, ShowCommand, TasksCommand,
+    UpdateCommand,
+};
+use locator::*;
 
 pub use tasks::TaskRoutingUpdate;
 
 /// Default Hub base URL when `MYRLET_HUB_URL` is unset.
 pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:4140";
 
-/// Top-level command names, used only to suggest a likely typo.
-const TOP_LEVEL_COMMANDS: &[&str] = &[
-    "tasks",
-    "workers",
-    "workspaces",
-    "prompts",
-    "skills",
-    "bindings",
-    "capabilities",
+/// The one-word commands, used for dispatch, typo suggestions, and help.
+const COMMANDS: &[&str] = &[
+    "list",
+    "show",
+    "create",
+    "update",
+    "delete",
+    "submit",
+    "import",
+    "cancel",
+    "retry",
+    "finish",
+    "take",
+    "tree",
+    "activity",
+    "eligibility",
+    "watch",
     "stats",
-    "policy",
-    "events",
-    "auth",
     "context",
-    "result",
     "progress",
+    "result",
+    "attach",
+    "detach",
+    "link",
+    "unlink",
     "done",
-    "deliverable",
+    "login",
+    "logout",
+    "whoami",
+    "enroll",
+    "approve",
+    "deny",
+    "rotate",
+    "revoke",
 ];
 
 /// A parse failure plus the `--json` choice observed so far.
@@ -61,260 +84,6 @@ pub struct ParsedCli {
     pub command: Command,
 }
 
-/// One CLI subcommand with its validated options.
-///
-/// Grouped by destination: Hub reads, Owner writes, and execution-local Worker commands.
-pub enum Command {
-    Help,
-    Tasks(TasksCommand),
-    Workers(WorkersCommand),
-    Setup(SetupCommand),
-    Auth(AuthCommand),
-    Local(myrlet_protocol::LocalCommand),
-}
-
-/// Remote Admin onboarding plus the Hub-local Root command family.
-pub enum AuthCommand {
-    Login,
-    Status,
-    Logout,
-    DevicesList,
-    DevicesApprove {
-        request_id: String,
-    },
-    DevicesDeny {
-        request_id: String,
-    },
-    DevicesRevoke {
-        credential_id: String,
-    },
-    WebTokenRotate,
-    /// A Hub-local Root operation, dispatched over `hub/admin.sock`.
-    Local(LocalAuthCommand),
-}
-
-/// One already-parsed Hub-local Root operation.
-pub struct LocalAuthCommand {
-    pub command: myrlet_protocol::LocalAdminCommand,
-}
-
-/// Hub Task reads and Owner coordination writes.
-pub enum TasksCommand {
-    List {
-        limit: Option<usize>,
-        status: Option<TaskStatus>,
-        parent_task_id: Option<TaskId>,
-        workspace_id: Option<WorkspaceId>,
-        claimed_worker_id: Option<WorkerId>,
-        owner_worker_id: Option<WorkerId>,
-        cursor: Option<String>,
-    },
-    Show {
-        id: String,
-    },
-    Tree {
-        id: String,
-        direction: TaskTreeDirection,
-        max_depth: Option<u8>,
-        limit: Option<usize>,
-    },
-    Activity {
-        id: String,
-        after: Option<u64>,
-        limit: Option<usize>,
-    },
-    Eligibility {
-        id: String,
-    },
-    Submit {
-        file: Option<String>,
-        idempotency_key: Option<String>,
-        definition: Option<Box<TaskDefinition>>,
-    },
-    Retry {
-        id: String,
-        idempotency_key: Option<String>,
-    },
-    Import {
-        file: String,
-        idempotency_key: Option<String>,
-    },
-    Update {
-        id: String,
-        idempotency_key: Option<String>,
-        dependencies: Option<Vec<String>>,
-        workspace_id: Option<WorkspaceId>,
-        title: Option<String>,
-        prompt: Option<String>,
-        routing: TaskRoutingUpdate,
-        file: Option<String>,
-    },
-    Cancel {
-        id: String,
-        idempotency_key: Option<String>,
-        reason: Option<String>,
-    },
-    Finish {
-        id: String,
-        idempotency_key: Option<String>,
-    },
-    Take {
-        id: String,
-        idempotency_key: Option<String>,
-    },
-}
-
-impl TasksCommand {
-    pub(crate) fn requires_admin(&self) -> bool {
-        false
-    }
-}
-
-/// Worker enrollment and fleet administration.
-pub enum WorkersCommand {
-    List,
-    Show {
-        id: String,
-    },
-    /// Operator bootstrap: issue a one-time pairing code.
-    Enroll {
-        ttl_seconds: Option<u64>,
-        suggested_worker_id: Option<String>,
-    },
-    Rotate {
-        id: String,
-    },
-    Revoke {
-        id: String,
-    },
-    Approve {
-        id: String,
-    },
-    /// Set any present Worker attribute: permission tier, display name, or roles.
-    Update {
-        id: String,
-        permission_tier: Option<PermissionTier>,
-        name: Option<String>,
-        roles: Option<Vec<String>>,
-    },
-}
-
-impl WorkersCommand {
-    pub(crate) fn requires_admin(&self) -> bool {
-        matches!(
-            self,
-            Self::Enroll { .. }
-                | Self::Rotate { .. }
-                | Self::Revoke { .. }
-                | Self::Approve { .. }
-                | Self::Update { .. }
-        )
-    }
-}
-
-/// Hub setup, Workspace, capability, and event commands.
-pub enum SetupCommand {
-    Workspaces(WorkspacesCommand),
-    Prompts(PromptsCommand),
-    Skills(SkillsCommand),
-    Bindings(BindingsCommand),
-    /// Read the Hub operations overview.
-    Stats,
-    /// Read the Hub-wide Worker approval policy.
-    PolicyShow,
-    /// Enable or disable automatic Worker approval.
-    PolicySet {
-        auto_approve: bool,
-    },
-    CapabilitiesList,
-    CapabilitiesAdd {
-        name: String,
-        description: String,
-    },
-    CapabilitiesRemove {
-        name: String,
-    },
-    EventsWatch {
-        cursor: Option<u64>,
-        limit: Option<usize>,
-    },
-}
-
-impl SetupCommand {
-    pub(crate) fn requires_admin(&self) -> bool {
-        match self {
-            Self::Workspaces(command) => command.requires_admin(),
-            Self::Prompts(command) => command.requires_admin(),
-            Self::Skills(command) => command.requires_admin(),
-            Self::Bindings(command) => command.requires_admin(),
-            Self::PolicySet { .. }
-            | Self::CapabilitiesAdd { .. }
-            | Self::CapabilitiesRemove { .. } => true,
-            Self::Stats | Self::PolicyShow | Self::CapabilitiesList | Self::EventsWatch { .. } => {
-                false
-            }
-        }
-    }
-}
-
-/// Workspace catalog commands; writes are Admin system configuration.
-pub enum WorkspacesCommand {
-    List,
-    Show { id: String },
-    Add { id: String, name: String },
-    Update { id: String, name: Option<String> },
-    Remove { id: String },
-}
-impl WorkspacesCommand {
-    pub(crate) fn requires_admin(&self) -> bool {
-        match self {
-            Self::List | Self::Show { .. } => false,
-            Self::Add { .. } | Self::Update { .. } | Self::Remove { .. } => true,
-        }
-    }
-}
-
-/// Prompt catalog commands.
-pub enum PromptsCommand {
-    List,
-    Read { name: String },
-    Put { name: String, file: String },
-}
-impl PromptsCommand {
-    pub(crate) fn requires_admin(&self) -> bool {
-        matches!(self, Self::Put { .. })
-    }
-}
-
-/// Skill catalog commands.
-pub enum SkillsCommand {
-    List,
-    Read { name: String },
-    Put { name: String, directory: String },
-}
-impl SkillsCommand {
-    pub(crate) fn requires_admin(&self) -> bool {
-        matches!(self, Self::Put { .. })
-    }
-}
-
-/// Binding management commands.
-pub enum BindingsCommand {
-    Show {
-        scope: String,
-    },
-    Set {
-        scope: String,
-        prompts: Vec<String>,
-        skills: Vec<String>,
-    },
-}
-impl BindingsCommand {
-    pub(crate) fn requires_admin(&self) -> bool {
-        matches!(self, Self::Set { .. })
-    }
-}
-
 fn usage(message: impl Into<String>) -> CliError {
     CliError::Usage(message.into())
 }
@@ -324,14 +93,14 @@ fn unknown_top_level(raw: &str) -> CliError {
     CliError::Usage(with_suggestion(
         format!("unknown command {raw:?}"),
         raw,
-        TOP_LEVEL_COMMANDS,
+        COMMANDS,
     ))
 }
 
-/// Report an unknown subcommand, suggesting the closest name in that group.
-pub(super) fn unknown_subcommand(group: &str, raw: &str, candidates: &[&str]) -> CliError {
+/// Report an unknown choice within a command (a `list` kind, a `--flag` value, …).
+pub(super) fn unknown_choice(context: &str, raw: &str, candidates: &[&str]) -> CliError {
     CliError::Usage(with_suggestion(
-        format!("unknown {group} command {raw:?}"),
+        format!("unknown {context} {raw:?}"),
         raw,
         candidates,
     ))
@@ -349,9 +118,10 @@ pub fn parse_args(args: &[String]) -> Result<ParsedCli, ParseFailure> {
     let mut scanner = Scanner::new(args);
     let command = match parse_command(&mut scanner) {
         Ok(command) => command,
-        // A `--help` in a command's flag position wins over that command's own
-        // diagnostics, so `tasks show --help` still prints the reference.
-        Err(_) if scanner.help => Command::Help,
+        // `--help`/`-h` anywhere after a known command prints that command's usage; an
+        // unknown command with `--help` still prints the grouped summary (`command` is
+        // `None`). A flag value is consumed by `take_token`, so it never triggers this.
+        Err(_) if scanner.help || scanner.remaining_help() => Command::Help(scanner.command),
         // `scanner.json` is set only where a flag name is expected, so a value flag whose
         // value happens to be `--json` never switches the error format.
         Err(error) => {
@@ -363,7 +133,11 @@ pub fn parse_args(args: &[String]) -> Result<ParsedCli, ParseFailure> {
     };
     Ok(ParsedCli {
         json: scanner.json,
-        command: if scanner.help { Command::Help } else { command },
+        command: if scanner.help {
+            Command::Help(scanner.command)
+        } else {
+            command
+        },
     })
 }
 
@@ -374,6 +148,8 @@ pub(crate) struct Scanner {
     json: bool,
     /// The global `--help`/`-h` flag, set wherever a flag name is expected.
     help: bool,
+    /// The known one-word command being parsed, for per-command help.
+    command: Option<&'static str>,
 }
 
 impl Scanner {
@@ -383,6 +159,7 @@ impl Scanner {
             position: 0,
             json: false,
             help: false,
+            command: None,
         }
     }
 
@@ -392,6 +169,16 @@ impl Scanner {
             self.position += 1;
         }
         token
+    }
+
+    /// Whether an unconsumed token asks for help.
+    ///
+    /// Used when a parser returns early, before its flag scan would reach a trailing
+    /// `--help`; a value flag already consumed by `take_token` never remains here.
+    fn remaining_help(&self) -> bool {
+        self.tokens[self.position..]
+            .iter()
+            .any(|token| token == "--help" || token == "-h")
     }
 
     /// Consume the global flags where the grammar expects a flag or command name.
@@ -421,56 +208,42 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
     // Global flags are only recognized where a flag name is expected, never in a
     // position occupied by a value.
     if scanner.leading_globals() {
-        return Ok(Command::Help);
+        return Ok(Command::Help(None));
     }
-    match scanner.take_token().as_deref() {
-        Some("auth") => parse_group(scanner, auth::parse, Command::Auth),
-        Some("tasks") => parse_group(scanner, tasks::parse, Command::Tasks),
-        Some("workers") => parse_group(scanner, workers::parse, Command::Workers),
-        Some("workspaces") => parse_group(scanner, setup::parse_workspaces, |command| {
-            Command::Setup(SetupCommand::Workspaces(command))
-        }),
-        Some("prompts") => parse_group(scanner, setup::parse_prompts, |command| {
-            Command::Setup(SetupCommand::Prompts(command))
-        }),
-        Some("skills") => parse_group(scanner, setup::parse_skills, |command| {
-            Command::Setup(SetupCommand::Skills(command))
-        }),
-        Some("bindings") => parse_group(scanner, setup::parse_bindings, |command| {
-            Command::Setup(SetupCommand::Bindings(command))
-        }),
-        Some("capabilities") => parse_group(scanner, setup::parse_capabilities, |command| {
-            Command::Setup(command)
-        }),
-        Some("stats") => parse_group(scanner, setup::parse_stats, |command| {
-            Command::Setup(command)
-        }),
-        Some("policy") => parse_group(scanner, setup::parse_policy, |command| {
-            Command::Setup(command)
-        }),
-        Some("events") => parse_group(scanner, setup::parse_events, |command| {
-            Command::Setup(command)
-        }),
-        Some("context") => parse_group(scanner, local::parse_context, Command::Local),
-        Some("result") => parse_group(scanner, local::parse_result, Command::Local),
-        Some("progress") => parse_group(scanner, local::parse_progress, Command::Local),
-        Some("done") => parse_group(scanner, local::parse_done, Command::Local),
-        Some("deliverable") => parse_group(scanner, local::parse_deliverable, Command::Local),
-        Some(other) => Err(unknown_top_level(other)),
-        None => Err(CliError::Usage("missing command".to_string())),
+    let Some(word) = scanner.take_token() else {
+        return Err(usage("missing command"));
+    };
+    scanner.command = COMMANDS.iter().copied().find(|command| *command == word);
+    match word.as_str() {
+        "list" => resources::parse_list(scanner).map(Command::List),
+        "show" => resources::parse_show(scanner).map(Command::Show),
+        "create" => resources::parse_create(scanner).map(Command::Create),
+        "update" => resources::parse_update(scanner).map(Command::Update),
+        "delete" => resources::parse_delete(scanner).map(Command::Delete),
+        "submit" => tasks::parse_submit(scanner).map(Command::Tasks),
+        "import" => tasks::parse_import(scanner).map(Command::Tasks),
+        "retry" => tasks::parse_retry(scanner).map(Command::Tasks),
+        "cancel" => tasks::parse_cancel(scanner).map(Command::Tasks),
+        "finish" => tasks::parse_finish(scanner).map(Command::Tasks),
+        "take" => tasks::parse_take(scanner).map(Command::Tasks),
+        "tree" => tasks::parse_tree(scanner).map(Command::Tasks),
+        "activity" => tasks::parse_activity(scanner).map(Command::Tasks),
+        "eligibility" => tasks::parse_eligibility(scanner).map(Command::Tasks),
+        "watch" => resources::parse_watch(scanner),
+        "stats" => resources::parse_stats(scanner),
+        "context" | "progress" | "result" | "attach" | "detach" | "link" | "unlink" | "done" => {
+            local::parse(&word, scanner).map(Command::Local)
+        }
+        "login" => auth::parse_simple(scanner, AuthCommand::Login, "login"),
+        "logout" => auth::parse_simple(scanner, AuthCommand::Logout, "logout"),
+        "whoami" => auth::parse_simple(scanner, AuthCommand::Whoami, "whoami"),
+        "enroll" => auth::parse_enroll(scanner),
+        "approve" => auth::parse_approve(scanner),
+        "deny" => auth::parse_deny(scanner),
+        "rotate" => auth::parse_rotate(scanner),
+        "revoke" => auth::parse_revoke(scanner),
+        other => Err(unknown_top_level(other)),
     }
-}
-
-/// Dispatch one command group after consuming global flags in front of its subcommand.
-fn parse_group<T>(
-    scanner: &mut Scanner,
-    parse: fn(&mut Scanner) -> Result<T, CliError>,
-    wrap: fn(T) -> Command,
-) -> Result<Command, CliError> {
-    if scanner.leading_globals() {
-        return Ok(Command::Help);
-    }
-    parse(scanner).map(wrap)
 }
 
 /// Parse an Executor kind for `--preferred-executor-kind`.

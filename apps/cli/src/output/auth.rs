@@ -1,15 +1,21 @@
-//! Human rendering for the `auth` and Hub-local Root command families.
+//! Human rendering for `login`/`logout`/`whoami` and Hub-local Root replies.
 //!
 //! A newly issued Web Admin Token is printed once to the terminal and never persisted;
-//! the device code from `auth login` never appears here at all.
+//! the device code from `login` never appears here at all.
 
 use std::io::{self, Write};
 
 use myrlet_protocol::{LocalAdminReply, RotateWebAdminTokenResponse};
 
-use crate::commands::auth::DevicesListView;
+/// Both device-side reads `list devices` shows: pending requests and issued credentials.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DevicesListView {
+    pub(crate) requests: Vec<myrlet_protocol::AdminDeviceRequestSummary>,
+    pub(crate) credentials: Vec<myrlet_protocol::AdminCredentialSummary>,
+}
 
-/// `auth login` start: the operator approves `requestId`/`userCode` elsewhere.
+/// `login` start: the operator approves `requestId`/`userCode` elsewhere.
 pub fn login_started<W: Write>(
     out: &mut W,
     origin: &str,
@@ -28,13 +34,13 @@ pub fn login_started<W: Write>(
     )?;
     writeln!(
         out,
-        "  sudo env MYRLET_HOME=<hub-data-root> myrlet auth local devices approve {request_id}"
+        "  sudo env MYRLET_HOME=<hub-data-root> myrlet approve device:{request_id} --local"
     )?;
     writeln!(out)?;
     writeln!(out, "Waiting for approval…")
 }
 
-/// `auth login` success.
+/// `login` success.
 pub fn login_complete<W: Write>(
     out: &mut W,
     origin: &str,
@@ -46,7 +52,7 @@ pub fn login_complete<W: Write>(
     writeln!(out, "  Stored at:     $MYRLET_HOME/credentials.json (0600)")
 }
 
-/// `auth status`.
+/// `whoami`.
 pub fn status<W: Write>(
     out: &mut W,
     hub_origin: &str,
@@ -61,7 +67,7 @@ pub fn status<W: Write>(
     Ok(())
 }
 
-/// `auth logout`.
+/// `logout`.
 pub fn logout<W: Write>(out: &mut W, removed: bool, _json: bool) -> io::Result<()> {
     if removed {
         writeln!(out, "Local Admin credential cleared.")
@@ -70,7 +76,7 @@ pub fn logout<W: Write>(out: &mut W, removed: bool, _json: bool) -> io::Result<(
     }
 }
 
-/// `auth devices list`: pending Device Authorization requests.
+/// `list devices`: pending Device Authorization requests.
 pub fn device_request_list<W: Write>(
     out: &mut W,
     requests: &[myrlet_protocol::AdminDeviceRequestSummary],
@@ -89,14 +95,14 @@ pub fn device_request_list<W: Write>(
     Ok(())
 }
 
-/// `auth devices list`: pending requests, then issued credentials (with the IDs to revoke).
+/// `list devices`: pending requests, then issued credentials (with the IDs to revoke).
 pub(crate) fn devices_list<W: Write>(out: &mut W, view: &DevicesListView) -> io::Result<()> {
     device_request_list(out, &view.requests)?;
     writeln!(out)?;
     credential_list(out, &view.credentials)
 }
 
-/// `auth devices list` also shows issued credentials so an operator can find the ID to
+/// `list devices` also shows issued credentials so an operator can find the ID to
 /// revoke. Used by the Hub-local list, which pairs both reads in one operation.
 pub fn credential_list<W: Write>(
     out: &mut W,
@@ -116,17 +122,17 @@ pub fn credential_list<W: Write>(
     Ok(())
 }
 
-/// `auth devices approve`.
+/// `approve device:<request-id>`.
 pub fn approved_device<W: Write>(out: &mut W, request_id: &str, _json: bool) -> io::Result<()> {
     writeln!(out, "Approved device request {request_id}.")
 }
 
-/// `auth devices deny`.
+/// `deny device:<request-id>`.
 pub fn denied_device<W: Write>(out: &mut W, request_id: &str, _json: bool) -> io::Result<()> {
     writeln!(out, "Denied device request {request_id}.")
 }
 
-/// `auth devices revoke`.
+/// `revoke credential:<credential-id>`.
 pub fn revoked_credential<W: Write>(
     out: &mut W,
     credential_id: &str,
@@ -135,7 +141,7 @@ pub fn revoked_credential<W: Write>(
     writeln!(out, "Revoked Admin credential {credential_id}.")
 }
 
-/// `auth web-token rotate`: shows the new token exactly once.
+/// `rotate web-token`: shows the new token exactly once.
 pub fn rotated_web_token<W: Write>(
     out: &mut W,
     response: &RotateWebAdminTokenResponse,
@@ -150,7 +156,7 @@ pub fn rotated_web_token<W: Write>(
     )
 }
 
-/// `auth local ...`: the local Root reply, including a one-time issued token.
+/// A Hub-local Root reply, including a one-time issued token.
 pub fn local_admin_reply<W: Write>(out: &mut W, reply: &LocalAdminReply) -> io::Result<()> {
     if let Some(token) = reply.issued_token() {
         writeln!(out, "Web Admin Token (shown once; store it now):")?;

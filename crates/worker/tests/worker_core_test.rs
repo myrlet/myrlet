@@ -8,13 +8,13 @@ use std::time::Duration;
 use myrlet_protocol::ExecutorKind;
 use myrlet_protocol::MAX_PROGRESS_FILE_BYTES;
 use myrlet_protocol::MAX_RESULT_BYTES;
-use myrlet_protocol::{CancelState, TaskDefinition, MAX_PROMPT_BYTES};
+use myrlet_protocol::{CancelState, TaskDefinition};
 use myrlet_protocol::{SlotId, TaskId};
 use myrlet_worker::ExecutorAdapter as _;
 use myrlet_worker::{
     build_startup_prompt, read_local_progress, read_result, ActivityCheckpoint, ActivityTailer,
-    HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter, StartupPromptError,
-    SubmitRequest, TaskStore, MAX_STARTUP_PROMPT_BYTES,
+    HarnessKind, LocalProgress, LocalResult, LocalTaskRecord, ProcessAdapter, SubmitRequest,
+    TaskStore,
 };
 use tokio::sync::mpsc;
 
@@ -498,24 +498,42 @@ fn result_read_refuses_a_file_still_being_written() {
     );
 }
 
+/// The exact bootstrap `harness-integration.md#startup-prompt` requires.
+fn expected_bootstrap(task_id: &str) -> String {
+    format!(
+        "You are executing Myrlet Task {task_id}.\n\
+Before starting any work, run:\n  \
+myrlet context {task_id}\n\
+Read the complete output. It contains the Hub, Space, Worker, and Task sections,\n\
+including the Task's original prompt and how to report Progress, the Result,\n\
+Deliverables, and completion. Then execute the Task accordingly.\n"
+    )
+}
+
 #[test]
-fn startup_prompt_names_the_task_directory_and_the_done_command() {
-    let task_dir = Path::new("/var/lib/myrlet/worker/tasks/task_01");
-    let prompt = build_startup_prompt(&submit_request(task_dir)).expect("startup prompt");
-    assert!(prompt.contains("Task ID: task_01"));
-    assert!(prompt.contains("/var/lib/myrlet/worker/tasks/task_01"));
-    assert!(prompt.contains("/var/lib/myrlet/worker/tasks/task_01/progress.json"));
-    assert!(prompt.contains("/var/lib/myrlet/worker/tasks/task_01/result.md"));
-    assert!(prompt.contains("myrlet done task_01"));
-    assert!(prompt.contains("Run the test suite."));
-    // The Progress portion is self-contained and names both the file and the sync command.
-    assert!(prompt.contains("Progress file: /var/lib/myrlet/worker/tasks/task_01/progress.json\n"));
-    assert!(prompt.contains("myrlet progress sync task_01"));
-    assert!(prompt.contains("estimateMin"));
-    assert!(!prompt.contains("estimatedRemainingMs"));
-    assert!(!prompt.contains("estimatedEndAtMs"));
-    assert!(prompt.contains("skipped"));
-    assert!(prompt.contains(r#"{"progress":[]}"#));
+fn startup_prompt_is_the_exact_minimal_bootstrap() {
+    let prompt = build_startup_prompt(&submit_request(Path::new("/tmp/task")));
+    assert_eq!(prompt, expected_bootstrap("task_01"));
+    assert!(prompt.ends_with('\n'));
+    assert!(
+        prompt.is_ascii(),
+        "the bootstrap is fixed text plus the Task ID"
+    );
+    // The Task prompt and reporting instructions are never inlined.
+    for absent in [
+        "Progress file:",
+        "Task prompt:",
+        "Run the test suite.",
+        "myrlet done task_01",
+        "myrlet progress",
+        "myrlet --json",
+        "--json",
+    ] {
+        assert!(
+            !prompt.contains(absent),
+            "bootstrap must not contain {absent}"
+        );
+    }
     for forbidden in [
         "--mcp",
         "CLAUDE.md",
@@ -524,98 +542,15 @@ fn startup_prompt_names_the_task_directory_and_the_done_command() {
         "hook",
         "plugin",
     ] {
-        assert!(
-            !prompt.contains(forbidden),
-            "prompt must not inject {forbidden}"
-        );
+        assert!(!prompt.contains(forbidden), "must not inject {forbidden}");
     }
 }
 
 #[test]
-fn startup_prompt_progress_section_matches_the_contract_verbatim() {
-    let task_dir = Path::new("/var/lib/myrlet/worker/tasks/task_01");
-    let prompt = build_startup_prompt(&submit_request(task_dir)).expect("startup prompt");
-    let docs = include_str!("../../../docs/architecture/harness-integration.md");
-    let heading = docs
-        .find("The following is the required content of the Progress portion")
-        .expect("the contract names the required Progress text");
-    let block_start = heading
-        + docs[heading..]
-            .find("```text\n")
-            .expect("the required Progress text is fenced")
-        + "```text\n".len();
-    let block_end = block_start
-        + docs[block_start..]
-            .find("\n```")
-            .expect("the required Progress text is fenced");
-    let required = docs[block_start..block_end]
-        .replace(
-            "<progress-path>",
-            "/var/lib/myrlet/worker/tasks/task_01/progress.json",
-        )
-        .replace("<task-id>", "task_01");
-
-    let actual = &prompt[prompt
-        .find("You may report Progress")
-        .expect("progress section")..][..required.len()];
-    let mismatch = required
-        .bytes()
-        .zip(actual.bytes())
-        .position(|(expected, got)| expected != got);
-    assert_eq!(
-        actual,
-        required,
-        "the Progress portion must match the contract byte for byte; first mismatch at {mismatch:?}: required={:?} actual={:?}",
-        mismatch.and_then(|index| required.get(index..).map(|tail| &tail[..tail.len().min(40)])),
-        mismatch.and_then(|index| actual.get(index..).map(|tail| &tail[..tail.len().min(40)]))
-    );
-    assert!(
-        prompt.contains("The Progress file is limited to 64 KiB and the compact report to 16 KiB."),
-        "the size limits stay outside the contract paragraph"
-    );
-}
-
-#[test]
-fn startup_prompt_directs_the_harness_to_read_claim_captured_prompts() {
-    let dir = Path::new("/tmp/task");
-    let prompt = build_startup_prompt(&submit_request(dir)).expect("startup prompt");
-    let context = prompt
-        .find("myrlet --json context show task_01")
-        .expect("claim-scoped context command");
-    let task = prompt
-        .find("\nTask prompt:\nRun the test suite.")
-        .expect("verbatim Task prompt section");
-    assert!(context < task, "read instructions precede the Task prompt");
-    for command in [
-        "myrlet --json context prompts read task_01",
-        "myrlet --json context skills read task_01 <name> [path]",
-    ] {
-        assert!(
-            prompt.contains(command),
-            "missing context command {command}"
-        );
-    }
-    assert!(!prompt.contains("Prompt body:"));
-    assert!(
-        prompt.ends_with("Task prompt:\nRun the test suite."),
-        "the original Task prompt stays verbatim and last"
-    );
-}
-
-#[test]
-fn startup_prompt_keeps_the_largest_task_prompt_below_the_argv_bound() {
-    let dir = Path::new("/tmp/task");
-    let mut req = submit_request(dir);
-    req.task.prompt = "x".repeat(MAX_PROMPT_BYTES);
-    let prompt = build_startup_prompt(&req).expect("the maximum valid Task prompt");
-    assert!(prompt.len() <= MAX_STARTUP_PROMPT_BYTES);
-
-    let mut pathological = submit_request(dir);
-    pathological.task_dir = PathBuf::from("x".repeat(MAX_STARTUP_PROMPT_BYTES));
-    assert!(matches!(
-        build_startup_prompt(&pathological),
-        Err(StartupPromptError::TooLong { .. })
-    ));
+fn startup_prompt_substitutes_the_task_id_byte_for_byte() {
+    let prompt = build_startup_prompt(&submit_request_with(Path::new("/tmp/task"), "task_other"));
+    assert_eq!(prompt, expected_bootstrap("task_other"));
+    assert_eq!(prompt.matches("task_other").count(), 2);
 }
 
 #[cfg(unix)]
@@ -821,50 +756,6 @@ fn activity_tailer_resumes_from_a_persisted_offset() {
     assert!(
         resumed.poll(&events).items.is_empty(),
         "no re-upload after resume"
-    );
-}
-
-#[test]
-fn startup_prompt_points_at_structured_context_only_when_present() {
-    let dir = Path::new("/var/lib/myrlet/worker/tasks/task_01");
-    // No structured context: the prompt is unchanged and points nowhere extra.
-    let plain = build_startup_prompt(&submit_request(dir)).expect("startup prompt");
-    assert!(!plain.contains("structured context"), "{plain}");
-    assert!(!plain.contains("myrlet --json tasks show"), "{plain}");
-
-    // A present field is named, never inlined, and the Harness is told where to fetch it
-    // through the structured CLI command.
-    let mut req = submit_request(dir);
-    req.task.input = Some(serde_json::json!({"path": "src/lib.rs", "secret": "do-not-inline"}));
-    let prompt = build_startup_prompt(&req).expect("startup prompt");
-    assert!(prompt.contains("structured context: input."), "{prompt}");
-    assert!(
-        prompt.contains("\n  myrlet --json tasks show task_01\n"),
-        "the prompt names the exact structured CLI command: {prompt}"
-    );
-    assert!(
-        !prompt.contains("do-not-inline"),
-        "structured fields are never inlined into the prompt"
-    );
-
-    // Multiple present fields are listed in the fixed order, not the struct's.
-    let mut req = submit_request(dir);
-    req.task.input = Some(serde_json::json!({}));
-    req.task.expected_output = Some(serde_json::json!({"ok": true}));
-    req.task.external_references = vec!["https://example.test/spec".into()];
-    let prompt = build_startup_prompt(&req).expect("startup prompt");
-    assert!(
-        prompt.contains("structured context: input, expectedOutput, externalReferences."),
-        "{prompt}"
-    );
-    assert!(
-        prompt.contains("\n  myrlet --json tasks show task_01\n"),
-        "{prompt}"
-    );
-    // The Task prompt remains verbatim and last after both context pointers.
-    assert!(
-        prompt.ends_with("\nTask prompt:\nRun the test suite."),
-        "{prompt}"
     );
 }
 

@@ -4,7 +4,7 @@ This directory is the **single normative contract** for Myrlet's first release (
 Myrlet is a self-hosted, single-Hub, cross-host Task Broker connecting Humans, Owner Agents, and enrolled Workers across machines.
 
 > **Core boundary:** Hub owns Task and Worker facts. Owner Agents make decisions.
-> Harnesses own execution semantics and their own installation, config, credentials, Sessions, and Harness-managed Workspaces. A Myrlet [Workspace](workspaces.md) is only a logical Task grouping with optional reusable context; it is not a Harness Workspace or a filesystem workspace.
+> Harnesses own execution semantics and their own installation, config, credentials, Sessions, and Harness-managed Workspaces. A Myrlet [Space](spaces.md) is only a logical Task grouping with at most one optional shared [Prompt](context.md#scoped-prompts); it is not a Harness Workspace or a filesystem workspace.
 > Workers start Harnesses through thin adapters in a private per-Task directory, watch the Progress and Result files, parse the Harness's own structured stdout into an activity timeline, Summary, and run record, and manage the Task's one [Deliverable](deliverables.md), including explicitly registered Artifacts and Links.
 > Harnesses use the documented `myrlet` CLI for any Myrlet operations; they never connect to Worker WSS or Hub internals.
 > Myrlet is not a Planner, Workflow/DAG Engine, Agent Harness, Result Verifier, Approval Engine, Sandbox, or LLM Gateway.
@@ -24,8 +24,8 @@ Pre-release formats carry **no backward-compatibility obligation**. Change canon
 | --- | --- |
 | [Task model](task-model.md) | 5-state Task lifecycle, 5-level Task Tree, sibling dependencies, minimal `TaskDefinition`, submission & readiness, pending edits, Task Bundle import, copy/retry |
 | [Deliverables](deliverables.md) | One Deliverable per Task: the four parts, their meaning, independent updates, the Harness-facing command surface, and explicit non-goals |
-| [Workspaces](workspaces.md) | Logical Workspace catalog, Task `workspaceId` reference, catalog CRUD and authorization |
-| [Prompt and Skill Context](context.md) | Hub prompt/skill catalogs, Hub/Workspace/Worker bindings, claim snapshots, local index and paged reads |
+| [Spaces](spaces.md) | Logical Space catalog, Task `spaceId` reference, catalog CRUD and authorization |
+| [Scoped Prompts and Context](context.md) | The Hub/Space/Worker scoped Markdown Prompts, the first-claim snapshot, and the one-call local Context read |
 | [Authorization, Worker trust, and security](authorization.md) | Principals and three permission tiers, Admin Local Root and remote credential lifecycle, Device Authorization, Web authentication, Task ownership and per-Task authority, Task read visibility, Worker/Agent observability, Worker pairing and approval, the capability list, transport/filesystem safety, untrusted input, and the explicit no-sandbox Harness boundary |
 | [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the closed WSS frame matrix, live Harness control, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, local control socket, Deliverable staging/retry, and shutdown |
 | [Harness integration](harness-integration.md) | Non-invasive adapter principles, the minimal adapter contract, native Session access and interaction, executors, the single unrestricted launch mode, startup prompt, Progress and Result files, `done`, Activity capture, run record, raw Task archive, reporting convergence |
@@ -44,8 +44,8 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | One Deliverable per Task, its four parts, independent updates, Harness-facing command surface | [Deliverables](deliverables.md) |
 | Task lifecycle and legal transitions | [Task model — Lifecycle](task-model.md#lifecycle) |
 | Task Bundle import, copy/retry, coordination-only parents | [Task model](task-model.md) |
-| Workspace model, Task `workspaceId`, catalog CRUD, delete protection | [Workspaces](workspaces.md) |
-| Prompt/skill catalogs, bindings, resolution order, claim snapshot, local context reads | [Prompt and Skill Context](context.md) |
+| Space model, Task `spaceId`, catalog CRUD, delete protection | [Spaces](spaces.md) |
+| Scoped Hub/Space/Worker Prompts, Prompt storage and management, claim snapshot and budget, the `myrlet context` reply and its bounds | [Scoped Prompts and Context](context.md) |
 | Startup prompt composition and prompt visibility | [Harness integration — Startup prompt](harness-integration.md#startup-prompt) |
 | Principals, permission tiers, authentication rules | [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers) |
 | Task ownership, per-Task authority, takeover | [Authorization — Task ownership](authorization.md#task-ownership) |
@@ -105,7 +105,8 @@ The full tier table, authentication rules, and per-tier authority live in [Autho
 - **Slot** — one of a Worker's `slot-1`…`slot-N` execution/concurrency units, where N is the Worker's `slots` count; not a separate Worker or OS sandbox.
 - **Executor** — one of the Worker's ordered, configured Harness adapters, identified by kind (`claude`, `codex`, `pi`, `process`); the first configured kind is the default.
 - **Harness** — the external execution runtime (Claude Code, Codex, or Pi) that owns its own installation, config, credentials, Sessions, and Workspaces. The plain Process executor is not a supported production Harness: it captures no Activity and has no session.
-- **Workspace** — a persistent logical grouping of Tasks with a stable `workspaceId`, display name, and optional reusable prompt; never a filesystem workspace, Harness Session, sandbox, or Worker binding. Owned by [Workspaces](workspaces.md).
+- **Space** — a persistent logical grouping of Tasks with a stable `spaceId` and display name, optionally carrying one Markdown Prompt; never a filesystem workspace, Harness Session, sandbox, or Worker binding. Owned by [Spaces](spaces.md).
+- **Prompt** — at most one optional Markdown instruction per scope, either the Hub (`hub`), one Space (`space:<id>`), or one Worker (`worker:<id>`). The first committed claim snapshots all three for one Task; owned by [Scoped Prompts and Context](context.md).
 - **Owner** — the stored owner recorded on a Task as `ownerWorkerId`; it confers authority only while it is an unrevoked, owner-tier effective owner, and authority inherits from an effectively owned Task down to its subtree. `ownerWorkerId` is a Hub-generated field.
 - **Claim** — the committed assignment of one `queued` Task to one Worker and Slot, recorded on the Task when it moves to `dispatched`.
 - **Capability** — an Admin-listed name for an environment constraint a Harness cannot remove by itself (container/VM support, hardware, network reachability, host access, or a platform such as `xcode`); a Task may require one and a Worker may report it. Owned by [Authorization — Capability list](authorization.md#capability-list).
@@ -151,4 +152,4 @@ To prevent over-engineering in `0.1.0`, the following are explicitly **excluded*
 - `worker.reconciliation_query` / `hub.reconciliation` paginated scans, cancel report-fingerprint refusal state machines, 60-second `offer_acceptance_overdue` heartbeat sweeps, and 3-table polling Outbox workers.
 - Worker-managed Git worktree leases, toolchain/SDK probing or Harness installation/profile management in Worker Core, Harness-owned Session storage/Workspace management (excluding read-only Session discovery and native resume defined in [Harness integration](harness-integration.md#native-sessions)), and Model Proxy routes. No cross-host Session migration, native Session backup, additional Hub telemetry store, or new Harness/ACP integration in this enhancement.
 - Task or relationship mutation through a Graph / Work Atlas canvas editor, Saved Views, static topology diagrams, and production-bundled demo fixtures or component galleries.
-- Workspace-to-Worker binding, Worker affinity, per-Workspace Worker pools, and filesystem/worktree/sandbox management behind a Workspace.
+- Space-to-Worker binding, Worker affinity, per-Space Worker pools, and filesystem/worktree/sandbox management behind a Space.

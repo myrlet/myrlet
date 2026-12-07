@@ -1,164 +1,162 @@
-//! Global flags, help, usage errors, and the CLI reference check.
+//! Global flags, flat-command grammar, help coverage, and usage errors.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::support::*;
 
+/// Every one-word command documented by the CLI reference.
+const COMMANDS: &[&str] = &[
+    "list",
+    "show",
+    "create",
+    "update",
+    "delete",
+    "submit",
+    "import",
+    "cancel",
+    "retry",
+    "finish",
+    "take",
+    "tree",
+    "activity",
+    "eligibility",
+    "watch",
+    "stats",
+    "context",
+    "progress",
+    "result",
+    "attach",
+    "detach",
+    "link",
+    "unlink",
+    "done",
+    "login",
+    "logout",
+    "whoami",
+    "enroll",
+    "approve",
+    "deny",
+    "rotate",
+    "revoke",
+];
+
 #[tokio::test]
 async fn json_flag_anywhere_and_usage_errors() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
-    let (before, _) = ok(&["--json", "tasks", "list"], &url).await;
+    let (before, _) = ok(&["--json", "list", "tasks"], &url).await;
     let before: Value = serde_json::from_str(&before).unwrap();
     assert_eq!(before["totalTasks"], 1);
     assert_eq!(before["eventCursor"], 41);
-    let (after, _) = ok(&["tasks", "list", "--json"], &url).await;
+    let (after, _) = ok(&["list", "tasks", "--json"], &url).await;
     let after: Value = serde_json::from_str(&after).unwrap();
     assert_eq!(after["tasks"][0]["id"], "task_01");
-    let (code, out, _) = run(&["tasks", "list"], Some(url.as_str()), None).await;
-    assert_eq!(code, ExitCode::from(2u8));
-    assert!(out.is_empty());
-    let (code, _, err) = run(&["bogus"], Some(url.as_str()), Some("admin-token")).await;
-    assert_eq!(code, ExitCode::from(2u8));
-    assert!(err.contains("unknown command"), "{err}");
-    // Execution-local commands do not need the Admin token, only `MYRLET_HOME`.
+    // The global flag is also accepted between the command and its target.
+    let (middle, _) = ok(&["list", "--json", "tasks"], &url).await;
+    let middle: Value = serde_json::from_str(&middle).unwrap();
+    assert_eq!(middle["tasks"][0]["id"], "task_01");
+
+    // Execution-local commands need only `MYRLET_HOME`.
     let (code, _, err) = run(&["done", "task_01"], Some(url.as_str()), None).await;
     assert_eq!(code, ExitCode::from(2u8));
     assert!(err.contains("MYRLET_HOME"), "{err}");
 
     let (code, help, _) = run(&["--help"], None, None).await;
     assert_eq!(code, ExitCode::SUCCESS);
-    for flag in [
-        "--source-task-id",
-        "--tag",
-        "--preferred-worker-id",
-        "--preferred-role",
-        "--preferred-model",
-        "--timeout-seconds",
+    for example in [
+        "myrlet list tasks --status dispatched",
+        "myrlet show prompt:hub",
+        "myrlet update prompt:space:myrlet --file prompts/spaces/myrlet.md",
+        "myrlet context <task-id>",
+        "myrlet attach <task-id> report.pdf",
+        "myrlet done <task-id>",
     ] {
-        assert!(help.contains(flag), "HELP omits {flag}: {help}");
+        assert!(help.contains(example), "HELP omits {example:?}: {help}");
     }
 }
 
-/// Global flags are recognized only where a flag name is expected, so a flag value that
-/// looks global stays a value and never changes the command that runs.
+/// No nested, grouped, or hyphenated command name is accepted.
 #[tokio::test]
-async fn global_flags_parse_only_in_flag_position() {
-    let hub = Hub::default();
-    let url = start(hub.clone()).await;
-
-    // `--reason` owns the next token, even when it looks like the global help flag.
-    let (out, _) = ok(&["tasks", "cancel", "task_01", "--reason", "--help"], &url).await;
-    assert!(out.starts_with("Task: task_01"), "{out}");
-    assert!(!out.contains("USAGE:"), "{out}");
-    let requests = hub.all();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].path, "/v1/tasks/task_01/cancel");
-    assert_eq!(requests[0].body["reason"], "--help");
-
-    // The same holds for a value that looks like `--json`: the output stays human-readable.
-    let (out, _) = ok(&["tasks", "cancel", "task_01", "--reason", "--json"], &url).await;
-    assert!(out.starts_with("Task: task_01"), "{out}");
-    assert!(serde_json::from_str::<Value>(&out).is_err(), "{out}");
-    let requests = hub.all();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[1].body["reason"], "--json");
-
-    // In flag position the globals still work before the group and before the subcommand.
+async fn nested_and_hyphenated_commands_are_usage_errors() {
     for args in [
-        vec!["tasks", "--json", "list"],
-        vec!["tasks", "list", "--json"],
+        vec!["tasks", "list"],
+        vec!["workers", "revoke", "wkr_000000000000"],
+        vec!["spaces", "list"],
+        vec!["prompts", "list"],
+        vec!["skills", "list"],
+        vec!["bindings", "show", "hub"],
+        vec!["capabilities", "list"],
+        vec!["policy", "show"],
+        vec!["events", "watch"],
+        vec!["auth", "login"],
+        vec!["deliverable", "artifact", "add", "task_01", "x"],
+        vec!["context", "show", "task_01"],
+        vec!["context", "prompts", "read", "task_01"],
+        vec!["progress", "sync", "task_01"],
+        vec!["result", "check", "task_01"],
+        vec!["set-prompt"],
     ] {
-        let (out, _) = ok(&args, &url).await;
-        let list: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(list["tasks"][0]["id"], "task_01", "{args:?}");
+        let (code, out, err) = run(&args, None, Some("admin-token")).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+        assert!(out.is_empty(), "{args:?}: {out}");
     }
-    assert_eq!(hub.all().len(), 4, "global flags never reach the Hub");
-
-    // Help in flag position still prints the reference, even without a command's arguments.
-    for args in [
-        vec!["--help"],
-        vec!["-h"],
-        vec!["tasks", "--help"],
-        vec!["tasks", "show", "--help"],
-        vec!["tasks", "show", "task_01", "--help"],
-    ] {
-        let (out, _) = ok(&args, &url).await;
-        assert!(out.contains("USAGE:"), "{args:?}: {out}");
-    }
-    assert_eq!(hub.all().len(), 4, "help never reaches the Hub");
-
-    // An unknown flag name is a usage error in flag position, and it never consumes the
-    // token that follows it.
-    let (code, _, err) = ok_err(&["tasks", "list", "--nope"], &url).await;
-    assert_eq!(code, ExitCode::from(2u8));
-    assert!(
-        err.contains("unknown flag \"--nope\" for tasks list"),
-        "{err}"
-    );
-    let (code, _, err) = ok_err(&["tasks", "list", "--nope", "value"], &url).await;
-    assert_eq!(code, ExitCode::from(2u8));
-    assert!(
-        err.contains("unknown flag \"--nope\" for tasks list"),
-        "{err}"
-    );
-    assert_eq!(hub.all().len(), 4, "unknown flags never reach the Hub");
 }
 
 #[tokio::test]
-async fn unknown_flags_and_commands_suggest_the_closest_name() {
+async fn unknown_commands_and_flags_suggest_the_closest_name() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
 
-    let (code, _, err) = ok_err(&["tasks", "list", "--stat", "queued"], &url).await;
+    let (code, _, err) = ok_err(&["lst", "tasks"], &url).await;
     assert_eq!(code, ExitCode::from(2u8));
-    assert!(
-        err.contains("unknown flag \"--stat\" for tasks list"),
-        "{err}"
-    );
-    assert!(err.contains("hint: did you mean \"--status\"?"), "{err}");
-    assert!(
-        err.contains("run `myrlet tasks list --help` for the accepted flags"),
-        "{err}"
-    );
+    assert!(err.contains("unknown command \"lst\""), "{err}");
+    assert!(err.contains("did you mean \"list\""), "{err}");
 
-    let (code, _, err) = ok_err(&["task", "list"], &url).await;
+    let (code, _, err) = ok_err(&["list", "tasks", "--stat", "queued"], &url).await;
     assert_eq!(code, ExitCode::from(2u8));
-    assert!(err.contains("unknown command \"task\""), "{err}");
-    assert!(err.contains("hint: did you mean \"tasks\"?"), "{err}");
+    assert!(
+        err.contains("unknown flag \"--stat\" for list tasks"),
+        "{err}"
+    );
+    assert!(err.contains("did you mean \"--status\""), "{err}");
+
+    // `--local` on a command that is not Hub-local Root is a usage error.
+    for args in [
+        vec!["list", "tasks", "--local"],
+        vec!["show", "task_01", "--local"],
+        vec!["submit", "--title", "T", "--prompt", "P", "--local"],
+    ] {
+        let (code, _, err) = ok_err(&args, &url).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+        assert!(err.contains("--local"), "{args:?}: {err}");
+    }
 
     assert!(hub.all().is_empty(), "usage errors never reach the Hub");
 }
 
+/// Typed locators are validated, and a command that cannot act on a locator kind says so.
 #[tokio::test]
-async fn json_usage_errors_are_single_json_objects() {
-    let (code, _, err) = run(&["--json", "bogus"], None, None).await;
-    assert_eq!(code, ExitCode::from(2u8), "{err}");
-    let error: Value = serde_json::from_str(err.trim()).expect("stderr is valid JSON");
-    assert_eq!(error["error"]["code"], "UsageError");
-    assert_eq!(error["error"]["exitCode"], 2);
-    let message = error["error"]["message"].as_str().unwrap();
-    assert!(message.contains("unknown command"), "{message}");
-
-    // `--json` counts only where a flag name is expected. After an unknown command it is
-    // never reached, so the failure stays human-readable.
-    let (code, _, err) = run(&["bogus", "--json"], None, None).await;
-    assert_eq!(code, ExitCode::from(2u8), "{err}");
-    assert!(err.starts_with("error: "), "{err}");
-    assert!(serde_json::from_str::<Value>(err.trim()).is_err(), "{err}");
-
-    // A value flag owns the next token, so a `--json` used as a value never switches the
-    // error format even when a later token fails the parse.
-    let (code, _, err) = run(
-        &[
-            "tasks", "cancel", "task_01", "--reason", "--json", "--bogus",
-        ],
-        Some("http://127.0.0.1:1"),
-        Some("admin-token"),
-    )
-    .await;
-    assert_eq!(code, ExitCode::from(2u8), "{err}");
-    assert!(err.starts_with("error: "), "{err}");
+async fn locator_and_command_target_errors_are_usage_errors() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    for (args, needle) in [
+        (vec!["show", "worker:foo"], "wkr_"),
+        (vec!["show", "space:"], "Space ID"),
+        (vec!["show", "prompt:bogus"], "Prompt ID"),
+        (vec!["create", "prompt:hub"], "update prompt:<scope>"),
+        (vec!["delete", "task_01"], "does not accept"),
+        (vec!["approve", "task_01"], "does not accept"),
+        (vec!["show", "capability:docker"], "does not accept"),
+        (vec!["update", "capability:docker"], "does not accept"),
+        (vec!["deny", "worker:wkr_000000000000"], "does not accept"),
+        (vec!["create", "web-token"], "requires --local"),
+        (vec!["revoke", "--all"], "requires --local"),
+    ] {
+        let (code, _, err) = ok_err(&args, &url).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+        assert!(err.contains(needle), "{args:?}: {err}");
+    }
+    assert!(hub.all().is_empty(), "usage errors never reach the Hub");
 }
 
 #[tokio::test]
@@ -167,13 +165,13 @@ async fn route_identifiers_are_validated_with_the_right_kind_of_error() {
     let url = start(hub.clone()).await;
 
     // A Task ID that is not one path segment is a runtime argument error, not a bad URL.
-    let (code, _, err) = ok_err(&["tasks", "show", "a/b"], &url).await;
+    let (code, _, err) = ok_err(&["show", "a/b"], &url).await;
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     assert!(err.contains("invalid argument"), "{err}");
     assert!(!err.contains("Hub URL"), "{err}");
 
     // Non-canonical Worker IDs fail as a usage error before any network call.
-    let (code, _, err) = ok_err(&["workers", "show", "foo"], &url).await;
+    let (code, _, err) = ok_err(&["show", "worker:foo"], &url).await;
     assert_eq!(code, ExitCode::from(2u8), "{err}");
     assert!(err.contains("wkr_"), "{err}");
     assert!(err.contains("Crockford Base32"), "{err}");
@@ -184,9 +182,9 @@ async fn route_identifiers_are_validated_with_the_right_kind_of_error() {
 #[tokio::test]
 async fn repeated_single_value_flags_are_usage_errors() {
     for args in [
-        vec!["tasks", "list", "--limit", "1", "--limit", "2"],
+        vec!["list", "tasks", "--limit", "1", "--limit", "2"],
         vec![
-            "tasks", "submit", "--title", "one", "--title", "two", "--prompt", "P",
+            "submit", "--title", "one", "--title", "two", "--prompt", "P",
         ],
     ] {
         let (code, _, err) = run(&args, Some("http://127.0.0.1:1"), Some("admin-token")).await;
@@ -195,13 +193,77 @@ async fn repeated_single_value_flags_are_usage_errors() {
     }
 }
 
-/// Every `<group> <command>` pair in `myrlet --help` must appear in the documented CLI
-/// reference, and every documented command must exist in `--help`.
+/// Global flags are recognized only where a flag name is expected, so a value that looks
+/// global stays a value.
 #[tokio::test]
-async fn help_and_cli_reference_agree() {
+async fn global_flags_parse_only_in_flag_position() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    let (out, _) = ok(&["cancel", "task_01", "--reason", "--help"], &url).await;
+    assert!(out.starts_with("Task: task_01"), "{out}");
+    assert!(!out.contains("USAGE"), "{out}");
+    assert_eq!(hub.all().pop().unwrap().body["reason"], "--help");
+
+    let (out, _) = ok(&["cancel", "task_01", "--reason", "--json"], &url).await;
+    assert!(out.starts_with("Task: task_01"), "{out}");
+    assert!(serde_json::from_str::<Value>(&out).is_err(), "{out}");
+    assert_eq!(hub.all().pop().unwrap().body["reason"], "--json");
+
+    // Help in any flag position prints a reference, even without a target. A bare
+    // `--help` prints the grouped summary; a known command prints its own usage.
+    for args in [vec!["--help"], vec!["-h"]] {
+        let (out, _) = ok(&args, &url).await;
+        assert!(out.contains("USAGE"), "{args:?}: {out}");
+    }
+    for (args, needle) in [
+        (vec!["show", "--help"], "myrlet show"),
+        (vec!["list", "tasks", "--help"], "myrlet list tasks"),
+        (vec!["show", "task_01", "--help"], "myrlet show"),
+    ] {
+        let (out, _) = ok(&args, &url).await;
+        assert!(out.contains(needle), "{args:?}: {out}");
+    }
+}
+
+#[tokio::test]
+async fn json_usage_errors_are_single_json_objects() {
+    let (code, _, err) = run(&["--json", "bogus"], None, None).await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    let error: Value = serde_json::from_str(err.trim()).expect("stderr is valid JSON");
+    assert_eq!(error["error"]["code"], "UsageError");
+    assert_eq!(error["error"]["exitCode"], 2);
+    assert!(error["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("unknown command"));
+
+    // `--json` counts only where a flag name is expected, so a trailing one after an
+    // unknown command is never reached.
+    let (code, _, err) = run(&["bogus", "--json"], None, None).await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(err.starts_with("error: "), "{err}");
+    assert!(serde_json::from_str::<Value>(err.trim()).is_err(), "{err}");
+}
+
+/// `--help` lists every one-word command exactly once, and the list matches the reference.
+#[tokio::test]
+async fn help_lists_every_command_exactly_once() {
     let (help, _) = ok(&["--help"], "http://127.0.0.1:1").await;
-    let help_commands = help_commands(&help);
-    assert!(!help_commands.is_empty(), "{help}");
+    let counts = help_command_counts(&help);
+
+    for command in COMMANDS {
+        assert_eq!(
+            counts.get(*command).copied(),
+            Some(1),
+            "`{command}` must appear exactly once in --help\n{help}"
+        );
+    }
+    assert_eq!(
+        counts.len(),
+        COMMANDS.len(),
+        "unexpected command entries in --help: {counts:?}"
+    );
 
     let reference = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -209,140 +271,70 @@ async fn help_and_cli_reference_agree() {
     )
     .unwrap();
     let documented = reference_commands(&reference);
-    assert!(!documented.is_empty(), "{reference}");
-
-    for command in &help_commands {
-        assert!(
-            documented.contains(command),
-            "`{command}` is in --help but missing from cli.md"
-        );
-    }
-    for command in &documented {
-        assert!(
-            help_commands.contains(command),
-            "`{command}` is in cli.md but missing from --help"
-        );
-    }
+    let mut expected: Vec<String> = COMMANDS.iter().map(|command| command.to_string()).collect();
+    expected.sort();
+    assert_eq!(
+        documented, expected,
+        "cli.md and --help disagree on the command set"
+    );
+    assert!(
+        help.contains("Run 'myrlet <command> --help' for its flags."),
+        "the grouped summary must point at per-command help: {help}"
+    );
 }
 
-/// Every option in `myrlet --help` must also appear in the documented synopsis for that
-/// command, and every documented option must appear in `--help`. Command-name agreement
-/// alone would miss a flag that is documented but unsupported, or supported but hidden.
+/// Every flag documented for a command appears in that command's own `--help`.
 #[tokio::test]
-async fn help_and_cli_reference_agree_on_options() {
-    let (help, _) = ok(&["--help"], "http://127.0.0.1:1").await;
-    let help_commands = help_command_options(&help);
+async fn per_command_help_lists_every_documented_flag() {
     let reference = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../skills/myrlet/references/cli.md"),
     )
     .unwrap();
-    let documented = reference_command_options(&reference);
+    let documented = documented_flags(&reference);
+    assert_eq!(
+        documented.len(),
+        COMMANDS.len(),
+        "cli.md documents a different command set: {documented:?}"
+    );
 
-    let mut problems = Vec::new();
-    for (command, help_options) in &help_commands {
-        let Some(reference_options) = documented.get(command) else {
-            problems.push(format!("`{command}` is in --help but not in cli.md"));
-            continue;
-        };
-        for option in help_options.all.difference(&reference_options.all) {
-            problems.push(format!(
-                "`{command}` option {option} is in --help but missing from cli.md"
-            ));
+    for (command, flags) in &documented {
+        let (code, out, err) = run(&[command, "--help"], None, None).await;
+        assert_eq!(code, ExitCode::SUCCESS, "`{command} --help`: {err}");
+        assert!(
+            out.contains(&format!("myrlet {command}")),
+            "`{command} --help` omits its usage line: {out}"
+        );
+        assert!(
+            out.contains("Credential:"),
+            "`{command} --help` omits its credential: {out}"
+        );
+        for flag in flags {
+            assert!(out.contains(flag), "`{command} --help` omits {flag}: {out}");
         }
-        for option in reference_options.all.difference(&help_options.all) {
-            problems.push(format!(
-                "`{command}` option {option} is in cli.md but missing from --help"
-            ));
-        }
-        for option in help_options
-            .required
-            .difference(&reference_options.required)
-        {
-            problems.push(format!(
-                "`{command}` option {option} is required in --help but optional in cli.md"
-            ));
-        }
-        for option in reference_options
-            .required
-            .difference(&help_options.required)
-        {
-            problems.push(format!(
-                "`{command}` option {option} is required in cli.md but optional in --help"
-            ));
-        }
-    }
-    for command in documented.keys() {
-        if !help_commands.contains_key(command) {
-            problems.push(format!("`{command}` is in cli.md but not in --help"));
-        }
-    }
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
-}
-
-/// Option names and requiredness for one command.
-#[derive(Default)]
-struct CommandOptions {
-    all: BTreeSet<String>,
-    required: BTreeSet<String>,
-}
-
-impl CommandOptions {
-    fn extend(&mut self, text: &str) {
-        self.all.extend(option_names(text));
-        self.required.extend(required_option_names(text));
     }
 }
 
-/// The `<group> <command>` prefix of each entry in the `--help` usage block.
-///
-/// Entries are indented by exactly two spaces; option continuation lines are indented
-/// further but stay left of the description column. Description prose starts at column
-/// 40 and is ignored so its wording cannot masquerade as an option.
-fn help_command_options(help: &str) -> BTreeMap<String, CommandOptions> {
-    let mut commands = BTreeMap::new();
-    let mut current: Option<String> = None;
-    for line in help.lines() {
-        let indent = line.len() - line.trim_start_matches(' ').len();
-        let trimmed = line.trim_start();
-        if indent == 0 {
-            current = None;
-            continue;
-        }
-        if indent == 2 {
-            if trimmed.starts_with("MYRLET_") {
-                current = None;
-                continue;
-            }
-            // The usage portion ends before the description column.
-            let usage = trimmed.split("  ").next().unwrap_or(trimmed);
-            let Some(command) = command_pair(usage) else {
-                current = None;
-                continue;
-            };
-            commands
-                .entry(command.clone())
-                .or_insert_with(CommandOptions::default)
-                .extend(usage);
-            current = Some(command);
-        } else if let Some(command) = &current {
-            if indent < 40 {
-                commands
-                    .entry(command.clone())
-                    .or_insert_with(CommandOptions::default)
-                    .extend(trimmed);
-            }
-        }
-    }
-    commands
+/// `-h` after a known command prints that command's usage, and an unknown command with
+/// `--help` still prints the grouped summary.
+#[tokio::test]
+async fn short_help_and_unknown_command_help() {
+    let (code, out, err) = run(&["submit", "-h"], None, None).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(out.contains("--timeout-seconds"), "{out}");
+
+    let (code, out, err) = run(&["bogus", "--help"], None, None).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(out.contains("RESOURCE MANAGEMENT"), "{out}");
+    assert!(
+        out.contains("Run 'myrlet <command> --help' for its flags."),
+        "{out}"
+    );
 }
 
-/// The `<group> <command>` prefix and options for each documented command row.
-///
-/// A row's Command cell may contain two alternatives separated by ` / `; both are
-/// documented commands, and escaped pipes inside a value list are not cell separators.
-fn reference_command_options(reference: &str) -> BTreeMap<String, CommandOptions> {
-    let mut commands = BTreeMap::new();
+/// Every flag documented in a `| \`myrlet …\`` table row, grouped by first command word.
+fn documented_flags(reference: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let mut commands: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for row in reference
         .lines()
         .filter(|line| line.starts_with("| `myrlet "))
@@ -351,22 +343,18 @@ fn reference_command_options(reference: &str) -> BTreeMap<String, CommandOptions
         let Some(cell) = cells.get(1) else {
             continue;
         };
-        let cell = cell.trim().replace('`', "");
-        for alternative in cell.split(" / ") {
-            let alternative = alternative.trim();
-            let alternative = alternative.strip_prefix("myrlet ").unwrap_or(alternative);
-            let Some(command) = command_pair(alternative) else {
-                continue;
-            };
-            commands
-                .entry(command)
-                .or_insert_with(CommandOptions::default)
-                .extend(alternative);
-        }
-    }
-    for options in commands.values_mut() {
-        options.all.remove("--json");
-        options.required.remove("--json");
+        let cell = cell.replace('`', "");
+        let Some(command) = cell
+            .trim()
+            .strip_prefix("myrlet ")
+            .and_then(|rest| rest.split_whitespace().next())
+        else {
+            continue;
+        };
+        commands
+            .entry(command.to_string())
+            .or_default()
+            .extend(flags_in(&cell));
     }
     commands
 }
@@ -386,35 +374,13 @@ fn unescaped_table_cells(row: &str) -> Vec<&str> {
     cells
 }
 
-/// Extract every `--flag` token from a usage or option fragment.
-fn option_names(text: &str) -> BTreeSet<String> {
-    let mut options = BTreeSet::new();
-    for_each_flag(text, |name, _| {
-        options.insert(name.to_string());
-    });
-    options
-}
-
-/// Extract the `--flag` tokens that are not wrapped in `[...]`, so a flag documented as
-/// required in one source and optional in the other is reported.
-fn required_option_names(text: &str) -> BTreeSet<String> {
-    let mut required = BTreeSet::new();
-    for_each_flag(text, |name, optional| {
-        if !optional {
-            required.insert(name.to_string());
-        }
-    });
-    required
-}
-
-/// Scan `--flag` tokens and classify each as optional when the nearest non-space
-/// character before it is `[`.
-fn for_each_flag(text: &str, mut visit: impl FnMut(&str, bool)) {
+/// Every `--flag` token in a usage fragment.
+fn flags_in(text: &str) -> BTreeSet<String> {
     let bytes = text.as_bytes();
+    let mut flags = BTreeSet::new();
     let mut index = 0;
     while index + 2 <= bytes.len() {
         if bytes[index] == b'-' && bytes[index + 1] == b'-' {
-            let start = index;
             let mut end = index + 2;
             while end < bytes.len()
                 && (bytes[end].is_ascii_lowercase()
@@ -423,70 +389,54 @@ fn for_each_flag(text: &str, mut visit: impl FnMut(&str, bool)) {
             {
                 end += 1;
             }
-            let name = text[start..end].trim_end_matches('-');
-            if name.len() > 2 {
-                let mut before = start;
-                while before > 0 && bytes[before - 1].is_ascii_whitespace() {
-                    before -= 1;
-                }
-                visit(name, before > 0 && bytes[before - 1] == b'[');
+            let flag = text[index..end].trim_end_matches('-');
+            if flag.len() > 2 {
+                flags.insert(flag.to_string());
             }
             index = end.max(index + 2);
         } else {
             index += 1;
         }
     }
+    flags
 }
 
-/// The `<group> <command>` pair a command line names, ignoring option and placeholder
-/// tokens such as `[--json]` and `<id>`.
-fn command_pair(line: &str) -> Option<String> {
-    let mut tokens = line.split_whitespace().filter(|token| {
-        !token.starts_with('-') && !token.starts_with('[') && !token.starts_with('<')
-    });
-    let group = tokens.next()?;
-    match tokens.next() {
-        Some(subcommand) if subcommand.chars().all(|c| c.is_ascii_lowercase()) => {
-            Some(format!("{group} {subcommand}"))
+/// Count command-definition lines: exactly two leading spaces followed by a known command.
+fn help_command_counts(help: &str) -> BTreeMap<&str, usize> {
+    let mut counts = BTreeMap::new();
+    for line in help.lines() {
+        if !line.starts_with("  ") || line.starts_with("   ") {
+            continue;
         }
-        _ => Some(group.to_string()),
+        let Some(first) = line.split_whitespace().next() else {
+            continue;
+        };
+        if let Some(command) = COMMANDS.iter().copied().find(|command| *command == first) {
+            *counts.entry(command).or_insert(0) += 1;
+        }
     }
+    counts
 }
 
-/// The `<group> <command>` prefix of each entry in the `--help` usage block.
-///
-/// Entries are indented by exactly two spaces; continuation lines and description-only
-/// lines are indented further, and credential/env lines start with `MYRLET_`.
-fn help_commands(help: &str) -> std::collections::BTreeSet<String> {
-    help.lines()
-        .filter_map(|line| {
-            let line = line.strip_prefix("  ")?;
-            if line.starts_with(' ') || line.starts_with("MYRLET_") {
-                return None;
-            }
-            command_pair(line)
-        })
-        .collect()
-}
-
-/// The `<group> <command>` pairs documented in the `cli.md` command table.
-///
-/// Each row's Command cell may contain two alternatives separated by `/` (for example
-/// `workers rotate <id>` / `workers revoke <id>`); both are documented commands.
-fn reference_commands(reference: &str) -> std::collections::BTreeSet<String> {
-    let mut commands = std::collections::BTreeSet::new();
+/// Every one-word command named by a `| \`myrlet …\`` table row in the CLI reference.
+fn reference_commands(reference: &str) -> Vec<String> {
+    let mut commands = Vec::new();
     for row in reference
         .lines()
         .filter(|line| line.starts_with("| `myrlet "))
     {
         let cell = row.split('|').nth(1).unwrap_or_default().replace('`', "");
-        for alternative in cell.split('/') {
-            let alternative = alternative.trim();
-            let alternative = alternative.strip_prefix("myrlet ").unwrap_or(alternative);
-            if let Some(command) = command_pair(alternative) {
-                commands.insert(command);
-            }
+        let Some(word) = cell
+            .trim()
+            .strip_prefix("myrlet ")
+            .and_then(|rest| rest.split_whitespace().next().map(str::to_string))
+        else {
+            continue;
+        };
+        if !commands.contains(&word) {
+            commands.push(word);
         }
     }
+    commands.sort();
     commands
 }

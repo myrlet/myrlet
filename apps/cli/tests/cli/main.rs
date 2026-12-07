@@ -3,9 +3,10 @@
 //! Each module owns one command surface; shared harness pieces live in [`support`].
 
 mod admin_auth;
-mod context;
 mod credentials;
+mod grammar;
 mod local;
+mod prompts;
 mod support;
 mod tasks;
 mod tasks_read;

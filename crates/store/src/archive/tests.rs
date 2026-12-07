@@ -5,7 +5,7 @@ use super::*;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use myrlet_protocol::{
-    sha256_hex, SlotId, TaskDefinition, WorkspaceId, MAX_ARCHIVE_CHUNK_BYTES,
+    sha256_hex, SlotId, SpaceId, TaskDefinition, MAX_ARCHIVE_CHUNK_BYTES,
     MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_UNCOMPRESSED_BYTES,
 };
 use std::io::Write;
@@ -26,7 +26,7 @@ fn setup() -> (Connection, TaskId) {
         parent_task_id: None,
         source_task_id: None,
         dependencies: Vec::new(),
-        workspace_id: WorkspaceId::new("general"),
+        space_id: SpaceId::new("general"),
         tags: Vec::new(),
         title: "archive".into(),
         prompt: "p".into(),
@@ -45,7 +45,7 @@ fn setup() -> (Connection, TaskId) {
     )
     .unwrap();
     conn.execute(
-        "INSERT INTO tasks (id, root_task_id, depth, workspace_id, title, definition_json, \
+        "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
          status, claimed_worker_id, slot_id, executor_kind, claimed_at_ms, created_at_ms, \
          updated_at_ms) VALUES (?1, ?1, 1, 'general', 't', ?2, 'dispatched', ?3, ?4, 'claude', \
          ?5, ?5, ?5)",
@@ -250,7 +250,7 @@ fn a_confirmed_or_partial_archive_is_never_deleted_by_hub_retention() {
 
     let partial_task = TaskId::new("task_partial");
     conn.execute(
-        "INSERT INTO tasks (id, root_task_id, depth, workspace_id, title, definition_json, \
+        "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
          status, claimed_worker_id, slot_id, executor_kind, claimed_at_ms, created_at_ms, \
          updated_at_ms) VALUES (?1, ?1, 1, 'general', 't', '{}', 'dispatched', ?2, 'slot-1', \
          'claude', 1, 1, 1)",

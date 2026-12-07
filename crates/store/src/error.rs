@@ -23,12 +23,12 @@ pub enum StoreError {
     CapabilityExists,
     #[error("a live task still requires this capability")]
     CapabilityInUse,
-    #[error("a workspace with this id already exists")]
-    WorkspaceExists,
-    #[error("a task still references this workspace")]
-    WorkspaceInUse,
-    #[error("the general workspace cannot be deleted")]
-    WorkspaceProtected,
+    #[error("a space with this id already exists")]
+    SpaceExists,
+    #[error("a task still references this space")]
+    SpaceInUse,
+    #[error("the general space cannot be deleted")]
+    SpaceProtected,
     #[error("the context snapshot is {size} bytes, exceeding the {limit} byte limit")]
     ContextSnapshotTooLarge { size: usize, limit: usize },
     #[error("archive chunk offset does not continue the accepted prefix")]

@@ -28,9 +28,8 @@ async fn a_fresh_install_reaches_a_completed_first_task() {
             &home,
             &[
                 "--json",
-                "capabilities",
-                "add",
-                "shell",
+                "create",
+                "capability:shell",
                 "--description",
                 "local shell",
             ],
@@ -52,12 +51,12 @@ async fn a_fresh_install_reaches_a_completed_first_task() {
         "the first task to finish",
         Duration::from_secs(30),
         |run| {
-            let shown = run(&["--json", "tasks", "show", &task])?;
+            let shown = run(&["--json", "show", &task])?;
             (shown["task"]["status"].as_str()? == "finished").then_some(())
         },
     );
     let shown = entry
-        .cli(&cli_bin, &home, &["--json", "tasks", "show", &task])
+        .cli(&cli_bin, &home, &["--json", "show", &task])
         .expect("task show");
     assert_eq!(
         shown["task"]["claimedWorkerId"].as_str(),
@@ -99,19 +98,19 @@ async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
             .to_owned();
 
         // The interrupted-state preconditions, stated explicitly while the Hub is up.
-        let list = admin.run(&["--json", "workers", "list"]);
+        let list = admin.run(&["--json", "list", "workers"]);
         assert_eq!(
             list["workers"].as_array().map(Vec::len),
             Some(1),
             "exactly one Worker is enrolled before the entrypoint runs"
         );
-        let detail = admin.run(&["--json", "workers", "show", &worker_id]);
+        let detail = admin.run(&["--json", "show", &format!("worker:{worker_id}")]);
         assert_eq!(detail["worker"]["approval"], "pending", "{detail}");
         assert!(
             detail["worker"]["inventory"].is_null(),
             "the Worker never connected, so nothing was reported: {detail}"
         );
-        let policies = admin.run(&["--json", "policy", "show"]);
+        let policies = admin.run(&["--json", "show", "policy"]);
         assert_eq!(policies["requireWorkerApproval"], true);
         assert!(
             !home.join("worker/worker.yaml").exists(),
@@ -137,7 +136,7 @@ async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
         "the entrypoint recovers the credential-bound identity"
     );
     let list = entry
-        .cli(&cli_bin, &home, &["--json", "workers", "list"])
+        .cli(&cli_bin, &home, &["--json", "list", "workers"])
         .expect("workers list");
     assert_eq!(
         list["workers"].as_array().map(Vec::len),
@@ -145,7 +144,11 @@ async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
         "the entrypoint enrolls no additional Worker"
     );
     let detail = entry
-        .cli(&cli_bin, &home, &["--json", "workers", "show", &worker_id])
+        .cli(
+            &cli_bin,
+            &home,
+            &["--json", "show", &format!("worker:{worker_id}")],
+        )
         .expect("workers show");
     assert_eq!(detail["worker"]["approval"], "approved", "{detail}");
     assert!(
@@ -153,7 +156,7 @@ async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
         "the recovered Worker reports its inventory: {detail}"
     );
     let policies = entry
-        .cli(&cli_bin, &home, &["--json", "policy", "show"])
+        .cli(&cli_bin, &home, &["--json", "show", "policy"])
         .expect("policy show");
     assert_eq!(policies["requireWorkerApproval"], true);
 
@@ -200,7 +203,7 @@ async fn a_separately_enrolled_worker_connects_but_stays_pending() {
         "the other worker online and reporting",
         Duration::from_secs(30),
         |run| {
-            let list = run(&["--json", "workers", "list"])?;
+            let list = run(&["--json", "list", "workers"])?;
             let worker = list["workers"]
                 .as_array()?
                 .iter()
@@ -211,7 +214,11 @@ async fn a_separately_enrolled_worker_connects_but_stays_pending() {
     );
     assert_eq!(other["approval"], "pending", "other: {other}");
     let other_detail = entry
-        .cli(&cli_bin, &home, &["--json", "workers", "show", &other_id])
+        .cli(
+            &cli_bin,
+            &home,
+            &["--json", "show", &format!("worker:{other_id}")],
+        )
         .expect("other show");
     assert!(
         !other_detail["worker"]["inventory"].is_null(),
@@ -232,14 +239,18 @@ async fn the_entrypoint_converges_its_local_worker_on_fresh_boot_and_restart() {
     let mut entry = fixture.start(&hub_bin, &worker_bin, &cli_bin, &home, &bind, "main.log");
     let local_id = wait_worker_approved(&entry, &cli_bin, &home, "the local worker approved");
     let detail = entry
-        .cli(&cli_bin, &home, &["--json", "workers", "show", &local_id])
+        .cli(
+            &cli_bin,
+            &home,
+            &["--json", "show", &format!("worker:{local_id}")],
+        )
         .expect("workers show");
     assert!(
         !detail["worker"]["inventory"].is_null(),
         "the local worker reports its inventory: {detail}"
     );
     let policies = entry
-        .cli(&cli_bin, &home, &["--json", "policy", "show"])
+        .cli(&cli_bin, &home, &["--json", "show", "policy"])
         .expect("policy show");
     assert_eq!(policies["requireWorkerApproval"], true);
     let creds = std::fs::read_to_string(home.join("worker/credentials.json"))
@@ -258,7 +269,7 @@ async fn the_entrypoint_converges_its_local_worker_on_fresh_boot_and_restart() {
     let restarted_id = wait_worker_approved(&restarted, &cli_bin, &home, "restart convergence");
     assert_eq!(restarted_id, local_id, "restart reuses the paired identity");
     let list = restarted
-        .cli(&cli_bin, &home, &["--json", "workers", "list"])
+        .cli(&cli_bin, &home, &["--json", "list", "workers"])
         .expect("workers list");
     assert_eq!(
         list["workers"].as_array().map(Vec::len),
@@ -266,7 +277,7 @@ async fn the_entrypoint_converges_its_local_worker_on_fresh_boot_and_restart() {
         "the restart does not enrol another Worker"
     );
     let policies = restarted
-        .cli(&cli_bin, &home, &["--json", "policy", "show"])
+        .cli(&cli_bin, &home, &["--json", "show", "policy"])
         .expect("policy show");
     assert_eq!(policies["requireWorkerApproval"], true);
 

@@ -1,0 +1,266 @@
+//! The flat command model: one variant per one-word command and its validated options.
+
+use myrlet_protocol::{LocalAdminCommand, LocalCommand, PermissionTier};
+
+use super::TaskRoutingUpdate;
+
+/// One flat CLI command with its validated options.
+pub enum Command {
+    /// Help was requested; the payload names the command whose usage to print, if any.
+    Help(Option<&'static str>),
+    List(ListCommand),
+    Show(ShowCommand),
+    Create(CreateCommand),
+    Update(UpdateCommand),
+    Delete(DeleteCommand),
+    Tasks(TasksCommand),
+    Stats,
+    Watch {
+        cursor: Option<u64>,
+        limit: Option<usize>,
+    },
+    Auth(AuthCommand),
+    Local(LocalCommand),
+}
+
+impl Command {
+    /// Whether this command needs an Admin credential (never a Worker fallback).
+    pub(crate) fn requires_admin(&self) -> bool {
+        match self {
+            Self::List(ListCommand::Devices { local: false }) => true,
+            Self::List(_) | Self::Show(_) | Self::Stats | Self::Watch { .. } => false,
+            Self::Create(_) => true,
+            Self::Update(UpdateCommand::Task { .. }) => false,
+            Self::Update(_) | Self::Delete(_) => true,
+            Self::Tasks(_) => false,
+            Self::Auth(command) => command.requires_admin(),
+            Self::Local(_) | Self::Help(_) => false,
+        }
+    }
+
+    /// The Hub-local Root operation this command selects, if any.
+    ///
+    /// These connect only to `$MYRLET_HOME/hub/admin.sock`; the executor never builds an
+    /// HTTP client for them.
+    pub(crate) fn local_admin(&self) -> Option<LocalAdminCommand> {
+        match self {
+            Self::List(ListCommand::Devices { local: true }) => {
+                Some(LocalAdminCommand::DevicesList)
+            }
+            Self::Create(CreateCommand::WebToken) => Some(LocalAdminCommand::WebTokenCreate),
+            Self::Auth(command) => command.local_admin(),
+            _ => None,
+        }
+    }
+}
+
+/// `list <kind>`: a plural kind with its kind-specific filters.
+pub enum ListCommand {
+    Tasks {
+        limit: Option<usize>,
+        status: Option<myrlet_protocol::TaskStatus>,
+        parent_task_id: Option<myrlet_protocol::TaskId>,
+        space_id: Option<myrlet_protocol::SpaceId>,
+        claimed_worker_id: Option<myrlet_protocol::WorkerId>,
+        owner_worker_id: Option<myrlet_protocol::WorkerId>,
+        cursor: Option<String>,
+    },
+    Workers,
+    Spaces,
+    Prompts,
+    Capabilities,
+    Devices {
+        local: bool,
+    },
+}
+
+/// `show <target>`.
+pub enum ShowCommand {
+    Task { id: String },
+    Worker { id: String },
+    Space { id: String },
+    Prompt { id: String },
+    Policy,
+}
+
+/// `create <target>`.
+pub enum CreateCommand {
+    Space {
+        id: String,
+        name: String,
+    },
+    Capability {
+        name: String,
+        description: String,
+    },
+    /// The initial Web Admin Token; always a Hub-local Root operation.
+    WebToken,
+}
+
+/// `update <target>`.
+pub enum UpdateCommand {
+    Task {
+        id: String,
+        idempotency_key: Option<String>,
+        dependencies: Option<Vec<String>>,
+        space_id: Option<myrlet_protocol::SpaceId>,
+        title: Option<String>,
+        prompt: Option<String>,
+        routing: TaskRoutingUpdate,
+        file: Option<String>,
+    },
+    Worker {
+        id: String,
+        permission_tier: Option<PermissionTier>,
+        name: Option<String>,
+        roles: Option<Vec<String>>,
+    },
+    Space {
+        id: String,
+        name: String,
+    },
+    Prompt {
+        id: String,
+        file: String,
+    },
+    Policy {
+        auto_approve: bool,
+    },
+}
+
+/// `delete <target>`.
+pub enum DeleteCommand {
+    Space { id: String },
+    Prompt { id: String },
+    Capability { name: String },
+}
+
+/// Task coordination operations (`submit` … `eligibility`).
+pub enum TasksCommand {
+    Tree {
+        id: String,
+        direction: myrlet_protocol::TaskTreeDirection,
+        max_depth: Option<u8>,
+        limit: Option<usize>,
+    },
+    Activity {
+        id: String,
+        after: Option<u64>,
+        limit: Option<usize>,
+    },
+    Eligibility {
+        id: String,
+    },
+    Submit {
+        file: Option<String>,
+        idempotency_key: Option<String>,
+        definition: Option<Box<myrlet_protocol::TaskDefinition>>,
+    },
+    Retry {
+        id: String,
+        idempotency_key: Option<String>,
+    },
+    Import {
+        file: String,
+        idempotency_key: Option<String>,
+    },
+    Cancel {
+        id: String,
+        idempotency_key: Option<String>,
+        reason: Option<String>,
+    },
+    Finish {
+        id: String,
+        idempotency_key: Option<String>,
+    },
+    Take {
+        id: String,
+        idempotency_key: Option<String>,
+    },
+}
+
+/// Administration and credential lifecycle commands.
+pub enum AuthCommand {
+    Login,
+    Logout,
+    Whoami,
+    Enroll {
+        ttl_seconds: Option<u64>,
+        suggested_worker_id: Option<String>,
+    },
+    ApproveWorker {
+        id: String,
+    },
+    ApproveDevice {
+        request_id: String,
+        local: bool,
+    },
+    DenyDevice {
+        request_id: String,
+        local: bool,
+    },
+    RotateWorker {
+        id: String,
+    },
+    RotateWebToken {
+        local: bool,
+    },
+    RevokeWorker {
+        id: String,
+    },
+    RevokeCredential {
+        credential_id: String,
+        local: bool,
+    },
+    /// Revoke every remote Admin credential and clear the Web token; always local.
+    RevokeAll,
+}
+
+impl AuthCommand {
+    pub(crate) fn requires_admin(&self) -> bool {
+        match self {
+            Self::Login
+            | Self::Logout
+            | Self::Whoami
+            | Self::ApproveDevice { local: true, .. }
+            | Self::DenyDevice { local: true, .. }
+            | Self::RotateWebToken { local: true }
+            | Self::RevokeCredential { local: true, .. }
+            | Self::RevokeAll => false,
+            Self::Enroll { .. }
+            | Self::ApproveWorker { .. }
+            | Self::ApproveDevice { local: false, .. }
+            | Self::DenyDevice { local: false, .. }
+            | Self::RotateWorker { .. }
+            | Self::RotateWebToken { local: false }
+            | Self::RevokeWorker { .. }
+            | Self::RevokeCredential { local: false, .. } => true,
+        }
+    }
+
+    fn local_admin(&self) -> Option<LocalAdminCommand> {
+        match self {
+            Self::ApproveDevice {
+                request_id,
+                local: true,
+            } => Some(LocalAdminCommand::DeviceRequestApprove {
+                request_id: request_id.clone(),
+            }),
+            Self::DenyDevice {
+                request_id,
+                local: true,
+            } => Some(LocalAdminCommand::DeviceRequestDeny {
+                request_id: request_id.clone(),
+            }),
+            Self::RotateWebToken { local: true } => Some(LocalAdminCommand::WebTokenRotate),
+            Self::RevokeCredential {
+                credential_id,
+                local: true,
+            } => Some(LocalAdminCommand::CredentialRevoke {
+                credential_id: credential_id.clone(),
+            }),
+            Self::RevokeAll => Some(LocalAdminCommand::RevokeAll),
+            _ => None,
+        }
+    }
+}

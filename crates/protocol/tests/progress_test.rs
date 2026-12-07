@@ -1,5 +1,5 @@
 //! Progress contract coverage: file validation, normalization, stable digest bytes,
-//! summary derivation, flat wire envelope, step estimates, and the local `progress sync`
+//! summary derivation, flat wire envelope, step estimates, and the local `progress`
 //! command.
 
 use myrlet_protocol::{LocalCommand, ProgressStep, TaskId};
@@ -411,17 +411,16 @@ fn normalized_limit_counts_the_required_step_estimate_text() {
 }
 
 #[test]
-fn local_progress_sync_command_is_task_scoped_and_snake_case() {
-    let command =
-        myrlet_protocol::parse_request(r#"{"operation":"progress_sync","taskId":"task_01"}"#)
-            .expect("progress sync request");
+fn local_progress_command_is_task_scoped() {
+    let command = myrlet_protocol::parse_request(r#"{"operation":"progress","taskId":"task_01"}"#)
+        .expect("progress request");
     assert_eq!(command.task_id(), &TaskId::new("task_01"));
-    assert_eq!(command.kind(), "progress_sync");
+    assert_eq!(command.kind(), "progress");
     assert_eq!(
-        serde_json::to_value(LocalCommand::ProgressSync {
+        serde_json::to_value(LocalCommand::Progress {
             task_id: TaskId::new("task_01")
         })
         .unwrap(),
-        serde_json::json!({ "operation": "progress_sync", "taskId": "task_01" })
+        serde_json::json!({ "operation": "progress", "taskId": "task_01" })
     );
 }

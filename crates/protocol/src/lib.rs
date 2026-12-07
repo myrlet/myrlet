@@ -21,11 +21,11 @@ mod paths;
 mod progress;
 mod result;
 mod snapshot;
+mod space;
 mod task;
 mod time;
 mod trust;
 mod worker_api;
-mod workspace;
 mod ws;
 
 /// Protocol version identifier for the Myrlet Worker WSS channel.
@@ -52,9 +52,9 @@ pub use paths::*;
 pub use progress::*;
 pub use result::*;
 pub use snapshot::*;
+pub use space::*;
 pub use task::*;
 pub use time::*;
 pub use trust::*;
 pub use worker_api::*;
-pub use workspace::*;
 pub use ws::*;

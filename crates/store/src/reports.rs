@@ -125,7 +125,7 @@ mod tests {
 
     fn insert_task(conn: &Connection, task_id: &myrlet_protocol::TaskId, status: &str) {
         conn.execute(
-            "INSERT INTO tasks (id, root_task_id, depth, workspace_id, title, definition_json, \
+            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
              status, created_at_ms, updated_at_ms) VALUES (?1, ?1, 1, 'general', 't', '{}', ?2, 1, 1)",
             params![task_id.as_str(), status],
         )

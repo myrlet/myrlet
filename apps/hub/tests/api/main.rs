@@ -16,6 +16,6 @@ mod events;
 mod reads;
 mod reports;
 mod sessions;
+mod spaces;
 mod trust;
 mod ui;
-mod workspaces;

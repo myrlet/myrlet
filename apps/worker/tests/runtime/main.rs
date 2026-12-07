@@ -17,5 +17,5 @@ mod worker_recovery;
 mod worker_result_intent;
 mod worker_retention;
 mod worker_session;
-mod worker_workspace_prompt;
+mod worker_space_prompt;
 mod wss_tls;

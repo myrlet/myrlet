@@ -16,9 +16,9 @@ import type {
   GlobalSnapshot,
   HubEventEnvelope,
   SecurityTrustSettings,
+  Space,
   TaskReadResponse,
   TaskTreeResponse,
-  Workspace,
 } from "../api/types";
 import { makeTaskRecord } from "../test/fixtures";
 import { useHub } from "./useHub";
@@ -26,7 +26,7 @@ import { useHub } from "./useHub";
 const control = vi.hoisted(() => ({
   snapshot: vi.fn(),
   settings: vi.fn(),
-  workspaces: vi.fn(),
+  spaces: vi.fn(),
   task: vi.fn(),
   tree: vi.fn(),
   openEvents: vi.fn(),
@@ -72,8 +72,8 @@ vi.mock("../api/client", async (importOriginal) => {
       return control.settings(this);
     }
 
-    listWorkspaces(): Promise<{ workspaces: Workspace[] }> {
-      return control.workspaces(this);
+    listSpaces(): Promise<{ spaces: Space[] }> {
+      return control.spaces(this);
     }
 
     openEvents(
@@ -102,7 +102,7 @@ function snapshot(eventCursor: number): GlobalSnapshot {
   };
 }
 
-function workspace(id: string, name: string): Workspace {
+function space(id: string, name: string): Space {
   return {
     id,
     name,
@@ -115,15 +115,15 @@ beforeEach(() => {
   vi.useFakeTimers();
   control.snapshot.mockReset();
   control.settings.mockReset();
-  control.workspaces.mockReset();
+  control.spaces.mockReset();
   control.task.mockReset();
   control.tree.mockReset();
   control.openEvents.mockReset();
   streamHandlers = null;
 
   control.settings.mockResolvedValue({ requireWorkerApproval: false });
-  control.workspaces.mockResolvedValue({
-    workspaces: [workspace("general", "General")],
+  control.spaces.mockResolvedValue({
+    spaces: [space("general", "General")],
   });
   control.task.mockImplementation(async (_client: unknown, taskId: string) => ({
     task: makeTaskRecord(taskId),
@@ -173,19 +173,19 @@ async function connect(result: { current: ReturnType<typeof useHub> }): Promise<
 }
 
 describe("useHub Snapshot refresh recovery", () => {
-  it("surfaces a Workspace catalog read failure without ending the session", async () => {
-    control.workspaces.mockRejectedValueOnce(
+  it("surfaces a Space catalog read failure without ending the session", async () => {
+    control.spaces.mockRejectedValueOnce(
       new HubApiError(503, "ServiceUnavailable", "catalog temporarily unavailable"),
     );
     const { result } = renderHook(() => useHub());
     await connect(result);
 
     expect(result.current.session).not.toBeNull();
-    expect(result.current.workspaces).toBeNull();
-    expect(result.current.workspacesError).toContain("catalog temporarily unavailable");
+    expect(result.current.spaces).toBeNull();
+    expect(result.current.spacesError).toContain("catalog temporarily unavailable");
   });
 
-  it("loads the Workspace catalog after login and reloads it on a stream resync", async () => {
+  it("loads the Space catalog after login and reloads it on a stream resync", async () => {
     let endFirstStream: (outcome: string) => void = () => undefined;
     control.openEvents
       .mockImplementationOnce(
@@ -213,23 +213,23 @@ describe("useHub Snapshot refresh recovery", () => {
           }),
       );
 
-    control.workspaces.mockResolvedValueOnce({
-      workspaces: [workspace("general", "General"), workspace("empty", "Empty")],
+    control.spaces.mockResolvedValueOnce({
+      spaces: [space("general", "General"), space("empty", "Empty")],
     });
     const { result } = renderHook(() => useHub());
     await connect(result);
 
-    expect(control.workspaces).toHaveBeenCalledTimes(1);
-    expect(result.current.workspaces?.map((entry) => entry.id)).toEqual([
+    expect(control.spaces).toHaveBeenCalledTimes(1);
+    expect(result.current.spaces?.map((entry) => entry.id)).toEqual([
       "general",
       "empty",
     ]);
 
-    control.workspaces.mockResolvedValueOnce({
-      workspaces: [
-        workspace("general", "General"),
-        workspace("empty", "Empty"),
-        workspace("ops", "Operations"),
+    control.spaces.mockResolvedValueOnce({
+      spaces: [
+        space("general", "General"),
+        space("empty", "Empty"),
+        space("ops", "Operations"),
       ],
     });
     control.snapshot.mockResolvedValueOnce(snapshot(2));
@@ -241,8 +241,8 @@ describe("useHub Snapshot refresh recovery", () => {
       await vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS);
     });
 
-    expect(control.workspaces).toHaveBeenCalledTimes(2);
-    expect(result.current.workspaces?.map((entry) => entry.id)).toContain("ops");
+    expect(control.spaces).toHaveBeenCalledTimes(2);
+    expect(result.current.spaces?.map((entry) => entry.id)).toContain("ops");
   });
 
   it("reports reconnecting and retries a transient refresh failure", async () => {
@@ -607,7 +607,7 @@ describe("useHub SSE invalidation scope", () => {
 
     await emitEvent(envelope(7, "task.updated"));
 
-    // A Task Definition edit can change dependencies/workspaceId/title, which
+    // A Task Definition edit can change dependencies/spaceId/title, which
     // the selected Tree projects. A detail-only refresh would leave it stale.
     expect(control.task).toHaveBeenCalledTimes(1);
     expect(control.tree).toHaveBeenCalledTimes(1);

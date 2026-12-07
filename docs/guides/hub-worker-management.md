@@ -1,8 +1,8 @@
 # Hub and Worker Management
 
-This guide covers the Admin and Owner operations that keep a Myrlet fleet usable: pairing, approval, permission tiers, credential rotation, capability names, logical Workspaces, and prompt/skill catalogs. Exact command syntax is in the [CLI reference](../../skills/myrlet/references/cli.md). Authority for each operation is owned by [Authorization](../architecture/authorization.md); the catalog models by [Workspaces](../architecture/workspaces.md) and [Prompt and Skill Context](../architecture/context.md).
+This guide covers the Admin and Owner operations that keep a Myrlet fleet usable: pairing, approval, permission tiers, credential rotation, capability names, logical Spaces, and the scoped Markdown Prompts. Exact command syntax is in the [CLI reference](../../skills/myrlet/references/cli.md). Authority for each operation is owned by [Authorization](../architecture/authorization.md); the Space model by [Spaces](../architecture/spaces.md) and the Prompt model by [Scoped Prompts and Context](../architecture/context.md).
 
-Most write operations require an Admin credential. Reads of Worker status, Workspaces, and catalogs are available to Owner and Admin unless noted.
+Most write operations require an Admin credential. Reads of Worker status, Spaces, and Prompts are available to Owner and Admin unless noted.
 
 ## Authenticate as Admin
 
@@ -12,24 +12,24 @@ On the operator machine, obtain a per-device Admin CLI credential once:
 export MYRLET_HUB_URL='https://hub.example.com'
 export MYRLET_HOME="$HOME/.local/share/myrlet"   # trusted operator root; login writes here
 install -d -m 0700 "$MYRLET_HOME"
-myrlet auth login
+myrlet login
 ```
 
-`myrlet auth login` needs `MYRLET_HOME` because it writes `$MYRLET_HOME/credentials.json` (`0600`); without it the command exits with a usage error. Never point that root at a Worker or Harness environment. Approve the printed request from an existing Admin CLI, the Web UI, or, for the first Admin, on the Hub host with `sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>`. The credential is bound to the Hub's `hubId` and origin. To revoke a lost device, list and revoke it from another Admin: `myrlet auth devices list` and `myrlet auth devices revoke <credential-id>`.
+`myrlet login` needs `MYRLET_HOME` because it writes `$MYRLET_HOME/credentials.json` (`0600`); without it the command exits with a usage error. Never point that root at a Worker or Harness environment. Approve the printed request from an existing Admin CLI, the Web UI, or, for the first Admin, on the Hub host with `sudo env MYRLET_HOME=/var/lib/myrlet myrlet approve device:<request-id> --local`. The credential is bound to the Hub's `hubId` and origin. To revoke a lost device, list and revoke it from another Admin: `myrlet list devices` and `myrlet revoke credential:<credential-id>`.
 
 ## Pair, approve, and inspect Workers
 
 ```bash
 # Issue a one-time code (deliver it privately)
-myrlet --json workers enroll
+myrlet --json enroll
 
 # On the Worker host
 printf '%s\n' "$code" | worker pair --hub-url "$MYRLET_HUB_URL"
 
 # Approve the pending Worker
-myrlet --json workers list
-myrlet --json workers approve '<worker-id>'
-myrlet --json workers show '<worker-id>'
+myrlet --json list workers
+myrlet --json approve worker:<worker-id>
+myrlet --json show worker:<worker-id>
 ```
 
 The approval gate (`requireWorkerApproval`) is on by default. A pending Worker connects, reports its inventory, and can read, but claims nothing. Approval affects later decisions and never acts retroactively on a committed claim. The gate semantics are owned by [Worker trust and approval](../architecture/authorization.md#worker-trust-and-approval).
@@ -37,8 +37,8 @@ The approval gate (`requireWorkerApproval`) is on by default. A pending Worker c
 To change the default for later pairings:
 
 ```bash
-myrlet --json policy show
-myrlet --json policy set --auto-approve true
+myrlet --json show policy
+myrlet --json update policy --auto-approve true
 ```
 
 The Web UI exposes the same policy under **Settings → Security & Trust** and the same approval actions on the Workers page.
@@ -48,7 +48,7 @@ The Web UI exposes the same policy under **Settings → Security & Trust** and t
 A Worker credential authenticates a `workerId`; the Hub assigns the server-controlled `worker` or `owner` tier. A new pairing defaults to `worker`. Only Admin may promote or demote:
 
 ```bash
-myrlet --json workers update '<worker-id>' \
+myrlet --json update worker:<worker-id> \
   --permission-tier owner --name 'Builder' --role coding
 ```
 
@@ -64,7 +64,7 @@ Rotation invalidates the previous credential immediately and closes active WSS s
 2. On the Admin host, write the rotated credential to a private file. The `umask` keeps it owner-only:
    ```bash
    umask 077
-   myrlet --json workers rotate '<worker-id>' > /secure/worker-credentials.json
+   myrlet --json rotate worker:<worker-id> > /secure/worker-credentials.json
    ```
 3. Transfer that file to the Worker host over an authenticated private channel.
 4. Import it while the Worker is stopped:
@@ -75,14 +75,14 @@ Rotation invalidates the previous credential immediately and closes active WSS s
    `credential-import --stdin` is also accepted. Never put the credential in command arguments, shell history, logs, Task data, or chat.
 5. Restart the Worker and verify it reconnects:
    ```bash
-   myrlet --json workers show '<worker-id>'
+   myrlet --json show worker:<worker-id>
    ```
    Confirm the Worker is online and approved, and that it claims or connects normally.
 
 ### Revoke a credential
 
 ```bash
-myrlet --json workers revoke '<worker-id>'
+myrlet --json revoke worker:<worker-id>
 ```
 
 ## Manage the capability list
@@ -90,58 +90,63 @@ myrlet --json workers revoke '<worker-id>'
 Capabilities name environment constraints a Harness cannot remove by itself, such as container support, hardware, network reachability, or host access. The definition is owned by [Capability list](../architecture/authorization.md#capability-list); this section covers the operations.
 
 ```bash
-myrlet --json capabilities list
-myrlet --json capabilities add gpu --description 'Host with an attached NVIDIA GPU'
-myrlet --json capabilities remove gpu
+myrlet --json list capabilities
+myrlet --json create capability:gpu --description 'Host with an attached NVIDIA GPU'
+myrlet --json delete capability:gpu
 ```
 
 A Task's `requiredCapabilities` must name entries from this list; an unknown name is rejected. Worker `worker.yaml` capabilities are operator-chosen, and a name missing from the list is reported as `unknownCapabilities` without blocking the connection or scheduling. See [Capability list](../architecture/authorization.md#capability-list).
 
-## Manage Workspaces
+## Manage Spaces
 
-A Workspace is a logical grouping of Tasks with an id and display name; it is not a filesystem workspace, sandbox, Worker affinity, or prompt catalog.
-
-```bash
-myrlet --json workspaces list
-myrlet --json workspaces add release-1 --name 'Release 1'
-myrlet --json workspaces update release-1 --name 'Release 1 (Q4)'
-myrlet --json workspaces remove release-1
-```
-
-`general` always exists and cannot be deleted. A Workspace referenced by any Task, including a terminal Task, cannot be deleted. Tasks select one with `--workspace`; an unknown id is rejected. See [Workspaces](../architecture/workspaces.md).
-
-## Publish prompts and skills
-
-Prompts are named instruction texts. Skills are named directories with a `SKILL.md` entry point and relative references or assets. Both are Hub data, separate from Task goals and from Harness-local skills.
+A Space is a logical grouping of Tasks with an id and display name, optionally carrying one shared Prompt; it is not a filesystem workspace, sandbox, or Worker affinity.
 
 ```bash
-myrlet --json prompts list
-myrlet --json prompts read review
-myrlet --json prompts put review --file review.md
-
-myrlet --json skills list
-myrlet --json skills read review
-myrlet --json skills put review ./review
+myrlet --json list spaces
+myrlet --json create space:release-1 --name 'Release 1'
+myrlet --json update space:release-1 --name 'Release 1 (Q4)'
+myrlet --json delete space:release-1
 ```
 
-Skill publication replaces the whole directory atomically and must include `SKILL.md`. Symlinks and non-UTF-8 files are rejected.
+`general` always exists and cannot be deleted. A Space referenced by any Task, including a terminal Task, cannot be deleted. Tasks select one with `--space`; an unknown id is rejected. See [Spaces](../architecture/spaces.md).
 
-## Bind prompts and skills by scope
+## Manage scoped Prompts
 
-A binding attaches ordered prompt names and a skill set to one of three scopes:
+There are exactly three Prompt scopes, and each holds at most one Markdown Prompt:
 
-| Scope | Applies to |
-| --- | --- |
-| `hub` | Every Task claim. |
-| `workspace:<id>` | Claims for Tasks in that Workspace. |
-| `worker:<id>` | Claims made by that Worker. |
+| Scope | Target | Applies to |
+| --- | --- | --- |
+| Hub | `prompt:hub` | Every Task claim. |
+| Space | `prompt:space:<space-id>` | Claims for Tasks in that existing Space. |
+| Worker | `prompt:worker:<worker-id>` | Claims made by that existing Worker. |
+
+Keep the source files in your own layout; one file per scope is simplest. A recommended tree:
+
+```text
+prompts/
+├── myrlet.md            # hub
+├── spaces/
+│   ├── general.md       # space:general
+│   └── homelab.md       # space:homelab
+└── workers/
+    └── wkr_….md         # worker:wkr_…
+```
+
+Publish each file with `update` (which creates the Prompt when absent and replaces it otherwise), then read or delete it:
 
 ```bash
-myrlet --json bindings show workspace:release-1
-myrlet --json bindings set workspace:release-1 --prompt review --skill review
+myrlet --json list prompts
+myrlet --json update prompt:hub --file prompts/myrlet.md
+myrlet --json update prompt:space:homelab --file prompts/spaces/homelab.md
+myrlet --json show prompt:space:homelab
+myrlet --json delete prompt:worker:<worker-id>
 ```
 
-The first committed claim resolves Hub, Workspace, then Worker and stores an immutable snapshot on the Task. Editing a catalog changes future claims, not an existing one. The snapshot budget, duplicate-name rules, and local read commands are owned by [Prompt and Skill Context](../architecture/context.md).
+- A scope has one optional slot, so there is no separate create command; `update prompt:<scope>` both creates and replaces.
+- The Space or Worker must already exist. A malformed Prompt ID or invalid text is rejected; an unconfigured Prompt reads or deletes as not found.
+- Prompt text is UTF-8 Markdown up to 64 KiB and must not contain secrets; it is execution context readable by the Harness, not a security boundary. These rules and the exact field bounds are owned by [Scoped Prompts and Context](../architecture/context.md#scoped-prompts); this guide does not restate them.
+
+The first committed claim snapshots the three Prompt texts together with the Task definition and stores them on the Task; editing or deleting a Prompt changes only future claims. The claim then returns the complete Context through `myrlet context <task-id>`. Skills are no longer stored by the Hub: install a Skill, including the shipped Myrlet Agent Skill, natively in each Harness. See [Scoped Prompts and Context](../architecture/context.md#removed-catalog-and-skills).
 
 ## Worker configuration
 

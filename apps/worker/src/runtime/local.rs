@@ -10,13 +10,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use myrlet_protocol::{
-    context_index_reply, context_page_reply, encode_reply, result_sha256, LocalCommand, LocalReply,
-    ResultComparison, TaskId,
+    encode_reply, result_sha256, LocalCommand, LocalReply, ResultComparison, TaskId,
 };
 use myrlet_worker::{read_result, LocalResult, LocalTaskRecord};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
+use super::context;
 use super::progress::ProgressOutcome;
 use super::{RuntimeCore, RuntimeError};
 use crate::reporting::ReportError;
@@ -117,60 +117,12 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
         );
     };
     match command {
-        LocalCommand::ContextShow { .. } => match record.claim_context_snapshot.as_ref() {
-            Some(snapshot) => context_index_reply(&command, snapshot)
+        LocalCommand::Context { .. } => match context::build_context(&record) {
+            Ok(ctx) => context::context_reply(&command, ctx)
                 .unwrap_or_else(|error| LocalReply::rejected(&command, error)),
-            None => {
-                LocalReply::rejected(&command, "this Task has no claim-captured context snapshot")
-            }
+            Err(error) => LocalReply::rejected(&command, error),
         },
-        LocalCommand::ContextPromptsRead {
-            ref name,
-            ref cursor,
-            ..
-        } => match record.claim_context_snapshot.as_ref() {
-            Some(snapshot) => match snapshot.prompts_text(name.as_deref()) {
-                Some(text) => context_page_reply(
-                    &command,
-                    "prompts",
-                    name.clone(),
-                    None,
-                    &text,
-                    cursor.as_deref(),
-                )
-                .unwrap_or_else(|error| LocalReply::rejected(&command, error)),
-                None => LocalReply::rejected(&command, "no effective prompt has that name"),
-            },
-            None => {
-                LocalReply::rejected(&command, "this Task has no claim-captured context snapshot")
-            }
-        },
-        LocalCommand::ContextSkillsRead {
-            ref name,
-            ref path,
-            ref cursor,
-            ..
-        } => match record.claim_context_snapshot.as_ref() {
-            Some(snapshot) => match snapshot.skill_text(name, path.as_deref()) {
-                Some(text) => context_page_reply(
-                    &command,
-                    "skill",
-                    Some(name.clone()),
-                    Some(path.clone().unwrap_or_else(|| "SKILL.md".to_string())),
-                    &text,
-                    cursor.as_deref(),
-                )
-                .unwrap_or_else(|error| LocalReply::rejected(&command, error)),
-                None => LocalReply::rejected(
-                    &command,
-                    "the selected skill or relative file is not in this Task's snapshot",
-                ),
-            },
-            None => {
-                LocalReply::rejected(&command, "this Task has no claim-captured context snapshot")
-            }
-        },
-        LocalCommand::ProgressSync { .. } => progress_sync(core, &command, &task_id).await,
+        LocalCommand::Progress { .. } => progress_sync(core, &command, &task_id).await,
         LocalCommand::Done { .. } => {
             if core.session.connection_id().is_none() {
                 return LocalReply::rejected(&command, "no live Hub connection; sync will resume");
@@ -231,14 +183,14 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             }
         }
         LocalCommand::ResultStatus { .. } => status(core, &command, &record).await,
-        LocalCommand::DeliverableArtifactAdd { .. }
-        | LocalCommand::DeliverableArtifactRemove { .. }
-        | LocalCommand::DeliverableLinkAdd { .. }
-        | LocalCommand::DeliverableLinkRemove { .. } => core.deliverable_command(&command).await,
+        LocalCommand::Attach { .. }
+        | LocalCommand::Detach { .. }
+        | LocalCommand::Link { .. }
+        | LocalCommand::Unlink { .. } => core.deliverable_command(&command).await,
     }
 }
 
-/// Reconcile one `progress sync` request and answer honestly about local handling versus
+/// Reconcile one `myrlet progress` request and answer honestly about local handling versus
 /// Hub confirmation.
 ///
 /// The request itself is the durable notification: a missing Socket, no live connection, a

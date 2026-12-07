@@ -104,7 +104,7 @@ pub fn claim_task(
     }
     // Resolve and size-check the complete snapshot before writing any claim field. A
     // too-large snapshot leaves the Task queued and unclaimed.
-    let context = resolve_context_snapshot(&tx, &definition.workspace_id, worker_id)?;
+    let context = resolve_context_snapshot(&tx, &definition.space_id, worker_id, &definition)?;
     let context_json = serde_json::to_string(&context)?;
     tx.execute(
         "UPDATE tasks SET status = ?1, claimed_worker_id = ?2, slot_id = ?3, \

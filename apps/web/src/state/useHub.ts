@@ -29,7 +29,7 @@ import type {
 } from "../api/types";
 import { clearActivityCache } from "./activityRange";
 import { useCapabilities } from "./useCapabilities";
-import { useWorkspaces } from "./useWorkspaces";
+import { useSpaces } from "./useSpaces";
 import { useActivityHints } from "./useActivityHints";
 import { runEventLoop } from "./eventStream";
 import { defaultBaseUrl, describeConnectionError } from "./sessionHelpers";
@@ -64,9 +64,9 @@ const SELECTED_RANK: Readonly<Record<SelectedRefresh, number>> = {
  *
  * Frames are invalidation hints, never state. Activity grows without changing
  * hierarchy, results and progress never change relations. `task.updated` can
- * change Task Definition fields the Tree projects (dependencies, workspaceId,
+ * change Task Definition fields the Tree projects (dependencies, spaceId,
  * title), so it must refresh the selected Tree as well as the record.
- * Capabilities, Workspaces, and Workers are not part of the selected Task tree
+ * Capabilities, Spaces, and Workers are not part of the selected Task tree
  * at all.
  */
 function refreshIntentFor(kind: HubEventEnvelope["kind"]): Required<RefreshOptions> {
@@ -85,7 +85,7 @@ function refreshIntentFor(kind: HubEventEnvelope["kind"]): Required<RefreshOptio
     case "task.owner_changed":
       return { selected: "full", settings: false };
     case "capability.changed":
-    case "workspace.changed":
+    case "space.changed":
     case "worker.paired":
     case "worker.rotated":
     case "worker.revoked":
@@ -128,8 +128,8 @@ export function useHub() {
   const [viewGeneration, setViewGeneration] = useState(0);
   /** Bumped when a `capability.changed` hint asks for a fresh list read. */
   const [capabilityRevision, setCapabilityRevision] = useState(0);
-  /** Bumped when a `workspace.changed` hint asks for a fresh catalog read. */
-  const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  /** Bumped when a `space.changed` hint asks for a fresh catalog read. */
+  const [spaceRevision, setSpaceRevision] = useState(0);
 
   const clientRef = useRef<HubClient | null>(null);
   const streamRef = useRef<AbortController | null>(null);
@@ -166,7 +166,7 @@ export function useHub() {
     setEventCursor(0);
     clearSettingsRef.current();
     setCapabilityRevision(0);
-    setWorkspaceRevision(0);
+    setSpaceRevision(0);
     resetActivityHintsRef.current();
     // Bearer-bearing Activity state never outlives the session.
     clearActivityCache();
@@ -275,8 +275,8 @@ export function useHub() {
       if (envelope.kind === "capability.changed") {
         setCapabilityRevision((revision) => revision + 1);
       }
-      if (envelope.kind === "workspace.changed") {
-        setWorkspaceRevision((revision) => revision + 1);
+      if (envelope.kind === "space.changed") {
+        setSpaceRevision((revision) => revision + 1);
       }
       noteActivityHint(envelope);
 
@@ -484,11 +484,11 @@ export function useHub() {
     revision: capabilityRevision,
   });
 
-  const workspaceState = useWorkspaces({
+  const spaceState = useSpaces({
     clientRef,
     viewGeneration,
     failSession,
-    revision: workspaceRevision,
+    revision: spaceRevision,
     connected: connection === "connected",
   });
 
@@ -569,8 +569,8 @@ export function useHub() {
     updateWorker,
     fetchWorkerDetail,
     capabilities,
-    workspaces: workspaceState.workspaces,
-    workspacesError: workspaceState.error,
+    spaces: spaceState.spaces,
+    spacesError: spaceState.error,
     settings,
     settingsError,
     /** Authoritative Admin authority; never infer it from `session != null`. */

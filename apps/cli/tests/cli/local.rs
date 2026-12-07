@@ -1,18 +1,25 @@
 //! Execution-local control-socket commands.
 
+use myrlet_protocol::{
+    ClaimContextSnapshot, SpaceId, TaskContext, TaskDefinition, TaskId, WorkerId,
+};
+
 use crate::support::*;
 
 #[tokio::test]
 async fn execution_local_commands_require_a_worker_socket() {
     let url = "http://127.0.0.1:1";
     for args in [
-        vec!["context", "show", "task_01"],
-        vec!["context", "prompts", "read", "task_01"],
-        vec!["context", "skills", "read", "task_01", "review"],
-        vec!["progress", "sync", "task_01"],
-        vec!["result", "check", "task_01"],
-        vec!["result", "sync", "task_01"],
-        vec!["result", "status", "task_01"],
+        vec!["context", "task_01"],
+        vec!["progress", "task_01"],
+        vec!["result", "task_01"],
+        vec!["result", "task_01", "--check"],
+        vec!["result", "task_01", "--status"],
+        vec!["attach", "task_01", "report.pdf"],
+        vec!["detach", "task_01", "art_1"],
+        vec!["link", "task_01", "https://example.test"],
+        vec!["unlink", "task_01", "link_1"],
+        vec!["done", "task_01"],
     ] {
         let (code, _, err) = run(&args, Some(url), Some("admin-token")).await;
         assert_eq!(code, ExitCode::from(2u8), "result {args:?}");
@@ -20,190 +27,160 @@ async fn execution_local_commands_require_a_worker_socket() {
     }
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn context_show_reads_the_claim_snapshot_from_the_worker_socket() {
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixListener;
+#[test]
+fn result_check_and_status_are_mutually_exclusive() {
+    // Parse-only: a conflict is a usage error before any socket is touched.
+    let args: Vec<String> = ["result", "task_01", "--check", "--status"]
+        .iter()
+        .map(|arg| arg.to_string())
+        .collect();
+    assert!(myrlet_cli::args::parse_args(&args).is_err());
+}
 
-    let home = short_worker_home("worker-bearer");
-    let socket = home.path().join("worker/control.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut request = String::new();
-        BufReader::new(stream.try_clone().unwrap())
-            .read_line(&mut request)
-            .unwrap();
-        let request: Value = serde_json::from_str(request.trim()).unwrap();
-        assert_eq!(request["operation"], "context_show");
-        assert_eq!(request["taskId"], "task_01");
-        stream
-            .write_all(
-                json!({
-                    "operation": "context_show",
-                    "taskId": "task_01",
-                    "localReceipt": true,
-                    "hubConfirmed": null,
-                    "outcome": "claim-captured prompt context",
-                    "warnings": [],
-                    "context": {
-                        "workspaceId": "ops",
-                        "prompts": [{"name":"review","source":"worker:wkr_000000000000","byteLength":18}],
-                        "skills": [{"name":"review","sources":["hub"],"description":"Review safely."}],
-                        "truncated": false
-                    }
-                })
-                .to_string()
-                .as_bytes(),
-            )
-            .unwrap();
-        stream.write_all(b"\n").unwrap();
-    });
-
-    let (code, stdout, stderr) = run_with_home(
-        &["--json", "context", "show", "task_01"],
-        "http://127.0.0.1:1",
-        None,
-        home.path(),
+fn context_reply() -> TaskContext {
+    let definition: TaskDefinition =
+        serde_json::from_value(json!({ "title": "Review", "prompt": "TASK-PROMPT" })).unwrap();
+    let snapshot = ClaimContextSnapshot {
+        space_id: SpaceId::new("general"),
+        worker_id: WorkerId::new("wkr_000000000000"),
+        hub_prompt: Some("HUB-PROMPT".into()),
+        space_prompt: None,
+        worker_prompt: Some("WORKER-PROMPT".into()),
+    };
+    TaskContext::new(
+        TaskId::new("task_01"),
+        &snapshot,
+        definition,
+        "/tmp/task_01".into(),
+        "/tmp/task_01/progress.json".into(),
+        "/tmp/task_01/result.md".into(),
     )
-    .await;
-    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
-    let reply: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(reply["context"]["workspaceId"], "ops");
-    assert_eq!(reply["context"]["prompts"][0]["name"], "review");
-    assert_eq!(reply["context"]["prompts"][0]["byteLength"], 18);
-    assert_eq!(reply["context"]["skills"][0]["sources"][0], "hub");
-    server.join().unwrap();
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn context_reads_page_through_the_worker_socket_and_print_the_continuation() {
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixListener;
-
+async fn context_prints_the_complete_markdown() {
     let home = short_worker_home("worker-bearer");
-    let socket = home.path().join("worker/control.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut request = String::new();
-        BufReader::new(stream.try_clone().unwrap())
-            .read_line(&mut request)
-            .unwrap();
-        let request: Value = serde_json::from_str(request.trim()).unwrap();
-        assert_eq!(request["operation"], "context_prompts_read");
-        assert_eq!(request["taskId"], "task_01");
-        assert_eq!(request["name"], "review");
-        assert_eq!(request["cursor"], "10");
-        stream
-            .write_all(
-                json!({
-                    "operation": "context_prompts_read",
-                    "taskId": "task_01",
-                    "localReceipt": true,
-                    "hubConfirmed": null,
-                    "outcome": "partial context read; continue with --cursor",
-                    "warnings": [],
-                    "page": {
-                        "taskId": "task_01",
-                        "kind": "prompts",
-                        "name": "review",
-                        "text": "first page",
-                        "done": false,
-                        "nextCursor": "20"
-                    }
-                })
-                .to_string()
-                .as_bytes(),
-            )
-            .unwrap();
-        stream.write_all(b"\n").unwrap();
-    });
+    let context = context_reply();
+    let (server, _socket) = serve_one_local_request(
+        home.path(),
+        json!({
+            "operation": "context",
+            "taskId": "task_01",
+            "localReceipt": true,
+            "hubConfirmed": null,
+            "outcome": "the complete claim-captured context",
+            "warnings": [],
+            "context": context,
+        }),
+    );
 
     let (code, stdout, stderr) = run_with_home(
-        &[
-            "context", "prompts", "read", "task_01", "review", "--cursor", "10",
-        ],
+        &["context", "task_01"],
         "http://127.0.0.1:1",
         None,
         home.path(),
     )
     .await;
     assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
-    assert!(stdout.contains("first page"), "{stdout}");
+    let request = server.join().unwrap();
+    let request: Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(request["operation"], "context");
+    assert_eq!(request["taskId"], "task_01");
+    assert_eq!(request.as_object().map(serde_json::Map::len), Some(2));
+
+    assert_eq!(stdout, context.to_markdown());
+    assert!(stdout.contains("# Hub"), "{stdout}");
+    assert!(stdout.contains("HUB-PROMPT"), "{stdout}");
     assert!(
-        stdout.contains("Continue: myrlet context prompts read task_01 review --cursor 20"),
+        stdout.contains("_No Space Prompt is set for space:general._"),
         "{stdout}"
     );
-    server.join().unwrap();
+    assert!(stdout.contains("WORKER-PROMPT"), "{stdout}");
+    assert!(stdout.contains("# Task"), "{stdout}");
+    assert!(stdout.contains("TASK-PROMPT"), "{stdout}");
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn skill_continuations_use_the_plural_command_and_preserve_the_exact_path() {
-    for (path, quoted) in [
-        ("SKILL.md", "SKILL.md"),
-        ("references/checklist.md", "references/checklist.md"),
-        ("references/check list.md", "'references/check list.md'"),
-        (
-            "references/check list's.md",
-            "'references/check list'\\''s.md'",
-        ),
+async fn context_json_prints_the_full_local_reply() {
+    let home = short_worker_home("worker-bearer");
+    let context = context_reply();
+    let (server, _socket) = serve_one_local_request(
+        home.path(),
+        json!({
+            "operation": "context",
+            "taskId": "task_01",
+            "localReceipt": true,
+            "hubConfirmed": null,
+            "outcome": "complete",
+            "warnings": [],
+            "context": context,
+        }),
+    );
+
+    let (code, stdout, stderr) = run_with_home(
+        &["--json", "context", "task_01"],
+        "http://127.0.0.1:1",
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    server.join().unwrap();
+    let reply: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(reply["operation"], "context");
+    assert_eq!(reply["context"]["hub"]["prompt"], "HUB-PROMPT");
+    assert_eq!(reply["context"]["task"]["definition"]["title"], "Review");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_incomplete_context_is_a_runtime_error_with_no_stdout() {
+    for reply in [
+        json!({
+            "operation": "context",
+            "taskId": "task_01",
+            "localReceipt": false,
+            "hubConfirmed": null,
+            "outcome": "no locally recorded Task has this ID on this Worker",
+            "warnings": [],
+        }),
+        json!({
+            "operation": "context",
+            "taskId": "task_01",
+            "localReceipt": true,
+            "hubConfirmed": null,
+            "outcome": "the context could not be built",
+            "warnings": [],
+        }),
     ] {
         let home = short_worker_home("worker-bearer");
-        let (server, _socket) = serve_one_local_request(
-            home.path(),
-            json!({
-                "operation": "context_skills_read",
-                "taskId": "task_01",
-                "localReceipt": true,
-                "hubConfirmed": null,
-                "outcome": "partial context read; continue with --cursor",
-                "warnings": [],
-                "page": {
-                    "taskId": "task_01",
-                    "kind": "skill",
-                    "name": "review",
-                    "path": path,
-                    "text": "first skill page",
-                    "done": false,
-                    "nextCursor": "20"
-                }
-            }),
-        );
-
+        let (server, _socket) = serve_one_local_request(home.path(), reply.clone());
         let (code, stdout, stderr) = run_with_home(
-            &[
-                "context", "skills", "read", "task_01", "review", path, "--cursor", "10",
-            ],
+            &["context", "task_01"],
             "http://127.0.0.1:1",
             None,
             home.path(),
         )
         .await;
-        assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
-        let request = server.join().unwrap();
-        let request: Value = serde_json::from_str(&request).unwrap();
-        assert_eq!(request["operation"], "context_skills_read");
-        assert_eq!(request["path"], path);
+        assert_eq!(code, ExitCode::from(1u8), "{stderr}");
+        assert!(stdout.is_empty(), "{stdout}");
         assert!(
-            stdout.contains(&format!(
-                "Continue: myrlet context skills read task_01 review {quoted} --cursor 20"
-            )),
-            "{stdout}"
+            stderr.contains(reply["outcome"].as_str().unwrap()),
+            "{stderr}"
         );
+        server.join().unwrap();
     }
 }
 
 #[tokio::test]
-async fn progress_sync_uses_only_the_local_control_socket() {
+async fn progress_uses_only_the_local_control_socket() {
     let home = short_worker_home("worker-bearer");
     let (server, _socket) = serve_one_local_request(
         home.path(),
         json!({
-            "operation": "progress_sync",
+            "operation": "progress",
             "taskId": "task_01",
             "localReceipt": true,
             "hubConfirmed": true,
@@ -213,7 +190,7 @@ async fn progress_sync_uses_only_the_local_control_socket() {
 
     // A Hub URL that cannot answer proves the command never reaches the Hub.
     let (code, out, err) = run_with_home(
-        &["--json", "progress", "sync", "task_01"],
+        &["--json", "progress", "task_01"],
         "http://127.0.0.1:1",
         Some("admin-token"),
         home.path(),
@@ -222,55 +199,107 @@ async fn progress_sync_uses_only_the_local_control_socket() {
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     let request = server.join().unwrap();
     let request: Value = serde_json::from_str(&request).unwrap();
-    assert_eq!(request["operation"], "progress_sync");
+    assert_eq!(request["operation"], "progress");
     assert_eq!(request["taskId"], "task_01");
-    // The CLI supplies neither a path nor a report body.
     assert_eq!(request.as_object().map(serde_json::Map::len), Some(2));
 
     let reply: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(reply["operation"], "progress_sync");
+    assert_eq!(reply["operation"], "progress");
     assert_eq!(reply["localReceipt"], true);
     assert_eq!(reply["hubConfirmed"], true);
+}
 
-    // The human rendering names the operation, the Task, and both observations.
+#[tokio::test]
+async fn result_modes_send_the_documented_operations() {
+    for (flag, operation) in [
+        (None, "result_sync"),
+        (Some("--check"), "result_check"),
+        (Some("--status"), "result_status"),
+    ] {
+        let home = short_worker_home("worker-bearer");
+        let (server, _socket) = serve_one_local_request(
+            home.path(),
+            json!({
+                "operation": operation,
+                "taskId": "task_01",
+                "localReceipt": true,
+                "hubConfirmed": null,
+                "outcome": "done",
+            }),
+        );
+        let mut args = vec!["result", "task_01"];
+        if let Some(flag) = flag {
+            args.push(flag);
+        }
+        let (code, _, err) = run_with_home(&args, "http://127.0.0.1:1", None, home.path()).await;
+        assert_eq!(code, ExitCode::SUCCESS, "{args:?}: {err}");
+        let request = server.join().unwrap();
+        let request: Value = serde_json::from_str(&request).unwrap();
+        assert_eq!(request["operation"], operation, "{args:?}");
+    }
+}
+
+#[tokio::test]
+async fn attach_resolves_a_relative_path_against_the_current_directory() {
     let home = short_worker_home("worker-bearer");
     let (server, _socket) = serve_one_local_request(
         home.path(),
         json!({
-            "operation": "progress_sync",
+            "operation": "attach",
             "taskId": "task_01",
             "localReceipt": true,
-            "hubConfirmed": false,
-            "outcome": "valid report; delivery pending",
+            "hubConfirmed": true,
+            "deliverableOutcome": "confirmed",
+            "outcome": "registered",
+            "artifactId": "art_1",
         }),
     );
-    let (code, out, err) = run_with_home(
-        &["progress", "sync", "task_01"],
+    let (code, _, err) = run_with_home(
+        &["attach", "task_01", "report.pdf"],
         "http://127.0.0.1:1",
         None,
         home.path(),
     )
     .await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
-    server.join().unwrap();
-    assert!(out.contains("Operation: progress_sync"), "{out}");
-    assert!(out.contains("HubConfirmed: false"), "{out}");
-    assert!(
-        out.contains("Outcome: valid report; delivery pending"),
-        "{out}"
-    );
+    let request = server.join().unwrap();
+    let request: Value = serde_json::from_str(&request).unwrap();
+    let path = request["path"].as_str().unwrap();
+    assert!(path.starts_with('/'), "the path is absolute: {path}");
+    assert!(path.ends_with("/report.pdf"), "{path}");
 }
 
 #[tokio::test]
-async fn progress_sync_rejects_an_unknown_shape_without_a_worker() {
-    let url = "http://127.0.0.1:1";
-    // A missing Task ID, an unknown operation, and extra arguments are usage errors.
-    for args in [
-        vec!["progress", "sync"],
-        vec!["progress", "pull", "task_01"],
-        vec!["progress", "sync", "task_01", "extra"],
-    ] {
-        let (code, _, err) = run(&args, Some(url), Some("admin-token")).await;
-        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
-    }
+async fn link_carries_an_optional_title() {
+    let home = short_worker_home("worker-bearer");
+    let (server, _socket) = serve_one_local_request(
+        home.path(),
+        json!({
+            "operation": "link",
+            "taskId": "task_01",
+            "localReceipt": true,
+            "hubConfirmed": true,
+            "deliverableOutcome": "confirmed",
+            "outcome": "registered",
+            "linkId": "lnk_1",
+        }),
+    );
+    let (code, _, err) = run_with_home(
+        &[
+            "link",
+            "task_01",
+            "https://example.test/spec",
+            "--title",
+            "Spec",
+        ],
+        "http://127.0.0.1:1",
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let request = server.join().unwrap();
+    let request: Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(request["url"], "https://example.test/spec");
+    assert_eq!(request["title"], "Spec");
 }

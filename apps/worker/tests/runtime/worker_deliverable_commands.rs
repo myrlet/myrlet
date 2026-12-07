@@ -113,21 +113,21 @@ fn command(socket: &Path, command: &LocalCommand) -> LocalReply {
 }
 
 fn artifact_add(task_id: &str, path: &Path) -> LocalCommand {
-    LocalCommand::DeliverableArtifactAdd {
+    LocalCommand::Attach {
         task_id: TaskId::new(task_id),
         path: path.to_string_lossy().into_owned(),
     }
 }
 
 fn artifact_remove(task_id: &str, artifact_id: &str) -> LocalCommand {
-    LocalCommand::DeliverableArtifactRemove {
+    LocalCommand::Detach {
         task_id: TaskId::new(task_id),
         artifact_id: artifact_id.into(),
     }
 }
 
 fn link_add(task_id: &str) -> LocalCommand {
-    LocalCommand::DeliverableLinkAdd {
+    LocalCommand::Link {
         task_id: TaskId::new(task_id),
         url: "https://example.com/report".into(),
         title: Some("Report".into()),
@@ -135,7 +135,7 @@ fn link_add(task_id: &str) -> LocalCommand {
 }
 
 fn link_remove(task_id: &str, link_id: &str) -> LocalCommand {
-    LocalCommand::DeliverableLinkRemove {
+    LocalCommand::Unlink {
         task_id: TaskId::new(task_id),
         link_id: link_id.into(),
     }

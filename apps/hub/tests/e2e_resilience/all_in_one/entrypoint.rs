@@ -282,7 +282,7 @@ impl Entrypoint {
     /// The entrypoint keeps its Admin CLI credential in the root-only `MYRLET_ADMIN_HOME`
     /// (under the test's disposable tree here). This fixture copies it into a separate
     /// operator home so a test can never disturb the entrypoint's own copy, exactly as a
-    /// remote operator's `myrlet auth login` produces an independent credential.
+    /// remote operator's `myrlet login` produces an independent credential.
     fn operator_home(&self, home: &Path) -> Option<PathBuf> {
         let source = home.join("operator-home").join("credentials.json");
         let operator_home = home.join("operator-home");
@@ -401,15 +401,15 @@ pub(crate) fn enroll_extra_worker(
             .expect("entrypoint bootstrapped its Admin credential");
         let operator_home = operator_home.as_path();
         let output = Command::new(cli)
-            .args(["--json", "workers", "enroll"])
+            .args(["--json", "enroll"])
             .env("MYRLET_HOME", operator_home)
             .env("MYRLET_HUB_URL", &entry.hub_url)
             .stdin(Stdio::null())
             .output()
-            .expect("run myrlet workers enroll");
+            .expect("run myrlet enroll");
         assert!(
             output.status.success(),
-            "workers enroll failed: {}",
+            "enroll failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
         serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("enroll json")
@@ -508,7 +508,7 @@ pub(crate) fn wait_worker_approved(
     what: &str,
 ) -> String {
     let (_, id) = entry.poll(cli, home, what, Duration::from_secs(60), |run| {
-        let list = run(&["--json", "workers", "list"])?;
+        let list = run(&["--json", "list", "workers"])?;
         let worker = list["workers"].as_array()?.first()?.clone();
         let online = worker["online"].as_bool()?;
         let approved = worker["approval"] == "approved";
@@ -534,7 +534,6 @@ pub(crate) fn submit_shell_task(
         home,
         &[
             "--json",
-            "tasks",
             "submit",
             "--idempotency-key",
             key,

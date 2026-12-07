@@ -2,7 +2,7 @@
 
 A **Task** is the durable unit of work owned by Hub, and the single identity of a Hub-to-Worker handoff. A Subtask is an ordinary Task with `parentTaskId` set.
 A Task is claimed at most once; the claim records the executing Worker and Slot on the Task itself. `preferredWorkerId` is a soft routing preference and never grants assignment, execution authority, or read visibility.
-Harness Sessions and Harness-managed Workspaces are private to the Harness and are not Task fields or Myrlet identities. A Task's [Workspace](workspaces.md) is a Myrlet logical grouping and optional prompt, never a Harness Workspace or filesystem workspace.
+Harness Sessions and Harness-managed Workspaces are private to the Harness and are not Task fields or Myrlet identities. A Task's [Space](spaces.md) is a Myrlet logical grouping with at most one optional [Space Prompt](context.md#scoped-prompts), never a Harness Workspace or filesystem workspace.
 
 ## Task Tree and Dependencies
 
@@ -70,7 +70,7 @@ Archived is a lifecycle attribute, not a sixth status; the five `status` values 
 Client-supplied fields may be changed only by the pending edits above. `parentTaskId`, `sourceTaskId`, and `clientRef` are always immutable.
 
 - **Relationships**: `parentTaskId`, `sourceTaskId`, `dependencies`.
-- **Classification**: `workspaceId` (stable identifier of an existing [Workspace](workspaces.md), default `"general"`, retrieval/filter and prompt scope), `tags` (unchanged, independent free-form labels).
+- **Classification**: `spaceId` (stable identifier of an existing [Space](spaces.md), default `"general"`, retrieval/filter and Prompt scope), `tags` (unchanged, independent free-form labels).
 - **Instruction**: `title`, `prompt`, optional `input`, `expectedOutput`, `externalReferences`, `metadata`.
 - **Routing**: `requiredCapabilities` (each must name a Hub-listed capability, see [Authorization — Capability list](authorization.md#capability-list)) and Slot choice are **hard** constraints; `preferredWorkerId`, `preferredRole`, `preferredExecutorKind` are **soft** preferences the Hub never uses to block a claim.
 - **Execution**: optional `preferredModel` (soft pass-through only; omitted when unset, and passed as the Harness's native model flag when that Harness supports one), optional `preferredSessionId` (best-effort native Session preference, not a routing constraint; see [Native Sessions](harness-integration.md#native-sessions)), optional `timeoutSeconds`, opaque `parameters`. A Worker's reported Executor `models` lists are advisory submitter choices; the Hub neither validates `preferredModel` against them nor uses it for routing.
@@ -92,7 +92,7 @@ Task mutations (submit, edit, cancel, coordination-only finish) accept an `Idemp
 
 ## Task Bundle Import
 
-- **Task Bundle Import**: A single atomic endpoint `POST /v1/task-bundles/import` submits up to 100 Tasks in one SQLite transaction, resolving bundle-local `clientRef` parent and sibling dependency references. The `task_` prefix is reserved for Hub-generated Task IDs; a bundle-local `clientRef` beginning with that prefix is rejected before persistence. Each Task is authorized with the same readiness rules: those whose prerequisites are all `finished` after the transaction become `queued` (and appear in `eligibleTaskIds`); the rest stay `held`. It never picks a Worker and never claims a Task. Every `workspaceId` must reference an existing [Workspace](workspaces.md).
+- **Task Bundle Import**: A single atomic endpoint `POST /v1/task-bundles/import` submits up to 100 Tasks in one SQLite transaction, resolving bundle-local `clientRef` parent and sibling dependency references. The `task_` prefix is reserved for Hub-generated Task IDs; a bundle-local `clientRef` beginning with that prefix is rejected before persistence. Each Task is authorized with the same readiness rules: those whose prerequisites are all `finished` after the transaction become `queued` (and appear in `eligibleTaskIds`); the rest stay `held`. It never picks a Worker and never claims a Task. Every `spaceId` must reference an existing [Space](spaces.md).
 
 ## Business Retry
 

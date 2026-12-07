@@ -101,12 +101,12 @@
   flex: 1 0 100%;
 }
 
-.island-left .workspace-picker {
+.island-left .space-picker {
   flex: 1 1 220px;
   min-width: 0;
 }
 
-.island-left .workspace-picker-trigger {
+.island-left .space-picker-trigger {
   width: 100%;
   min-width: 0;
 }
@@ -711,11 +711,11 @@
     justify-content: center;
   }
 
-  .island-left .workspace-picker {
+  .island-left .space-picker {
     flex-basis: 132px;
   }
 
-  .island-left .workspace-picker-trigger {
+  .island-left .space-picker-trigger {
     max-width: 168px;
   }
 

@@ -60,7 +60,7 @@ function Harness({
     snapshot: null,
     tasks,
     workers: [WORKER] as readonly WorkerRecord[],
-    workspaces: [{ id: "general", name: "General", createdAtMs: 1, updatedAtMs: 1 }],
+    spaces: [{ id: "general", name: "General", createdAtMs: 1, updatedAtMs: 1 }],
     selectedTaskId,
     selectedTask: null,
     selectedTree: null,
@@ -133,7 +133,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
        `expect`s would settle after the test already resolved. */
     await waitFor(() => {
       expect(screen.getByText("No Tasks match the current filters")).toBeTruthy();
-      expect(screen.queryByText("No Tasks in this workspace")).toBeNull();
+      expect(screen.queryByText("No Tasks in this Space")).toBeNull();
     });
 
     fireEvent.click(screen.getByRole("button", { name: "View all Tasks" }));
@@ -159,7 +159,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
     expect(within(sheet).queryByText(/command palette/i)).toBeNull();
     expect(within(sheet).getByText("⌘K / Ctrl+K")).toBeTruthy();
-    expect(within(sheet).getByText("Fit the Canvas to the current workspace")).toBeTruthy();
+    expect(within(sheet).getByText("Fit the Canvas to the current view")).toBeTruthy();
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();

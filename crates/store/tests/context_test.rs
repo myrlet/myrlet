@@ -1,54 +1,29 @@
-//! Hub-managed prompt/skill catalogs, bindings, claim snapshots, and the 1 MiB budget.
+//! Scoped Prompt management, the claim snapshot, and the fixed Context budget.
 
 use myrlet_protocol::{
-    ClaimContextSnapshot, ContextPrompt, CreateWorkspaceRequest, PutPromptRequest, PutSkillRequest,
-    SetBindingsRequest, SkillFile, TaskStatus, WorkspaceId, MAX_CONTEXT_SNAPSHOT_BYTES,
+    ClaimContextSnapshot, CreateSpaceRequest, DeletePromptResponse, PutPromptRequest, SpaceId,
+    TaskStatus, MAX_CONTEXT_BYTES,
 };
 use myrlet_store::{HubStore, StoreError};
 
 #[path = "common/mod.rs"]
 mod common;
 
-use common::{claim, definition, enrolled, submit, worker};
+use common::{claim, definition, enrolled, submit, worker, T0};
 
-const T0: i64 = 1_764_070_000_000;
-async fn put_prompt(store: &HubStore, name: &str, text: &str) {
+async fn put_prompt(store: &HubStore, id: &str, text: &str) -> myrlet_protocol::Prompt {
     store
-        .put_prompt(name.into(), PutPromptRequest { text: text.into() }, T0)
+        .put_prompt(id.into(), PutPromptRequest { text: text.into() }, T0)
         .await
-        .unwrap();
+        .unwrap()
 }
 
-async fn put_skill(store: &HubStore, name: &str, body: &str) {
+async fn create_space(store: &HubStore, id: &str) {
     store
-        .put_skill(
-            name.into(),
-            PutSkillRequest {
-                files: vec![
-                    SkillFile {
-                        path: "SKILL.md".into(),
-                        text: format!("---\nname: {name}\ndescription: Use {name}.\n---\n\n{body}"),
-                    },
-                    SkillFile {
-                        path: "references/checklist.md".into(),
-                        text: format!("checklist: {body}"),
-                    },
-                ],
-                description: None,
-            },
-            T0,
-        )
-        .await
-        .unwrap();
-}
-
-async fn bind(store: &HubStore, scope: &str, prompts: &[&str], skills: &[&str]) {
-    store
-        .set_bindings(
-            scope.into(),
-            SetBindingsRequest {
-                prompts: prompts.iter().map(|name| (*name).to_string()).collect(),
-                skills: skills.iter().map(|name| (*name).to_string()).collect(),
+        .create_space(
+            CreateSpaceRequest {
+                id: SpaceId::new(id),
+                name: format!("Space {id}"),
             },
             T0,
         )
@@ -57,204 +32,258 @@ async fn bind(store: &HubStore, scope: &str, prompts: &[&str], skills: &[&str]) 
 }
 
 #[tokio::test]
-async fn same_name_resources_resolve_once_with_most_specific_provenance_and_replay() {
+async fn prompt_scopes_are_independent_and_hold_one_prompt_each() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
-    let workspace = WorkspaceId::new("release-1");
-    store
-        .create_workspace(
-            CreateWorkspaceRequest {
-                id: workspace.clone(),
-                name: "Release 1".into(),
+    create_space(&store, "myrlet").await;
+
+    // The Hub name and a Space id may coincide: scopes are independent namespaces.
+    let hub = put_prompt(&store, "hub", "hub text").await;
+    let space = put_prompt(&store, "space:myrlet", "space text").await;
+    assert_eq!(hub.id, "hub");
+    assert_eq!(hub.name, "myrlet");
+    assert_eq!(space.id, "space:myrlet");
+    assert_eq!(space.name, "myrlet");
+    assert_ne!(hub.id, space.id);
+
+    // A second put replaces rather than adding a second row, keeping created_at.
+    let replaced = store
+        .put_prompt(
+            "hub".into(),
+            PutPromptRequest {
+                text: "hub v2".into(),
             },
-            T0,
+            T0 + 10,
         )
         .await
         .unwrap();
+    assert_eq!(replaced.created_at_ms, T0);
+    assert_eq!(replaced.updated_at_ms, T0 + 10);
+    let list = store.list_prompts().await.unwrap();
+    assert_eq!(list.prompts.len(), 2);
+    let ids: Vec<&str> = list
+        .prompts
+        .iter()
+        .map(|prompt| prompt.id.as_str())
+        .collect();
+    assert_eq!(ids, ["hub", "space:myrlet"]);
+    assert_eq!(store.get_prompt("hub".into()).await.unwrap().text, "hub v2");
+}
 
-    put_prompt(&store, "review", "review v1").await;
-    put_prompt(&store, "hub-only", "hub text").await;
-    put_prompt(&store, "workspace-only", "workspace text").await;
-    put_prompt(&store, "worker-only", "worker text").await;
-    put_skill(&store, "review", "skill v1").await;
-    put_skill(&store, "workspace-skill", "workspace skill").await;
-    bind(&store, "hub", &["hub-only", "review"], &["review"]).await;
-    bind(
-        &store,
-        "workspace:release-1",
-        &["workspace-only", "review"],
-        &["review", "workspace-skill"],
-    )
-    .await;
-    bind(
-        &store,
-        "worker:wkr_000000000000",
-        &["review", "worker-only"],
-        &["review"],
-    )
-    .await;
+#[tokio::test]
+async fn prompt_list_is_metadata_only_while_reads_keep_the_body() {
+    let store = HubStore::open_in_memory().unwrap();
+    let body = "Review safely. ✓";
+    put_prompt(&store, "hub", body).await;
 
-    // A catalog edit before the first claim is what that claim captures.
-    put_prompt(&store, "review", "review v2").await;
-    put_skill(&store, "review", "skill v2").await;
+    let list = store.list_prompts().await.unwrap();
+    assert_eq!(list.prompts.len(), 1);
+    assert_eq!(list.prompts[0].name, "myrlet");
+    assert_eq!(list.prompts[0].byte_length, body.len() as u64);
+    let serialized = serde_json::to_value(&list).unwrap();
+    assert!(serialized["prompts"][0].get("text").is_none());
+
+    assert_eq!(store.get_prompt("hub".into()).await.unwrap().text, body);
+}
+
+#[tokio::test]
+async fn delete_removes_the_prompt_and_a_second_delete_is_not_found() {
+    let store = HubStore::open_in_memory().unwrap();
+    put_prompt(&store, "hub", "text").await;
+    let removed = store.delete_prompt("hub".into()).await.unwrap();
+    assert_eq!(
+        removed,
+        DeletePromptResponse {
+            id: "hub".into(),
+            removed: true,
+        }
+    );
+    assert!(matches!(
+        store.get_prompt("hub".into()).await.unwrap_err(),
+        StoreError::NotFound
+    ));
+    assert!(matches!(
+        store.delete_prompt("hub".into()).await.unwrap_err(),
+        StoreError::NotFound
+    ));
+}
+
+#[tokio::test]
+async fn scoped_prompts_require_an_existing_target_and_a_canonical_id() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+
+    for id in ["space:missing", "worker:wkr_111111111111"] {
+        assert!(
+            matches!(
+                store
+                    .put_prompt(id.into(), PutPromptRequest { text: "x".into() }, T0)
+                    .await
+                    .unwrap_err(),
+                StoreError::NotFound
+            ),
+            "{id}"
+        );
+    }
+    for id in ["", "hub:x", "space:", "workspace:x", "prompt:hub"] {
+        assert!(
+            matches!(
+                store
+                    .put_prompt(id.into(), PutPromptRequest { text: "x".into() }, T0)
+                    .await
+                    .unwrap_err(),
+                StoreError::InvalidInput(_)
+            ),
+            "{id}"
+        );
+    }
+    // An existing Worker accepts its Prompt.
+    put_prompt(&store, "worker:wkr_000000000000", "worker text").await;
+}
+
+#[tokio::test]
+async fn claim_captures_the_three_prompts_and_replay_is_immutable() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    create_space(&store, "release-1").await;
+    put_prompt(&store, "hub", "hub v1").await;
+    put_prompt(&store, "space:release-1", "space v1").await;
+    put_prompt(&store, "worker:wkr_000000000000", "worker v1").await;
 
     let mut task = definition("release work");
-    task.workspace_id = workspace.clone();
+    task.space_id = SpaceId::new("release-1");
     let task_id = submit(&store, "release-task", task).await;
     let (claimed, _) = store
         .claim_task(worker(), claim(&task_id), T0 + 10)
         .await
         .unwrap();
-
-    let prompt_names: Vec<&str> = claimed
-        .context
-        .prompts
-        .iter()
-        .map(|prompt| prompt.name.as_str())
-        .collect();
     assert_eq!(
-        prompt_names,
-        ["hub-only", "workspace-only", "review", "worker-only"]
+        claimed.context,
+        ClaimContextSnapshot {
+            space_id: SpaceId::new("release-1"),
+            worker_id: worker(),
+            hub_prompt: Some("hub v1".into()),
+            space_prompt: Some("space v1".into()),
+            worker_prompt: Some("worker v1".into()),
+        }
     );
-    assert_eq!(claimed.context.prompts[0].source, "hub");
-    assert_eq!(claimed.context.prompts[1].source, "workspace:release-1");
-    assert_eq!(
-        claimed.context.prompts[2].source, "worker:wkr_000000000000",
-        "a repeated prompt appears once at its most specific position"
-    );
-    assert_eq!(claimed.context.prompts[2].text, "review v2");
 
-    let skill_names: Vec<&str> = claimed
-        .context
-        .skills
-        .iter()
-        .map(|skill| skill.name.as_str())
-        .collect();
-    assert_eq!(skill_names, ["review", "workspace-skill"]);
-    assert_eq!(
-        claimed.context.skills[0].sources,
-        ["hub", "workspace:release-1", "worker:wkr_000000000000"]
-    );
-    assert!(claimed.context.skills[0]
-        .files
-        .iter()
-        .any(|file| file.path == "references/checklist.md" && file.text.contains("skill v2")));
-
-    // Edits after the claim never change what replay returns.
-    put_prompt(&store, "review", "review v3").await;
-    put_skill(&store, "review", "skill v3").await;
+    // Edits after the first claim never change the replayed snapshot.
+    put_prompt(&store, "hub", "hub v2").await;
+    put_prompt(&store, "space:release-1", "space v2").await;
+    put_prompt(&store, "worker:wkr_000000000000", "worker v2").await;
     let (replay, _) = store
         .claim_task(worker(), claim(&task_id), T0 + 20)
         .await
         .unwrap();
     assert_eq!(replay.context, claimed.context);
-    assert_eq!(replay.context.prompts[2].text, "review v2");
-    assert!(replay.context.skills[0]
-        .files
-        .iter()
-        .any(|file| file.text.contains("skill v2") && !file.text.contains("skill v3")));
-}
-
-fn snapshot_size(text_len: usize) -> usize {
-    let snapshot = ClaimContextSnapshot {
-        workspace_id: WorkspaceId::new("general"),
-        prompts: vec![ContextPrompt {
-            name: "big".into(),
-            source: "hub".into(),
-            text: "a".repeat(text_len),
-        }],
-        skills: Vec::new(),
-    };
-    serde_json::to_vec(&snapshot).unwrap().len()
-}
-
-fn exact_limit_text_len() -> usize {
-    let base = snapshot_size(0);
-    let len = MAX_CONTEXT_SNAPSHOT_BYTES - base;
-    assert_eq!(snapshot_size(len), MAX_CONTEXT_SNAPSHOT_BYTES);
-    len
+    assert_eq!(replay.context.hub_prompt.as_deref(), Some("hub v1"));
 }
 
 #[tokio::test]
-async fn only_a_snapshot_exactly_at_the_budget_can_commit_a_claim() {
+async fn a_claim_without_prompts_captures_none_for_every_scope() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
-    let exact = exact_limit_text_len();
-    put_prompt(&store, "big", &"a".repeat(exact)).await;
-    bind(&store, "hub", &["big"], &[]).await;
+    let task_id = submit(&store, "plain-task", definition("plain")).await;
+    let (claimed, _) = store
+        .claim_task(worker(), claim(&task_id), T0)
+        .await
+        .unwrap();
+    assert_eq!(claimed.context.space_id.as_str(), "general");
+    assert_eq!(claimed.context.worker_id, worker());
+    assert!(claimed.context.hub_prompt.is_none());
+    assert!(claimed.context.space_prompt.is_none());
+    assert!(claimed.context.worker_prompt.is_none());
 
-    let ok_task = submit(&store, "exact", definition("exact")).await;
+    let (replay, _) = store
+        .claim_task(worker(), claim(&task_id), T0 + 1)
+        .await
+        .unwrap();
+    assert_eq!(replay.context, claimed.context);
+}
+
+#[tokio::test]
+async fn space_delete_removes_its_prompt_in_the_same_transaction() {
+    let store = HubStore::open_in_memory().unwrap();
+    create_space(&store, "ops").await;
+    put_prompt(&store, "space:ops", "ops text").await;
+    assert!(store.get_prompt("space:ops".into()).await.is_ok());
+
+    store
+        .remove_space(SpaceId::new("ops"), T0 + 1)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.get_prompt("space:ops".into()).await.unwrap_err(),
+        StoreError::NotFound
+    ));
+    // `general` is protected and keeps its (absent) Prompt untouched.
+    assert!(matches!(
+        store
+            .remove_space(SpaceId::new("general"), T0 + 2)
+            .await
+            .unwrap_err(),
+        StoreError::SpaceProtected
+    ));
+}
+
+#[tokio::test]
+async fn the_exact_budget_commits_and_one_byte_more_does_not() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let task = definition("budget");
+    let fixed = serde_json::to_vec(&task).unwrap().len()
+        + serde_json::to_vec(&ClaimContextSnapshot {
+            space_id: SpaceId::new("general"),
+            worker_id: worker(),
+            hub_prompt: Some(String::new()),
+            space_prompt: Some(String::new()),
+            worker_prompt: Some(String::new()),
+        })
+        .unwrap()
+        .len();
+
+    // Spread the exact budget across the three scopes, none exceeding the 64 KiB
+    // per-Prompt bound, and leave the Worker scope short so it can grow by one byte.
+    let total = MAX_CONTEXT_BYTES - fixed;
+    let hub_len = 65_535;
+    let space_len = 65_535;
+    let worker_len = total - hub_len - space_len;
+    assert!(
+        worker_len < 65_536,
+        "the Worker scope has room to grow by one byte"
+    );
+    put_prompt(&store, "hub", &"a".repeat(hub_len)).await;
+    put_prompt(&store, "space:general", &"a".repeat(space_len)).await;
+    put_prompt(&store, "worker:wkr_000000000000", &"a".repeat(worker_len)).await;
+
+    let ok_task = submit(&store, "exact", definition("budget")).await;
     let (claimed, _) = store
         .claim_task(worker(), claim(&ok_task), T0 + 1)
         .await
         .unwrap();
     assert_eq!(
-        serde_json::to_vec(&claimed.context).unwrap().len(),
-        MAX_CONTEXT_SNAPSHOT_BYTES
+        claimed.context.hub_prompt.as_deref().map(str::len),
+        Some(hub_len)
     );
 
-    put_prompt(&store, "big", &"a".repeat(exact + 1)).await;
-    let over_task = submit(&store, "over", definition("over")).await;
+    put_prompt(
+        &store,
+        "worker:wkr_000000000000",
+        &"a".repeat(worker_len + 1),
+    )
+    .await;
+    let over_task = submit(&store, "over", definition("budget")).await;
     let error = store
         .claim_task(worker(), claim(&over_task), T0 + 2)
         .await
         .unwrap_err();
     assert!(matches!(
         error,
-        StoreError::ContextSnapshotTooLarge {
-            size,
-            limit
-        } if size == MAX_CONTEXT_SNAPSHOT_BYTES + 1 && limit == MAX_CONTEXT_SNAPSHOT_BYTES
+        StoreError::ContextSnapshotTooLarge { size, limit }
+            if size == MAX_CONTEXT_BYTES + 1 && limit == MAX_CONTEXT_BYTES
     ));
     let task = store.get_task(over_task).await.unwrap();
     assert_eq!(task.status, TaskStatus::Queued);
     assert_eq!(task.claimed_worker_id, None);
-}
-
-#[tokio::test]
-async fn bindings_reject_unknown_resources_and_duplicate_names() {
-    let store = HubStore::open_in_memory().unwrap();
-    let _ = enrolled(&store).await;
-    put_prompt(&store, "known", "text").await;
-    let missing = store
-        .set_bindings(
-            "hub".into(),
-            SetBindingsRequest {
-                prompts: vec!["missing".into()],
-                skills: Vec::new(),
-            },
-            T0,
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(missing, StoreError::InvalidInput(_)));
-    let duplicate = store
-        .set_bindings(
-            "hub".into(),
-            SetBindingsRequest {
-                prompts: vec!["known".into(), "known".into()],
-                skills: Vec::new(),
-            },
-            T0,
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(duplicate, StoreError::InvalidInput(_)));
-}
-
-#[tokio::test]
-async fn prompt_lists_are_metadata_only_while_named_reads_keep_the_body() {
-    let store = HubStore::open_in_memory().unwrap();
-    let body = "Review safely. ✓";
-    put_prompt(&store, "review", body).await;
-
-    let list = store.list_prompts().await.unwrap();
-    assert_eq!(list.prompts.len(), 1);
-    assert_eq!(list.prompts[0].name, "review");
-    assert_eq!(list.prompts[0].byte_length, body.len() as u64);
-    let serialized = serde_json::to_value(&list).unwrap();
-    assert!(serialized["prompts"][0].get("text").is_none());
-
-    let prompt = store.get_prompt("review".into()).await.unwrap();
-    assert_eq!(prompt.text, body);
 }
