@@ -35,7 +35,8 @@ import { runEventLoop } from "./eventStream";
 import { defaultBaseUrl, describeConnectionError } from "./sessionHelpers";
 import { useSecurityTrust } from "./useSecurityTrust";
 import { useSnapshotRefresh } from "./useSnapshotRefresh";
-import type { RefreshOptions, SelectedRefresh } from "./useSnapshotRefresh";
+import type { RefreshOptions } from "./useSnapshotRefresh";
+import { mergeIntent, NO_REFRESH, refreshIntentFor } from "./refreshIntent";
 import { useTaskDetail } from "./useTaskDetail";
 import { useWorkerCommands } from "./useWorkerCommands";
 
@@ -50,87 +51,6 @@ const REFRESH_DEBOUNCE_MS = 150;
 
 const EMPTY_TASKS: readonly SnapshotTaskSummary[] = [];
 const EMPTY_WORKERS: readonly WorkerRecord[] = [];
-
-const NO_REFRESH: Required<RefreshOptions> = {
-  selected: "none",
-  settings: false,
-  snapshot: false,
-};
-
-/** A hint that can only change Global Snapshot facts (workers, capabilities, spaces). */
-const SNAPSHOT_ONLY: Required<RefreshOptions> = {
-  selected: "none",
-  settings: false,
-  snapshot: true,
-};
-
-const SELECTED_RANK: Readonly<Record<SelectedRefresh, number>> = {
-  none: 0,
-  detail: 1,
-  full: 2,
-};
-
-/**
- * What an SSE hint can actually invalidate.
- *
- * Frames are invalidation hints, never state. Activity grows without changing
- * hierarchy, results and progress never change relations. `task.updated` can
- * change Task Definition fields the Tree projects (dependencies, spaceId,
- * title), so it must refresh the selected Tree as well as the record.
- * Capabilities, Spaces, and Workers are not part of the selected Task tree
- * at all.
- */
-function refreshIntentFor(kind: HubEventEnvelope["kind"]): Required<RefreshOptions> {
-  switch (kind) {
-    case "task.activity":
-    case "task.deliverable":
-    case "task.progress":
-    case "task.cancel_reported":
-      return { selected: "detail", settings: false, snapshot: false };
-    case "settings.security_trust":
-      // A second Admin can change the policy; only the policy read is affected.
-      return { selected: "none", settings: true, snapshot: false };
-    case "task.created":
-    case "task.queued":
-    case "task.dispatched":
-    case "task.finished":
-    case "task.cancelled":
-    case "task.updated":
-    case "task.owner_changed":
-      return { selected: "full", settings: false, snapshot: true };
-    case "task.archive":
-    case "capability.changed":
-    case "space.changed":
-    case "worker.paired":
-    case "worker.rotated":
-    case "worker.revoked":
-    case "worker.approved":
-    case "worker.updated":
-    case "worker.inventory_reported":
-      // These change Snapshot facts (Worker presence/inventory, derived
-      // capability names) even when they cannot change the selected Task.
-      return SNAPSHOT_ONLY;
-    case "admin.credential_revoked":
-    case "admin.web_token_changed":
-      return NO_REFRESH;
-    default:
-      return NO_REFRESH;
-  }
-}
-
-function mergeIntent(
-  current: Required<RefreshOptions>,
-  next: Required<RefreshOptions>,
-): Required<RefreshOptions> {
-  return {
-    selected:
-      SELECTED_RANK[next.selected] > SELECTED_RANK[current.selected]
-        ? next.selected
-        : current.selected,
-    settings: current.settings || next.settings,
-    snapshot: current.snapshot || next.snapshot,
-  };
-}
 
 /**
  * Owns the authenticated Hub session, Snapshot, SSE loop, and Worker commands.
