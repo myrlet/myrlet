@@ -30,9 +30,11 @@ The `Rust` job remains present on every pull request to preserve the repository'
 | Rust source, Cargo/toolchain configuration, CI workflow, or any unclassified path | Web checks and the full Rust format, Clippy, build, and workspace test sequence. |
 | Documentation, site, Skills, brand assets, Markdown files, or the Pages workflow only | Rust and Web steps are skipped; the independent `Docs` job still builds and validates the documentation. |
 
-The Hub embeds `apps/web/dist` at compile time, so Rust-affecting changes still build the Web UI before Cargo runs. Unknown paths deliberately default to the full checks. If change detection cannot compare the event SHAs, it also falls back to the full checks rather than silently skipping verification.
+The Hub embeds `apps/web/dist` at compile time, so Rust-affecting changes still build the Web UI before Cargo runs.
 
-The Docker workflow starts on every pull request and uses a fail-closed change detector. It builds images when the PR changes an image input: `Dockerfile`, `.dockerignore`, `docker/**`, `apps/**`, `crates/**`, workspace Cargo files, `.cargo/**`, Rust toolchain files, or the Docker workflow/smoke-test script. Documentation-only changes report the detector check but skip image builds. Unknown paths, missing SHAs, and failed diffs default to building rather than silently skipping the gate.
+Both workflows use the [same path classifier](../../.github/scripts/classify-changes.py). It compares PR head to its merge base and push revisions directly. Unknown paths, missing revisions, and failed or empty diffs select full checks.
+
+On PRs, changes to image inputs (including `apps/**`, `crates/**`, Docker configuration, or the smoke test) build all three images. The `Docker gate` check requires successful change detection and a successful build matrix when images are needed. It accepts a skipped build only when the classifier explicitly selected no image checks. Together with `Rust` and `Docs`, this gives branch protection stable check names for both source and documentation PRs. Every triggered non-PR Docker run builds images.
 
 For an image-affecting PR, all three targets (`hub`, `worker`, and `myrlet`) are built for `linux/amd64` without publishing, then [Docker runtime smoke tests](../../.github/scripts/docker-smoke-test.sh) verify the CLI, Hub health and shutdown, Worker configuration validation, and All-in-One Hub startup plus local Worker pairing/approval and clean shutdown. Pushes to `main` and version tags retain the native `amd64` + `arm64` image publishing matrix.
 
