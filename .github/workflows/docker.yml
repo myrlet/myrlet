@@ -24,12 +24,19 @@ on:
       - "*.md"
       - ".github/workflows/pages.yml"
   pull_request:
-    # Web-only changes are covered by the Web checks in ci.yml. Keep Docker
-    # image builds for changes to the image recipe and runtime entrypoint.
+    # The image compiles the workspace and embeds the Web UI, so source and
+    # dependency changes must build the same images that will be published.
     paths:
       - "Dockerfile"
       - ".dockerignore"
       - "docker/**"
+      - "apps/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "rust-toolchain"
+      - "rust-toolchain.toml"
       - ".github/workflows/docker.yml"
   workflow_dispatch:
 
@@ -49,6 +56,8 @@ jobs:
   # and pushes the single-platform image by digest — no tags are written here.
   # `target` names double as the `Dockerfile` stage and the published image.
   build:
+    # Pull requests build on the default architecture; main/tags build both.
+    if: github.event_name != 'pull_request' || matrix.arch.tag_suffix == 'amd64'
     name: ${{ matrix.target }} (${{ matrix.arch.platform }})
     runs-on: ${{ matrix.arch.runner }}
     timeout-minutes: 45
@@ -107,6 +116,7 @@ jobs:
           context: .
           target: ${{ matrix.target }}
           platforms: ${{ matrix.arch.platform }}
+          tags: myrlet/${{ matrix.target }}:pr-${{ github.run_id }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: |
             type=gha,scope=${{ matrix.target }}-${{ matrix.arch.tag_suffix }}
@@ -115,7 +125,14 @@ jobs:
             type=gha,mode=max,scope=${{ matrix.target }}-${{ matrix.arch.tag_suffix }}
             type=gha,mode=max,scope=shared-${{ matrix.arch.tag_suffix }}
           push: false
+          load: true
           provenance: true
+
+      - name: Smoke-test the built image
+        if: github.event_name == 'pull_request'
+        env:
+          IMAGE: myrlet/${{ matrix.target }}:pr-${{ github.run_id }}
+        run: bash .github/scripts/docker-smoke-test.sh "${{ matrix.target }}"
 
       # Canonical repo: publish this architecture's image by digest only.
       - name: Build and push by digest
