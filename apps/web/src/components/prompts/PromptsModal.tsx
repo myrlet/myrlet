@@ -55,20 +55,53 @@ export function PromptsModal({
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
 
-  const [selection, setSelection] = useState<PromptSelection | null>(null);
+  const [selection, setSelectionState] = useState<PromptSelection | null>(null);
+  /** Mirrors `selection` for async write handlers, which resolve after a nav. */
+  const selectionRef = useRef<PromptSelection | null>(null);
+  const setSelection = useCallback((next: PromptSelection | null): void => {
+    selectionRef.current = next;
+    setSelectionState(next);
+  }, []);
+
   /** Full Prompt text for the selected scope; `null` when the scope is unset. */
   const [record, setRecord] = useState<PromptRecord | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
-  const [saving, setSaving] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  /** Prompt IDs with a save or delete in flight; navigation stays open. */
+  const [pendingWrites, setPendingWrites] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  /** Action errors are tied to the scope that produced them. */
+  const [actionError, setActionError] = useState<{
+    readonly id: string;
+    readonly message: string;
+  } | null>(null);
 
   const closeRef = useRef<HTMLButtonElement | null>(null);
   /** Incremented on every write so a stale detail read cannot overwrite it. */
   const detailTokenRef = useRef(0);
 
   const selectedId = selection?.id ?? null;
+  const saving = selectedId !== null && pendingWrites.has(selectedId);
+
+  const beginWrite = useCallback((id: string): void => {
+    setPendingWrites((current) => {
+      if (current.has(id)) return current;
+      const next = new Set(current);
+      next.add(id);
+      return next;
+    });
+  }, []);
+
+  const endWrite = useCallback((id: string): void => {
+    setPendingWrites((current) => {
+      if (!current.has(id)) return current;
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
+  }, []);
 
   const loadList = useCallback(
     async (signal?: AbortSignal): Promise<void> => {
@@ -142,7 +175,7 @@ export function PromptsModal({
     if (selection === null) {
       setSelection(hubTarget());
     }
-  }, [selection]);
+  }, [selection, setSelection]);
 
   // Drop a selection whose Space or Worker disappeared from the catalog.
   useEffect(() => {
@@ -155,7 +188,7 @@ export function PromptsModal({
     }
     const id = selection.id.slice("worker:".length);
     if (!workers.some((worker) => worker.workerId === id)) setSelection(hubTarget());
-  }, [selection, spaces, workers]);
+  }, [selection, setSelection, spaces, workers]);
 
   // Read the selected scope's Prompt whenever the selection changes.
   useEffect(() => {
@@ -183,6 +216,10 @@ export function PromptsModal({
 
   const configured = useMemo(() => summaries, [summaries]);
   const summary = selectedId === null ? null : (configured.get(selectedId) ?? null);
+  const actionErrorForSelection =
+    selectedId !== null && actionError?.id === selectedId
+      ? actionError.message
+      : null;
 
   const handleRefresh = (): void => {
     void loadList();
@@ -193,12 +230,14 @@ export function PromptsModal({
 
   const save = async (text: string): Promise<boolean> => {
     const client = clientRef.current;
-    if (client === null || selection === null) return false;
-    setSaving(true);
+    const target = selectionRef.current;
+    if (client === null || target === null) return false;
+    const targetId = target.id;
+    beginWrite(targetId);
     setActionError(null);
     try {
-      const saved = await client.updatePrompt(selection.id, { text });
-      setRecord(saved);
+      const saved = await client.updatePrompt(targetId, { text });
+      // The configured list is global, so it always reflects the write.
       setSummaries((current) => {
         const next = new Map(current);
         next.set(saved.id, {
@@ -210,34 +249,61 @@ export function PromptsModal({
         });
         return next;
       });
+      if (selectionRef.current?.id !== targetId) {
+        // The operator moved on; the newer selection owns the visible record.
+        return false;
+      }
+      detailTokenRef.current += 1;
+      setDetailLoading(false);
+      setRecord(saved);
       return true;
     } catch (error: unknown) {
-      setActionError(describeHubError(error, "The Prompt could not be saved."));
+      if (selectionRef.current?.id === targetId) {
+        setActionError({
+          id: targetId,
+          message: describeHubError(error, "The Prompt could not be saved."),
+        });
+      }
       return false;
     } finally {
-      setSaving(false);
+      endWrite(targetId);
     }
   };
 
   const remove = async (): Promise<boolean> => {
     const client = clientRef.current;
-    if (client === null || selection === null) return false;
-    setSaving(true);
+    const target = selectionRef.current;
+    if (client === null || target === null) return false;
+    const targetId = target.id;
+    beginWrite(targetId);
     setActionError(null);
     try {
-      await client.deletePrompt(selection.id);
-      setRecord(null);
+      await client.deletePrompt(targetId);
+      // The configured list is global, so it always reflects the write.
       setSummaries((current) => {
+        if (!current.has(targetId)) return current;
         const next = new Map(current);
-        next.delete(selection.id);
+        next.delete(targetId);
         return next;
       });
+      if (selectionRef.current?.id !== targetId) {
+        // The operator moved on; the newer selection owns the visible record.
+        return false;
+      }
+      detailTokenRef.current += 1;
+      setDetailLoading(false);
+      setRecord(null);
       return true;
     } catch (error: unknown) {
-      setActionError(describeHubError(error, "The Prompt could not be deleted."));
+      if (selectionRef.current?.id === targetId) {
+        setActionError({
+          id: targetId,
+          message: describeHubError(error, "The Prompt could not be deleted."),
+        });
+      }
       return false;
     } finally {
-      setSaving(false);
+      endWrite(targetId);
     }
   };
 
@@ -306,7 +372,7 @@ export function PromptsModal({
             loading={detailLoading}
             error={detailError}
             saving={saving}
-            actionError={actionError}
+            actionError={actionErrorForSelection}
             onCopyText={onCopyText}
             onSave={save}
             onDelete={remove}
