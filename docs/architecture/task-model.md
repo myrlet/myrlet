@@ -73,7 +73,7 @@ Client-supplied fields may be changed only by the pending edits above. `parentTa
 - **Classification**: `workspaceId` (stable identifier of an existing [Workspace](workspaces.md), default `"general"`, retrieval/filter and prompt scope), `tags` (unchanged, independent free-form labels).
 - **Instruction**: `title`, `prompt`, optional `input`, `expectedOutput`, `externalReferences`, `metadata`.
 - **Routing**: `requiredCapabilities` (each must name a Hub-listed capability, see [Authorization — Capability list](authorization.md#capability-list)) and Slot choice are **hard** constraints; `preferredWorkerId`, `preferredRole`, `preferredExecutorKind` are **soft** preferences the Hub never uses to block a claim.
-- **Execution**: optional `preferredModel` (soft pass-through only; omitted when unset, and passed as the Harness's native model flag when that Harness supports one), optional `timeoutSeconds`, opaque `parameters`. A Worker's reported Executor `models` lists are advisory submitter choices; the Hub neither validates `preferredModel` against them nor uses it for routing.
+- **Execution**: optional `preferredModel` (soft pass-through only; omitted when unset, and passed as the Harness's native model flag when that Harness supports one), optional `preferredSessionId` (best-effort native Session preference, not a routing constraint; see [Native Sessions](harness-integration.md#native-sessions)), optional `timeoutSeconds`, opaque `parameters`. A Worker's reported Executor `models` lists are advisory submitter choices; the Hub neither validates `preferredModel` against them nor uses it for routing.
 
 Hub generates and owns: `id`, `rootTaskId`, `depth`, `status`, `ownerWorkerId`, `createdAtMs`, `updatedAtMs`, `finishedAtMs`, the lifecycle stamps `terminalAtMs` and `archivedAtMs`, the claim fields (`claimedWorkerId`, `slotId`, `executorKind`, `claimedAtMs`, `cancelState`, `cancelReason`), `blockedBy`, the latest Progress, the Task's one Deliverable, `activityCount`, the run record (`executorKind`, `model`, `sessionId`, `startedAtMs`, `endedAtMs`, `usage`), and derived subtree counts. The full Deliverable projection and its fields are owned by [Deliverables](deliverables.md). The Activity and run-record model is owned by [Harness integration — Activity capture](harness-integration.md#activity-capture). There is no Task `version`.
 
@@ -96,7 +96,7 @@ Task mutations (submit, edit, cancel, coordination-only finish) accept an `Idemp
 
 ## Business Retry
 
-A business retry creates a new `held`/`queued` Task linked via `sourceTaskId` and submits it explicitly. Copying or retrying never cancels, replaces, or overwrites the source Task.
+A business retry creates a new `held`/`queued` Task linked via `sourceTaskId` and submits it explicitly. Copying or retrying never cancels, replaces, or overwrites the source Task. A new Task starts a new native Session by default. An explicit preference follows the authorization, lookup and restore outcomes in [Native Sessions](harness-integration.md#native-sessions). Pause and Resume within a dispatched Task are not business retries.
 
 ## Coordination-only Parents
 

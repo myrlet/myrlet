@@ -6,7 +6,7 @@
 - Documentation has two responsibilities: `docs/guides/` is the only public, website-published, task-oriented guide source; everything else is an internal constraint. Do not duplicate content between them. Follow [docs/README.md](docs/README.md) and run its documentation checks when changing docs.
 - **Anti-overengineering guardrails**:
   - Do not add new SQLite tables, Task states, HTTP routes, WSS frames, env vars, or trait methods outside `docs/architecture/`.
-  - Keep the generic Harness Adapter trait strictly to `submit` and `cancel` (no `capabilities`, `validate`, `inspect`, `reconcile`, `reattach`, `resume_execution`, or `steer`).
+  - Keep the generic Harness Adapter minimal; only the controls and Session read/reference operations authorized by [Harness integration](docs/architecture/harness-integration.md#non-invasive-adapters) may extend `submit` and `cancel`. No speculative capability discovery, generic recovery, or extra orchestration.
   - Use `camelCase` consistently across all HTTP and WSS JSON DTOs; keep one canonical type per concept (no duplicate domain vs. wire structs).
   - Wrap single-writer Hub SQLite work behind one-permit `block_in_place` on multi-thread Tokio (no actor threads, connection pools, or 3-table polling Outbox).
   - Do not introduce abstractions, traits, or config knobs for a single current call site.

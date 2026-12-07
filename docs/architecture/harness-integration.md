@@ -6,10 +6,42 @@ Myrlet integrates with Harnesses without modifying, forking, hooking, or sandbox
 
 Adapters are thin, non-invasive bridges over existing Harness interfaces (preference order: native SDK/API → native event callbacks → CLI / structured output → external process bridge). Initial targets are **Claude Code**, **Codex**, **Pi**, and plain **Process**.
 
-- **Strict 2-method common Adapter contract**: `submit(request)` and `cancel(execution_ref)` **only**.
-- **Explicitly forbidden on the generic Adapter trait**: `capabilities()`, `validate()`, `inspect()`, `reconcile()`, `reattach()`, `resume_execution()`, and interactive `input()` / `steer()` / `follow_up()`. Capability differences stay honest and unsupported fields remain absent.
-- **Zero intrusion**: Never patch/fork a Harness, inject hooks/extensions/MCP servers, rewrite repo files (`AGENTS.md`, `CLAUDE.md`, `.mcp.json`), or manage Harness Sessions, Workspaces, or Provider Credentials.
-- **End detection & cancellation**: Worker detects end of handling locally (e.g., end of the Harness process group or backend turn-end) and posts HTTP `/finish` without judging success or failure. `cancel(execution_ref)` signals the process group / native interrupt and relays what the backend answered without claiming physical termination of external side effects.
+- **Minimal Adapter contract**: retain `submit(request)` and `cancel(execution_ref)`; allow only the native execution controls and Session reference/read operations required by [Interactive execution](#interactive-execution). Keep provider protocol details inside adapters. Do not add speculative discovery, generic reconciliation or reattachment APIs. Unsupported operations remain explicit.
+- **Zero intrusion**: Never patch/fork a Harness, inject hooks/extensions/MCP servers, rewrite repo files (`AGENTS.md`, `CLAUDE.md`, `.mcp.json`), or take ownership of Harness Sessions, Workspaces, or Provider Credentials. Native Session read and resume do not change that ownership.
+- **End detection & cancellation**: Worker observes the end of local handling and posts HTTP `/finish` without judging success or failure. `cancel(execution_ref)` signals the process group / native interrupt and relays what the backend answered without claiming physical termination of external side effects.
+
+## Interactive execution
+
+The supported production Harnesses use native headless bidirectional interfaces rather than a terminal UI. Pi RPC, Claude Code bidirectional Stream JSON or its supported control interface, and Codex App Server are the integration targets. The plain Process executor remains non-interactive. Preserve the existing unrestricted launch policy and external isolation; do not change permissions merely to manufacture a user-input capability.
+
+- **Pause** interrupts the active Agent Loop, preserving the same Task, claim, Session and working directory while waiting. It is not a process checkpoint. Confirm the interruption and prevent queued input from restarting execution unexpectedly.
+- **Resume** continues that Task through the native Session and next prompt/turn, not by replaying the initial Task or creating another claim. Session restoration alone does not start work. Do not automatically retry ambiguous native operations.
+- **Append message** uses native active-turn steering or queued follow-up as supported; distinguish a new turn from steering, and never claim immediate delivery if the Harness has only queued the message.
+- **User input** answers an actual pending native request by its request identity. It is distinct from Pause and Append. Keep the live Harness waiting; invalidate the request when its execution ends or it is cancelled. An assistant text question followed by normal turn end does not establish a pending native request. Approval is not a substitute for ordinary input, and unsupported input tools remain unavailable.
+- **End of handling**: ordinary completion requires adapter-observed settlement: the final turn has ended, no accepted follow-up remains outstanding, and there is no pending native input or pause. An intermediate turn-end is insufficient. An explicit `done` requests final cleanup but is not evidence that the current turn, tool response or process has ended; let accepted work and the current operation settle before normal closure. Serialize native input acceptance and the decision to close handling for each Task: once closing starts, reject further controls except existing cancellation. On cancellation, timeout or unexpected exit, outstanding work may end incomplete; never silently resubmit it. Close the owned execution safely, drain Activity, then report Finish. Cancel follows existing Task cancellation semantics.
+
+Pause and input waiting remain local execution conditions of a dispatched Task, not additional Hub Task states. The [Slot release and recovery rules](worker-protocol.md#restart-recovery) govern bounded waiting and cleanup. The [live control boundary](worker-protocol.md#live-harness-control) governs interaction transport.
+
+## Native Sessions
+
+The Harness owns Session storage, IDs, conversation history, compaction and restore. The Worker may locate and read the native Session data in its configured execution environment and request a native resume; it must not rewrite, migrate, back up, delete, or duplicate the native store. The [Executor configuration](storage.md#workeryaml) may supply a read locator.
+
+For a newly claimed Task, an optional preferred native Session ID is a best-effort input, not a scheduling requirement. Resolve it only within the selected Worker's native Executor environment and the [Session reuse authorization boundary](authorization.md#task-ownership). An ID is not a filesystem path or authorization token. Session reuse does not change the Task's claim or reporting identity.
+
+Apply the following outcomes after the authorization check:
+
+| Native preference outcome | Handling |
+| --- | --- |
+| Unspecified, no authorized matching Task run on the selected Worker/Executor, or confirmed native Session absence | Start a new Session; do not disclose the existence of unauthorized native Sessions. |
+| Authorized Session found, readable and safe to restore | Restore through the native interface, then submit the new Task's startup prompt once. |
+| Authorized Session still in use, unreadable, incompatible with the selected environment/CWD, or explicitly rejected for a reason other than absence | Do not reuse or silently start a different Session. Report a local start diagnostic and finish handling using the existing start-failure path only after it is safe to do so. |
+| Restore or prompt delivery outcome uncertain | Never retry or start a replacement Session automatically; reconcile or safely end the owned execution under the existing recovery rules. |
+
+The Worker serializes admission of controlled executions to the same native Session, including concurrent claims in separate Slots, and keeps ownership until the original execution is observed ended. An earlier Task's terminal status alone does not establish that its Session is free. This does not claim isolation from independently launched Harnesses outside Myrlet.
+
+Each new Task starts with its own Task directory and current reporting identity. When a previous Task's working location is known, available and authorized, the startup prompt can name it so the Harness decides whether to inspect, copy, reuse or recreate relevant work. Myrlet does not automatically move or copy the directory or runtime files. The current Task's ID, reporting paths and commands supersede any prior Session context. The old Task directory may already have been pruned under [retention](storage.md#worker-task-directory-retention). Terminal Tasks remain terminal.
+
+Keep Session locator, actual working directory and any required environment reference local. The existing run record reports the actual Session ID; the preference is not evidence of the Session actually used. No new Hub Session catalog or native-history synchronization.
 
 ## Startup Prompt
 
@@ -84,7 +116,7 @@ The Worker creates `worker/tasks/<taskId>/` (`0700`) before launch and owns `tas
 
 - **Progress file ownership**: The Harness may write `progress.json` as a [step snapshot](#progress-steps). The [startup prompt](#startup-prompt) gives the path, format and sync command. The Worker reads and validates the file before reporting it.
 - **Result file ownership**: Worker **never** creates, writes, or edits `result.md`. The Harness optionally writes one UTF-8 Markdown Result (max 64 KiB per [Storage and configuration](storage.md#fixed-constants)); Worker polls it, classifies the reading, and reconciles only the Deliverable's Result part by content hash. A missing file is `Absent`; a whitespace-only file is `Empty`; either clears only that Result part. A symlinked, group/world-accessible, oversized, non-UTF-8, or partially written file is `Unreadable` and **never** clears it. Result sync is independent of Progress, Summary, Artifact uploads, Links, and Finish, and never invokes the Harness again. Finish reports observed end of handling without waiting for Result delivery; missing, unreadable, or temporarily unacknowledged Results do not block Finish. A final reconciliation attempt and subsequent fallback polling/restart replay continue independently. The complete Deliverable contract is owned by [Deliverables](deliverables.md).
-- **`done` and end of handling**: The Harness may call `myrlet done <task-id>` as its last command; the signal is optional, repeatable, and idempotent. It tells the local Worker that handling finished and requests Result reconciliation, but never terminates the Harness. Worker-observed end of the Harness process group remains the authority for Finish; if `done` is omitted, end of the process group still triggers the final sync and Finish.
+- **`done` and end of handling**: The Harness may call `myrlet done <task-id>` as its last command; the signal is optional, repeatable, and idempotent. It requests Result reconciliation and signals that handling should end, but is not evidence of process termination. Acknowledge the local command without cutting off its in-flight response. Apply [Interactive execution](#interactive-execution) for settlement and the existing Worker-observed process-group cleanup for safe Finish.
 
 ### Progress steps
 
@@ -119,15 +151,9 @@ Myrlet shows what a Harness did by reading the Harness's own structured stdout. 
 
 There is exactly one permission mode, and it is unrestricted. Myrlet launches each supported Harness with its approvals and sandbox bypassed, because isolation comes from the VM or container the Worker runs in, not from the adapter.
 
-| Harness | Launch command |
-| --- | --- |
-| Claude Code | `claude -p --output-format stream-json --verbose --dangerously-skip-permissions` (without `--include-partial-messages`) |
-| Codex | `codex exec --json --dangerously-bypass-approvals-and-sandbox` |
-| Pi | `pi -p --mode json` |
-
-- **stdin is `/dev/null`**: codex errors and Pi hangs otherwise.
-- **Files, not pipes**: stdout goes to `events.jsonl` and stderr to `stderr.log` in the Task directory, so a Worker crash never breaks the Harness.
-- **Model selection**: when the Task supplies `execution.preferredModel`, the adapter appends `--model <exact value>` before the startup prompt for Claude Code, Codex, and Pi. Without one the flag is omitted and the Harness default applies. The Worker never validates the value, consults the Executor's operator-declared `models` list, probes availability, or falls back; that reported list is advisory metadata for submitters.
+- **Native launch**: use the headless interfaces defined in [Interactive execution](#interactive-execution). Pass the Task prompt through the native input channel. The adapter owns native initialization, request IDs, protocol framing and capability limitations.
+- **Raw capture**: consume native stdout for protocol handling and write its exact bytes to `events.jsonl`; keep stderr in `stderr.log`. The control channel may be lost if the Worker crashes. Process identity alone does not prove reattachment; apply [Restart recovery](worker-protocol.md#restart-recovery).
+- **Model selection**: pass `execution.preferredModel` unchanged through the native launch/session interface where supported. Without it, use the Harness default. The Worker never validates it against the operator-maintained `models` list, probes availability, or silently substitutes a model.
 - **Isolation is external**: the Harness can reach everything the Worker user can, so **a Worker MUST run in an isolated VM or container**. Myrlet provides no sandbox itself; that boundary is owned by [Security — Non-Invasive Harness boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 
 ### Activity Model
@@ -140,8 +166,8 @@ Task
 ├── run?
 │   ├── executorKind                // claude | codex | pi
 │   ├── model?                      // read from the Harness output only; null when not emitted
-│   ├── sessionId?                  // Harness session/thread id, observational only
-│   ├── startedAtMs / endedAtMs     // Harness process spawn and exit, Worker clock
+│   ├── sessionId?                  // actual native session/thread id
+│   ├── startedAtMs / endedAtMs     // logical handling start and end, Worker clock
 │   └── usage? { inputTokens?, outputTokens?, cacheReadTokens?, cacheWriteTokens?, reasoningTokens? }
 ├── activityCount
 ├── activity[] ordered by seq       // Worker-projected ActivityItem records
@@ -156,6 +182,8 @@ Coalesce streamed text, tool arguments and tool progress on the owning item befo
 
 ### Source mapping
 
+The mappings below describe native observation semantics, including the prior structured CLI event forms. Bidirectional adapters normalize equivalent native events into the same existing Activity kinds; protocol-specific field mappings must be validated against real captures before changing the parser. No new Hub Activity kind or telemetry schema is required by this change.
+
 | Source | Projection rules |
 | --- | --- |
 | Claude Code | `system/init` supplies session and model. Project assistant text and thinking blocks separately. Match `tool_use`, `tool_result` and `tool_progress` by tool ID and preserve reported parent attribution. Native `Bash`, `Read` and file edits select their specialized kinds. Genuine input text retains its role and any source-reported synthetic flag. Pair `system/task_started` and `system/task_notification` by background task ID. Keep an orphan completion visible. `system/code_change_published` is a standalone notification. `thinking_tokens` provides estimates only where attributable. An error result emits `error`. |
@@ -164,7 +192,7 @@ Coalesce streamed text, tool arguments and tool progress on the owning item befo
 
 Treat the explicit native operation as evidence: a dedicated read yields `fileRead`, while `cat README.md` in a shell yields `command`. For file changes, derive per-file statistics before discarding edit bodies from the timeline. Count added and removed lines inside successful patch hunks, excluding headers, context and newline markers. A replacement contributes to both counts. Alternatively, diff two complete texts, or count logical lines of a confirmed creation/deletion with its complete content (empty file: zero; a final unterminated line counts). Path-only changes, unknown binary statistics and failed edits have no count. Counts describe a single operation. Never infer changes from shell syntax.
 
-Separate measured duration, reported estimates and observed order. Run-level model, session and usage stay on the run. A reasoning item identifies an emitted block and can carry a provider-designated display summary. Verbatim reasoning, signatures, file contents, patches and raw deltas stay in the Task archive. For stderr see [Progress and Result files](#progress-and-result-files). `sessionId` remains observational.
+Separate measured duration, reported estimates and observed order. Run-level model, session and usage stay on the run. A reasoning item identifies an emitted block and can carry a provider-designated display summary. Verbatim reasoning, signatures, file contents, patches and raw deltas stay in the Task archive. For stderr see [Progress and Result files](#progress-and-result-files). `sessionId` records the actual native Session used; it is not an authorization principal.
 
 ### Run and Summary sources
 
@@ -182,8 +210,11 @@ Separate measured duration, reported estimates and observed order. Run-level mod
 - **`cacheWriteTokens`**: Claude `cache_creation_input_tokens`, Codex `cache_write_input_tokens`, Pi `cacheWrite`.
 - **`reasoningTokens`**: Codex only.
 - Any value a Harness does not emit stays `null`.
+- Across turns and explicit resumes, aggregate only usage attributable to this Task. Normalize deltas versus cumulative reports at the adapter, preserve the Task-level totals on replay, and exclude usage from history predating this Task.
 
 ### Upload and Reads
+
+The existing Hub reporting scope, persisted Run Record, Activity kinds, Deliverable, Usage, Progress, Result and raw archive remain unchanged. Do not synchronize native Session files or add durable execution/interaction telemetry, control history, or separate Session/Turn/Execution tables. Live control transport is independent of reporting. Maintain a single Activity sequence across turns and native restores; no duplicate import from historical Session content.
 
 - **Activity upload**: `POST /v1/worker/tasks/{taskId}/activity` with `{ run?, items: [{ seq, kind, … }], summary? }`. `items` are upserted by `(taskId, seq)`, `run` fields are merged as they become known, and a supplied `summary` replaces `deliverable.summary`. The wire shapes live in [Hub API — Worker reporting](hub-api.md#worker-progress-result-finish-activity-deliverable-and-archive-reporting-http).
 - **Bounded batches**: The Worker sends an ordered prefix of pending items whose exact encoded request stays below the Hub's fixed 2 MiB request-body bound; successive polls drain the rest in order, so a large backlog never blocks Finish behind a permanently rejected oversized POST. The same bound applies to the request's optional `run` and `summary` fields: a Summary or run identifier too large for the request is replaced by an explicit deterministic note stating its encoded size, and the envelope always leaves room for at least one record. The durable Activity checkpoint advances only once the queue is fully drained; a partially acknowledged backlog is re-parsed from the last accepted offset after a restart and re-upserted by `seq`, which is safe because every item is an idempotent upsert. A single item that cannot fit the bound is uploaded as one deterministic placeholder for its `seq` (same `seq` and `kind`, with `omittedBytes` giving the encoded item size in place of its ordinary `data`), so the omission is explicit and the timeline keeps its identity; a record is never silently truncated or retried forever.
@@ -193,7 +224,7 @@ Separate measured duration, reported estimates and observed order. Run-level mod
 
 ### Raw Task Archive
 
-The Worker preserves the **exact bytes** the Harness wrote to its stdout, independently of the Activity parser. Unknown event types, nested payloads, malformed lines, empty output, CRLF endings, invalid UTF-8, and a final line without a newline all survive unchanged.
+The Worker preserves the **exact bytes** the Harness wrote to its stdout, independently of the Activity parser. Do not mix outbound commands or synthetic records into the archive. Keep output order and local process/turn correlation across the logical run; do not finalize on an intermediate turn or while paused/waiting. Unknown event types, nested payloads, malformed lines, empty output, CRLF endings, invalid UTF-8, and a final line without a newline all survive unchanged.
 
 - **One archive per Task**: the Worker gzip-compresses `events.jsonl` losslessly and uploads the compressed stream in bounded chunks (`POST /v1/worker/tasks/{taskId}/archive/chunks`). Chunk offsets are byte offsets in the compressed stream. The Hub owns the durable acknowledged prefix; the Worker persists only whether the Hub confirmed the archive. The compressed stream is cached in memory for the delivery and released on confirmation, never persisted, so retries do not recompress it. Each reconciliation uploads a bounded number of chunks and the regular report poll continues the transfer, so one large archive cannot monopolize the report loop. The bounded upload still shares that loop, so other Task reports may be delayed by the bounded work, but they are not starved by an unbounded transfer. A repeated chunk must match the stored prefix and a chunk that overlaps it may extend it. A restarted Worker recompresses deterministically and resends from offset zero; the receipt reports the accepted prefix, so delivery resumes there. An offset-zero chunk that conflicts with an unconfirmed prefix replaces it, so a changed or corrupted partial transfer converges instead of retrying forever. Once confirmed, the archive is immutable, and the Worker keeps its local `events.jsonl` until then.
 - **Fixed size bounds**: one chunk is bounded by [the fixed chunk size](storage.md#fixed-constants); the total compressed archive is bounded to 32 MiB and the uncompressed archive to 128 MiB. The Hub enforces the uncompressed bound independently of the Worker-declared `rawLength`. An oversized archive fails explicitly with `413 ArchiveTooLarge` without truncating the raw stream, confirming delivery, or deleting the Worker copy.
@@ -215,8 +246,8 @@ The plain `process` Executor is kept for tests, demos (including the all-in-one 
 
 ### Accepted Limitations
 
-- **Session resume is not supported**: `sessionId` is captured but never reused to continue a Task's Harness session.
-- A Harness inherits the operator's global agent instructions and may spawn nested Harnesses. Projection uses only observations emitted in the captured stdout of the claimed execution.
+- Native interaction availability depends on the installed Harness and its supported launch mode. A missing native capability is not emulated through TUI, injected extensions, hooks, or extra LLM calls.
+- A Harness inherits the operator's global agent instructions and may spawn nested Harnesses. Projection uses only observations emitted in the captured stdout of the claimed execution; reading Session history must not import previous Tasks into the current timeline.
 - Harnesses persist their own session files in the user's home.
 - Harness output still needs human review.
 
