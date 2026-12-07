@@ -163,7 +163,7 @@ Owner and Admin may read all Task records and their full supported coordination/
 
 Owner and Admin may read Worker status, scheduling-relevant inventory, and the server-assigned `permissionTier`; this tier is observational information, not a credential. Owner may also read internal Agent runtime state that the Worker reports for coordination. Such state is telemetry owned by the Worker, not a separate Agent identity, and grants no control over the Agent process.
 
-Myrlet can expose only runtime information actually reported by the Worker. The current Worker protocol does not define a separate Agent-state frame or introspection of Harness-private subagents/Sessions; richer Agent telemetry requires its own approved protocol contract. Worker-tier principals do not receive global Worker or Agent observability.
+Myrlet can expose only runtime information actually reported by the Worker. The current Worker protocol does not define a separate Agent-state frame or separate Harness-private subagent/Session inventory; richer Agent telemetry requires its own approved protocol contract. Native Session access stays Worker-local as defined in [Harness integration](harness-integration.md#native-sessions). Worker-tier principals do not receive global Worker or Agent observability.
 
 ## Pairing and Worker Credentials
 
