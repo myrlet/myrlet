@@ -224,6 +224,57 @@ describe("TaskControlSection", () => {
     expect(request.requestId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
     expect(await screen.findByText("Accepted · Append message")).toBeTruthy();
     expect(screen.getByText(/Accepted as a follow-up; it has not been delivered yet\./)).toBeTruthy();
+    /* A definitive answer releases the draft. */
+    expect((screen.getByLabelText("Append message") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("clears the draft on a definitive rejected answer", async () => {
+    const fake = fakeClient();
+    fake.sendTaskControl.mockResolvedValue({
+      taskId: "task-live",
+      requestId: "req",
+      operation: "append",
+      outcome: "rejected",
+      reason: "closing",
+    } satisfies TaskControlReply);
+    render(<TaskControlSection task={dispatched()} clientRef={{ current: fake.client }} active />);
+    await screen.findByText("Running");
+
+    const draft = screen.getByLabelText("Append message") as HTMLTextAreaElement;
+    fireEvent.change(draft, { target: { value: "Too late" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Append" }).closest("form")!);
+
+    expect(await screen.findByText("Rejected · Append message")).toBeTruthy();
+    /* `rejected` is definitive, so the current form clears the draft. */
+    expect(draft.value).toBe("");
+  });
+
+  it("keeps the draft on an HTTP 200 uncertain answer and retries the same ID", async () => {
+    const fake = fakeClient();
+    const uncertain = {
+      taskId: "task-live",
+      requestId: "req",
+      operation: "append",
+      outcome: "uncertain",
+      reason: "replyTimeout",
+    } satisfies TaskControlReply;
+    fake.sendTaskControl.mockResolvedValue(uncertain);
+    render(<TaskControlSection task={dispatched()} clientRef={{ current: fake.client }} active />);
+    await screen.findByText("Running");
+
+    const draft = screen.getByLabelText("Append message") as HTMLTextAreaElement;
+    fireEvent.change(draft, { target: { value: "Keep this on uncertainty" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Append" }).closest("form")!);
+
+    const retry = await screen.findByRole("button", { name: "Retry same request" });
+    expect(screen.getByText("Uncertain · Append message")).toBeTruthy();
+    expect(draft.value).toBe("Keep this on uncertainty");
+    const firstId = fake.sendTaskControl.mock.calls[0][1].requestId;
+
+    fireEvent.click(retry);
+    await waitFor(() => expect(fake.sendTaskControl).toHaveBeenCalledTimes(2));
+    expect(fake.sendTaskControl.mock.calls[1][1]).toEqual(fake.sendTaskControl.mock.calls[0][1]);
+    expect(fake.sendTaskControl.mock.calls[1][1].requestId).toBe(firstId);
   });
 
   it("shows the toolsMayContinue caveat after a Codex pause", async () => {
