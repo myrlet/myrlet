@@ -3,7 +3,7 @@
 Workers initiate authenticated **WSS** connections to Hub so Workers behind NAT/firewalls require no inbound ports.
 
 **Channel split:**
-- **WSS** carries handshake, heartbeats, **wakeup hints**, and `task.cancel` commands/responses.
+- **WSS** carries handshake, heartbeats, **wakeup hints**, `task.cancel` commands/responses, and [live Harness control](#live-harness-control).
 - **Hub HTTP** carries **claims** (`POST /v1/workers/claim`), Harness-authored **Progress** (`POST /v1/worker/tasks/{taskId}/progress`), the latest Markdown **Result** (`POST/GET /v1/worker/tasks/{taskId}/result`), Worker-reported **Finish** (`POST /v1/worker/tasks/{taskId}/finish`), **Activity** (`POST /v1/worker/tasks/{taskId}/activity`), and Worker-mediated **Deliverable** Artifact/Link writes.
 - **CLI (`myrlet`)** is the **only** supported channel for a Harness to inspect or operate on Myrlet Tasks. Harnesses never connect to Worker WSS or Hub internals directly. Execution-local commands (`progress sync`, `done`, `result check/sync/status`, and `deliverable artifact/link add/remove`) reach the Worker's local control socket; they never talk to the Hub directly.
 
@@ -12,7 +12,7 @@ The HTTP request/response shapes for claims and reporting live in [Hub API](hub-
 ## Worker Topology, Enrollment, and Inventory
 
 - **One Worker per `MYRLET_HOME`**: Each Worker deployment has one stable `workerId` (`wkr_` + 12 Crockford Base32 chars, cryptographically random, never derived from hardware/MAC). Slots are internal concurrency targets inside one Worker—do not create multiple Workers merely for multiple Harnesses or concurrent Tasks. The Worker holds an exclusive `MYRLET_HOME/worker/worker.lock` for its process lifetime, so a second Worker cannot run on the same home (see [Storage — Single-instance locks](storage.md#single-instance-locks)).
-- **Shared Agent authority**: Every Agent/Harness started within a Worker uses that Worker's Myrlet identity and credential, with its Hub-assigned `worker` or `owner` tier. Agent IDs and Harness/session identifiers are observational metadata only; they cannot authenticate or narrow the Worker's authority. Owner may read Agent runtime state only to the extent the Worker reports it. Myrlet does not define a separate Agent-state WSS frame or introspect Harness-private subagents/Sessions; richer Agent telemetry requires a separate approved protocol contract. See [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers).
+- **Shared Agent authority**: Every Agent/Harness started within a Worker uses that Worker's Myrlet identity and credential, with its Hub-assigned `worker` or `owner` tier. Agent IDs and Harness/session identifiers are observational metadata only; they cannot authenticate or narrow the Worker's authority. Owner may read Agent runtime state only to the extent the Worker reports it. Myrlet does not define a separate Agent-state WSS frame or report a separate Harness-private subagent/Session inventory; richer Agent telemetry requires a separate approved protocol contract. See [Authorization — Principals and permission tiers](authorization.md#principals-and-permission-tiers).
 - **No environment probing**: The Worker reports only its configured inventory (`slots`, `capabilities`, and ordered `executors` with their kinds and advisory `models` lists); it sends no host facts. Worker Core **never** probes, installs, upgrades, or manages toolchains, SDKs, or Harness binaries/profiles.
 - **Single-step pairing**:
   1. Admin issues a short-lived one-time code via `POST /v1/enrollment-codes`.
@@ -25,7 +25,7 @@ Pairing, credential, and trust-gate rules live in [Authorization — Pairing and
 
 ## Scheduling-Change Reload
 
-The Worker watches its local `worker.yaml` and validates a replacement before activating it. An invalid edit keeps the last valid runtime configuration and reports a local diagnostic. For a valid scheduling change (Slots, capabilities, Executor kinds, or an Executor's `models` list) the Worker reconnects its WSS session; the new `worker.hello` carries the new inventory, which the Hub stores as the latest report before sending `hub.welcome`, and it takes effect immediately. In-flight work is unaffected. An edit that changes no reported fact requires no reconnect: an updated `shutdownTimeoutMs` applies to the next Worker shutdown, and updated Executor `path` / `args` apply to newly started Tasks. `hub` and `hubCaFile` take effect only after the Worker restarts. A reload never writes `worker.yaml`, installs a Harness, or restarts one, and never strands a running execution.
+The Worker watches its local `worker.yaml` and validates a replacement before activating it. An invalid edit keeps the last valid runtime configuration and reports a local diagnostic. For a valid scheduling change (Slots, capabilities, Executor kinds, or an Executor's `models` list) the Worker reconnects its WSS session; the new `worker.hello` carries the new inventory, which the Hub stores as the latest report before sending `hub.welcome`, and it takes effect immediately. In-flight work is unaffected. An edit that changes no reported fact requires no reconnect: an updated `shutdownTimeoutMs` applies to the next Worker shutdown, and updated Executor `path` / `args` / `sessionDir` apply to newly started Tasks. `hub` and `hubCaFile` take effect only after the Worker restarts. A reload never writes `worker.yaml`, installs a Harness, or restarts one, and never strands a running execution.
 
 Configuration changes arrive only by reconnect. There is no separate inventory frame or exchange, no pause-until-ack, and no revision number. The approval gate itself is owned by [Authorization](authorization.md#worker-trust-and-approval).
 
@@ -76,6 +76,12 @@ Frames are capped at 512 KiB; inventory payloads are capped at 256 KiB with at m
 }
 ```
 
+## Live Harness Control
+
+Client requests are authorized by the Hub using existing Task write authority; only the current claiming Worker receives them, and only for its matching non-terminal Task and live native execution. Pause, Resume, Append Message and Respond to Input use a correlated live request/reply over the existing Worker connection. Use the smallest shared control envelope and response shape justified by actual native protocol verification; do not add independent per-operation queues. This section authorizes the live control boundary, not a particular unverified wire format; the concrete frame and HTTP DTO contract must be reviewed in the implementing architecture change.
+
+A Hub receipt is not a native acceptance or observed application. Report explicit rejection, supported result or uncertainty; do not retry an ambiguous side-effecting command automatically. Correlate input responses to the active request; reject stale, duplicate or mismatched targets. The Worker owns live pending requests and local interaction state. Do not persist an offline queue, durable interaction/control history, additional Hub execution state, or new telemetry. A disconnected Worker or lost native control channel is unavailable; do not fabricate a live pending request on reconnect. Existing authorization, current connection fencing and bounded input handling apply.
+
 ## Task Handoff and Idempotency
 
 ```text
@@ -102,10 +108,11 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
 - **Process identity**: `executionRef` in `task.json` encodes the boot ID, the process-group ID, and the group leader's start time. Recovery compares these against the live system. See [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
 - **Recovery on start**:
   - process group gone: handling ended (report Finish, or a `confirmed` cancel);
-  - leader alive with a matching start time: re-adopt it. Cancel signals the group, and the Worker polls for the group to disappear before reporting Finish;
+  - leader alive with a matching start time: re-adopt process identity for observation and cancellation. A native bidirectional control channel must be verified independently; if lost, report live control unavailable, and safely end handling if it cannot be recovered. Cancel signals the group, and the Worker polls for the group to disappear before reporting Finish;
   - anything else: `uncertain`, and the group is never signalled.
 - **Pending cancels**: `worker.hello` lists the Worker's retained Task IDs, so the Hub replays unacknowledged `task.cancel` while handling `hello`.
 - **Flush**: The Worker flushes unacknowledged HTTP Progress/Result/Finish/Deliverable writes (guarded against concurrent duplicate finish posts) and WSS cancel reports. It never blindly resubmits.
+- **Bounded interactive waiting**: a paused Task or genuinely pending native input retains its Slot until the fixed [interactive wait limit](storage.md#fixed-constants), or the Task's execution timeout if earlier. The Worker records the waiting deadline locally, does not reset it on reconnect, and invalidates pending interaction targets when it expires. On expiry, stop the owned execution and converge Finish using the same safety rules; do not reopen a terminal Task or automatically re-claim. A later continuation is a new Task with an optional preferred Session.
 - **Slot release**: A Slot is free only once its Task's Finish is acked, or once the Worker has itself observed the original process group gone (`confirmed`). An acknowledged `failed` or `uncertain` cancel never frees it; the Worker keeps probing and frees the Slot as soon as the group is observed gone, including after an operator kills it by hand. A Slot whose execution can never be shown to have ended stays occupied.
 
 ## Worker Local State, Control Socket, and Shutdown
