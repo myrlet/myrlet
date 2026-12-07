@@ -46,6 +46,7 @@ subtle = "2.6"
 rand = "0.8"
 libc = "0.2"
 tempfile = "3.27"
+tower = { version = "0.5", features = ["util"] }
 base64 = "0.22"
 flate2 = "1.0"
 

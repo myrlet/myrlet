@@ -256,8 +256,6 @@ impl IntoResponse for ApiError {
 /// Startup configuration failure; never echoes secret material.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("MYRLET_ADMIN_TOKEN must be set to a non-empty value")]
-    MissingAdminToken,
     #[error("bind address {0:?} is not a valid socket address")]
     InvalidBindAddr(String),
     #[error("hub/hub.yaml is not valid YAML: {message}")]

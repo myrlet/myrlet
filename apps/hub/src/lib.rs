@@ -4,6 +4,7 @@ pub mod auth;
 pub mod config;
 pub mod error;
 pub mod http;
+pub mod local_admin;
 pub mod maintenance;
 pub mod state;
 pub mod wakeup;
@@ -48,6 +49,9 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
         .await?;
     let hub_id = store.hub_id().await?;
     let state = HubState::new(config.clone(), Arc::new(store), hub_id);
+    // Local Root is available only after the instance lock is held, and lives beside the
+    // Hub rather than on any TCP listener.
+    let _admin_socket = local_admin::spawn_admin_socket(state.clone())?;
     let listener = TcpListener::bind(config.bind_addr).await?;
     // Report the address the kernel actually assigned, so tests and operators using a
     // wildcard or port-0 `bindAddr` can discover the listening endpoint from the log.
@@ -65,6 +69,7 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
     loop {
         tokio::select! {
             result = &mut server => {
+                local_admin::remove_socket(&state.config.home);
                 result?;
                 return Ok(());
             }

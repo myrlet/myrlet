@@ -4,6 +4,7 @@
 compile_error!("Myrlet V1 is Unix-only");
 
 mod activity;
+mod admin;
 mod api;
 mod archive;
 mod bundle;
@@ -14,6 +15,7 @@ mod deliverable;
 mod id;
 mod inventory;
 mod local;
+mod local_admin;
 mod lock;
 mod paths;
 mod progress;
@@ -33,6 +35,7 @@ pub const WORKER_PROTOCOL_VERSION: &str = "myrlet.worker/1";
 pub const SNAPSHOT_SCHEMA_VERSION: &str = "myrlet.snapshot/v1";
 
 pub use activity::*;
+pub use admin::*;
 pub use api::*;
 pub use archive::*;
 pub use bundle::*;
@@ -43,6 +46,7 @@ pub use deliverable::*;
 pub use id::*;
 pub use inventory::*;
 pub use local::*;
+pub use local_admin::*;
 pub use lock::*;
 pub use paths::*;
 pub use progress::*;

@@ -29,6 +29,7 @@ export interface WorkspaceChromeProps {
   readonly onDisconnect: () => void;
   readonly onOpenShortcuts: () => void;
   readonly onOpenCapabilities: () => void;
+  readonly onOpenAdminAccess: () => void;
   readonly settings: SecurityTrustSettings | null;
   readonly settingsBusy: boolean;
   readonly settingsError: string | null;
@@ -70,6 +71,7 @@ export function WorkspaceChrome({
   onDisconnect,
   onOpenShortcuts,
   onOpenCapabilities,
+  onOpenAdminAccess,
   settings,
   settingsBusy,
   settingsError,
@@ -135,6 +137,7 @@ export function WorkspaceChrome({
           onDisconnect={onDisconnect}
           onOpenShortcuts={onOpenShortcuts}
           onOpenCapabilities={onOpenCapabilities}
+          onOpenAdminAccess={onOpenAdminAccess}
           settings={settings}
           settingsBusy={settingsBusy}
           settingsError={settingsError}

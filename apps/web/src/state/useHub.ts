@@ -7,9 +7,10 @@
  *   `TaskGraphView` (`localStorage["myrlet.atlas.positions"]`).
  * - This hook owns the authenticated session, Snapshot, SSE loop, and Worker
  *   commands, and composes session cleanup for the hooks above.
- * - The Admin bearer token lives in memory (React ref/state) plus one
- *   two-hour `sessionStorage` entry owned by `authTokenCache`, so a page reload
- *   can restore it. It is never written to `localStorage`, URLs, or logs.
+ * - The Web Admin Token is never in JavaScript: it lives only in the Hub-set
+ *   HttpOnly `myrlet_admin` cookie, which persists across reloads and browser
+ *   restarts. Restoring a session is one credentialed Snapshot read; a rejected
+ *   cookie simply shows the login gate.
  * - SSE frames are invalidation hints. On each hint we debounce a lightweight
  *   Snapshot refresh (plus a silent selected Task refresh) rather than trusting
  *   the frame payload as state.
@@ -26,7 +27,6 @@ import type {
   UpdateSecurityTrustRequest,
   WorkerRecord,
 } from "../api/types";
-import { clearAuthToken, loadAuthToken, saveAuthToken } from "./authTokenCache";
 import { clearActivityCache } from "./activityRange";
 import { useCapabilities } from "./useCapabilities";
 import { useWorkspaces } from "./useWorkspaces";
@@ -118,7 +118,7 @@ function mergeIntent(
  */
 export function useHub() {
   const [connection, setConnection] = useState<ConnectionStatus>("disconnected");
-  const [baseUrl, setBaseUrl] = useState<string>(defaultBaseUrl);
+  const baseUrl = defaultBaseUrl();
   const [session, setSession] = useState<HubSession | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -190,12 +190,10 @@ export function useHub() {
         window.clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = null;
       }
-      // A rejected token must not survive in storage to be retried on reload.
-      clearAuthToken();
       clearViewData();
       setSession(null);
       setConnection("disconnected");
-      setError("The Hub rejected this Admin Bearer Token. Check the token and connect again.");
+      setError("The Hub rejected the Web Admin session. Sign in again.");
       return true;
     },
     [clearViewData],
@@ -352,89 +350,93 @@ export function useHub() {
       window.clearTimeout(refreshTimerRef.current);
       refreshTimerRef.current = null;
     }
-    clearAuthToken();
     resetViewState();
     setSession(null);
     setConnection("disconnected");
     setError(null);
   }, [resetViewState]);
 
-  const connect = useCallback(
-    async (rawBaseUrl: string, rawToken: string): Promise<boolean> => {
-      const token = rawToken.trim();
-      const nextBaseUrl = rawBaseUrl.trim();
-
-      if (token === "") {
-        setError("An Admin Bearer Token is required.");
+  /**
+   * Restore the session the Hub's HttpOnly cookie already carries.
+   *
+   * The token is never in JavaScript, so a page reload reconnects by making one
+   * credentialed read: a valid cookie yields the Snapshot and the workspace mounts;
+   * a missing or rejected cookie leaves the login gate in place. There is no Hub
+   * origin picker because the cookie is same-origin only.
+   */
+  const restore = useCallback(async (): Promise<boolean> => {
+    const client = new HubClient({ baseUrl: defaultBaseUrl() });
+    clientRef.current = client;
+    setConnection("connecting");
+    setError(null);
+    try {
+      const initial = await client.getSnapshot();
+      if (clientRef.current !== client) {
         return false;
       }
-
-      streamRef.current?.abort();
-      streamRef.current = null;
-      if (refreshTimerRef.current !== null) {
-        window.clearTimeout(refreshTimerRef.current);
-        refreshTimerRef.current = null;
+      applySnapshot(initial);
+      await loadSettings(client);
+      if (clientRef.current !== client) {
+        return false;
       }
+      setSession({ baseUrl: client.baseUrl });
+      startEventStream(client);
+      return true;
+    } catch (connectError) {
+      if (clientRef.current !== client) {
+        return false;
+      }
+      clientRef.current = null;
       resetViewState();
-
-      const client = new HubClient({ baseUrl: nextBaseUrl, token });
-      clientRef.current = client;
-      setBaseUrl(client.baseUrl);
-      setConnection("connecting");
-      setError(null);
-
-      try {
-        const initial = await client.getSnapshot();
-        if (clientRef.current !== client) {
-          return false;
-        }
-        applySnapshot(initial);
-        await loadSettings(client);
-        if (clientRef.current !== client) {
-          return false;
-        }
-        // Only a token the Hub has accepted becomes the two-hour session entry.
-        // A restore keeps the original deadline; a fresh acceptance starts one.
-        const cached = loadAuthToken();
-        if (cached === null || cached.baseUrl !== client.baseUrl || cached.token !== token) {
-          saveAuthToken(client.baseUrl, token);
-        }
-        setSession({ baseUrl: client.baseUrl });
-        // Connected is set only by the SSE `onOpen` handler, once the stream is
-        // actually open; a Snapshot read alone does not prove a live stream.
-        startEventStream(client);
-        return true;
-      } catch (connectError) {
-        if (clientRef.current !== client) {
-          return false;
-        }
-        clientRef.current = null;
-        if (connectError instanceof HubApiError && connectError.status === 401) {
-          clearAuthToken();
-        }
-        resetViewState();
-        setSession(null);
-        setConnection("disconnected");
+      setSession(null);
+      setConnection("disconnected");
+      // A missing session is the ordinary first visit, not an error.
+      if (!(connectError instanceof HubApiError && connectError.status === 401)) {
         setError(describeConnectionError(connectError));
-        return false;
       }
-    },
-    [applySnapshot, loadSettings, resetViewState, startEventStream],
-  );
+      return false;
+    }
+  }, [applySnapshot, loadSettings, resetViewState, startEventStream]);
 
   /**
-   * Restore the cached Admin session after a page reload. The entry carries the
-   * only Hub origin its token may be sent to, so a restore reconnects to that
-   * origin instead of this page's default. `loadAuthToken` already discarded
-   * an expired entry. Runs once per mount: a reload is the only restore point.
+   * Finish login after the native same-origin form set the HttpOnly cookie, then
+   * restore the session from it. The form itself is submitted by the browser, never
+   * by application JavaScript, so the token never enters this code.
+   */
+  const completeLogin = useCallback(async (): Promise<boolean> => restore(), [restore]);
+
+  /** End this browser's session: clear the cookie, then drop all session state. */
+  const logout = useCallback(async () => {
+    clientRef.current = null;
+    streamRef.current?.abort();
+    streamRef.current = null;
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+    }
+    resetViewState();
+    setSession(null);
+    setConnection("disconnected");
+    setError(null);
+    try {
+      await fetch("/v1/auth/web/logout", { method: "POST", credentials: "same-origin" });
+    } catch {
+      // The local state is already gone; a failed cookie clear is retried next load.
+    }
+  }, [disconnect]);
+
+  /**
+   * Restore the cookie session on mount, and again after the native login form
+   * redirects back. The login form reloads `/?signed-in=1`, which is this page's
+   * only cross-load signal. Runs once; subsequent loads re-check the cookie.
    */
   useEffect(() => {
-    const cached = loadAuthToken();
-    if (cached === null) {
-      return;
+    const signedIn = window.location.search.includes("signed-in=1");
+    if (signedIn) {
+      window.history.replaceState(null, "", window.location.pathname);
     }
-    void connect(cached.baseUrl, cached.token);
-  }, []);
+    void restore();
+  }, [restore]);
 
   /**
    * Run one authenticated command, then refresh Snapshot and the selected Task.
@@ -538,7 +540,9 @@ export function useHub() {
     baseUrl,
     session,
     error,
-    connect,
+    restore,
+    completeLogin,
+    logout,
     disconnect,
 
     /** The live session client, read-only for callers that page their own data. */

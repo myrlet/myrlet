@@ -33,9 +33,30 @@ The binaries land under `target/release/`.
 
 ```bash
 export MYRLET_HOME=/var/lib/myrlet
-export MYRLET_ADMIN_TOKEN='<long-random-secret>'
 hub
 ```
+
+The Hub starts with no Admin credential; it does not read `MYRLET_ADMIN_TOKEN`. The Hub creates `$MYRLET_HOME/hub/admin.sock` (`0600`) once it holds `hub/hub.lock`.
+
+### 1a. Bootstrap the first Admin
+
+Hub Local Root is the first-Admin path and the recovery path. It is available only to the OS administrator on the Hub host, over the local socket, never over HTTP:
+
+```bash
+# On another trusted operator machine, start a Device Authorization login and note the Request ID:
+MYRLET_HUB_URL='https://hub.example.invalid' myrlet auth login
+
+# On the Hub host, approve that request over Local Root:
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>
+```
+
+The operator machine then receives and stores its own per-device credential at `$MYRLET_HOME/credentials.json` (`0600`), bound to the Hub's `hubId` and origin. Create the shared Web Admin Token when browser access is wanted; it is printed once:
+
+```bash
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local web-token create
+```
+
+Further CLI devices run `myrlet auth login` and are approved with `myrlet auth devices approve <request-id>` from an existing Admin or the Web UI. Revoke a lost device with `myrlet auth devices revoke <credential-id>`; only Local Root can `devices revoke-all`. In a container, run these as UID 0 inside the Hub container, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet auth local devices approve <request-id>`.
 
 The Hub listens on `127.0.0.1:4140` by default and serves the Web UI same-origin. Configuration lives only in `$MYRLET_HOME/hub/hub.yaml`; environment variables never override it. To serve the API without the Web UI, set `uiEnabled: false` there. See [`hub.yaml`](../architecture/storage.md#hubyaml) for the accepted keys and [Fixed constants](../architecture/storage.md#fixed-constants) for the bounds. Put a TLS reverse proxy in front of the Hub for any non-loopback network.
 
@@ -43,7 +64,7 @@ The Hub holds `hub/hub.lock` for its process lifetime. A second Hub on the same 
 
 ### 2. Configure, enroll, and pair a Worker
 
-In an Admin shell with `MYRLET_ADMIN_TOKEN` set, request a one-time enrollment code and deliver the `enrollmentCode` value to the Worker operator through a private channel. When the Hub uses a private CA, also point the Admin CLI at the CA bundle:
+In an Admin shell (one that has run `myrlet auth login` and stored a credential), request a one-time enrollment code and deliver the `enrollmentCode` value to the Worker operator through a private channel. When the Hub uses a private CA, also point the Admin CLI at the CA bundle:
 
 ```bash
 export MYRLET_HUB_URL='https://hub.example.invalid'
@@ -127,7 +148,6 @@ For the Hub-only image, also set `bindAddr: 0.0.0.0:4140` in `hub/hub.yaml`; the
 ```bash
 # Hub only: API and, by default, the built-in Web UI on the same origin
 docker run --rm \
-  -e MYRLET_ADMIN_TOKEN="$MYRLET_ADMIN_TOKEN" \
   -v /var/lib/myrlet:/var/lib/myrlet \
   -p 127.0.0.1:4140:4140 \
   ghcr.io/myrlet/hub:edge
@@ -135,12 +155,13 @@ docker run --rm \
 # All-in-one local/homelab: Hub, Web UI, and an auto-paired local Worker.
 # The shared data root needs the operator's explicit acknowledgement.
 docker run --rm \
-  -e MYRLET_ADMIN_TOKEN="$MYRLET_ADMIN_TOKEN" \
   -e MYRLET_WORKER_EXECUTION_BOUNDARY=shared \
   -v /var/lib/myrlet:/var/lib/myrlet \
   -p 127.0.0.1:4140:4140 \
   ghcr.io/myrlet/myrlet:edge
 ```
+
+No shared Admin token is passed to either image. For a Hub-only container, bootstrap the first Admin as described in [Bootstrap the first Admin](#1a-bootstrap-the-first-admin) with `docker exec --user 0`. The all-in-one entrypoint bootstraps its own Admin credential over Local Root on first boot (see below).
 
 The all-in-one image always gives its Hub and local Worker one `MYRLET_HOME`, so it refuses to start unless the service environment sets exactly `MYRLET_WORKER_EXECUTION_BOUNDARY=shared`; the value is never defaulted. In a Compose file, add `MYRLET_WORKER_EXECUTION_BOUNDARY: shared` to the service `environment:`. See [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots).
 
@@ -148,7 +169,7 @@ The all-in-one image leaves the approval policy untouched. Its entrypoint approv
 
 #### All-in-one trust boundary
 
-Treat `ghcr.io/myrlet/myrlet` as a trusted local or demo deployment, not as an isolation boundary. The entrypoint exports `MYRLET_ADMIN_TOKEN` so it can enroll and approve its local Worker, and the local Worker and every Harness it launches inherit that environment. The Hub and the Worker also share the container, UID/GID `10001`, and `MYRLET_HOME`, so a Harness in this image can read the Hub Admin token and any Hub data the Worker can read.
+Treat `ghcr.io/myrlet/myrlet` as a trusted local or demo deployment, not as an isolation boundary. The container starts as root because Hub Local Root is the UID-0 peer that bootstraps the first Admin credential; the entrypoint runs the Hub and Worker as UID/GID `10001` (via `setpriv`) and keeps its own Admin CLI credential in the separate root-only `MYRLET_ADMIN_HOME` (`/var/lib/myrlet-operator`, mode `0700`/`0600`), never in the shared `MYRLET_HOME`. The Worker and every Harness therefore cannot read that credential, and no Admin credential is passed through the environment. The Hub, the Worker, and Harnesses still share the container and `MYRLET_HOME`, so data owned by UID `10001` remains readable to a Harness in this image.
 
 Do not use the all-in-one image to execute untrusted Agents or Harnesses. For production, run the Hub and each Worker separately and isolate every Worker in its own VM or container, as described in [Harness environment boundary](#harness-environment-boundary) and [Security operations](security.md). Environment sanitization and Hub/Worker separation are tracked in [#159](https://github.com/myrlet/myrlet/issues/159).
 

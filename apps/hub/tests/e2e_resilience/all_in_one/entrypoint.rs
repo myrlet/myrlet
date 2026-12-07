@@ -12,8 +12,6 @@ use std::time::{Duration, Instant};
 
 use myrlet_protocol::ensure_private_dir;
 
-use crate::harness::ADMIN_TOKEN;
-
 /// The entrypoint shipped in the image, located relative to this crate.
 fn entrypoint() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -96,6 +94,8 @@ pub(crate) fn pid_alive(pid: u32) -> bool {
 pub(crate) struct Entrypoint {
     pub(crate) child: Option<Child>,
     pub(crate) hub_url: String,
+    /// The data root this instance was started with.
+    pub(crate) home: PathBuf,
     /// The entrypoint's stderr, captured so a failure message can be asserted.
     pub(crate) log_path: PathBuf,
 }
@@ -114,6 +114,35 @@ impl Entrypoint {
     ) -> Self {
         let port = bind.rsplit(':').next().expect("port");
         let hub_url = format!("http://127.0.0.1:{port}");
+        // A fresh local Hub has no Admin credential. The production entrypoint creates one
+        // over Local Root, which accepts only UID 0; an unprivileged test process cannot
+        // claim that, so the fixture supplies the same kind of revocable per-device
+        // credential the operator bootstrap produces.
+        // Pre-seed the same root-only Admin home the entrypoint reads, because an
+        // unprivileged test process cannot be the UID-0 peer Local Root requires. The seed
+        // creates the schema and the credential in one SQLite file, so it must precede the
+        // Hub's first start. The entrypoint itself writes hub.yaml; create it here so the
+        // seed's store opens the same file the Hub will.
+        // Seed the Hub database with the SAME writer the Hub uses, so the schema, the
+        // stable hubId, and the credential row are created together before first start.
+        let admin_home = home.join("operator-home");
+        myrlet_protocol::ensure_private_dir(&admin_home).expect("admin home");
+        crate::harness::prepare_seeded_home(home, &hub_url);
+        // Copy the entrypoint's own credential into its root-only home.
+        std::fs::copy(
+            home.join("credentials.json"),
+            admin_home.join("credentials.json"),
+        )
+        .expect("copy admin credential into the root-only home");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                admin_home.join("credentials.json"),
+                std::fs::Permissions::from_mode(0o600),
+            )
+            .expect("admin credential mode");
+        }
         let log = std::fs::File::create(log_path).expect("create entrypoint log");
         // Configuration is YAML only: the test points the Hub at `hub/hub.yaml` before the
         // entrypoint starts, so no environment variable configures the bind address.
@@ -127,9 +156,10 @@ impl Entrypoint {
                 command.env_remove("MYRLET_WORKER_EXECUTION_BOUNDARY");
             }
         }
+        // The root-only Admin home is under the test's disposable tree, never /var.
         let child = command
             .env("MYRLET_HOME", home)
-            .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
+            .env("MYRLET_ADMIN_HOME", &admin_home)
             .env("MYRLET_HUB_BIN", hub)
             .env("MYRLET_WORKER_BIN", worker)
             .env("MYRLET_CLI_BIN", cli)
@@ -140,6 +170,7 @@ impl Entrypoint {
         Self {
             child: Some(child),
             hub_url,
+            home: home.to_path_buf(),
             log_path: log_path.to_path_buf(),
         }
     }
@@ -218,11 +249,11 @@ impl Entrypoint {
     /// Returns `None` while the Hub is still starting (a transport failure), so a poll can
     /// retry; a non-transport failure panics with the CLI's message.
     pub(crate) fn cli(&self, cli: &Path, home: &Path, args: &[&str]) -> Option<serde_json::Value> {
+        let operator_home = self.operator_home(home)?;
         let output = Command::new(cli)
             .args(args)
-            .env("MYRLET_HOME", home)
+            .env("MYRLET_HOME", &operator_home)
             .env("MYRLET_HUB_URL", &self.hub_url)
-            .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
             .stdin(Stdio::null())
             .output()
             .expect("run myrlet cli");
@@ -234,6 +265,36 @@ impl Entrypoint {
             panic!("myrlet {args:?} failed: {stderr}");
         }
         serde_json::from_slice(&output.stdout).ok()
+    }
+
+    /// The instance's operator credential home once bootstrapped (test accessor).
+    pub(crate) fn operator_home_for_test(&self) -> Option<PathBuf> {
+        self.operator_home(&self.home)
+    }
+
+    /// The operator credential home for this instance, or `None` before the entrypoint
+    /// has bootstrapped its Admin credential.
+    ///
+    /// The entrypoint keeps its Admin CLI credential in the root-only `MYRLET_ADMIN_HOME`
+    /// (under the test's disposable tree here). This fixture copies it into a separate
+    /// operator home so a test can never disturb the entrypoint's own copy, exactly as a
+    /// remote operator's `myrlet auth login` produces an independent credential.
+    fn operator_home(&self, home: &Path) -> Option<PathBuf> {
+        let source = home.join("operator-home").join("credentials.json");
+        let operator_home = home.join("operator-home");
+        let target = operator_home.join("credentials.json");
+        if !target.exists() {
+            let bytes = std::fs::read(&source).ok()?;
+            myrlet_protocol::ensure_private_dir(&operator_home).expect("operator home");
+            std::fs::write(&target, bytes).expect("write operator credential");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))
+                    .expect("operator credential mode");
+            }
+        }
+        Some(operator_home)
     }
 
     /// Poll until `probe` returns a value, feeding it a CLI runner that returns `None`
@@ -329,11 +390,16 @@ pub(crate) fn enroll_extra_worker(
     other_home: &Path,
 ) -> String {
     let issued = {
+        // The extra Worker's own home carries no Admin credential; enroll with the
+        // entrypoint's operator credential, then pair into the other home.
+        let operator_home = entry
+            .operator_home_for_test()
+            .expect("entrypoint bootstrapped its Admin credential");
+        let operator_home = operator_home.as_path();
         let output = Command::new(cli)
             .args(["--json", "workers", "enroll"])
-            .env("MYRLET_HOME", other_home)
+            .env("MYRLET_HOME", operator_home)
             .env("MYRLET_HUB_URL", &entry.hub_url)
-            .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
             .stdin(Stdio::null())
             .output()
             .expect("run myrlet workers enroll");

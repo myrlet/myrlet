@@ -3,6 +3,7 @@
 //! Store tests own state semantics; these cases assert the HTTP status, WSS frame, or
 //! camelCase wire shape each Hub route adds on top. Shared fixtures live in [`common`].
 
+mod admin_auth;
 mod archive;
 mod auth;
 #[path = "../common/mod.rs"]

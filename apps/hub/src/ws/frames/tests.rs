@@ -17,7 +17,6 @@ use crate::config::HubConfig;
 use crate::state::{LiveWorker, CONNECTION_QUEUE};
 use myrlet_protocol::MyrletHome;
 
-const ADMIN: &str = "hub-test-admin-token";
 const WORKER: &str = "wkr_000000000000";
 
 /// One in-memory Hub with a paired, approved Worker. The returned `TempDir` must outlive
@@ -26,7 +25,6 @@ async fn hub_with_worker() -> (tempfile::TempDir, HubState, WorkerId) {
     let home = tempfile::tempdir().unwrap();
     let config = HubConfig {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
-        admin_token: ADMIN.to_string(),
         home: MyrletHome::resolve(Some(home.path())).unwrap(),
         shutdown_timeout_ms: 1_000,
         ui_enabled: false,

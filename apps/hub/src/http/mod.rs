@@ -17,6 +17,7 @@ use crate::error::{truncate_message, ApiError};
 use crate::state::HubState;
 
 pub mod allow;
+pub mod auth;
 pub mod capabilities;
 pub mod context;
 pub mod events;
@@ -40,6 +41,28 @@ pub fn build_router(state: HubState) -> Router {
         .route("/health", get(workers::health))
         .route("/v1/health", get(workers::health))
         .route("/v1/pair", post(workers::pair_worker))
+        .route(
+            "/v1/auth/device-requests",
+            post(auth::create_device_request),
+        )
+        .route("/v1/auth/device-token", post(auth::device_token))
+        .route("/v1/auth/web/login", post(auth::web_login))
+        .route("/v1/auth/web/logout", post(auth::web_logout))
+        .route("/v1/admin/device-requests", get(auth::list_device_requests))
+        .route(
+            "/v1/admin/device-requests/:request_id/approve",
+            post(auth::approve_device_request),
+        )
+        .route(
+            "/v1/admin/device-requests/:request_id/deny",
+            post(auth::deny_device_request),
+        )
+        .route("/v1/admin/credentials", get(auth::list_credentials))
+        .route(
+            "/v1/admin/credentials/:credential_id",
+            delete(auth::revoke_credential),
+        )
+        .route("/v1/admin/web-token/rotate", post(auth::rotate_web_token))
         .route("/v1/snapshot", get(events::snapshot))
         .route("/v1/stats", get(stats::stats))
         .route("/v1/events", get(events::events))
@@ -150,6 +173,10 @@ pub fn build_router(state: HubState) -> Router {
             "/v1/worker/tasks/:task_id/deliverable/links/:link_id",
             put(reports::register_link).delete(reports::delete_link),
         )
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auth::same_origin_guard,
+        ))
         .method_not_allowed_fallback(|uri: Uri| async move {
             let mut response = ApiError::method_not_allowed().into_response();
             if let Some(allow) = allow::allowed_methods(uri.path()) {

@@ -34,15 +34,31 @@ What the guard does and does not do:
 
 The all-in-one image (`ghcr.io/myrlet/myrlet`) always shares one data root, so its entrypoint refuses to start unless the service environment sets exactly `MYRLET_WORKER_EXECUTION_BOUNDARY=shared`. See [Deployment — Containers](deployment.md#containers). The rule is owned by [Authorization — Non-Invasive Harness Boundary](../architecture/authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 
-## Separate the Admin token
+## Keep Admin credentials on trusted operator machines
 
-`MYRLET_ADMIN_TOKEN` authenticates the Admin principal. It can administer Workers, credentials, capabilities, Workspaces, and catalogs, so:
+Admin has three credential surfaces, owned by [Authorization — Admin credential lifecycle](../architecture/authorization.md#admin-credential-lifecycle):
 
-- Keep it in a separate trusted operator environment.
-- Never expose it to a Worker or Harness environment unless Admin authority is intentionally granted there.
-- Do not put it in Task prompts, commands, repository files, images, or logs.
+- **Hub Local Root** is an OS capability over `$MYRLET_HOME/hub/admin.sock`, accepted only from the OS administrator (UID 0). It is used only by `myrlet auth local ...` on the Hub host (or `docker exec --user 0`), never over HTTP.
+- **Admin CLI credentials** are per-device and independently revocable. Run `myrlet auth login` on the operator machine, approve the request, and the CLI stores the credential in `$MYRLET_HOME/credentials.json` (`0600`). Never run remote `auth login` under a Worker/Harness identity, and never place an Admin credential in a shared Hub/Worker runtime root.
+- **The Web Admin Token** is one shared token per Hub, kept only in the browser's HttpOnly cookie. It is created and rotated from the Hub host.
+
+Rules for all three:
+
+- Keep them in a separate trusted operator environment.
+- Never expose them to a Worker or Harness environment. The Worker does not inject Admin credentials into Harnesses.
+- Do not put them in Task prompts, commands, repository files, images, or logs.
+- `MYRLET_ADMIN_TOKEN` remains an optional CLI-only override for non-interactive use; it is an ordinary revocable Admin credential and never grants Local Root.
 
 A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned tier. There is no separate Agent credential.
+
+To recover access, use Local Root on the Hub host:
+
+```bash
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices list
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local web-token create
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices revoke-all
+```
 
 ## Use verified TLS beyond loopback
 
@@ -72,7 +88,11 @@ Use the complete rotation lifecycle in [Hub and Worker management — Rotate and
 
 ## Secure the Web UI
 
-The Web UI requires an Admin credential and is served same-origin by the Hub with a restrictive CSP. The token is kept in memory and in one origin-bound `sessionStorage` entry with a two-hour expiry; it is cleared on disconnect or `401`. Do not copy the token into URLs, `localStorage`, screenshots, or shared browser profiles.
+The Web UI is served same-origin by the Hub with a restrictive CSP and authenticates with the shared Web Admin Token. The token is submitted once through a native login form and kept only in a persistent HttpOnly `myrlet_admin` cookie (`SameSite=Strict`, `Secure` on HTTPS); it never enters JavaScript, browser storage, or URLs. The cookie lasts up to 365 days of browser persistence with no application expiry, so treat it like the token itself.
+
+- Rotate the Web Admin Token (`myrlet auth web-token rotate` or `auth local web-token rotate`) whenever it may have leaked; every existing browser cookie is rejected immediately.
+- Logging out clears only that browser's cookie; it does not rotate the shared token.
+- Do not copy the token into screenshots, shared browser profiles, or ticketing systems. V1 has no per-browser identity: every browser using the token has full Admin authority.
 
 ## Review the trust gate and capabilities
 

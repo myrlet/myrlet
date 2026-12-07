@@ -59,6 +59,21 @@ This is the authoritative reference for exact CLI syntax and behavior. The [Myrl
 | `myrlet [--json] context skills read <task-id> <name> [path] [--cursor <c>]` | None; local Worker socket | The selected skill's `SKILL.md` or one relative file, as a bounded page |
 | `myrlet [--json] policy show` | Owner or Admin | Read the Worker approval policy |
 | `myrlet [--json] policy set --auto-approve <bool>` | Admin | Enable or disable automatic Worker approval |
+| `myrlet [--json] auth login` | None; Device Authorization | Start Device Authorization, show the request ID/user code/verification URL, poll, and store the one-time credential at `$MYRLET_HOME/credentials.json` (`0600`) |
+| `myrlet [--json] auth status` | None | Show the stored Admin credential's Hub origin and credential ID without sending it |
+| `myrlet [--json] auth logout` | None | Clear the local Admin credential file; does not revoke the server-side credential |
+| `myrlet [--json] auth devices list` | Admin | Pending Admin CLI Device Authorization requests and issued Admin CLI credentials (their IDs are what `auth devices revoke` takes); device codes are never shown |
+| `myrlet [--json] auth devices approve <request-id>` | Admin | Approve one pending Device Authorization request |
+| `myrlet [--json] auth devices deny <request-id>` | Admin | Deny one pending Device Authorization request |
+| `myrlet [--json] auth devices revoke <credential-id>` | Admin | Revoke another Admin CLI credential; self-revocation is refused |
+| `myrlet [--json] auth web-token rotate` | Admin CLI only | Rotate the shared Web Admin Token; prints the new token once |
+| `myrlet [--json] auth local devices list` | Local Root | Pending Device Authorization requests and issued credentials over `$MYRLET_HOME/hub/admin.sock` |
+| `myrlet [--json] auth local devices approve <request-id>` | Local Root | Approve one request over the local socket |
+| `myrlet [--json] auth local devices deny <request-id>` | Local Root | Deny one request over the local socket |
+| `myrlet [--json] auth local devices revoke <credential-id>` | Local Root | Revoke one Admin CLI credential over the local socket |
+| `myrlet [--json] auth local devices revoke-all` | Local Root | Revoke every remote Admin credential, clear the Web token, and invalidate pending requests |
+| `myrlet [--json] auth local web-token create` | Local Root | Create the initial Web Admin Token; prints it once |
+| `myrlet [--json] auth local web-token rotate` | Local Root | Replace the Web Admin Token; prints it once |
 
 `--json` may appear before or after the subcommand. Diagnostics write to `stderr`; structured output writes to `stdout`.
 
@@ -81,9 +96,12 @@ This is the authoritative reference for exact CLI syntax and behavior. The [Myrl
 
 The CLI presents the credential the command needs and never selects or infers a tier; the Hub decides.
 
-- Admin commands (`workers enroll/rotate/revoke/approve/update`, `capabilities add/remove`, `workspaces add/update/remove`, `prompts put`, `skills put`, `bindings set`, `policy set`) require `MYRLET_ADMIN_TOKEN`. They never fall back to a Worker credential.
-- Worker and Owner commands use the Hub-issued Worker credential at `$MYRLET_HOME/worker/credentials.json` when no Admin token is set. A `worker`-tier credential is limited to its claimed Task and one-hop related summaries; an `owner`-tier credential adds global reads and Task coordination under the Task ownership rules.
-- With `MYRLET_ADMIN_TOKEN` set, every command uses the Admin credential. The Admin principal cannot impersonate Worker execution operations.
+- Credential lookup order is: explicit `MYRLET_ADMIN_TOKEN`, a readable root-level `$MYRLET_HOME/credentials.json`, then `$MYRLET_HOME/worker/credentials.json` only when the root-level file is absent or unreadable. A readable but Hub-rejected or Hub-mismatched Admin credential fails closed; it never silently downgrades to Worker authority.
+- Admin commands (`workers enroll/rotate/revoke/approve/update`, `capabilities add/remove`, `workspaces add/update/remove`, `prompts put`, `skills put`, `bindings set`, `policy set`, and the `auth` family) require an Admin credential. They never fall back to a Worker credential.
+- A Worker or Owner Agent uses the Hub-issued Worker credential at `$MYRLET_HOME/worker/credentials.json`. A `worker`-tier credential is limited to its claimed Task and one-hop related summaries; an `owner`-tier credential adds global reads and Task coordination under the Task ownership rules.
+- `myrlet auth login` obtains a per-device Admin CLI credential through Device Authorization; it stores `hubId`, the canonical Hub origin, a credential ID, and the token at `$MYRLET_HOME/credentials.json` (`0600`). `myrlet auth logout` clears that file but does not revoke the server-side credential.
+- Before sending a stored Admin credential, the CLI checks that the configured Hub origin matches the stored origin and probes `GET /v1/health` for the stored `hubId`; a mismatch fails locally without sending the token. `MYRLET_ADMIN_TOKEN`, when set, is an ordinary revocable Admin credential and is sent only to the configured Hub.
+- `myrlet auth local ...` selects Hub Local Root only. It connects to `$MYRLET_HOME/hub/admin.sock`, ignores `MYRLET_HUB_URL` and `MYRLET_ADMIN_TOKEN`, and never falls back to HTTP; the Hub accepts it only from the OS administrator.
 - A valid credential with an insufficient tier receives `403 Forbidden` with `requiredTier` and `currentTier`; an owner-tier Worker without authority on the Task receives `403 NotTaskOwner` with no tier fields. An invalid or missing credential receives `401`. A Task outside a Worker's visibility boundary reads as `404`.
 
 The tier model is owned by [Authorization — Principals and permission tiers](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#principals-and-permission-tiers); read visibility by [Authorization — Task read visibility](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#task-read-visibility).
@@ -112,6 +130,6 @@ Task `requiredCapabilities` and a Worker's `worker.yaml` `capabilities` must nam
 
 - `MYRLET_HUB_URL`: Hub base URL (default `http://127.0.0.1:4140`).
 - `MYRLET_HUB_CA_FILE`: optional additional PEM CA bundle for a private-CA Hub; the CLI still verifies the chain and hostname.
-- `MYRLET_ADMIN_TOKEN`: Hub Admin bearer token, required for Admin commands (never printed).
-- `MYRLET_HOME`: data root; supplies the Worker credential for Worker/Owner commands and the control socket for execution-local commands.
+- `MYRLET_ADMIN_TOKEN`: optional CLI-only Admin override for non-interactive use (never printed, never grants Local Root); sent only to the configured Hub.
+- `MYRLET_HOME`: data root; supplies the stored Admin credential and the Worker credential, and locates the Worker control socket and the Hub-local `hub/admin.sock`.
 - Exit codes: `0` success, `1` Hub/network/decode/IO error, `2` CLI usage or missing env.

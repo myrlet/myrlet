@@ -17,8 +17,13 @@ pub use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 pub use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
-/// Operator-provisioned Admin token used by every test Hub.
+/// Admin CLI credential seeded into every test Hub's store.
+///
+/// The Hub no longer accepts a Hub-wide environment token; each test Hub seeds this
+/// ordinary revocable credential so existing scenarios exercise the real per-device path.
 pub const ADMIN: &str = "hub-test-admin-token";
+/// The stable credential ID seeded alongside [`ADMIN`].
+pub const ADMIN_CREDENTIAL_ID: &str = "adm_test_000000000";
 
 /// The `Myrlet-Connection-Id` header a Worker HTTP write must carry.
 pub const CONNECTION_HEADER: &str = "Myrlet-Connection-Id";
@@ -40,7 +45,6 @@ pub struct Hub {
 fn config(ui_enabled: bool, home: &tempfile::TempDir) -> HubConfig {
     HubConfig {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
-        admin_token: ADMIN.to_string(),
         home: MyrletHome::resolve(Some(home.path())).unwrap(),
         shutdown_timeout_ms: 1_000,
         ui_enabled,
@@ -62,11 +66,13 @@ pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
     let home = tempfile::tempdir().unwrap();
     let mut config = config(true, &home);
     adjust(&mut config);
-    let state = HubState::new(
-        config,
-        Arc::new(HubStore::open_in_memory().unwrap()),
-        "hub_test".to_string(),
-    );
+    let store = Arc::new(HubStore::open_in_memory().unwrap());
+    let state = HubState::new(config, store, "hub_test".to_string());
+    state
+        .store
+        .seed_admin_credential(ADMIN_CREDENTIAL_ID.to_string(), ADMIN.to_string(), 0)
+        .await
+        .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let _wakeup = myrlet_hub::wakeup::spawn_wakeup_loop(&state);
@@ -95,6 +101,41 @@ impl Hub {
     }
 
     /// Send one raw request with an explicit `Myrlet-Connection-Id` header.
+    /// Send one request carrying a `Cookie` header (the Web Admin session).
+    pub async fn request_with_cookie(
+        &self,
+        method: &str,
+        path: &str,
+        cookie: &str,
+    ) -> (u16, Value) {
+        let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
+        let response = reqwest::Client::new()
+            .request(method, format!("{}{path}", self.base))
+            .header("Cookie", cookie)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        (status, response.json().await.unwrap_or(Value::Null))
+    }
+
+    /// Open the global SSE stream authenticated by the Web Admin cookie.
+    pub async fn open_events_cookie(&self, cookie: &str, cursor: Option<u64>) -> SseStream {
+        let path = match cursor {
+            Some(seq) => format!("/v1/events?cursor={seq}"),
+            None => "/v1/events".to_string(),
+        };
+        let response = reqwest::Client::new()
+            .get(format!("{}{path}", self.base))
+            .header("Cookie", cookie)
+            .header("Accept", "text/event-stream")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 200, "SSE open rejected");
+        SseStream::new(response)
+    }
+
     pub async fn request_with(
         &self,
         method: &str,
@@ -486,18 +527,24 @@ fn find_double_newline(buffer: &[u8]) -> Option<usize> {
 
 /// Open the global SSE stream as `token` and assert it was authorized.
 pub async fn open_events(hub: &Hub, token: &str, cursor: Option<u64>) -> SseStream {
+    open_events_to(hub, &hub.base, token, cursor).await
+}
+
+/// Open the global SSE stream against an alternate base URL (a backpressure proxy).
+pub async fn open_events_to(hub: &Hub, base: &str, token: &str, cursor: Option<u64>) -> SseStream {
     let path = match cursor {
         Some(seq) => format!("/v1/events?cursor={seq}"),
         None => "/v1/events".to_string(),
     };
     let response = reqwest::Client::new()
-        .get(format!("{}{path}", hub.base))
+        .get(format!("{base}{path}"))
         .bearer_auth(token)
         .header("Accept", "text/event-stream")
         .send()
         .await
         .unwrap();
     assert_eq!(response.status().as_u16(), 200, "SSE open rejected");
+    let _ = hub;
     SseStream::new(response)
 }
 

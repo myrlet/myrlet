@@ -151,6 +151,36 @@ impl From<StoreError> for ApiError {
                 "the event cursor is older than the retained window; reload the snapshot",
             ),
             StoreError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized", UNAUTHORIZED),
+            StoreError::DeviceDenied => (
+                StatusCode::FORBIDDEN,
+                "DeviceAuthorizationDenied",
+                "the device authorization request was denied",
+            ),
+            StoreError::DeviceExpired => (
+                StatusCode::GONE,
+                "DeviceAuthorizationExpired",
+                "the device authorization request expired",
+            ),
+            StoreError::DeviceConsumed => (
+                StatusCode::GONE,
+                "DeviceAuthorizationConsumed",
+                "the device authorization request was already redeemed",
+            ),
+            StoreError::RateLimited => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "DeviceAuthorizationRateLimited",
+                "too many device authorization requests; retry in a minute",
+            ),
+            StoreError::CannotRevokeOwnCredential => (
+                StatusCode::FORBIDDEN,
+                "CannotRevokeOwnCredential",
+                "a remote admin cannot revoke the credential authenticating the request",
+            ),
+            StoreError::WebAdminTokenNotProvisioned => (
+                StatusCode::CONFLICT,
+                "WebAdminTokenNotProvisioned",
+                "no Web Admin Token is provisioned; create one with Local Root",
+            ),
             StoreError::Internal(cause) => {
                 tracing::error!(%cause, "internal store failure");
                 (StatusCode::INTERNAL_SERVER_ERROR, "InternalError", INTERNAL)

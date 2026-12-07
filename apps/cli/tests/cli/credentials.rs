@@ -34,9 +34,9 @@ async fn worker_tier_commands_use_the_worker_credential_and_admin_commands_do_no
     )
     .await;
     assert_eq!(code, ExitCode::from(2u8));
-    assert!(err.contains("MYRLET_ADMIN_TOKEN"), "{err}");
+    assert!(err.contains("Admin credential"), "{err}");
 
-    // With the Admin token present the same command is allowed.
+    // With an explicit Admin override the same command is allowed.
     let (code, out, err) = run_with_home(
         &[
             "--json",

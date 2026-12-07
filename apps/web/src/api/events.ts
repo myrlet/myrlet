@@ -1,17 +1,18 @@
 /**
  * Fetch-based SSE reader for Hub invalidation hints.
  *
- * Why `fetch` and not `EventSource`: a browser `EventSource` cannot attach an
- * `Authorization: Bearer <admin-token>` header, while the Hub requires one on
- * `/v1/events`. This module owns frame parsing and the stream loop; the HTTP
- * client owns reads, writes, and session construction.
+ * Why `fetch` and not `EventSource`: the Hub authenticates the Admin SSE stream with
+ * the same-origin HttpOnly `myrlet_admin` cookie, and a `fetch` reader lets this
+ * module carry credentials, resume with `Last-Event-ID`, and surface typed failures.
+ * This module owns frame parsing and the stream loop; the HTTP client owns reads,
+ * writes, and session construction.
  */
 
 import type { HubEventEnvelope } from "./types";
 import {
   HubApiError,
-  bearerHeader,
   buildUrl,
+  credentialedRequest,
   errorFromBody,
   isAbortError,
   parseJson,
@@ -40,7 +41,6 @@ export interface EventStreamHandlers {
 
 export interface EventStreamOptions {
   readonly baseUrl: string;
-  readonly token: string;
   readonly cursor: number | null | undefined;
   readonly signal: AbortSignal;
   readonly handlers: EventStreamHandlers;
@@ -115,7 +115,6 @@ async function readStreamError(response: Response): Promise<HubApiError> {
  */
 export async function openEventStream({
   baseUrl,
-  token,
   cursor,
   signal,
   handlers,
@@ -123,7 +122,6 @@ export async function openEventStream({
   const headers: Record<string, string> = {
     Accept: "text/event-stream",
     "Cache-Control": "no-cache",
-    ...bearerHeader(token),
   };
   if (typeof cursor === "number" && Number.isFinite(cursor) && cursor > 0) {
     headers["Last-Event-ID"] = String(cursor);
@@ -136,6 +134,7 @@ export async function openEventStream({
       headers,
       signal,
       cache: "no-store",
+      ...credentialedRequest(),
     });
   } catch (error) {
     if (signal.aborted || isAbortError(error)) {

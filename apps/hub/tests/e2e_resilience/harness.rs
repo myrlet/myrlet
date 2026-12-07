@@ -1,7 +1,7 @@
 //! Shared cross-process harness: real binaries, spawned daemons, a loopback Hub, and a
 //! `myrlet` CLI bound to one disposable home.
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -265,13 +265,13 @@ async fn try_start_hub_on_port(
     // The bind address comes from `hub/hub.yaml` alone; environment variables never
     // override it.
     write_hub_yaml(home, port);
-    let mut guard = spawn_daemon(
-        hub,
-        &[
-            ("MYRLET_HOME", env_home),
-            ("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN),
-        ],
-    );
+    // Seed before the Hub opens the database so its single writer never races a second
+    // connection. The seed is an ordinary revocable Admin credential.
+    if !home.join("hub").join("hub.sqlite").exists() {
+        seed_admin_credential(home);
+        write_admin_credentials_file(home, home, &url);
+    }
+    let mut guard = spawn_daemon(hub, &[("MYRLET_HOME", env_home)]);
     let health = format!("{url}/v1/health");
     let client = reqwest::Client::new();
     let deadline = Instant::now() + limit;
@@ -291,6 +291,130 @@ async fn try_start_hub_on_port(
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     None
+}
+
+/// Seed one Admin CLI credential into a fresh Hub data root before the Hub starts and
+/// write the matching operator credential file at its root.
+///
+/// This models the trusted-operator precondition of a fresh local Hub: the entrypoint or
+/// operator already holds one revocable Admin CLI credential. The all-in-one fixture uses
+/// it because Local Root requires UID 0, which an unprivileged test process cannot claim.
+pub(crate) fn prepare_seeded_home(home: &Path, hub_url: &str) {
+    seed_admin_credential(home);
+    write_admin_credentials_file(home, home, hub_url);
+}
+
+/// Seed one Admin CLI credential into a fresh Hub data root before the Hub starts.
+///
+/// The production bootstrap is `myrlet auth login` plus Local Root approval over
+/// `hub/admin.sock`; Local Root accepts only UID 0, and the cross-process suite runs as an
+/// ordinary user. This precondition therefore inserts an ordinary revocable credential row
+/// of exactly the kind Device Authorization issues. The full Device Authorization and Local
+/// Root round trips are covered by the store, API, and CLI suites. The row is inserted with
+/// plain SQL so this synchronous helper never has to drive the store's async facade.
+fn seed_admin_credential(home: &Path) {
+    use myrlet_protocol::MyrletHome;
+    let resolved = MyrletHome::resolve(Some(home)).expect("resolve home");
+    myrlet_store::HubStore::seed_admin_credential_on_disk(
+        &resolved.hub_database(),
+        "adm_e2e_seed",
+        ADMIN_TOKEN,
+    )
+    .expect("seed admin credential");
+}
+
+/// Read the seeded Hub's stable `hubId` without starting it.
+fn seeded_hub_id(home: &Path) -> String {
+    use myrlet_protocol::MyrletHome;
+    let resolved = MyrletHome::resolve(Some(home)).expect("resolve home");
+    let conn = rusqlite::Connection::open(resolved.hub_database()).expect("open hub database");
+    conn.query_row(
+        "SELECT hub_id FROM hub_settings WHERE singleton = 1",
+        [],
+        |row| row.get::<_, String>(0),
+    )
+    .expect("read hub id")
+}
+
+/// Bootstrap one Admin CLI credential for an operator home over the Hub's local Root
+/// socket, exactly as a remote operator would: `auth login` plus `auth local devices
+/// approve`.
+#[allow(dead_code)]
+pub(crate) fn bootstrap_operator_credential(operator_home: &Path, hub_home: &Path, hub_url: &str) {
+    let cli = binaries_myrlet();
+    let mut login = Command::new(&cli)
+        .args(["auth", "login"])
+        .env("MYRLET_HOME", operator_home)
+        .env("MYRLET_HUB_URL", hub_url)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start auth login");
+    // Read the request ID line from the login CLI's stdout without blocking forever.
+    let stdout = login.stdout.take().expect("login stdout");
+    let reader = BufReader::new(stdout);
+    let mut request_id = None;
+    for line in reader.lines().map_while(Result::ok) {
+        if let Some(rest) = line.strip_prefix("  Request ID:  ") {
+            request_id = Some(rest.trim().to_string());
+            break;
+        }
+    }
+    let Some(request_id) = request_id else {
+        let _ = login.kill();
+        let _ = login.wait();
+        panic!("auth login did not print a request ID");
+    };
+    let approved = Command::new(&cli)
+        .args(["auth", "local", "devices", "approve", &request_id])
+        .env("MYRLET_HOME", hub_home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("approve device request");
+    assert!(approved.success(), "Local Root approval failed");
+    let status = login.wait().expect("login exit");
+    assert!(status.success(), "auth login did not complete");
+}
+
+/// The `myrlet` CLI next to the test's `hub` binary.
+#[allow(dead_code)]
+fn binaries_myrlet() -> PathBuf {
+    let hub = PathBuf::from(env!("CARGO_BIN_EXE_hub"));
+    hub.parent()
+        .expect("bin dir")
+        .join(format!("myrlet{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Write an operator's stored Admin credential for the Hub rooted at `hub_home`.
+///
+/// The operator home may be anywhere; the Hub ID is read from the Hub's own data root.
+#[allow(dead_code)]
+pub(crate) fn write_admin_cli_credential(home: &Path, hub_home: &Path, hub_url: &str) {
+    write_admin_credentials_file(home, hub_home, hub_url);
+}
+
+/// Write the operator's stored Admin credential file (`0600`) for the seeded credential.
+fn write_admin_credentials_file(home: &Path, hub_home: &Path, hub_url: &str) {
+    let record = serde_json::json!({
+        "hubId": seeded_hub_id(hub_home),
+        "hubOrigin": hub_url,
+        "credentialId": "adm_e2e_seed",
+        "token": ADMIN_TOKEN,
+    });
+    let bytes = serde_json::to_vec_pretty(&record).expect("encode credentials");
+    write_private(&home.join("credentials.json"), &bytes);
+}
+
+/// Write a private (`0600`) file.
+fn write_private(path: &Path, bytes: &[u8]) {
+    std::fs::write(path, bytes).expect("write private file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .expect("private file mode");
+    }
 }
 
 /// Write the Hub's private `hub/hub.yaml`, the only source of its bind address.

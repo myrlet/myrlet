@@ -13,6 +13,7 @@ path = "src/main.rs"
 async-stream.workspace = true
 axum.workspace = true
 futures.workspace = true
+libc.workspace = true
 myrlet-protocol.workspace = true
 myrlet-store.workspace = true
 serde.workspace = true
@@ -28,11 +29,12 @@ uuid.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+tower.workspace = true
 flate2.workspace = true
-libc.workspace = true
 # Integration tests import explicit Worker credentials to prove principal separation.
 myrlet-store = { workspace = true, features = ["test-support"] }
 reqwest.workspace = true
+rusqlite.workspace = true
 tempfile.workspace = true
 tokio-tungstenite.workspace = true
 

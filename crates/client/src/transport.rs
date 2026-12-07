@@ -28,8 +28,7 @@ pub(crate) async fn send(
     idempotency_key: Option<&str>,
     body: Option<Vec<u8>>,
 ) -> Result<(u16, Vec<u8>), ClientError> {
-    let method = reqwest::Method::from_bytes(method.as_bytes())
-        .map_err(|error| ClientError::Transport(format!("invalid HTTP method: {error}")))?;
+    let method = method_for(method)?;
     let mut request = http.request(method, url);
     if let Some(bearer) = bearer {
         request = request.bearer_auth(bearer);
@@ -46,6 +45,34 @@ pub(crate) async fn send(
     let status = response.status().as_u16();
     let body = response.bytes().await.map_err(transport_error)?.to_vec();
     Ok((status, body))
+}
+
+/// Send one request with a caller-supplied `Authorization` value (the `Device` scheme).
+pub(crate) async fn send_with_authorization(
+    http: &reqwest::Client,
+    method: &str,
+    url: &str,
+    authorization: &str,
+    body: Option<Vec<u8>>,
+) -> Result<(u16, Vec<u8>), ClientError> {
+    let method = method_for(method)?;
+    let mut request = http
+        .request(method, url)
+        .header(reqwest::header::AUTHORIZATION, authorization);
+    if let Some(body) = body {
+        request = request
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body);
+    }
+    let response = request.send().await.map_err(transport_error)?;
+    let status = response.status().as_u16();
+    let body = response.bytes().await.map_err(transport_error)?.to_vec();
+    Ok((status, body))
+}
+
+fn method_for(method: &str) -> Result<reqwest::Method, ClientError> {
+    reqwest::Method::from_bytes(method.as_bytes())
+        .map_err(|error| ClientError::Transport(format!("invalid HTTP method: {error}")))
 }
 
 /// Open the Hub SSE stream and pump decoded events into a bounded receiver.

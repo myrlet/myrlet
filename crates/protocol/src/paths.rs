@@ -97,12 +97,16 @@ impl MyrletHome {
     }
 
     layout! {
+        /// `credentials.json` (mode `0600`): the operator CLI's Admin credential.
+        admin_credentials => "credentials.json";
         /// `hub/hub.yaml`.
         hub_config => "hub"."hub.yaml";
         /// `hub/hub.sqlite` (mode `0600`).
         hub_database => "hub"."hub.sqlite";
         /// `hub/hub.lock` (mode `0600`).
         hub_lock => "hub"."hub.lock";
+        /// `hub/admin.sock` (mode `0600`): the Hub-local Root control socket.
+        hub_admin_socket => "hub"."admin.sock";
         /// `hub/artifacts/` (mode `0700`): one directory per Task holding confirmed Artifacts.
         hub_artifacts_dir => "hub"."artifacts";
         /// `worker/`.
@@ -185,6 +189,67 @@ pub fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PathEr
     }
     sync_dir_entries(parent)?;
     Ok(())
+}
+
+/// Read a root-level credential file whose parent is the operator-supplied `MYRLET_HOME`.
+///
+/// The root itself may be shared or sticky and is never chmod-ed, so only the file is
+/// vetted: an absent file is `NotFound`, and a symlink, non-file, foreign owner, or
+/// group/world-accessible mode fails closed. The descriptor is re-checked after opening so
+/// a swapped path cannot widen what this returns.
+pub fn open_root_private_read(path: &Path) -> Result<fs::File, PathError> {
+    verify_private_file(path)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(path)
+        .map_err(|source| io_error(path, source))?;
+    verify_private_file_handle(path, &file)?;
+    Ok(file)
+}
+
+/// Atomically write a root-level `0600` file whose parent is the shared `MYRLET_HOME`.
+///
+/// Unlike [`write_private_file_atomic`] the parent is only checked for existence and
+/// non-symlink status, never its owner or mode, because the operator owns the root. The
+/// written file itself is still created `0600` and the rename is synced.
+pub fn write_root_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PathError> {
+    let parent = path.parent().ok_or_else(|| PathError::NotDirectory {
+        path: path.to_path_buf(),
+    })?;
+    match fs::symlink_metadata(parent) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(PathError::Symlink {
+                path: parent.to_path_buf(),
+            })
+        }
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err(PathError::NotDirectory {
+                path: parent.to_path_buf(),
+            })
+        }
+        Ok(_) => {}
+        Err(source) => return Err(io_error(parent, source)),
+    }
+    verify_private_file(path)?;
+
+    let (temp_path, mut file) = create_temp_sibling(path)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(source) = written {
+        let _ = fs::remove_file(&temp_path);
+        return Err(io_error(&temp_path, source));
+    }
+    if let Err(source) = fs::rename(&temp_path, path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(io_error(path, source));
+    }
+    sync_dir_entries(parent)
 }
 
 /// Read credentials only from a private parent and a verified file descriptor.

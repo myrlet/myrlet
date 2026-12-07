@@ -24,7 +24,7 @@ pub(super) fn run_local<W: Write>(
                 .to_string(),
         )
     })?;
-    let socket = super::resolve_home(home)?.worker_control_socket();
+    let socket = super::credential::resolve_home(home)?.worker_control_socket();
     let reply = myrlet_protocol::send(&socket, &command)
         .map_err(|error| CliError::Runtime(error.to_string()))?;
     render(stdout, &reply, json, |out| output::local_reply(out, &reply))

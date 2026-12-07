@@ -19,6 +19,7 @@ import type { WorkspaceHub } from "../state/workspaceHub";
 import { useWorkspaceModel } from "../state/useWorkspaceModel";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
+import { AdminAccessPanel } from "./AdminAccessPanel";
 import { CapabilitiesPanel } from "./CapabilitiesPanel";
 import { TaskHoverCard } from "./TaskHoverCard";
 import { HoverTaskDetail } from "./HoverTaskDetail";
@@ -58,6 +59,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const [workersOpen, setWorkersOpen] = useState(false);
   const [promptsOpen, setPromptsOpen] = useState(false);
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
+  const [adminAccessOpen, setAdminAccessOpen] = useState(false);
   const promptsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [atlasMeta, setAtlasMeta] = useState<AtlasBoardMeta>(INITIAL_ATLAS_META);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -380,9 +382,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         promptsTriggerRef={promptsTriggerRef}
         theme={theme}
         onChangeTheme={onChangeTheme}
-        onDisconnect={hub.disconnect}
+        onDisconnect={() => void hub.logout()}
         onOpenShortcuts={openShortcuts}
         onOpenCapabilities={() => setCapabilitiesOpen(true)}
+        onOpenAdminAccess={() => setAdminAccessOpen(true)}
         settings={hub.settings}
         settingsBusy={settingsBusy}
         settingsError={settingsError ?? hub.settingsError}
@@ -430,7 +433,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         onFit={fitBoard}
       >
         <TaskHoverCard key={mode} surfaceRef={workspaceRef} tasks={scopedTasks}
-          enabled={!inspector.open && !reportView && !workersOpen && !promptsOpen && !shortcutsOpen && !capabilitiesOpen}
+          enabled={!inspector.open && !reportView && !workersOpen && !promptsOpen && !shortcutsOpen && !capabilitiesOpen && !adminAccessOpen}
           onWatchTask={setPreviewId}>
           {(task, dismiss) => <HoverTaskDetail key={task.id} summary={task} clientRef={hub.clientRef}
             onAuthFailure={hoverAuthFailure} hubConnected={hub.connection === "connected"}
@@ -520,6 +523,19 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         capabilities={hub.capabilities}
         canManage={hub.adminAuthorization === "confirmed"}
       />
+
+      {adminAccessOpen ? (
+        <section className="modal-surface" role="dialog" aria-label="Admin access">
+          <AdminAccessPanel client={hub.clientRef.current} />
+          <button
+            type="button"
+            className="button button-ghost"
+            onClick={() => setAdminAccessOpen(false)}
+          >
+            Close
+          </button>
+        </section>
+      ) : null}
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       </div>

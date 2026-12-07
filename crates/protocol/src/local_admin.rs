@@ -1,0 +1,260 @@
+//! Hub-local Root control channel over `$MYRLET_HOME/hub/admin.sock`.
+//!
+//! This is an operating-system capability, not a bearer credential: the Hub accepts one
+//! request per connection only from the OS administrator identity it verified through
+//! peer credentials, and the CLI selects this path only through `myrlet auth local ...`.
+//! It is never translated into HTTP and it ignores `MYRLET_HUB_URL` / `MYRLET_ADMIN_TOKEN`.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::admin::{
+    AdminCredentialSummary, AdminDeviceRequestSummary, RotateWebAdminTokenResponse,
+};
+
+/// Bound on one local Root reply, matching the fixed command request bound.
+pub const MAX_LOCAL_ADMIN_REPLY_BYTES: usize = 1024 * 1024;
+/// Bound on one local Root request and reply.
+pub const LOCAL_ADMIN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// One Hub-local Root operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "operation",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum LocalAdminCommand {
+    /// Pending Device Authorization requests.
+    DeviceRequestsList,
+    /// Both pending requests and issued credentials, for `auth local devices list`.
+    DevicesList,
+    /// Approve one pending request so the CLI may redeem it once.
+    DeviceRequestApprove { request_id: String },
+    /// Deny one pending request.
+    DeviceRequestDeny { request_id: String },
+    /// Revoke one Admin CLI credential.
+    CredentialRevoke { credential_id: String },
+    /// Revoke every remote Admin credential and clear the Web Admin Token.
+    RevokeAll,
+    /// Issued Admin CLI credentials.
+    CredentialsList,
+    /// Create the initial Web Admin Token; fails when one already exists.
+    WebTokenCreate,
+    /// Replace the Web Admin Token.
+    WebTokenRotate,
+}
+
+impl LocalAdminCommand {
+    /// Stable operation label used in replies and `--json` output.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::DeviceRequestsList => "device_requests_list",
+            Self::DevicesList => "devices_list",
+            Self::DeviceRequestApprove { .. } => "device_request_approve",
+            Self::DeviceRequestDeny { .. } => "device_request_deny",
+            Self::CredentialRevoke { .. } => "credential_revoke",
+            Self::RevokeAll => "revoke_all",
+            Self::CredentialsList => "credentials_list",
+            Self::WebTokenCreate => "web_token_create",
+            Self::WebTokenRotate => "web_token_rotate",
+        }
+    }
+}
+
+/// One local Root reply. `ok` is `false` for a refused operation; the message is safe text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalAdminReply {
+    pub operation: String,
+    pub ok: bool,
+    pub message: String,
+    #[serde(default)]
+    pub requests: Vec<AdminDeviceRequestSummary>,
+    #[serde(default)]
+    pub credentials: Vec<AdminCredentialSummary>,
+    /// A newly created or rotated Web Admin Token, present once and never persisted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_admin_token: Option<String>,
+}
+
+impl LocalAdminReply {
+    /// A successful reply carrying no value lists.
+    pub fn ok(command: &LocalAdminCommand, message: impl Into<String>) -> Self {
+        Self {
+            operation: command.kind().to_string(),
+            ok: true,
+            message: message.into(),
+            requests: Vec::new(),
+            credentials: Vec::new(),
+            web_admin_token: None,
+        }
+    }
+
+    /// A refused reply; the Hub sends only a fixed safe message.
+    pub fn refused(command: &LocalAdminCommand, message: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            ..Self::ok(command, message)
+        }
+    }
+
+    /// The display token a create/rotate returned, if this reply carries one.
+    pub fn issued_token(&self) -> Option<&str> {
+        self.web_admin_token.as_deref()
+    }
+}
+
+impl From<RotateWebAdminTokenResponse> for LocalAdminReply {
+    fn from(response: RotateWebAdminTokenResponse) -> Self {
+        Self {
+            operation: String::new(),
+            ok: true,
+            message: String::new(),
+            requests: Vec::new(),
+            credentials: Vec::new(),
+            web_admin_token: Some(response.web_admin_token),
+        }
+    }
+}
+
+/// Send one command to the Hub-local Root socket and read its reply.
+pub fn send_local_admin(
+    socket: &Path,
+    command: &LocalAdminCommand,
+) -> Result<LocalAdminReply, LocalAdminChannelError> {
+    let mut stream =
+        UnixStream::connect(socket).map_err(|source| LocalAdminChannelError::Connect {
+            path: socket.to_path_buf(),
+            source,
+        })?;
+    stream
+        .set_read_timeout(Some(LOCAL_ADMIN_TIMEOUT))
+        .and_then(|()| stream.set_write_timeout(Some(LOCAL_ADMIN_TIMEOUT)))
+        .map_err(|source| LocalAdminChannelError::Io {
+            path: socket.to_path_buf(),
+            source,
+        })?;
+    let line = serde_json::to_string(command).map_err(LocalAdminChannelError::Encode)?;
+    stream
+        .write_all(format!("{line}\n").as_bytes())
+        .map_err(|source| LocalAdminChannelError::Io {
+            path: socket.to_path_buf(),
+            source,
+        })?;
+    let mut reader = BufReader::new(stream).take(MAX_LOCAL_ADMIN_REPLY_BYTES as u64);
+    let mut reply = String::new();
+    // An unauthorized peer is dropped without a reply. Depending on timing the platform
+    // reports that as a read error or as an immediate close; both are the same refusal.
+    if let Err(source) = reader.read_line(&mut reply) {
+        if matches!(
+            source.kind(),
+            std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+        ) {
+            return Err(LocalAdminChannelError::PeerRejected {
+                path: socket.to_path_buf(),
+            });
+        }
+        return Err(LocalAdminChannelError::Io {
+            path: socket.to_path_buf(),
+            source,
+        });
+    }
+    if reply.trim().is_empty() {
+        return Err(LocalAdminChannelError::PeerRejected {
+            path: socket.to_path_buf(),
+        });
+    }
+    serde_json::from_str(reply.trim()).map_err(LocalAdminChannelError::Decode)
+}
+
+/// Parse one local Root request line.
+pub fn parse_local_admin_request(line: &str) -> Result<LocalAdminCommand, LocalAdminChannelError> {
+    serde_json::from_str(line.trim()).map_err(LocalAdminChannelError::Decode)
+}
+
+/// Serialize one local Root reply, rejecting the complete line when it exceeds the bound.
+pub fn encode_local_admin_reply(
+    reply: &LocalAdminReply,
+) -> Result<Vec<u8>, LocalAdminChannelError> {
+    let bytes = serde_json::to_vec(reply).map_err(LocalAdminChannelError::Encode)?;
+    if bytes.len() > MAX_LOCAL_ADMIN_REPLY_BYTES {
+        return Err(LocalAdminChannelError::ReplyTooLarge {
+            size: bytes.len(),
+            limit: MAX_LOCAL_ADMIN_REPLY_BYTES,
+        });
+    }
+    Ok(bytes)
+}
+
+/// Local Root channel failures.
+#[derive(Debug, thiserror::Error)]
+pub enum LocalAdminChannelError {
+    #[error("no Hub-local Admin socket at {path:?}: {source}")]
+    Connect {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("Hub-local Admin channel I/O failed at {path:?}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("local Admin request could not be encoded")]
+    Encode(#[source] serde_json::Error),
+    #[error(
+        "the Hub at {path:?} closed the local connection: Local Root accepts only the OS \
+         administrator identity (run this as UID 0, for example with `sudo`)"
+    )]
+    PeerRejected { path: PathBuf },
+    #[error("local Admin reply was not a valid reply")]
+    Decode(#[source] serde_json::Error),
+    #[error("local Admin reply is {size} bytes, exceeding the {limit}-byte limit")]
+    ReplyTooLarge { size: usize, limit: usize },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_and_replies_use_canonical_camel_case() {
+        assert_eq!(
+            serde_json::to_value(LocalAdminCommand::DeviceRequestApprove {
+                request_id: "req_1".into()
+            })
+            .unwrap(),
+            serde_json::json!({
+                "operation": "device_request_approve",
+                "requestId": "req_1",
+            })
+        );
+        let reply = LocalAdminReply {
+            web_admin_token: Some("secret".into()),
+            ..LocalAdminReply::ok(&LocalAdminCommand::WebTokenCreate, "created")
+        };
+        let value = serde_json::to_value(&reply).unwrap();
+        assert_eq!(value["webAdminToken"], "secret");
+        assert_eq!(value["operation"], "web_token_create");
+        assert_eq!(value["ok"], true);
+        let refused = LocalAdminReply::refused(&LocalAdminCommand::RevokeAll, "denied");
+        assert!(!refused.ok);
+        assert!(refused.issued_token().is_none());
+    }
+
+    #[test]
+    fn a_request_round_trips_through_the_local_line() {
+        let command = LocalAdminCommand::CredentialRevoke {
+            credential_id: "adm_1".into(),
+        };
+        let line = serde_json::to_string(&command).unwrap();
+        assert_eq!(parse_local_admin_request(&line).unwrap(), command);
+        assert!(parse_local_admin_request(r#"{"operation":"unknown"}"#).is_err());
+    }
+}

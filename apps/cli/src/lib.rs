@@ -26,10 +26,34 @@ myrlet - Myrlet Hub CLI
 USAGE: myrlet [--json] <group> <command> [options]
 
 Credentials:
-  MYRLET_ADMIN_TOKEN           Admin: global reads, Task coordination, Worker/system admin
+  MYRLET_ADMIN_TOKEN           Explicit Admin override; sent only to the configured Hub.
+  MYRLET_HOME/credentials.json Stored per-device Admin credential; bound to the Hub's
+                               hubId and origin (looked up before the Worker file).
   MYRLET_HOME/worker/credentials.json
-                               Worker or Owner: the Hub decides the tier. Without the Admin
-                               token, Hub reads and Task coordination use this credential.
+                               The Worker's own credential (worker or owner tier), used only
+                               when the Admin file is absent or unreadable.
+
+Admin onboarding:
+  auth login                   Device Authorization; approve the request elsewhere
+  auth status                  Show the credential that would be used
+  auth logout                  Clear the local Admin credential (no server-side revoke)
+  auth devices list            Pending Device Authorization requests
+  auth devices approve <id>    Approve a pending request (Admin)
+  auth devices deny <id>       Deny a pending request (Admin)
+  auth devices revoke <id>     Revoke another Admin CLI credential (Admin)
+  auth web-token rotate        Rotate the shared Web Admin Token (Admin CLI only)
+
+Hub-local Root (never HTTP; run on the Hub host as the OS administrator):
+  auth local devices list      Pending Device Authorization requests
+  auth local devices approve <request-id>
+  auth local devices deny <request-id>
+  auth local devices revoke <credential-id>
+  auth local devices revoke-all
+                               Revoke every remote Admin credential and clear the Web token
+  auth local web-token create  Create the initial Web Admin Token
+  auth local web-token rotate  Replace the Web Admin Token
+                               Run these on the Hub host as the OS administrator, for example
+                               sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local ...
 
 Hub reads (Owner or Admin; Worker only for its own Task and direct related Tasks):
   tasks list [--limit <n>] [--status <s>] [--parent-task-id <id>] [--workspace <id>]
@@ -122,9 +146,10 @@ Execution-local (no Hub credential; uses the local Worker control socket):
   deliverable link remove <task-id> <link-id>
                                          Remove one Link
 
-env: MYRLET_HUB_URL (default http://127.0.0.1:4140), MYRLET_ADMIN_TOKEN (Admin),
+env: MYRLET_HUB_URL (default http://127.0.0.1:4140),
+     MYRLET_ADMIN_TOKEN (optional Admin override; never grants Local Root),
      MYRLET_HUB_CA_FILE (optional additional PEM CA bundle),
-     MYRLET_HOME (Worker credential and execution-local commands)
+     MYRLET_HOME (Admin/Worker credential and execution-local commands)
 ";
 
 pub async fn run_with_io<W: Write, E: Write, F: Fn(&str) -> Option<String>>(

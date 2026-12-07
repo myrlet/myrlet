@@ -34,11 +34,25 @@ myrlet --json events watch
 
 SSE lines are invalidation hints, not authoritative state. Re-read the Snapshot or Task detail before acting. A `410 CursorExpired` means the requested event cursor fell outside retention; the CLI re-reads the Snapshot and continues from its `eventCursor`.
 
+## Recover Admin access
+
+Admin credentials are per-device and revocable. If the last Admin CLI credential is lost or the Web token is compromised, recover on the Hub host with Hub Local Root over `$MYRLET_HOME/hub/admin.sock` (accepted only from the OS administrator; UID 0 on supported hosts):
+
+```bash
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices list
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local web-token rotate
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices revoke-all
+```
+
+`devices revoke-all` removes every remote Admin CLI credential, clears the Web Admin Token, and invalidates pending Device Authorization requests; it does not touch Worker credentials. Re-provision remote Admin access afterwards by running `myrlet auth login` and approving over Local Root. In a container, run the same commands as UID 0 inside the Hub container, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet auth local devices revoke-all`. In the all-in-one image the entrypoint's own Admin credential is kept in the root-only `MYRLET_ADMIN_HOME` (`/var/lib/myrlet-operator`), not in the shared data root.
+
 ## Where the data lives
 
 | To inspect | Look on |
 | --- | --- |
 | Tasks, Activity, Progress, latest Result | Hub `hub/hub.sqlite` under `MYRLET_HOME` |
+| Admin CLI credentials and the Web token verifier | Hub `hub/hub.sqlite` (`admin_credentials`, `hub_settings`); plaintext exists only in operator files/browsers |
 | Raw Harness stdout/stderr | Claiming Worker, `worker/tasks/<taskId>/events.jsonl` and `stderr.log` |
 | Worker identity and credential | Claiming Worker, `worker/credentials.json` (`0600`) |
 | Configuration | `hub/hub.yaml`, `worker/worker.yaml` |

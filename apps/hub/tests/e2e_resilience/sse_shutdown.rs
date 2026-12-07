@@ -93,12 +93,11 @@ async fn shutdown_ends_an_open_sse_stream() {
         port,
         &format!("shutdownTimeoutMs: {SHUTDOWN_TIMEOUT_MS}\n"),
     );
+    // Provision one ordinary Admin CLI credential before the Hub opens its database.
+    crate::harness::prepare_seeded_home(&home, &hub_url(port));
     let mut hub = spawn_daemon(
         &hub_bin,
-        &[
-            ("MYRLET_HOME", home.to_str().expect("utf-8 home")),
-            ("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN),
-        ],
+        &[("MYRLET_HOME", home.to_str().expect("utf-8 home"))],
     );
     let base = hub_url(port);
     wait_healthy(&base).await;

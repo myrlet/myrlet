@@ -12,11 +12,11 @@ describe("public Hub health probe", () => {
     [" https://hub.example/prefix/// ", "https://hub.example/prefix/health"],
   ])("probes %j without a bearer token", async (input, expectedUrl) => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
-      Response.json({ version: "0.1.0" }),
+      Response.json({ status: "ok", hubId: "hub_1" }),
     );
     vi.stubGlobal("fetch", fetch);
 
-    await expect(probeHubHealth(input)).resolves.toEqual({ ok: true, version: "0.1.0" });
+    await expect(probeHubHealth(input)).resolves.toEqual({ ok: true, hubId: "hub_1" });
     const [[url, init]] = fetch.mock.calls;
     expect(url).toBe(expectedUrl);
     expect(new Headers(init?.headers).has("Authorization")).toBe(false);
