@@ -24,21 +24,8 @@ on:
       - "*.md"
       - ".github/workflows/pages.yml"
   pull_request:
-    # The image compiles the workspace and embeds the Web UI, so source and
-    # dependency changes must build the same images that will be published.
-    paths:
-      - "Dockerfile"
-      - ".dockerignore"
-      - "docker/**"
-      - "apps/**"
-      - "crates/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".cargo/**"
-      - "rust-toolchain"
-      - "rust-toolchain.toml"
-      - ".github/workflows/docker.yml"
-      - ".github/scripts/docker-smoke-test.sh"
+    # Always report this workflow on PRs. The detector below skips image builds
+    # for docs-only changes and fails closed when it cannot classify a diff.
   workflow_dispatch:
 
 permissions:
@@ -53,12 +40,72 @@ env:
   IMAGE_NAMESPACE: myrlet
 
 jobs:
+  changes:
+    name: Detect image inputs
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.detect.outputs.build }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect image inputs
+        id: detect
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          # Main/tag pushes and manual runs always build/publish the images.
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # A missing SHA or failed diff must never silently skip the image gate.
+          if [[ -z "$PR_BASE_SHA" || -z "$PR_HEAD_SHA" ]]; then
+            echo "PR base/head SHA unavailable; building images."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! changed_files="$(git diff --no-renames --name-only "${PR_BASE_SHA}...${PR_HEAD_SHA}")"; then
+            echo "Could not diff PR base/head; building images."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "$changed_files" ]]; then
+            echo "No changed paths found; building images."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          build=false
+          while IFS= read -r path; do
+            [[ -z "$path" ]] && continue
+            case "$path" in
+              Dockerfile|.dockerignore|docker/*|apps/*|crates/*|Cargo.toml|Cargo.lock|build.rs|.cargo/*|rust-toolchain*|.github/workflows/docker.yml|.github/scripts/docker-smoke-test.sh)
+                build=true
+                ;;
+            esac
+          done <<< "$changed_files"
+
+          echo "Changed paths:"
+          printf '%s\\n' "$changed_files"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "Docker image build required: $build"
+
   # One job per (image, architecture). Builds natively on the matching runner
   # and pushes the single-platform image by digest — no tags are written here.
   # `target` names double as the `Dockerfile` stage and the published image.
   build:
-    # Pull requests build on the default architecture; main/tags build both.
-    if: github.event_name != 'pull_request' || matrix.arch.tag_suffix == 'amd64'
+    needs: changes
+    # PRs build on the default architecture; main/tags build both.
+    if: needs.changes.outputs.build == 'true' && (github.event_name != 'pull_request' || matrix.arch.tag_suffix == 'amd64')
     name: ${{ matrix.target }} (${{ matrix.arch.platform }})
     runs-on: ${{ matrix.arch.runner }}
     timeout-minutes: 45
