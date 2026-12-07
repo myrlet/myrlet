@@ -129,7 +129,7 @@ impl RuntimeCore {
         let Some(state) = answer.state.as_mut() else {
             return answer;
         };
-        let deadline = next_deadline(persisted, state);
+        let deadline = next_deadline(persisted, state, crate::now_ms());
         if deadline != state.wait_deadline_ms {
             state.wait_deadline_ms = deadline;
             state.wait_remaining_ms = deadline.map(|at| (at - crate::now_ms()).max(0));
@@ -167,12 +167,18 @@ impl RuntimeCore {
         entry: &TaskEntry,
     ) -> bool {
         let live = live_state(entry, record).await;
-        let current = live
-            .as_ref()
-            .and_then(|state| next_deadline(record.interactive_wait_deadline_ms, state));
-        if current.is_some_and(|deadline| deadline <= crate::now_ms()) {
-            return true;
-        }
+        let probe = probe_wait(
+            record.interactive_wait_deadline_ms,
+            live.as_ref(),
+            crate::now_ms(),
+        );
+        let current = match probe {
+            // The bound still applies, or the machine cannot confirm a continuation:
+            // fail closed and keep rejecting mutating controls.
+            WaitProbe::Expired | WaitProbe::Unreadable => return true,
+            WaitProbe::Continuation => None,
+            WaitProbe::Later(deadline) => Some(deadline),
+        };
         entry.clear_wait_expired();
         if current != record.interactive_wait_deadline_ms {
             if let Err(()) = self.save_deadline(&record.task_id, current).await {
@@ -248,22 +254,25 @@ impl RuntimeCore {
         }
         if !handling_ended(&record) {
             let live = live_state(&entry, &record).await;
-            let current = live
-                .as_ref()
-                .and_then(|state| next_deadline(Some(deadline), state));
-            if current.is_none() {
-                tracing::info!(task = %task_id, "interactive wait ended by a native continuation");
-                entry.clear_wait_expired();
-                self.clear_deadline_best_effort(task_id).await;
-                return;
-            }
-            if let Some(current) = current.filter(|current| *current > crate::now_ms()) {
-                // The machine reports a later wait (for example a new Pause): persist and
-                // arm it instead of ending an execution that is legitimately waiting.
-                if let Err(()) = self.save_deadline(task_id, Some(current)).await {
-                    self.arm_wait_expiry(task_id.clone(), current);
+            match probe_wait(Some(deadline), live.as_ref(), crate::now_ms()) {
+                WaitProbe::Continuation => {
+                    tracing::info!(task = %task_id, "interactive wait ended by a native continuation");
+                    entry.clear_wait_expired();
+                    self.clear_deadline_best_effort(task_id).await;
+                    return;
                 }
-                return;
+                WaitProbe::Later(current) => {
+                    // The machine reports a later wait (for example a new Pause): persist
+                    // and arm it instead of ending an execution that is legitimately
+                    // waiting. An expired persisted deadline never clamps it.
+                    if let Err(()) = self.save_deadline(task_id, Some(current)).await {
+                        self.arm_wait_expiry(task_id.clone(), current);
+                    }
+                    return;
+                }
+                // An expired wait, or a state that cannot be read: fail closed and end the
+                // execution at the bound; an unreadable state is never a continuation.
+                WaitProbe::Expired | WaitProbe::Unreadable => {}
             }
             entry.mark_wait_expired();
             match (
@@ -291,14 +300,54 @@ impl RuntimeCore {
     }
 }
 
-/// The durable deadline implied by a live control state: a reported wait is persisted but
-/// never extended (one Pause keeps one deadline), a running execution has no wait, and a
-/// closing one keeps whatever bound it had until handling is observed ended.
-fn next_deadline(persisted: Option<i64>, state: &ExecutionControlState) -> Option<i64> {
+/// The durable deadline implied by a live control state.
+///
+/// A still-running wait is never extended: while the persisted deadline is in the future it
+/// stays the bound. A persisted deadline that has already expired no longer describes a live
+/// wait, so a later Pause the machine reports replaces it instead of being clamped to the
+/// stale value. A running execution has no wait; a closing one keeps its bound.
+fn next_deadline(
+    persisted: Option<i64>,
+    state: &ExecutionControlState,
+    now_ms: i64,
+) -> Option<i64> {
     match (state.wait_deadline_ms, state.condition) {
-        (Some(live), _) => Some(persisted.map_or(live, |old| old.min(live))),
+        (Some(live), _) => Some(match persisted {
+            Some(old) if old > now_ms => old.min(live),
+            _ => live,
+        }),
         (None, ExecutionCondition::Running) => None,
         (None, _) => persisted,
+    }
+}
+
+/// What the live machine state says about a persisted deadline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaitProbe {
+    /// The machine observes a running execution: the wait is over.
+    Continuation,
+    /// The machine still reports a wait at or before `now`.
+    Expired,
+    /// The machine reports a later wait; it replaces an expired deadline.
+    Later(i64),
+    /// The live state could not be read. Never assume a continuation: fail closed.
+    Unreadable,
+}
+
+/// Classify a persisted deadline against the live state, distinguishing an unreadable state
+/// from a real continuation.
+fn probe_wait(
+    persisted: Option<i64>,
+    live: Option<&ExecutionControlState>,
+    now_ms: i64,
+) -> WaitProbe {
+    let Some(live) = live else {
+        return WaitProbe::Unreadable;
+    };
+    match next_deadline(persisted, live, now_ms) {
+        None => WaitProbe::Continuation,
+        Some(deadline) if deadline <= now_ms => WaitProbe::Expired,
+        Some(deadline) => WaitProbe::Later(deadline),
     }
 }
 
@@ -355,4 +404,78 @@ fn uncertain_delivery() -> ControlAnswer {
         ControlOutcome::Uncertain,
         ControlReason::NativeDeliveryUnknown,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myrlet_protocol::ControlCapabilities;
+
+    const NOW: i64 = 1_000_000;
+
+    fn state(condition: ExecutionCondition, deadline: Option<i64>) -> ExecutionControlState {
+        ExecutionControlState {
+            capabilities: ControlCapabilities::default(),
+            condition,
+            turn_active: condition == ExecutionCondition::Running,
+            wait_deadline_ms: deadline,
+            wait_remaining_ms: None,
+            queued_messages: 0,
+            held_messages: 0,
+        }
+    }
+
+    #[test]
+    fn an_unreadable_state_is_never_a_continuation() {
+        assert_eq!(
+            probe_wait(Some(NOW + 1_000), None, NOW),
+            WaitProbe::Unreadable
+        );
+        assert_eq!(probe_wait(None, None, NOW), WaitProbe::Unreadable);
+    }
+
+    #[test]
+    fn a_running_state_ends_the_wait() {
+        let live = state(ExecutionCondition::Running, None);
+        assert_eq!(
+            probe_wait(Some(NOW + 1_000), Some(&live), NOW),
+            WaitProbe::Continuation
+        );
+    }
+
+    #[test]
+    fn a_live_wait_is_never_extended() {
+        let live = state(ExecutionCondition::Paused, Some(NOW + 9_000));
+        assert_eq!(
+            next_deadline(Some(NOW + 5_000), &live, NOW),
+            Some(NOW + 5_000)
+        );
+        assert_eq!(
+            probe_wait(Some(NOW + 5_000), Some(&live), NOW),
+            WaitProbe::Later(NOW + 5_000)
+        );
+    }
+
+    #[test]
+    fn a_newer_wait_replaces_an_expired_deadline() {
+        let live = state(ExecutionCondition::Paused, Some(NOW + 9_000));
+        // The persisted deadline already expired, so it no longer bounds the new Pause.
+        assert_eq!(
+            next_deadline(Some(NOW - 1_000), &live, NOW),
+            Some(NOW + 9_000)
+        );
+        assert_eq!(
+            probe_wait(Some(NOW - 1_000), Some(&live), NOW),
+            WaitProbe::Later(NOW + 9_000)
+        );
+    }
+
+    #[test]
+    fn an_expired_live_wait_stays_expired() {
+        let live = state(ExecutionCondition::Paused, Some(NOW - 1));
+        assert_eq!(
+            probe_wait(Some(NOW - 1), Some(&live), NOW),
+            WaitProbe::Expired
+        );
+    }
 }

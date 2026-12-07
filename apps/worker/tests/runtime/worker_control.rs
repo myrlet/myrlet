@@ -162,15 +162,15 @@ async fn control_round_trips_and_the_wait_deadline_is_persisted_before_the_reply
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_expired_wait_ends_the_execution_without_a_hub_cancel_answer() {
+    // One Pause, one deadline: every answer reports the same wait, so expiry sees it expired
+    // instead of inventing a new later Pause.
+    let at = myrlet_protocol::now_ms() + 700;
     let adapter = FakeInteractive::new(
         30,
-        responder(|_| {
+        responder(move |_| {
             (
                 Duration::ZERO,
-                accepted(state(
-                    ExecutionCondition::Paused,
-                    Some(myrlet_protocol::now_ms() + 700),
-                )),
+                accepted(state(ExecutionCondition::Paused, Some(at))),
             )
         }),
     );
@@ -673,5 +673,57 @@ async fn a_failed_deadline_update_keeps_the_previous_bound_and_recovers() {
             .interactive_wait_deadline_ms,
         Some(second),
         "the next answer persists the shorter bound"
+    );
+}
+
+/// An unreadable live state at the deadline is never treated as a continuation: the
+/// execution is ended at the bound (fail closed) rather than clearing the wait.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_state_at_the_deadline_still_ends_the_wait() {
+    let at = myrlet_protocol::now_ms() + 1_500;
+    let adapter = FakeInteractive::new(
+        30,
+        responder(move |operation| match operation {
+            ControlOperation::Pause => (
+                Duration::ZERO,
+                accepted(state(ExecutionCondition::Paused, Some(at))),
+            ),
+            // The control channel answers without a live state: unknown, not "running".
+            _ => (
+                Duration::ZERO,
+                ControlAnswer {
+                    outcome: ControlOutcome::Uncertain,
+                    delivery: None,
+                    reason: None,
+                    state: None,
+                },
+            ),
+        }),
+    );
+    let (mut hub, running) = claimed(Arc::clone(&adapter)).await;
+
+    let (frame, _) = control_frame("req_pause", "pause");
+    hub.send_frame(frame);
+    let reply = frame_of(&mut hub, "task.control_result", Duration::from_secs(5))
+        .await
+        .expect("pause answered");
+    assert_eq!(reply["payload"]["outcome"], "accepted");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while adapter.cancels() == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "an unreadable state must fail closed and end the execution"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        support::eventually(
+            || support::stored_record(&running.home, TASK)
+                .is_some_and(|record| record.interactive_wait_deadline_ms.is_none()),
+            Duration::from_secs(10),
+        )
+        .await,
+        "the deadline is cleared after the execution is ended"
     );
 }
