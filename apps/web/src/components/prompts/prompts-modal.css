@@ -396,6 +396,12 @@
   margin: var(--space-2) var(--space-5) 0;
 }
 
+.prompts-pending-note {
+  margin: var(--space-2) var(--space-5) 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
 .prompts-scope-note {
   flex: none;
   margin: 0;

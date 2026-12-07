@@ -59,6 +59,9 @@ export function PromptsModal({
   /** Mirrors `selection` for async write handlers, which resolve after a nav. */
   const selectionRef = useRef<PromptSelection | null>(null);
   const setSelection = useCallback((next: PromptSelection | null): void => {
+    // Re-selecting the current scope is not a new selection: it must not reload the
+    // record (and reset an open editor) underneath the operator. Refresh reloads.
+    if (next !== null && selectionRef.current?.id === next.id) return;
     selectionRef.current = next;
     setSelectionState(next);
   }, []);
@@ -72,6 +75,8 @@ export function PromptsModal({
   const [pendingWrites, setPendingWrites] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  /** Synchronous mirror of `pendingWrites`: one write per scope at a time. */
+  const pendingWritesRef = useRef<Set<string>>(new Set());
   /** Action errors are tied to the scope that produced them. */
   const [actionError, setActionError] = useState<{
     readonly id: string;
@@ -85,16 +90,21 @@ export function PromptsModal({
   const selectedId = selection?.id ?? null;
   const saving = selectedId !== null && pendingWrites.has(selectedId);
 
-  const beginWrite = useCallback((id: string): void => {
+  /** Claim the scope's single write slot; `false` while another write is in flight. */
+  const beginWrite = useCallback((id: string): boolean => {
+    if (pendingWritesRef.current.has(id)) return false;
+    pendingWritesRef.current.add(id);
     setPendingWrites((current) => {
       if (current.has(id)) return current;
       const next = new Set(current);
       next.add(id);
       return next;
     });
+    return true;
   }, []);
 
   const endWrite = useCallback((id: string): void => {
+    pendingWritesRef.current.delete(id);
     setPendingWrites((current) => {
       if (!current.has(id)) return current;
       const next = new Set(current);
@@ -233,7 +243,7 @@ export function PromptsModal({
     const target = selectionRef.current;
     if (client === null || target === null) return false;
     const targetId = target.id;
-    beginWrite(targetId);
+    if (!beginWrite(targetId)) return false;
     setActionError(null);
     try {
       const saved = await client.updatePrompt(targetId, { text });
@@ -275,7 +285,7 @@ export function PromptsModal({
     const target = selectionRef.current;
     if (client === null || target === null) return false;
     const targetId = target.id;
-    beginWrite(targetId);
+    if (!beginWrite(targetId)) return false;
     setActionError(null);
     try {
       await client.deletePrompt(targetId);
