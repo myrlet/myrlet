@@ -5,7 +5,7 @@
 
 use crate::activity::RunRecord;
 use crate::deliverable::Deliverable;
-use crate::id::{is_space_id, SlotId, TaskId, WorkerId, SpaceId};
+use crate::id::{is_space_id, SlotId, SpaceId, TaskId, WorkerId};
 use crate::inventory::{ExecutorKind, WorkerInventory};
 use crate::progress::ProgressStep;
 use serde::{Deserialize, Serialize};

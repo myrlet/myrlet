@@ -124,10 +124,7 @@ mod tests {
         assert_eq!(value["id"], "homelab");
         assert_eq!(value["createdAtMs"], 1);
         assert!(value.get("prompt").is_none());
-        assert_eq!(
-            serde_json::from_value::<Space>(value).unwrap(),
-            space
-        );
+        assert_eq!(serde_json::from_value::<Space>(value).unwrap(), space);
     }
 
     #[test]

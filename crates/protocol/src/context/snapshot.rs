@@ -112,6 +112,9 @@ impl TaskContext {
 
     /// The claiming Worker, derived from its section's Prompt ID.
     pub fn worker_id(&self) -> &str {
-        self.worker.id.strip_prefix("worker:").unwrap_or(&self.worker.id)
+        self.worker
+            .id
+            .strip_prefix("worker:")
+            .unwrap_or(&self.worker.id)
     }
 }

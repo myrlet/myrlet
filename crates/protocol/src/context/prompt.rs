@@ -167,7 +167,10 @@ mod tests {
     #[test]
     fn prompt_text_is_bounded_and_nonblank() {
         assert_eq!(validate_prompt_text("# Hub\n"), Ok(()));
-        assert_eq!(validate_prompt_text(" \n"), Err(PromptValidationError::Empty));
+        assert_eq!(
+            validate_prompt_text(" \n"),
+            Err(PromptValidationError::Empty)
+        );
         assert_eq!(validate_prompt_text("a\0"), Err(PromptValidationError::Nul));
         let large = "a".repeat(MAX_PROMPT_TEXT_BYTES + 1);
         assert!(matches!(

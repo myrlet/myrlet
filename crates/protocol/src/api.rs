@@ -7,7 +7,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{TaskId, WorkerId, SpaceId};
+use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::snapshot::{SnapshotTaskSummary, SnapshotWorker};
 use crate::task::{RelatedTaskSummary, TaskExecution, TaskRecord, TaskRouting, TaskStatus};
 

@@ -412,9 +412,8 @@ fn normalized_limit_counts_the_required_step_estimate_text() {
 
 #[test]
 fn local_progress_command_is_task_scoped() {
-    let command =
-        myrlet_protocol::parse_request(r#"{"operation":"progress","taskId":"task_01"}"#)
-            .expect("progress request");
+    let command = myrlet_protocol::parse_request(r#"{"operation":"progress","taskId":"task_01"}"#)
+        .expect("progress request");
     assert_eq!(command.task_id(), &TaskId::new("task_01"));
     assert_eq!(command.kind(), "progress");
     assert_eq!(

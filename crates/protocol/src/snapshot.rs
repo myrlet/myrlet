@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::id::{SlotId, TaskId, WorkerId, SpaceId};
+use crate::id::{SlotId, SpaceId, TaskId, WorkerId};
 use crate::inventory::ExecutorKind;
 use crate::inventory::WorkerInventory;
 use crate::progress::ProgressSummary;

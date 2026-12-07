@@ -202,8 +202,8 @@ mod tests {
     #[test]
     fn markdown_has_four_sections_in_order_with_verbatim_prompts() {
         let hub = "HUB-MARKER\n# Space\nnot a real heading";
-        let rendered = context(Some(hub), Some("SPACE-MARKER"), Some("WORKER-MARKER\n"))
-            .to_markdown();
+        let rendered =
+            context(Some(hub), Some("SPACE-MARKER"), Some("WORKER-MARKER\n")).to_markdown();
         let positions: Vec<usize> = ["# Hub\n", "\n# Space\n", "\n# Worker\n", "\n# Task\n"]
             .iter()
             .map(|heading| rendered.find(heading).expect(heading))
@@ -214,7 +214,10 @@ mod tests {
         assert!(rendered.contains("WORKER-MARKER\n\n# Task"));
         assert!(rendered.contains("TASK-MARKER: review the change"));
         assert!(rendered.contains("- Worker: `wkr_0123456789AB`"));
-        assert!(rendered.contains("````json"), "the fence outgrows inner backticks");
+        assert!(
+            rendered.contains("````json"),
+            "the fence outgrows inner backticks"
+        );
         assert!(rendered.contains("myrlet progress task_1"));
         assert!(rendered.contains("myrlet done task_1"));
         assert!(rendered.contains("- https://example.com/pr/1"));

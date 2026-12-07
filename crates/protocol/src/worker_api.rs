@@ -97,7 +97,7 @@ pub struct WorkerDetailView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::id::{WorkerId, SpaceId};
+    use crate::id::{SpaceId, WorkerId};
     use crate::task::{TaskDefinition, TaskStatus};
     use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
