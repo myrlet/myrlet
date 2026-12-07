@@ -97,7 +97,10 @@ fn asset_response(
         .header(header::CACHE_CONTROL, cache_control)
         .header("content-security-policy", CONTENT_SECURITY_POLICY)
         .header("x-content-type-options", "nosniff")
-        .header("referrer-policy", "no-referrer")
+        // `no-referrer` makes Chromium send `Origin: null` on the native login form
+        // POST, which the Hub's same-origin check rejects. `same-origin` still withholds
+        // the referrer from every cross-origin request while keeping a valid `Origin`.
+        .header("referrer-policy", "same-origin")
         .header("x-frame-options", "DENY")
         .header(header::CONTENT_LENGTH, bytes.len().to_string())
         .body(body)
@@ -158,6 +161,6 @@ mod tests {
         assert_eq!(headers["content-security-policy"], CONTENT_SECURITY_POLICY);
         assert_eq!(headers["x-frame-options"], "DENY");
         assert_eq!(headers["x-content-type-options"], "nosniff");
-        assert_eq!(headers["referrer-policy"], "no-referrer");
+        assert_eq!(headers["referrer-policy"], "same-origin");
     }
 }
