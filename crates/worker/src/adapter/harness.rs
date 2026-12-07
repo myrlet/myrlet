@@ -1,22 +1,31 @@
-//! Non-invasive Harness CLI Adapter for Claude Code, Codex, and Pi: the only thing the
-//! Worker supplies is the Harness' own documented non-interactive invocation in the one
-//! unrestricted launch mode (`harness-integration.md#launch-and-isolation`). No hooks,
-//! plugins, MCP servers, provider environment overrides, Session/Space management, or output parsing.
+//! Non-invasive native Harness Adapter for Claude Code, Codex, and Pi. The Worker supplies
+//! only each Harness's own documented headless bidirectional invocation in the one
+//! unrestricted launch mode (`harness-integration.md#launch-and-isolation`), passes the
+//! startup prompt over the native input channel (never argv), and keeps stdin as the
+//! native control pipe. No hooks, plugins, MCP servers, configuration rewrites, or
+//! provider environment overrides.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use myrlet_protocol::CancelState;
-use myrlet_protocol::ExecutionRef;
-use myrlet_protocol::ExecutorKind;
+use myrlet_protocol::{
+    CancelState, ControlAnswer, ControlCapabilities, ControlReason, ExecutionRef, ExecutorKind,
+    TaskControlPayload,
+};
 use tokio::sync::mpsc::Sender;
 
+use super::native::state::Profile;
+use super::native::{NativeLaunch, Opened, Registry};
 use super::runner::ProcessRunner;
-use super::{AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, SubmitRequest};
+use super::{
+    AdapterError, ExecutorAdapter, HandlingEnded, NativeSessionStart, SpawnSpec, StdinMode,
+    SubmitRequest,
+};
 use crate::task_store::TaskPaths;
 
-/// The Harness CLI families V1 can start non-interactively.
+/// The Harness families with a native headless bidirectional interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HarnessKind {
     Claude,
@@ -25,7 +34,7 @@ pub enum HarnessKind {
 }
 
 impl HarnessKind {
-    /// The Harness CLI family for a configured kind, or `None` for plain `process`.
+    /// The Harness family for a configured kind, or `None` for plain `process`.
     pub fn for_kind(kind: ExecutorKind) -> Option<Self> {
         match kind {
             ExecutorKind::Claude => Some(Self::Claude),
@@ -35,7 +44,7 @@ impl HarnessKind {
         }
     }
 
-    /// Adapter kind for this CLI family.
+    /// Adapter kind for this family.
     pub fn executor_kind(self) -> ExecutorKind {
         match self {
             Self::Claude => ExecutorKind::Claude,
@@ -49,57 +58,76 @@ impl HarnessKind {
         self.executor_kind().as_str()
     }
 
-    /// The one documented unrestricted, non-interactive invocation.
-    fn launch_args(self) -> &'static [&'static str] {
-        match self {
+    /// The documented headless bidirectional invocation, with the requested model where the
+    /// CLI takes it and Claude's restore. Codex takes the model and thread on `thread/start`
+    /// or `thread/resume` instead. The prompt is never an argument.
+    pub fn launch_args(self, preferred_model: Option<&str>, resume: Option<&str>) -> Vec<String> {
+        let fixed: &[&str] = match self {
             Self::Claude => &[
                 "-p",
+                "--input-format",
+                "stream-json",
                 "--output-format",
                 "stream-json",
                 "--verbose",
                 "--dangerously-skip-permissions",
+                "--replay-user-messages",
             ],
-            Self::Codex => &[
-                "exec",
-                "--json",
-                "--dangerously-bypass-approvals-and-sandbox",
-            ],
-            Self::Pi => &["-p", "--mode", "json"],
-        }
-    }
-
-    /// Model-selection flag this CLI documents.
-    fn model_flag(self) -> Option<&'static str> {
-        match self {
-            Self::Claude | Self::Codex | Self::Pi => Some("--model"),
-        }
-    }
-
-    /// The launch flags followed by the requested model (only when the CLI accepts one and
-    /// the Task named one), then the startup prompt as the final argument.
-    fn command_args(self, prompt: &str, preferred_model: Option<&str>) -> Vec<String> {
-        let mut args: Vec<String> = self
-            .launch_args()
-            .iter()
-            .map(|arg| (*arg).to_owned())
-            .collect();
-        if let (Some(flag), Some(model)) = (self.model_flag(), preferred_model) {
-            args.push(flag.to_owned());
+            Self::Codex => &["app-server"],
+            Self::Pi => &["--mode", "rpc"],
+        };
+        let mut args: Vec<String> = fixed.iter().map(|arg| (*arg).to_owned()).collect();
+        if let (Self::Claude | Self::Pi, Some(model)) = (self, preferred_model) {
+            args.push("--model".to_owned());
             args.push(model.to_owned());
         }
-        args.push(prompt.to_owned());
+        if let (Self::Claude, Some(session_id)) = (self, resume) {
+            args.push("--resume".to_owned());
+            args.push(session_id.to_owned());
+        }
         args
+    }
+
+    /// The control behavior verified against this Harness (capability matrix).
+    pub fn profile(self) -> Profile {
+        let capabilities = ControlCapabilities {
+            pause: true,
+            resume: true,
+            steer: self != Self::Claude,
+            follow_up: true,
+            pause_stops_tools: self != Self::Codex,
+        };
+        Profile {
+            capabilities,
+            acks_prompt: self != Self::Claude,
+            native_follow_up: self == Self::Pi,
+            clear_queue_on_pause: self == Self::Pi,
+            turn_id_required: self == Self::Codex,
+            pause_caveat: (self == Self::Codex).then_some(ControlReason::ToolsMayContinue),
+        }
     }
 }
 
-/// Thin Adapter over one Harness CLI; process lifecycle and cancel come from
-/// [`ProcessRunner`], so every Harness shares one implementation.
+/// Whether `id` is a native Session ID safe to pass to a Harness: `[A-Za-z0-9_-]`,
+/// 1..=128 characters, never starting with `-` (it could be read as a flag).
+pub fn valid_session_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.starts_with('-')
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// Thin native Adapter over one Harness; process lifecycle and cancel come from
+/// [`ProcessRunner`], native control from one driver per execution.
 #[derive(Debug)]
 pub struct HarnessCliAdapter {
     kind: HarnessKind,
     /// Operator-configured binary; otherwise the kind's name is resolved from `PATH`.
     program: PathBuf,
     runner: ProcessRunner,
+    sessions: Arc<Registry>,
 }
 
 impl HarnessCliAdapter {
@@ -108,6 +136,32 @@ impl HarnessCliAdapter {
             kind,
             program: program.unwrap_or_else(|| PathBuf::from(kind.program())),
             runner: ProcessRunner::new(),
+            sessions: Arc::default(),
+        }
+    }
+
+    fn start_error(&self, diagnostic: impl Into<String>) -> AdapterError {
+        AdapterError::Start {
+            executor: self.kind.program().to_owned(),
+            diagnostic: diagnostic.into(),
+        }
+    }
+
+    /// The Session to restore, refused before launch when it cannot be passed safely.
+    fn restore_id<'a>(
+        &self,
+        session: &'a NativeSessionStart,
+    ) -> Result<Option<&'a str>, AdapterError> {
+        match session {
+            NativeSessionStart::Fresh => Ok(None),
+            NativeSessionStart::Restore { .. } if self.kind == HarnessKind::Pi => Err(self
+                .start_error(
+                    "Pi Sessions are bound to their original directory and are never restored",
+                )),
+            NativeSessionStart::Restore { session_id } if !valid_session_id(session_id) => {
+                Err(self.start_error("the native Session ID to restore is not a valid ID"))
+            }
+            NativeSessionStart::Restore { session_id } => Ok(Some(session_id)),
         }
     }
 }
@@ -119,28 +173,68 @@ impl ExecutorAdapter for HarnessCliAdapter {
         req: SubmitRequest,
         on_exit: Sender<HandlingEnded>,
     ) -> Result<ExecutionRef, AdapterError> {
-        let prompt = req.startup_prompt.clone();
-        let args = self
-            .kind
-            .command_args(&prompt, req.task.execution.preferred_model.as_deref());
-        let events = TaskPaths::new(&req.task_dir).events_path();
-        let stderr = TaskPaths::new(&req.task_dir).stderr_path();
+        let resume = self.restore_id(&req.native_session)?;
+        let model = req.task.execution.preferred_model.clone();
+        let args = self.kind.launch_args(model.as_deref(), resume);
+        let paths = TaskPaths::new(&req.task_dir);
+        let events = paths.events_path();
+        let stderr = paths.stderr_path();
+        // Native records are read only from what this execution appends.
+        let start_offset = std::fs::symlink_metadata(&events).map_or(0, |meta| meta.len());
         let spec = SpawnSpec {
             program: &self.program,
             args: args.as_slice(),
-            stdin_prompt: None,
+            stdin: StdinMode::Control,
+            // Each Task's default working directory is its own Task directory.
+            current_dir: Some(&req.task_dir),
             stdout_path: &events,
             stderr_path: &stderr,
             timeout: req.task.execution.timeout_seconds.map(Duration::from_secs),
             hub_url: req.hub_url.as_deref(),
             hub_ca_file: req.hub_ca_file.as_deref(),
         };
-        self.runner
-            .spawn(self.kind.program(), &req.task_id, spec, on_exit)
+        let spawned = self
+            .runner
+            .spawn(self.kind.program(), &req.task_id, spec, on_exit)?;
+        let execution_ref = spawned.execution_ref.clone();
+        let Some(stdin) = spawned.control_stdin else {
+            let _ = self.runner.cancel(&execution_ref).await;
+            return Err(self.start_error("the native control pipe was not created"));
+        };
+        let opened = self.sessions.start(NativeLaunch {
+            kind: self.kind,
+            task_id: req.task_id.clone(),
+            execution_ref: execution_ref.clone(),
+            stdin,
+            phase: spawned.phase,
+            events_path: events,
+            start_offset,
+            startup_prompt: req.startup_prompt,
+            resume_thread: resume.map(str::to_owned),
+            model,
+            task_dir: req.task_dir,
+            runner: self.runner.clone(),
+        });
+        match opened.await {
+            Ok(Opened::Failed {
+                diagnostic,
+                terminated: true,
+            }) => Err(self.start_error(diagnostic)),
+            // Unconfirmed termination or an ordinary open converge through the ordinary end.
+            _ => Ok(execution_ref),
+        }
     }
 
     async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState {
         self.runner.cancel(execution_ref).await
+    }
+
+    async fn control(
+        &self,
+        execution_ref: &ExecutionRef,
+        request: &TaskControlPayload,
+    ) -> ControlAnswer {
+        self.sessions.control(execution_ref, request).await
     }
 }
 
@@ -148,79 +242,76 @@ impl ExecutorAdapter for HarnessCliAdapter {
 mod tests {
     use super::*;
 
-    /// The documented non-interactive launch commands, independent of the implementation.
-    fn documented_launch_args(kind: HarnessKind) -> Vec<&'static str> {
-        match kind {
-            HarnessKind::Claude => vec![
+    fn owned(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    #[test]
+    fn launch_arguments_are_the_documented_bidirectional_invocations() {
+        assert_eq!(
+            HarnessKind::Claude.launch_args(None, None),
+            owned(&[
                 "-p",
+                "--input-format",
+                "stream-json",
                 "--output-format",
                 "stream-json",
                 "--verbose",
                 "--dangerously-skip-permissions",
-            ],
-            HarnessKind::Codex => vec![
-                "exec",
-                "--json",
-                "--dangerously-bypass-approvals-and-sandbox",
-            ],
-            HarnessKind::Pi => vec!["-p", "--mode", "json"],
-        }
-    }
-
-    fn owned(args: Vec<&str>) -> Vec<String> {
-        args.into_iter().map(str::to_owned).collect()
-    }
-
-    #[test]
-    fn launch_arguments_are_the_documented_non_interactive_invocations() {
-        for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
-            let mut expected = owned(documented_launch_args(kind));
-            expected.push("assembled prompt".to_owned());
-            assert_eq!(
-                kind.command_args("assembled prompt", None),
-                expected,
-                "{kind:?} must use exactly its documented launch arguments"
-            );
-        }
+                "--replay-user-messages",
+            ])
+        );
+        assert_eq!(
+            HarnessKind::Codex.launch_args(None, None),
+            owned(&["app-server"])
+        );
+        assert_eq!(
+            HarnessKind::Pi.launch_args(None, None),
+            owned(&["--mode", "rpc"])
+        );
     }
 
     #[test]
-    fn the_startup_prompt_is_always_the_final_argument() {
+    fn model_and_restore_pass_unchanged_as_separate_arguments() {
+        let claude = HarnessKind::Claude.launch_args(Some("m-1"), Some("abc-123"));
+        assert_eq!(
+            &claude[claude.len() - 4..],
+            owned(&["--model", "m-1", "--resume", "abc-123"])
+        );
+        let pi = HarnessKind::Pi.launch_args(Some("m-1"), None);
+        assert_eq!(pi, owned(&["--mode", "rpc", "--model", "m-1"]));
+        // Codex takes both on the native thread request.
+        assert_eq!(
+            HarnessKind::Codex.launch_args(Some("m-1"), Some("t")),
+            owned(&["app-server"])
+        );
         for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
-            for model in [None, Some("model-x")] {
-                let args = kind.command_args("assembled prompt", model);
-                assert_eq!(
-                    args.last().map(String::as_str),
-                    Some("assembled prompt"),
-                    "{kind:?} must pass the startup prompt unchanged as its final argument"
+            let args = kind.launch_args(None, None);
+            for forbidden in ["--session", "--session-dir", "--session-id", "--fork", "-c"] {
+                assert!(
+                    !args.iter().any(|arg| arg == forbidden),
+                    "{kind:?}: {forbidden}"
                 );
             }
         }
     }
 
     #[test]
-    fn a_model_is_passed_only_through_the_supported_flag_before_the_prompt() {
-        for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
-            let mut expected = owned(documented_launch_args(kind));
-            expected.push("--model".to_owned());
-            expected.push("model-x".to_owned());
-            expected.push("assembled prompt".to_owned());
-            assert_eq!(
-                kind.command_args("assembled prompt", Some("model-x")),
-                expected,
-                "{kind:?} must accept a model only through its documented flag"
-            );
+    fn session_ids_are_validated_before_reaching_argv() {
+        assert!(valid_session_id("01a24ec8-5108_x"));
+        for bad in ["", "-r", "a b", "a/../b", &"x".repeat(129)] {
+            assert!(!valid_session_id(bad), "{bad:?}");
         }
     }
 
     #[test]
-    fn an_absent_model_omits_the_flag_for_every_harness() {
-        for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
-            let args = kind.command_args("assembled prompt", None);
-            assert!(
-                !args.iter().any(|arg| arg == "--model"),
-                "{kind:?} must omit --model when the Task supplies none"
-            );
-        }
+    fn capabilities_follow_the_capability_matrix() {
+        let claude = HarnessKind::Claude.profile().capabilities;
+        assert!(!claude.steer && claude.follow_up && claude.pause_stops_tools);
+        let codex = HarnessKind::Codex.profile();
+        assert!(codex.capabilities.steer && !codex.capabilities.pause_stops_tools);
+        assert_eq!(codex.pause_caveat, Some(ControlReason::ToolsMayContinue));
+        let pi = HarnessKind::Pi.profile();
+        assert!(pi.capabilities.steer && pi.native_follow_up && pi.clear_queue_on_pause);
     }
 }

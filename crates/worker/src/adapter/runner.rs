@@ -1,7 +1,8 @@
-//! Shared child-process lifecycle for the Process and Harness CLI Adapters: spawn in a
-//! private process group, capture stdout/stderr into files (never pipes), await exit in a
+//! Shared child-process lifecycle for the Process and Harness Adapters: spawn in a private
+//! process group, capture stdout/stderr into files (never pipes), await exit in a
 //! lightweight Tokio task, and signal on cancel. No stdout parsing happens here: Activity
-//! is read back from `events.jsonl` by the runtime's activity tailer.
+//! is read back from `events.jsonl` by the runtime's activity tailer, and a native Harness
+//! driver follows the same file for protocol records.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -11,11 +12,11 @@ use std::time::Duration;
 
 use myrlet_protocol::CancelState;
 use myrlet_protocol::{ExecutionRef, TaskId};
-use tokio::process::Command;
+use tokio::process::{ChildStdin, Command};
 use tokio::sync::mpsc::Sender;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
-use super::{AdapterError, HandlingEnded, SpawnSpec};
+use super::{AdapterError, HandlingEnded, SpawnSpec, StdinMode};
 use crate::process_group::{
     configure_process_group, group_alive, terminate_process_group, ProcessIdentity,
     CANCEL_ACK_BOUND, CANCEL_GRACE,
@@ -44,8 +45,31 @@ enum End {
     TimedOut,
 }
 
-/// Active spawned children keyed by [`ExecutionRef`].
-#[derive(Debug, Default)]
+/// What the exit watcher has observed of one execution, published on
+/// [`Spawned::phase`]. The watcher remains the only owner and reaper of the child.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionPhase {
+    Running,
+    /// The leader exited, or a cancel or timeout started terminating the group.
+    Stopping,
+    /// The whole original group was observed gone; `HandlingEnded` follows.
+    Ended,
+    /// The group could not be shown gone; no `HandlingEnded` is reported.
+    Unresolved,
+}
+
+/// One started execution.
+#[derive(Debug)]
+pub struct Spawned {
+    pub execution_ref: ExecutionRef,
+    /// The child's stdin pipe, only for [`StdinMode::Control`].
+    pub control_stdin: Option<ChildStdin>,
+    pub phase: watch::Receiver<ExecutionPhase>,
+}
+
+/// Active spawned children keyed by [`ExecutionRef`]. Clones share the same map, so a
+/// native driver can terminate its own execution through the ordinary cancel path.
+#[derive(Debug, Default, Clone)]
 pub struct ProcessRunner {
     active: Arc<Mutex<HashMap<ExecutionRef, CancelHandle>>>,
 }
@@ -62,7 +86,7 @@ impl ProcessRunner {
         task_id: &TaskId,
         spec: SpawnSpec<'_>,
         on_exit: Sender<HandlingEnded>,
-    ) -> Result<ExecutionRef, AdapterError> {
+    ) -> Result<Spawned, AdapterError> {
         // Files, not pipes, so a Worker crash never breaks the Harness. Append does not
         // truncate output the Harness already wrote before a crash.
         let stdout = open_append(spec.stdout_path).map_err(|source| AdapterError::Spawn {
@@ -76,14 +100,16 @@ impl ProcessRunner {
         let mut command = Command::new(spec.program);
         command
             .args(spec.args)
-            // stdin is `/dev/null` unless the adapter hands over a prompt on it.
-            .stdin(
-                spec.stdin_prompt
-                    .map_or_else(Stdio::null, |_| Stdio::piped()),
-            )
+            .stdin(match spec.stdin {
+                StdinMode::Null => Stdio::null(),
+                StdinMode::Prompt(_) | StdinMode::Control => Stdio::piped(),
+            })
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(stderr))
             .kill_on_drop(false);
+        if let Some(dir) = spec.current_dir {
+            command.current_dir(dir);
+        }
         if let Some(hub_url) = spec.hub_url {
             command.env("MYRLET_HUB_URL", hub_url);
             command.env_remove("MYRLET_HUB_CA_FILE");
@@ -107,20 +133,22 @@ impl ProcessRunner {
         // The boot ID, group ID, and leader start time make the reference durable: a
         // restarted Worker can prove or disprove that this group is still its execution.
         let identity = pgid.and_then(ProcessIdentity::capture);
-        if let Some(text) = spec.stdin_prompt {
-            let stdin = child
-                .stdin
-                .take()
-                .expect("stdin is piped when stdin_prompt is set");
-            // A short startup prompt fits the pipe buffer; a Harness that exits early
-            // closes stdin, which is not a submission failure, but an undelivered prompt
-            // must leave a trace instead of vanishing.
-            tokio::spawn(deliver_startup_prompt(
-                task_id.clone(),
-                stdin,
-                text.as_bytes().to_vec(),
-            ));
+        let mut control_stdin = None;
+        match (spec.stdin, child.stdin.take()) {
+            (StdinMode::Prompt(text), Some(stdin)) => {
+                // A short startup prompt fits the pipe buffer; a Harness that exits early
+                // closes stdin, which is not a submission failure, but an undelivered prompt
+                // must leave a trace instead of vanishing.
+                tokio::spawn(deliver_startup_prompt(
+                    task_id.clone(),
+                    stdin,
+                    text.as_bytes().to_vec(),
+                ));
+            }
+            (StdinMode::Control, stdin) => control_stdin = stdin,
+            _ => {}
         }
+        let (phase_tx, phase) = watch::channel(ExecutionPhase::Running);
 
         // Without a captured identity the reference cannot be resolved after a restart, so
         // it keeps the opaque generated form and only this process can ever cancel it.
@@ -150,6 +178,7 @@ impl ProcessRunner {
                     _ = sleep_for(timeout) => End::TimedOut,
                 }
             };
+            phase_tx.send_replace(ExecutionPhase::Stopping);
             // End of handling is only reported when the Worker actually observed the
             // execution end. A failed wait or a process group that resisted termination
             // stays honestly unresolved instead of fabricating a Finish.
@@ -222,6 +251,11 @@ impl ProcessRunner {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(&watched);
+            phase_tx.send_replace(if ended {
+                ExecutionPhase::Ended
+            } else {
+                ExecutionPhase::Unresolved
+            });
             if ended {
                 // Await capacity rather than dropping: a stalled exit consumer must only
                 // delay this event, never lose it. The spawned task is not on the reporting
@@ -239,7 +273,11 @@ impl ProcessRunner {
             }
         });
 
-        Ok(execution_ref)
+        Ok(Spawned {
+            execution_ref,
+            control_stdin,
+            phase,
+        })
     }
 
     /// Cancel one execution: `Confirmed` only when the whole original process group was
