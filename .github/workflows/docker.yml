@@ -105,7 +105,7 @@ jobs:
   build:
     needs: changes
     # PRs build on the default architecture; main/tags build both.
-    if: needs.changes.outputs.build == 'true' && (github.event_name != 'pull_request' || matrix.arch.tag_suffix == 'amd64')
+    if: needs.changes.outputs.build == 'true'
     name: ${{ matrix.target }} (${{ matrix.arch.platform }})
     runs-on: ${{ matrix.arch.runner }}
     timeout-minutes: 45
@@ -116,9 +116,8 @@ jobs:
       fail-fast: false
       matrix:
         target: [hub, worker, myrlet]
-        arch:
-          - { platform: linux/amd64, runner: ubuntu-latest, tag_suffix: amd64 }
-          - { platform: linux/arm64, runner: ubuntu-24.04-arm, tag_suffix: arm64 }
+        # The PR matrix is AMD64-only; pushes and releases retain both native architectures.
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '[{"platform":"linux/amd64","runner":"ubuntu-latest","tag_suffix":"amd64"}]' || '[{"platform":"linux/amd64","runner":"ubuntu-latest","tag_suffix":"amd64"},{"platform":"linux/arm64","runner":"ubuntu-24.04-arm","tag_suffix":"arm64"}]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
