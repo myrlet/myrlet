@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::context::{ClaimContextSnapshot, ContextIndex, ContextPage, MAX_CONTEXT_PAGE_BYTES};
+use crate::context::TaskContext;
 use crate::id::TaskId;
 
 /// Bound on one control request, matching the Hub's fixed request timeout.
@@ -28,23 +28,10 @@ pub const MAX_LOCAL_REPLY_BYTES: usize = 256 * 1024;
     rename_all_fields = "camelCase"
 )]
 pub enum LocalCommand {
-    /// Return the bounded context index captured by this Task's first committed claim.
-    ContextShow { task_id: TaskId },
-    /// Read effective prompt texts in order, or one named prompt, as one bounded page.
-    ContextPromptsRead {
-        task_id: TaskId,
-        name: Option<String>,
-        cursor: Option<String>,
-    },
-    /// Read one skill file (default SKILL.md) as one bounded page.
-    ContextSkillsRead {
-        task_id: TaskId,
-        name: String,
-        path: Option<String>,
-        cursor: Option<String>,
-    },
+    /// Return the complete Context captured by this Task's first committed claim.
+    Context { task_id: TaskId },
     /// The Harness globally rewrote its Progress file: request one reconciliation.
-    ProgressSync { task_id: TaskId },
+    Progress { task_id: TaskId },
     /// The Harness finished its own work: request Result reconciliation, never termination.
     Done { task_id: TaskId },
     /// Advisory Markdown/format feedback; never blocks sync or Finish.
@@ -54,56 +41,52 @@ pub enum LocalCommand {
     /// Compare local and Hub content without writing either side.
     ResultStatus { task_id: TaskId },
     /// Explicitly register one local file as an Artifact of this Task.
-    DeliverableArtifactAdd { task_id: TaskId, path: String },
+    Attach { task_id: TaskId, path: String },
     /// Remove a pending or confirmed Artifact from this Task's Deliverable.
-    DeliverableArtifactRemove {
+    Detach {
         task_id: TaskId,
         artifact_id: String,
     },
     /// Register one external URL as a Link of this Task's Deliverable.
-    DeliverableLinkAdd {
+    Link {
         task_id: TaskId,
         url: String,
         title: Option<String>,
     },
     /// Remove one Link from this Task's Deliverable.
-    DeliverableLinkRemove { task_id: TaskId, link_id: String },
+    Unlink { task_id: TaskId, link_id: String },
 }
 
 impl LocalCommand {
     /// The Task this operation is scoped to.
     pub fn task_id(&self) -> &TaskId {
         match self {
-            Self::ContextShow { task_id }
-            | Self::ContextPromptsRead { task_id, .. }
-            | Self::ContextSkillsRead { task_id, .. }
-            | Self::ProgressSync { task_id }
+            Self::Context { task_id }
+            | Self::Progress { task_id }
             | Self::Done { task_id }
             | Self::ResultCheck { task_id }
             | Self::ResultSync { task_id }
-            | Self::ResultStatus { task_id } => task_id,
-            Self::DeliverableArtifactAdd { task_id, .. }
-            | Self::DeliverableArtifactRemove { task_id, .. }
-            | Self::DeliverableLinkAdd { task_id, .. }
-            | Self::DeliverableLinkRemove { task_id, .. } => task_id,
+            | Self::ResultStatus { task_id }
+            | Self::Attach { task_id, .. }
+            | Self::Detach { task_id, .. }
+            | Self::Link { task_id, .. }
+            | Self::Unlink { task_id, .. } => task_id,
         }
     }
 
     /// Stable operation label used in replies and `--json` output.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::ContextShow { .. } => "context_show",
-            Self::ContextPromptsRead { .. } => "context_prompts_read",
-            Self::ContextSkillsRead { .. } => "context_skills_read",
-            Self::ProgressSync { .. } => "progress_sync",
+            Self::Context { .. } => "context",
+            Self::Progress { .. } => "progress",
             Self::Done { .. } => "done",
             Self::ResultCheck { .. } => "result_check",
             Self::ResultSync { .. } => "result_sync",
             Self::ResultStatus { .. } => "result_status",
-            Self::DeliverableArtifactAdd { .. } => "deliverable_artifact_add",
-            Self::DeliverableArtifactRemove { .. } => "deliverable_artifact_remove",
-            Self::DeliverableLinkAdd { .. } => "deliverable_link_add",
-            Self::DeliverableLinkRemove { .. } => "deliverable_link_remove",
+            Self::Attach { .. } => "attach",
+            Self::Detach { .. } => "detach",
+            Self::Link { .. } => "link",
+            Self::Unlink { .. } => "unlink",
         }
     }
 }
@@ -122,7 +105,7 @@ pub enum DeliverableOutcome {
 
 /// One local reply. Exit status and `hubConfirmed` are kept separate on purpose so a
 /// Harness can tell "the Worker received this" from "the Hub stored this".
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalReply {
     pub operation: String,
@@ -151,12 +134,9 @@ pub struct LocalReply {
     /// Opaque Link ID created or addressed by a Deliverable Link operation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_id: Option<String>,
-    /// Bounded claim-captured context index, present only for context show.
+    /// The complete claim-captured Context, present only for `context`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context: Option<ContextIndex>,
-    /// One paged content read, present only for context prompts/skills read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub page: Option<ContextPage>,
+    pub context: Option<Box<TaskContext>>,
 }
 
 impl LocalReply {
@@ -174,7 +154,6 @@ impl LocalReply {
             artifact_id: None,
             link_id: None,
             context: None,
-            page: None,
         }
     }
 
@@ -200,7 +179,6 @@ impl LocalReply {
             artifact_id: None,
             link_id: None,
             context: None,
-            page: None,
         }
     }
 }
@@ -215,119 +193,6 @@ pub fn encode_reply(reply: &LocalReply) -> Result<Vec<u8>, LocalChannelError> {
         });
     }
     Ok(bytes)
-}
-
-fn reply_fits(reply: &LocalReply) -> bool {
-    serde_json::to_vec(reply).is_ok_and(|bytes| bytes.len() <= MAX_LOCAL_REPLY_BYTES)
-}
-
-/// Build the metadata-only context index within the complete serialized reply bound.
-///
-/// The fixed entry cap is necessary but not sufficient: descriptions and JSON escaping
-/// can make a valid index exceed the local reply limit. Any reduction is reported through
-/// `truncated`, so the caller never mistakes a clipped index for the full catalog.
-pub fn context_index_reply(
-    command: &LocalCommand,
-    snapshot: &ClaimContextSnapshot,
-) -> Result<LocalReply, String> {
-    let index = snapshot.index();
-    let original_truncated = index.truncated;
-    let prompt_total = index.prompts.len();
-    let skill_total = index.skills.len();
-    let mut prompt_len = prompt_total;
-    let mut skill_len = skill_total;
-    loop {
-        let candidate = ContextIndex {
-            space_id: index.space_id.clone(),
-            prompts: index.prompts[..prompt_len].to_vec(),
-            skills: index.skills[..skill_len].to_vec(),
-            truncated: original_truncated || prompt_len < prompt_total || skill_len < skill_total,
-        };
-        let reply = LocalReply {
-            context: Some(candidate),
-            ..LocalReply::accepted(command, "claim-captured context index")
-        };
-        if reply_fits(&reply) {
-            return Ok(reply);
-        }
-        if prompt_len >= skill_len && prompt_len > 0 {
-            prompt_len /= 2;
-        } else if skill_len > 0 {
-            skill_len /= 2;
-        } else {
-            return Err("the context index exceeds the local reply limit".to_string());
-        }
-    }
-}
-
-/// Build one content page whose complete serialized reply stays within the local bound.
-///
-/// The page size is reduced from the raw text cap when JSON escaping or envelope fields
-/// would exceed the reply limit. The cursor remains the exact byte offset of the next
-/// page, so concatenating pages reconstructs the original text without truncation.
-pub fn context_page_reply(
-    command: &LocalCommand,
-    kind: &str,
-    name: Option<String>,
-    path: Option<String>,
-    text: &str,
-    cursor: Option<&str>,
-) -> Result<LocalReply, String> {
-    let start = match cursor {
-        Some(raw) => raw
-            .parse::<usize>()
-            .map_err(|_| "cursor is not a valid page offset".to_string())?,
-        None => 0,
-    };
-    if start > text.len() || !text.is_char_boundary(start) {
-        return Err("cursor is not a valid page boundary".to_string());
-    }
-    let minimum_end = if start < text.len() {
-        start
-            + text[start..]
-                .chars()
-                .next()
-                .expect("a valid cursor has a following character")
-                .len_utf8()
-    } else {
-        start
-    };
-    let mut end = (start + MAX_CONTEXT_PAGE_BYTES).min(text.len());
-    while end > start && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    loop {
-        let done = end >= text.len();
-        let next_cursor = (!done).then(|| end.to_string());
-        let reply = LocalReply {
-            page: Some(ContextPage {
-                task_id: command.task_id().clone(),
-                kind: kind.to_string(),
-                name: name.clone(),
-                path: path.clone(),
-                text: text[start..end].to_string(),
-                done,
-                next_cursor,
-            }),
-            outcome: if done {
-                "complete context read".to_string()
-            } else {
-                "partial context read; continue with --cursor".to_string()
-            },
-            ..LocalReply::accepted(command, "")
-        };
-        if reply_fits(&reply) {
-            return Ok(reply);
-        }
-        if end <= minimum_end {
-            return Err("the context page exceeds the local reply limit".to_string());
-        }
-        let mut next_end = start + (end - start) / 2;
-        while next_end > start && !text.is_char_boundary(next_end) {
-            next_end -= 1;
-        }
-        end = next_end.max(minimum_end);
-    }
 }
 
 /// Effective status of the Worker-local result compare performed by `result status`.
@@ -445,8 +310,8 @@ mod tests {
         assert_eq!(command.task_id(), &TaskId::new("task_1"));
         assert_eq!(command.kind(), "done");
         for operation in [
-            "context_show",
-            "progress_sync",
+            "context",
+            "progress",
             "result_check",
             "result_sync",
             "result_status",
@@ -456,6 +321,9 @@ mod tests {
             assert_eq!(command.task_id(), &TaskId::new("task_1"));
             assert_eq!(command.kind(), operation);
         }
+        let attach = parse_request(r#"{"operation":"attach","taskId":"task_1","path":"/a"}"#)
+            .expect("attach");
+        assert_eq!(attach.kind(), "attach");
         assert_eq!(
             serde_json::to_value(LocalCommand::Done {
                 task_id: TaskId::new("task_1")
@@ -464,6 +332,10 @@ mod tests {
             serde_json::json!({ "operation": "done", "taskId": "task_1" })
         );
         assert!(parse_request(r#"{"operation":"done","unknownField":true}"#).is_err());
+        for removed in ["context_show", "context_prompts_read", "progress_sync"] {
+            let raw = format!(r#"{{"operation":"{removed}","taskId":"task_1"}}"#);
+            assert!(parse_request(&raw).is_err(), "{removed}");
+        }
     }
 
     #[test]
@@ -477,100 +349,10 @@ mod tests {
         let value = serde_json::to_value(&reply).unwrap();
         assert_eq!(value["taskId"], "task_1");
         assert_eq!(value["localReceipt"], true);
+        assert!(value.get("context").is_none());
         let rejected = LocalReply::rejected_unknown("bad");
         assert!(!rejected.local_receipt);
         assert!(rejected.task_id.is_empty());
-
-        let context = LocalReply {
-            context: Some(ContextIndex {
-                space_id: crate::SpaceId::new("ops"),
-                prompts: Vec::new(),
-                skills: Vec::new(),
-                truncated: false,
-            }),
-            ..LocalReply::accepted(&command, "context")
-        };
-        let value = serde_json::to_value(&context).unwrap();
-        assert_eq!(value["context"]["spaceId"], "ops");
-        assert_eq!(value["context"]["prompts"], serde_json::json!([]));
-    }
-
-    #[test]
-    fn context_pages_account_for_json_escaping_and_reconstruct_exactly() {
-        let text = "\u{1}".repeat(MAX_CONTEXT_PAGE_BYTES);
-        let command = LocalCommand::ContextPromptsRead {
-            task_id: TaskId::new("task_1"),
-            name: None,
-            cursor: None,
-        };
-        let mut cursor = None;
-        let mut pages = Vec::new();
-        let mut first = true;
-        loop {
-            let reply =
-                context_page_reply(&command, "prompts", None, None, &text, cursor.as_deref())
-                    .expect("a bounded page");
-            let bytes = encode_reply(&reply).expect("the complete reply fits");
-            assert!(bytes.len() <= MAX_LOCAL_REPLY_BYTES);
-            let decoded: LocalReply =
-                serde_json::from_slice(&bytes).expect("the reply remains decodable");
-            let page = decoded.page.expect("a page reply");
-            assert!(!page.text.is_empty());
-            if first {
-                assert!(
-                    page.text.len() < MAX_CONTEXT_PAGE_BYTES,
-                    "JSON escaping must reduce the raw page size"
-                );
-                first = false;
-            }
-            pages.push(page.text.clone());
-            if page.done {
-                assert!(page.next_cursor.is_none());
-                break;
-            }
-            cursor = page.next_cursor;
-        }
-        assert_eq!(pages.concat(), text);
-    }
-
-    #[test]
-    fn serialized_index_stays_bounded_and_reports_clipping() {
-        use crate::context::{ContextPrompt, ContextSkill, MAX_CONTEXT_INDEX_ENTRIES};
-
-        let snapshot = ClaimContextSnapshot {
-            space_id: crate::SpaceId::new("ops"),
-            prompts: (0..MAX_CONTEXT_INDEX_ENTRIES)
-                .map(|index| ContextPrompt {
-                    name: format!("prompt-{index}"),
-                    source: "space:ops".into(),
-                    text: "p".repeat(64),
-                })
-                .collect(),
-            skills: (0..MAX_CONTEXT_INDEX_ENTRIES)
-                .map(|index| ContextSkill {
-                    name: format!("skill-{index}"),
-                    sources: vec!["hub".into(), "space:ops".into()],
-                    description: "d".repeat(1024),
-                    files: Vec::new(),
-                })
-                .collect(),
-        };
-        assert!(!snapshot.index().truncated);
-        let command = LocalCommand::ContextShow {
-            task_id: TaskId::new("task_1"),
-        };
-        let reply = context_index_reply(&command, &snapshot).expect("a bounded index");
-        let bytes = encode_reply(&reply).expect("the complete index reply fits");
-        assert!(bytes.len() <= MAX_LOCAL_REPLY_BYTES);
-        let decoded: LocalReply =
-            serde_json::from_slice(&bytes).expect("the index remains decodable");
-        let index = decoded.context.expect("an index reply");
-        assert!(index.truncated, "size clipping must be visible");
-        assert!(
-            index.prompts.len() < MAX_CONTEXT_INDEX_ENTRIES
-                || index.skills.len() < MAX_CONTEXT_INDEX_ENTRIES
-        );
-        assert_eq!(index.prompts[0].name, "prompt-0");
     }
 
     #[test]

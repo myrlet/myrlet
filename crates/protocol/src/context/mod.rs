@@ -1,28 +1,20 @@
-//! Hub-managed prompt and skill catalogs, scope bindings, and the claim snapshot.
+//! Scoped Prompts, the claim snapshot, and the complete local Task Context.
 //!
-//! Prompts and skills are separate namespaces. A binding names catalog entries in order;
-//! the first claim resolves the Hub, Space, and claiming Worker scopes into one
-//! immutable snapshot (`docs/architecture/context.md`).
+//! Hub, each Space, and each Worker own at most one optional Markdown Prompt. The first
+//! committed claim captures the three texts; the Worker combines them with the claimed
+//! Task into one [`TaskContext`] returned by `myrlet context <task-id>`
+//! (`docs/architecture/context.md`).
 
-mod bindings;
-mod catalog;
-mod local;
+mod prompt;
+mod render;
 mod snapshot;
-mod validation;
 
-pub use bindings::{
-    parse_binding_scope, unique_binding_names, Binding, BindingScope, SetBindingsRequest,
+pub use prompt::{
+    validate_prompt_text, DeletePromptResponse, Prompt, PromptListResponse, PromptScope,
+    PromptSummary, PromptValidationError, PutPromptRequest, HUB_PROMPT_NAME,
+    MAX_PROMPT_TEXT_BYTES,
 };
-pub use catalog::{
-    Prompt, PromptListResponse, PromptSummary, PutPromptRequest, PutSkillRequest, Skill, SkillFile,
-    SkillFileSummary, SkillListResponse, SkillSummary,
-};
-pub use local::{
-    page_text, ContextIndex, ContextIndexPrompt, ContextIndexSkill, ContextPage,
-    MAX_CONTEXT_INDEX_ENTRIES, MAX_CONTEXT_PAGE_BYTES,
-};
-pub use snapshot::{ClaimContextSnapshot, ContextPrompt, ContextSkill, ContextSkillFile};
-pub use validation::{
-    derive_skill_description, is_context_name, validate_prompt, validate_skill,
-    ContextValidationError, MAX_CONTEXT_NAME_CHARS, MAX_CONTEXT_SNAPSHOT_BYTES,
+pub use render::task_instructions;
+pub use snapshot::{
+    ClaimContextSnapshot, ContextSection, ContextTask, TaskContext, MAX_CONTEXT_BYTES,
 };

@@ -24,7 +24,7 @@ pub struct ClaimTaskRequest {
 
 /// `POST /v1/workers/claim` response: the one committed claim, written onto the Task.
 ///
-/// `context` is the complete prompt/skill snapshot captured by the first committed claim
+/// `context` is the scoped Prompt snapshot captured by the first committed claim
 /// and returned unchanged on replay; it is never part of a Task read or the Snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -178,13 +178,17 @@ mod tests {
             task: record(),
             context: ClaimContextSnapshot {
                 space_id: SpaceId::new("general"),
-                prompts: Vec::new(),
-                skills: Vec::new(),
+                worker_id: crate::id::WorkerId::new("wkr_0123456789AB"),
+                hub_prompt: Some("hub".into()),
+                space_prompt: None,
+                worker_prompt: None,
             },
         })
         .unwrap();
         assert_eq!(value["task"]["status"], "queued");
         assert_eq!(value["context"]["spaceId"], "general");
+        assert_eq!(value["context"]["hubPrompt"], "hub");
+        assert!(value["context"]["spacePrompt"].is_null());
     }
 
     #[test]

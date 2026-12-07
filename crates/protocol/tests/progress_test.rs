@@ -411,17 +411,17 @@ fn normalized_limit_counts_the_required_step_estimate_text() {
 }
 
 #[test]
-fn local_progress_sync_command_is_task_scoped_and_snake_case() {
+fn local_progress_command_is_task_scoped() {
     let command =
-        myrlet_protocol::parse_request(r#"{"operation":"progress_sync","taskId":"task_01"}"#)
-            .expect("progress sync request");
+        myrlet_protocol::parse_request(r#"{"operation":"progress","taskId":"task_01"}"#)
+            .expect("progress request");
     assert_eq!(command.task_id(), &TaskId::new("task_01"));
-    assert_eq!(command.kind(), "progress_sync");
+    assert_eq!(command.kind(), "progress");
     assert_eq!(
-        serde_json::to_value(LocalCommand::ProgressSync {
+        serde_json::to_value(LocalCommand::Progress {
             task_id: TaskId::new("task_01")
         })
         .unwrap(),
-        serde_json::json!({ "operation": "progress_sync", "taskId": "task_01" })
+        serde_json::json!({ "operation": "progress", "taskId": "task_01" })
     );
 }

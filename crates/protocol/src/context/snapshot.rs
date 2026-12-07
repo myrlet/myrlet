@@ -1,149 +1,117 @@
-//! Immutable claim snapshot DTOs and the metadata-only local index derived from them.
+//! The immutable claim snapshot and the complete Task Context built from it.
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::SpaceId;
+use crate::id::{SpaceId, TaskId, WorkerId};
+use crate::task::TaskDefinition;
 
-use super::local::{
-    ContextIndex, ContextIndexPrompt, ContextIndexSkill, MAX_CONTEXT_INDEX_ENTRIES,
-};
+use super::prompt::PromptScope;
 
-/// One effective prompt in a claim snapshot.
+/// Fixed bound on the serialized claim snapshot plus the serialized `TaskDefinition`,
+/// checked by the Hub before the first claim commits. It leaves room for the Worker-local
+/// facts within the 256 KiB local reply.
+pub const MAX_CONTEXT_BYTES: usize = 192 * 1024;
+
+/// The three scoped Prompt texts captured by the first committed claim.
+///
+/// The scope IDs follow from `spaceId` and `workerId`; an absent text means the scope had
+/// no Prompt at claim time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextPrompt {
-    pub name: String,
-    /// Canonical binding scope that supplied this occurrence.
-    pub source: String,
-    pub text: String,
-}
-
-/// One file of an effective skill in a claim snapshot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextSkillFile {
-    pub path: String,
-    pub text: String,
-}
-
-/// One effective skill in a claim snapshot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextSkill {
-    pub name: String,
-    /// Every scope that bound this skill, in Hub, Space, Worker order.
-    pub sources: Vec<String>,
-    pub description: String,
-    pub files: Vec<ContextSkillFile>,
-}
-
-/// The immutable context captured by the first committed claim.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClaimContextSnapshot {
     pub space_id: SpaceId,
-    pub prompts: Vec<ContextPrompt>,
-    pub skills: Vec<ContextSkill>,
+    pub worker_id: WorkerId,
+    pub hub_prompt: Option<String>,
+    pub space_prompt: Option<String>,
+    pub worker_prompt: Option<String>,
 }
 
-impl ClaimContextSnapshot {
-    /// Build the metadata-only index, capped at the fixed per-list entry bound.
-    pub fn index(&self) -> ContextIndex {
-        let prompts = self
-            .prompts
-            .iter()
-            .take(MAX_CONTEXT_INDEX_ENTRIES)
-            .map(|prompt| ContextIndexPrompt {
-                name: prompt.name.clone(),
-                source: prompt.source.clone(),
-                byte_length: prompt.text.len() as u64,
-            })
-            .collect();
-        let skills = self
-            .skills
-            .iter()
-            .take(MAX_CONTEXT_INDEX_ENTRIES)
-            .map(|skill| ContextIndexSkill {
-                name: skill.name.clone(),
-                sources: skill.sources.clone(),
-                description: skill.description.clone(),
-            })
-            .collect();
-        let truncated = self.prompts.len() > MAX_CONTEXT_INDEX_ENTRIES
-            || self.skills.len() > MAX_CONTEXT_INDEX_ENTRIES;
-        ContextIndex {
-            space_id: self.space_id.clone(),
-            prompts,
-            skills,
-            truncated,
-        }
-    }
+/// One scoped section of the Context: the Prompt ID, its name, and its text if any.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextSection {
+    pub id: String,
+    pub name: String,
+    pub prompt: Option<String>,
+}
 
-    /// UTF-8 text for `context prompts read` in effective order.
-    pub fn prompts_text(&self, name: Option<&str>) -> Option<String> {
-        if let Some(name) = name {
-            let prompt = self.prompts.iter().find(|prompt| prompt.name == name)?;
-            return Some(prompt.text.clone());
+impl ContextSection {
+    fn new(scope: PromptScope, prompt: Option<String>) -> Self {
+        Self {
+            id: scope.id(),
+            name: scope.name(),
+            prompt,
         }
-        let mut text = String::new();
-        for prompt in &self.prompts {
-            text.push_str("# Prompt: ");
-            text.push_str(&prompt.name);
-            text.push_str(" (");
-            text.push_str(&prompt.source);
-            text.push_str(")\n\n");
-            text.push_str(&prompt.text);
-            if !prompt.text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push('\n');
-        }
-        Some(text)
-    }
-
-    /// One requested skill file, `SKILL.md` by default.
-    pub fn skill_text(&self, name: &str, path: Option<&str>) -> Option<String> {
-        let skill = self.skills.iter().find(|skill| skill.name == name)?;
-        let path = path.unwrap_or("SKILL.md");
-        skill
-            .files
-            .iter()
-            .find(|file| file.path == path)
-            .map(|file| file.text.clone())
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::context::ContextSkillFile;
+/// The Task section: the claimed definition plus system-owned execution facts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextTask {
+    pub definition: TaskDefinition,
+    pub task_directory: String,
+    pub progress_file: String,
+    pub result_file: String,
+    /// System-owned execution and reporting instructions (Markdown).
+    pub instructions: String,
+}
 
-    #[test]
-    fn snapshot_index_omits_bodies_and_supports_named_reads() {
-        let snapshot = ClaimContextSnapshot {
-            space_id: SpaceId::new("general"),
-            prompts: vec![ContextPrompt {
-                name: "review".into(),
-                source: "hub".into(),
-                text: "Review.".into(),
-            }],
-            skills: vec![ContextSkill {
-                name: "review".into(),
-                sources: vec!["hub".into()],
-                description: "Review safely.".into(),
-                files: vec![ContextSkillFile {
-                    path: "SKILL.md".into(),
-                    text: "body".into(),
-                }],
-            }],
-        };
-        let index = snapshot.index();
-        assert_eq!(index.prompts[0].byte_length, 7);
-        assert_eq!(index.skills[0].sources, vec!["hub"]);
-        assert_eq!(
-            snapshot.prompts_text(Some("review")).as_deref(),
-            Some("Review.")
+/// The complete Context returned by `myrlet context <task-id>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskContext {
+    pub task_id: TaskId,
+    pub hub: ContextSection,
+    pub space: ContextSection,
+    pub worker: ContextSection,
+    pub task: ContextTask,
+}
+
+impl TaskContext {
+    /// Combine the claim snapshot, the claimed definition, and the Worker-local paths.
+    pub fn new(
+        task_id: TaskId,
+        snapshot: &ClaimContextSnapshot,
+        definition: TaskDefinition,
+        task_directory: String,
+        progress_file: String,
+        result_file: String,
+    ) -> Self {
+        let instructions = super::render::task_instructions(
+            &task_id,
+            &task_directory,
+            &progress_file,
+            &result_file,
         );
-        assert_eq!(snapshot.skill_text("review", None).as_deref(), Some("body"));
+        Self {
+            hub: ContextSection::new(PromptScope::Hub, snapshot.hub_prompt.clone()),
+            space: ContextSection::new(
+                PromptScope::Space(snapshot.space_id.clone()),
+                snapshot.space_prompt.clone(),
+            ),
+            worker: ContextSection::new(
+                PromptScope::Worker(snapshot.worker_id.clone()),
+                snapshot.worker_prompt.clone(),
+            ),
+            task: ContextTask {
+                definition,
+                task_directory,
+                progress_file,
+                result_file,
+                instructions,
+            },
+            task_id,
+        }
+    }
+
+    /// The default Markdown rendering: `# Hub`, `# Space`, `# Worker`, `# Task`.
+    pub fn to_markdown(&self) -> String {
+        super::render::markdown(self)
+    }
+
+    /// The claiming Worker, derived from its section's Prompt ID.
+    pub fn worker_id(&self) -> &str {
+        self.worker.id.strip_prefix("worker:").unwrap_or(&self.worker.id)
     }
 }
