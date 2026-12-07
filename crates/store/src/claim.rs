@@ -7,13 +7,14 @@
 use rusqlite::{params, Connection};
 
 use myrlet_protocol::{
-    ClaimTaskRequest, ClaimTaskResponse, ExecutorKind, HubEventEnvelope, SlotId, TaskDefinition,
-    TaskRouting, TaskStatus, WorkerId, WorkerInventory,
+    AuthorizedSessionReuse, ClaimTaskRequest, ClaimTaskResponse, ExecutorKind, HubEventEnvelope,
+    SlotId, TaskDefinition, TaskRouting, TaskStatus, WorkerId, WorkerInventory,
 };
 
 use crate::context::{load_claimed_context, resolve_context_snapshot};
 use crate::error::StoreError;
 use crate::events::insert_event;
+use crate::session_reuse::resolve_authorized_session;
 use crate::task_row::load_task;
 use crate::tasks::{are_dependencies_satisfied, EVENT_TASK_DISPATCHED};
 use crate::workers::load_worker;
@@ -80,7 +81,30 @@ pub fn claim_task(
         if replay {
             let task = crate::tasks::build_record(&tx, &row)?;
             let context = load_claimed_context(&tx, &request.task_id)?;
-            return Ok((ClaimTaskResponse { task, context }, None));
+            // Recompute the same authorization from committed rows so a replayed claim
+            // answers identically without persisting a separate decision.
+            let definition = row.definition()?;
+            let executor_kind = row.executor_kind.ok_or(StoreError::InvalidTransition)?;
+            let session_reuse = resolve_authorized_session(
+                &tx,
+                &row.id,
+                &definition,
+                row.owner_worker_id.as_ref(),
+                worker_id,
+                executor_kind,
+            )?
+            .map(|source| AuthorizedSessionReuse {
+                session_id: source.session_id,
+                session_source_task_id: source.session_source_task_id,
+            });
+            return Ok((
+                ClaimTaskResponse {
+                    task,
+                    context,
+                    session_reuse,
+                },
+                None,
+            ));
         }
         return Err(StoreError::AlreadyClaimed);
     }
@@ -120,6 +144,20 @@ pub fn claim_task(
             request.task_id.as_str()
         ],
     )?;
+    // A replayed claim recomputes this same authorization from the committed rows, so it
+    // never depends on when the decision was first made beyond the stored run records.
+    let session_reuse = resolve_authorized_session(
+        &tx,
+        &row.id,
+        &definition,
+        row.owner_worker_id.as_ref(),
+        worker_id,
+        executor_kind,
+    )?
+    .map(|source| AuthorizedSessionReuse {
+        session_id: source.session_id,
+        session_source_task_id: source.session_source_task_id,
+    });
     let event = insert_event(
         &tx,
         EVENT_TASK_DISPATCHED,
@@ -134,5 +172,12 @@ pub fn claim_task(
     )?;
     let task = crate::tasks::build_record(&tx, &load_task(&tx, &request.task_id)?)?;
     tx.commit()?;
-    Ok((ClaimTaskResponse { task, context }, Some(event)))
+    Ok((
+        ClaimTaskResponse {
+            task,
+            context,
+            session_reuse,
+        },
+        Some(event),
+    ))
 }
