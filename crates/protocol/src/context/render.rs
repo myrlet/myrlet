@@ -100,6 +100,9 @@ pub(super) fn markdown(context: &TaskContext) -> String {
     if !definition.tags.is_empty() {
         let _ = writeln!(out, "- Tags: {}", definition.tags.join(", "));
     }
+    if let Some(timeout) = definition.execution.timeout_seconds {
+        let _ = writeln!(out, "- Timeout: {timeout} s");
+    }
     out.push_str("\n## Prompt\n\n");
     push_text(&mut out, &definition.prompt);
     if let Some(input) = &definition.input {
@@ -117,6 +120,10 @@ pub(super) fn markdown(context: &TaskContext) -> String {
     if !definition.metadata.is_empty() {
         let metadata = serde_json::Value::Object(definition.metadata.clone());
         json_block(&mut out, "Metadata", &metadata);
+    }
+    if !definition.execution.parameters.is_empty() {
+        let parameters = serde_json::Value::Object(definition.execution.parameters.clone());
+        json_block(&mut out, "Execution parameters", &parameters);
     }
     out.push_str("\n## Execution and reporting\n\n");
     push_text(&mut out, &context.task.instructions);
@@ -182,6 +189,15 @@ mod tests {
     }
 
     fn context(hub: Option<&str>, space: Option<&str>, worker: Option<&str>) -> TaskContext {
+        context_with_definition(hub, space, worker, definition())
+    }
+
+    fn context_with_definition(
+        hub: Option<&str>,
+        space: Option<&str>,
+        worker: Option<&str>,
+        definition: TaskDefinition,
+    ) -> TaskContext {
         let snapshot = ClaimContextSnapshot {
             space_id: SpaceId::new("myrlet"),
             worker_id: WorkerId::new("wkr_0123456789AB"),
@@ -192,11 +208,27 @@ mod tests {
         TaskContext::new(
             TaskId::new("task_1"),
             &snapshot,
-            definition(),
+            definition,
             "/home/w/tasks/task_1".into(),
             "/home/w/tasks/task_1/progress.json".into(),
             "/home/w/tasks/task_1/result.md".into(),
         )
+    }
+
+    /// Parse the fenced JSON block of `heading` back into a `serde_json::Value`.
+    fn fenced_json(rendered: &str, heading: &str) -> Option<serde_json::Value> {
+        let marker = format!("## {heading}\n\n");
+        let start = rendered.find(&marker)? + marker.len();
+        let mut lines = rendered[start..].lines();
+        let fence = lines.next()?.strip_suffix("json").expect("json fence");
+        let mut body = Vec::new();
+        for line in lines {
+            if line == fence {
+                return Some(serde_json::from_str(&body.join("\n")).expect("fenced JSON"));
+            }
+            body.push(line);
+        }
+        panic!("unterminated {heading} block (fence {fence:?}): {body:?}");
     }
 
     #[test]
@@ -249,5 +281,123 @@ mod tests {
             .contains("myrlet done task_1"));
         let round: TaskContext = serde_json::from_value(value).expect("round trip");
         assert_eq!(round, context);
+    }
+
+    #[test]
+    fn execution_parameters_survive_the_json_round_trip_and_render_structurally() {
+        let parameters = serde_json::json!({
+            "nested": {"list": [1, 2, {"unicode": "值 `tick`", "empty": null}]},
+            "backticks": "a ``` run",
+            "unicode": "café ☃",
+        });
+        let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+            "title": "Review PR",
+            "prompt": "TASK-MARKER",
+            "spaceId": "myrlet",
+            "execution": {"parameters": parameters.clone()},
+        }))
+        .expect("definition");
+
+        let context = context_with_definition(Some("H"), None, None, definition);
+        let value = serde_json::to_value(&context).expect("json");
+        let round: TaskContext = serde_json::from_value(value).expect("round trip");
+        assert_eq!(round, context);
+        assert_eq!(
+            serde_json::Value::Object(round.task.definition.execution.parameters.clone()),
+            parameters
+        );
+
+        let rendered = context.to_markdown();
+        let parsed = fenced_json(&rendered, "Execution parameters").expect("section");
+        assert_eq!(parsed, parameters);
+    }
+
+    #[test]
+    fn empty_execution_parameters_omit_the_section() {
+        let rendered = context(None, None, None).to_markdown();
+        assert!(!rendered.contains("## Execution parameters"));
+        assert!(rendered.contains("## Execution and reporting"));
+    }
+
+    #[test]
+    fn timeout_is_a_header_fact_only_when_present() {
+        let absent = context(None, None, None).to_markdown();
+        assert!(!absent.contains("- Timeout:"));
+
+        let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+            "title": "Review PR",
+            "prompt": "TASK-MARKER",
+            "spaceId": "myrlet",
+            "execution": {"timeoutSeconds": 3600},
+        }))
+        .expect("definition");
+        let rendered = context_with_definition(None, None, None, definition).to_markdown();
+        let timeout = rendered.find("- Timeout: 3600 s\n").expect("timeout line");
+        assert!(timeout < rendered.find("## Prompt").expect("prompt heading"));
+    }
+
+    #[test]
+    fn hub_side_fields_stay_out_of_markdown_but_remain_in_json() {
+        let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+            "title": "Review PR",
+            "prompt": "TASK-MARKER",
+            "spaceId": "myrlet",
+            "clientRef": "CLIENT-REF-MARKER",
+            "routing": {
+                "requiredCapabilities": ["CAP-MARKER"],
+                "preferredWorkerId": "wkr_PREFERREDMARKER",
+                "preferredRole": "ROLE-MARKER",
+                "preferredExecutorKind": "codex",
+            },
+            "execution": {"preferredModel": "MODEL-MARKER"},
+        }))
+        .expect("definition");
+        let context = context_with_definition(None, None, None, definition);
+
+        let rendered = context.to_markdown();
+        for marker in [
+            "CLIENT-REF-MARKER",
+            "CAP-MARKER",
+            "wkr_PREFERREDMARKER",
+            "ROLE-MARKER",
+            "MODEL-MARKER",
+        ] {
+            assert!(!rendered.contains(marker), "{marker} leaked into Markdown");
+        }
+
+        let value = serde_json::to_value(&context).expect("json");
+        let definition = &value["task"]["definition"];
+        assert_eq!(definition["clientRef"], "CLIENT-REF-MARKER");
+        assert_eq!(
+            definition["routing"]["requiredCapabilities"][0],
+            "CAP-MARKER"
+        );
+        assert_eq!(
+            definition["routing"]["preferredWorkerId"],
+            "wkr_PREFERREDMARKER"
+        );
+        assert_eq!(definition["routing"]["preferredRole"], "ROLE-MARKER");
+        assert_eq!(definition["routing"]["preferredExecutorKind"], "codex");
+        assert_eq!(definition["execution"]["preferredModel"], "MODEL-MARKER");
+    }
+
+    #[test]
+    fn execution_parameters_render_before_the_system_instructions() {
+        let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+            "title": "Review PR",
+            "prompt": "TASK-MARKER",
+            "spaceId": "myrlet",
+            "execution": {"parameters": {"key": "value"}},
+        }))
+        .expect("definition");
+        let rendered = context_with_definition(None, None, None, definition).to_markdown();
+        let parameters = rendered
+            .find("## Execution parameters")
+            .expect("parameters heading");
+        let instructions = rendered
+            .find("## Execution and reporting")
+            .expect("instructions heading");
+        assert!(parameters < instructions);
+        assert!(rendered[instructions..].contains("myrlet done task_1"));
     }
 }
