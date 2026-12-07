@@ -49,12 +49,12 @@ myrlet result '<task-id>' --check               # advisory Markdown feedback
 myrlet result '<task-id>' --status              # compare the local and Hub Result copies
 myrlet attach '<task-id>' ./dist/report.pdf
 myrlet link '<task-id>' https://example.com/report
-myrlet done '<task-id>'                         # last command; requests Result sync, not Finish
+myrlet done '<task-id>'                         # signals work finished; requests Result reconciliation
 ```
 
 - **Context** is the complete claim-captured input in one call: `# Hub`, `# Space`, `# Worker`, and `# Task` Markdown sections, including the Task's own prompt and the system-owned execution instructions. It reads the local snapshot, works while the Hub is unreachable, and never paginates. See [Scoped Prompts and Context — Context](../architecture/context.md#context).
 - **Progress** is one complete JSON plan written to `progress.json`; the Worker validates it and reconciles the latest snapshot. Progress never changes Task status.
-- **Result** is the latest Markdown written to `result.md`; the Worker is the only component that reads and syncs it. `done` asks for a Result sync, but the Worker's observation of the process ending is what reports Finish; a missing `done` does not block Finish.
+- **Result** is the latest Markdown written to `result.md`; the Worker is the only component that reads and syncs it. `done` signals that the Harness finished its work and requests Result reconciliation; Finish is reported only when the Worker observes execution end. A missing `done` does not block Finish.
 - **Deliverables** are explicit: a file becomes an Artifact only after `attach`, and a URL becomes a Link only after `link`. The Worker stages the file and uploads it; the Hub verifies length and SHA-256 before it is downloadable.
 - The local receipt and Hub confirmation are separate facts; a printed local receipt does not prove the Hub stored the value. `hubConfirmed` is true only for a confirmed write.
 

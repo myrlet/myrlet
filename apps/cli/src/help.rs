@@ -51,7 +51,7 @@ EXECUTION (no Hub credential; Worker control socket)
   detach      Remove one pending or confirmed Artifact
   link        Register one external HTTP(S) Link
   unlink      Remove one Link
-  done        Harness finished; request Result sync and Finish
+  done        Harness finished; request Result reconciliation (not Finish)
 
 ADMINISTRATION
   login       Device Authorization; store the Admin credential
@@ -349,7 +349,8 @@ Credential: none; uses the Worker control socket.
         "\
 myrlet done <task-id>
 
-Report that the Harness finished; requests Result sync and Finish.
+Report that the Harness finished and request Result reconciliation. Finish is
+reported only when the Worker observes execution end.
 Credential: none; uses the Worker control socket.
 ",
     ),

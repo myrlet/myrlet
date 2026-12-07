@@ -105,7 +105,7 @@ myrlet result '<task-id>' --check                   # advisory feedback; never b
 myrlet result '<task-id>' --status                  # compare local and Hub copies; never writes
 myrlet attach '<task-id>' ./dist/report.pdf         # register one Artifact
 myrlet link '<task-id>' https://example.com/report  # register one external Link
-myrlet done '<task-id>'                             # last command before exit
+myrlet done '<task-id>'                             # signals work finished; requests Result reconciliation
 ```
 
 The reply separates local receipt from Hub confirmation; a local receipt alone does not confirm Hub storage. `done` is optional and repeatable: Worker-observed end of the Harness process group still triggers the final sync and Finish. The Worker captures your structured stdout as Activity on a best-effort basis; a Summary never replaces the Result.
