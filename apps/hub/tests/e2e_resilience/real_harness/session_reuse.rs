@@ -112,9 +112,25 @@ async fn session_reuse(kind: &'static str) {
                 || events.contains(&format!("\"cwd\":\"{}\"", env.task_dir(&b).display())),
             "the restored Session runs in B's own directory"
         );
-        assert!(
-            task_b["run"]["sessionId"].is_string(),
-            "B reports its own run sessionId"
+        // The run record carries the Session the Harness actually opened, read back from its
+        // own output (never seeded from the preference). It must be the Session requested from
+        // Task A; a Harness that silently starts a new Session is rejected here, not passed as
+        // some string.
+        let expected = session.as_str();
+        let reported = task_b["run"]["sessionId"].as_str();
+        assert_eq!(
+            reported,
+            Some(expected),
+            "B's run sessionId must be the Session requested from Task A: expected {expected:?}, \
+             got {reported:?}"
+        );
+        let record = env.local_record(&b);
+        let opened = record["nativeSessionId"].as_str();
+        assert_eq!(
+            opened,
+            Some(expected),
+            "the native Session B actually opened must be the Session requested from Task A: \
+             expected {expected:?}, got {opened:?}"
         );
     }
 
