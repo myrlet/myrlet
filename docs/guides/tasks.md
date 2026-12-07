@@ -1,6 +1,6 @@
 # Task Workflow
 
-This guide covers the practical Task lifecycle: submit, inspect, diagnose blockers, edit unclaimed work, cancel, finish a coordination-only parent, retry, and read Progress, Result, and Activity. The normative Task model is owned by [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
+This guide covers the practical Task lifecycle: submit, inspect, diagnose blockers, edit unclaimed work, cancel, finish a coordination-only parent, retry, pause or message a running Task, and read Progress, Result, and Activity. The normative Task model is owned by [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
 
 You need an owner-tier Worker credential or an Admin token for Task coordination. See [Owner Agent integration](agent-integration.md#authenticate).
 
@@ -36,6 +36,19 @@ Common submission options:
 `--preferred-model` is passed unchanged to the Harness that runs the Task. Worker inventory advertises the operator-maintained model lists per Executor, but the list is advisory: an explicit value that is not advertised is still accepted, and no fallback or validation occurs. Inspect a Worker with `myrlet show worker:<worker-id>` (add `--json` for the same inventory as structured data).
 
 Use a fresh idempotency key for a new request. Repeating the exact request with the same key replays the committed result; a different caller reusing that key performs its own operation.
+
+### Continue an earlier native Session
+
+A new Task normally starts a fresh native Harness Session. To ask it to continue an earlier Session, pass the Session ID:
+
+```bash
+myrlet --json tasks submit \
+  --title 'Continue the auth refactor' \
+  --prompt 'Continue from the earlier review.' \
+  --preferred-session-id 01a24ec8-5108-72c3-b127-dcf5aca3d2ee
+```
+
+The preference is best-effort, never a scheduling constraint, and is only honored when it names a Session this Worker already ran and the new Task's owner is authorized to reuse it. The Hub returns the authorized source Task to the claiming Worker; the Worker then restores the Session locally when it can. If the Session is missing, unreadable, corrupted, still busy, or — for Pi, where a Session is bound to its original directory — cannot run in the new Task directory, the Task starts fresh or reports a local start diagnostic instead of silently switching Sessions. When reuse is authorized, the startup prompt also names the earlier Task's directory, and the Harness decides whether to inspect, copy, or recreate files there.
 
 ## Submit a bundle
 
@@ -95,6 +108,33 @@ myrlet --json retry '<task-id>'
 - `cancelled` is terminal. A later Worker finish report never overwrites it, and cancellation is not proof that a remote process stopped.
 - A claimed Parent ends through its Worker's finish report. Creating Subtasks never finishes a Parent; a coordination-only Parent is closed explicitly.
 - A retry creates a new Task and never cancels or replaces the source. See [Business retry](../architecture/task-model.md#business-retry).
+
+## Pause, resume, and message a running Task
+
+A `dispatched` Task running on a `claude`, `codex`, or `pi` Executor accepts live control through its claiming Worker. A `process` Executor does not.
+
+```bash
+# Interrupt the active turn; the Task keeps its claim, Session, and directory
+myrlet --json tasks pause '<task-id>'
+
+# Continue in the same live Session, optionally with new input
+myrlet --json tasks resume '<task-id>' --message 'Use the staging database.'
+
+# Hand over a follow-up message, or steer the active turn
+myrlet --json tasks append '<task-id>' --message 'Also update the changelog.'
+myrlet --json tasks append '<task-id>' --message 'Stop editing tests.' --steer
+
+# Read the live condition: running, pausing, paused, or closing
+myrlet --json tasks control '<task-id>'
+```
+
+Each command prints an `outcome`, an optional `reason`, and the live `state` when the Worker observed it. A mutating command exits `1` unless the outcome is `accepted`:
+
+- `accepted` means the Harness or Worker took the request, not that the Harness consumed a message. `heldByWorker` marks a follow-up the Worker holds for a later turn, and it is lost if the Worker restarts.
+- `rejected`, `unsupported`, and `unavailable` mean nothing was sent to the Harness.
+- `uncertain` means the request may or may not have taken effect, and Myrlet never retries it. Read `tasks control` first. Repeat the request with the same `--request-id`; the Worker answers a repeated ID and never applies it twice.
+
+A paused Task waits for a fixed time limit. After that, the Worker ends the execution and the Task finishes through the usual Finish report. A Worker restart ends every live Harness execution, because its control channel cannot be recovered. Pause, `state`, and wait are not Task states; nothing about them is stored by the Hub. Vocabulary and rules are owned by [Worker protocol — Live Harness Control](../architecture/worker-protocol.md#live-harness-control) and [Harness integration — Interactive execution](../architecture/harness-integration.md#interactive-execution).
 
 ## Read Progress, Result, and Activity
 

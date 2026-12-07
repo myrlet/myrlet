@@ -17,6 +17,8 @@ Only configure the Harness types you intend to use. A Worker can expose any none
 
 An Executor may also declare `models`: an advisory list of native CLI model strings that Task submitters can choose from. The list is operator-maintained; Myrlet never probes, installs, or verifies it, the Harness default applies when it is absent or empty, and a Task may still request any value. See [`worker.yaml`](../architecture/storage.md#workeryaml).
 
+A Harness Executor may also set `sessionDir`, a read-only locator for that Harness's native Session store. Give it an absolute path or one beginning with `~/` (expanded against the Worker's own home); relative paths and the `process` Executor are rejected. When it is omitted, the Worker uses the Harness default (`~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`; `~/.codex/sessions` or `$CODEX_HOME/sessions`; `~/.pi/agent/sessions` or `$PI_CODING_AGENT_SESSION_DIR`). `sessionDir` is only used to look up a preferred native Session for reuse; it is never passed to the Harness as a storage override, never reported in Worker inventory, and changes apply to newly started Tasks after a reload.
+
 Example `worker.yaml`:
 
 ```yaml
@@ -26,6 +28,7 @@ executors:
   - kind: claude
     path: /usr/local/bin/claude
     models: [claude-sonnet-5-5, claude-opus-5-5]
+    sessionDir: /srv/myrlet/claude-sessions
   - kind: codex
     models: [gpt-5-codex]
 ```
