@@ -74,9 +74,9 @@ impl Machine {
         }
         let message = message.filter(|text| !text.trim().is_empty());
         // Messages held while paused run first; the Resume message queues behind them.
-        let (purpose, input) = match self.held.pop_front() {
+        let (purpose, input) = match self.take_held_front() {
             Some(first) => {
-                let appended = message.map(|text| self.held.push_back(text)).is_some();
+                let appended = message.map(|text| self.push_held_back(text));
                 let popped = Some(first.clone());
                 (
                     Purpose::Resume {
@@ -91,7 +91,7 @@ impl Machine {
                 Purpose::Resume {
                     call,
                     popped: None,
-                    appended: false,
+                    appended: None,
                 },
                 message.unwrap_or_else(|| CONTINUE_TEXT.to_owned()),
             ),
