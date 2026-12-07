@@ -3,7 +3,7 @@
  * through the mocked Hub client, byte-size limits, and inline error display.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HubApiError } from "../../api/http";
@@ -65,6 +65,44 @@ function client(overrides: Partial<MockClient> = {}): MockClient {
     deletePrompt: vi.fn().mockImplementation(async (id: string) => ({ id, removed: true })),
   };
   return { ...base, ...overrides };
+}
+
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((settle, fail) => {
+    resolve = settle;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+/** A client backed by a mutable record store, so re-reads see saved Prompts. */
+function storeClient(
+  initial: readonly PromptRecord[],
+  overrides: Partial<MockClient> = {},
+): { hub: MockClient; store: Map<string, PromptRecord> } {
+  const store = new Map(initial.map((entry) => [entry.id, entry]));
+  const hub = client({
+    listPrompts: vi.fn().mockImplementation(async () => ({
+      prompts: [...store.values()].map((entry) =>
+        summary(entry.id, entry.name, new TextEncoder().encode(entry.text).length),
+      ),
+    })),
+    getPrompt: vi.fn().mockImplementation(async (id: string) => {
+      const found = store.get(id);
+      if (found !== undefined) return found;
+      throw new HubApiError(404, "NotFound", "not configured");
+    }),
+    ...overrides,
+  });
+  return { hub, store };
 }
 
 function renderModal(hub: MockClient, onClose = vi.fn()) {
@@ -214,5 +252,247 @@ describe("PromptsModal", () => {
 
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByText(/prompts unavailable/)).toBeTruthy();
+  });
+
+  it("keeps a newer selection when an earlier save resolves late", async () => {
+    const put = deferred<PromptRecord>();
+    const { hub, store } = storeClient(
+      [
+        record("hub", "myrlet", "# Hub\n\nBe precise."),
+        record("space:general", "general", "# General\n\nGeneral body."),
+      ],
+      { updatePrompt: vi.fn().mockReturnValue(put.promise) },
+    );
+    renderModal(hub);
+
+    // A = Homelab (unset): open its editor and start a save.
+    fireEvent.click(await screen.findByRole("button", { name: /Homelab · homelab Not set/ }));
+    expect(await screen.findByText("No Prompt set")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create Prompt" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown" }), {
+      target: { value: "# Homelab" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(hub.updatePrompt).toHaveBeenCalledWith("space:homelab", { text: "# Homelab" }),
+    );
+
+    // B = General: navigate to it and edit it while A's PUT is still pending.
+    fireEvent.click(screen.getByRole("button", { name: /General · general Configured/ }));
+    expect(await screen.findByText("General body.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(
+      (screen.getByRole("textbox", { name: "Markdown" }) as HTMLTextAreaElement).value,
+    ).toBe("# General\n\nGeneral body.");
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false);
+
+    // A's save resolves late and must not touch B's editor.
+    const savedRecord = record("space:homelab", "homelab", "# Homelab\n\nSaved body.");
+    store.set("space:homelab", savedRecord);
+    await act(async () => {
+      put.resolve(savedRecord);
+    });
+
+    expect(
+      screen
+        .getByRole("button", { name: /General · general Configured/ })
+        .getAttribute("aria-current"),
+    ).toBe("true");
+    expect(
+      (screen.getByRole("textbox", { name: "Markdown" }) as HTMLTextAreaElement).value,
+    ).toBe("# General\n\nGeneral body.");
+    expect(screen.queryByDisplayValue(/Homelab/)).toBeNull();
+    // The configured map still reflects A's successful save.
+    expect(
+      await screen.findByRole("button", { name: /Homelab · homelab Configured/ }),
+    ).toBeTruthy();
+
+    // B's preview is intact after leaving its editor.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText("General body.")).toBeTruthy();
+
+    // Returning to A reads its new text.
+    fireEvent.click(screen.getByRole("button", { name: /Homelab · homelab Configured/ }));
+    expect(await screen.findByText("Saved body.")).toBeTruthy();
+  });
+
+  it("does not clear a newer selection when an earlier delete resolves late", async () => {
+    const removal = deferred<{ id: string; removed: true }>();
+    const { hub, store } = storeClient(
+      [
+        record("hub", "myrlet", "# Hub\n\nBe precise."),
+        record("space:homelab", "homelab", "# Homelab\n\nHomelab body."),
+      ],
+      { deletePrompt: vi.fn().mockReturnValue(removal.promise) },
+    );
+    renderModal(hub);
+
+    // The Hub is selected by default and configured.
+    expect(await screen.findByText("Be precise.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Confirm Prompt deletion" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(hub.deletePrompt).toHaveBeenCalledWith("hub"));
+
+    // Navigate to another configured scope while DELETE is pending.
+    fireEvent.click(screen.getByRole("button", { name: /Homelab · homelab Configured/ }));
+    expect(await screen.findByText("Homelab body.")).toBeTruthy();
+
+    store.delete("hub");
+    await act(async () => {
+      removal.resolve({ id: "hub", removed: true });
+    });
+
+    // B still owns the preview; only A's configured state changed.
+    expect(
+      screen
+        .getByRole("button", { name: /Homelab · homelab Configured/ })
+        .getAttribute("aria-current"),
+    ).toBe("true");
+    expect(screen.getByText("Homelab body.")).toBeTruthy();
+    expect(screen.queryByText("No Prompt set")).toBeNull();
+    expect(await screen.findByRole("button", { name: /Hub Not set/ })).toBeTruthy();
+  });
+
+  it("drops a save error that resolves after the operator moved on", async () => {
+    const put = deferred<PromptRecord>();
+    const { hub } = storeClient(
+      [
+        record("hub", "myrlet", "# Hub\n\nBe precise."),
+        record("space:general", "general", "# General\n\nGeneral body."),
+      ],
+      { updatePrompt: vi.fn().mockReturnValue(put.promise) },
+    );
+    renderModal(hub);
+
+    // A = Homelab (unset): start a save.
+    fireEvent.click(await screen.findByRole("button", { name: /Homelab · homelab Not set/ }));
+    expect(await screen.findByText("No Prompt set")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create Prompt" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown" }), {
+      target: { value: "# Homelab" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(hub.updatePrompt).toHaveBeenCalledWith("space:homelab", { text: "# Homelab" }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /General · general Configured/ }));
+    expect(await screen.findByText("General body.")).toBeTruthy();
+
+    // A's PUT rejects after B was selected; A's error is dropped, not shown on B.
+    await act(async () => {
+      put.reject(new HubApiError(400, "InvalidInput", "text must not be blank"));
+    });
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("General body.")).toBeTruthy();
+
+    // Returning to A shows A's own unset state, not B's record or A's stale error.
+    fireEvent.click(screen.getByRole("button", { name: /Homelab · homelab Not set/ }));
+    expect(await screen.findByText("No Prompt set")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/text must not be blank/)).toBeNull();
+  });
+
+  it("blocks a second write to a scope whose save is pending, then releases it", async () => {
+    const put = deferred<PromptRecord>();
+    const { hub, store } = storeClient(
+      [
+        record("hub", "myrlet", "# Hub\n\nBe precise."),
+        record("space:general", "general", "# General\n\nGeneral body."),
+        record("space:homelab", "homelab", "# Homelab\n\nHomelab body."),
+      ],
+      { updatePrompt: vi.fn().mockReturnValue(put.promise) },
+    );
+    renderModal(hub);
+
+    // A = Homelab: edit and start a save.
+    fireEvent.click(await screen.findByRole("button", { name: /Homelab · homelab Configured/ }));
+    expect(await screen.findByText("Homelab body.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown" }), {
+      target: { value: "# Homelab\n\nSaved body." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(hub.updatePrompt).toHaveBeenCalledTimes(1));
+
+    // Navigation stays open: B, then back to A while A's PUT is still pending.
+    fireEvent.click(screen.getByRole("button", { name: /General · general Configured/ }));
+    expect(await screen.findByText("General body.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit" }).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /Homelab · homelab Configured/ }));
+    expect(await screen.findByText("Homelab body.")).toBeTruthy();
+
+    // A's content is viewable, but Edit and Delete are disabled until the write settles.
+    const edit = screen.getByRole("button", { name: "Edit" });
+    const remove = screen.getByRole("button", { name: "Delete" });
+    expect(edit.hasAttribute("disabled")).toBe(true);
+    expect(remove.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("status").textContent).toMatch(/still in progress/);
+    fireEvent.click(edit);
+    fireEvent.click(remove);
+    expect(screen.queryByRole("textbox", { name: "Markdown" })).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(hub.updatePrompt).toHaveBeenCalledTimes(1);
+    expect(hub.deletePrompt).not.toHaveBeenCalled();
+
+    // The pending save completes while A is selected again: A shows the saved text and
+    // its actions are released.
+    const saved = record("space:homelab", "homelab", "# Homelab\n\nSaved body.");
+    store.set("space:homelab", saved);
+    await act(async () => {
+      put.resolve(saved);
+    });
+
+    expect(await screen.findByText("Saved body.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Delete" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(
+      (screen.getByRole("textbox", { name: "Markdown" }) as HTMLTextAreaElement).value,
+    ).toBe("# Homelab\n\nSaved body.");
+  });
+
+  it("blocks Create on an unset scope while its first save is pending", async () => {
+    const put = deferred<PromptRecord>();
+    const { hub } = storeClient(
+      [
+        record("hub", "myrlet", "# Hub\n\nBe precise."),
+        record("space:general", "general", "# General\n\nGeneral body."),
+      ],
+      { updatePrompt: vi.fn().mockReturnValue(put.promise) },
+    );
+    renderModal(hub);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Homelab · homelab Not set/ }));
+    expect(await screen.findByText("No Prompt set")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create Prompt" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Markdown" }), {
+      target: { value: "# Homelab" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(hub.updatePrompt).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: /General · general Configured/ }));
+    expect(await screen.findByText("General body.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Homelab · homelab Not set/ }));
+    expect(await screen.findByText("No Prompt set")).toBeTruthy();
+
+    for (const button of screen.getAllByRole("button", { name: /^Create( Prompt)?$/ })) {
+      expect(button.hasAttribute("disabled")).toBe(true);
+    }
+    expect(hub.updatePrompt).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      put.reject(new HubApiError(400, "InvalidInput", "text must not be blank"));
+    });
+    // The failed write releases the scope; its error belongs to this scope's selection.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Create Prompt" }).hasAttribute("disabled"),
+      ).toBe(false),
+    );
   });
 });

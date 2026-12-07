@@ -26,7 +26,10 @@ export interface PromptPreviewProps {
   readonly record: PromptRecord | null;
   readonly loading: boolean;
   readonly error: string | null;
-  /** True while a save or delete is in flight for the selected scope. */
+  /**
+   * True while a save or delete is in flight for the selected scope. Edit, Create,
+   * and Delete stay disabled until it settles, so one scope never has two writes.
+   */
   readonly saving: boolean;
   /** Inline error from the last save/delete attempt. */
   readonly actionError: string | null;
@@ -121,7 +124,10 @@ export function PromptPreview(props: PromptPreviewProps) {
   const configured = record !== null;
   const Icon = SCOPE_ICONS[selection.kind];
 
+  const pendingTitle = "Wait for the pending write to finish";
+
   const beginEdit = (): void => {
+    if (saving) return;
     setDraft(record?.text ?? "");
     onDismissActionError();
     setConfirmDelete(false);
@@ -184,7 +190,8 @@ export function PromptPreview(props: PromptPreviewProps) {
               type="button"
               className="prompts-copy-btn"
               onClick={beginEdit}
-              title={configured ? "Edit Prompt" : "Create Prompt"}
+              disabled={saving}
+              title={saving ? pendingTitle : configured ? "Edit Prompt" : "Create Prompt"}
             >
               <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
               <span>{configured ? "Edit" : "Create"}</span>
@@ -194,10 +201,12 @@ export function PromptPreview(props: PromptPreviewProps) {
                 type="button"
                 className="prompts-copy-btn prompts-delete-btn"
                 onClick={() => {
+                  if (saving) return;
                   onDismissActionError();
                   setConfirmDelete(true);
                 }}
-                title="Delete Prompt"
+                disabled={saving}
+                title={saving ? pendingTitle : "Delete Prompt"}
               >
                 <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
                 <span>Delete</span>
@@ -206,6 +215,12 @@ export function PromptPreview(props: PromptPreviewProps) {
           </div>
         ) : null}
       </div>
+
+      {saving && !editing && !confirmDelete ? (
+        <p className="prompts-pending-note" role="status">
+          A write to this Prompt is still in progress.
+        </p>
+      ) : null}
 
       {actionError !== null ? (
         <div className="prompts-action-error alert alert-error" role="alert">
@@ -301,7 +316,13 @@ export function PromptPreview(props: PromptPreviewProps) {
                 {scopePhrase(selection)} has no Prompt. Tasks in this scope claim
                 without instructions from it.
               </p>
-              <button type="button" className="button button-sm" onClick={beginEdit}>
+              <button
+                type="button"
+                className="button button-sm"
+                onClick={beginEdit}
+                disabled={saving}
+                title={saving ? pendingTitle : undefined}
+              >
                 <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
                 <span>Create Prompt</span>
               </button>
