@@ -62,7 +62,7 @@ Most orchestration tools try to become a workflow engine, an LLM proxy, or a cus
 - **Observability from native output.** Workers parse each harness's own structured stdout into an ordered activity timeline, run record (model, session ID, duration, token usage), and summary, alongside optional JSON progress snapshots and Markdown results. No extra LLM calls required.
 - **Honest distributed state.** Five states only: `held`, `queued`, `dispatched`, `finished`, `cancelled`. Myrlet never fabricates success or failure verdicts, never silently retries a task, and never pretends a disconnected worker stopped running. Every handoff is recorded locally before launch so replays cannot double-submit.
 - **Three clear trust tiers.** Operators hold `admin` for worker approval, capability lists, and the built-in Web UI. Paired machines default to `worker` (scoped to tasks they claim) and can be promoted to `owner` (coordinate task trees they own and inspect worker state) without gaining admin access. See [Authorization](docs/architecture/authorization.md).
-- **Minimal operational footprint.** Three Rust binaries (`hub`, `worker`, `myrlet`), one local SQLite file, outbound WSS with mandatory TLS verification, and pre-built GHCR images (`ghcr.io/myrlet/{hub,worker,myrlet}`). No external database or message queue.
+- **Minimal operational footprint.** Three Rust binaries (`hub`, `worker`, `myrlet`), one local SQLite file, outbound WSS with mandatory TLS verification, and published GHCR images (`ghcr.io/myrlet/{hub,worker,myrlet}`; the [`Dockerfile`](Dockerfile) builds them from the same sources). No external database or message queue.
 
 ## Try It With Your Agent
 

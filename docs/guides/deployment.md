@@ -1,8 +1,8 @@
 # Deployment
 
-Deploy Myrlet from release binaries or the published container images. This guide covers Hub and Worker startup, Worker approval, TLS, and container layouts. For a first local run from source, see [Getting started](getting-started.md). For backup, restore, and upgrades, see [Backup and recovery](backup-and-recovery.md).
+Deploy Myrlet from the published container images, or build the binaries from source. This guide covers Hub and Worker startup, Worker approval, TLS, and container layouts. For a first local run from source, see [Getting started](getting-started.md). For backup, restore, and upgrades, see [Backup and recovery](backup-and-recovery.md).
 
-Myrlet ships three binaries — `hub`, `worker`, and `myrlet` — or the equivalent images (`ghcr.io/myrlet/{hub,worker,myrlet}`). The Hub and the all-in-one image serve the built-in Web UI from the same origin.
+Myrlet ships three binaries — `hub`, `worker`, and `myrlet` — or the equivalent published images (`ghcr.io/myrlet/{hub,worker,myrlet}`). The Hub and the all-in-one image serve the built-in Web UI from the same origin.
 
 ## Data root
 
@@ -13,7 +13,7 @@ Set `MYRLET_HOME` to an absolute path on a local filesystem outside any checkout
 | Tasks, Activity, Progress, and the latest Result | Hub, in `hub/hub.sqlite` |
 | Raw Harness stdout and stderr | Claiming Worker, in `worker/tasks/<taskId>/events.jsonl` and `stderr.log` |
 
-The Hub stores parsed Activity, so a tool call remains readable after the Worker-local raw log is pruned. Worker Task directories are retained for 24 hours after a terminal report once outstanding uploads are acknowledged; see [Worker Task-directory retention](../architecture/storage.md#worker-task-directory-retention).
+The Hub stores parsed Activity, so a tool call remains readable after the Worker-local raw log is pruned. The Worker keeps a Task's directory at least until the Hub marks the Task archived (24 hours after its first terminal observation) and a further 72 hours have passed, and only once the Finish is acknowledged, no Deliverable write is pending, staged Artifact files are gone, and the stdout archive is confirmed. Plan for roughly 96 hours plus sweep intervals; the exact gates are owned by [Worker Task-directory retention](../architecture/storage.md#worker-task-directory-retention).
 
 ## Build from source
 
@@ -43,14 +43,18 @@ The Hub starts with no Admin credential; it does not read `MYRLET_ADMIN_TOKEN`. 
 Hub Local Root is the first-Admin path and the recovery path. It is available only to the OS administrator on the Hub host, over the local socket, never over HTTP:
 
 ```bash
-# On another trusted operator machine, start a Device Authorization login and note the Request ID:
-MYRLET_HUB_URL='https://hub.example.invalid' myrlet auth login
+# On another trusted operator machine, set the Hub URL and the data root that will hold the
+# new credential, then start a Device Authorization login and note the Request ID:
+export MYRLET_HOME="$HOME/.local/share/myrlet"     # trusted operator path, not a Worker root
+export MYRLET_HUB_URL='https://hub.example.invalid'
+install -d -m 0700 "$MYRLET_HOME"
+myrlet auth login
 
 # On the Hub host, approve that request over Local Root:
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>
 ```
 
-The operator machine then receives and stores its own per-device credential at `$MYRLET_HOME/credentials.json` (`0600`), bound to the Hub's `hubId` and origin. Create the shared Web Admin Token when browser access is wanted; it is printed once:
+`myrlet auth login` requires `MYRLET_HOME` because it writes the per-device credential there (`$MYRLET_HOME/credentials.json`, `0600`); unset, the command exits with a usage error. Never point that root at a Worker or Harness environment. The operator machine then receives and stores its own credential, bound to the Hub's `hubId` and origin. Create the shared Web Admin Token when browser access is wanted; it is printed once:
 
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local web-token create
@@ -125,17 +129,17 @@ The repository-root [`Dockerfile`](../../Dockerfile) is a multi-stage build matc
 | `worker` | `ghcr.io/myrlet/worker` | `worker` (Worker only; bundles `myrlet` for Harnesses inside the container) |
 | `myrlet` | `ghcr.io/myrlet/myrlet` | All-in-one local/homelab image: Hub, Web UI, and an auto-paired local Worker |
 
-```bash
-docker build --target hub    -t myrlet/hub:0.1.0 .
-docker build --target worker -t myrlet/worker:0.1.0 .
-docker build --target myrlet -t myrlet/myrlet:0.1.0 .
+Every push to `main` publishes the `edge` and `sha-*` tags; a `v*` tag additionally publishes `latest` and the semver tag. Pull the images directly:
 
+```bash
 docker pull ghcr.io/myrlet/hub:edge
 docker pull ghcr.io/myrlet/worker:edge
 docker pull ghcr.io/myrlet/myrlet:edge
 ```
 
-Images are headless: release binaries plus `ca-certificates` on `debian:bookworm-slim`, with no Python, toolchain, dev tools, or demo fixtures. Each runs as unprivileged UID/GID `10001` with a private `0700` data root at `MYRLET_HOME=/var/lib/myrlet`.
+If a pull is denied, the package is not publicly readable in that environment: either authenticate with `docker login ghcr.io` or build the same target locally (`docker build --target hub|worker|myrlet -t myrlet/<target>:0.1.0 .`). Keep Hub and Workers on the same tag or digest.
+
+Images are headless: release binaries plus `ca-certificates` on `debian:bookworm-slim`, with no Python, toolchain, dev tools, or demo fixtures. The Hub and Worker images run as unprivileged UID/GID `10001` with a private `0700` data root at `MYRLET_HOME=/var/lib/myrlet`; the all-in-one entrypoint starts as root for its two bootstrap steps before dropping to the same identity (see [All-in-one trust boundary](#all-in-one-trust-boundary)).
 
 The examples bind port 4140 to host loopback. Both the Hub-only and all-in-one images run as UID/GID `10001`, so prepare the host bind-mount directory with that owner before starting either example:
 
@@ -171,7 +175,7 @@ The all-in-one image leaves the approval policy untouched. Its entrypoint approv
 
 Treat `ghcr.io/myrlet/myrlet` as a trusted local or demo deployment, not as an isolation boundary. The container starts as root for exactly two steps: it creates the service data root (owned by UID/GID `10001`, mode `0700`) when absent, and it creates the root-only `MYRLET_ADMIN_HOME` (`/var/lib/myrlet-operator`, `0700`, credential `0600`). Everything written beneath `MYRLET_HOME` — the Hub and Worker state trees, a generated `hub.yaml` or `worker.yaml`, and the Worker credential — is created by the service identity through `setpriv`, never by root, so no privileged write or `chown` follows a path the service user can replace. The entrypoint refuses a managed directory that is a symlink. The Worker and every Harness therefore cannot read that credential, and no Admin credential is passed through the environment. The Hub, the Worker, and Harnesses still share the container and `MYRLET_HOME`, so data owned by UID `10001` remains readable to a Harness in this image.
 
-Do not use the all-in-one image to execute untrusted Agents or Harnesses. For production, run the Hub and each Worker separately and isolate every Worker in its own VM or container, as described in [Harness environment boundary](#harness-environment-boundary) and [Security operations](security.md). Environment sanitization and Hub/Worker separation are tracked in [#159](https://github.com/myrlet/myrlet/issues/159).
+Do not use the all-in-one image to execute untrusted Agents or Harnesses. For production, run the Hub and each Worker separately and isolate every Worker in its own VM or container, as described in [Harness environment boundary](#harness-environment-boundary) and [Security operations](security.md).
 
 ### Standalone Worker on a second host
 
@@ -213,4 +217,4 @@ Approve the ID printed by `pair` and verify `myrlet --json workers list` shows i
 
 `GET /health` (also `/v1/health`) is the unauthenticated liveness probe used by container health checks. Scheduling readiness is separate: a Worker appears in `GET /v1/workers` with `online: true` and `approval: "approved"`. A pending Worker is healthy but claims nothing. See [Operations](operations.md) for monitoring.
 
-Images are published by [`.github/workflows/docker.yml`](../../.github/workflows/docker.yml) on `main` (tag `edge` and `sha-*`), on `v*` tags (`latest` and semver), and on `workflow_dispatch`. Pull requests build without pushing to verify the Dockerfile. Keep Hub and Workers on the same release.
+Images are published by [`.github/workflows/docker.yml`](../../.github/workflows/docker.yml) on `main` (tags `edge` and `sha-*`) and on `v*` tags (`latest` and semver); pull requests build without pushing to verify the Dockerfile. Keep Hub and Workers on the same tag or digest.

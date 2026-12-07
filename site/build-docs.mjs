@@ -322,8 +322,12 @@ function pageHref(slug) {
   return slug === 'index' ? './' : `./${slug}`;
 }
 
+// `llms.txt` is a standalone entry point for agents, so its links are absolute.
+// `siteOrigin` is optional: without it the build keeps the relative fallback.
 function publicDocHref(slug) {
-  return slug === 'index' ? './docs/' : `./docs/${slug}`;
+  const rel = slug === 'index' ? 'docs/' : `docs/${slug}`;
+  const origin = typeof config.siteOrigin === 'string' ? config.siteOrigin.replace(/\/+$/, '') : '';
+  return origin ? `${origin}/${rel}` : `./${rel}`;
 }
 
 // Validate every guide link before writing output. A guide may link to another
@@ -665,7 +669,7 @@ ${themeSegmentHtml}
   <dialog class="search-dialog" id="search-dialog" aria-label="Search documentation">
     <div class="search-form">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input class="search-input" id="search-input" type="search" placeholder="Search guides and architecture…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
+      <input class="search-input" id="search-input" type="search" placeholder="Search the guides…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
       <kbd class="search-kbd">Esc</kbd>
     </div>
     <div class="search-results" id="search-results" role="listbox" aria-label="Search results"></div>

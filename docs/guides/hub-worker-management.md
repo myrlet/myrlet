@@ -10,10 +10,12 @@ On the operator machine, obtain a per-device Admin CLI credential once:
 
 ```bash
 export MYRLET_HUB_URL='https://hub.example.com'
+export MYRLET_HOME="$HOME/.local/share/myrlet"   # trusted operator root; login writes here
+install -d -m 0700 "$MYRLET_HOME"
 myrlet auth login
 ```
 
-Approve the printed request from an existing Admin CLI, the Web UI, or, for the first Admin, on the Hub host with `sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>`. The credential is stored at `$MYRLET_HOME/credentials.json` and bound to the Hub. To revoke a lost device, list and revoke it from another Admin: `myrlet auth devices list` and `myrlet auth devices revoke <credential-id>`.
+`myrlet auth login` needs `MYRLET_HOME` because it writes `$MYRLET_HOME/credentials.json` (`0600`); without it the command exits with a usage error. Never point that root at a Worker or Harness environment. Approve the printed request from an existing Admin CLI, the Web UI, or, for the first Admin, on the Hub host with `sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>`. The credential is bound to the Hub's `hubId` and origin. To revoke a lost device, list and revoke it from another Admin: `myrlet auth devices list` and `myrlet auth devices revoke <credential-id>`.
 
 ## Pair, approve, and inspect Workers
 
@@ -54,7 +56,7 @@ myrlet --json workers update '<worker-id>' \
 
 ## Rotate and revoke credentials
 
-Rotation invalidates the previous credential immediately and closes active WSS sessions while preserving the permission tier. Revocation removes trust and disconnects the Worker. Re-pairing a revoked ID starts a fresh trust decision, resets the tier to `worker`, and clears stored inventory. Rules are owned by [Pairing and Worker credentials](../architecture/authorization.md#pairing-and-worker-credentials); server-side revalidation is tracked by [#133](https://github.com/myrlet/myrlet/issues/133) (A3).
+Rotation invalidates the previous credential immediately and closes active WSS sessions while preserving the permission tier. Revocation removes trust and disconnects the Worker. Re-pairing a revoked ID starts a fresh trust decision, resets the tier to `worker`, and clears stored inventory. Rules are owned by [Pairing and Worker credentials](../architecture/authorization.md#pairing-and-worker-credentials). Long-lived streams revalidate the original credential, so a rotated or revoked credential stops receiving events.
 
 ### Rotate a credential
 
@@ -85,7 +87,7 @@ myrlet --json workers revoke '<worker-id>'
 
 ## Manage the capability list
 
-Capabilities name environment constraints a Harness cannot remove by itself (container or VM support, hardware, network reachability, host access, a platform such as `xcode`). Software a Harness can install itself is not a capability.
+Capabilities name environment constraints a Harness cannot remove by itself, such as container support, hardware, network reachability, or host access. The definition is owned by [Capability list](../architecture/authorization.md#capability-list); this section covers the operations.
 
 ```bash
 myrlet --json capabilities list
@@ -93,7 +95,7 @@ myrlet --json capabilities add gpu --description 'Host with an attached NVIDIA G
 myrlet --json capabilities remove gpu
 ```
 
-Tasks may require a capability; Workers report capabilities in `worker.yaml`. Both must use names from this list. A Worker that still reports a removed name shows it as an unknown capability; the Hub never rejects the connection. See [Capability list](../architecture/authorization.md#capability-list).
+A Task's `requiredCapabilities` must name entries from this list; an unknown name is rejected. Worker `worker.yaml` capabilities are operator-chosen, and a name missing from the list is reported as `unknownCapabilities` without blocking the connection or scheduling. See [Capability list](../architecture/authorization.md#capability-list).
 
 ## Manage Workspaces
 

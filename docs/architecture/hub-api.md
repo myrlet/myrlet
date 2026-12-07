@@ -50,14 +50,19 @@ Admin CLI bearer credentials and the Web Admin cookie authenticate the same dist
 
 ### Task read responses
 
-`GET /v1/tasks/{id}` returns `TaskReadResponse`:
+`GET /v1/tasks/{id}` returns `TaskReadResponse`, an untagged union with two mutually exclusive variants:
 
 ```json
-{ "task": { ... }, "summary": null, "related": [ ... ], "relatedTruncated": false }
+// Full: Owner, Admin, and the claiming Worker
+{ "task": { ... }, "related": [ ... ], "relatedTruncated": false }
+
+// Related: a Worker reading a directly related Task
+{ "summary": { ... } }
 ```
 
-- Owner, Admin, and the claiming Worker receive the full `task` record, with `summary: null`.
-- A Worker reading a **directly related** Task receives `task: null` and the limited `summary` instead, with an empty `related` list.
+- The full variant carries the complete `task` record and the bounded `related` list; it has **no** `summary` key.
+- The related variant carries **only** `summary`, with no `task`, `related`, or `relatedTruncated`.
+- The presence of `task` versus `summary` is the discriminant; a client must not read `summary` on a full read or `task` on a related read.
 - `related` carries one-hop relatives as limited summaries (identifiers, `parentTaskId`, `depth`, `title`, `status`, `dependencies`, `blockedBy`) — never the prompt, input, expected output, external references, metadata, claim, Progress, Deliverable, run record, or Activity.
 - `related` is bounded to `200` entries ordered by `(createdAtMs, id)`, read through the parent and reverse-dependency indexes. When a Task has more direct relatives than that page, `relatedTruncated` is `true`; the response is never silently short.
 - Visibility anchors on the Task's claim and never expands recursively from a related Task.
@@ -303,7 +308,7 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
 - **`run` is merged field by field** as it becomes known. `model` and each `usage` token stay `null` when the Harness never emitted them; `executorKind` is `claude`, `codex`, or `pi`.
 - `summary`, when present, replaces `task.deliverable.summary`; omitting it leaves the stored Summary unchanged. The Activity report still owns the ordered Activity items independently.
 - Activity never changes Task status and is **not** a verdict. It emits `task.activity` when Activity items change and `task.deliverable` when the supplied Summary changes.
-- There is **no size limit on activity content for now** beyond the fixed request-body limit; retention is not yet implemented.
+- Activity content has no per-item limit in the stored projection; each request stays under the fixed 2 MiB request-body bound. The Worker sends an ordered prefix that fits, and a single item too large for one request is uploaded as a deterministic placeholder for its `seq` with `omittedBytes` in place of its `data` ([bounded uploads](harness-integration.md#upload-and-reads)). Activity items are retained with the Task.
 - Finish is posted after the final activity flush.
 
 #### Activity item

@@ -173,7 +173,7 @@
               <div class="inspector-trace">
                 <div class="trace-label" id="insp-trace-label">Activity timeline (native stdout)</div>
                 <div class="trace-lines" id="insp-trace">
-                  <div class="trace-line"><span class="trace-seq">seq 0</span><span>Startup prompt: inspect base..head commits</span></div>
+                  <div class="trace-line"><span class="trace-seq">seq 0</span><span>message: Inspecting base..head commits</span></div>
                   <div class="trace-line"><span class="trace-seq">seq 6</span><span>toolCall: git diff 91f2a..c4e81 auth/</span></div>
                   <div class="trace-line"><span class="trace-seq">seq 14</span><span>message: Found refresh-token race in revoke()</span></div>
                 </div>
@@ -326,7 +326,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>
               <h3>Single SQLite, zero brokers</h3>
             </div>
-            <p>Three Rust binaries (<code>hub</code>, <code>worker</code>, <code>myrlet</code>) and one local SQLite file with OS file locks. Pre-built GHCR containers included.</p>
+            <p>Three Rust binaries (<code>hub</code>, <code>worker</code>, <code>myrlet</code>) and one local SQLite file with OS file locks. Published GHCR images match the same multi-stage <code>Dockerfile</code> targets.</p>
           </article>
 
           <article class="spec-card">

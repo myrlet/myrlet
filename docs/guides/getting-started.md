@@ -8,69 +8,97 @@ Choose how you want to start:
 
 - **From source** — follow this page.
 - **With containers** — see [Deployment](deployment.md).
-- **With an agent** — give it [llms.txt](https://myrlet.fabian4.site/llms.txt) and ask it to set up Myrlet.
+- **With an agent** — give it the [repository](https://github.com/myrlet/myrlet) and this guide, and ask it to set up Myrlet.
 
 ## Prerequisites
 
 - Git, stable Rust, Node.js 22 with npm, `curl`, and `jq`.
 - Port `4140` available on loopback.
-- An isolated VM or container for this walkthrough. The local example runs Hub and Worker on one machine with the same data root, and Myrlet launches Harnesses without its own sandbox. Verify the chosen Harness works under the Worker account; see [Harness setup](harness-setup.md).
+- OS administrator rights on the Hub host for the first Admin bootstrap. Hub Local Root accepts only the local administrator identity (UID 0), so the `myrlet auth local …` commands below need `sudo`.
+- An isolated VM or container for this walkthrough. The local example runs Hub and Worker on one machine, and Myrlet launches Harnesses without its own sandbox. Verify the chosen Harness works under the Worker account; see [Harness setup](harness-setup.md).
 
-## 1. Build the Web UI
+This walkthrough uses **two data roots**: the Hub and Worker share one (`$HOME/.local/share/myrlet`), and the Admin CLI credential lives outside it in a separate operator root (`$HOME/.local/share/myrlet-operator`). Never store the Admin credential in the Hub/Worker root: a Harness launched by that Worker runs under the same OS identity and can read every file that identity can. On one host, two roots keep the credential out of the Worker tree, but they are **path separation, not isolation**; for anything untrusted, run the operator CLI on a separate trusted machine as [Deployment](deployment.md#1a-bootstrap-the-first-admin) describes.
 
-The Hub embeds the browser application at compile time. From the repository root:
+## 1. Build the binaries and Web UI
+
+The Hub embeds the browser application at compile time, and every command below runs a release binary. From the repository root:
 
 ```bash
 npm --prefix apps/web ci
 npm --prefix apps/web run build
+cargo build --release -p myrlet-hub -p myrlet-worker-daemon -p myrlet-cli
+
+export REPO="$PWD"        # absolute repository path; re-export it in every new terminal
 ```
 
-The full contributor check sequence is in [Development verification](../contributing/verification.md#local-checks).
+The binaries land in `$REPO/target/release/`: `hub`, `worker`, and `myrlet`. Using the absolute path avoids a `PATH` entry the administrator shell may not have. Every command below runs from its own terminal, so set `REPO` there again (or paste the absolute path) if the shell is new. The full contributor check sequence is in [Development verification](../contributing/verification.md#local-checks).
 
-## 2. Start the Hub
+## 2. Start the Hub (terminal 1)
 
 Use an absolute `MYRLET_HOME` on a local filesystem outside the Git checkout. Startup rejects roots inside a repository, and the layout is owned by [Storage, configuration, and runtime state](../architecture/storage.md#data-root-myrlet_home).
 
 ```bash
 export MYRLET_HOME="$HOME/.local/share/myrlet"
 
-cargo run -p myrlet-hub            # runs the `hub` binary
+"$REPO/target/release/hub"
 ```
 
-The Hub starts with no Admin credential. `MYRLET_ADMIN_TOKEN` is not required (or read) by the Hub; Admin access is provisioned from the Hub host.
+The Hub starts with no Admin credential. `MYRLET_ADMIN_TOKEN` is not required (or read) by the Hub; Admin access is provisioned from the Hub host. Leave the Hub running.
 
-Leave the Hub running. From a second terminal, check liveness:
+## 3. Bootstrap the first Admin (terminals 2 and 3)
+
+Open a second terminal (terminal 2) as the operator who will hold the Admin credential, a third terminal (terminal 3) for the Hub host administrator, and later a fourth terminal (terminal 4) for the Worker. `myrlet auth login` polls until its request is approved, so the approval has to run in a different terminal.
+
+Check liveness in terminal 2:
 
 ```bash
 curl --fail-with-body http://127.0.0.1:4140/v1/health
 ```
 
-In this same terminal, use Hub Local Root to approve the first Admin CLI and create the Web token. Local Root is a local OS capability over `$MYRLET_HOME/hub/admin.sock`; on macOS/Linux it accepts only UID 0, so prefix these with `sudo` on a real service account (they run unprivileged here because this terminal owns the data root):
+In terminal 2, set the operator root and the Hub URL, then start Device Authorization. It prints a Request ID and keeps polling; leave it running.
 
 ```bash
-# In the operator terminal, start a Device Authorization login:
-myrlet auth login
-# It prints a Request ID. Approve it over Local Root:
-myrlet auth local devices approve <request-id>
+export REPO="$HOME/path/to/myrlet"                        # same repository path as step 1
+export MYRLET_HOME="$HOME/.local/share/myrlet-operator"   # separate from the Hub/Worker root
+export MYRLET_HUB_URL='http://127.0.0.1:4140'             # keep exported for later commands
+export HUB_HOME="$HOME/.local/share/myrlet"               # the Hub/Worker root from step 2
+install -d -m 0700 "$MYRLET_HOME"                         # login fails if the root is absent
+
+"$REPO/target/release/myrlet" auth login
+```
+
+In terminal 3, approve that request over Local Root. Local Root is a local OS capability over the **Hub's** `$MYRLET_HOME/hub/admin.sock`; it accepts only the OS administrator identity (UID 0 on macOS/Linux), so run it as root against the Hub root, not the operator root:
+
+```bash
+export REPO="$HOME/path/to/myrlet"     # same repository path as step 1
+export HUB_HOME="$HOME/.local/share/myrlet"
+
+sudo env MYRLET_HOME="$HUB_HOME" \
+  "$REPO/target/release/myrlet" auth local devices approve <request-id>
 
 # Create the Web Admin Token for browser access (shown once):
-myrlet auth local web-token create
+sudo env MYRLET_HOME="$HUB_HOME" \
+  "$REPO/target/release/myrlet" auth local web-token create
 ```
+
+Terminal 2 stops polling and stores the new credential at `$HOME/.local/share/myrlet-operator/credentials.json` (`0600`), bound to the Hub's `hubId` and origin. If `sudo` cannot execute the repository path, copy the three binaries to a root-readable directory and use that path instead.
 
 Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that Web Admin Token. The browser stores it only in a persistent HttpOnly cookie. To grant another machine Admin access later, run `myrlet auth login` there and approve its request with `myrlet auth devices approve <request-id>`.
 
-## 3. Pair and start a Worker
+## 4. Pair and start a Worker (terminals 2 and 4)
 
-In the second terminal, export the same `MYRLET_HOME` (which now holds the Admin CLI credential from step 2), then issue a one-time pairing code and redeem it:
+The enrollment code is an Admin operation, so terminal 2 keeps the operator root and Hub URL. The Worker itself uses the shared Hub/Worker root:
 
 ```bash
-export MYRLET_HUB_URL='http://127.0.0.1:4140'
+# Terminal 2 (operator): issue a one-time code
+code="$("$REPO/target/release/myrlet" --json workers enroll | jq -er '.enrollmentCode')"
 
-code="$(cargo run --quiet -p myrlet-cli -- --json workers enroll | jq -er '.enrollmentCode')"
-printf '%s\n' "$code" | cargo run -p myrlet-worker-daemon -- pair --hub-url "$MYRLET_HUB_URL"
+# Terminal 2 (operator): redeem it into the Hub/Worker root
+printf '%s\n' "$code" | env MYRLET_HOME="$HUB_HOME" \
+  "$REPO/target/release/worker" pair --hub-url "$MYRLET_HUB_URL"
 ```
 
-Create `$MYRLET_HOME/worker/worker.yaml` with the Worker-level shape owned by [`worker.yaml`](../architecture/storage.md#workeryaml):
+Create `$HUB_HOME/worker/worker.yaml` with the Worker-level shape owned by [`worker.yaml`](../architecture/storage.md#workeryaml):
 
 ```yaml
 hub: http://127.0.0.1:4140
@@ -79,40 +107,44 @@ executors:
   - kind: claude
 ```
 
-The Hub enables the Worker approval gate by default, so a freshly paired Worker is `pending` and claims nothing until an Admin approves it. Validate the file, approve the Worker, then start it. The Worker reads only its own credential and never an Admin one:
+The Hub enables the Worker approval gate by default, so a freshly paired Worker is `pending` and claims nothing until an Admin approves it. Validate the file, approve the Worker from the operator context, then start it. The Worker reads only its own credential and never an Admin one:
 
 ```bash
-chmod 600 "$MYRLET_HOME/worker/worker.yaml"
-cargo run -p myrlet-worker-daemon -- check-config
+# Terminal 2 (operator): approve the pending Worker
+worker_id="$(jq -er '.workerId' "$HUB_HOME/worker/credentials.json")"
+"$REPO/target/release/myrlet" --json workers approve "$worker_id"
 
-worker_id="$(jq -er '.workerId' "$MYRLET_HOME/worker/credentials.json")"
-cargo run --quiet -p myrlet-cli -- --json workers approve "$worker_id"
+# Terminal 4 (Hub host, after the Hub is running): validate and start the Worker
+export MYRLET_HOME="$HOME/.local/share/myrlet"
+chmod 600 "$MYRLET_HOME/worker/worker.yaml"
+"$REPO/target/release/worker" check-config
 
 # The Hub shares this data root, so the Worker needs the explicit acknowledgement.
 export MYRLET_WORKER_EXECUTION_BOUNDARY=shared
-cargo run -p myrlet-worker-daemon
+"$REPO/target/release/worker"
 ```
 
 This walkthrough deliberately puts the Hub and the Worker on one data root, which Myrlet treats as a trusted shared-host deployment, not an isolation boundary. `shared` only acknowledges that risk. For untrusted Harnesses, run the Worker on its own VM or Host with its own `MYRLET_HOME`; it then needs no setting. See [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots).
 
 The Hub schedules against the inventory the Worker reports in `worker.hello`; there is no separate configuration-apply step. A later scheduling change to `worker.yaml` reconnects the Worker and applies the new inventory immediately. See [Scheduling-change reload](../architecture/worker-protocol.md#scheduling-change-reload).
 
-## 4. Submit and observe a Task
+## 5. Submit and observe a Task (terminal 2)
 
-In a third terminal:
+Submission is an Admin or owner operation, so it runs in the operator context, not the Hub/Worker root:
 
 ```bash
-export MYRLET_HOME="$HOME/.local/share/myrlet"
+export REPO="$HOME/path/to/myrlet"                      # same repository path as step 1
+export MYRLET_HOME="$HOME/.local/share/myrlet-operator" # the operator root from step 3
 export MYRLET_HUB_URL='http://127.0.0.1:4140'
 
-cargo run -p myrlet-cli -- tasks submit \
+"$REPO/target/release/myrlet" tasks submit \
   --idempotency-key local-task-1 \
   --title 'Verify local Worker' \
   --prompt 'Run the configured Executor'
 
-cargo run --quiet -p myrlet-cli -- --json tasks list
-cargo run -p myrlet-cli -- tasks show '<task-id>'
-cargo run -p myrlet-cli -- events watch
+"$REPO/target/release/myrlet" --json tasks list
+"$REPO/target/release/myrlet" tasks show '<task-id>'
+"$REPO/target/release/myrlet" events watch
 ```
 
 Submission authorizes execution. With no earlier prerequisites the Task becomes `queued`, the Hub wakes an eligible Worker, and that Worker claims it for a free Slot. The five statuses and their readiness rules are owned by the [Task model](../architecture/task-model.md#lifecycle). `finished` means handling ended; it is not a success or failure verdict.
@@ -121,7 +153,7 @@ A Harness can publish execution steps to `progress.json` and a Markdown report t
 
 ## Next steps
 
-- [Deployment](deployment.md) covers release binaries, containers, TLS, and multi-host installs.
+- [Deployment](deployment.md) covers published images, containers, TLS, and multi-host installs.
 - [Hub and Worker management](hub-worker-management.md) covers approval, tiers, capabilities, Workspaces, and prompt/skill bindings.
 - [Task workflow](tasks.md) covers dependencies, edits, cancellation, retries, and bundles.
 - [Owner Agent integration](agent-integration.md) shows the autonomous submission and evaluation loop.

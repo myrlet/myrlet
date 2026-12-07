@@ -19,7 +19,7 @@ An agent should be able to discover each supported operation, see who acts on it
 1. **Preserve authority and truth**: Task coordination state (`held`, `queued`, `dispatched`, `finished`, `cancelled`), Claim state, and Harness-authored Progress and Result stay distinct. Never display `finished` as success or `cancelled` as system failure.
 2. **Make uncertainty visible**: Offline Workers, missing Progress, and stale reports are shown explicitly—never fabricated as zeros, running states, or outcomes.
 3. **Calm, dense UI**: The Web UI follows the [UI Design System](docs/design/ui-system.md): restrained surfaces, explicit state, accessible-without-color status labels, and no decorative animation.
-4. **Keep the release focused**: Use the read-only Board and List, Task Inspector, and Worker management to observe work. Graph editing, saved view managers, and workflow builders are outside this scope.
+4. **Keep the release focused**: Use the read-only Board and List, Task Inspector, read-only prompt inspection, and Worker management to observe work. Graph editing, saved view managers, and workflow builders are outside this scope.
 
 ## Scope
 

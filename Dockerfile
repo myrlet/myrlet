@@ -82,8 +82,9 @@ WORKDIR /var/lib/myrlet
 USER myrlet
 
 # --- Target: Hub (HTTP/SSE control plane, Worker WSS server, built-in UI) ----
-# Published as `ghcr.io/myrlet/hub`. `MYRLET_ADMIN_TOKEN` must be supplied at run
-# time; the Hub fails closed without it.
+# Published as `ghcr.io/myrlet/hub`. It starts with no Admin credential and never
+# reads `MYRLET_ADMIN_TOKEN`; bootstrap the first Admin over Local Root inside the
+# container (docs/guides/deployment.md#1a-bootstrap-the-first-admin).
 FROM runtime-base AS hub
 
 COPY --from=builder /usr/local/bin/hub /usr/local/bin/hub
