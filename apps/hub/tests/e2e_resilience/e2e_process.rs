@@ -12,12 +12,27 @@ use crate::harness::{
     start_hub, write_script, SHARED_BOUNDARY,
 };
 
+/// Quote a path for a single-quoted shell word, escaping any embedded `'`.
+fn shell_quote(path: &Path) -> String {
+    path.display().to_string().replace('\'', r"'\''")
+}
+
 /// A Worker whose `process` Executor relays optional Progress and writes a Result.
+///
+/// The startup prompt is only the bootstrap: the Executor reads the Task ID from its first
+/// line, asks `myrlet context` for the Progress and Result paths, and saves the complete
+/// Context so the test can assert on it.
 ///
 /// Executor kinds are unique per Worker and the first is the default, so two Executors for
 /// one Worker need distinct kinds; `pi` is the second, pointed at a local sleep script
 /// because only `process` takes `args`.
-fn worker_yaml(hub_url: &str, sleep_script: &Path) -> String {
+fn worker_yaml(
+    hub_url: &str,
+    sleep_script: &Path,
+    cli: &Path,
+    home: &Path,
+    context_path: &Path,
+) -> String {
     let document = r#"hub: 'HUB_URL'
 slots: 2
 capabilities: [shell]
@@ -27,15 +42,17 @@ executors:
     args:
       - -c
       - |
-        progress=""
-        result=""
+        task=""
         while IFS= read -r line; do
           case "$line" in
-            'Progress file: '*) progress="${line#Progress file: }" ;;
-            'Optionally write the final Markdown result '*) result="$(printf '%s\n' "${line##* to }" | sed 's/,.*//')" ;;
+            'You are executing Myrlet Task '*) task="${line#You are executing Myrlet Task }"; task="${task%.}" ;;
           esac
         done
         umask 077
+        context="$(MYRLET_HOME='HOME_PATH' 'CLI_PATH' context "$task")"
+        printf '%s\n' "$context" > 'CONTEXT_PATH'
+        progress="$(printf '%s\n' "$context" | sed -n 's/^Progress file: //p' | head -n 1)"
+        result="$(printf '%s\n' "$context" | sed -n 's/^Result file: //p' | head -n 1)"
         printf '{"progress":[{"index":1,"title":"e2e progress ok","status":"done","estimateMin":1}]}' > "$progress"
         printf '# Findings\n' > "$result"
   - kind: pi
@@ -44,6 +61,9 @@ executors:
     document
         .replace("HUB_URL", hub_url)
         .replace("GROUND_SLEEP", &sleep_script.display().to_string())
+        .replace("CLI_PATH", &shell_quote(cli))
+        .replace("HOME_PATH", &shell_quote(home))
+        .replace("CONTEXT_PATH", &shell_quote(context_path))
 }
 
 /// Write an executable helper script (`0700`).
@@ -66,9 +86,10 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         "pair wrote no credentials"
     );
     let sleep_script = write_script(directory.path(), "sleep.sh", "#!/bin/sh\nexec sleep 30\n");
+    let context_path = directory.path().join("context.md");
     myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
-        worker_yaml(&hub_url, &sleep_script).as_bytes(),
+        worker_yaml(&hub_url, &sleep_script, &cli_bin, &home, &context_path).as_bytes(),
     )
     .expect("write worker.yaml");
     run_worker(&worker_bin, &home, &["check-config"]);
@@ -79,7 +100,7 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         &[("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY],
     );
     poll("the worker to come online", Duration::from_secs(10), || {
-        let listed = cli.run(&["--json", "workers", "list"]);
+        let listed = cli.run(&["--json", "list", "workers"]);
         (listed["workers"][0]["online"] == serde_json::json!(true)).then_some(())
     });
     clear_trust_gates(&cli);
@@ -97,7 +118,7 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         "the submitted task to finish and report Progress",
         Duration::from_secs(10),
         || {
-            let shown = cli.run(&["--json", "tasks", "show", &first]);
+            let shown = cli.run(&["--json", "show", &first]);
             (show_status(&shown) == "finished"
                 && shown["task"]["progress"][0]["title"] == json!("e2e progress ok")
                 && shown["task"]["progress"][0]["status"] == json!("done"))
@@ -107,12 +128,21 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     let record = shown["task"].clone();
     assert_eq!(record["status"], "finished", "task: {record}");
     assert_eq!(record["slotId"], "slot-1");
+    // The Harness resolved every path through the one-call Context, whose four sections
+    // are the complete claim-captured view.
+    let context = std::fs::read_to_string(&context_path).expect("the Harness saved its Context");
+    for heading in ["# Hub", "# Space", "# Worker", "# Task"] {
+        assert!(
+            context.lines().any(|line| line == heading),
+            "the Context output must contain a `{heading}` heading:\n{context}"
+        );
+    }
     assert_eq!(
         record["progress"][0]["title"], "e2e progress ok",
         "the full detail carries the ordered steps: {record}"
     );
     assert_eq!(record["progress"][0]["status"], "done");
-    let summary = cli.run(&["--json", "tasks", "list"]);
+    let summary = cli.run(&["--json", "list", "tasks"]);
     let listed = summary["tasks"]
         .as_array()
         .expect("task summaries")
@@ -132,26 +162,23 @@ async fn cross_process_hub_worker_cli_end_to_end() {
     poll(
         "the second task to be claimed",
         Duration::from_secs(10),
-        || {
-            (show_status(&cli.run(&["--json", "tasks", "show", &second])) == "dispatched")
-                .then_some(())
-        },
+        || (show_status(&cli.run(&["--json", "show", &second])) == "dispatched").then_some(()),
     );
-    let cancel = ["--json", "tasks", "cancel", &second, "--reason", "stop e2e"];
+    let cancel = ["--json", "cancel", &second, "--reason", "stop e2e"];
     let cancelled = cli.run(&cancel);
     assert_eq!(status(&cancelled), "cancelled", "cancel: {cancelled}");
-    let shown = cli.run(&["--json", "tasks", "show", &second]);
+    let shown = cli.run(&["--json", "show", &second]);
     assert_eq!(show_status(&shown), "cancelled", "show 2: {shown}");
 
     // Once the Hub has the result, reading it requires no connection to the producer.
     poll("Markdown result to sync", Duration::from_secs(10), || {
-        (cli.run(&["--json", "tasks", "show", &first])["task"]["deliverable"]["result"]["markdown"]
+        (cli.run(&["--json", "show", &first])["task"]["deliverable"]["result"]["markdown"]
             == json!("# Findings\n"))
         .then_some(())
     });
     shutdown(&mut worker_guard.0, "worker");
     assert_eq!(
-        cli.run(&["--json", "tasks", "show", &first])["task"]["deliverable"]["result"]["markdown"],
+        cli.run(&["--json", "show", &first])["task"]["deliverable"]["result"]["markdown"],
         json!("# Findings\n")
     );
     shutdown(&mut hub_guard.0, "hub");
@@ -172,13 +199,13 @@ executors:
       - -c
       - |
         task=""
-        result=""
         while IFS= read -r line; do
           case "$line" in
-            'Myrlet Task ID: '*) task="${line#Myrlet Task ID: }" ;;
-            'Optionally write the final Markdown result '*) result="${line##* to }"; result="${result%%,*}" ;;
+            'You are executing Myrlet Task '*) task="${line#You are executing Myrlet Task }"; task="${task%.}" ;;
           esac
         done
+        context="$(MYRLET_HOME=MYRLET_HOME_VALUE "$MYRLET_CLI" context "$task")"
+        result="$(printf '%s\n' "$context" | sed -n 's/^Result file: //p' | head -n 1)"
         umask 077
         printf '# Harness result\n\n- done via CLI\n' > "$result"
         MYRLET_HOME=MYRLET_HOME_VALUE "$MYRLET_CLI" done "$task" > /dev/null 2>&1 || printf 'done command failed\n' >> "$result"
@@ -210,7 +237,7 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
         &[("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY],
     );
     poll("the worker to come online", Duration::from_secs(10), || {
-        let listed = cli.run(&["--json", "workers", "list"]);
+        let listed = cli.run(&["--json", "list", "workers"]);
         (listed["workers"][0]["online"] == serde_json::json!(true)).then_some(())
     });
     clear_trust_gates(&cli);
@@ -229,7 +256,7 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
         "the harness result to reach the Hub",
         Duration::from_secs(10),
         || {
-            let shown = cli.run(&["--json", "tasks", "show", &task]);
+            let shown = cli.run(&["--json", "show", &task]);
             (shown["task"]["deliverable"]["result"]["markdown"]
                 == json!("# Harness result\n\n- done via CLI\n"))
             .then_some(())
@@ -239,7 +266,7 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
         "worker exit to finish the Task",
         Duration::from_secs(10),
         || {
-            let shown = cli.run(&["--json", "tasks", "show", &task]);
+            let shown = cli.run(&["--json", "show", &task]);
             (show_status(&shown) == "finished").then_some(())
         },
     );
@@ -248,13 +275,13 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
     let result_path = home.join("worker/tasks").join(&task).join("result.md");
     assert!(result_path.exists(), "harness wrote its result file");
     std::fs::remove_file(&result_path).expect("delete result file");
-    let cleared = cli.run(&["result", "sync", &task, "--json"]);
+    let cleared = cli.run(&["result", &task, "--json"]);
     assert!(
         cleared["hubConfirmed"].as_bool() == Some(true),
         "sync confirmed: {cleared}"
     );
     poll("the Hub result to clear", Duration::from_secs(10), || {
-        (cli.run(&["--json", "tasks", "show", &task])["task"]["deliverable"]["result"]["markdown"]
+        (cli.run(&["--json", "show", &task])["task"]["deliverable"]["result"]["markdown"]
             == serde_json::Value::Null)
             .then_some(())
     });
@@ -283,16 +310,16 @@ async fn harness_cli_registers_an_artifact_and_link() {
          task=\"\"\n\
          while IFS= read -r line; do\n\
            case \"$line\" in\n\
-             'Myrlet Task ID: '*) task=\"${{line#Myrlet Task ID: }}\" ;;\n\
+             'You are executing Myrlet Task '*) task=\"${{line#You are executing Myrlet Task }}\"; task=\"${{task%.}}\" ;;\n\
            esac\n\
          done\n\
          umask 077\n\
          artifact=\"$(mktemp)\"\n\
          printf 'delivered artifact bytes\\n' > \"$artifact\"\n\
-         '{cli}' --json deliverable artifact add \"$task\" \"$artifact\" >/dev/null\n\
+         '{cli}' --json attach \"$task\" \"$artifact\" >/dev/null\n\
          empty=\"$(mktemp)\"\n\
-         '{cli}' --json deliverable artifact add \"$task\" \"$empty\" >/dev/null\n\
-         '{cli}' --json deliverable link add \"$task\" 'https://example.com/report' --title 'Hosted report' >/dev/null\n\
+         '{cli}' --json attach \"$task\" \"$empty\" >/dev/null\n\
+         '{cli}' --json link \"$task\" 'https://example.com/report' --title 'Hosted report' >/dev/null\n\
          rm -f \"$artifact\" \"$empty\"\n",
         cli = cli_bin.display()
     );
@@ -313,7 +340,7 @@ async fn harness_cli_registers_an_artifact_and_link() {
         &[("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY],
     );
     poll("the worker to come online", Duration::from_secs(10), || {
-        let listed = cli.run(&["--json", "workers", "list"]);
+        let listed = cli.run(&["--json", "list", "workers"]);
         (listed["workers"][0]["online"] == serde_json::json!(true)).then_some(())
     });
     clear_trust_gates(&cli);
@@ -327,7 +354,7 @@ async fn harness_cli_registers_an_artifact_and_link() {
         None,
     );
     let shown = poll("the deliverable to settle", Duration::from_secs(15), || {
-        let shown = cli.run(&["--json", "tasks", "show", &task]);
+        let shown = cli.run(&["--json", "show", &task]);
         let deliverable = &shown["task"]["deliverable"];
         (show_status(&shown) == "finished"
             && deliverable["artifacts"]

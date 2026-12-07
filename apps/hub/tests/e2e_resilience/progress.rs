@@ -1,12 +1,12 @@
 //! Cross-process Progress, end to end: a controlled Harness writes complete step reports,
-//! `myrlet progress sync` answers through the Worker's private control socket, and the Hub's
+//! `myrlet progress` answers through the Worker's private control socket, and the Hub's
 //! full Task detail, Task list, and Global Snapshot expose the latest accepted snapshot.
 //!
 //! The Harness is a local script that pauses between stages, so every assertion reads the Hub
 //! while handling is still in progress. Progress never finishes a Task by itself: the Task
 //! stays `dispatched` until the Harness process exits.
 //!
-//! Each stage is triggered by `myrlet progress sync`, not waited for through the Worker's
+//! Each stage is triggered by `myrlet progress`, not waited for through the Worker's
 //! low-frequency fallback poll, and the local receipt keeps "the Worker received this"
 //! separate from "the Hub stored this" ([`worker-protocol.md`](../../../../docs/architecture/worker-protocol.md)).
 
@@ -25,27 +25,32 @@ use crate::harness::{
 const MIXED_STEPS: &str = r#"[{"index":1,"title":"Build","status":"done","detail":"compiled","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":5,"startedAtMs":4000},{"index":3,"title":"Review","status":"skipped","estimateMin":2}]"#;
 const REVISED_STEPS: &str = r#"[{"index":1,"title":"Build","status":"done","detail":"compiled","estimateMin":10,"startedAtMs":1000,"endedAtMs":4000},{"index":2,"title":"Test","status":"running","estimateMin":8,"startedAtMs":4000},{"index":3,"title":"Review","status":"skipped","estimateMin":2}]"#;
 
-/// The controlled simulated Harness: reads the real startup prompt, publishes one complete
-/// report per stage, runs the documented `myrlet progress sync`, then waits for the test.
+/// The controlled simulated Harness: reads the bootstrap startup prompt, resolves the
+/// Progress and Result paths through `myrlet context`, publishes one complete report per
+/// stage, runs the documented `myrlet progress`, then waits for the test.
 const HARNESS: &str = r#"#!/bin/sh
 umask 077
 dir="SIGNAL_DIR"
 task=""
-progress=""
-result=""
 while IFS= read -r line; do
   case "$line" in
-    'Myrlet Task ID: '*) task="${line#Myrlet Task ID: }" ;;
-    'Progress file: '*) progress="${line#Progress file: }" ;;
-    'Optionally write the final Markdown result '*) result="${line##* to }" ;;
+    'You are executing Myrlet Task '*) task="${line#You are executing Myrlet Task }"; task="${task%.}" ;;
   esac
 done
+context=""
+progress=""
+result=""
+if [ -n "$task" ]; then
+  context="$("$MYRLET_CLI" context "$task")"
+  progress="$(printf '%s\n' "$context" | sed -n 's/^Progress file: //p' | head -n 1)"
+  result="$(printf '%s\n' "$context" | sed -n 's/^Result file: //p' | head -n 1)"
+fi
 [ -n "$task" ] && [ -n "$progress" ] && [ -n "$result" ] || {
-  echo "the startup prompt did not name the Task, Progress file, and Result file" >&2
+  echo "the Context did not name the Task, Progress file, and Result file" >&2
   exit 1
 }
 sync() {
-  "$MYRLET_CLI" --json progress sync "$task" >"$dir/$1" 2>"$dir/$1.err"
+  "$MYRLET_CLI" --json progress "$task" >"$dir/$1" 2>"$dir/$1.err"
 }
 wait_for() {
   deadline=$(( $(date +%s) + 30 ))
@@ -95,7 +100,7 @@ executors:\n  - kind: process\n    path: {script}\n",
     )
 }
 
-/// One `progress sync` reply the Harness captured, parsed with its stderr for diagnostics.
+/// One `progress` reply the Harness captured, parsed with its stderr for diagnostics.
 fn sync_reply(signals: &Path, name: &str) -> Value {
     let stdout = std::fs::read_to_string(signals.join(name)).unwrap_or_default();
     let stderr = std::fs::read_to_string(signals.join(format!("{name}.err"))).unwrap_or_default();
@@ -115,7 +120,7 @@ fn pass_stage(signals: &Path, done: &str, next: &str) {
 }
 
 fn assert_receipt(reply: &Value, task: &str, hub_confirmed: bool) {
-    assert_eq!(reply["operation"], "progress_sync", "{reply}");
+    assert_eq!(reply["operation"], "progress", "{reply}");
     assert_eq!(reply["taskId"], task, "{reply}");
     assert_eq!(
         reply["localReceipt"], true,

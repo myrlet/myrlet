@@ -68,7 +68,7 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
     // The same identity reconfigured with `gpu` reconnects and claims the Task.
     myrlet_protocol::write_private_file_atomic(
         &home.join("worker/worker.yaml"),
-        gpu_yaml(&hub_url).as_bytes(),
+        gpu_yaml(&hub_url, &cli_bin, &home).as_bytes(),
     )
     .expect("write worker.yaml");
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
@@ -155,14 +155,7 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
     // The killed Worker cannot flush a Finish queued just as it died; resync/retry on the
     // reconnect must carry the outcome without rerunning the completed Task A. The offline
     // observation above is the positive event; no fixed pause is needed before cancelling.
-    let cancel_args = [
-        "--json",
-        "tasks",
-        "cancel",
-        &sleeping,
-        "--reason",
-        "offline cancel",
-    ];
+    let cancel_args = ["--json", "cancel", &sleeping, "--reason", "offline cancel"];
     let cancelled = cli.run(&cancel_args);
     assert_eq!(
         status(&cancelled),
@@ -230,7 +223,6 @@ async fn a_task_preferring_the_non_default_executor_runs_on_that_kind() {
     // The `pi` Executor sleeps, so the Task is still running and can be cancelled cleanly.
     let cancelled = cli.run(&[
         "--json",
-        "tasks",
         "cancel",
         &id,
         "--reason",

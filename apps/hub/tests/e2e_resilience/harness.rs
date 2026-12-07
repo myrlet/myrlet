@@ -337,13 +337,12 @@ fn seeded_hub_id(home: &Path) -> String {
 }
 
 /// Bootstrap one Admin CLI credential for an operator home over the Hub's local Root
-/// socket, exactly as a remote operator would: `auth login` plus `auth local devices
-/// approve`.
+/// socket, exactly as a remote operator would: `login` plus `approve device:… --local`.
 #[allow(dead_code)]
 pub(crate) fn bootstrap_operator_credential(operator_home: &Path, hub_home: &Path, hub_url: &str) {
     let cli = binaries_myrlet();
     let mut login = Command::new(&cli)
-        .args(["auth", "login"])
+        .args(["login"])
         .env("MYRLET_HOME", operator_home)
         .env("MYRLET_HUB_URL", hub_url)
         .stdout(Stdio::piped())
@@ -366,7 +365,7 @@ pub(crate) fn bootstrap_operator_credential(operator_home: &Path, hub_home: &Pat
         panic!("auth login did not print a request ID");
     };
     let approved = Command::new(&cli)
-        .args(["auth", "local", "devices", "approve", &request_id])
+        .args(["approve", &format!("device:{request_id}"), "--local"])
         .env("MYRLET_HOME", hub_home)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -469,9 +468,8 @@ pub(crate) fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
 pub(crate) fn register_capability(cli: &Cli<'_>, name: &str) {
     let added = cli.run(&[
         "--json",
-        "capabilities",
-        "add",
-        name,
+        "create",
+        &format!("capability:{name}"),
         "--description",
         "cross-process e2e fixture",
     ]);
@@ -483,7 +481,7 @@ pub(crate) fn register_capability(cli: &Cli<'_>, name: &str) {
 
 /// Enroll a fresh Worker and pair the real binary with its one-shot code.
 pub(crate) fn enroll_and_pair(cli: &Cli<'_>, worker: &Path, home: &Path, hub_url: &str) {
-    let enrolled = cli.run(&["--json", "workers", "enroll"]);
+    let enrolled = cli.run(&["--json", "enroll"]);
     let code = enrolled["enrollmentCode"].as_str().expect("code");
     let mut child = Command::new(worker)
         .args(["pair", "--hub-url", hub_url])
@@ -504,7 +502,7 @@ pub(crate) fn enroll_and_pair(cli: &Cli<'_>, worker: &Path, home: &Path, hub_url
 
 /// Write `worker.yaml` owner-only, the mode the Worker's path vetting requires.
 pub(crate) fn worker_json(cli: &Cli<'_>) -> serde_json::Value {
-    cli.run(&["--json", "workers", "list"])["workers"][0].clone()
+    cli.run(&["--json", "list", "workers"])["workers"][0].clone()
 }
 
 /// Whether the single Worker is online right now.

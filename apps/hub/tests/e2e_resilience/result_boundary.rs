@@ -20,18 +20,18 @@ use crate::harness::{
 const BOUNDARY_SCRIPT: &str = r#"#!/bin/sh
 umask 077
 task=""
-result=""
 while IFS= read -r line; do
   case "$line" in
-    'Myrlet Task ID: '*) task="${line#Myrlet Task ID: }" ;;
-    'Optionally write the final Markdown result '*) result="${line##* to }"; result="${result%%,*}" ;;
+    'You are executing Myrlet Task '*) task="${line#You are executing Myrlet Task }"; task="${task%.}" ;;
   esac
 done
+context="$("$MYRLET_CLI" context "$task")"
+result="$(printf '%s\n' "$context" | sed -n 's/^Result file: //p' | head -n 1)"
 printf '# First result\n' > "$result"
 # Wait until the Worker has relayed the first Result to the Hub.
 deadline=$(( $(date +%s) + 15 ))
 while [ "$(date +%s)" -lt "$deadline" ]; do
-  if "$MYRLET_CLI" --json tasks show "$task" 2>/dev/null | grep -q 'First result'; then
+  if "$MYRLET_CLI" --json show "$task" 2>/dev/null | grep -q 'First result'; then
     break
   fi
   sleep 0.2

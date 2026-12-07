@@ -25,7 +25,7 @@ pub(crate) fn create_task(cli: &Cli<'_>, key: &str, title: &str, capability: &st
 }
 
 pub(crate) fn show(cli: &Cli<'_>, id: &str) -> serde_json::Value {
-    cli.run(&["--json", "tasks", "show", id])
+    cli.run(&["--json", "show", id])
 }
 
 /// The Task record once it has finished, else `None`.
@@ -76,7 +76,7 @@ pub(crate) fn finished_with_progress(
 
 /// The `tasks list` summary for one Task, when the page carries it.
 pub(crate) fn summary_of(cli: &Cli<'_>, id: &str) -> Option<serde_json::Value> {
-    let page = cli.run(&["--json", "tasks", "list"]);
+    let page = cli.run(&["--json", "list", "tasks"]);
     page["tasks"]
         .as_array()?
         .iter()
@@ -112,7 +112,6 @@ pub(crate) fn submit_task(
     let timeout = timeout_seconds.map(|seconds| seconds.to_string());
     let mut args = vec![
         "--json",
-        "tasks",
         "submit",
         "--idempotency-key",
         key,
@@ -142,7 +141,6 @@ pub(crate) fn submit_task_preferring(
         key,
         &[
             "--json",
-            "tasks",
             "submit",
             "--idempotency-key",
             key,
@@ -169,11 +167,16 @@ pub(crate) fn clear_trust_gates(cli: &Cli<'_>) {
         .as_str()
         .expect("worker id")
         .to_owned();
-    cli.run(&["--json", "workers", "approve", &worker_id]);
+    cli.run(&["--json", "approve", &format!("worker:{worker_id}")]);
 }
 
 pub(crate) fn line_count(path: &Path) -> usize {
     std::fs::read_to_string(path).map_or(0, |text| text.lines().count())
+}
+
+/// Quote a path for a single-quoted shell word, escaping any embedded `'`.
+fn shell_quote(path: &Path) -> String {
+    path.display().to_string().replace('\'', r"'\''")
 }
 
 /// A Worker with no capabilities, one Slot, and one Executor.
@@ -185,7 +188,11 @@ pub(crate) fn bare_yaml(hub_url: &str) -> String {
 }
 
 /// A Worker reporting `gpu` (registered first) whose one Executor writes one Progress step.
-pub(crate) fn gpu_yaml(hub_url: &str) -> String {
+///
+/// The startup prompt carries no paths any more: the Executor reads the Task ID from the
+/// bootstrap line, asks `myrlet context` for the rest, and writes Progress where the Context
+/// names it.
+pub(crate) fn gpu_yaml(hub_url: &str, cli: &Path, home: &Path) -> String {
     let document = r#"hub: 'HUB_URL'
 slots: 1
 capabilities: [gpu]
@@ -195,16 +202,21 @@ executors:
     args:
       - -c
       - |
-        progress=""
+        task=""
         while IFS= read -r line; do
           case "$line" in
-            'Progress file: '*) progress="${line#Progress file: }" ;;
+            'You are executing Myrlet Task '*) task="${line#You are executing Myrlet Task }"; task="${task%.}" ;;
           esac
         done
+        context="$(MYRLET_HOME='HOME_PATH' 'CLI_PATH' context "$task")"
+        progress="$(printf '%s\n' "$context" | sed -n 's/^Progress file: //p' | head -n 1)"
         umask 077
         printf '{"progress":[{"index":1,"title":"gpu queued ok","status":"done","estimateMin":1}]}' > "$progress"
 "#;
-    document.replace("HUB_URL", hub_url)
+    document
+        .replace("HUB_URL", hub_url)
+        .replace("CLI_PATH", &shell_quote(cli))
+        .replace("HOME_PATH", &shell_quote(home))
 }
 
 /// A two-Slot Worker whose `process` Executor counts runs and whose second Executor kind
@@ -244,7 +256,7 @@ executors:
         .replace("SLEEP_SCRIPT", &sleep_script.display().to_string())
 }
 
-pub(crate) fn silent_long_yaml(hub_url: &str, launches: &Path) -> String {
+pub(crate) fn silent_long_yaml(hub_url: &str, launches: &Path, cli: &Path, home: &Path) -> String {
     let document = r#"hub: 'HUB_URL'
 slots: 1
 capabilities: [shell]
@@ -255,17 +267,21 @@ executors:
       - -c
       - |
         echo launch >> LAUNCH_COUNTER
-        result=""
+        task=""
         while IFS= read -r line; do
           case "$line" in
-            'Optionally write the final Markdown result '*) result="${line##* to }"; result="${result%%,*}" ;;
+            'You are executing Myrlet Task '*) task="${line#You are executing Myrlet Task }"; task="${task%.}" ;;
           esac
         done
+        context="$(MYRLET_HOME='HOME_PATH' 'CLI_PATH' context "$task")"
+        result="$(printf '%s\n' "$context" | sed -n 's/^Result file: //p' | head -n 1)"
         sleep 2
         umask 077
         printf '# Long task result\n\nNo progress was ever written.\n' > "$result"
 "#;
     document
         .replace("HUB_URL", hub_url)
-        .replace("LAUNCH_COUNTER", &launches.display().to_string())
+        .replace("LAUNCH_COUNTER", &shell_quote(launches))
+        .replace("CLI_PATH", &shell_quote(cli))
+        .replace("HOME_PATH", &shell_quote(home))
 }
