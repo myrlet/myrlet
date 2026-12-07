@@ -91,6 +91,12 @@ jobs:
               Dockerfile|.dockerignore|docker/*|apps/*|crates/*|Cargo.toml|Cargo.lock|build.rs|.cargo/*|rust-toolchain*|.github/workflows/docker.yml|.github/scripts/docker-smoke-test.sh)
                 build=true
                 ;;
+              docs/*|site/*|skills/*|assets/*|*.md|.github/workflows/pages.yml|.github/workflows/ci.yml)
+                ;;
+              *)
+                # Unknown paths default to a build so new image inputs cannot be skipped.
+                build=true
+                ;;
             esac
           done <<< "$changed_files"
 
