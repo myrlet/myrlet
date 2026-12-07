@@ -180,6 +180,41 @@ async fn a_refused_claim_drops_its_pending_adapter() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_oversized_context_refusal_clears_the_claim_and_a_later_wakeup_retries() {
+    let mut hub = support::start_with_oversized_first_claim().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame("task_oversized"));
+    assert!(
+        matches!(hub.next_report().await, Report::Claim { task_id, .. } if task_id == "task_oversized"),
+        "the first claim is attempted"
+    );
+    let registered = home.worker_tasks_dir().join("task_oversized/task.json");
+    assert!(
+        !registered.exists(),
+        "an oversized refusal registers no Task"
+    );
+
+    // The refusal is definite, so the Worker holds no pending claim: once the Context is
+    // corrected the Hub hints again and the same Worker claims and admits the Task.
+    hub.send_frame(support::wakeup_frame("task_oversized"));
+    assert!(
+        matches!(hub.next_report().await, Report::Claim { task_id, .. } if task_id == "task_oversized"),
+        "a later wakeup retries the claim"
+    );
+    wait_for_task(&home, "task_oversized").await;
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_cancellation_ack_releases_the_pinned_adapter_on_its_own() {
     // The Hub fails every `/finish`, so only the cancellation acknowledgement can release
     // the pinned adapter.

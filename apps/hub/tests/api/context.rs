@@ -3,6 +3,8 @@
 #![allow(unused_imports)]
 
 use myrlet_protocol::MAX_CONTEXT_BYTES;
+use std::time::Duration;
+
 use serde_json::{json, Value};
 
 use crate::common::{self, *};
@@ -263,4 +265,78 @@ async fn a_snapshot_over_the_api_budget_leaves_the_task_unclaimed() {
     let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(shown.1["task"]["status"], "queued");
     assert!(shown.1["task"]["claimedWorkerId"].is_null());
+}
+
+/// The next `hub.wakeup` for `task_id` within `window`, skipping hints for other Tasks.
+async fn next_hint_for(socket: &mut Socket, task_id: &str, window: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + window;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        match tokio::time::timeout(remaining, common::read_frame(socket)).await {
+            Ok(frame) if frame["kind"] == "hub.wakeup" && frame["payload"]["taskId"] == task_id => {
+                return true
+            }
+            Ok(_) => continue,
+            Err(_) => return false,
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_oversized_claim_stops_wakeups_until_the_context_fits_again() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let full = "a".repeat(65_536);
+    let worker_prompt = format!("/v1/prompts/worker:{worker_id}");
+    for path in [
+        "/v1/prompts/hub".to_string(),
+        "/v1/prompts/space:general".to_string(),
+        worker_prompt.clone(),
+    ] {
+        let body = json!({ "text": full }).to_string();
+        assert_eq!(put(&hub, &path, &body).await.0, 200, "{path}");
+    }
+    let task = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("oversized-wakeups"),
+            Some(r#"{"title":"Too big","prompt":"goal"}"#),
+        )
+        .await;
+    assert_eq!(task.0, 201, "{}", task.1);
+    let task_id = task.1["task"]["id"].as_str().unwrap().to_string();
+    assert!(next_hint_for(&mut socket, &task_id, Duration::from_millis(4_500)).await);
+
+    let claim = json!({ "taskId": task_id, "slotId": "slot-1" }).to_string();
+    let rejected = hub
+        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .await;
+    assert_eq!(rejected.0, 409, "{}", rejected.1);
+    assert_eq!(rejected.1["error"], "ContextSnapshotTooLarge");
+
+    // The background scan runs every second and re-hints an unclaimed Task every second;
+    // the unchanged oversized Context must not be hinted to this Worker again.
+    assert!(
+        !next_hint_for(&mut socket, &task_id, Duration::from_millis(3_500)).await,
+        "an unchanged oversized Context keeps receiving wakeups"
+    );
+    let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(shown.1["task"]["status"], "queued");
+
+    // Shortening one scope brings the Context under the budget: the next pass hints the
+    // Worker again and the same claim now commits.
+    assert_eq!(delete(&hub, &worker_prompt, common::ADMIN).await.0, 200);
+    assert!(
+        next_hint_for(&mut socket, &task_id, Duration::from_millis(4_500)).await,
+        "a corrected Context is hinted again"
+    );
+    let accepted = hub
+        .post_worker("/v1/workers/claim", &credential, &connection, &claim)
+        .await;
+    assert_eq!(accepted.0, 200, "{}", accepted.1);
+    assert_eq!(accepted.1["task"]["status"], "dispatched");
+    assert!(accepted.1["context"]["workerPrompt"].is_null());
 }

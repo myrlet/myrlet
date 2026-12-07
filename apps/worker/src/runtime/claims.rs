@@ -120,6 +120,18 @@ impl RuntimeCore {
                 self.stale_write(&attempt.connection_id);
                 return Err(error.into());
             }
+            Err(error) if error.is_context_too_large() => {
+                // A definite refusal: nothing was committed, so the pending claim is cleared
+                // like any other refusal, but the cause is actionable. The Hub stops hinting
+                // this Task to this Worker until the Context fits again.
+                tracing::warn!(
+                    %error,
+                    task = %request.task_id,
+                    "claim refused: the Task's complete Context exceeds the claim budget; \
+                     shorten the Hub, Space, or Worker Prompt or edit the Task"
+                );
+                self.session.take_pending();
+            }
             Err(error) => {
                 tracing::warn!(%error, task = %request.task_id, "claim was refused");
                 self.session.take_pending();
