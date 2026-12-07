@@ -122,7 +122,7 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
           return;
         }
         // Admin always reads the full record; a summary-only response is not selectable.
-        const task = read.task;
+        const task = "task" in read ? read.task : null;
         if (task === null) {
           throw new HubApiError(404, "NotFound", "this Task is not readable in full");
         }

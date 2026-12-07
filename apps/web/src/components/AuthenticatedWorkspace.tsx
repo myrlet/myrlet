@@ -150,6 +150,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     focusWorkerId,
     perspective,
     statuses,
+    visibleTaskIds,
     mode,
     allExpanded,
     toggleExpandAll,

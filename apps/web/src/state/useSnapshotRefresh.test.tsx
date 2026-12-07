@@ -1,9 +1,10 @@
 /**
- * Refresh intent coalescing and retry scope.
+ * Refresh intent coalescing, direct detail/settings reads, and retry scope.
  *
  * A missing pending intent is neutral. Merging it must not turn a `none` or
- * `detail` invalidation into a full selected read, and a failed detail-only
- * refresh must retry detail-only rather than escalating to the Tree.
+ * `detail` invalidation into a full selected read, and a detail-only request
+ * must not pay for a Snapshot read. Only a failed Snapshot read owns the retry
+ * timer.
  */
 
 import { act, cleanup, renderHook } from "@testing-library/react";
@@ -47,19 +48,36 @@ function snapshot(eventCursor: number): GlobalSnapshot {
   };
 }
 
-function setup() {
+interface PendingSelected {
+  readonly includeTree: boolean | undefined;
+  readonly resolve: () => void;
+}
+
+interface SetupOptions {
+  /** Hold each `refreshSelected` call until the test resolves it. */
+  readonly holdSelected?: boolean;
+}
+
+function setup({ holdSelected = false }: SetupOptions = {}) {
   const reads: Deferred<GlobalSnapshot>[] = [];
-  const client = {
-    getSnapshot: vi.fn(() => {
-      const read = deferred<GlobalSnapshot>();
-      reads.push(read);
-      return read.promise;
-    }),
-  } as unknown as HubClient;
+  const getSnapshot = vi.fn(() => {
+    const read = deferred<GlobalSnapshot>();
+    reads.push(read);
+    return read.promise;
+  });
+  const client = { getSnapshot } as unknown as HubClient;
   const clientRef = { current: client as HubClient | null };
   const streamOpenRef = { current: true };
   const failSession = vi.fn();
-  const refreshSelected = vi.fn(async (_includeTree?: boolean) => undefined);
+  const pendingSelected: PendingSelected[] = [];
+  const refreshSelected = vi.fn((includeTree?: boolean): Promise<void> => {
+    if (!holdSelected) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      pendingSelected.push({ includeTree, resolve });
+    });
+  });
   const applySnapshot = vi.fn();
   const loadSettings = vi.fn(async () => undefined);
   const setConnection = vi.fn();
@@ -76,12 +94,69 @@ function setup() {
     }),
   );
 
-  return { ...hook, reads, refreshSelected, loadSettings, applySnapshot };
+  return {
+    ...hook,
+    reads,
+    getSnapshot,
+    refreshSelected,
+    pendingSelected,
+    loadSettings,
+    applySnapshot,
+  };
 }
 
 async function nextRead(reads: Deferred<GlobalSnapshot>[], count: number): Promise<void> {
   await vi.waitFor(() => expect(reads).toHaveLength(count));
 }
+
+/** Flush the microtasks a held `refreshSelected` call yields to. */
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+describe("useSnapshotRefresh direct reads", () => {
+  it("does not read the Snapshot for a detail-only refresh", async () => {
+    const { result, getSnapshot, refreshSelected } = setup();
+
+    await act(async () => {
+      await result.current.refreshAll({ selected: "detail" });
+    });
+
+    expect(getSnapshot).not.toHaveBeenCalled();
+    expect(refreshSelected).toHaveBeenCalledTimes(1);
+    expect(refreshSelected).toHaveBeenCalledWith(false);
+  });
+
+  it("loads only the Security & Trust settings for a settings-only refresh", async () => {
+    const { result, getSnapshot, loadSettings } = setup();
+
+    await act(async () => {
+      await result.current.refreshAll({ selected: "none", settings: true });
+    });
+
+    expect(getSnapshot).not.toHaveBeenCalled();
+    expect(loadSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("still reads the Snapshot and the full selection for a full refresh", async () => {
+    const { result, reads, getSnapshot, refreshSelected } = setup();
+
+    let first!: Promise<void>;
+    act(() => {
+      first = result.current.refreshAll({ selected: "full" });
+    });
+    await nextRead(reads, 1);
+    await act(async () => {
+      reads[0].resolve(snapshot(1));
+      await first;
+    });
+
+    expect(getSnapshot).toHaveBeenCalledTimes(1);
+    expect(refreshSelected).toHaveBeenCalledWith(true);
+  });
+});
 
 describe("useSnapshotRefresh intent merging", () => {
   it("keeps a none request neutral when no intent is pending", async () => {
@@ -134,46 +209,64 @@ describe("useSnapshotRefresh intent merging", () => {
   });
 
   it("keeps detail + none at detail scope", async () => {
-    const { result, reads, refreshSelected } = setup();
+    const { result, reads, getSnapshot, refreshSelected, pendingSelected } = setup({
+      holdSelected: true,
+    });
 
     let first!: Promise<void>;
     act(() => {
       first = result.current.refreshAll({ selected: "detail" });
     });
+    await flush();
+    expect(pendingSelected).toHaveLength(1);
+    expect(getSnapshot).not.toHaveBeenCalled();
+
     act(() => {
       void result.current.refreshAll({ selected: "none" });
     });
-
+    await act(async () => {
+      pendingSelected[0].resolve();
+    });
+    await nextRead(reads, 1);
     await act(async () => {
       reads[0].resolve(snapshot(1));
-    });
-    await nextRead(reads, 2);
-    await act(async () => {
-      reads[1].resolve(snapshot(2));
       await first;
     });
 
     expect(refreshSelected).toHaveBeenCalledTimes(1);
     expect(refreshSelected).toHaveBeenCalledWith(false);
+    // The trailing neutral hint still gets its Snapshot read; the detail
+    // request itself never waited on one.
+    expect(getSnapshot).toHaveBeenCalledTimes(1);
   });
 
   it("widens detail + full to a full selected read", async () => {
-    const { result, reads, refreshSelected } = setup();
+    const { result, reads, refreshSelected, pendingSelected } = setup({
+      holdSelected: true,
+    });
 
     let first!: Promise<void>;
     act(() => {
       first = result.current.refreshAll({ selected: "detail" });
     });
+    await flush();
+    expect(pendingSelected).toHaveLength(1);
+
     act(() => {
       void result.current.refreshAll({ selected: "full" });
     });
-
+    await act(async () => {
+      pendingSelected[0].resolve();
+    });
+    await nextRead(reads, 1);
     await act(async () => {
       reads[0].resolve(snapshot(1));
     });
-    await nextRead(reads, 2);
+    await flush();
+    expect(pendingSelected).toHaveLength(2);
+
     await act(async () => {
-      reads[1].resolve(snapshot(2));
+      pendingSelected[1].resolve();
       await first;
     });
 
@@ -211,13 +304,13 @@ describe("useSnapshotRefresh intent merging", () => {
     expect(refreshSelected).toHaveBeenCalledWith(true);
   });
 
-  it("retries a failed detail-only refresh at detail scope", async () => {
+  it("retries a failed Snapshot refresh at its original full scope", async () => {
     vi.useFakeTimers();
     const { result, reads, refreshSelected } = setup();
 
     let first!: Promise<void>;
     act(() => {
-      first = result.current.refreshAll({ selected: "detail" });
+      first = result.current.refreshAll({ selected: "full" });
     });
     await act(async () => {
       reads[0].reject(new HubApiError(503, "Unavailable", "restarting"));
@@ -237,6 +330,6 @@ describe("useSnapshotRefresh intent merging", () => {
     });
 
     expect(refreshSelected).toHaveBeenCalledTimes(1);
-    expect(refreshSelected).toHaveBeenCalledWith(false);
+    expect(refreshSelected).toHaveBeenCalledWith(true);
   });
 });

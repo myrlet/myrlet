@@ -14,7 +14,11 @@
  * An invalidation only needs part of the selected Task read. A refresh request
  * carries that scope (`none`, `detail`, `full`) and the Security & Trust policy
  * flag, and overlapping requests are merged into one in-flight read plus one
- * trailing read instead of fanning out.
+ * trailing read instead of fanning out. A detail-only request re-reads the
+ * selected record directly and a settings-only request re-reads just the
+ * policy; neither needs a Snapshot read, so it is skipped rather than queued
+ * behind unrelated Snapshot work. Only the `full` and Snapshot-only paths keep
+ * the start-order/stale-response rule and the bounded retry.
  */
 
 import { useCallback, useEffect, useRef } from "react";
@@ -201,24 +205,39 @@ export function useSnapshotRefresh({
           if (!client) {
             return;
           }
-          const outcome = await reloadSnapshot(client);
-          if (outcome === "failed") {
-            if (clientRef.current === client) {
-              // Include anything that queued while this read was failing.
-              retryOptionsRef.current = normalizeOptions(
-                mergeOptions(current, pendingOptionsRef.current ?? NEUTRAL_INTENT),
-              );
-              pendingOptionsRef.current = null;
-              scheduleRefreshRetry(client);
-            }
-            return;
-          }
-          if (outcome === "applied") {
+          // A detail-only invalidation cannot change the Snapshot, and a
+          // settings-only one cannot change any Task. Reading the Snapshot on
+          // those paths would serialize them behind an unrelated read and let
+          // an older Snapshot response win the stale-order race for nothing.
+          if (current.selected === "detail" || (current.selected === "none" && current.settings)) {
             if (current.settings) {
               await loadSettings(client);
             }
-            if (current.selected !== "none") {
-              await refreshSelected(current.selected === "full");
+            if (current.selected === "detail") {
+              await refreshSelected(false);
+            }
+          } else {
+            // `full`, and the Snapshot-only `none` hint (Worker/space news).
+            // The Snapshot read keeps its start order and stale-response rule.
+            const outcome = await reloadSnapshot(client);
+            if (outcome === "failed") {
+              if (clientRef.current === client) {
+                // Include anything that queued while this read was failing.
+                retryOptionsRef.current = normalizeOptions(
+                  mergeOptions(current, pendingOptionsRef.current ?? NEUTRAL_INTENT),
+                );
+                pendingOptionsRef.current = null;
+                scheduleRefreshRetry(client);
+              }
+              return;
+            }
+            if (outcome === "applied") {
+              if (current.settings) {
+                await loadSettings(client);
+              }
+              if (current.selected !== "none") {
+                await refreshSelected(true);
+              }
             }
           }
           current = pendingOptionsRef.current === null

@@ -41,6 +41,7 @@ export function useWorkspaceNavigation({
   focusWorkerId,
   perspective,
   statuses,
+  visibleTaskIds,
   mode,
   allExpanded,
   toggleExpandAll,
@@ -61,6 +62,8 @@ export function useWorkspaceNavigation({
   readonly focusWorkerId: string | null;
   readonly perspective: TaskPerspective;
   readonly statuses: ReadonlySet<TaskStatus>;
+  /** Tasks visible under the current Space, perspective, and status filters. */
+  readonly visibleTaskIds: ReadonlySet<string>;
   readonly mode: WorkspaceMode;
   readonly allExpanded: boolean;
   readonly toggleExpandAll: () => void;
@@ -82,22 +85,24 @@ export function useWorkspaceNavigation({
   );
 
   /**
-   * A jump from outside the current scope (a Worker slot or a related Task)
-   * has to widen the scope first, or the Task would open hidden. In `All Tasks`
-   * that is already true, so nothing changes.
+   * A jump is an explicit request to see its target. When the target is already
+   * visible under the current narrowing, reveal it in place and keep the
+   * operator's filters; otherwise widen the scope first so it cannot open hidden.
    */
   const jumpToTask = useCallback(
     (taskId: string) => {
-      const spaceId = spaceIdByTaskId.get(taskId);
-      if (spaceId !== undefined && currentSpace !== ALL_TASKS && spaceId !== currentSpace) {
-        changeSpace(spaceId);
+      if (!visibleTaskIds.has(taskId)) {
+        const spaceId = spaceIdByTaskId.get(taskId);
+        if (spaceId !== undefined && currentSpace !== ALL_TASKS && spaceId !== currentSpace) {
+          changeSpace(spaceId);
+        }
+        /* The target may be hidden by any active narrowing. A jump is an
+           explicit request to see it, so clear the filter rather than reopening
+           it and letting the hidden-selection rule close it again. */
+        clearStatuses();
+        setPerspective("all");
+        if (focusWorkerId !== null) setFocusWorkerId(null);
       }
-      /* The target may be hidden by any active narrowing. A jump is an explicit
-         request to see it, so clear the filter rather than reopening it and
-         letting the hidden-selection rule close it again. */
-      clearStatuses();
-      setPerspective("all");
-      if (focusWorkerId !== null) setFocusWorkerId(null);
       revealTask(taskId);
       /* The canvas consumes this once and animates the camera to the card. */
       setFlyToTaskId(taskId);
@@ -111,6 +116,7 @@ export function useWorkspaceNavigation({
       revealTask,
       setPerspective,
       setFocusWorkerId,
+      visibleTaskIds,
     ],
   );
 
@@ -134,8 +140,12 @@ export function useWorkspaceNavigation({
           mode,
         });
       }
-      setPerspective("all");
-      setStatuses(new Set());
+      /* A related Task that is already visible keeps the current narrowing; the
+         return snapshot above still restores it unchanged. */
+      if (!visibleTaskIds.has(taskId)) {
+        setPerspective("all");
+        setStatuses(new Set());
+      }
       jumpToTask(taskId);
     },
     [
@@ -148,6 +158,7 @@ export function useWorkspaceNavigation({
       setPerspective,
       setStatuses,
       statuses,
+      visibleTaskIds,
     ],
   );
 

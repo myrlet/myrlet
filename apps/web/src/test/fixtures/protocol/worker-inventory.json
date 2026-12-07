@@ -1,0 +1,14 @@
+{
+  "slots": 2,
+  "capabilities": ["shell", "docker"],
+  "executors": [
+    {
+      "kind": "claude",
+      "models": ["claude-sonnet-5-5"]
+    },
+    {
+      "kind": "codex",
+      "models": []
+    }
+  ]
+}

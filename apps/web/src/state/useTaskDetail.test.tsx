@@ -13,53 +13,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type { TaskReadResponse, TaskRecord, TaskTreeResponse } from "../api/types";
+import { makeTaskRecord } from "../test/fixtures";
 import { useTaskDetail } from "./useTaskDetail";
 
 afterEach(cleanup);
 
-function makeTask(title: string, id = "task-1"): TaskRecord {
-  return {
-    id,
-    rootTaskId: id,
-    depth: 1,
-    status: "queued",
-    ownerWorkerId: null,
-    createdAtMs: 1,
-    updatedAtMs: 1,
-    finishedAtMs: null,
-    task: {
-      clientRef: null,
-      parentTaskId: null,
-      sourceTaskId: null,
-      dependencies: [],
-      spaceId: "general",
-      tags: [],
-      title,
-      prompt: "",
-      input: null,
-      expectedOutput: null,
-      externalReferences: [],
-      routing: {},
-      execution: {},
-      metadata: {},
-    },
-    claimedWorkerId: null,
-    slotId: null,
-    executorKind: null,
-    claimedAtMs: null,
-    cancelState: null,
-    cancelReason: null,
-    progress: null,
-    blockedBy: [],
-    deliverable: { summary: null, result: null, artifacts: [], links: [] },
-    activityCount: 0,
-    run: null,
-    subtree: { total: 1, held: 0, queued: 1, dispatched: 0, finished: 0, cancelled: 0 },
-  };
+/**
+ * A Hub session fake exposing only the two reads `useTaskDetail` performs.
+ * The parameter type type-checks each fake against the real `HubClient`
+ * signatures; `HubClient`'s private request plumbing rules out a structural
+ * object, so the verified fake is widened once here.
+ */
+function detailClient(reads: Pick<HubClient, "getTask" | "getTaskTree">): HubClient {
+  return reads as HubClient;
 }
 
 function readOf(task: TaskRecord): TaskReadResponse {
-  return { task, summary: null, related: [], relatedTruncated: false };
+  return { task, related: [], relatedTruncated: false };
 }
 
 function treeOf(task: TaskRecord): TaskTreeResponse {
@@ -87,10 +57,10 @@ function deferred<T>(): Deferred<T> {
 
 describe("useTaskDetail background refresh ordering", () => {
   it("keeps the newer detail when two refreshes resolve out of order", async () => {
-    const initial = makeTask("initial");
+    const initial = makeTaskRecord("task-1", { task: { title: "initial" } });
     const getTask = vi.fn(async () => readOf(initial));
     const getTaskTree = vi.fn(async () => treeOf(initial));
-    const client = { getTask, getTaskTree } as unknown as HubClient;
+    const client = detailClient({ getTask, getTaskTree });
     const clientRef: { current: HubClient | null } = { current: client };
 
     const { result } = renderHook(() =>
@@ -118,11 +88,11 @@ describe("useTaskDetail background refresh ordering", () => {
     });
 
     await act(async () => {
-      newer.resolve(readOf(makeTask("newer")));
+      newer.resolve(readOf(makeTaskRecord("task-1", { task: { title: "newer" } })));
       await newerDone;
     });
     await act(async () => {
-      older.resolve(readOf(makeTask("older")));
+      older.resolve(readOf(makeTaskRecord("task-1", { task: { title: "older" } })));
       await olderDone;
     });
 
@@ -132,11 +102,14 @@ describe("useTaskDetail background refresh ordering", () => {
 
 describe("useTaskDetail read path", () => {
   it("reads the selected task and then its root tree at depth 5 with a 200-task limit", async () => {
-    const child = makeTask("child", "child");
-    Object.assign(child, { rootTaskId: "root" });
+    const child = makeTaskRecord("child", {
+      rootTaskId: "root",
+      depth: 1,
+      task: { title: "child" },
+    });
     const getTask = vi.fn(async () => readOf(child));
     const getTree = vi.fn(async () => treeOf(child));
-    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const client = detailClient({ getTask, getTaskTree: getTree });
     const clientRef = { current: client };
 
     const { result } = renderHook(() =>
@@ -161,10 +134,10 @@ describe("useTaskDetail read path", () => {
   });
 
   it("skips the tree read for an invalidation that cannot change hierarchy", async () => {
-    const task = makeTask("record");
+    const task = makeTaskRecord("task-1", { task: { title: "record" } });
     const getTask = vi.fn(async () => readOf(task));
     const getTree = vi.fn(async () => treeOf(task));
-    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const client = detailClient({ getTask, getTaskTree: getTree });
     const clientRef = { current: client };
 
     const { result } = renderHook(() =>
@@ -188,10 +161,10 @@ describe("useTaskDetail read path", () => {
   it.each(["current", "replaced"])(
     "handles a late tree 401 from a %s Hub session",
     async (session) => {
-      const task = makeTask("child", "child");
+      const task = makeTaskRecord("child", { task: { title: "child" } });
       const getTask = vi.fn(async () => readOf(task));
       const getTree = vi.fn(async () => treeOf(task));
-      const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+      const client = detailClient({ getTask, getTaskTree: getTree });
       const clientRef: { current: HubClient | null } = { current: client };
       const onAuthFailure = vi.fn();
 
@@ -209,7 +182,7 @@ describe("useTaskDetail read path", () => {
       expect(result.current.detailLoading).toBe(true);
 
       if (session === "replaced") {
-        clientRef.current = { getTask, getTaskTree: getTree } as unknown as HubClient;
+        clientRef.current = detailClient({ getTask, getTaskTree: getTree });
       }
       await act(async () => {
         rejectTree(new HubApiError(401, "Unauthorized", "Expired"));
@@ -235,8 +208,8 @@ describe("useTaskDetail read path", () => {
           pending.set(taskId, resolve);
         }),
     );
-    const getTree = vi.fn(async () => treeOf(makeTask("root")));
-    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const getTree = vi.fn(async () => treeOf(makeTaskRecord("root")));
+    const client = detailClient({ getTask, getTaskTree: getTree });
     const clientRef = { current: client };
 
     const { result } = renderHook(() =>
@@ -249,11 +222,11 @@ describe("useTaskDetail read path", () => {
     act(() => { second = result.current.selectTask("t2"); });
 
     await act(async () => {
-      pending.get("t2")?.(readOf(makeTask("t2","t2")));
+      pending.get("t2")?.(readOf(makeTaskRecord("t2", { task: { title: "t2" } })));
       await second;
     });
     await act(async () => {
-      pending.get("t1")?.(readOf(makeTask("t1","t1")));
+      pending.get("t1")?.(readOf(makeTaskRecord("t1", { task: { title: "t1" } })));
       await first;
     });
     expect(result.current.selectedTaskId).toBe("t2");
@@ -267,9 +240,9 @@ describe("useTaskDetail read path", () => {
       .mockImplementationOnce(
         () => new Promise<TaskReadResponse>((_resolve, reject) => { rejectFirst = reject; }),
       )
-      .mockResolvedValueOnce(readOf(makeTask("t2","t2")));
-    const getTree = vi.fn(async () => treeOf(makeTask("root")));
-    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+      .mockResolvedValueOnce(readOf(makeTaskRecord("t2", { task: { title: "t2" } })));
+    const getTree = vi.fn(async () => treeOf(makeTaskRecord("root")));
+    const client = detailClient({ getTask, getTaskTree: getTree });
     const clientRef = { current: client };
 
     const { result } = renderHook(() =>
@@ -295,8 +268,8 @@ describe("useTaskDetail read path", () => {
     const getTask = vi.fn(
       () => new Promise<TaskReadResponse>((resolve) => { resolveTask = resolve; }),
     );
-    const getTree = vi.fn(async () => treeOf(makeTask("root")));
-    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const getTree = vi.fn(async () => treeOf(makeTaskRecord("root")));
+    const client = detailClient({ getTask, getTaskTree: getTree });
     const clientRef: { current: HubClient | null } = { current: client };
     const onAuthFailure = vi.fn();
 
@@ -304,9 +277,9 @@ describe("useTaskDetail read path", () => {
 
     let read!: Promise<void>;
     act(() => { read = result.current.selectTask("t1"); });
-    clientRef.current = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    clientRef.current = detailClient({ getTask, getTaskTree: getTree });
     await act(async () => {
-      resolveTask(readOf(makeTask("t1","t1")));
+      resolveTask(readOf(makeTaskRecord("t1", { task: { title: "t1" } })));
       await read;
     });
 
@@ -316,10 +289,10 @@ describe("useTaskDetail read path", () => {
   });
 
   it("keeps the foreground spinner off while a background read is in flight", async () => {
-    const task = makeTask("t1","t1");
+    const task = makeTaskRecord("t1", { task: { title: "t1" } });
     const getTask = vi.fn(async () => readOf(task));
     const getTree = vi.fn(async () => treeOf(task));
-    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const client = detailClient({ getTask, getTaskTree: getTree });
     const clientRef = { current: client };
 
     const { result } = renderHook(() =>
@@ -348,12 +321,15 @@ describe("useTaskDetail read path", () => {
 
 describe("useTaskDetail full read and detail-only invalidation", () => {
   it("keeps loading until the delayed Tree arrives on the initial full read", async () => {
-    const task = makeTask("child", "child");
-    Object.assign(task, { rootTaskId: "root" });
+    const task = makeTaskRecord("child", {
+      rootTaskId: "root",
+      depth: 1,
+      task: { title: "child" },
+    });
     const getTask = vi.fn(async () => readOf(task));
     const tree = deferred<TaskTreeResponse>();
     const getTree = vi.fn(() => tree.promise);
-    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const client = detailClient({ getTask, getTaskTree: getTree });
     const clientRef = { current: client };
 
     const { result } = renderHook(() =>
@@ -377,24 +353,27 @@ describe("useTaskDetail full read and detail-only invalidation", () => {
   });
 
   it("does not let a detail-only invalidation cancel a pending Tree read", async () => {
-    const task = makeTask("child", "child");
-    Object.assign(task, { rootTaskId: "root" });
+    const task = makeTaskRecord("child", {
+      rootTaskId: "root",
+      depth: 1,
+      task: { title: "child" },
+    });
     const getTask = vi.fn(async () => readOf(task));
     const tree = deferred<TaskTreeResponse>();
     const signals: (AbortSignal | undefined)[] = [];
     const getTree = vi.fn(
       (
         _root: string,
-        _direction: string,
-        _depth: number,
-        _limit: number,
+        _direction?: string,
+        _depth?: number,
+        _limit?: number,
         signal?: AbortSignal,
       ) => {
         signals.push(signal);
         return tree.promise;
       },
     );
-    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const client = detailClient({ getTask, getTaskTree: getTree });
     const clientRef = { current: client };
 
     const { result } = renderHook(() =>
@@ -428,18 +407,18 @@ describe("useTaskDetail full read and detail-only invalidation", () => {
   });
 
   it("defers a detail-only invalidation during a background full read too", async () => {
-    const task = makeTask("task-1");
+    const task = makeTaskRecord("task-1");
     const getTask = vi.fn(async () => readOf(task));
     const getTree = vi.fn(
       (
         _root: string,
-        _direction: string,
-        _depth: number,
-        _limit: number,
+        _direction?: string,
+        _depth?: number,
+        _limit?: number,
         _signal?: AbortSignal,
       ): Promise<TaskTreeResponse> => Promise.resolve(treeOf(task)),
     );
-    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const client = detailClient({ getTask, getTaskTree: getTree });
     const clientRef = { current: client };
 
     const { result } = renderHook(() =>
@@ -455,9 +434,9 @@ describe("useTaskDetail full read and detail-only invalidation", () => {
     getTree.mockImplementation(
       (
         _root: string,
-        _direction: string,
-        _depth: number,
-        _limit: number,
+        _direction?: string,
+        _depth?: number,
+        _limit?: number,
         signal?: AbortSignal,
       ) => {
         signals.push(signal);
@@ -484,17 +463,20 @@ describe("useTaskDetail full read and detail-only invalidation", () => {
   });
 
   it("retries a Tree read that failed while keeping the previous Tree visible", async () => {
-    const task = makeTask("child", "child");
-    Object.assign(task, { rootTaskId: "root" });
+    const task = makeTaskRecord("child", {
+      rootTaskId: "root",
+      depth: 1,
+      task: { title: "child" },
+    });
     const initialTree = treeOf(task);
-    const refreshedTree = treeOf(makeTask("child", "child"));
+    const refreshedTree = treeOf(makeTaskRecord("child", { task: { title: "child" } }));
     const getTask = vi.fn(async () => readOf(task));
     const getTree = vi
       .fn()
       .mockResolvedValueOnce(initialTree)
       .mockRejectedValueOnce(new Error("Tree read failed"))
       .mockResolvedValueOnce(refreshedTree);
-    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const client = detailClient({ getTask, getTaskTree: getTree });
     const clientRef = { current: client };
 
     const { result } = renderHook(() =>
@@ -524,11 +506,11 @@ describe("useTaskDetail full read and detail-only invalidation", () => {
   });
 
   it("keeps the newest full read when two resolve out of order", async () => {
-    const task = makeTask("task-1");
+    const task = makeTaskRecord("task-1");
     const initialTree = treeOf(task);
     const getTask = vi.fn(async () => readOf(task));
     const getTree = vi.fn(async () => initialTree);
-    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const client = detailClient({ getTask, getTaskTree: getTree });
     const clientRef = { current: client };
 
     const { result } = renderHook(() =>
@@ -550,11 +532,11 @@ describe("useTaskDetail full read and detail-only invalidation", () => {
     act(() => { newerDone = result.current.refreshSelected(true); });
 
     await act(async () => {
-      newer.resolve(readOf(makeTask("newer", "task-1")));
+      newer.resolve(readOf(makeTaskRecord("task-1", { task: { title: "newer" } })));
       await newerDone;
     });
     await act(async () => {
-      older.resolve(readOf(makeTask("older", "task-1")));
+      older.resolve(readOf(makeTaskRecord("task-1", { task: { title: "older" } })));
       await olderDone;
     });
 
@@ -562,13 +544,13 @@ describe("useTaskDetail full read and detail-only invalidation", () => {
   });
 
   it("escalates a detail-only refresh when the selected Task has no committed Tree", async () => {
-    const task = makeTask("task-1");
+    const task = makeTaskRecord("task-1");
     const getTask = vi.fn(async () => readOf(task));
     // The initial full read cannot produce a Tree, so none is committed.
     const getTree = vi.fn(async (): Promise<TaskTreeResponse> => {
       throw new Error("tree unavailable");
     });
-    const client = { getTask, getTaskTree: getTree } as unknown as HubClient;
+    const client = detailClient({ getTask, getTaskTree: getTree });
     const clientRef = { current: client };
 
     const { result } = renderHook(() =>

@@ -1,0 +1,111 @@
+{
+  "id": "task_01J8Z9K4W7",
+  "rootTaskId": "task_01J8Z9K4W7",
+  "depth": 0,
+  "status": "finished",
+  "ownerWorkerId": "wkr_A1B2C3D4E5F6",
+  "createdAtMs": 1764000000000,
+  "updatedAtMs": 1764000900000,
+  "terminalAtMs": 1764000900000,
+  "archivedAtMs": 1764087300000,
+  "finishedAtMs": 1764000900000,
+  "task": {
+    "clientRef": "audit-17",
+    "parentTaskId": null,
+    "sourceTaskId": null,
+    "dependencies": [],
+    "spaceId": "general",
+    "tags": ["audit"],
+    "title": "Cross-check the Web wire fixtures",
+    "prompt": "Produce the report.",
+    "input": null,
+    "expectedOutput": null,
+    "externalReferences": ["https://example.com/issues/97"],
+    "routing": {
+      "requiredCapabilities": ["shell"],
+      "preferredWorkerId": "wkr_A1B2C3D4E5F6",
+      "preferredRole": "builder",
+      "preferredExecutorKind": "claude"
+    },
+    "execution": {
+      "preferredModel": "claude-sonnet-5-5",
+      "preferredSessionId": "01a24ec8-5108-72c3-b127-dcf5aca3d2ee",
+      "timeoutSeconds": 900,
+      "parameters": { "temperature": 0.2 }
+    },
+    "metadata": { "audit": "AUD-17" }
+  },
+  "blockedBy": [],
+  "claimedWorkerId": "wkr_A1B2C3D4E5F6",
+  "slotId": "slot-1",
+  "executorKind": "claude",
+  "claimedAtMs": 1764000005000,
+  "cancelState": null,
+  "cancelReason": null,
+  "deliverable": {
+    "summary": "Fixtures verified.",
+    "result": {
+      "markdown": "# Report\n\nAll checks pass.",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "recordedAtMs": 1764000890000
+    },
+    "artifacts": [
+      {
+        "id": "art_0123456789abcdef0123456789abcdef",
+        "name": "report.md",
+        "mediaType": "text/markdown",
+        "sizeBytes": 26,
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "links": [
+      {
+        "id": "lnk_fedcba9876543210fedcba9876543210",
+        "title": "Pull request",
+        "url": "https://example.com/pull/1"
+      }
+    ]
+  },
+  "progress": [
+    {
+      "index": 1,
+      "title": "Write fixtures",
+      "status": "done",
+      "detail": "All contract files",
+      "estimateMin": 10,
+      "startedAtMs": 1764000010000,
+      "endedAtMs": 1764000300000
+    },
+    {
+      "index": 2,
+      "title": "Verify",
+      "status": "done",
+      "estimateMin": 5,
+      "startedAtMs": 1764000300000,
+      "endedAtMs": 1764000900000
+    }
+  ],
+  "activityCount": 12,
+  "run": {
+    "executorKind": "claude",
+    "model": "claude-sonnet-5-5",
+    "sessionId": "01a24ec8-5108-72c3-b127-dcf5aca3d2ee",
+    "startedAtMs": 1764000005000,
+    "endedAtMs": 1764000900000,
+    "usage": {
+      "inputTokens": 1000,
+      "outputTokens": 500,
+      "cacheReadTokens": null,
+      "cacheWriteTokens": null,
+      "reasoningTokens": null
+    }
+  },
+  "subtree": {
+    "total": 1,
+    "held": 0,
+    "queued": 0,
+    "dispatched": 0,
+    "finished": 1,
+    "cancelled": 0
+  }
+}

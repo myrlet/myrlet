@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "myrlet.snapshot/v1",
+  "generatedAtMs": 1764001000000,
+  "eventCursor": 42,
+  "tasksTruncated": false,
+  "totalTasks": 1,
+  "workers": [
+    {
+      "workerId": "wkr_A1B2C3D4E5F6",
+      "online": true,
+      "revoked": false,
+      "approval": "approved",
+      "permissionTier": "owner",
+      "lastSeenAtMs": 1764000990000,
+      "activeTasks": 1,
+      "inventory": {
+        "slots": 2,
+        "capabilities": ["shell", "docker"],
+        "executors": [
+          {
+            "kind": "claude",
+            "models": ["claude-sonnet-5-5"]
+          },
+          {
+            "kind": "codex",
+            "models": []
+          }
+        ]
+      },
+      "unknownCapabilities": ["gpu"],
+      "name": "builder",
+      "roles": ["ci"]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task_01J8Z9K4W7",
+      "parentTaskId": null,
+      "rootTaskId": "task_01J8Z9K4W7",
+      "depth": 0,
+      "sourceTaskId": null,
+      "dependencies": [],
+      "blockedBy": [],
+      "spaceId": "general",
+      "title": "Cross-check the Web wire fixtures",
+      "status": "dispatched",
+      "createdAtMs": 1764000000000,
+      "updatedAtMs": 1764000300000,
+      "finishedAtMs": null,
+      "claimedWorkerId": "wkr_A1B2C3D4E5F6",
+      "slotId": "slot-1",
+      "executorKind": "claude",
+      "cancelState": "uncertain",
+      "progressSummary": {
+        "resolvedSteps": 1,
+        "totalSteps": 3,
+        "percentage": 33
+      },
+      "activityCount": 12,
+      "subtree": {
+        "total": 1,
+        "held": 0,
+        "queued": 0,
+        "dispatched": 1,
+        "finished": 0,
+        "cancelled": 0
+      }
+    }
+  ]
+}

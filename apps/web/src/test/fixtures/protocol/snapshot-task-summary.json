@@ -1,0 +1,33 @@
+{
+  "id": "task_01J8Z9K4W7",
+  "parentTaskId": null,
+  "rootTaskId": "task_01J8Z9K4W7",
+  "depth": 0,
+  "sourceTaskId": null,
+  "dependencies": [],
+  "blockedBy": [],
+  "spaceId": "general",
+  "title": "Cross-check the Web wire fixtures",
+  "status": "dispatched",
+  "createdAtMs": 1764000000000,
+  "updatedAtMs": 1764000300000,
+  "finishedAtMs": null,
+  "claimedWorkerId": "wkr_A1B2C3D4E5F6",
+  "slotId": "slot-1",
+  "executorKind": "claude",
+  "cancelState": "uncertain",
+  "progressSummary": {
+    "resolvedSteps": 1,
+    "totalSteps": 3,
+    "percentage": 33
+  },
+  "activityCount": 12,
+  "subtree": {
+    "total": 1,
+    "held": 0,
+    "queued": 0,
+    "dispatched": 1,
+    "finished": 0,
+    "cancelled": 0
+  }
+}

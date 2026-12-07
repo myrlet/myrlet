@@ -81,7 +81,8 @@ export function useCancelReasons(
         .getTask(taskId)
         .then((response) => {
           if (!mountedRef.current || clientRef.current !== client) return;
-          const reason = response.task?.cancelReason;
+          // A related-summary response carries no cancellation reason.
+          const reason = "task" in response ? response.task.cancelReason : null;
           if (reason == null || reason === "") {
             // A successful authoritative read is final for this Task, including
             // "no reason": negative results must not be re-fetched on every

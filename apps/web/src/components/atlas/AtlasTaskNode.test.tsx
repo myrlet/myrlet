@@ -11,6 +11,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { SnapshotTaskSummary } from "../../api/types";
+import { formatDuration } from "../../format";
 import { makeSnapshot, makeWorker } from "../../test/fixtures";
 import { AtlasTaskNode } from "./AtlasTaskNode";
 
@@ -91,7 +92,7 @@ describe("Atlas Task card information allocation", () => {
     const unselected = renderCard(task, false);
     const unselectedNode = unselected.container.querySelector<HTMLElement>(".atlas-node");
     const facts = visibleFacts(unselected.container);
-    expect(facts).toEqual(["Finished", "Stable card", "Finished · 2m 05s"]);
+    expect(facts).toEqual(["Finished", "Stable card", "Finished · 2m 5s"]);
     expect(unselectedNode?.style.width).toBe("264px");
     expect(unselectedNode?.style.height).toBe("66px");
     unselected.unmount();
@@ -136,7 +137,7 @@ describe("Atlas Task card information allocation", () => {
     expect(visibleFacts(view.container)).toEqual([
       "Finished",
       "Long running",
-      "Finished · 3/5 steps · 3m 05s",
+      "Finished · 3/5 steps · 3m 5s",
     ]);
     // No Result excerpt or StepSegments leak back onto the card.
     expect(view.container.querySelector(".atlas-node-document")).toBeNull();
@@ -180,5 +181,34 @@ describe("Atlas Task card information allocation", () => {
     expect(container.querySelector(".atlas-node-claim")?.getAttribute("title")).toContain("slot-2");
     expect(container.querySelector(".atlas-node-activity-count")).toBeNull();
     expect(textOf(container, ".atlas-node-offline-pill")).toBe("Worker offline");
+  });
+
+  it("formats a recorded duration through the shared formatter and never fabricates a cancelled one", () => {
+    const cancelled = makeSnapshot("task-cancelled", {
+      title: "Cancelled later",
+      status: "cancelled",
+      createdAtMs: CREATED_MS,
+      // `updatedAtMs` keeps moving after the cancellation; it is not an end stamp.
+      updatedAtMs: CREATED_MS + 3 * 86_400_000,
+      finishedAtMs: null,
+      cancelState: "confirmed",
+    });
+    const noRecord = renderCard(cancelled);
+    expect(visibleFacts(noRecord.container)).toEqual([
+      "Cancelled",
+      "Cancelled later",
+      "Cancelled",
+    ]);
+    expect(textOf(noRecord.container, ".atlas-node-signal-text")).not.toMatch(/\d/);
+    noRecord.unmount();
+
+    const recorded = { ...cancelled, finishedAtMs: CREATED_MS + 305_000 };
+    const withRecord = renderCard(recorded);
+    expect(textOf(withRecord.container, ".atlas-node-signal-text")).toBe(
+      `Cancelled · ${formatDuration(CREATED_MS, CREATED_MS + 305_000)}`,
+    );
+    expect(textOf(withRecord.container, ".atlas-node-signal-text")).toBe(
+      "Cancelled · 5m 5s",
+    );
   });
 });

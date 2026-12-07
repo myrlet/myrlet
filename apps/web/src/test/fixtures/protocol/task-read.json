@@ -1,0 +1,89 @@
+[
+  {
+    "task": {
+      "id": "task_01J8Z9K4W7",
+      "rootTaskId": "task_01J8Z9K4W7",
+      "depth": 0,
+      "status": "finished",
+      "ownerWorkerId": "wkr_A1B2C3D4E5F6",
+      "createdAtMs": 1764000000000,
+      "updatedAtMs": 1764000900000,
+      "terminalAtMs": 1764000900000,
+      "archivedAtMs": 1764087300000,
+      "finishedAtMs": 1764000900000,
+      "task": {
+        "clientRef": "audit-17",
+        "parentTaskId": null,
+        "sourceTaskId": null,
+        "dependencies": [],
+        "spaceId": "general",
+        "tags": ["audit"],
+        "title": "Cross-check the Web wire fixtures",
+        "prompt": "Produce the report.",
+        "input": null,
+        "expectedOutput": null,
+        "externalReferences": ["https://example.com/issues/97"],
+        "routing": {
+          "requiredCapabilities": ["shell"],
+          "preferredWorkerId": "wkr_A1B2C3D4E5F6",
+          "preferredRole": "builder",
+          "preferredExecutorKind": "claude"
+        },
+        "execution": {
+          "preferredModel": "claude-sonnet-5-5",
+          "preferredSessionId": "01a24ec8-5108-72c3-b127-dcf5aca3d2ee",
+          "timeoutSeconds": 900,
+          "parameters": { "temperature": 0.2 }
+        },
+        "metadata": { "audit": "AUD-17" }
+      },
+      "blockedBy": [],
+      "claimedWorkerId": "wkr_A1B2C3D4E5F6",
+      "slotId": "slot-1",
+      "executorKind": "claude",
+      "claimedAtMs": 1764000005000,
+      "cancelState": null,
+      "cancelReason": null,
+      "deliverable": {
+        "summary": "Fixtures verified.",
+        "result": null,
+        "artifacts": [],
+        "links": []
+      },
+      "progress": null,
+      "activityCount": 12,
+      "run": null,
+      "subtree": {
+        "total": 2,
+        "held": 0,
+        "queued": 1,
+        "dispatched": 0,
+        "finished": 1,
+        "cancelled": 0
+      }
+    },
+    "related": [
+      {
+        "id": "task_02NQ5R8T1V",
+        "parentTaskId": "task_01J8Z9K4W7",
+        "depth": 1,
+        "dependencies": [],
+        "blockedBy": [],
+        "title": "Related task",
+        "status": "queued"
+      }
+    ],
+    "relatedTruncated": false
+  },
+  {
+    "summary": {
+      "id": "task_02NQ5R8T1V",
+      "parentTaskId": "task_01J8Z9K4W7",
+      "depth": 1,
+      "dependencies": ["task_01J8Z9K4W7"],
+      "blockedBy": [],
+      "title": "Related task",
+      "status": "queued"
+    }
+  }
+]

@@ -31,7 +31,8 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
   const seenCode = useRef(false);
   useEscapeLayer(true, onClose);
   useLayoutEffect(() => {
-    const dialog = dialogRef.current!;
+    const dialog = dialogRef.current;
+    if (dialog === null) return;
     const opener = document.activeElement;
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.setAttribute("open", "");
@@ -44,8 +45,17 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
   useEffect(() => {
     if (!issued) return;
     seenCode.current = true;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    const expiresAtMs = issued.expiresAtMs;
+    let timer: number | undefined;
+    const tick = (): void => {
+      const current = Date.now();
+      setNow(current);
+      /* The code is dead once this fires; stop counting instead of leaving a
+         forever interval behind while the dialog stays open. */
+      if (current >= expiresAtMs) window.clearInterval(timer);
+    };
+    tick();
+    if (Date.now() < expiresAtMs) timer = window.setInterval(tick, 250);
     return () => window.clearInterval(timer);
   }, [issued]);
   const seconds = issued ? Math.max(0, Math.ceil((issued.expiresAtMs - now) / 1000)) : 0;

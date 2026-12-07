@@ -76,6 +76,9 @@ function refreshIntentFor(kind: HubEventEnvelope["kind"]): Required<RefreshOptio
     case "task.progress":
     case "task.cancel_reported":
       return { selected: "detail", settings: false };
+    case "settings.security_trust":
+      // A second Admin can change the policy; only the policy read is affected.
+      return { selected: "none", settings: true };
     case "task.created":
     case "task.queued":
     case "task.dispatched":
@@ -84,6 +87,7 @@ function refreshIntentFor(kind: HubEventEnvelope["kind"]): Required<RefreshOptio
     case "task.updated":
     case "task.owner_changed":
       return { selected: "full", settings: false };
+    case "task.archive":
     case "capability.changed":
     case "space.changed":
     case "worker.paired":
@@ -92,6 +96,8 @@ function refreshIntentFor(kind: HubEventEnvelope["kind"]): Required<RefreshOptio
     case "worker.approved":
     case "worker.updated":
     case "worker.inventory_reported":
+    case "admin.credential_revoked":
+    case "admin.web_token_changed":
       return NO_REFRESH;
     default:
       return NO_REFRESH;
