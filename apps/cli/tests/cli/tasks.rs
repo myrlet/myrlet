@@ -298,6 +298,10 @@ async fn retry_resubmits_the_source_definition_as_a_new_linked_task() {
     assert_eq!(submit.body["sourceTaskId"], "task_01");
     assert!(submit.body["clientRef"].is_null());
     assert!(
+        submit.body["execution"].get("preferredSessionId").is_none(),
+        "an ordinary retry starts fresh and never carries the source Session preference"
+    );
+    assert!(
         !requests
             .iter()
             .any(|request| request.path.ends_with("/cancel") || request.path.ends_with("/finish")),

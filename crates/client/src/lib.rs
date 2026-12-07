@@ -7,6 +7,7 @@
 mod admin;
 mod capabilities;
 mod context;
+mod control;
 mod error;
 mod ops;
 mod spaces;

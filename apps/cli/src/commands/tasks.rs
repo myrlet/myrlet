@@ -4,8 +4,8 @@ use std::io::Write;
 
 use myrlet_client::Client;
 use myrlet_protocol::{
-    CancelTaskRequest, FinishTaskRequest, PendingTaskUpdate, TaskBundleImportRequest, TaskId,
-    TaskListQuery, TaskReadResponse,
+    CancelTaskRequest, ControlOutcome, FinishTaskRequest, PendingTaskUpdate,
+    TaskBundleImportRequest, TaskControlReply, TaskId, TaskListQuery, TaskReadResponse,
 };
 
 use super::{new_key, read_json, render, runtime, runtime_idempotent};
@@ -183,6 +183,9 @@ pub(super) async fn coordinate<W: Write>(
             let mut definition = source.task;
             definition.client_ref = None;
             definition.source_task_id = Some(source_id);
+            // An ordinary retry starts a fresh native Session, so the source's Session
+            // preference is not carried over.
+            definition.execution.preferred_session_id = None;
             let key = idempotency_key.unwrap_or_else(new_key);
             let record = client
                 .create_task(&key, &definition)
@@ -247,5 +250,37 @@ pub(super) async fn coordinate<W: Write>(
                 output::task_record(out, &record)
             })
         }
+        TasksCommand::Control { id, request } => {
+            let task_id = TaskId::new(id);
+            let reply = match &request {
+                Some(request) => client.control_task(&task_id, request).await,
+                None => client.task_control_status(&task_id).await,
+            }
+            .map_err(runtime)?;
+            render(stdout, &reply, json, |out| {
+                output::task_control(out, &reply)
+            })?;
+            control_exit(&reply, request.is_some())
+        }
     }
+}
+
+/// A mutating control that was not `accepted` exits nonzero; the reply is already printed.
+fn control_exit(reply: &TaskControlReply, mutating: bool) -> Result<(), CliError> {
+    if !mutating || reply.outcome == ControlOutcome::Accepted {
+        return Ok(());
+    }
+    let mut message = format!(
+        "{} was not accepted: {}",
+        reply.operation.as_str(),
+        output::control_outcome(reply)
+    );
+    if reply.outcome == ControlOutcome::Uncertain {
+        message.push_str(&format!(
+            "\nthe request may or may not have taken effect; check `myrlet control {}` \
+             or repeat it with --request-id {}",
+            reply.task_id, reply.request_id
+        ));
+    }
+    Err(CliError::Runtime(message))
 }

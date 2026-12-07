@@ -36,6 +36,10 @@ TASK COORDINATION
   tree        Bounded ancestors or descendants of a Task
   activity    The Task's ordered Activity timeline
   eligibility Whether a Task is claimable now and which prerequisites block it
+  pause       Interrupt a dispatched Harness Task's active turn; it waits for resume
+  resume      Continue a paused Task in the same live Session with a new turn
+  append      Hand a follow-up (or --steer) message to the live execution
+  control     Live control status: condition, wait remaining, queued/held messages
   watch       Follow the Hub Snapshot and event stream
   stats       Read-only Hub operations overview
 
@@ -142,10 +146,10 @@ Credential: Admin.
     (
         "submit",
         "\
-myrlet submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--space <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <wkr_…>] [--preferred-role <role>] [--preferred-executor-kind claude|codex|pi|process] [--preferred-model <model>] [--timeout-seconds <n>]
+myrlet submit [--idempotency-key <key>] --title <t> --prompt <p> [--parent-task-id <id>] [--source-task-id <id>] [--space <id>] [--depends-on <id>]... [--tag <tag>]... [--capability <name>]... [--input <json>] [--expected-output <json>] [--ref <string>]... [--preferred-worker-id <wkr_…>] [--preferred-role <role>] [--preferred-executor-kind claude|codex|pi|process] [--preferred-model <model>] [--preferred-session-id <id>] [--timeout-seconds <n>]
 myrlet submit --file <def.json> [--idempotency-key <key>]
 
-Submit a Task inline or from a full TaskDefinition.
+Submit a Task inline or from a full TaskDefinition. --preferred-session-id is a best-effort native Session preference ([A-Za-z0-9_-], 1-128 bytes, not starting with -), authorized when the Task is claimed.
 Credential: Owner or Admin.
 ",
     ),
@@ -163,7 +167,7 @@ Credential: Owner or Admin.
         "\
 myrlet retry <task-id> [--idempotency-key <key>]
 
-Submit a new Task with the same definition and sourceTaskId = <task-id>; never cancels or replaces the source.
+Submit a new Task with the same definition (except preferredSessionId, cleared so the retry starts a fresh Session) and sourceTaskId = <task-id>; never cancels or replaces the source.
 Credential: Owner or Admin.
 ",
     ),
@@ -219,6 +223,42 @@ myrlet eligibility <task-id>
 
 Explain whether a Task is claimable now and which unfinished prerequisites block it.
 Credential: Worker, Owner, or Admin.
+",
+    ),
+    (
+        "pause",
+        "\
+myrlet pause <task-id> [--request-id <id>]
+
+Interrupt the dispatched Harness Task's active turn; it waits for resume within the fixed wait limit. Prints the outcome, reason and live state; exits 1 unless accepted. Repeat an uncertain request with the same --request-id so it is never applied twice.
+Credential: Owner or Admin.
+",
+    ),
+    (
+        "resume",
+        "\
+myrlet resume <task-id> [--message <text>] [--request-id <id>]
+
+Continue a paused Task in the same live Session with a new turn.
+Credential: Owner or Admin.
+",
+    ),
+    (
+        "append",
+        "\
+myrlet append <task-id> --message <text> [--steer] [--request-id <id>]
+
+Hand a follow-up message (default) or native steering (--steer) to the live execution; accepted never means consumed.
+Credential: Owner or Admin.
+",
+    ),
+    (
+        "control",
+        "\
+myrlet control <task-id>
+
+Live control status of a dispatched Task: condition, wait remaining, queued and held messages, capabilities.
+Credential: Owner or Admin; the claiming Worker for its own Task.
 ",
     ),
     (

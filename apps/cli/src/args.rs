@@ -6,12 +6,13 @@
 //! `worker:<id>`, `space:<id>`, `prompt:<scope>`, `capability:<name>`, `device:<id>`,
 //! `credential:<id>`, `policy`, or `web-token`.
 
-use myrlet_protocol::{ExecutorKind, PermissionTier};
+use myrlet_protocol::{ControlOperation, ExecutorKind, PermissionTier};
 
 use crate::CliError;
 
 mod auth;
 mod command;
+mod control;
 mod flags;
 mod flagsets;
 mod local;
@@ -49,6 +50,10 @@ const COMMANDS: &[&str] = &[
     "tree",
     "activity",
     "eligibility",
+    "pause",
+    "resume",
+    "append",
+    "control",
     "watch",
     "stats",
     "context",
@@ -229,6 +234,10 @@ fn parse_command(scanner: &mut Scanner) -> Result<Command, CliError> {
         "tree" => tasks::parse_tree(scanner).map(Command::Tasks),
         "activity" => tasks::parse_activity(scanner).map(Command::Tasks),
         "eligibility" => tasks::parse_eligibility(scanner).map(Command::Tasks),
+        "pause" => control::parse(scanner, "pause", ControlOperation::Pause).map(Command::Tasks),
+        "resume" => control::parse(scanner, "resume", ControlOperation::Resume).map(Command::Tasks),
+        "append" => control::parse(scanner, "append", ControlOperation::Append).map(Command::Tasks),
+        "control" => control::parse_status(scanner).map(Command::Tasks),
         "watch" => resources::parse_watch(scanner),
         "stats" => resources::parse_stats(scanner),
         "context" | "progress" | "result" | "attach" | "detach" | "link" | "unlink" | "done" => {
