@@ -308,7 +308,7 @@ Returns `WorkerResultView { taskId, text, recordedAtMs, resultSha256 }` for the 
 - **`run` is merged field by field** as it becomes known. `model` and each `usage` token stay `null` when the Harness never emitted them; `executorKind` is `claude`, `codex`, or `pi`.
 - `summary`, when present, replaces `task.deliverable.summary`; omitting it leaves the stored Summary unchanged. The Activity report still owns the ordered Activity items independently.
 - Activity never changes Task status and is **not** a verdict. It emits `task.activity` when Activity items change and `task.deliverable` when the supplied Summary changes.
-- Activity content has no per-item limit; each request stays under the fixed 2 MiB request-body bound, and the Worker sends an ordered prefix that fits it ([bounded uploads](harness-integration.md#upload-and-reads)). Activity items are retained with the Task.
+- Activity content has no per-item limit in the stored projection; each request stays under the fixed 2 MiB request-body bound. The Worker sends an ordered prefix that fits, and a single item too large for one request is uploaded as a deterministic placeholder for its `seq` with `omittedBytes` in place of its `data` ([bounded uploads](harness-integration.md#upload-and-reads)). Activity items are retained with the Task.
 - Finish is posted after the final activity flush.
 
 #### Activity item

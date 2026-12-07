@@ -46,7 +46,8 @@ Hub Local Root is the first-Admin path and the recovery path. It is available on
 # On another trusted operator machine, set the Hub URL and the data root that will hold the
 # new credential, then start a Device Authorization login and note the Request ID:
 export MYRLET_HOME="$HOME/.local/share/myrlet"     # trusted operator path, not a Worker root
-MYRLET_HUB_URL='https://hub.example.invalid' myrlet auth login
+export MYRLET_HUB_URL='https://hub.example.invalid'
+myrlet auth login
 
 # On the Hub host, approve that request over Local Root:
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet auth local devices approve <request-id>
