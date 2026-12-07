@@ -27,8 +27,8 @@ Pre-release formats carry **no backward-compatibility obligation**. Change canon
 | [Workspaces](workspaces.md) | Logical Workspace catalog, Task `workspaceId` reference, catalog CRUD and authorization |
 | [Prompt and Skill Context](context.md) | Hub prompt/skill catalogs, Hub/Workspace/Worker bindings, claim snapshots, local index and paged reads |
 | [Authorization, Worker trust, and security](authorization.md) | Principals and three permission tiers, Admin Local Root and remote credential lifecycle, Device Authorization, Web authentication, Task ownership and per-Task authority, Task read visibility, Worker/Agent observability, Worker pairing and approval, the capability list, transport/filesystem safety, untrusted input, and the explicit no-sandbox Harness boundary |
-| [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the 9-frame matrix, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, local control socket, Deliverable staging/retry, and shutdown |
-| [Harness integration](harness-integration.md) | Non-invasive adapter principles, the 2-method adapter contract, executors, the single unrestricted launch mode, startup prompt, Progress and Result files, `done`, Activity capture, run record, raw Task archive, reporting convergence |
+| [Worker protocol](worker-protocol.md) | Worker topology and enrollment, WSS transport, current connection, the closed WSS frame matrix, live Harness control, wakeup and claim, Task handoff and idempotency, restart recovery, scheduling-change reload, local control socket, Deliverable staging/retry, and shutdown |
+| [Harness integration](harness-integration.md) | Non-invasive adapter principles, the minimal adapter contract, native Session access and interaction, executors, the single unrestricted launch mode, startup prompt, Progress and Result files, `done`, Activity capture, run record, raw Task archive, reporting convergence |
 | [Hub API](hub-api.md) | HTTP/SSE wire contract: conventions, route tables, request/response DTO shapes, Deliverable Artifact/Link routes and errors, SSE mechanics and invalidation events, Global Snapshot shape, ingress bounds and shutdown behavior |
 | [Storage, configuration, and runtime state](storage.md) | `MYRLET_HOME` layout, single-instance locks, Hub SQLite concurrency model and tables, Hub Artifact files, Worker per-Task directory and `task.json`, `hub.yaml`, `worker.yaml`, environment variables, fixed constants, and overridable defaults |
 | [Platform](platform.md) | Cargo workspace crates and boundaries, the three binaries, and client surfaces (CLI, Web, Desktop) |
@@ -59,11 +59,12 @@ Each concept has exactly one owning section. Change the rule there and link to i
 | Explicit no-sandbox Harness boundary and secrets handling | [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox) |
 | Worker topology, enrollment flow, WSS transport and frames | [Worker protocol](worker-protocol.md) |
 | Current connection | [Worker protocol — Current connection](worker-protocol.md#current-connection) |
+| Live Harness control and pending input transport | [Worker protocol — Live Harness Control](worker-protocol.md#live-harness-control) |
 | Wakeup and claim, handoff and idempotency | [Worker protocol — Wakeup and claim](worker-protocol.md#wakeup-and-claim) |
 | Restart recovery | [Worker protocol — Restart recovery](worker-protocol.md#restart-recovery) |
 | Scheduling-change reload | [Worker protocol — Scheduling-change reload](worker-protocol.md#scheduling-change-reload) |
 | Local control socket and Worker shutdown | [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown) |
-| Adapter contract, executors, launch mode, startup prompt | [Harness integration](harness-integration.md) |
+| Adapter contract, executors, launch mode, native Sessions, interactive execution, startup prompt | [Harness integration](harness-integration.md) |
 | Progress file, Result file, `done`, end detection | [Harness integration — Progress and Result files](harness-integration.md#progress-and-result-files) |
 | Activity capture (timeline, run record, upload) and the raw Task archive | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
 | Summary source mapping and passive capture | [Harness integration — Activity capture](harness-integration.md#activity-capture) |
@@ -116,7 +117,7 @@ The full tier table, authentication rules, and per-tier authority live in [Autho
 - **Link** — an external HTTP(S) URL and optional title stored as Deliverable metadata.
 - **Activity** — the [Worker projection of Harness stdout](harness-integration.md#activity-capture) into an ordered per-Task timeline. The raw archive independently preserves the complete stdout.
 - **Task archive** — the exact, losslessly compressed Harness stdout bytes for one Task, verified by uncompressed length and SHA-256 within fixed compressed and uncompressed bounds and downloadable by any reader with full Task visibility; the Hub never deletes it through Task retention.
-- **Run record** — one per Task: `executorKind`, the `model` the Harness emitted (`null` when absent), an observational `sessionId`, the Harness process's `startedAtMs` / `endedAtMs` on the Worker clock, and normalized token `usage`.
+- **Run record** — one per Task: `executorKind`, the `model` the Harness emitted (`null` when absent), the actual native `sessionId`, the logical handling `startedAtMs` / `endedAtMs` on the Worker clock, and normalized token `usage`.
 - **executionRef** — a Worker-local handle to one submitted Harness process, encoding the boot ID, process-group ID, and group-leader start time.
 
 ## Core Invariants
@@ -148,6 +149,6 @@ To prevent over-engineering in `0.1.0`, the following are explicitly **excluded*
 - Result revision counters, Result history, multi-writer conflict resolution, content CAS, and separate "missing" vs "clear" business states.
 - Deliverable status, approval, acceptance, verification, Artifact revision history, global content-addressed storage, cross-Task deduplication, external object storage, and automatic workspace/repository scanning.
 - `worker.reconciliation_query` / `hub.reconciliation` paginated scans, cancel report-fingerprint refusal state machines, 60-second `offer_acceptance_overdue` heartbeat sweeps, and 3-table polling Outbox workers.
-- Worker-managed Git worktree leases, toolchain/SDK probing or Harness installation/profile management in Worker Core, Harness Session/Workspace management, and Model Proxy routes.
+- Worker-managed Git worktree leases, toolchain/SDK probing or Harness installation/profile management in Worker Core, Harness-owned Session storage/Workspace management (excluding read-only Session discovery and native resume defined in [Harness integration](harness-integration.md#native-sessions)), and Model Proxy routes. No cross-host Session migration, native Session backup, additional Hub telemetry store, or new Harness/ACP integration in this enhancement.
 - Task or relationship mutation through a Graph / Work Atlas canvas editor, Saved Views, static topology diagrams, and production-bundled demo fixtures or component galleries.
 - Workspace-to-Worker binding, Worker affinity, per-Workspace Worker pools, and filesystem/worktree/sandbox management behind a Workspace.
