@@ -1,4 +1,4 @@
-//! Worker WSS frame envelope and typed payloads for the closed V1 9-kind matrix
+//! Worker WSS frame envelope and typed payloads for the closed V1 11-kind matrix
 //! (`worker-protocol.md#minimal-wss-frame-matrix`).
 //!
 //! The Hub keeps one in-memory current connection per Worker and hands it an opaque
@@ -19,7 +19,8 @@ pub const MAX_WS_FRAME_BYTES: usize = 512 * 1024;
 /// Header carrying the current connection token on every Worker HTTP write.
 pub const CONNECTION_ID_HEADER: &str = "Myrlet-Connection-Id";
 
-/// Closed set of the 9 V1 Worker WSS frame kinds.
+/// Closed set of the 11 V1 Worker WSS frame kinds: the nine base kinds plus the live
+/// control request/reply pair (`task.control`, `task.control_result`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkerWireKind {
     #[serde(rename = "worker.hello")]
@@ -40,6 +41,10 @@ pub enum WorkerWireKind {
     TaskCancelledAck,
     #[serde(rename = "worker.bye")]
     WorkerBye,
+    #[serde(rename = "task.control")]
+    TaskControl,
+    #[serde(rename = "task.control_result")]
+    TaskControlResult,
 }
 
 /// Common WSS frame envelope wrapping one typed payload.
@@ -134,7 +139,7 @@ mod tests {
     use super::*;
     use crate::inventory::ExecutorKind;
 
-    const KINDS: [(WorkerWireKind, &str); 9] = [
+    const KINDS: [(WorkerWireKind, &str); 11] = [
         (WorkerWireKind::WorkerHello, "worker.hello"),
         (WorkerWireKind::HubWelcome, "hub.welcome"),
         (WorkerWireKind::WorkerHeartbeat, "worker.heartbeat"),
@@ -144,10 +149,12 @@ mod tests {
         (WorkerWireKind::TaskCancelled, "task.cancelled"),
         (WorkerWireKind::TaskCancelledAck, "task.cancelled_ack"),
         (WorkerWireKind::WorkerBye, "worker.bye"),
+        (WorkerWireKind::TaskControl, "task.control"),
+        (WorkerWireKind::TaskControlResult, "task.control_result"),
     ];
 
     #[test]
-    fn kind_set_is_exactly_the_nine_closed_wire_names() {
+    fn kind_set_is_exactly_the_eleven_closed_wire_names() {
         for (kind, wire) in KINDS {
             assert_eq!(serde_json::to_value(kind).unwrap(), wire);
             assert_eq!(
@@ -162,6 +169,8 @@ mod tests {
             "task.offer",
             "task.finished",
             "hub.cancel",
+            "task.pause",
+            "task.input",
         ] {
             assert!(serde_json::from_str::<WorkerWireKind>(&format!("\"{closed}\"")).is_err());
         }
