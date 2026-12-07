@@ -95,7 +95,7 @@ jobs:
           done <<< "$changed_files"
 
           echo "Changed paths:"
-          printf '%s\\n' "$changed_files"
+          echo "$changed_files"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "Docker image build required: $build"
 
