@@ -54,14 +54,13 @@ pub(crate) const EVENT_DELIVERABLE: &str = "task.deliverable";
 
 /// `EXPLAIN QUERY PLAN` for the abandoned-Artifact prune.
 ///
-/// Test-only performance guard: `recovery::prune_artifacts` owns the statement; this helper
-/// mirrors it so the partial receiving index is regression-checked without a second
-/// production query path.
+/// Test-only performance guard: `recovery::prune_artifacts` owns the statement; both the
+/// sweep and this helper use the same constant, so a predicate change cannot leave the
+/// guard planning a stale copy.
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_prune_artifacts(conn: &rusqlite::Connection) -> Result<Vec<String>, StoreError> {
     crate::query_plan::explain(
         conn,
-        "EXPLAIN QUERY PLAN SELECT task_id, artifact_id FROM task_artifacts \
-         WHERE confirmed_at_ms IS NULL AND created_at_ms <= ?1",
+        &format!("EXPLAIN QUERY PLAN {}", recovery::PRUNE_ARTIFACTS_SQL),
     )
 }

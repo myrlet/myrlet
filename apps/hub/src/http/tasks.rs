@@ -19,7 +19,7 @@ use crate::config::{MAX_BODY_BYTES, MAX_BUNDLE_BYTES};
 use crate::error::ApiError;
 use crate::http::ids;
 use crate::http::query;
-use crate::http::{authorize_command, run_command, run_download};
+use crate::http::{authorize_command, download_response, run_command, run_download, Download};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::spawn_wakeup;
 use crate::ws::build_hub_frame;
@@ -211,7 +211,9 @@ pub async fn task_archive(
     let caller = authenticate(&state, &headers).await?;
     let task_id = ids::task_id(task_id)?;
     if caller.is_global() {
-        return run_download(state.clone(), archive_response(state, task_id)).await;
+        let (download, permit) =
+            run_download(state.clone(), archive_response(state, task_id)).await?;
+        return Ok(download_response(download, permit));
     }
     let worker_id = caller.worker_scope()?;
     match state
@@ -220,18 +222,19 @@ pub async fn task_archive(
         .await?
     {
         Some(TaskReadResponse::Full { .. }) => {
-            run_download(state.clone(), archive_response(state, task_id)).await
+            let (download, permit) =
+                run_download(state.clone(), archive_response(state, task_id)).await?;
+            Ok(download_response(download, permit))
         }
         _ => Err(ApiError::not_found()),
     }
 }
 
-async fn archive_response(state: HubState, task_id: TaskId) -> Result<Response, ApiError> {
+async fn archive_response(state: HubState, task_id: TaskId) -> Result<Download, ApiError> {
     let Some(archive) = state.store.read_archive(task_id).await? else {
         return Err(ApiError::not_found());
     };
-    let mut response = Response::new(Body::from(archive.bytes));
-    let headers = response.headers_mut();
+    let mut headers = HeaderMap::new();
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
@@ -245,7 +248,10 @@ async fn archive_response(state: HubState, task_id: TaskId) -> Result<Response, 
         HeaderValue::from_str(&format!("\"{}\"", archive.raw_sha256))
             .map_err(|_| ApiError::internal())?,
     );
-    Ok(response)
+    Ok(Download {
+        bytes: archive.bytes,
+        headers,
+    })
 }
 
 /// `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}`: one confirmed Artifact's bytes.
@@ -261,11 +267,12 @@ pub async fn task_artifact(
     let task_id = ids::task_id(task_id)?;
     let artifact_id = ids::artifact_id(artifact_id.clone())?;
     if caller.is_global() {
-        return run_download(
+        let (download, permit) = run_download(
             state.clone(),
             artifact_response(state, task_id, artifact_id),
         )
-        .await;
+        .await?;
+        return Ok(download_response(download, permit));
     }
     let worker_id = caller.worker_scope()?;
     match state
@@ -274,11 +281,12 @@ pub async fn task_artifact(
         .await?
     {
         Some(TaskReadResponse::Full { .. }) => {
-            run_download(
+            let (download, permit) = run_download(
                 state.clone(),
                 artifact_response(state, task_id, artifact_id),
             )
-            .await
+            .await?;
+            Ok(download_response(download, permit))
         }
         _ => Err(ApiError::not_found()),
     }
@@ -288,7 +296,7 @@ async fn artifact_response(
     state: HubState,
     task_id: TaskId,
     artifact_id: String,
-) -> Result<Response, ApiError> {
+) -> Result<Download, ApiError> {
     let root = state.config.home.hub_artifacts_dir();
     let Some(artifact) = state
         .store
@@ -297,8 +305,7 @@ async fn artifact_response(
     else {
         return Err(ApiError::not_found());
     };
-    let mut response = Response::new(Body::from(artifact.bytes));
-    let headers = response.headers_mut();
+    let mut headers = HeaderMap::new();
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
@@ -321,7 +328,10 @@ async fn artifact_response(
         HeaderValue::from_str(&format!("\"{}\"", artifact.sha256))
             .map_err(|_| ApiError::internal())?,
     );
-    Ok(response)
+    Ok(Download {
+        bytes: artifact.bytes,
+        headers,
+    })
 }
 
 /// A header-safe ASCII filename: an untrusted display name never injects a header value.

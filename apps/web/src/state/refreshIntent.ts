@@ -39,9 +39,14 @@ export function refreshIntentFor(
   switch (kind) {
     case "task.activity":
     case "task.deliverable":
+      // Activity items and deliverable contents never appear in Snapshot
+      // summaries; the selected detail read covers them.
+      return { selected: "detail", settings: false, snapshot: false };
     case "task.progress":
     case "task.cancel_reported":
-      return { selected: "detail", settings: false, snapshot: false };
+      // Snapshot summaries carry `progressSummary` and `cancelState`, which the
+      // List, Board, and Worker cards render, so these need the Snapshot too.
+      return { selected: "detail", settings: false, snapshot: true };
     case "settings.security_trust":
       // A second Admin can change the policy; only the policy read is affected.
       return { selected: "none", settings: true, snapshot: false };

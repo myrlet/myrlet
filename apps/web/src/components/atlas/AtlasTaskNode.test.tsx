@@ -183,7 +183,7 @@ describe("Atlas Task card information allocation", () => {
     expect(textOf(container, ".atlas-node-offline-pill")).toBe("Worker offline");
   });
 
-  it("formats a recorded duration through the shared formatter and never fabricates a cancelled one", () => {
+  it("never fabricates a cancelled duration and formats a recorded one once", () => {
     const cancelled = makeSnapshot("task-cancelled", {
       title: "Cancelled later",
       status: "cancelled",
@@ -202,13 +202,17 @@ describe("Atlas Task card information allocation", () => {
     expect(textOf(noRecord.container, ".atlas-node-signal-text")).not.toMatch(/\d/);
     noRecord.unmount();
 
-    const recorded = { ...cancelled, finishedAtMs: CREATED_MS + 305_000 };
-    const withRecord = renderCard(recorded);
+    // A finished Task has a real end stamp and uses the shared formatter.
+    const finished = makeSnapshot("task-finished", {
+      title: "Finished later",
+      status: "finished",
+      createdAtMs: CREATED_MS,
+      finishedAtMs: CREATED_MS + 305_000,
+    });
+    const withRecord = renderCard(finished);
     expect(textOf(withRecord.container, ".atlas-node-signal-text")).toBe(
-      `Cancelled · ${formatDuration(CREATED_MS, CREATED_MS + 305_000)}`,
+      `Finished · ${formatDuration(CREATED_MS, CREATED_MS + 305_000)}`,
     );
-    expect(textOf(withRecord.container, ".atlas-node-signal-text")).toBe(
-      "Cancelled · 5m 5s",
-    );
+    expect(textOf(withRecord.container, ".atlas-node-signal-text")).toContain("5m 5s");
   });
 });

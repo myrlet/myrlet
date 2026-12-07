@@ -25,18 +25,8 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-/// Incompressible bytes so the download performs real decompression work.
-fn pseudo_random_bytes(length: usize) -> Vec<u8> {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut bytes = Vec::with_capacity(length);
-    for _ in 0..length {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        bytes.push(state as u8);
-    }
-    bytes
-}
+/// Incompressible bytes would exceed the 32 MiB compressed bound at this length; a
+/// highly compressible stream keeps the test inside the protocol limit.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_large_archive_reads_outside_the_writer_permit() {
@@ -48,7 +38,10 @@ async fn a_large_archive_reads_outside_the_writer_permit() {
         .await
         .unwrap();
 
-    let raw = pseudo_random_bytes(4 * 1024 * 1024);
+    // A 32 MiB output (highly compressible, so it stays inside the 32 MiB compressed
+    // bound) makes decompression take long enough for the concurrent read below to be
+    // observable, instead of merely asserting that both calls eventually succeed.
+    let raw = vec![0u8; 32 * 1024 * 1024];
     let compressed = gzip(&raw);
     let mut offset = 0u64;
     for chunk in compressed.chunks(MAX_ARCHIVE_CHUNK_BYTES) {
@@ -76,18 +69,40 @@ async fn a_large_archive_reads_outside_the_writer_permit() {
         .unwrap();
 
     // The archive facade loads the compressed prefix under one brief `db.call` and then
-    // decompresses and hashes in `spawn_blocking` after that permit is released. A small
-    // store call issued while the large download is in flight therefore completes without
-    // waiting for decompression; correctness of both results is asserted below.
+    // decompresses and hashes in `spawn_blocking` after that permit is released. While
+    // that large decompression runs, an ordinary store read must complete; if the read
+    // regressed into one `db.call` it would block on the writer permit until the download
+    // finished and this loop would observe no concurrent success.
     let reader = {
         let store = store.clone();
         let task_id = task_id.clone();
         tokio::spawn(async move { store.read_archive(task_id).await })
     };
-    let observed = store.get_task(task_id.clone()).await.unwrap();
+    // Let the reader reach the decompression phase (it acquires the permit within
+    // microseconds; the 32 MiB inflate takes far longer than this pause).
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    let mut observed_while_reading = false;
+    while !reader.is_finished() {
+        match tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            store.get_task(task_id.clone()),
+        )
+        .await
+        {
+            Ok(Ok(_)) => {
+                observed_while_reading = true;
+                break;
+            }
+            Ok(Err(error)) => panic!("concurrent store read failed: {error}"),
+            Err(_) => continue,
+        }
+    }
     let download = reader.await.unwrap().unwrap().expect("confirmed archive");
 
-    assert_eq!(observed.id, task_id);
+    assert!(
+        observed_while_reading,
+        "a store read must complete while the archive decompresses outside the writer permit"
+    );
     assert_eq!(download.raw_length, raw.len() as u64);
     assert_eq!(download.raw_sha256, sha256_hex(&raw));
     assert_eq!(download.bytes, raw);

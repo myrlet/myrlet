@@ -159,7 +159,44 @@ async fn large_downloads_are_bounded_by_the_download_pool() {
     ));
 
     held.pop();
-    assert!(run_download(state.clone(), async { Ok::<_, ApiError>(()) })
+    let (value, permit) = run_download(state.clone(), async { Ok::<_, ApiError>(()) })
         .await
-        .is_ok());
+        .unwrap();
+    assert_eq!(value, ());
+    drop(permit);
+}
+
+/// The permit lives as long as the response body, not just its preparation: a slow client
+/// must keep its slot while it drains the buffered bytes.
+#[tokio::test]
+async fn a_download_permit_is_held_until_its_body_is_dropped() {
+    let state = state();
+    let permit = state.download_permits.clone().try_acquire_owned().unwrap();
+    let response = download_response(
+        Download {
+            bytes: vec![7u8; 200 * 1024],
+            headers: HeaderMap::new(),
+        },
+        permit,
+    );
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(
+        state.download_permits.available_permits(),
+        crate::state::MAX_CONCURRENT_DOWNLOADS - 1
+    );
+
+    let first = stream.next().await.unwrap().unwrap();
+    assert_eq!(first.len(), 64 * 1024);
+    // The body still owns the rest (and the permit) after the first frame.
+    assert_eq!(
+        state.download_permits.available_permits(),
+        crate::state::MAX_CONCURRENT_DOWNLOADS - 1
+    );
+
+    // Dropping an unread body releases the slot for the next download.
+    drop(stream);
+    assert_eq!(
+        state.download_permits.available_permits(),
+        crate::state::MAX_CONCURRENT_DOWNLOADS
+    );
 }

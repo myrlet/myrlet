@@ -220,6 +220,10 @@ fn reset_received_bytes(
     Ok(())
 }
 
+/// The abandoned-upload sweep statement; the partial receiving index serves its age bound.
+pub(super) const PRUNE_ARTIFACTS_SQL: &str = "SELECT task_id, artifact_id FROM task_artifacts \
+     WHERE confirmed_at_ms IS NULL AND created_at_ms <= ?1";
+
 /// Delete abandoned unconfirmed Artifact uploads and their receiving bytes.
 pub fn prune_artifacts(
     conn: &mut Connection,
@@ -229,10 +233,7 @@ pub fn prune_artifacts(
 ) -> Result<usize, StoreError> {
     let cutoff = now_ms.saturating_sub(retention_ms);
     let expired = {
-        let mut stmt = conn.prepare(
-            "SELECT task_id, artifact_id FROM task_artifacts \
-             WHERE confirmed_at_ms IS NULL AND created_at_ms <= ?1",
-        )?;
+        let mut stmt = conn.prepare(PRUNE_ARTIFACTS_SQL)?;
         let rows = stmt.query_map(params![cutoff], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;

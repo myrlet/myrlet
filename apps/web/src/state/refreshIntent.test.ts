@@ -9,16 +9,23 @@ import { mergeIntent, NO_REFRESH, refreshIntentFor, SNAPSHOT_ONLY } from "./refr
 
 describe("refreshIntentFor", () => {
   it("maps detail-only hints to a selected record read", () => {
-    for (const kind of [
-      "task.activity",
-      "task.deliverable",
-      "task.progress",
-      "task.cancel_reported",
-    ] as const) {
+    for (const kind of ["task.activity", "task.deliverable"] as const) {
       expect(refreshIntentFor(kind)).toEqual({
         selected: "detail",
         settings: false,
         snapshot: false,
+      });
+    }
+  });
+
+  it("keeps the Snapshot read for Progress and cancel answers", () => {
+    // Snapshot summaries carry progressSummary/cancelState, so Board and List
+    // rows would stay stale without a Snapshot read.
+    for (const kind of ["task.progress", "task.cancel_reported"] as const) {
+      expect(refreshIntentFor(kind)).toEqual({
+        selected: "detail",
+        settings: false,
+        snapshot: true,
       });
     }
   });
