@@ -77,8 +77,19 @@ pub fn plan_admission(input: ReuseInput<'_>) -> AdmissionPlan {
         task_dir: previous_task_dir(tasks_dir, source_task_id),
     });
     // Pi never touches the preferred Session (it always starts fresh), so another Pi
-    // execution still holding it is no reason to fail this start.
-    if busy && kind != ExecutorKind::Pi {
+    // execution still holding it is no reason to fail this start. It also never gets the
+    // source directory while that source is busy: another Harness must not modify a live
+    // Task's working directory.
+    if busy && kind == ExecutorKind::Pi {
+        return AdmissionPlan {
+            session: SessionPlan::Fresh,
+            previous_task: Some(PreviousTask {
+                task_id: source_task_id.clone(),
+                task_dir: None,
+            }),
+        };
+    }
+    if busy {
         return AdmissionPlan {
             session: SessionPlan::Failed {
                 diagnostic: format!(
@@ -380,7 +391,11 @@ mod tests {
             busy: true,
         });
         assert_eq!(plan.session, SessionPlan::Fresh);
-        assert!(plan.previous_task.is_some());
+        let previous = plan.previous_task.expect("the source Task is named");
+        assert_eq!(
+            previous.task_dir, None,
+            "a busy source never hands its live directory to another Harness"
+        );
     }
 
     #[test]

@@ -164,10 +164,21 @@ export function TaskControlSection({ task, clientRef, active }: TaskControlSecti
   const paused = condition === "paused";
   const canPause = capabilities?.pause === true && condition === "running";
   const canResume = capabilities?.resume === true && paused;
-  const steerAvailable = capabilities?.steer === true && !paused && state?.turnActive === true;
+  /* Steering needs an actively running turn; pausing or closing has none. */
+  const steerAvailable =
+    capabilities?.steer === true && condition === "running" && state?.turnActive === true;
+  /* Append needs a live connection and a condition that still accepts input. A
+     closing execution accepts only cancellation, so the form is disabled. */
+  const inputAccepted = condition !== "closing";
   const canAppend =
-    capabilities !== null && (capabilities.followUp || steerAvailable);
+    enabled &&
+    state !== null &&
+    inputAccepted &&
+    (capabilities?.followUp === true || steerAvailable);
   const appendAllowed = canAppend && message.trim() !== "" && !control.busy;
+  /* Codex interrupts only the agent turn: tool children may keep running, so the
+     caveat stays visible whenever the Harness reports it, not just in an answer. */
+  const toolsMayContinue = capabilities?.pauseStopsTools === false;
 
   /**
    * A status read that answered anything but `accepted` is stated honestly;
@@ -180,8 +191,11 @@ export function TaskControlSection({ task, clientRef, active }: TaskControlSecti
     event.preventDefault();
     if (!appendAllowed) return;
     const chosen: AppendDelivery = steerAvailable && delivery === "steer" ? "steer" : "followUp";
-    setMessage("");
-    void control.append(message, chosen);
+    /* Keep the draft until the answer is definitive: an ambiguous failure keeps
+       the same request for a same-ID retry and must not lose the text. */
+    void control.append(message, chosen).then((definitive) => {
+      if (definitive) setMessage("");
+    });
   };
 
   return (
@@ -250,6 +264,16 @@ export function TaskControlSection({ task, clientRef, active }: TaskControlSecti
             <Play size={12} aria-hidden="true" />
             <span>Resume</span>
           </button>
+        </div>
+      ) : null}
+
+      {toolsMayContinue && (condition === "running" || paused) ? (
+        <div className="task-control-caveat" role="note">
+          <AlertTriangle size={12} aria-hidden="true" />
+          <span>
+            Pause stops the agent turn only; tool processes started by the Harness may keep
+            running until the Task finishes.
+          </span>
         </div>
       ) : null}
 

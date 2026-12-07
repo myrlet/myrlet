@@ -1,9 +1,10 @@
 /** Live control hook: polling lifecycle, fresh IDs, and deliberate retry. */
 
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { HubClient } from "../api/client";
+import { HubApiError } from "../api/http";
 import type { TaskControlReply } from "../api/types";
 import { createControlRequestId, TASK_CONTROL_POLL_MS, useTaskControl } from "./useTaskControl";
 
@@ -162,6 +163,51 @@ describe("useTaskControl", () => {
 });
 
 describe("createControlRequestId", () => {
+  it("keeps the exact request after an ambiguous transport failure", async () => {
+    const fake = fakeClient();
+    fake.sendTaskControl.mockRejectedValue(new HubApiError(0, "Network", "failed to fetch"));
+    const clientRef = { current: fake.client };
+    const { result } = renderHook(() =>
+      useTaskControl({ taskId: "task-live", active: true, clientRef }),
+    );
+    await waitFor(() => expect(result.current.status).not.toBeNull());
+
+    let sent: boolean | undefined;
+    await act(async () => {
+      sent = await result.current.append("Keep this text", "followUp");
+    });
+    expect(sent).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(result.current.answer?.reply.outcome).toBe("uncertain");
+    expect(result.current.retryable).toBe(true);
+    const firstId = result.current.answer?.request.requestId;
+
+    await act(async () => {
+      await result.current.retryUncertain();
+    });
+    const retried = fake.sendTaskControl.mock.calls.at(-1)?.[1];
+    expect(retried).toMatchObject({
+      requestId: firstId,
+      operation: "append",
+      message: "Keep this text",
+    });
+  });
+
+  it("never sends an action while the live control is inactive", async () => {
+    const fake = fakeClient();
+    const clientRef = { current: fake.client };
+    const { result } = renderHook(() =>
+      useTaskControl({ taskId: "task-live", active: false, clientRef }),
+    );
+    let sent: boolean | undefined;
+    await act(async () => {
+      sent = await result.current.pause();
+    });
+    expect(sent).toBe(false);
+    expect(fake.sendTaskControl).not.toHaveBeenCalled();
+    expect(result.current.answer).toBeNull();
+  });
+
   it("stays within the wire alphabet and length even with unusual UUIDs", () => {
     vi.stubGlobal("crypto", {
       randomUUID: () => "0f8fad5b-d9cb-469f-a165-70867728950e?*.bad/characters",

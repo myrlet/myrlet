@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { HubClient } from "../../api/client";
+import { HubApiError } from "../../api/http";
 import type {
   ControlCapabilities,
   ExecutionControlState,
@@ -249,6 +250,58 @@ describe("TaskControlSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     expect(await screen.findByText("Accepted · Pause")).toBeTruthy();
     expect(screen.getByText(/Agent turn stopped; tool processes may still be running\./)).toBeTruthy();
+  });
+
+  it("keeps the Codex tools-may-continue caveat visible before and while paused", async () => {
+    const fake = fakeClient();
+    const codex = { ...CAPABILITIES, pauseStopsTools: false };
+    fake.getTaskControl.mockResolvedValue(statusReply(state({ capabilities: codex })));
+    const view = render(
+      <TaskControlSection
+        task={dispatched({ executorKind: "codex" })}
+        clientRef={{ current: fake.client }}
+        active
+      />,
+    );
+    await screen.findByText("Running");
+    expect(screen.getByText(/tool processes started by the Harness may keep running/)).toBeTruthy();
+    view.unmount();
+
+    fake.getTaskControl.mockResolvedValue(
+      statusReply(state({ capabilities: codex, condition: "paused", turnActive: false })),
+    );
+    render(
+      <TaskControlSection
+        task={dispatched({ executorKind: "codex" })}
+        clientRef={{ current: fake.client }}
+        active
+      />,
+    );
+    await screen.findByText("Paused");
+    expect(screen.getByText(/tool processes started by the Harness may keep running/)).toBeTruthy();
+  });
+
+  it("disables Append while closing and keeps the draft after an ambiguous failure", async () => {
+    const fake = fakeClient();
+    fake.getTaskControl.mockResolvedValue(
+      statusReply(state({ condition: "closing", turnActive: false })),
+    );
+    const closing = render(
+      <TaskControlSection task={dispatched()} clientRef={{ current: fake.client }} active />,
+    );
+    await screen.findByText("Closing");
+    expect(screen.getByLabelText("Append message")).toHaveProperty("disabled", true);
+    closing.unmount();
+
+    fake.getTaskControl.mockResolvedValue(statusReply(state()));
+    fake.sendTaskControl.mockRejectedValue(new HubApiError(0, "Network", "failed to fetch"));
+    render(<TaskControlSection task={dispatched()} clientRef={{ current: fake.client }} active />);
+    await screen.findByText("Running");
+    const draft = screen.getByLabelText("Append message");
+    fireEvent.change(draft, { target: { value: "Keep this after ambiguity" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Append" }).closest("form")!);
+    expect(await screen.findByRole("button", { name: "Retry same request" })).toBeTruthy();
+    expect((draft as HTMLTextAreaElement).value).toBe("Keep this after ambiguity");
   });
 
   it("shows heldByWorker as queued, never delivered, and keeps other reasons honest", async () => {

@@ -64,6 +64,16 @@
 
 .task-control-unavailable svg { flex: none; }
 
+.task-control-caveat {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .task-control-actions {
   display: flex;
   align-items: center;

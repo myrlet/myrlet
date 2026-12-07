@@ -77,6 +77,8 @@ pub(crate) struct ClaudeParser {
     /// Replayed user inputs seen: the first is the echoed startup prompt, which is excluded.
     replayed_user_messages: u64,
     session_started: bool,
+    /// A native turn is open (a Turn Start was emitted and its Turn End not yet).
+    turn_open: bool,
     usage: p::Usage,
 }
 
@@ -139,6 +141,19 @@ impl ClaudeParser {
                     self.session_started = true;
                     out.push(Projected::Item(with_parent(
                         lifecycle_event(p::LifecycleScope::Session, p::LifecyclePhase::Start),
+                        parent,
+                        "system",
+                        Some("init"),
+                        None,
+                        None,
+                    )));
+                }
+                // The bidirectional process opens a native turn per `init`; the Session stays
+                // open across all of them.
+                if !self.turn_open {
+                    self.turn_open = true;
+                    out.push(Projected::Item(with_parent(
+                        lifecycle_event(p::LifecycleScope::Turn, p::LifecyclePhase::Start),
                         parent,
                         "system",
                         Some("init"),
@@ -361,21 +376,25 @@ impl ClaudeParser {
         let text = string_field(obj, "result").map(str::to_owned);
         let is_error = bool_field(obj, "is_error") == Some(true);
         let stop_reason = first_string(obj, &["stop_reason", "terminal_reason", "subtype"]);
-        // The session boundary always closes; its reported stop reason is observational only.
-        let mut boundary = with_parent(
-            lifecycle_event(p::LifecycleScope::Session, p::LifecyclePhase::End),
-            None,
-            "result",
-            stop_reason.as_deref(),
-            None,
-            None,
-        );
-        if let p::ActivityData::Lifecycle(data) = &mut boundary.data {
-            data.stop_reason = stop_reason.clone();
-            data.will_retry = bool_field(obj, "will_retry");
-            data.aborted = bool_field(obj, "aborted");
+        // A `result` closes one native turn; the Session stays open for later follow-ups and
+        // Resume, and its boundary is not reported per turn.
+        if self.turn_open {
+            self.turn_open = false;
+            let mut boundary = with_parent(
+                lifecycle_event(p::LifecycleScope::Turn, p::LifecyclePhase::End),
+                None,
+                "result",
+                stop_reason.as_deref(),
+                None,
+                None,
+            );
+            if let p::ActivityData::Lifecycle(data) = &mut boundary.data {
+                data.stop_reason = stop_reason.clone();
+                data.will_retry = bool_field(obj, "will_retry");
+                data.aborted = bool_field(obj, "aborted");
+            }
+            out.push(Projected::Item(boundary));
         }
-        out.push(Projected::Item(boundary));
 
         if is_error {
             let detail = text

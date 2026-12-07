@@ -134,7 +134,11 @@ impl RealEnv {
         command
             .env("MYRLET_HOME", &self.home)
             .env(SHARED_BOUNDARY.0, SHARED_BOUNDARY.1)
-            .env("RUST_LOG", "info")
+            // `MYRLET_REAL_LOG` raises the Worker log level while investigating a scenario.
+            .env(
+                "RUST_LOG",
+                std::env::var("MYRLET_REAL_LOG").unwrap_or_else(|_| "info".to_owned()),
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log);

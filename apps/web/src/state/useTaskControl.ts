@@ -17,6 +17,7 @@ import type { RefObject } from "react";
 
 import type { HubClient } from "../api/client";
 import { describeHubError } from "../api/errors";
+import { HubApiError } from "../api/http";
 import { isAbortError } from "../api/http";
 import type {
   AppendDelivery,
@@ -64,9 +65,14 @@ export interface TaskControlState {
   readonly statusError: string | null;
   /** `true` when the last answer was `uncertain`; Retry repeats the same request. */
   readonly retryable: boolean;
-  readonly pause: () => Promise<void>;
-  readonly resume: (message?: string) => Promise<void>;
-  readonly append: (message: string, delivery: AppendDelivery) => Promise<void>;
+  /**
+   * Each action resolves to `true` only when the request reached the Hub and its
+   * answer is definitive; an ambiguous transport failure resolves `false` and
+   * keeps the same request for an explicit same-ID retry.
+   */
+  readonly pause: () => Promise<boolean>;
+  readonly resume: (message?: string) => Promise<boolean>;
+  readonly append: (message: string, delivery: AppendDelivery) => Promise<boolean>;
   /** Re-send the exact uncertain request; never called automatically. */
   readonly retryUncertain: () => Promise<void>;
   /** Read the live condition now (also used by the UI's status Retry). */
@@ -110,6 +116,8 @@ export function useTaskControl({
   const actionTokenRef = useRef(0);
   const taskIdRef = useRef(taskId);
   taskIdRef.current = taskId;
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -203,10 +211,12 @@ export function useTaskControl({
   }, [active, readStatus, taskId]);
 
   const send = useCallback(
-    async (request: TaskControlRequest): Promise<void> => {
+    async (request: TaskControlRequest): Promise<boolean> => {
       const client = clientRef.current;
       const requestTaskId = taskIdRef.current;
-      if (client === null || requestTaskId === null || busyRef.current) return;
+      if (!activeRef.current || client === null || requestTaskId === null || busyRef.current) {
+        return false;
+      }
 
       busyRef.current = true;
       setBusy(true);
@@ -223,7 +233,7 @@ export function useTaskControl({
           taskIdRef.current !== requestTaskId ||
           clientRef.current !== client
         ) {
-          return;
+          return false;
         }
         setAnswer({ request, reply });
         if (reply.state !== undefined) {
@@ -232,11 +242,31 @@ export function useTaskControl({
         /* The answer's own state can be stale by the next tick; read again now
            (the contract asks for an immediate status read after each action). */
         void readStatus();
+        return true;
       } catch (sendError) {
-        if (isAbortError(sendError) || token !== actionTokenRef.current) return;
+        if (isAbortError(sendError) || token !== actionTokenRef.current) return false;
+        /* A network failure (status 0) or a 5xx may arrive after the Hub or the
+           Worker already applied the request. Keeping the exact request is the
+           only safe retry: repeating a new ID could apply it twice. */
+        const ambiguous =
+          sendError instanceof HubApiError &&
+          (sendError.status === 0 || sendError.status >= 500);
+        if (ambiguous) {
+          setAnswer({
+            request,
+            reply: {
+              taskId: requestTaskId,
+              requestId: request.requestId,
+              operation: request.operation,
+              outcome: "uncertain",
+            },
+          });
+          return false;
+        }
         setError(
           describeHubError(sendError, "The live control request could not be sent."),
         );
+        return false;
       } finally {
         busyRef.current = false;
         if (mountedRef.current) setBusy(false);
@@ -251,7 +281,7 @@ export function useTaskControl({
   );
 
   const resume = useCallback(
-    (message?: string) => {
+    (message?: string): Promise<boolean> => {
       const trimmed = message?.trim() ?? "";
       return send({
         requestId: createControlRequestId(),
@@ -263,7 +293,7 @@ export function useTaskControl({
   );
 
   const append = useCallback(
-    (message: string, delivery: AppendDelivery) =>
+    (message: string, delivery: AppendDelivery): Promise<boolean> =>
       send({
         requestId: createControlRequestId(),
         operation: "append",

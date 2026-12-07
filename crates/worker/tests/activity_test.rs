@@ -67,25 +67,47 @@ fn claude_stream_projects_the_typed_kinds_with_evidence_based_file_counts() {
     let (projected, facts) = parse(myrlet_worker::HarnessKind::Claude, CLAUDE);
     let events = events(projected.clone());
 
-    // One session boundary from the first `system/init`, even though the process re-emits init
-    // every turn, and a closing boundary from each `result`.
+    // One Session boundary from the first `system/init`, even though the process re-emits init
+    // every turn; each turn opens and closes its own Turn boundary.
     assert!(matches!(
         events[0].data,
         p::ActivityData::Lifecycle(ref data)
             if data.scope == p::LifecycleScope::Session && data.phase == p::LifecyclePhase::Start
     ));
-    assert_eq!(
+    let starts = |scope| {
         events
             .iter()
-            .filter(|event| matches!(
-                event.data,
-                p::ActivityData::Lifecycle(ref data)
-                    if data.phase == p::LifecyclePhase::Start
-            ))
-            .count(),
+            .filter(|event| {
+                matches!(event.data, p::ActivityData::Lifecycle(ref data)
+                    if data.scope == scope && data.phase == p::LifecyclePhase::Start)
+            })
+            .count()
+    };
+    let ends = |scope| {
+        events
+            .iter()
+            .filter(|event| {
+                matches!(event.data, p::ActivityData::Lifecycle(ref data)
+                    if data.scope == scope && data.phase == p::LifecyclePhase::End)
+            })
+            .count()
+    };
+    assert_eq!(
+        starts(p::LifecycleScope::Session),
         1,
         "a repeated init does not reopen the session"
     );
+    assert_eq!(
+        ends(p::LifecycleScope::Session),
+        0,
+        "a result never ends the session"
+    );
+    assert_eq!(
+        starts(p::LifecycleScope::Turn),
+        2,
+        "one Turn Start per re-emitted init"
+    );
+    assert_eq!(ends(p::LifecycleScope::Turn), 2, "one Turn End per result");
 
     // Assistant text, one per turn.
     let assistant_text: Vec<&str> = events
