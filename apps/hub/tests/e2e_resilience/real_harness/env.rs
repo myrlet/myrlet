@@ -127,6 +127,8 @@ impl RealEnv {
             .path()
             .join(format!("worker-{}.log", self.launches));
         let log = std::fs::File::create(log).expect("worker log");
+        // The Worker's tracing subscriber writes to stdout, so both streams share the log.
+        let stderr = log.try_clone().expect("worker log clone");
         let mut command = Command::new(&self.worker_bin);
         for var in PARENT_SESSION_VARS {
             command.env_remove(var);
@@ -140,8 +142,8 @@ impl RealEnv {
                 std::env::var("MYRLET_REAL_LOG").unwrap_or_else(|_| "info".to_owned()),
             )
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(log);
+            .stdout(log)
+            .stderr(stderr);
         self.worker = Some(ChildGuard(command.spawn().expect("spawn worker")));
         crate::harness::poll("worker online", Duration::from_secs(20), || {
             self.online().then_some(())
