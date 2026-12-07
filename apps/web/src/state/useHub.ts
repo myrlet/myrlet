@@ -51,7 +51,18 @@ const REFRESH_DEBOUNCE_MS = 150;
 const EMPTY_TASKS: readonly SnapshotTaskSummary[] = [];
 const EMPTY_WORKERS: readonly WorkerRecord[] = [];
 
-const NO_REFRESH: Required<RefreshOptions> = { selected: "none", settings: false };
+const NO_REFRESH: Required<RefreshOptions> = {
+  selected: "none",
+  settings: false,
+  snapshot: false,
+};
+
+/** A hint that can only change Global Snapshot facts (workers, capabilities, spaces). */
+const SNAPSHOT_ONLY: Required<RefreshOptions> = {
+  selected: "none",
+  settings: false,
+  snapshot: true,
+};
 
 const SELECTED_RANK: Readonly<Record<SelectedRefresh, number>> = {
   none: 0,
@@ -75,10 +86,10 @@ function refreshIntentFor(kind: HubEventEnvelope["kind"]): Required<RefreshOptio
     case "task.deliverable":
     case "task.progress":
     case "task.cancel_reported":
-      return { selected: "detail", settings: false };
+      return { selected: "detail", settings: false, snapshot: false };
     case "settings.security_trust":
       // A second Admin can change the policy; only the policy read is affected.
-      return { selected: "none", settings: true };
+      return { selected: "none", settings: true, snapshot: false };
     case "task.created":
     case "task.queued":
     case "task.dispatched":
@@ -86,7 +97,7 @@ function refreshIntentFor(kind: HubEventEnvelope["kind"]): Required<RefreshOptio
     case "task.cancelled":
     case "task.updated":
     case "task.owner_changed":
-      return { selected: "full", settings: false };
+      return { selected: "full", settings: false, snapshot: true };
     case "task.archive":
     case "capability.changed":
     case "space.changed":
@@ -96,6 +107,9 @@ function refreshIntentFor(kind: HubEventEnvelope["kind"]): Required<RefreshOptio
     case "worker.approved":
     case "worker.updated":
     case "worker.inventory_reported":
+      // These change Snapshot facts (Worker presence/inventory, derived
+      // capability names) even when they cannot change the selected Task.
+      return SNAPSHOT_ONLY;
     case "admin.credential_revoked":
     case "admin.web_token_changed":
       return NO_REFRESH;
@@ -114,6 +128,7 @@ function mergeIntent(
         ? next.selected
         : current.selected,
     settings: current.settings || next.settings,
+    snapshot: current.snapshot || next.snapshot,
   };
 }
 

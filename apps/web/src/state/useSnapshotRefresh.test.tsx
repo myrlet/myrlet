@@ -159,56 +159,30 @@ describe("useSnapshotRefresh direct reads", () => {
 });
 
 describe("useSnapshotRefresh intent merging", () => {
-  it("keeps a none request neutral when no intent is pending", async () => {
-    const { result, reads, refreshSelected } = setup();
-
-    let first!: Promise<void>;
-    act(() => {
-      first = result.current.refreshAll({ selected: "full" });
-    });
-    act(() => {
-      void result.current.refreshAll({ selected: "none" });
-    });
+  it("treats a none request as neutral when no intent is pending", async () => {
+    const { result, getSnapshot, refreshSelected } = setup();
 
     await act(async () => {
-      reads[0].resolve(snapshot(1));
-    });
-    await nextRead(reads, 2);
-    await act(async () => {
-      reads[1].resolve(snapshot(2));
-      await first;
+      await result.current.refreshAll({ selected: "none" });
     });
 
-    // The in-flight full read committed once; the trailing neutral read must
-    // not escalate into a second full selected read.
-    expect(refreshSelected).toHaveBeenCalledTimes(1);
-    expect(refreshSelected).toHaveBeenCalledWith(true);
-  });
-
-  it("merges none + none without a selected read", async () => {
-    const { result, reads, refreshSelected } = setup();
-
-    let first!: Promise<void>;
-    act(() => {
-      first = result.current.refreshAll({ selected: "none" });
-    });
-    act(() => {
-      void result.current.refreshAll({ selected: "none" });
-    });
-
-    await act(async () => {
-      reads[0].resolve(snapshot(1));
-    });
-    await nextRead(reads, 2);
-    await act(async () => {
-      reads[1].resolve(snapshot(2));
-      await first;
-    });
-
+    expect(getSnapshot).not.toHaveBeenCalled();
     expect(refreshSelected).not.toHaveBeenCalled();
   });
 
-  it("keeps detail + none at detail scope", async () => {
+  it("merges none + none without a read", async () => {
+    const { result, getSnapshot, refreshSelected } = setup();
+
+    await act(async () => {
+      await result.current.refreshAll({ selected: "none" });
+      await result.current.refreshAll({ selected: "none" });
+    });
+
+    expect(getSnapshot).not.toHaveBeenCalled();
+    expect(refreshSelected).not.toHaveBeenCalled();
+  });
+
+  it("keeps detail + Snapshot-only news at both scopes", async () => {
     const { result, reads, getSnapshot, refreshSelected, pendingSelected } = setup({
       holdSelected: true,
     });
@@ -222,7 +196,7 @@ describe("useSnapshotRefresh intent merging", () => {
     expect(getSnapshot).not.toHaveBeenCalled();
 
     act(() => {
-      void result.current.refreshAll({ selected: "none" });
+      void result.current.refreshAll({ selected: "none", snapshot: true });
     });
     await act(async () => {
       pendingSelected[0].resolve();
@@ -235,8 +209,7 @@ describe("useSnapshotRefresh intent merging", () => {
 
     expect(refreshSelected).toHaveBeenCalledTimes(1);
     expect(refreshSelected).toHaveBeenCalledWith(false);
-    // The trailing neutral hint still gets its Snapshot read; the detail
-    // request itself never waited on one.
+    // Worker/space news in the same window still gets its Snapshot read.
     expect(getSnapshot).toHaveBeenCalledTimes(1);
   });
 
@@ -281,11 +254,11 @@ describe("useSnapshotRefresh intent merging", () => {
 
     let first!: Promise<void>;
     act(() => {
-      first = result.current.refreshAll({ selected: "none" });
+      first = result.current.refreshAll({ selected: "none", snapshot: true });
     });
     act(() => {
       void result.current.refreshAll({ selected: "detail" });
-      void result.current.refreshAll({ selected: "none" });
+      void result.current.refreshAll({ selected: "none", snapshot: true });
       void result.current.refreshAll({ selected: "full" });
     });
 
@@ -298,8 +271,8 @@ describe("useSnapshotRefresh intent merging", () => {
       await first;
     });
 
-    // The first neutral read does not touch the selection; the merged trailing
-    // intent is exactly one full read.
+    // The first Snapshot-only read does not touch the selection; the merged
+    // trailing intent is exactly one full read.
     expect(refreshSelected).toHaveBeenCalledTimes(1);
     expect(refreshSelected).toHaveBeenCalledWith(true);
   });

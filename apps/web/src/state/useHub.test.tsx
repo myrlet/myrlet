@@ -585,6 +585,44 @@ describe("useHub SSE invalidation scope", () => {
     expect(control.tree).not.toHaveBeenCalled();
   });
 
+  it("keeps a merged Worker Snapshot refresh when a detail hint arrives first", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    await act(async () => {
+      await result.current.selectTask("task-1");
+    });
+    control.snapshot.mockResolvedValue(snapshot(10));
+    control.snapshot.mockClear();
+    control.task.mockClear();
+
+    await act(async () => {
+      streamHandlers?.onEvent(envelope(11, "task.activity"));
+      // Worker news needs a Snapshot read; the wider intent must not lose it.
+      streamHandlers?.onEvent(envelope(12, "worker.approved"));
+      await vi.advanceTimersByTimeAsync(150);
+    });
+
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.task).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a merged Worker Snapshot refresh when a settings hint arrives first", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    control.snapshot.mockResolvedValue(snapshot(10));
+    control.snapshot.mockClear();
+    control.settings.mockClear();
+
+    await act(async () => {
+      streamHandlers?.onEvent(envelope(13, "settings.security_trust"));
+      streamHandlers?.onEvent(envelope(14, "worker.approved"));
+      await vi.advanceTimersByTimeAsync(150);
+    });
+
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.settings).toHaveBeenCalledTimes(1);
+  });
+
   it("asks for the full selected read when a lifecycle hint arrives", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);

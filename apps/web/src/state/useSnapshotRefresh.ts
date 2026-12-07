@@ -12,13 +12,15 @@
  * than replacing newer content while the event cursor stays ahead.
  *
  * An invalidation only needs part of the selected Task read. A refresh request
- * carries that scope (`none`, `detail`, `full`) and the Security & Trust policy
- * flag, and overlapping requests are merged into one in-flight read plus one
- * trailing read instead of fanning out. A detail-only request re-reads the
- * selected record directly and a settings-only request re-reads just the
- * policy; neither needs a Snapshot read, so it is skipped rather than queued
- * behind unrelated Snapshot work. Only the `full` and Snapshot-only paths keep
- * the start-order/stale-response rule and the bounded retry.
+ * carries the selected scope (`none`, `detail`, `full`), a Security & Trust
+ * flag, and whether the Global Snapshot must be re-read; overlapping requests
+ * are merged into one in-flight read plus one trailing read instead of fanning
+ * out. A detail-only request re-reads the selected record directly and a
+ * settings-only request re-reads just the policy, so neither pays for a
+ * Snapshot read. The Snapshot flag survives merging, so a Worker/space hint
+ * that shares a debounce window with an Activity hint still refreshes the
+ * Snapshot. Only Snapshot reads keep the start-order/stale-response rule and
+ * the bounded retry.
  */
 
 import { useCallback, useEffect, useRef } from "react";
@@ -39,6 +41,13 @@ export interface RefreshOptions {
   readonly selected?: SelectedRefresh;
   /** Re-read the Security & Trust policy (manual refresh, command, reconnect). */
   readonly settings?: boolean;
+  /**
+   * Re-read the Global Snapshot. A `full` selected read always implies this; a
+   * detail-only or settings-only invalidation does not. The flag survives merging,
+   * so a Worker/space/capability hint that arrives in the same debounce window as
+   * an Activity hint is not swallowed by the narrower selected read.
+   */
+  readonly snapshot?: boolean;
 }
 
 const SELECTED_RANK: Readonly<Record<SelectedRefresh, number>> = {
@@ -48,13 +57,19 @@ const SELECTED_RANK: Readonly<Record<SelectedRefresh, number>> = {
 };
 
 /** The neutral intent when no request is pending: change nothing. */
-const NEUTRAL_INTENT: Required<RefreshOptions> = { selected: "none", settings: false };
+const NEUTRAL_INTENT: Required<RefreshOptions> = {
+  selected: "none",
+  settings: false,
+  snapshot: false,
+};
 
 /** Default an actual refresh request; a missing scope means "full". */
 function normalizeOptions(options: RefreshOptions): Required<RefreshOptions> {
+  const selected = options.selected ?? "full";
   return {
-    selected: options.selected ?? "full",
+    selected,
     settings: options.settings ?? false,
+    snapshot: options.snapshot ?? selected === "full",
   };
 }
 
@@ -72,6 +87,7 @@ function mergeOptions(
         ? right.selected
         : left.selected,
     settings: left.settings || right.settings,
+    snapshot: left.snapshot || right.snapshot,
   };
 }
 
@@ -209,15 +225,9 @@ export function useSnapshotRefresh({
           // settings-only one cannot change any Task. Reading the Snapshot on
           // those paths would serialize them behind an unrelated read and let
           // an older Snapshot response win the stale-order race for nothing.
-          if (current.selected === "detail" || (current.selected === "none" && current.settings)) {
-            if (current.settings) {
-              await loadSettings(client);
-            }
-            if (current.selected === "detail") {
-              await refreshSelected(false);
-            }
-          } else {
-            // `full`, and the Snapshot-only `none` hint (Worker/space news).
+          // `snapshot` survives merging, so a Worker/space/capability hint in
+          // the same window still gets its Snapshot read.
+          if (current.snapshot) {
             // The Snapshot read keeps its start order and stale-response rule.
             const outcome = await reloadSnapshot(client);
             if (outcome === "failed") {
@@ -231,22 +241,30 @@ export function useSnapshotRefresh({
               }
               return;
             }
-            if (outcome === "applied") {
-              if (current.settings) {
-                await loadSettings(client);
-              }
-              if (current.selected !== "none") {
-                await refreshSelected(true);
-              }
+            if (outcome !== "applied") {
+              current = nextPending();
+              continue;
             }
           }
-          current = pendingOptionsRef.current === null
-            ? null
-            : normalizeOptions(pendingOptionsRef.current);
-          pendingOptionsRef.current = null;
+          if (current.settings) {
+            await loadSettings(client);
+          }
+          if (current.selected === "detail") {
+            await refreshSelected(false);
+          } else if (current.selected === "full") {
+            await refreshSelected(true);
+          }
+          current = nextPending();
+          continue;
         }
       } finally {
         inFlightRef.current = false;
+      }
+
+      function nextPending(): Required<RefreshOptions> | null {
+        const pending = pendingOptionsRef.current;
+        pendingOptionsRef.current = null;
+        return pending === null ? null : normalizeOptions(pending);
       }
     },
     [clientRef, loadSettings, refreshSelected, reloadSnapshot, scheduleRefreshRetry],
