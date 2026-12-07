@@ -44,7 +44,7 @@ jobs:
     name: Detect image inputs
     runs-on: ubuntu-latest
     outputs:
-      build: ${{ steps.detect.outputs.build }}
+      build: ${{ steps.detect.outputs.docker }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -53,57 +53,7 @@ jobs:
 
       - name: Detect image inputs
         id: detect
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-
-          # Main/tag pushes and manual runs always build/publish the images.
-          if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # A missing SHA or failed diff must never silently skip the image gate.
-          if [[ -z "$PR_BASE_SHA" || -z "$PR_HEAD_SHA" ]]; then
-            echo "PR base/head SHA unavailable; building images."
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! changed_files="$(git diff --no-renames --name-only "${PR_BASE_SHA}...${PR_HEAD_SHA}")"; then
-            echo "Could not diff PR base/head; building images."
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [[ -z "$changed_files" ]]; then
-            echo "No changed paths found; building images."
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          build=false
-          while IFS= read -r path; do
-            [[ -z "$path" ]] && continue
-            case "$path" in
-              Dockerfile|.dockerignore|docker/*|apps/*|crates/*|Cargo.toml|Cargo.lock|build.rs|.cargo/*|rust-toolchain*|.github/workflows/docker.yml|.github/scripts/docker-smoke-test.sh)
-                build=true
-                ;;
-              docs/*|site/*|skills/*|assets/*|*.md|.github/workflows/pages.yml|.github/workflows/ci.yml)
-                ;;
-              *)
-                # Unknown paths default to a build so new image inputs cannot be skipped.
-                build=true
-                ;;
-            esac
-          done <<< "$changed_files"
-
-          echo "Changed paths:"
-          echo "$changed_files"
-          echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "Docker image build required: $build"
+        run: python3 .github/scripts/classify-changes.py >> "$GITHUB_OUTPUT"
 
   # One job per (image, architecture). Builds natively on the matching runner
   # and pushes the single-platform image by digest — no tags are written here.
@@ -224,6 +174,28 @@ jobs:
           path: /tmp/digests/${{ matrix.target }}/*
           if-no-files-found: error
           retention-days: 1
+
+  # Stable PR check: pass only when detection succeeded and its verdict matches
+  # the build job's actual outcome. It runs even when a dependency failed so a
+  # missing or cancelled result cannot silently satisfy the required gate.
+  gate:
+    name: Docker gate
+    if: github.event_name == 'pull_request' && always()
+    needs: [changes, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify change detection and build results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CHANGES_BUILD: ${{ needs.changes.outputs.build }}
+          BUILD_RESULT: ${{ needs.build.result }}
+        run: |
+          echo "Detection: $CHANGES_RESULT, build required: $CHANGES_BUILD, build result: $BUILD_RESULT"
+          [[ "$CHANGES_RESULT" == success ]] && {
+            [[ "$CHANGES_BUILD" == true && "$BUILD_RESULT" == success ]] ||
+            [[ "$CHANGES_BUILD" == false && "$BUILD_RESULT" == skipped ]]
+          }
 
   # Stitch amd64 + arm64 digests into one manifest list per image and apply the
   # final tags. `latest` comes from metadata-action's built-in `latest=auto`.
